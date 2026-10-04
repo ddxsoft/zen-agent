@@ -28,6 +28,7 @@ fn decision_reasons_are_canonical_and_complete() {
     assert_eq!(
         names,
         [
+            "vector_source_changed",
             "selected",
             "duplicate_merged",
             "below_relevance_gate",
@@ -151,9 +152,10 @@ fn fts_score(native_score_micros: i64) -> RecallChannelScore {
     RecallChannelScore {
         channel: RecallChannel::Fts,
         native_score_micros,
-        score_revision: 1,
+        score_revision: zen_agent_domain::RECALL_NATIVE_SCORE_REVISION_V1,
         matched_terms: vec!["release".to_owned()],
         index_revision: None,
+        source_digest: None,
     }
 }
 
@@ -161,9 +163,10 @@ fn vector_score(native_score_micros: i64, index_revision: u64) -> RecallChannelS
     RecallChannelScore {
         channel: RecallChannel::Vector,
         native_score_micros,
-        score_revision: 1,
+        score_revision: zen_agent_domain::RECALL_NATIVE_SCORE_REVISION_V1,
         matched_terms: Vec::new(),
         index_revision: Some(index_revision),
+        source_digest: None,
     }
 }
 

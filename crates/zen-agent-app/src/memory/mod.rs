@@ -12,6 +12,7 @@ pub mod workflow {
     pub mod evidence_ingestion;
     pub mod importance;
     pub mod on_demand_recall;
+    pub(crate) mod recall_execution;
     pub mod recall_fusion;
     pub mod recall_scoring;
     pub(crate) mod redaction;

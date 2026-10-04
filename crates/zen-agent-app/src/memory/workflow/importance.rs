@@ -102,14 +102,27 @@ pub(crate) fn apply_importance_rerank(
             continue;
         };
         match result.score_breakdown.as_mut() {
-            Some(breakdown) => {
-                if breakdown.importance_boost == 0 {
-                    breakdown.importance_boost = boost;
-                    result.score = score_breakdown_sum(breakdown);
-                }
-            }
-            None => {
+            Some(breakdown) if breakdown.importance_boost == 0 => {
+                breakdown.importance_boost = boost;
                 result.score = result.score.saturating_add(boost);
+            }
+            Some(_) => {}
+            None => {
+                let original_score = result.score;
+                result.score = original_score.saturating_add(boost);
+                result.score_breakdown = Some(MemoryRecallScoreBreakdown {
+                    scoring_version: 1,
+                    title_exact: 0,
+                    title_partial: 0,
+                    content_term: 0,
+                    scope_boost: 0,
+                    importance_boost: boost,
+                    recency_boost: 0,
+                    fts_rank_component: None,
+                    vector_score_component: None,
+                    normalized_score_component: Some(original_score),
+                    adapter_path: outcome.diagnostics.adapter_path,
+                });
             }
         }
     }
@@ -117,17 +130,6 @@ pub(crate) fn apply_importance_rerank(
     outcome.results.sort_by(recall_result_order);
     outcome.results.truncate(limit);
     outcome
-}
-
-fn score_breakdown_sum(breakdown: &MemoryRecallScoreBreakdown) -> u32 {
-    breakdown
-        .title_exact
-        .saturating_add(breakdown.title_partial)
-        .saturating_add(breakdown.content_term)
-        .saturating_add(breakdown.scope_boost)
-        .saturating_add(breakdown.importance_boost)
-        .saturating_add(breakdown.recency_boost)
-        .saturating_add(breakdown.fts_rank_component.unwrap_or_default())
 }
 
 fn recall_result_order(
@@ -322,6 +324,36 @@ mod tests {
                 .importance_boost,
             8
         );
+    }
+
+    #[test]
+    fn v0201_importance_preserves_vector_base_and_is_idempotent() {
+        for with_breakdown in [true, false] {
+            let mut memory = recall_result(
+                MemoryScope::Workspace,
+                "00000000-0000-0000-0000-000000000001",
+                700,
+                0,
+                0,
+            );
+            if with_breakdown {
+                let b = memory.score_breakdown.as_mut().unwrap();
+                b.vector_score_component = Some(700);
+                b.normalized_score_component = Some(700);
+            } else {
+                memory.score_breakdown = None;
+            }
+            let annotations = [AcceptedMemoryImportance {
+                memory_id: memory.record.memory_id.clone(),
+                scope: MemoryScope::Workspace,
+                importance_signal: MemoryImportanceSignal::StableWorkspaceDecision,
+            }];
+            let first =
+                apply_importance_rerank(recall_outcome(vec![memory], 1), &[], &annotations, 1);
+            assert_eq!(first.results[0].score, 704);
+            let second = apply_importance_rerank(first, &[], &annotations, 1);
+            assert_eq!(second.results[0].score, 704);
+        }
     }
 
     fn recall_outcome(

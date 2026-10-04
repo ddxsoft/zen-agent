@@ -55,6 +55,11 @@ pub fn plan_legacy_hybrid_memory_recall(input: HybridRecallPlannerInput) -> Memo
         let Some(record) = records_by_id.get(&candidate.memory_id).cloned() else {
             continue;
         };
+        if candidate.source_digest.as_deref()
+            != Some(zen_agent_domain::memory_vector_source_digest(&record).as_str())
+        {
+            continue;
+        }
         let normalized = candidate.score.min(1_000);
         results.push(MemoryRecallResult {
             record,

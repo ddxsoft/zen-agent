@@ -439,7 +439,7 @@ async fn sqlite_memory_vector_index_is_rebuildable_and_deletable_without_memory_
     assert_eq!(store.delete_memory_vector_index("default").await?, 2);
     assert_eq!(
         store.inspect_memory_vector_index("default").await?,
-        MemoryVectorIndexState::Empty
+        MemoryVectorIndexState::Stale
     );
     assert!(store.get_memory(&workspace.memory_id).await?.is_some());
     assert!(store.get_memory(&user.memory_id).await?.is_some());
@@ -1853,4 +1853,205 @@ fn make_memory_evidence_batch(
         }],
         created_at: OffsetDateTime::UNIX_EPOCH,
     })
+}
+
+#[tokio::test]
+async fn v0201_raw_fts_respects_disable_flag() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect_with_fts_recall_enabled(
+        &temp_sqlite_database_url("v0201-fts-off"),
+        false,
+    )
+    .await?;
+    store
+        .create_memory(make_workspace_memory("default", "signal", "signal"))
+        .await?;
+    let batch = store
+        .load_fts_recall_channel(RecallChannelRequest::for_query(raw_recall_query(8, 1)))
+        .await?;
+    assert!(batch.hits.is_empty());
+    assert_eq!(
+        batch.degraded_reason.map(|r| r.as_str()),
+        Some("fts_disabled")
+    );
+    assert!(!store
+        .load_keyword_recall_channel(RecallChannelRequest::for_query(raw_recall_query(8, 1)))
+        .await?
+        .hits
+        .is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0201_vector_update_invalidates_ready_index() -> Result<()> {
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("v0201-vector-stale")).await?;
+    let mut record = store
+        .create_memory(make_workspace_memory("default", "alpha", "alpha"))
+        .await?;
+    store.rebuild_committed_memory_vectors("default").await?;
+    assert_eq!(
+        store.inspect_memory_vector_index("default").await?,
+        MemoryVectorIndexState::Ready
+    );
+    record.title = "beta".into();
+    record.content = "beta".into();
+    store.update_memory(record).await?;
+    assert_eq!(
+        store.inspect_memory_vector_index("default").await?,
+        MemoryVectorIndexState::Stale
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0201_fts_title_has_greater_weight_than_body() -> Result<()> {
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("v0201-fts-weight")).await?;
+    let a = store
+        .create_memory(make_workspace_memory(
+            "default",
+            "signal filler",
+            "filler filler",
+        ))
+        .await?;
+    let b = store
+        .create_memory(make_workspace_memory(
+            "default",
+            "filler filler",
+            "signal filler",
+        ))
+        .await?;
+    let batch = store
+        .load_fts_recall_channel(RecallChannelRequest::for_query(raw_recall_query(8, 1)))
+        .await?;
+    let score = |id: &zen_agent_domain::MemoryId| {
+        batch
+            .hits
+            .iter()
+            .find(|h| &h.identity.0 == id)
+            .unwrap()
+            .score
+            .native_score_micros
+    };
+    assert!(score(&a.memory_id) > score(&b.memory_id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0201_vector_coverage_global_updates_moves_and_rebuild_rollback() -> Result<()> {
+    let url = temp_sqlite_database_url("v0201-vector-coverage");
+    let store = SqliteRuntimeStateStore::connect(&url).await?;
+    let mut user = store
+        .create_memory(MemoryRecord::new_user(
+            "alpha".into(),
+            "alpha".into(),
+            OffsetDateTime::UNIX_EPOCH,
+        ))
+        .await?;
+    let mut a = store
+        .create_memory(make_workspace_memory("default", "alpha", "alpha"))
+        .await?;
+    let mut b = store
+        .create_memory(make_workspace_memory("other", "alpha", "alpha"))
+        .await?;
+    store.rebuild_committed_memory_vectors("default").await?;
+    store.rebuild_committed_memory_vectors("other").await?;
+    let mut alpha_query = raw_recall_query(8, 1);
+    alpha_query.prompt = "alpha".into();
+    alpha_query.scopes.push(MemoryScope::User);
+    let batch = store
+        .load_vector_recall_channel(RecallChannelRequest::for_query(alpha_query))
+        .await?;
+    assert!(batch
+        .hits
+        .iter()
+        .any(|h| h.identity.0 == user.memory_id && h.score.index_revision == Some(2)));
+    user.content = "beta".into();
+    store.update_memory(user).await?;
+    for workspace in ["default", "other"] {
+        assert_eq!(
+            store.inspect_memory_vector_index(workspace).await?,
+            MemoryVectorIndexState::Stale
+        );
+    }
+    store.rebuild_committed_memory_vectors("default").await?;
+    assert_eq!(
+        store.inspect_memory_vector_index("default").await?,
+        MemoryVectorIndexState::Ready
+    );
+    a.workspace_id = Some("other".into());
+    store.update_memory(a).await?;
+    assert_eq!(
+        store.inspect_memory_vector_index("other").await?,
+        MemoryVectorIndexState::Stale
+    );
+    b.content = "beta".into();
+    store.update_memory(b).await?;
+    let pool = sqlx::SqlitePool::connect(&url).await?;
+    sqlx::query("CREATE TRIGGER reject_vector BEFORE INSERT ON memory_vector_index BEGIN SELECT RAISE(ABORT, 'fault'); END").execute(&pool).await?;
+    let revision: i64 = sqlx::query_scalar(
+        "SELECT rebuild_revision FROM memory_vector_index_metadata WHERE partition_key = 'USER'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert!(store
+        .rebuild_committed_memory_vectors("other")
+        .await
+        .is_err());
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT rebuild_revision FROM memory_vector_index_metadata WHERE partition_key = 'USER'").fetch_one(&pool).await?, revision);
+    sqlx::query("DROP TRIGGER reject_vector")
+        .execute(&pool)
+        .await?;
+    store.rebuild_committed_memory_vectors("other").await?;
+    store
+        .create_memory(make_workspace_memory("default", "beta", "beta"))
+        .await?;
+    assert_eq!(
+        store.inspect_memory_vector_index("default").await?,
+        MemoryVectorIndexState::Stale
+    );
+    sqlx::query("UPDATE memory_vector_index SET source_digest = NULL")
+        .execute(&pool)
+        .await?;
+    assert_eq!(
+        store.inspect_memory_vector_index("other").await?,
+        MemoryVectorIndexState::Stale
+    );
+    assert!(store
+        .load_vector_recall_channel(RecallChannelRequest::for_query(raw_recall_query(8, 1)))
+        .await?
+        .hits
+        .is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0201_partial_fts_coverage_keeps_keyword_and_does_not_backfill() -> Result<()> {
+    let url = temp_sqlite_database_url("v0201-partial-fts");
+    let store = SqliteRuntimeStateStore::connect(&url).await?;
+    store
+        .create_memory(make_workspace_memory("default", "signal", "signal"))
+        .await?;
+    let pool = sqlx::SqlitePool::connect(&url).await?;
+    sqlx::query("DELETE FROM memory_fts").execute(&pool).await?;
+    let batch = store
+        .load_fts_recall_channel(RecallChannelRequest::for_query(raw_recall_query(8, 1)))
+        .await?;
+    assert!(batch.hits.is_empty());
+    assert_eq!(
+        batch.degraded_reason.map(|r| r.as_str()),
+        Some("fts_index_not_ready")
+    );
+    assert!(!store
+        .load_keyword_recall_channel(RecallChannelRequest::for_query(raw_recall_query(8, 1)))
+        .await?
+        .hits
+        .is_empty());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM memory_fts")
+            .fetch_one(&pool)
+            .await?,
+        0
+    );
+    Ok(())
 }

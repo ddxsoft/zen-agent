@@ -383,6 +383,31 @@ pub struct MemoryVectorCandidate {
     pub memory_id: MemoryId,
     pub score: u32,
     pub index_revision: u64,
+    #[serde(default)]
+    pub source_digest: Option<String>,
+}
+
+/// Binds vector evidence to the exact authoritative source, before redaction.
+pub fn memory_vector_source_digest(record: &MemoryRecord) -> String {
+    let session = record
+        .session_id
+        .as_ref()
+        .map(|id| id.0.to_string())
+        .unwrap_or_default();
+    let workspace = record.workspace_id.as_deref().unwrap_or_default();
+    let mut hash = Sha256::new();
+    for field in [
+        "zen-agent.memory-vector-source.v1",
+        record.scope.as_str(),
+        workspace,
+        session.as_str(),
+        record.title.as_str(),
+        record.content.as_str(),
+    ] {
+        hash.update((field.len() as u64).to_be_bytes());
+        hash.update(field.as_bytes());
+    }
+    format!("{:x}", hash.finalize())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -12,8 +12,8 @@ pub const RAW_RECALL_IDENTITY_LIMIT_MAX: usize =
     RAW_RECALL_HIT_LIMIT_MAX * RAW_RECALL_CHANNEL_COUNT_MAX;
 pub const RAW_RECALL_MATCHED_TERM_LIMIT: usize = 32;
 pub const RAW_RECALL_MATCHED_TERM_BYTE_LIMIT: usize = 128;
-pub const RECALL_SCORING_REVISION_V1: u16 = 2;
-pub const RECALL_NATIVE_SCORE_REVISION_V1: u16 = 1;
+pub const RECALL_SCORING_REVISION_V1: u16 = 3;
+pub const RECALL_NATIVE_SCORE_REVISION_V1: u16 = 2;
 pub const RECALL_RELEVANCE_MAX_MILLIS: u16 = 1_000;
 pub const RECALL_SCOPE_BOOST_MAX_MILLIS: u16 = 30;
 
@@ -250,6 +250,8 @@ pub struct RecallChannelScore {
     pub score_revision: u16,
     pub matched_terms: Vec<String>,
     pub index_revision: Option<u64>,
+    #[serde(default)]
+    pub source_digest: Option<String>,
 }
 
 impl RecallChannelScore {
@@ -295,6 +297,8 @@ pub struct RecallChannelHit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecallChannelDegradedReason {
+    FtsDisabled,
+    FtsIndexNotReady,
     IoTimeout,
     IoFailure,
     PayloadLimitExceeded,
@@ -303,7 +307,9 @@ pub enum RecallChannelDegradedReason {
 }
 
 impl RecallChannelDegradedReason {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
+        Self::FtsDisabled,
+        Self::FtsIndexNotReady,
         Self::IoTimeout,
         Self::IoFailure,
         Self::PayloadLimitExceeded,
@@ -313,6 +319,8 @@ impl RecallChannelDegradedReason {
 
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::FtsDisabled => "fts_disabled",
+            Self::FtsIndexNotReady => "fts_index_not_ready",
             Self::IoTimeout => "io_timeout",
             Self::IoFailure => "io_failure",
             Self::PayloadLimitExceeded => "payload_limit_exceeded",
@@ -449,6 +457,7 @@ pub struct RecallSelectionOutput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecallDecisionReason {
+    VectorSourceChanged,
     Selected,
     DuplicateMerged,
     BelowRelevanceGate,
@@ -464,7 +473,8 @@ pub enum RecallDecisionReason {
 }
 
 impl RecallDecisionReason {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
+        Self::VectorSourceChanged,
         Self::Selected,
         Self::DuplicateMerged,
         Self::BelowRelevanceGate,
@@ -481,6 +491,7 @@ impl RecallDecisionReason {
 
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::VectorSourceChanged => "vector_source_changed",
             Self::Selected => "selected",
             Self::DuplicateMerged => "duplicate_merged",
             Self::BelowRelevanceGate => "below_relevance_gate",

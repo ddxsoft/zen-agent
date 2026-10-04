@@ -169,7 +169,7 @@ fn fused_recall_fixture() -> (MemoryRecallQuery, zen_agent_app::RecallFusionShad
     );
     let identity = MemoryIdentity(record.memory_id.clone());
     let request = RecallChannelRequest::for_query(query.clone());
-    let batches = vec![
+    let mut batches = vec![
         RecallChannelBatch {
             channel: RecallChannel::Fts,
             hits: vec![RecallChannelHit {
@@ -191,6 +191,8 @@ fn fused_recall_fixture() -> (MemoryRecallQuery, zen_agent_app::RecallFusionShad
             degraded_reason: None,
         },
     ];
+    batches[1].hits[0].score.source_digest =
+        Some(zen_agent_domain::memory_vector_source_digest(&record));
     let fusion = merge_recall_fusion_shadow(zen_agent_app::RecallFusionShadowInput {
         request,
         batches,
@@ -208,9 +210,10 @@ fn channel_score(
     zen_agent_domain::RecallChannelScore {
         channel,
         native_score_micros,
-        score_revision: 1,
+        score_revision: zen_agent_domain::RECALL_NATIVE_SCORE_REVISION_V1,
         matched_terms: vec!["qualified".to_owned()],
         index_revision,
+        source_digest: None,
     }
 }
 

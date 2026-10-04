@@ -33,6 +33,9 @@ use crate::memory::privacy::{evaluate_embedding_query_privacy, EmbeddingQueryPri
 use crate::memory::workflow::importance::{
     apply_importance_rerank, build_recall_candidate_boosts, MAX_IMPORTANCE_RERANK_CANDIDATES,
 };
+use crate::memory::workflow::recall_execution::{
+    MemoryVectorGateStatus, MemoryVectorPreflightFailure, OPTIONAL_RECALL_TIMEOUT,
+};
 use crate::memory::workflow::recall_fusion::execute_recall_fusion;
 use crate::memory::workflow::recall_scoring::{
     finalize_recall_selection, normalize_and_gate_recall_candidates, RecallScoreNormalizer,
@@ -127,51 +130,44 @@ impl PromptContextService {
             return Ok((fts_outcome, None, false));
         }
 
-        let memory_quality = fetch_workspace_memory_quality_snapshot(
-            self.deps.memories.as_ref(),
-            self.deps.memory_deposition.as_ref(),
-            &query.workspace_id,
-        )
-        .await?;
-        let query_privacy = evaluate_embedding_query_privacy(EmbeddingQueryPrivacyInput {
-            query_text: query.prompt.clone(),
-            remote: self.context_policy.remote_embedding_enabled,
-            policy: self.context_policy.clone(),
-            provider_boundary_ref: None,
-        });
-        let vector_index_available = match self.deps.vector_index.as_ref() {
-            Some(index) => matches!(
-                index
-                    .inspect_memory_vector_index(&query.workspace_id)
-                    .await?,
-                MemoryVectorIndexState::Ready
-            ),
-            None => false,
-        };
-        let gate = build_hybrid_recall_gate_decision(HybridRecallGateInput {
-            policy: self.context_policy.clone(),
-            memory_quality,
-            triage_evidence: self.deps.hybrid_triage_evidence.clone(),
-            privacy_allowed: query_privacy.allowed,
-            vector_index_available,
-        });
-        let vector_candidates = if gate.allowed {
+        let (mut gate, _) = self.vector_gate(&query).await;
+        let mut vector_candidates = if gate.allowed {
             Some(
-                self.deps
-                    .vector_index
-                    .as_ref()
-                    .expect("hybrid gate requires vector index port")
-                    .query_memory_vector_candidates(query.clone())
-                    .await,
+                tokio::time::timeout(
+                    OPTIONAL_RECALL_TIMEOUT,
+                    self.deps
+                        .vector_index
+                        .as_ref()
+                        .expect("allowed vector gate")
+                        .query_memory_vector_candidates(query.clone()),
+                )
+                .await
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("vector query timed out"))),
             )
         } else {
             None
         };
-        let candidate_records = if gate.allowed {
-            self.deps
-                .memories
-                .list_memories_for_context(&query.workspace_id, query.session_id.as_ref())
-                .await?
+        let candidate_records = if gate.allowed && matches!(vector_candidates, Some(Ok(_))) {
+            match tokio::time::timeout(
+                OPTIONAL_RECALL_TIMEOUT,
+                self.deps
+                    .memories
+                    .list_memories_for_context(&query.workspace_id, query.session_id.as_ref()),
+            )
+            .await
+            {
+                Ok(Ok(records)) => records,
+                _ => {
+                    gate.allowed = false;
+                    gate.degraded_reason = Some(
+                        zen_agent_domain::MemoryRecallDegradedReason::VectorProviderUnavailable,
+                    );
+                    gate.adapter_path_when_degraded =
+                        Some(zen_agent_domain::MemoryRecallAdapterPath::VectorDegradedToFts);
+                    vector_candidates = None;
+                    Vec::new()
+                }
+            }
         } else {
             Vec::new()
         };
@@ -190,43 +186,114 @@ impl PromptContextService {
         }
     }
 
+    async fn vector_gate(
+        &self,
+        query: &MemoryRecallQuery,
+    ) -> (crate::HybridRecallGateDecision, MemoryVectorGateStatus) {
+        use zen_agent_domain::{MemoryRecallAdapterPath, MemoryRecallDegradedReason as Reason};
+        use MemoryVectorGateStatus as Status;
+        let failed = |status, reason| {
+            (
+                crate::HybridRecallGateDecision {
+                    allowed: false,
+                    adapter_path_when_degraded: Some(MemoryRecallAdapterPath::VectorDegradedToFts),
+                    degraded_reason: Some(reason),
+                    evidence_ref: None,
+                    readiness_state: "unavailable".into(),
+                    policy_state: if self.context_policy.hybrid_recall_enabled {
+                        "enabled"
+                    } else {
+                        "disabled"
+                    }
+                    .into(),
+                    privacy_state: "not_evaluated".into(),
+                    index_state: "not_evaluated".into(),
+                },
+                status,
+            )
+        };
+        if !self.context_policy.hybrid_recall_enabled {
+            return failed(Status::DisabledByPolicy, Reason::VectorPolicyDisabled);
+        }
+        let privacy = evaluate_embedding_query_privacy(EmbeddingQueryPrivacyInput {
+            query_text: query.prompt.clone(),
+            remote: self.context_policy.remote_embedding_enabled,
+            policy: self.context_policy.clone(),
+            provider_boundary_ref: None,
+        });
+        if !privacy.allowed {
+            return failed(Status::PrivacyDenied, Reason::VectorPrivacyDenied);
+        }
+        let memory_quality = match tokio::time::timeout(
+            OPTIONAL_RECALL_TIMEOUT,
+            fetch_workspace_memory_quality_snapshot(
+                self.deps.memories.as_ref(),
+                self.deps.memory_deposition.as_ref(),
+                &query.workspace_id,
+            ),
+        )
+        .await
+        {
+            Ok(Ok(quality)) => quality,
+            Ok(Err(_)) => {
+                return failed(
+                    Status::PreflightFailed(MemoryVectorPreflightFailure::QualityUnavailable),
+                    Reason::VectorProviderUnavailable,
+                )
+            }
+            Err(_) => {
+                return failed(
+                    Status::PreflightFailed(MemoryVectorPreflightFailure::TimedOut),
+                    Reason::VectorProviderUnavailable,
+                )
+            }
+        };
+        let available = match self.deps.vector_index.as_ref() {
+            Some(index) => match tokio::time::timeout(
+                OPTIONAL_RECALL_TIMEOUT,
+                index.inspect_memory_vector_index(&query.workspace_id),
+            )
+            .await
+            {
+                Ok(Ok(state)) => state == MemoryVectorIndexState::Ready,
+                Ok(Err(_)) => {
+                    return failed(
+                        Status::PreflightFailed(MemoryVectorPreflightFailure::IndexUnavailable),
+                        Reason::VectorIndexUnavailable,
+                    )
+                }
+                Err(_) => {
+                    return failed(
+                        Status::PreflightFailed(MemoryVectorPreflightFailure::TimedOut),
+                        Reason::VectorIndexUnavailable,
+                    )
+                }
+            },
+            None => false,
+        };
+        let gate = build_hybrid_recall_gate_decision(HybridRecallGateInput {
+            policy: self.context_policy.clone(),
+            memory_quality,
+            triage_evidence: self.deps.hybrid_triage_evidence.clone(),
+            privacy_allowed: privacy.allowed,
+            vector_index_available: available,
+        });
+        let status = match gate.degraded_reason {
+            None => Status::Allowed,
+            Some(Reason::VectorReadinessNotMet) => Status::QualityNotReady,
+            Some(Reason::VectorTriageMissing) => Status::TriageMissing,
+            Some(Reason::VectorPrivacyDenied) => Status::PrivacyDenied,
+            _ => Status::IndexNotReady,
+        };
+        (gate, status)
+    }
+
     async fn recall_normalized_memories_for_prompt(
         &self,
         query: MemoryRecallQuery,
     ) -> Result<(MemoryRecallOutcome, Option<String>)> {
-        let include_vector = if self.context_policy.hybrid_recall_enabled {
-            let memory_quality = fetch_workspace_memory_quality_snapshot(
-                self.deps.memories.as_ref(),
-                self.deps.memory_deposition.as_ref(),
-                &query.workspace_id,
-            )
-            .await?;
-            let query_privacy = evaluate_embedding_query_privacy(EmbeddingQueryPrivacyInput {
-                query_text: query.prompt.clone(),
-                remote: self.context_policy.remote_embedding_enabled,
-                policy: self.context_policy.clone(),
-                provider_boundary_ref: None,
-            });
-            let vector_index_available = match self.deps.vector_index.as_ref() {
-                Some(index) => matches!(
-                    index
-                        .inspect_memory_vector_index(&query.workspace_id)
-                        .await?,
-                    MemoryVectorIndexState::Ready
-                ),
-                None => false,
-            };
-            build_hybrid_recall_gate_decision(HybridRecallGateInput {
-                policy: self.context_policy.clone(),
-                memory_quality,
-                triage_evidence: self.deps.hybrid_triage_evidence.clone(),
-                privacy_allowed: query_privacy.allowed,
-                vector_index_available,
-            })
-            .allowed
-        } else {
-            false
-        };
+        let (vector_gate, _) = self.vector_gate(&query).await;
+        let include_vector = vector_gate.allowed;
         let fusion = execute_recall_fusion(
             self.deps.memories.as_ref(),
             self.deps.vector_index.as_deref(),
@@ -248,7 +315,10 @@ impl PromptContextService {
                 },
             );
             return Ok((
-                normalized_candidates_to_outcome(selection, &fusion.report),
+                with_vector_gate(
+                    normalized_candidates_to_outcome(selection, &fusion.report),
+                    &vector_gate,
+                ),
                 None,
             ));
         }
@@ -289,10 +359,26 @@ impl PromptContextService {
             },
         );
         Ok((
-            normalized_candidates_to_outcome(selection, &fusion.report),
+            with_vector_gate(
+                normalized_candidates_to_outcome(selection, &fusion.report),
+                &vector_gate,
+            ),
             note,
         ))
     }
+}
+
+fn with_vector_gate(
+    mut outcome: MemoryRecallOutcome,
+    gate: &crate::HybridRecallGateDecision,
+) -> MemoryRecallOutcome {
+    if !gate.allowed
+        && gate.degraded_reason
+            != Some(zen_agent_domain::MemoryRecallDegradedReason::VectorPolicyDisabled)
+    {
+        outcome.diagnostics.degraded_reason = gate.degraded_reason;
+    }
+    outcome
 }
 
 #[async_trait]
@@ -1267,6 +1353,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn v0201_quality_failure_preserves_lexical_recall() -> Result<()> {
+        for policy in [
+            RecallRolloutPolicy::default(),
+            RecallRolloutPolicy::release_default(),
+            RecallRolloutPolicy {
+                configured_mode: RecallRolloutMode::ReleaseDefault,
+                canary_basis_points: 0,
+                kill_switch: true,
+            },
+        ] {
+            let record = MemoryRecord::new_workspace(
+                "workspace-1".into(),
+                "release".into(),
+                "release signal".into(),
+                OffsetDateTime::UNIX_EPOCH,
+            );
+            let result = MemoryRecallResult {
+                record,
+                score: 42,
+                reason: zen_agent_domain::MemoryRecallReason::ContentTermMatch,
+                matched_terms: vec!["release".into()],
+                degraded_reason: None,
+                score_breakdown: None,
+            };
+            let mut store = FakeMemoryStore::with_recall_results(vec![result]);
+            store.quality_error = true;
+            let mut service = prompt_context_service_with_rollout(Arc::new(store), policy);
+            service.context_policy.hybrid_recall_enabled = true;
+            let (outcome, _, _) = service
+                .recall_memories_for_prompt(MemoryRecallQuery {
+                    workspace_id: "workspace-1".into(),
+                    session_id: None,
+                    scopes: vec![zen_agent_domain::MemoryScope::Workspace],
+                    prompt: "release".into(),
+                    limit: 8,
+                    char_budget: 4096,
+                    min_score: Some(1),
+                    now: OffsetDateTime::UNIX_EPOCH,
+                })
+                .await?;
+            assert_eq!(outcome.results.len(), 1);
+            assert!(outcome.diagnostics.degraded_reason.is_some());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn prompt_context_sources_use_selective_memory_recall() -> Result<()> {
         let session_id = SessionId(Uuid::new_v4());
         let expected_memory = MemoryRecord::new_session(
@@ -1757,6 +1890,7 @@ mod tests {
         memories: Vec<MemoryRecord>,
         recall_results: Vec<MemoryRecallResult>,
         recall_error: Option<String>,
+        quality_error: bool,
         last_request: Mutex<Option<(String, Option<SessionId>)>>,
         last_recall_query: Mutex<Option<MemoryRecallQuery>>,
         raw_fts_calls: AtomicUsize,
@@ -1768,6 +1902,7 @@ mod tests {
                 memories: Vec::new(),
                 recall_results,
                 recall_error: None,
+                quality_error: false,
                 last_request: Mutex::new(None),
                 last_recall_query: Mutex::new(None),
                 raw_fts_calls: AtomicUsize::new(0),
@@ -1779,6 +1914,7 @@ mod tests {
                 memories: Vec::new(),
                 recall_results: Vec::new(),
                 recall_error: Some(message.to_string()),
+                quality_error: false,
                 last_request: Mutex::new(None),
                 last_recall_query: Mutex::new(None),
                 raw_fts_calls: AtomicUsize::new(0),
@@ -1819,9 +1955,10 @@ mod tests {
                         score: RecallChannelScore {
                             channel: RecallChannel::Fts,
                             native_score_micros: i64::from(result.score) * 1_000,
-                            score_revision: 1,
+                            score_revision: zen_agent_domain::RECALL_NATIVE_SCORE_REVISION_V1,
                             matched_terms: result.matched_terms.clone(),
                             index_revision: None,
+                            source_digest: None,
                         },
                     })
                     .collect(),
@@ -1908,6 +2045,9 @@ mod tests {
             _until: OffsetDateTime,
             _limit: u32,
         ) -> Result<Vec<MemoryQualityRecallEvent>> {
+            if self.quality_error {
+                anyhow::bail!("quality unavailable");
+            }
             Ok(Vec::new())
         }
 

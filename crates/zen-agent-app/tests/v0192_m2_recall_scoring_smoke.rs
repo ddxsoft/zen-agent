@@ -323,7 +323,10 @@ fn finalize_adapts_selected_candidates_to_revision_two_legacy_outcome() {
         .score_breakdown
         .as_ref()
         .expect("breakdown");
-    assert_eq!(breakdown.scoring_version, 2);
+    assert_eq!(
+        breakdown.scoring_version,
+        zen_agent_domain::RECALL_SCORING_REVISION_V1
+    );
     assert_eq!(breakdown.normalized_score_component, Some(700));
     assert_eq!(outcome.diagnostics.selected_count, 1);
 }
@@ -332,9 +335,10 @@ fn score(channel: RecallChannel, native_score_micros: i64) -> RecallChannelScore
     RecallChannelScore {
         channel,
         native_score_micros,
-        score_revision: 1,
+        score_revision: zen_agent_domain::RECALL_NATIVE_SCORE_REVISION_V1,
         matched_terms: Vec::new(),
         index_revision: (channel == RecallChannel::Vector).then_some(1),
+        source_digest: None,
     }
 }
 

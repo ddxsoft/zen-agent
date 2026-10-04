@@ -74,6 +74,10 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         .execute(&mut *tx)
         .await?;
 
+        sqlx::query("DELETE FROM memory_vector_index WHERE memory_id = ?1")
+            .bind(memory.memory_id.0.to_string())
+            .execute(&mut *tx)
+            .await?;
         sync_memory_fts_row(&mut tx, &memory).await?;
         tx.commit().await?;
 
@@ -111,8 +115,11 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
             .join(" OR ");
         let rows = tokio::time::timeout(
             RAW_RECALL_IO_TIMEOUT,
-            sqlx::query(
-                "SELECT memories.memory_id, memories.title, memories.content, bm25(memory_fts, 4.0, 1.0) AS rank FROM memory_fts JOIN memories ON memory_fts.memory_id = memories.memory_id WHERE memory_fts MATCH ?1 AND ((?4 = 1 AND memories.scope = 'USER') OR (?5 = 1 AND memories.scope = 'WORKSPACE' AND memories.workspace_id = ?2) OR (?6 = 1 AND memories.scope = 'SESSION' AND memories.workspace_id = ?2 AND memories.session_id = ?3)) ORDER BY rank ASC, memories.memory_id ASC LIMIT ?7",
+            async {
+                if !self.fts_recall_enabled { return Ok::<_, anyhow::Error>(None); }
+                if !self.memory_fts_is_ready().await? { return Ok(Some(Err(()))); }
+                let rows = sqlx::query(
+                "SELECT memories.memory_id, memories.title, memories.content, bm25(memory_fts, 0.0, 4.0, 1.0) AS rank FROM memory_fts JOIN memories ON memory_fts.memory_id = memories.memory_id WHERE memory_fts MATCH ?1 AND ((?4 = 1 AND memories.scope = 'USER') OR (?5 = 1 AND memories.scope = 'WORKSPACE' AND memories.workspace_id = ?2) OR (?6 = 1 AND memories.scope = 'SESSION' AND memories.workspace_id = ?2 AND memories.session_id = ?3)) ORDER BY rank ASC, memories.memory_id ASC LIMIT ?7",
             )
             .bind(match_query)
             .bind(&request.query.workspace_id)
@@ -121,11 +128,25 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
             .bind(request.query.scopes.contains(&MemoryScope::Workspace))
             .bind(request.query.scopes.contains(&MemoryScope::Session))
             .bind(request.hit_limit.saturating_add(1) as i64)
-            .fetch_all(&self.pool),
+            .fetch_all(&self.pool).await?;
+                Ok(Some(Ok(rows)))
+            },
         )
         .await
         .map_err(|_| anyhow!("raw FTS recall timed out"))??;
 
+        let rows = match rows {
+            Some(Ok(rows)) => rows,
+            missing => {
+                let mut batch = empty_recall_channel_batch(RecallChannel::Fts);
+                batch.degraded_reason = Some(if missing.is_none() {
+                    RecallChannelDegradedReason::FtsDisabled
+                } else {
+                    RecallChannelDegradedReason::FtsIndexNotReady
+                });
+                return Ok(batch);
+            }
+        };
         let scanned_count = saturating_u32(rows.len());
         let mut hits = rows
             .into_iter()
@@ -139,7 +160,7 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
                     score: RecallChannelScore {
                         channel: RecallChannel::Fts,
                         native_score_micros: fts_native_score_micros(row.get::<f64, _>("rank"))?,
-                        score_revision: 1,
+                        score_revision: zen_agent_domain::RECALL_NATIVE_SCORE_REVISION_V1,
                         matched_terms: terms
                             .iter()
                             .filter(|term| {
@@ -151,6 +172,7 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
                             .cloned()
                             .collect(),
                         index_revision: None,
+                        source_digest: None,
                     },
                 })
             })
@@ -218,9 +240,10 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
                     score: RecallChannelScore {
                         channel: RecallChannel::Keyword,
                         native_score_micros,
-                        score_revision: 1,
+                        score_revision: zen_agent_domain::RECALL_NATIVE_SCORE_REVISION_V1,
                         matched_terms,
                         index_revision: None,
+                        source_digest: None,
                     },
                 });
             }
@@ -579,7 +602,7 @@ impl SqliteRuntimeStateStore {
             .collect::<Vec<_>>()
             .join(" OR ");
         let rows = sqlx::query(
-            "SELECT memories.memory_id, memories.workspace_id, memories.scope, memories.session_id, memories.source_task_id, memories.title, memories.content, memories.created_at, memories.updated_at, bm25(memory_fts, 4.0, 1.0) AS rank FROM memory_fts JOIN memories ON memory_fts.memory_id = memories.memory_id WHERE memory_fts MATCH ?1 AND (memories.scope = 'USER' OR (memories.scope = 'WORKSPACE' AND memories.workspace_id = ?2) OR (memories.scope = 'SESSION' AND memories.workspace_id = ?2 AND memories.session_id = ?3))",
+            "SELECT memories.memory_id, memories.workspace_id, memories.scope, memories.session_id, memories.source_task_id, memories.title, memories.content, memories.created_at, memories.updated_at, bm25(memory_fts, 0.0, 4.0, 1.0) AS rank FROM memory_fts JOIN memories ON memory_fts.memory_id = memories.memory_id WHERE memory_fts MATCH ?1 AND (memories.scope = 'USER' OR (memories.scope = 'WORKSPACE' AND memories.workspace_id = ?2) OR (memories.scope = 'SESSION' AND memories.workspace_id = ?2 AND memories.session_id = ?3))",
         ).bind(match_query).bind(&query.workspace_id).bind(query.session_id.as_ref().map(|id| id.0.to_string())).fetch_all(&self.pool).await?;
         let mut results = rows
             .into_iter()
@@ -621,22 +644,34 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
         &self,
         workspace_id: &str,
     ) -> Result<MemoryVectorIndexState> {
-        let total = sqlx::query(
-            "SELECT COUNT(*) AS count FROM memory_vector_index WHERE scope = 'USER' OR (scope = 'WORKSPACE' AND workspace_id = ?1)",
-        )
-        .bind(workspace_id)
-        .fetch_one(&self.pool)
-        .await?
-        .get::<i64, _>("count");
-        Ok(if total == 0 {
+        let mut tx = self.pool.begin().await?;
+        let rows = sqlx::query("SELECT m.*, v.source_digest, v.scope AS vector_scope, v.workspace_id AS vector_workspace FROM memories m LEFT JOIN memory_vector_index v ON m.memory_id = v.memory_id WHERE m.scope = 'USER' OR (m.scope = 'WORKSPACE' AND m.workspace_id = ?1)")
+            .bind(workspace_id).fetch_all(&mut *tx).await?;
+        let metadata = sqlx::query("SELECT partition_key FROM memory_vector_index_metadata WHERE partition_key = 'USER' OR partition_key = ?1")
+            .bind(format!("WORKSPACE:{workspace_id}")).fetch_all(&mut *tx).await?;
+        let old_count = sqlx::query("SELECT COUNT(*) AS count FROM memory_vector_index WHERE scope = 'USER' OR (scope = 'WORKSPACE' AND workspace_id = ?1)")
+            .bind(workspace_id).fetch_one(&mut *tx).await?.get::<i64, _>("count");
+        let mut complete = true;
+        for row in &rows {
+            let record = map_memory_row_ref(&row)?;
+            complete &= row.get::<Option<String>, _>("source_digest").as_deref()
+                == Some(zen_agent_domain::memory_vector_source_digest(&record).as_str());
+            complete &= row.get::<Option<String>, _>("vector_scope").as_deref()
+                == Some(record.scope.as_str());
+            complete &= row.get::<Option<String>, _>("vector_workspace") == record.workspace_id;
+        }
+        tx.commit().await?;
+        Ok(if metadata.is_empty() && old_count == 0 {
             MemoryVectorIndexState::Empty
+        } else if !complete {
+            MemoryVectorIndexState::Stale
         } else {
             MemoryVectorIndexState::Ready
         })
     }
 
     async fn rebuild_committed_memory_vectors(&self, workspace_id: &str) -> Result<u32> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("DELETE FROM memory_vector_index WHERE scope = 'USER' OR (scope = 'WORKSPACE' AND workspace_id = ?1)")
             .bind(workspace_id)
             .execute(&mut *tx)
@@ -651,18 +686,25 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
             .into_iter()
             .map(map_memory_row)
             .collect::<Result<Vec<_>>>()?;
+        let mut revisions = std::collections::HashMap::new();
+        for partition in ["USER".to_owned(), format!("WORKSPACE:{workspace_id}")] {
+            let row = sqlx::query("INSERT INTO memory_vector_index_metadata(partition_key, rebuild_revision, updated_at) VALUES (?1, 1, ?2) ON CONFLICT(partition_key) DO UPDATE SET rebuild_revision = rebuild_revision + 1, updated_at = excluded.updated_at RETURNING rebuild_revision")
+                .bind(&partition).bind(format_timestamp(OffsetDateTime::now_utc())?).fetch_one(&mut *tx).await?;
+            revisions.insert(partition, row.get::<i64, _>("rebuild_revision"));
+        }
         for record in &records {
             let terms =
                 tokenize_recall_prompt(&format!("{} {}", record.title, record.content)).join(" ");
             sqlx::query(
-                "INSERT OR REPLACE INTO memory_vector_index (memory_id, workspace_id, scope, index_revision, content_terms, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT OR REPLACE INTO memory_vector_index (memory_id, workspace_id, scope, index_revision, content_terms, updated_at, source_digest) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )
             .bind(record.memory_id.0.to_string())
             .bind(record.workspace_id.clone())
             .bind(record.scope.as_str())
-            .bind(1_i64)
+            .bind(revisions[&if record.scope == MemoryScope::User { "USER".to_owned() } else { format!("WORKSPACE:{workspace_id}") }])
             .bind(terms)
             .bind(format_timestamp(OffsetDateTime::now_utc())?)
+            .bind(zen_agent_domain::memory_vector_source_digest(record))
             .execute(&mut *tx)
             .await?;
         }
@@ -675,45 +717,23 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
         query: MemoryRecallQuery,
     ) -> Result<Vec<MemoryVectorCandidate>> {
         query.validate()?;
-        let query_terms = tokenize_recall_prompt(&query.prompt);
-        if query_terms.is_empty() {
-            return Ok(Vec::new());
-        }
-        let rows = sqlx::query(
-            "SELECT memory_id, index_revision, content_terms FROM memory_vector_index WHERE scope = 'USER' OR (scope = 'WORKSPACE' AND workspace_id = ?1)",
-        )
-        .bind(&query.workspace_id)
-        .fetch_all(&self.pool)
-        .await?;
-        let mut candidates = Vec::new();
-        for row in rows {
-            let content_terms = row.get::<String, _>("content_terms");
-            let terms = content_terms.split_whitespace().collect::<HashSet<_>>();
-            let overlap = query_terms
-                .iter()
-                .filter(|term| terms.contains(term.as_str()))
-                .count() as u32;
-            if overlap == 0 {
-                continue;
-            }
-            let score = (overlap * 100).min(1_000);
-            if score < query.min_score.unwrap_or(1) {
-                continue;
-            }
-            candidates.push(MemoryVectorCandidate {
-                memory_id: MemoryId(Uuid::parse_str(row.get::<&str, _>("memory_id"))?),
-                score,
-                index_revision: row.get::<i64, _>("index_revision") as u64,
-            });
-        }
-        candidates.sort_by(|left, right| {
-            right
-                .score
-                .cmp(&left.score)
-                .then_with(|| left.memory_id.0.cmp(&right.memory_id.0))
-        });
-        candidates.truncate(query.limit);
-        Ok(candidates)
+        let batch = self
+            .load_vector_recall_channel(RecallChannelRequest::for_query(query.clone()))
+            .await?;
+        Ok(batch
+            .hits
+            .into_iter()
+            .filter(|hit| {
+                hit.score.native_score_micros / 1000 >= i64::from(query.min_score.unwrap_or(1))
+            })
+            .take(query.limit)
+            .map(|hit| MemoryVectorCandidate {
+                memory_id: hit.identity.0,
+                score: (hit.score.native_score_micros / 1000) as u32,
+                index_revision: hit.score.index_revision.unwrap_or_default(),
+                source_digest: hit.score.source_digest,
+            })
+            .collect())
     }
 
     async fn delete_memory_vector_index(&self, workspace_id: &str) -> Result<u32> {
@@ -738,7 +758,7 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
         let rows = tokio::time::timeout(
             RAW_RECALL_IO_TIMEOUT,
             sqlx::query(
-                "SELECT memory_id, index_revision, content_terms FROM memory_vector_index WHERE (?2 = 1 AND scope = 'USER') OR (?3 = 1 AND scope = 'WORKSPACE' AND workspace_id = ?1) ORDER BY memory_id ASC LIMIT ?4",
+                "SELECT m.*, v.index_revision, v.content_terms, v.source_digest FROM memory_vector_index v JOIN memories m ON v.memory_id = m.memory_id AND v.scope = m.scope AND v.workspace_id IS m.workspace_id WHERE (?2 = 1 AND m.scope = 'USER') OR (?3 = 1 AND m.scope = 'WORKSPACE' AND m.workspace_id = ?1) ORDER BY m.memory_id ASC LIMIT ?4",
             )
             .bind(&request.query.workspace_id)
             .bind(request.query.scopes.contains(&MemoryScope::User))
@@ -755,6 +775,13 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
         let mut payload_limited = false;
         let mut hits = Vec::new();
         for row in rows.into_iter().take(RAW_VECTOR_SCAN_LIMIT) {
+            let record = map_memory_row_ref(&row)?;
+            let source_digest = row.get::<Option<String>, _>("source_digest");
+            if source_digest.as_deref()
+                != Some(zen_agent_domain::memory_vector_source_digest(&record).as_str())
+            {
+                continue;
+            }
             let content_terms = row.get::<&str, _>("content_terms");
             if payload_bytes.saturating_add(content_terms.len()) > RAW_RECALL_PAYLOAD_BYTE_LIMIT {
                 payload_limited = true;
@@ -785,9 +812,10 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
                 score: RecallChannelScore {
                     channel: RecallChannel::Vector,
                     native_score_micros: i64::from(overlap) * 100_000,
-                    score_revision: 1,
+                    score_revision: zen_agent_domain::RECALL_NATIVE_SCORE_REVISION_V1,
                     matched_terms: evidence,
                     index_revision: Some(index_revision),
+                    source_digest,
                 },
             });
         }
@@ -1918,6 +1946,10 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
 }
 
 fn map_memory_row(row: sqlx::sqlite::SqliteRow) -> Result<MemoryRecord> {
+    map_memory_row_ref(&row)
+}
+
+fn map_memory_row_ref(row: &sqlx::sqlite::SqliteRow) -> Result<MemoryRecord> {
     Ok(MemoryRecord {
         memory_id: MemoryId(Uuid::parse_str(row.get::<&str, _>("memory_id"))?),
         workspace_id: row.get("workspace_id"),
@@ -2314,6 +2346,10 @@ async fn insert_memory_tx(
     .execute(&mut **tx)
     .await?;
 
+    sqlx::query("DELETE FROM memory_vector_index WHERE memory_id = ?1")
+        .bind(memory.memory_id.0.to_string())
+        .execute(&mut **tx)
+        .await?;
     sync_memory_fts_row(tx, memory).await?;
     Ok(())
 }

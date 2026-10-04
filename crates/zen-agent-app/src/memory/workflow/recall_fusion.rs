@@ -51,12 +51,24 @@ pub async fn execute_recall_fusion(
     let started = Instant::now();
     let request = RecallChannelRequest::for_query(query.clone());
     let (fts, keyword, vector) = tokio::join!(
-        memory_store.load_fts_recall_channel(request.clone()),
-        memory_store.load_keyword_recall_channel(request.clone()),
+        bounded_channel(
+            RecallChannel::Fts,
+            memory_store.load_fts_recall_channel(request.clone())
+        ),
+        bounded_channel(
+            RecallChannel::Keyword,
+            memory_store.load_keyword_recall_channel(request.clone())
+        ),
         async {
             if include_vector {
                 match vector_store {
-                    Some(store) => Some(store.load_vector_recall_channel(request.clone()).await),
+                    Some(store) => Some(
+                        bounded_channel(
+                            RecallChannel::Vector,
+                            store.load_vector_recall_channel(request.clone()),
+                        )
+                        .await,
+                    ),
                     None => None,
                 }
             } else {
@@ -77,11 +89,14 @@ pub async fn execute_recall_fusion(
         .collect::<Vec<_>>();
     identities.sort();
     identities.dedup();
-    let (authoritative_records, authoritative_store_degraded) = memory_store
-        .resolve_recall_records(&query, &identities)
-        .await
-        .map(|records| (records, false))
-        .unwrap_or_else(|_| (Vec::new(), true));
+    let (authoritative_records, authoritative_store_degraded) = tokio::time::timeout(
+        super::recall_execution::OPTIONAL_RECALL_TIMEOUT,
+        memory_store.resolve_recall_records(&query, &identities),
+    )
+    .await
+    .unwrap_or_else(|_| Err(anyhow::anyhow!("authoritative recall timed out")))
+    .map(|records| (records, false))
+    .unwrap_or_else(|_| (Vec::new(), true));
     let mut shadow = merge_recall_fusion_shadow(RecallFusionShadowInput {
         request,
         batches,
@@ -149,7 +164,7 @@ pub fn merge_recall_fusion_shadow(input: RecallFusionShadowInput) -> RecallFusio
     }
 
     let mut candidates = Vec::new();
-    for (identity, channel_scores) in scores {
+    for (identity, mut channel_scores) in scores {
         if input.authoritative_store_degraded {
             increment_reason(
                 &mut reasons,
@@ -172,6 +187,19 @@ pub fn merge_recall_fusion_shadow(input: RecallFusionShadowInput) -> RecallFusio
                 RecallDecisionReason::AuthoritativeRecordMissing,
                 1,
             );
+            continue;
+        }
+        if channel_scores
+            .get(&RecallChannel::Vector)
+            .is_some_and(|score| {
+                score.source_digest.as_deref()
+                    != Some(zen_agent_domain::memory_vector_source_digest(&record).as_str())
+            })
+        {
+            channel_scores.remove(&RecallChannel::Vector);
+            increment_reason(&mut reasons, RecallDecisionReason::VectorSourceChanged, 1);
+        }
+        if channel_scores.is_empty() {
             continue;
         }
         candidates.push(RecallCandidate::unscored_shadow(
@@ -218,6 +246,23 @@ fn score_preference(left: &RecallChannelScore, right: &RecallChannelScore) -> st
         .then_with(|| left.score_revision.cmp(&right.score_revision))
         .then_with(|| left.index_revision.cmp(&right.index_revision))
         .then_with(|| left.matched_terms.cmp(&right.matched_terms))
+}
+
+async fn bounded_channel(
+    channel: RecallChannel,
+    future: impl std::future::Future<Output = anyhow::Result<RecallChannelBatch>>,
+) -> anyhow::Result<RecallChannelBatch> {
+    tokio::time::timeout(super::recall_execution::OPTIONAL_RECALL_TIMEOUT, future)
+        .await
+        .unwrap_or_else(|_| {
+            Ok(RecallChannelBatch {
+                channel,
+                hits: Vec::new(),
+                scanned_count: 0,
+                truncated: false,
+                degraded_reason: Some(RecallChannelDegradedReason::IoTimeout),
+            })
+        })
 }
 
 fn channel_result_or_degraded(

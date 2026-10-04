@@ -238,9 +238,10 @@ fn plan_normalized_fixture(
             score: RecallChannelScore {
                 channel: RecallChannel::Fts,
                 native_score_micros: i64::from(result.score) * 1_000,
-                score_revision: 1,
+                score_revision: zen_agent_domain::RECALL_NATIVE_SCORE_REVISION_V1,
                 matched_terms: result.matched_terms.clone(),
                 index_revision: None,
+                source_digest: None,
             },
         })
         .collect::<Vec<_>>();
@@ -251,9 +252,10 @@ fn plan_normalized_fixture(
             score: RecallChannelScore {
                 channel: RecallChannel::Vector,
                 native_score_micros: i64::from(candidate.score) * 1_000,
-                score_revision: 1,
+                score_revision: zen_agent_domain::RECALL_NATIVE_SCORE_REVISION_V1,
                 matched_terms: Vec::new(),
                 index_revision: Some(1),
+                source_digest: Some(zen_agent_domain::memory_vector_source_digest(record)),
             },
         })
         .collect::<Vec<_>>();
@@ -359,6 +361,9 @@ fn vector_hit(
             memory_id: memory_id.clone(),
             score,
             index_revision: 1,
+            source_digest: Some(zen_agent_domain::memory_vector_source_digest(
+                &workspace_record(memory_id.clone(), 'v', content_bytes),
+            )),
         },
         workspace_record(memory_id, 'v', content_bytes),
     )
@@ -516,9 +521,10 @@ impl RawRecallFake {
                         score: RecallChannelScore {
                             channel,
                             native_score_micros: 100,
-                            score_revision: 1,
+                            score_revision: zen_agent_domain::RECALL_NATIVE_SCORE_REVISION_V1,
                             matched_terms: vec!["release".to_owned()],
                             index_revision: (channel == RecallChannel::Vector).then_some(1),
+                            source_digest: None,
                         },
                     }
                 })

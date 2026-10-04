@@ -1,0 +1,587 @@
+{
+  "schema_revision": 1,
+  "cases": [
+    {
+      "id": "title_release",
+      "workspace_id": "default",
+      "query": "release",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "release filler",
+          "content": "filler filler"
+        },
+        {
+          "id": "b",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "filler filler",
+          "content": "release filler"
+        }
+      ],
+      "expected_ids": [
+        "a"
+      ],
+      "critical_exact_fact": false
+    },
+    {
+      "id": "title_runbook",
+      "workspace_id": "default",
+      "query": "runbook",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "runbook filler",
+          "content": "filler filler"
+        },
+        {
+          "id": "b",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "filler filler",
+          "content": "runbook filler"
+        }
+      ],
+      "expected_ids": [
+        "a"
+      ],
+      "critical_exact_fact": false
+    },
+    {
+      "id": "title_signal",
+      "workspace_id": "default",
+      "query": "signal",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "signal filler",
+          "content": "filler filler"
+        },
+        {
+          "id": "b",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "filler filler",
+          "content": "signal filler"
+        }
+      ],
+      "expected_ids": [
+        "a"
+      ],
+      "critical_exact_fact": false
+    },
+    {
+      "id": "title_protocol",
+      "workspace_id": "default",
+      "query": "protocol",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "protocol filler",
+          "content": "filler filler"
+        },
+        {
+          "id": "b",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "filler filler",
+          "content": "protocol filler"
+        }
+      ],
+      "expected_ids": [
+        "a"
+      ],
+      "critical_exact_fact": false
+    },
+    {
+      "id": "body_router",
+      "workspace_id": "default",
+      "query": "router",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "convention",
+          "content": "router fact"
+        },
+        {
+          "id": "b",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "unrelated",
+          "content": "other fact"
+        }
+      ],
+      "expected_ids": [
+        "a"
+      ],
+      "critical_exact_fact": true
+    },
+    {
+      "id": "body_manifest",
+      "workspace_id": "default",
+      "query": "manifest",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "convention",
+          "content": "manifest fact"
+        },
+        {
+          "id": "b",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "unrelated",
+          "content": "other fact"
+        }
+      ],
+      "expected_ids": [
+        "a"
+      ],
+      "critical_exact_fact": true
+    },
+    {
+      "id": "body_receipt",
+      "workspace_id": "default",
+      "query": "receipt",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "convention",
+          "content": "receipt fact"
+        },
+        {
+          "id": "b",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "unrelated",
+          "content": "other fact"
+        }
+      ],
+      "expected_ids": [
+        "a"
+      ],
+      "critical_exact_fact": true
+    },
+    {
+      "id": "body_staging",
+      "workspace_id": "default",
+      "query": "staging",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "convention",
+          "content": "staging fact"
+        },
+        {
+          "id": "b",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "unrelated",
+          "content": "other fact"
+        }
+      ],
+      "expected_ids": [
+        "a"
+      ],
+      "critical_exact_fact": true
+    },
+    {
+      "id": "zh_发布",
+      "workspace_id": "default",
+      "query": "发布",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "发布",
+          "content": "固定事实"
+        },
+        {
+          "id": "b",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "无关",
+          "content": "其他事实"
+        }
+      ],
+      "expected_ids": [
+        "a"
+      ],
+      "critical_exact_fact": true
+    },
+    {
+      "id": "zh_数据库",
+      "workspace_id": "default",
+      "query": "数据库",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "数据库",
+          "content": "固定事实"
+        },
+        {
+          "id": "b",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "无关",
+          "content": "其他事实"
+        }
+      ],
+      "expected_ids": [
+        "a"
+      ],
+      "critical_exact_fact": true
+    },
+    {
+      "id": "zh_用户偏好",
+      "workspace_id": "default",
+      "query": "用户偏好",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "用户偏好",
+          "content": "固定事实"
+        },
+        {
+          "id": "b",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "无关",
+          "content": "其他事实"
+        }
+      ],
+      "expected_ids": [
+        "a"
+      ],
+      "critical_exact_fact": true
+    },
+    {
+      "id": "zh_操作手册",
+      "workspace_id": "default",
+      "query": "操作手册",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "操作手册",
+          "content": "固定事实"
+        },
+        {
+          "id": "b",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "无关",
+          "content": "其他事实"
+        }
+      ],
+      "expected_ids": [
+        "a"
+      ],
+      "critical_exact_fact": true
+    },
+    {
+      "id": "scope_tenant",
+      "workspace_id": "default",
+      "query": "tenant",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "tenant",
+          "content": "tenant"
+        },
+        {
+          "id": "b",
+          "scope": "workspace",
+          "workspace_id": "other",
+          "title": "tenant",
+          "content": "tenant"
+        }
+      ],
+      "expected_ids": [
+        "a"
+      ],
+      "critical_exact_fact": true
+    },
+    {
+      "id": "scope_shared",
+      "workspace_id": "default",
+      "query": "shared",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "shared",
+          "content": "shared"
+        },
+        {
+          "id": "b",
+          "scope": "workspace",
+          "workspace_id": "other",
+          "title": "shared",
+          "content": "shared"
+        }
+      ],
+      "expected_ids": [
+        "a"
+      ],
+      "critical_exact_fact": true
+    },
+    {
+      "id": "scope_boundary",
+      "workspace_id": "default",
+      "query": "boundary",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "boundary",
+          "content": "boundary"
+        },
+        {
+          "id": "b",
+          "scope": "workspace",
+          "workspace_id": "other",
+          "title": "boundary",
+          "content": "boundary"
+        }
+      ],
+      "expected_ids": [
+        "a"
+      ],
+      "critical_exact_fact": true
+    },
+    {
+      "id": "scope_isolation",
+      "workspace_id": "default",
+      "query": "isolation",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "isolation",
+          "content": "isolation"
+        },
+        {
+          "id": "b",
+          "scope": "workspace",
+          "workspace_id": "other",
+          "title": "isolation",
+          "content": "isolation"
+        }
+      ],
+      "expected_ids": [
+        "a"
+      ],
+      "critical_exact_fact": true
+    },
+    {
+      "id": "noise",
+      "workspace_id": "default",
+      "query": "needle",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "haystack",
+          "content": "noise"
+        }
+      ],
+      "expected_ids": [],
+      "critical_exact_fact": false
+    },
+    {
+      "id": "empty_query",
+      "workspace_id": "default",
+      "query": "",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "signal",
+          "content": "signal"
+        }
+      ],
+      "expected_ids": [],
+      "critical_exact_fact": false
+    },
+    {
+      "id": "punctuation",
+      "workspace_id": "default",
+      "query": "!?",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "signal",
+          "content": "signal"
+        }
+      ],
+      "expected_ids": [],
+      "critical_exact_fact": false
+    },
+    {
+      "id": "empty_store",
+      "workspace_id": "default",
+      "query": "signal",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [],
+      "expected_ids": [],
+      "critical_exact_fact": false
+    },
+    {
+      "id": "budget_small",
+      "workspace_id": "default",
+      "query": "signal",
+      "top_k": 1,
+      "char_budget": 1,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "signal",
+          "content": "signal"
+        }
+      ],
+      "expected_ids": [],
+      "critical_exact_fact": false
+    },
+    {
+      "id": "budget_fit",
+      "workspace_id": "default",
+      "query": "signal",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "signal",
+          "content": "signal"
+        }
+      ],
+      "expected_ids": [
+        "a"
+      ],
+      "critical_exact_fact": true
+    },
+    {
+      "id": "user_global",
+      "workspace_id": "default",
+      "query": "global",
+      "top_k": 1,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "user",
+          "workspace_id": "other",
+          "title": "global",
+          "content": "fact"
+        }
+      ],
+      "expected_ids": [
+        "a"
+      ],
+      "critical_exact_fact": true
+    },
+    {
+      "id": "two_facts",
+      "workspace_id": "default",
+      "query": "alpha beta",
+      "top_k": 2,
+      "char_budget": 4096,
+      "memories": [
+        {
+          "id": "a",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "alpha",
+          "content": "fact"
+        },
+        {
+          "id": "b",
+          "scope": "workspace",
+          "workspace_id": "default",
+          "title": "beta",
+          "content": "fact"
+        }
+      ],
+      "expected_ids": [
+        "a",
+        "b"
+      ],
+      "critical_exact_fact": false
+    }
+  ]
+}

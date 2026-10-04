@@ -1,6 +1,6 @@
 # v0.20.1 — Memory Reliability Fixes
 
-日期：2026-10-04。状态：实施进行中，M1—M3 已完成开发验证，`release_ready=false`。
+日期：2026-10-04。状态：实施进行中，M1—M4 已完成开发验证，`release_ready=false`。
 
 ## 文档入口
 
@@ -21,8 +21,8 @@
 | M1 写入安全 | 统一脱敏、可信来源权限、历史读取保护 | 审评基线 | MR01/MR15 反例通过，普通文本不退化，无可信权限提升 | 开发验证通过 |
 | M2 持久化与去重 | v2 key、canonical admission、事务关联、迁移基础 | M1 | MR02/MR03，双连接并发、注入失败与旧库恢复通过 | 开发验证通过 |
 | M3 后台归档 | 正确 gate、session progress、CAS、有界页和预算 | M2 | MR04/MR05/MR06，多会话/重启/重复 backlog 不丢事件 | 开发验证通过 |
-| M4 召回可靠性 | optional failure 隔离、FTS guards/BM25、vector freshness、importance | M1/M2 | MR07/MR10/MR11/MR12/MR13，三模式与回退路径通过 | 未开始 |
-| M5 证据与发行验收 | 实际 diagnostics/Evidence/Shadow、真实语料、迁移演练、release closure | M3/M4 | MR08/MR09/MR14，全 15 项与最终资格 gate 通过 | 未开始 |
+| M4 召回可靠性 | optional failure 隔离、FTS guards/BM25、vector freshness、importance | M1/M2 | MR07/MR10/MR11/MR12/MR13，三模式与回退路径通过 | 开发验证通过 |
+| M5 证据与发行验收 | 实际 diagnostics/Evidence/Shadow、真实语料、迁移演练、release closure | M3/M4 | MR08/MR09/MR14，全 15 项与最终资格 gate 通过 | 进行中 |
 
 实施顺序 M1→M2→M3→M4→M5；M4 的 adapter 工作可以在 M2 后独立开展，但不要求并行代理。每项独立测试和提交，阶段完成后保留检查点，不用一次大提交隐藏行为变更。M1/M2 的数据保护无需等待所有召回优化完成才评审。
 
@@ -38,19 +38,19 @@
 | MR04 | P2 | minimum tools 不足仍 fired | M3-T1 | tools=0/7/8，growth/turns 边界，零输入不转 legacy | 开发验证通过 |
 | MR05 | P2 | workspace run cursor 跨 session | M3-T2、M3-T3 | A=1200 不压制 B=1；失败、重启、CAS、旧无 session run | 开发验证通过 |
 | MR06 | P2 | candidate budget 在去重前消费 | M3-T3 | 前 8 个重复之后第 9 个新候选；cursor 不越过未处理事件 | 开发验证通过 |
-| MR07 | P2 | vector preflight 硬失败阻断 lexical | M4-T1 | inspect/statistics/timeout/fetch 故障仍得到独立词法命中 | 未修复 |
+| MR07 | P2 | vector preflight 硬失败阻断 lexical | M4-T1 | inspect/statistics/timeout/fetch 故障仍得到独立词法命中 | 开发验证通过 |
 | MR08 | P2 | normalized diagnostics 虚构 hybrid/无故障 | M5-T1 | hybrid=false、FTS不可用、全部通道失败、authoritative 故障准确 | 未修复 |
 | MR09 | P2 | Evidence V2 虚构 mode/revision/counts | M5-T2 | Legacy/Shadow/Canary/Default/kill switch，历史事件缺席不猜测 | 未修复 |
-| MR10 | P2 | raw FTS 绕过禁用/完整性 | M4-T2 | 真实 raw+normalized 开关与部分 backfill；Keyword 继续 | 未修复 |
-| MR11 | P2 | BM25 权重列偏移 | M4-T2 | 真实等长 title-only 命中优于 body-only；新 revision 绑定 | 未修复 |
-| MR12 | P2 | stale vector 仍 Ready | M4-T3 | 新增、修改、scope 移动、USER 影响多 workspace、失败重建、并发变化 | 未修复 |
-| MR13 | P2 | importance 覆盖 vector 基础分 | M4-T4 | 700+4=704、重复调用不叠加、committed 优先、kill switch | 未修复 |
+| MR10 | P2 | raw FTS 绕过禁用/完整性 | M4-T2 | 真实 raw+normalized 开关与部分 backfill；Keyword 继续 | 开发验证通过 |
+| MR11 | P2 | BM25 权重列偏移 | M4-T2 | 真实等长 title-only 命中优于 body-only；新 revision 绑定 | 开发验证通过 |
+| MR12 | P2 | stale vector 仍 Ready | M4-T3 | 新增、修改、scope 移动、USER 影响多 workspace、失败重建、并发变化 | 开发验证通过 |
+| MR13 | P2 | importance 覆盖 vector 基础分 | M4-T4 | 700+4=704、重复调用不叠加、committed 优先、kill switch | 开发验证通过 |
 | MR14 | P2 | Shadow 结果丢弃 | M5-T3 | 集合/排序差异、failure evidence、4 KiB 上限、production 不变 | 未修复 |
 | MR15 | P2 | 任意 tool payload 被提为 USER preference | M1-T2 | Tool/assistant/引用/否定/来源不明均不能自动写 USER | 开发验证通过 |
 
 ## 发布阻断项
 
-- M4—M5 尚未完成；审评时 162 项 focused smoke 通过只说明旧测试没有覆盖反例。
+- M5 尚未完成；审评时 162 项 focused smoke 通过只说明旧测试没有覆盖反例。
 - 当前 v0.20.0 尚处于 alpha 源版本；不能宣布 v0.20.1 已具备正式发行基线。
 - 数据库迁移必须有一致性备份、重复执行和失败回滚证据；不可将已覆盖的历史候选当作自动恢复。
 - 任何必需资格测试未执行或失败、版本/提交/配置变化后证据失效，均保持 `release_ready=false`。

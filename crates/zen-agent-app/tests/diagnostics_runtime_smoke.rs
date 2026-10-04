@@ -1329,6 +1329,9 @@ fn hybrid_recall_planner_preserves_fts_when_gate_denied_and_combines_when_allowe
                 memory_id: vector_memory.memory_id.clone(),
                 score: 950,
                 index_revision: 1,
+                source_digest: Some(zen_agent_domain::memory_vector_source_digest(
+                    &vector_memory,
+                )),
             }])),
             candidate_records: vec![fts_memory, vector_memory.clone()],
         },

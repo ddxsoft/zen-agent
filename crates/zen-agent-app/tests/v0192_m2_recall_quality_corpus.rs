@@ -559,7 +559,11 @@ struct CaseRun {
 
 fn run_frozen_corpus(manifest: &CorpusManifest) -> RecallQualityReport {
     validate_manifest(manifest).expect("frozen corpus contract");
-    let policy = RecallScoringPolicyV1::release_default();
+    let policy = RecallScoringPolicyV1 {
+        scoring_revision: 2,
+        channel_score_revision: 1,
+        ..RecallScoringPolicyV1::release_default()
+    };
     let normalizer = RecallScoreNormalizer::new(policy.clone()).expect("frozen policy");
     let mut normalized_selections = Vec::with_capacity(manifest.cases.len());
     let mut duplicate_selection_count = 0_u64;
@@ -692,6 +696,7 @@ fn run_case(
                         score_revision: hit.score_revision,
                         matched_terms: Vec::new(),
                         index_revision: (hit.channel == "vector").then_some(1),
+                        source_digest: None,
                     })
                     .collect(),
             )
@@ -793,7 +798,11 @@ fn frozen_corpus_passes_all_quality_gates() {
 fn measure_recall_planning_latency() {
     let manifest = load_manifest();
     validate_manifest(&manifest).expect("frozen corpus contract");
-    let policy = RecallScoringPolicyV1::release_default();
+    let policy = RecallScoringPolicyV1 {
+        scoring_revision: 2,
+        channel_score_revision: 1,
+        ..RecallScoringPolicyV1::release_default()
+    };
     let normalizer = RecallScoreNormalizer::new(policy.clone()).expect("frozen policy");
     let mut baseline_nanos = Vec::new();
     let mut normalized_nanos = Vec::new();
@@ -943,6 +952,7 @@ fn fusion_input(case: &CorpusCase) -> RecallFusionShadowInput {
                     score_revision: hit.score_revision,
                     matched_terms: Vec::new(),
                     index_revision: (hit.channel == "vector").then_some(1),
+                    source_digest: None,
                 },
             });
         records.entry(identity.clone()).or_insert_with(|| {
