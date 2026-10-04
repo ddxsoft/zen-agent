@@ -3130,13 +3130,13 @@ impl TaskService {
         if let Some(session_id) = session_id {
             let session_id = zen_agent_domain::SessionId(Uuid::parse_str(session_id)?);
             let events = self.deps.journal.list(&session_id).await?;
-            sources.extend(events.into_iter().filter_map(|event| {
-                build_task_archivist_source_summary(
+            sources.extend(
+                crate::memory::workflow::archivist_source::build_archivist_sources(
                     workspace_id,
                     Some(session_id.0.to_string()),
-                    event,
-                )
-            }));
+                    &events,
+                ),
+            );
         }
         let budget_exceeded = sources.len() > limit;
         if budget_exceeded {
@@ -3766,28 +3766,6 @@ impl ApprovalCommands for TaskService {
             build_approval_request_snapshot(&approval),
         ))
     }
-}
-
-fn build_task_archivist_source_summary(
-    workspace_id: &str,
-    session_id: Option<String>,
-    event: RuntimeEventRecord,
-) -> Option<MemoryArchivistSourceSummary> {
-    let payload = event.payload_json;
-    let lower_payload = payload.to_ascii_lowercase();
-    if !lower_payload.contains("prefer")
-        && !lower_payload.contains("decision:")
-        && !lower_payload.contains("we chose")
-    {
-        return None;
-    }
-    Some(MemoryArchivistSourceSummary {
-        workspace_id: workspace_id.to_owned(),
-        session_id,
-        source_event_id: event.event_id.0.to_string(),
-        sequence_no: event.sequence_no,
-        summary: payload.chars().take(512).collect(),
-    })
 }
 
 fn normalize_task_deposition_match_text(value: &str) -> String {

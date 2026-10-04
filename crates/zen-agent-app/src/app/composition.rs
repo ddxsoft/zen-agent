@@ -5120,6 +5120,7 @@ impl RuntimeArchitecture {
         session: &SessionRecord,
         planned_task: &TaskRecord,
         prompt_text: &str,
+        memory_authority: crate::memory::workflow::archivist_source::MemoryArchivistAuthority,
         next_sequence_no: &mut i64,
         recorded_at: time::OffsetDateTime,
     ) -> anyhow::Result<()> {
@@ -5130,12 +5131,17 @@ impl RuntimeArchitecture {
                 session_id: session.session_id.clone(),
                 sequence_no: *next_sequence_no,
                 event_kind: RuntimeEventKind::UserPromptSubmitted,
-                payload_json: serde_json::to_string(
-                    &PromptExecutionWorkflow::user_prompt_submitted_payload(
-                        planned_task.turn_id.clone(),
-                        prompt_text.to_owned(),
-                    ),
-                )?,
+                payload_json: {
+                    let mut payload = serde_json::to_value(PromptExecutionWorkflow::user_prompt_submitted_payload(
+                        planned_task.turn_id.clone(), prompt_text.to_owned(),
+                    ))?;
+                    payload["memory_provenance_v1"] = serde_json::to_value(
+                        crate::memory::workflow::archivist_source::MemoryArchivistPromptProvenance {
+                            task_id: planned_task.task_id.0.to_string(), authority: memory_authority,
+                        },
+                    )?;
+                    payload.to_string()
+                },
                 recorded_at,
             })
             .await?;

@@ -107,19 +107,4 @@ fn bounded_preview(value: &str, max_chars: usize) -> String {
 
 fn sanitize_deposition_preview(value: &str) -> String {
     sanitize_memory_write_text(value)
-        .split_whitespace()
-        .map(|token| {
-            let lower = token.to_ascii_lowercase();
-            if lower.contains("api_key=")
-                || lower.contains("api-key=")
-                || lower.contains("secret=")
-                || lower.contains("token=")
-            {
-                "[REDACTED]"
-            } else {
-                token
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
 }

@@ -1389,7 +1389,40 @@ pub fn derive_memory_deposition_duplicate_key(
 }
 
 fn contains_obvious_secret_marker(value: &str) -> bool {
-    let lower = value.to_ascii_lowercase();
+    // A redacted field name is not a credential. Normalize only for validation;
+    // previews themselves retain their original UTF-8 text and punctuation.
+    let mut lower = value
+        .chars()
+        .filter(|ch| !ch.is_whitespace() && !matches!(ch, '"' | '\''))
+        .collect::<String>()
+        .to_ascii_lowercase();
+    for key in [
+        "api_key",
+        "api-key",
+        "token",
+        "secret",
+        "password",
+        "authorization",
+    ] {
+        for separator in ["=", ":"] {
+            let safe = format!("{key}{separator}[redacted]");
+            let mut offset = 0;
+            while let Some(position) = lower[offset..].find(&safe) {
+                let start = offset + position;
+                let end = start + safe.len();
+                if lower[end..]
+                    .chars()
+                    .next()
+                    .is_none_or(|ch| !ch.is_ascii_alphanumeric() && ch != '_')
+                {
+                    lower.replace_range(start..end, "");
+                    offset = start;
+                } else {
+                    offset = end;
+                }
+            }
+        }
+    }
     lower.contains("sk-")
         || lower.contains("api_key")
         || lower.contains("api-key")

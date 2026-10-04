@@ -439,7 +439,7 @@ async fn scheduler_tick_runs_memory_archivist_background_job() -> Result<()> {
         .session()
         .submit_prompt(
             started.session_id.clone(),
-            "remember that I prefer concise implementation plans".to_owned(),
+            "Decision: use concise implementation plans".to_owned(),
         )
         .await?;
     service

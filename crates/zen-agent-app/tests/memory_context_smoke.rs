@@ -115,9 +115,17 @@ async fn deterministic_archivist_explicit_run_proposes_bounded_candidates() -> R
 
     service
         .session()
-        .submit_prompt(
-            started.session_id.clone(),
-            "remember that I prefer concise implementation plans".to_owned(),
+        .submit_prompt_from_ingress(
+            zen_agent_app::SubmitPromptInput {
+                session_id: started.session_id.clone(),
+                turn_id: None,
+                prompt_text: "I prefer concise implementation plans".to_owned(),
+                skill_names: vec![],
+            },
+            zen_agent_app::TrustedIngressContext::local_loopback_control_plane(
+                "127.0.0.1:50051".parse()?,
+                Some("127.0.0.1:50052".parse()?),
+            )?,
         )
         .await?;
     service

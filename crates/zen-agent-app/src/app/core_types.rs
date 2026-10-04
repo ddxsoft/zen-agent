@@ -237,6 +237,7 @@ pub(crate) struct PreparedSubmitUserPromptInput {
     pub session: SessionRecord,
     pub planned_task: TaskRecord,
     pub prompt_text: String,
+    pub memory_authority: crate::memory::workflow::archivist_source::MemoryArchivistAuthority,
     pub next_sequence_no: i64,
 }
 

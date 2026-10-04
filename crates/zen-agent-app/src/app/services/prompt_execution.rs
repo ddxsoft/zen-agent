@@ -182,6 +182,14 @@ impl PromptExecutionEngine {
             })
             .await?;
         let approval_source = prepared_session.ingress.approval_source();
+        let memory_authority = if prepared_session.ingress.origin()
+            == Some(zen_agent_domain::ExecutionOrigin::LocalInteractive)
+            && prepared_session.ingress.allows_reusable()
+        {
+            crate::memory::workflow::archivist_source::MemoryArchivistAuthority::LocalUser
+        } else {
+            crate::memory::workflow::archivist_source::MemoryArchivistAuthority::Unknown
+        };
         let session = prepared_session.session;
         let branch = self.resolve_prepared_submit_branch(&prompt_text, PromptExecutionMode::Normal);
         let reserved_foreground = if matches!(branch, PreparedTaskSubmitBranch::Background { .. }) {
@@ -218,6 +226,7 @@ impl PromptExecutionEngine {
             let mut next_sequence_no = prompt_context.latest_sequence_no + 1;
             next_sequence_no = executor
                 .record_submit_user_prompt(PreparedSubmitUserPromptInput {
+                    memory_authority,
                     session: session.clone(),
                     planned_task: planned_task.clone(),
                     prompt_text: prompt_text.clone(),
@@ -374,6 +383,15 @@ impl PromptExecutionEngine {
         let channel_evidence_snapshot = evidence.channel_evidence_snapshot;
         next_sequence_no = match executor
             .record_submit_user_prompt(PreparedSubmitUserPromptInput {
+                memory_authority: if channel_evidence_snapshot.as_ref().is_some_and(|e| {
+                    e.binding_state == "ACTIVE"
+                        && e.identity_binding_id.is_some()
+                        && e.thread_binding_id.is_some()
+                }) {
+                    crate::memory::workflow::archivist_source::MemoryArchivistAuthority::BoundUser
+                } else {
+                    crate::memory::workflow::archivist_source::MemoryArchivistAuthority::Unknown
+                },
                 session: session.clone(),
                 planned_task: planned_task.clone(),
                 prompt_text: prompt_text.clone(),

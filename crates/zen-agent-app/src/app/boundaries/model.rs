@@ -1104,12 +1104,14 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             session,
             planned_task,
             prompt_text,
+            memory_authority,
             mut next_sequence_no,
         } = input;
         self.record_submit_user_prompt(
             &session,
             &planned_task,
             &prompt_text,
+            memory_authority,
             &mut next_sequence_no,
             time::OffsetDateTime::now_utc(),
         )

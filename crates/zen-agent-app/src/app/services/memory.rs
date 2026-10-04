@@ -1056,9 +1056,13 @@ impl MemoryService {
         if let Some(session_id) = session_id {
             let session_id = SessionId(Uuid::parse_str(session_id)?);
             let events = self.deps.journal.list(&session_id).await?;
-            sources.extend(events.into_iter().filter_map(|event| {
-                build_archivist_source_summary(workspace_id, Some(session_id.0.to_string()), event)
-            }));
+            sources.extend(
+                crate::memory::workflow::archivist_source::build_archivist_sources(
+                    workspace_id,
+                    Some(session_id.0.to_string()),
+                    &events,
+                ),
+            );
         }
 
         if sources.len() > limit {
@@ -1719,8 +1723,8 @@ fn build_memory_snapshot(memory: MemoryRecord) -> MemorySnapshot {
         workspace_id: memory.workspace_id,
         session_id: memory.session_id.map(|id| id.0.to_string()),
         source_task_id: memory.source_task_id.map(|id| id.0.to_string()),
-        title: memory.title,
-        content: memory.content,
+        title: sanitize_memory_write_text(&memory.title),
+        content: sanitize_memory_write_text(&memory.content),
     }
 }
 
@@ -1728,7 +1732,7 @@ fn build_memory_evidence_snapshot(chunk: MemoryEvidenceChunk) -> MemoryEvidenceS
     MemoryEvidenceSnapshot {
         chunk_id: chunk.chunk_id.0,
         workspace_id: chunk.workspace_id,
-        normalized_content: chunk.normalized_content,
+        normalized_content: sanitize_memory_write_text(&chunk.normalized_content),
         chunk_index: chunk.chunk_index,
         score: chunk.score,
         lifecycle_state: chunk.lifecycle_state.as_str().to_owned(),
@@ -1867,30 +1871,6 @@ fn normalize_deposition_match_text(value: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .to_ascii_lowercase()
-}
-
-fn build_archivist_source_summary(
-    workspace_id: &str,
-    session_id: Option<String>,
-    event: RuntimeEventRecord,
-) -> Option<MemoryArchivistSourceSummary> {
-    let payload = event.payload_json;
-    let lower_payload = payload.to_ascii_lowercase();
-    let summary = if lower_payload.contains("prefer")
-        || lower_payload.contains("decision:")
-        || lower_payload.contains("we chose")
-    {
-        payload.chars().take(512).collect::<String>()
-    } else {
-        return None;
-    };
-    Some(MemoryArchivistSourceSummary {
-        workspace_id: workspace_id.to_owned(),
-        session_id,
-        source_event_id: event.event_id.0.to_string(),
-        sequence_no: event.sequence_no,
-        summary,
-    })
 }
 
 #[async_trait::async_trait]
