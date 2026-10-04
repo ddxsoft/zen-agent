@@ -117,22 +117,14 @@ pub(crate) fn parse_context_evidence_event(
                 final_guard_evaluation: Some("not_evaluated".to_owned()),
                 ..Default::default()
             });
-            let raw = flat.memory_recall_candidate_count.unwrap_or(0);
-            let scored = flat.memory_recall_scored_count.unwrap_or(0);
             legacy.recall = Some(RecallEvidenceWire {
                 section_schema_revision: Some(CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION),
-                production_path: Some(
-                    if flat.memory_recall_candidate_count.is_some() {
-                        "normalized"
-                    } else {
-                        "legacy"
-                    }
-                    .to_owned(),
-                ),
-                raw_hit_count: Some(raw),
-                unique_identity_count: Some(scored),
-                merged_candidate_count: Some(raw.saturating_sub(scored)),
-                scored_count: Some(scored),
+                origin: Some("legacy_projection_unknown".into()),
+                fusion_counts_observed: Some(false),
+                raw_hit_count: Some(0),
+                unique_identity_count: Some(0),
+                merged_candidate_count: Some(0),
+                scored_count: flat.memory_recall_scored_count,
                 post_gate_count: flat.memory_recall_post_min_score_count,
                 selected_count: flat.memory_recall_selected_count,
                 ..Default::default()

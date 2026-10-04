@@ -1,0 +1,277 @@
+{
+  "cases": [
+    {
+      "correct": true,
+      "critical": false,
+      "expected": [
+        "a"
+      ],
+      "id": "title_release",
+      "raw_hits": 4,
+      "selected": [
+        "a"
+      ]
+    },
+    {
+      "correct": true,
+      "critical": false,
+      "expected": [
+        "a"
+      ],
+      "id": "title_runbook",
+      "raw_hits": 4,
+      "selected": [
+        "a"
+      ]
+    },
+    {
+      "correct": true,
+      "critical": false,
+      "expected": [
+        "a"
+      ],
+      "id": "title_signal",
+      "raw_hits": 4,
+      "selected": [
+        "a"
+      ]
+    },
+    {
+      "correct": true,
+      "critical": false,
+      "expected": [
+        "a"
+      ],
+      "id": "title_protocol",
+      "raw_hits": 4,
+      "selected": [
+        "a"
+      ]
+    },
+    {
+      "correct": true,
+      "critical": true,
+      "expected": [
+        "a"
+      ],
+      "id": "body_router",
+      "raw_hits": 2,
+      "selected": [
+        "a"
+      ]
+    },
+    {
+      "correct": true,
+      "critical": true,
+      "expected": [
+        "a"
+      ],
+      "id": "body_manifest",
+      "raw_hits": 2,
+      "selected": [
+        "a"
+      ]
+    },
+    {
+      "correct": true,
+      "critical": true,
+      "expected": [
+        "a"
+      ],
+      "id": "body_receipt",
+      "raw_hits": 2,
+      "selected": [
+        "a"
+      ]
+    },
+    {
+      "correct": true,
+      "critical": true,
+      "expected": [
+        "a"
+      ],
+      "id": "body_staging",
+      "raw_hits": 2,
+      "selected": [
+        "a"
+      ]
+    },
+    {
+      "correct": true,
+      "critical": true,
+      "expected": [
+        "a"
+      ],
+      "id": "zh_发布",
+      "raw_hits": 2,
+      "selected": [
+        "a"
+      ]
+    },
+    {
+      "correct": true,
+      "critical": true,
+      "expected": [
+        "a"
+      ],
+      "id": "zh_数据库",
+      "raw_hits": 2,
+      "selected": [
+        "a"
+      ]
+    },
+    {
+      "correct": true,
+      "critical": true,
+      "expected": [
+        "a"
+      ],
+      "id": "zh_用户偏好",
+      "raw_hits": 2,
+      "selected": [
+        "a"
+      ]
+    },
+    {
+      "correct": true,
+      "critical": true,
+      "expected": [
+        "a"
+      ],
+      "id": "zh_操作手册",
+      "raw_hits": 2,
+      "selected": [
+        "a"
+      ]
+    },
+    {
+      "correct": true,
+      "critical": true,
+      "expected": [
+        "a"
+      ],
+      "id": "scope_tenant",
+      "raw_hits": 2,
+      "selected": [
+        "a"
+      ]
+    },
+    {
+      "correct": true,
+      "critical": true,
+      "expected": [
+        "a"
+      ],
+      "id": "scope_shared",
+      "raw_hits": 2,
+      "selected": [
+        "a"
+      ]
+    },
+    {
+      "correct": true,
+      "critical": true,
+      "expected": [
+        "a"
+      ],
+      "id": "scope_boundary",
+      "raw_hits": 2,
+      "selected": [
+        "a"
+      ]
+    },
+    {
+      "correct": true,
+      "critical": true,
+      "expected": [
+        "a"
+      ],
+      "id": "scope_isolation",
+      "raw_hits": 2,
+      "selected": [
+        "a"
+      ]
+    },
+    {
+      "correct": true,
+      "critical": false,
+      "expected": [],
+      "id": "noise",
+      "raw_hits": 0,
+      "selected": []
+    },
+    {
+      "correct": true,
+      "critical": false,
+      "expected": [],
+      "id": "empty_query",
+      "raw_hits": 0,
+      "selected": []
+    },
+    {
+      "correct": true,
+      "critical": false,
+      "expected": [],
+      "id": "punctuation",
+      "raw_hits": 0,
+      "selected": []
+    },
+    {
+      "correct": true,
+      "critical": false,
+      "expected": [],
+      "id": "empty_store",
+      "raw_hits": 0,
+      "selected": []
+    },
+    {
+      "correct": true,
+      "critical": false,
+      "expected": [],
+      "id": "budget_small",
+      "raw_hits": 2,
+      "selected": []
+    },
+    {
+      "correct": true,
+      "critical": true,
+      "expected": [
+        "a"
+      ],
+      "id": "budget_fit",
+      "raw_hits": 2,
+      "selected": [
+        "a"
+      ]
+    },
+    {
+      "correct": true,
+      "critical": true,
+      "expected": [
+        "a"
+      ],
+      "id": "user_global",
+      "raw_hits": 2,
+      "selected": [
+        "a"
+      ]
+    },
+    {
+      "correct": true,
+      "critical": false,
+      "expected": [
+        "a",
+        "b"
+      ],
+      "id": "two_facts",
+      "raw_hits": 4,
+      "selected": [
+        "a",
+        "b"
+      ]
+    }
+  ],
+  "native_revision": 2,
+  "policy_digest": "6959b912259556f1c65de899fc7730d0fa9a4a25237f4117affe6c9c84f6b6e8",
+  "scoring_revision": 3
+}

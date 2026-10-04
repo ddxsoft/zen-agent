@@ -342,6 +342,10 @@ impl MemoryRecallScoreBreakdown {
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryRecallDiagnostics {
+    #[serde(default)]
+    pub active_channels: Vec<crate::RecallChannel>,
+    #[serde(default)]
+    pub execution_status: Option<MemoryRecallExecutionStatus>,
     pub adapter_path: MemoryRecallAdapterPath,
     pub candidate_count: u32,
     pub scored_count: u32,
@@ -349,6 +353,21 @@ pub struct MemoryRecallDiagnostics {
     pub selected_count: u32,
     pub zero_match_bucket: Option<MemoryRecallZeroMatchBucket>,
     pub degraded_reason: Option<MemoryRecallDegradedReason>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryRecallExecutionStatus {
+    Selected,
+    EmptyQuery,
+    StoreEmpty,
+    NoLexicalMatch,
+    BelowRelevanceGate,
+    TopKExcluded,
+    BudgetExhausted,
+    AllChannelsFailed,
+    AuthoritativeStoreFailed,
+    AuthoritativeRecordMissing,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryRecallOutcome {

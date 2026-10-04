@@ -5,11 +5,11 @@ pub use zen_agent_domain::{RecallProductionPath, RecallRuntimeDecisionReason};
 use zen_agent_domain::{RecallRolloutMode, RecallRolloutPolicy};
 
 pub const RECALL_PROMOTION_CORPUS_DIGEST: &str =
-    "8d1f15692bdcc37672569568a9a5100606ab685d811f7d2827978d2db06c316d";
+    "311e4cc01bcb38ef0adfe9a91a0f27f9e75ac0fd4ec30aa2af2e8482430697cf";
 pub const RECALL_PROMOTION_POLICY_DIGEST: &str =
-    "63c7a5fbaa022d6ac6b9f19d0f3f2c222e3f0618d5da221b24751b91c1a6a9f3";
+    "6959b912259556f1c65de899fc7730d0fa9a4a25237f4117affe6c9c84f6b6e8";
 pub const RECALL_PROMOTION_RESULT_DIGEST: &str =
-    "3906e2a7576a1b75d967714812bab18fe69dc89c0570114c9bec8acfb09ace1f";
+    "855564fab2a00eb8e8d3f350261631e43c434c60b5ca67e9a3360ee79677ffa7";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecallRuntimeDecision {

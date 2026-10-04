@@ -169,7 +169,11 @@ fn current_product_types_generate_the_committed_event_fixture() {
     if std::env::var("ZEN_UPDATE_M4_COMPAT_FIXTURES").as_deref() == Ok("1") {
         std::fs::write(&path, &contents).unwrap();
     }
-    assert_eq!(std::fs::read_to_string(path).unwrap(), contents);
+    // Object order depends on the workspace serde_json feature graph.
+    // Preserve every field and array position in the frozen wire fixture.
+    let expected: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let actual: Value = serde_json::from_str(&contents).unwrap();
+    assert_eq!(expected, actual);
 }
 
 #[test]

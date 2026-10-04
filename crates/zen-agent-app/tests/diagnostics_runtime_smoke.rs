@@ -1262,6 +1262,8 @@ fn hybrid_recall_planner_preserves_fts_when_gate_denied_and_combines_when_allowe
             score_breakdown: None,
         }],
         diagnostics: MemoryRecallDiagnostics {
+            active_channels: Vec::new(),
+            execution_status: None,
             adapter_path: MemoryRecallAdapterPath::Fts,
             candidate_count: 1,
             scored_count: 1,
@@ -4016,7 +4018,7 @@ async fn readiness_reports_default_tool_visibility_counts() -> Result<()> {
     assert_eq!(tools.state, "ready");
     assert_eq!(tools.reason_code, "readiness.tools.ready");
     assert!(tools.evidence_json.contains("\"registered_tool_count\":17"));
-    assert!(tools.evidence_json.contains("\"visible_tool_count\":15"));
+    assert!(tools.evidence_json.contains("\"visible_tool_count\":11"));
     assert!(tools.evidence_json.contains("\"conflict_count\":0"));
     assert!(tools.evidence_json.contains("\"filesystem\""));
     Ok(())
@@ -6616,7 +6618,17 @@ async fn session_diagnostics_include_tool_catalog_visibility_metadata() -> Resul
 
     let tool_diagnostics = diagnostics.tool_diagnostics.expect("tool diagnostics");
     assert_eq!(tool_diagnostics.registered_tool_count, 17);
-    assert_eq!(tool_diagnostics.visible_tool_count, 15);
+    assert_eq!(tool_diagnostics.visible_tool_count, 11);
+    assert_eq!(
+        tool_diagnostics
+            .tools
+            .iter()
+            .filter(|tool| tool.name.starts_with("native.git.")
+                && !tool.model_visible
+                && tool.availability == "setup_needed")
+            .count(),
+        4
+    );
     assert!(tool_diagnostics.tools.iter().any(|tool| {
         tool.name == "memory.recall_on_demand"
             && tool.category == "memory"
@@ -6676,7 +6688,7 @@ async fn aggregated_diagnostics_include_tool_catalog_counts() -> Result<()> {
         .await?;
 
     assert_eq!(diagnostics.tool_registered_count, 17);
-    assert_eq!(diagnostics.tool_visible_count, 15);
+    assert_eq!(diagnostics.tool_visible_count, 11);
     assert_eq!(diagnostics.tool_conflict_count, 0);
     assert_eq!(
         diagnostics.toolsets,

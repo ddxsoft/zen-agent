@@ -525,3 +525,72 @@ async fn migration_rejects_future_schema_and_legacy_replace() -> Result<()> {
     assert!(SqliteRuntimeStateStore::connect(&url).await.is_err());
     Ok(())
 }
+
+#[tokio::test]
+async fn recall_count_respects_global_workspace_and_session_scopes() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect("sqlite::memory:").await?;
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let a = SessionId(uuid::Uuid::from_u128(1));
+    let b = SessionId(uuid::Uuid::from_u128(2));
+    for id in [a.clone(), b.clone()] {
+        zen_agent_ports::SessionStorePort::create_session(
+            &store,
+            SessionRecord {
+                session_id: id,
+                workspace_id: "a".into(),
+                authorization_root: std::env::temp_dir(),
+                working_directory: std::env::temp_dir(),
+                lifecycle_state: SessionLifecycleState::Idle,
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .await?;
+    }
+    for record in [
+        MemoryRecord::new_user("user".into(), "fact".into(), now),
+        MemoryRecord::new_workspace("a".into(), "workspace".into(), "fact".into(), now),
+        MemoryRecord::new_workspace("b".into(), "other".into(), "fact".into(), now),
+        MemoryRecord::new_session(
+            "a".into(),
+            a.clone(),
+            None,
+            "session".into(),
+            "fact".into(),
+            now,
+        ),
+        MemoryRecord::new_session(
+            "a".into(),
+            b,
+            None,
+            "other-session".into(),
+            "fact".into(),
+            now,
+        ),
+    ] {
+        store.create_memory(record).await?;
+    }
+    let mut query = MemoryRecallQuery {
+        workspace_id: "a".into(),
+        session_id: Some(a),
+        scopes: vec![
+            MemoryScope::User,
+            MemoryScope::Workspace,
+            MemoryScope::Session,
+        ],
+        prompt: "unrelated".into(),
+        limit: 8,
+        char_budget: 4096,
+        min_score: Some(1),
+        now,
+    };
+    assert_eq!(store.count_memories_for_recall(&query).await?, 3);
+    query.session_id = None;
+    assert_eq!(store.count_memories_for_recall(&query).await?, 2);
+    query.scopes = vec![MemoryScope::Session];
+    assert_eq!(store.count_memories_for_recall(&query).await?, 0);
+    query.workspace_id = "b".into();
+    query.scopes = vec![MemoryScope::User, MemoryScope::Workspace];
+    assert_eq!(store.count_memories_for_recall(&query).await?, 2);
+    Ok(())
+}

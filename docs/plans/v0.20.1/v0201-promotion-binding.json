@@ -1,0 +1,9 @@
+{
+  "canonicalization": "recursive lexicographic object keys, compact UTF-8 JSON, SHA-256; result excludes timing",
+  "corpus_digest": "311e4cc01bcb38ef0adfe9a91a0f27f9e75ac0fd4ec30aa2af2e8482430697cf",
+  "native_revision": 2,
+  "policy_digest": "6959b912259556f1c65de899fc7730d0fa9a4a25237f4117affe6c9c84f6b6e8",
+  "qualification": "development only; stable integration required",
+  "result_digest": "855564fab2a00eb8e8d3f350261631e43c434c60b5ca67e9a3360ee79677ffa7",
+  "scoring_revision": 3
+}

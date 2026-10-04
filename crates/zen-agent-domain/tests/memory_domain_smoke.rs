@@ -333,6 +333,8 @@ fn memory_recall_outcome_is_empty_safe() {
     let outcome = MemoryRecallOutcome {
         results: Vec::new(),
         diagnostics: MemoryRecallDiagnostics {
+            active_channels: Vec::new(),
+            execution_status: None,
             adapter_path: MemoryRecallAdapterPath::KeywordFallback,
             candidate_count: 0,
             scored_count: 0,

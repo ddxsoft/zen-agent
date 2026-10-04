@@ -104,9 +104,11 @@ async fn repeated_tool_failure_proposes_workspace_tool_rule_candidate() -> Resul
         candidate.rule_sub_key.as_deref(),
         Some("tool:native.fs.grep")
     );
-    assert!(candidate
-        .duplicate_key
-        .contains("WORKSPACE:tool_rule:tool:native.fs.grep"));
+    assert!(candidate.duplicate_key.starts_with("v2:"));
+    assert_eq!(candidate.duplicate_key.len(), 67);
+    assert!(candidate.duplicate_key[3..]
+        .bytes()
+        .all(|byte| byte.is_ascii_hexdigit()));
     Ok(())
 }
 

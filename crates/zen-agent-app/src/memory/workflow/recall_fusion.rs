@@ -21,6 +21,8 @@ pub struct RecallFusionShadowInput {
 pub struct RecallFusionShadowOutput {
     pub candidates: Vec<RecallCandidate>,
     pub report: RecallFusionShadowReport,
+    pub channel_batches: Vec<RecallChannelBatch>,
+    pub authoritative_store_degraded: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +110,7 @@ pub async fn execute_recall_fusion(
 }
 
 pub fn merge_recall_fusion_shadow(input: RecallFusionShadowInput) -> RecallFusionShadowOutput {
+    let channel_batches = input.batches.clone();
     let channel_count = saturating_u32(input.batches.len());
     let raw_hit_count = input.batches.iter().fold(0u32, |count, batch| {
         count.saturating_add(saturating_u32(batch.hits.len()))
@@ -116,7 +119,10 @@ pub fn merge_recall_fusion_shadow(input: RecallFusionShadowInput) -> RecallFusio
     let mut scores = BTreeMap::<MemoryIdentity, BTreeMap<RecallChannel, RecallChannelScore>>::new();
 
     for batch in input.batches {
-        if batch.degraded_reason.is_some() {
+        if batch
+            .degraded_reason
+            .is_some_and(|r| r != RecallChannelDegradedReason::FtsDisabled)
+        {
             increment_reason(&mut reasons, RecallDecisionReason::ChannelDegraded, 1);
         }
         if batch.validate_for(&input.request, batch.channel).is_err() {
@@ -226,6 +232,8 @@ pub fn merge_recall_fusion_shadow(input: RecallFusionShadowInput) -> RecallFusio
         })
         .collect();
     RecallFusionShadowOutput {
+        channel_batches,
+        authoritative_store_degraded: input.authoritative_store_degraded,
         report: RecallFusionShadowReport {
             schema_revision: RECALL_FUSION_SHADOW_SCHEMA_REVISION,
             channel_count,

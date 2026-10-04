@@ -423,6 +423,8 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         let results = post_min_score_results;
         Ok(MemoryRecallOutcome {
             diagnostics: MemoryRecallDiagnostics {
+                active_channels: Vec::new(),
+                execution_status: None,
                 adapter_path,
                 candidate_count: candidates.len() as u32,
                 scored_count,
@@ -528,6 +530,17 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         .await?;
 
         Ok(row.get::<i64, _>("count") as u32)
+    }
+
+    async fn count_memories_for_recall(&self, query: &MemoryRecallQuery) -> Result<u32> {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memories WHERE (?3 = 1 AND scope = 'USER') OR (?4 = 1 AND scope = 'WORKSPACE' AND workspace_id = ?1) OR (?5 = 1 AND scope = 'SESSION' AND workspace_id = ?1 AND session_id = ?2)")
+            .bind(&query.workspace_id)
+            .bind(query.session_id.as_ref().map(|id| id.0.to_string()))
+            .bind(query.scopes.contains(&MemoryScope::User))
+            .bind(query.scopes.contains(&MemoryScope::Workspace))
+            .bind(query.scopes.contains(&MemoryScope::Session))
+            .fetch_one(&self.pool).await?;
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
     }
 }
 

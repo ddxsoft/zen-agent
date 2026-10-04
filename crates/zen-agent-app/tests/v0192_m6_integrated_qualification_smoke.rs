@@ -70,7 +70,7 @@ async fn offline_truth_chain_fuses_identity_and_preserves_guarded_evidence() -> 
             .and_then(|result| result.score_breakdown.as_ref())
             .expect("normalized score breakdown")
             .scoring_version,
-        2
+        zen_agent_domain::RECALL_SCORING_REVISION_V1
     );
 
     let (deterministic, rebuild, facts) = semantic_support::fixture()?;
@@ -312,6 +312,13 @@ fn evidence(
             semantic_fold,
         },
         recall: RecallEvidence {
+            origin: zen_agent_domain::RecallEvidenceOrigin::LegacyProjectionUnknown,
+            fusion_counts_observed: false,
+            active_channels: Vec::new(),
+            execution_status: None,
+            vector_gate: None,
+            degraded_reason: None,
+            shadow: None,
             section_schema_revision: CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
             score_revision: 2,
             configured_mode: RecallRolloutMode::ReleaseDefault,

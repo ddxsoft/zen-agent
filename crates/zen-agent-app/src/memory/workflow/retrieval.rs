@@ -107,6 +107,8 @@ pub fn plan_legacy_hybrid_memory_recall(input: HybridRecallPlannerInput) -> Memo
     let count = results.len() as u32;
     MemoryRecallOutcome {
         diagnostics: MemoryRecallDiagnostics {
+            active_channels: Vec::new(),
+            execution_status: None,
             adapter_path: MemoryRecallAdapterPath::HybridVectorFts,
             candidate_count: count,
             scored_count: count,
@@ -126,6 +128,41 @@ pub fn normalized_candidates_to_outcome(
     let budget_drops = reason_count(&selection, RecallDecisionReason::RetrievalBudgetExceeded);
     let top_k_drops = reason_count(&selection, RecallDecisionReason::TopKExceeded);
     let selected_count = selection.selected.len() as u32;
+    let active_channels = selection
+        .selected
+        .iter()
+        .flat_map(|c| c.channel_scores.iter().map(|s| s.channel))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let has_vector = active_channels.contains(&zen_agent_domain::RecallChannel::Vector);
+    let adapter_path = if has_vector {
+        if active_channels.len() > 1 {
+            MemoryRecallAdapterPath::HybridVectorFts
+        } else {
+            MemoryRecallAdapterPath::Vector
+        }
+    } else if active_channels.contains(&zen_agent_domain::RecallChannel::Fts) {
+        MemoryRecallAdapterPath::Fts
+    } else {
+        MemoryRecallAdapterPath::KeywordFallback
+    };
+    let degraded_reason = merge_report
+        .reason_counts
+        .iter()
+        .find_map(|r| match r.reason {
+            RecallDecisionReason::AuthoritativeStoreDegraded
+            | RecallDecisionReason::AuthoritativeRecordMissing => {
+                Some(zen_agent_domain::MemoryRecallDegradedReason::StoreErrorFallback)
+            }
+            RecallDecisionReason::InvalidChannelScore | RecallDecisionReason::ChannelDegraded => {
+                Some(zen_agent_domain::MemoryRecallDegradedReason::ScoreUnavailable)
+            }
+            RecallDecisionReason::VectorSourceChanged => {
+                Some(zen_agent_domain::MemoryRecallDegradedReason::VectorScoreUnavailable)
+            }
+            _ => None,
+        });
     let results = selection
         .selected
         .into_iter()
@@ -158,7 +195,7 @@ pub fn normalized_candidates_to_outcome(
                     fts_rank_component: None,
                     vector_score_component: None,
                     normalized_score_component: Some(u32::from(candidate.base_relevance_millis)),
-                    adapter_path: MemoryRecallAdapterPath::HybridVectorFts,
+                    adapter_path,
                 }),
             }
         })
@@ -166,19 +203,18 @@ pub fn normalized_candidates_to_outcome(
     MemoryRecallOutcome {
         results,
         diagnostics: MemoryRecallDiagnostics {
-            adapter_path: MemoryRecallAdapterPath::HybridVectorFts,
+            active_channels,
+            execution_status: None,
+            adapter_path,
             candidate_count: merge_report.unique_identity_count,
             scored_count: merge_report.merged_candidate_count,
             post_min_score_count: selected_count
                 .saturating_add(budget_drops)
                 .saturating_add(top_k_drops),
             selected_count,
-            zero_match_bucket: (selected_count == 0).then_some(if budget_drops > 0 {
-                MemoryRecallZeroMatchBucket::BudgetExhausted
-            } else {
-                MemoryRecallZeroMatchBucket::BelowMinScore
-            }),
-            degraded_reason: None,
+            zero_match_bucket: (selected_count == 0 && budget_drops > 0)
+                .then_some(MemoryRecallZeroMatchBucket::BudgetExhausted),
+            degraded_reason,
         },
     }
 }

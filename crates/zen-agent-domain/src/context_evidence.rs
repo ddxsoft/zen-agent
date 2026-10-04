@@ -133,6 +133,20 @@ pub enum SemanticFoldEvaluation {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecallEvidence {
+    #[serde(default)]
+    pub origin: RecallEvidenceOrigin,
+    #[serde(default)]
+    pub fusion_counts_observed: bool,
+    #[serde(default)]
+    pub active_channels: Vec<crate::RecallChannel>,
+    #[serde(default)]
+    pub execution_status: Option<crate::MemoryRecallExecutionStatus>,
+    #[serde(default)]
+    pub vector_gate: Option<String>,
+    #[serde(default)]
+    pub degraded_reason: Option<String>,
+    #[serde(default)]
+    pub shadow: Option<RecallShadowComparison>,
     pub section_schema_revision: u16,
     pub score_revision: u16,
     pub configured_mode: RecallRolloutMode,
@@ -146,6 +160,27 @@ pub struct RecallEvidence {
     pub post_gate_count: u32,
     pub selected_count: u32,
     pub reason_counts: Vec<RecallFusionReasonCount>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecallEvidenceOrigin {
+    #[default]
+    LegacyProjectionUnknown,
+    ActualExecution,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecallShadowComparison {
+    pub production_only_count: u32,
+    pub shadow_only_count: u32,
+    pub rank_changed_count: u32,
+    pub production_ranking_digest: String,
+    pub shadow_ranking_digest: Option<String>,
+    pub production_score_revision: u16,
+    pub shadow_score_revision: Option<u16>,
+    pub shadow_policy_digest: Option<String>,
+    pub failure: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -320,11 +355,25 @@ impl ContextControlEvidenceV2 {
             ("calibration", self.calibration.section_schema_revision),
         ] {
             ensure!(
-                revision == CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
-                "{name} evidence section revision must be 1"
+                revision == CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION
+                    || (name == "recall" && revision == 2),
+                "unsupported {name} evidence section revision"
             );
         }
 
+        ensure!(
+            self.recall.active_channels.len() <= 3,
+            "too many recall channels"
+        );
+        if let Some(shadow) = &self.recall.shadow {
+            validate_recall_shadow(shadow)?;
+        }
+        if self.recall.origin == RecallEvidenceOrigin::ActualExecution {
+            ensure!(
+                self.recall.section_schema_revision == 2,
+                "actual recall evidence requires section 2"
+            );
+        }
         self.validate_assembly()?;
         self.validate_reduction()?;
         self.validate_frontier()?;
@@ -662,6 +711,37 @@ fn validate_section_size(name: &str, value: &impl Serialize) -> Result<()> {
     ensure!(
         size <= CONTEXT_EVIDENCE_SECTION_MAX_BYTES,
         "{name} evidence section exceeds byte limit"
+    );
+    Ok(())
+}
+
+pub(crate) fn validate_recall_shadow(shadow: &RecallShadowComparison) -> Result<()> {
+    let valid_digest = |value: &str| {
+        value.len() == 64
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    };
+    ensure!(
+        valid_digest(&shadow.production_ranking_digest),
+        "invalid production digest"
+    );
+    for value in [&shadow.shadow_ranking_digest, &shadow.shadow_policy_digest]
+        .into_iter()
+        .flatten()
+    {
+        ensure!(valid_digest(value), "invalid shadow digest");
+    }
+    ensure!(
+        matches!(
+            shadow.failure.as_deref(),
+            None | Some("timeout" | "execution_failed" | "evidence_write_failed")
+        ),
+        "invalid shadow failure"
+    );
+    ensure!(
+        serde_json::to_vec(shadow)?.len() <= 1024,
+        "shadow evidence exceeds compact limit"
     );
     Ok(())
 }

@@ -34,6 +34,7 @@ async fn current_revision(pool: &SqlitePool) -> Result<Option<i64>> {
 /// Production migration requires other service processes to be stopped.
 pub(super) async fn prepare_memory_reliability_migration(
     pool: &SqlitePool,
+    outside_authority_fence: bool,
 ) -> Result<Option<String>> {
     if current_revision(pool).await?.is_some()
         || !exists(pool, "memory_deposition_candidates").await?
@@ -50,7 +51,19 @@ pub(super) async fn prepare_memory_reliability_migration(
         return Ok(None);
     }
     let source_path = Path::new(&source);
-    let backup_path = source_path.with_file_name(format!(
+    // The authority directory accepts only its database/epoch/WAL files.
+    // Keep backups outside that fence; copy the protected database ACL below.
+    let source_directory = source_path
+        .parent()
+        .context("memory database directory missing")?;
+    let backup_directory = if outside_authority_fence {
+        source_directory
+            .parent()
+            .context("authority parent directory missing")?
+    } else {
+        source_directory
+    };
+    let backup_path = backup_directory.join(format!(
         "{}.v0201-memory-backup-{}.sqlite3",
         source_path
             .file_name()

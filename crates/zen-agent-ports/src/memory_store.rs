@@ -72,6 +72,11 @@ pub trait MemoryStorePort: Send + Sync {
         limit: u32,
     ) -> Result<Vec<MemoryQualityRecallEvent>>;
     async fn count_committed_memories(&self, workspace_id: &str) -> Result<u32>;
+    /// Count exactly the scopes visible to this recall. Unsupported stores must
+    /// not report zero: absence of an observation is not an empty store.
+    async fn count_memories_for_recall(&self, _query: &MemoryRecallQuery) -> Result<u32> {
+        anyhow::bail!("recall scope count is unsupported")
+    }
 }
 
 #[async_trait]

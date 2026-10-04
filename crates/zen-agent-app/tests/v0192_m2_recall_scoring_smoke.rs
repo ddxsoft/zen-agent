@@ -107,6 +107,11 @@ fn base_gate_counts_each_invalid_score_and_each_rejected_candidate_once() {
 
     assert_eq!(output.admitted.len(), 1);
     assert_eq!(
+        output.admitted[0].candidate.channel_scores.len(),
+        1,
+        "invalid channels must not become selected evidence"
+    );
+    assert_eq!(
         reason_count(
             &output.reason_counts,
             RecallDecisionReason::BelowRelevanceGate
@@ -317,6 +322,10 @@ fn finalize_adapts_selected_candidates_to_revision_two_legacy_outcome() {
     );
 
     assert_eq!(outcome.results.len(), 1);
+    assert_eq!(
+        outcome.diagnostics.adapter_path,
+        zen_agent_domain::MemoryRecallAdapterPath::KeywordFallback
+    );
     assert_eq!(outcome.results[0].score, 700);
     assert_eq!(outcome.results[0].matched_terms, vec!["alpha", "beta"]);
     let breakdown = outcome.results[0]

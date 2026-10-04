@@ -65,7 +65,7 @@ pub(crate) struct ReductionEvidenceSource(pub ReductionEvidence);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FrontierEvidenceSource(pub FrontierEvidence);
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RecallEvidenceSource(pub RecallEvidence);
+pub(crate) struct RecallEvidenceSource(pub Option<RecallEvidence>);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CalibrationEvidenceSource(pub CalibrationEvidence);
 
@@ -88,7 +88,11 @@ pub(crate) fn build_context_evidence(
         assembly: source.assembly.0.clone(),
         reduction: source.reduction.0.clone(),
         frontier: source.frontier.0.clone(),
-        recall: source.recall.0.clone(),
+        recall: source
+            .recall
+            .0
+            .clone()
+            .context("recall evidence unavailable")?,
         calibration: source.calibration.0.clone(),
     };
     evidence.validate()?;
@@ -98,6 +102,14 @@ pub(crate) fn build_context_evidence(
 pub(crate) fn build_context_evidence_projection(
     source: &ContextEvidenceSource,
 ) -> zen_agent_domain::ContextEvidenceProjectionOutcome {
+    if source.recall.0.is_none() {
+        return zen_agent_domain::ContextEvidenceProjectionOutcome {
+            evidence: None,
+            degraded_reason: Some(
+                zen_agent_domain::EvidenceProjectionDegradedReason::RecallEvidenceUnavailable,
+            ),
+        };
+    }
     match build_context_evidence(source) {
         Ok(evidence) => match zen_agent_domain::try_project_context_evidence(&evidence) {
             Ok(wire) => zen_agent_domain::ContextEvidenceProjectionOutcome {
@@ -127,9 +139,7 @@ pub(crate) fn source_from_prompt_trace(trace: &PromptAssemblyTrace) -> ContextEv
     use zen_agent_domain::{
         CalibrationRolloutMode, ContextPolicySource, FrontierMessageSelection, FrontierRuntimeMode,
         FrontierRuntimePolicySource, FrontierRuntimeResolutionReason, FrontierSkipReason,
-        RecallDecisionReason, RecallFusionReasonCount, RecallProductionPath, RecallRolloutMode,
-        RecallRuntimeDecisionReason, ReductionApplyMode, ReductionInvocationKind,
-        ReductionSkipReason,
+        ReductionApplyMode, ReductionInvocationKind, ReductionSkipReason,
     };
 
     let envelope = trace.budget_envelope.as_ref();
@@ -164,15 +174,6 @@ pub(crate) fn source_from_prompt_trace(trace: &PromptAssemblyTrace) -> ContextEv
         "ephemeral" => FrontierMessageSelection::Ephemeral,
         "pre_frontier" => FrontierMessageSelection::PreFrontier,
         _ => FrontierMessageSelection::Legacy,
-    };
-    let recall_selected = trace.memory_recall_selected_count.unwrap_or(0);
-    let recall_reason_counts = if recall_selected == 0 {
-        Vec::new()
-    } else {
-        vec![RecallFusionReasonCount {
-            reason: RecallDecisionReason::Selected,
-            count: recall_selected,
-        }]
     };
 
     ContextEvidenceSource {
@@ -282,28 +283,7 @@ pub(crate) fn source_from_prompt_trace(trace: &PromptAssemblyTrace) -> ContextEv
             final_guard_required: trace.frontier_final_guard_required,
             semantic_fold: trace.semantic_fold_evaluation.clone(),
         }),
-        recall: RecallEvidenceSource(RecallEvidence {
-            section_schema_revision: CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
-            score_revision: 1,
-            configured_mode: RecallRolloutMode::ReleaseDefault,
-            production_path: if trace.memory_recall_candidate_count.is_some() {
-                RecallProductionPath::Normalized
-            } else {
-                RecallProductionPath::Legacy
-            },
-            runtime_reason: RecallRuntimeDecisionReason::ReleaseDefault,
-            channel_count: u32::from(trace.memory_recall_candidate_count.is_some()),
-            raw_hit_count: trace.memory_recall_candidate_count.unwrap_or(0),
-            unique_identity_count: trace.memory_recall_scored_count.unwrap_or(0),
-            merged_candidate_count: trace
-                .memory_recall_candidate_count
-                .unwrap_or(0)
-                .saturating_sub(trace.memory_recall_scored_count.unwrap_or(0)),
-            scored_count: trace.memory_recall_scored_count.unwrap_or(0),
-            post_gate_count: trace.memory_recall_post_min_score_count.unwrap_or(0),
-            selected_count: recall_selected,
-            reason_counts: recall_reason_counts,
-        }),
+        recall: RecallEvidenceSource(trace.recall_evidence.clone()),
         calibration: CalibrationEvidenceSource(CalibrationEvidence {
             section_schema_revision: CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
             estimator_revision: trace.estimator_revision,
@@ -466,5 +446,26 @@ pub(crate) fn project_for_provider_attempt(
                 ),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod reliability_tests {
+    #[test]
+    fn v0201_untyped_summary_does_not_generate_recall_evidence() {
+        let mut trace =
+            crate::session::workflow::submit_prompt::build_prompt_pressure_trace_for_messages(
+                &[],
+                Default::default(),
+            );
+        trace.memory_recall_candidate_count = Some(50);
+        trace.memory_recall_scored_count = Some(40);
+        let source = super::source_from_prompt_trace(&trace);
+        let projection = super::build_context_evidence_projection(&source);
+        assert!(projection.evidence.is_none());
+        assert_eq!(
+            projection.degraded_reason,
+            Some(zen_agent_domain::EvidenceProjectionDegradedReason::RecallEvidenceUnavailable)
+        );
     }
 }

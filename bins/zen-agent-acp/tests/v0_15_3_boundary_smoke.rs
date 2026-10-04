@@ -17,6 +17,7 @@ fn workspace_root() -> PathBuf {
 fn read_workspace(path: &str) -> String {
     fs::read_to_string(workspace_root().join(path))
         .unwrap_or_else(|error| panic!("read {path}: {error}"))
+        .replace("\r\n", "\n")
 }
 
 #[test]

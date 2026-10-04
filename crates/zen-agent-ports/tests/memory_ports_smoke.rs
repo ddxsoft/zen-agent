@@ -95,6 +95,8 @@ impl MemoryStorePort for InMemoryFakeStore {
         let results = self.recall_memories_for_context(query).await?;
         Ok(MemoryRecallOutcome {
             diagnostics: MemoryRecallDiagnostics {
+                active_channels: Vec::new(),
+                execution_status: None,
                 adapter_path: MemoryRecallAdapterPath::KeywordFallback,
                 candidate_count: results.len() as u32,
                 scored_count: results.len() as u32,

@@ -204,11 +204,11 @@ pub use context_evidence::{
     AssemblyEvidence, BudgetEvidence, CalibrationAttemptState, CalibrationEvaluation,
     CalibrationEvidence, ContextControlEvidenceV2, ContextDecisionReasonCount,
     EvidencePressureState, FinalGuardEvaluation, FrontierCasOutcome, FrontierEvidence,
-    RecallEvidence, ReductionEvidence, SemanticFoldEvaluation,
-    CONTEXT_CONTROL_EVIDENCE_SCHEMA_REVISION, CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
-    CONTEXT_EVIDENCE_DETAIL_MAX_BYTES, CONTEXT_EVIDENCE_IDENTIFIER_MAX_BYTES,
-    CONTEXT_EVIDENCE_REASON_MAX_BYTES, CONTEXT_EVIDENCE_ROOT_MAX_BYTES,
-    CONTEXT_EVIDENCE_SECTION_MAX_BYTES,
+    RecallEvidence, RecallEvidenceOrigin, RecallShadowComparison, ReductionEvidence,
+    SemanticFoldEvaluation, CONTEXT_CONTROL_EVIDENCE_SCHEMA_REVISION,
+    CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION, CONTEXT_EVIDENCE_DETAIL_MAX_BYTES,
+    CONTEXT_EVIDENCE_IDENTIFIER_MAX_BYTES, CONTEXT_EVIDENCE_REASON_MAX_BYTES,
+    CONTEXT_EVIDENCE_ROOT_MAX_BYTES, CONTEXT_EVIDENCE_SECTION_MAX_BYTES,
 };
 pub use context_evidence_wire::{
     parse_persisted_wire_v2, project_context_evidence_outcome, reconcile_context_evidence,
@@ -356,10 +356,11 @@ pub use memory::{
     MemoryImportanceRecord, MemoryImportanceReviewState, MemoryImportanceSignal,
     MemoryImportanceSource, MemoryImportanceTag, MemoryQualityMetrics, MemoryQualitySnapshot,
     MemoryRecallAdapterPath, MemoryRecallDegradedReason, MemoryRecallDiagnostics,
-    MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult,
-    MemoryRecallScoreBreakdown, MemoryRecallStateRate, MemoryRecallZeroMatchBucket, MemoryRecord,
-    MemoryRuntimeState, MemoryScope, MemoryVectorCandidate, MemoryVectorIndexState,
-    MemoryZeroMatchBucketRate, VectorCandidateReadiness,
+    MemoryRecallExecutionStatus, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason,
+    MemoryRecallResult, MemoryRecallScoreBreakdown, MemoryRecallStateRate,
+    MemoryRecallZeroMatchBucket, MemoryRecord, MemoryRuntimeState, MemoryScope,
+    MemoryVectorCandidate, MemoryVectorIndexState, MemoryZeroMatchBucketRate,
+    VectorCandidateReadiness,
 };
 pub use memory_recall::{
     MemoryIdentity, RecallCandidate, RecallCandidateBoosts, RecallChannel, RecallChannelBatch,

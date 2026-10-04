@@ -2694,8 +2694,13 @@ async fn v0_8_4_release_validation_covers_recall_quality_and_bounded_linkage_sur
         zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id.clone(), 0, 64)
             .await?;
     assert!(diagnostics.contains("memory recall"));
-    assert!(diagnostics.contains("path=hybrid_vector_fts"));
-    assert!(diagnostics.contains("memory recall breakdown: version=2"));
+    // This fixture does not build a vector index; the current execution is lexical.
+    assert!(diagnostics.contains("path=fts"));
+    assert!(!diagnostics.contains("path=hybrid_vector_fts"));
+    assert!(diagnostics.contains(&format!(
+        "memory recall breakdown: version={}",
+        zen_agent_domain::RECALL_SCORING_REVISION_V1
+    )));
     assert!(diagnostics.contains("breakdown"));
     assert!(diagnostics.contains("importance_boost=8"));
     assert!(diagnostics.contains("tool rule projection: state=ok"));

@@ -1,0 +1,98 @@
+[
+  {
+    "id": "title_release",
+    "recall_io_and_selection_micros": 1361
+  },
+  {
+    "id": "title_runbook",
+    "recall_io_and_selection_micros": 1115
+  },
+  {
+    "id": "title_signal",
+    "recall_io_and_selection_micros": 1183
+  },
+  {
+    "id": "title_protocol",
+    "recall_io_and_selection_micros": 1098
+  },
+  {
+    "id": "body_router",
+    "recall_io_and_selection_micros": 1039
+  },
+  {
+    "id": "body_manifest",
+    "recall_io_and_selection_micros": 1115
+  },
+  {
+    "id": "body_receipt",
+    "recall_io_and_selection_micros": 1144
+  },
+  {
+    "id": "body_staging",
+    "recall_io_and_selection_micros": 1343
+  },
+  {
+    "id": "zh_发布",
+    "recall_io_and_selection_micros": 1043
+  },
+  {
+    "id": "zh_数据库",
+    "recall_io_and_selection_micros": 1034
+  },
+  {
+    "id": "zh_用户偏好",
+    "recall_io_and_selection_micros": 1176
+  },
+  {
+    "id": "zh_操作手册",
+    "recall_io_and_selection_micros": 1028
+  },
+  {
+    "id": "scope_tenant",
+    "recall_io_and_selection_micros": 1015
+  },
+  {
+    "id": "scope_shared",
+    "recall_io_and_selection_micros": 1050
+  },
+  {
+    "id": "scope_boundary",
+    "recall_io_and_selection_micros": 1056
+  },
+  {
+    "id": "scope_isolation",
+    "recall_io_and_selection_micros": 1025
+  },
+  {
+    "id": "noise",
+    "recall_io_and_selection_micros": 780
+  },
+  {
+    "id": "empty_query",
+    "recall_io_and_selection_micros": 59
+  },
+  {
+    "id": "punctuation",
+    "recall_io_and_selection_micros": 48
+  },
+  {
+    "id": "empty_store",
+    "recall_io_and_selection_micros": 688
+  },
+  {
+    "id": "budget_small",
+    "recall_io_and_selection_micros": 1033
+  },
+  {
+    "id": "budget_fit",
+    "recall_io_and_selection_micros": 990
+  },
+  {
+    "id": "user_global",
+    "recall_io_and_selection_micros": 1008
+  },
+  {
+    "id": "two_facts",
+    "recall_io_and_selection_micros": 1520
+  }
+]

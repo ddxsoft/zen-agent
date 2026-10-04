@@ -112,11 +112,27 @@ fn reason_catalog_matches_pre_m4_enums() {
         ),
         (
             "recall_channel_degraded",
-            names(RecallChannelDegradedReason::ALL.map(RecallChannelDegradedReason::as_str)),
+            names(
+                RecallChannelDegradedReason::ALL
+                    .into_iter()
+                    .filter(|r| {
+                        !matches!(
+                            r,
+                            RecallChannelDegradedReason::FtsDisabled
+                                | RecallChannelDegradedReason::FtsIndexNotReady
+                        )
+                    })
+                    .map(RecallChannelDegradedReason::as_str),
+            ),
         ),
         (
             "recall_decision",
-            names(RecallDecisionReason::ALL.map(RecallDecisionReason::as_str)),
+            names(
+                RecallDecisionReason::ALL
+                    .into_iter()
+                    .filter(|r| *r != RecallDecisionReason::VectorSourceChanged)
+                    .map(RecallDecisionReason::as_str),
+            ),
         ),
         (
             "recall_runtime",
@@ -235,6 +251,13 @@ fn complete_evidence() -> ContextControlEvidenceV2 {
             semantic_fold: zen_agent_domain::SemanticFoldEvaluation::NotEvaluated,
         },
         recall: RecallEvidence {
+            origin: zen_agent_domain::RecallEvidenceOrigin::LegacyProjectionUnknown,
+            fusion_counts_observed: false,
+            active_channels: Vec::new(),
+            execution_status: None,
+            vector_gate: None,
+            degraded_reason: None,
+            shadow: None,
             section_schema_revision: CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
             score_revision: 1,
             configured_mode: RecallRolloutMode::ReleaseDefault,
@@ -421,7 +444,7 @@ fn context_evidence_validation_rejects_revision_count_frontier_guard_and_calibra
     );
     assert_invalid(
         complete_evidence(),
-        |value| value.recall.section_schema_revision = 2,
+        |value| value.recall.section_schema_revision = 3,
         "recall evidence section revision",
     );
     assert_invalid(
@@ -613,4 +636,40 @@ fn sanitizer_corpus_and_oversized_inputs_are_frozen() {
     assert_eq!(oversized_detail.len(), 300);
     assert!(oversized_identifier.is_char_boundary(126));
     assert!(oversized_detail.is_char_boundary(255));
+}
+
+#[test]
+fn v0201_historical_recall_origin_is_unknown_and_section_two_round_trips() {
+    let mut evidence = complete_evidence();
+    let mut old = serde_json::to_value(&evidence).unwrap();
+    for key in [
+        "origin",
+        "fusion_counts_observed",
+        "active_channels",
+        "execution_status",
+        "vector_gate",
+        "degraded_reason",
+        "shadow",
+    ] {
+        old["recall"].as_object_mut().unwrap().remove(key);
+    }
+    let decoded: zen_agent_domain::ContextControlEvidenceV2 = serde_json::from_value(old).unwrap();
+    assert_eq!(
+        decoded.recall.origin,
+        zen_agent_domain::RecallEvidenceOrigin::LegacyProjectionUnknown
+    );
+    assert!(!decoded.recall.fusion_counts_observed);
+    evidence.recall.section_schema_revision = 2;
+    evidence.recall.origin = zen_agent_domain::RecallEvidenceOrigin::ActualExecution;
+    evidence.recall.score_revision = 3;
+    evidence.validate().unwrap();
+    let wire = zen_agent_domain::try_project_context_evidence(&evidence).unwrap();
+    let decoded: zen_agent_domain::ContextControlEvidenceWireV2 =
+        serde_json::from_slice(&serde_json::to_vec(&wire).unwrap()).unwrap();
+    assert_eq!(
+        decoded.recall.unwrap().origin.as_deref(),
+        Some("actual_execution")
+    );
+    evidence.recall.section_schema_revision = 3;
+    assert!(evidence.validate().is_err());
 }

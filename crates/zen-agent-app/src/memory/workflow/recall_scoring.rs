@@ -40,7 +40,9 @@ pub fn plan_normalized_memory_recall(
     legacy_annotations: &[AcceptedMemoryImportance],
     policy: &RecallScoringPolicyV1,
 ) -> Result<zen_agent_domain::MemoryRecallOutcome> {
-    let RecallFusionShadowOutput { candidates, report } = fusion;
+    let RecallFusionShadowOutput {
+        candidates, report, ..
+    } = fusion;
     let normalizer = RecallScoreNormalizer::new(policy.clone())?;
     let gate = normalize_and_gate_recall_candidates(&normalizer, query, candidates);
     let boosts = build_recall_candidate_boosts(
@@ -99,19 +101,25 @@ pub fn normalize_and_gate_recall_candidates(
         });
 
         let mut base_relevance_millis = None;
-        for score in &candidate.channel_scores {
-            match normalizer.normalize(score) {
+        candidate
+            .channel_scores
+            .retain(|score| match normalizer.normalize(score) {
                 Ok(normalized) => {
                     base_relevance_millis = Some(
                         base_relevance_millis
                             .map_or(normalized, |current: u16| current.max(normalized)),
                     );
+                    true
                 }
-                Err(reason) => increment_reason(&mut counts, reason),
-            }
-        }
+                Err(reason) => {
+                    increment_reason(&mut counts, reason);
+                    false
+                }
+            });
 
-        let base_relevance_millis = base_relevance_millis.unwrap_or(0);
+        let Some(base_relevance_millis) = base_relevance_millis else {
+            continue;
+        };
         if base_relevance_millis < effective_gate {
             increment_reason(&mut counts, RecallDecisionReason::BelowRelevanceGate);
             continue;

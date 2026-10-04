@@ -5131,17 +5131,11 @@ impl RuntimeArchitecture {
                 session_id: session.session_id.clone(),
                 sequence_no: *next_sequence_no,
                 event_kind: RuntimeEventKind::UserPromptSubmitted,
-                payload_json: {
-                    let mut payload = serde_json::to_value(PromptExecutionWorkflow::user_prompt_submitted_payload(
-                        planned_task.turn_id.clone(), prompt_text.to_owned(),
-                    ))?;
-                    payload["memory_provenance_v1"] = serde_json::to_value(
-                        crate::memory::workflow::archivist_source::MemoryArchivistPromptProvenance {
-                            task_id: planned_task.task_id.0.to_string(), authority: memory_authority,
-                        },
-                    )?;
-                    payload.to_string()
-                },
+                payload_json: PromptExecutionWorkflow::user_prompt_with_memory_provenance(
+                    planned_task,
+                    prompt_text.to_owned(),
+                    memory_authority,
+                )?,
                 recorded_at,
             })
             .await?;
@@ -5366,7 +5360,6 @@ impl RuntimeArchitecture {
         let memory_recall_hybrid_selected_count =
             prompt_context_sources.memory_recall_hybrid_selected_count;
         let memory_recall_index_state = prompt_context_sources.memory_recall_index_state;
-        let knowledge = prompt_context_sources.knowledge;
         let profile_facts = prompt_context_sources.profile_facts;
         let skill_blocks = if skill_blocks.is_empty() {
             prompt_context_sources.skill_blocks
@@ -5418,11 +5411,12 @@ impl RuntimeArchitecture {
         let memory_evidence_chunks = prompt_context_sources.memory_evidence;
         let mut snapshot = crate::session::context_service::build_prompt_context_snapshot(
             crate::session::context_service::PromptContextBuildInput {
+                recall_evidence: prompt_context_sources.recall_evidence,
                 workspace_id: &session.workspace_id,
                 working_directory: &session.working_directory,
                 prompt_context,
                 memories,
-                knowledge,
+                knowledge: prompt_context_sources.knowledge,
                 working_memories,
                 working_memory_state,
                 working_memory_selected_count,

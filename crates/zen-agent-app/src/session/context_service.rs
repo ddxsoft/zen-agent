@@ -106,6 +106,7 @@ impl PromptContextSnapshot {
 }
 
 pub(crate) struct PromptContextBuildInput<'a> {
+    pub recall_evidence: Option<zen_agent_domain::RecallEvidence>,
     pub workspace_id: &'a str,
     pub working_directory: &'a std::path::Path,
     pub prompt_context: SessionPromptContext,
@@ -216,6 +217,7 @@ pub(crate) fn build_prompt_context_snapshot(
     prompt_trace.tool_rule_projection_rendered_chars = input.tool_rule_projection_rendered_chars;
     prompt_trace.tool_rule_projection_truncated = input.tool_rule_projection_truncated;
     prompt_trace.tool_rule_projection_note = input.tool_rule_projection_note.clone();
+    prompt_trace.recall_evidence = input.recall_evidence.clone();
     prompt_trace.memory_recall_summary = input.memory_recall_summary.clone();
     prompt_trace.memory_recall_citations = input.memory_recall_citations.clone();
     prompt_trace.memory_recall_adapter_path = input.memory_recall_adapter_path.clone();

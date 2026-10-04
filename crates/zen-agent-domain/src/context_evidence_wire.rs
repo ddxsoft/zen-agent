@@ -108,13 +108,38 @@ where
     }))
 }
 wire_struct!(RecallFusionReasonCountWire { reason: Option<String>, count: Option<u32> });
-wire_struct!(RecallEvidenceWire {
-    section_schema_revision: Option<u16>, score_revision: Option<u16>, configured_mode: Option<String>,
-    production_path: Option<String>, runtime_reason: Option<String>, channel_count: Option<u32>,
-    raw_hit_count: Option<u32>, unique_identity_count: Option<u32>, merged_candidate_count: Option<u32>,
-    scored_count: Option<u32>, post_gate_count: Option<u32>, selected_count: Option<u32>,
-    reason_counts: Vec<RecallFusionReasonCountWire>
-});
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecallEvidenceWire {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fusion_counts_observed: Option<bool>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub active_channels: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub execution_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vector_gate: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub degraded_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<crate::RecallShadowComparison>,
+    pub section_schema_revision: Option<u16>,
+    pub score_revision: Option<u16>,
+    pub configured_mode: Option<String>,
+    pub production_path: Option<String>,
+    pub runtime_reason: Option<String>,
+    pub channel_count: Option<u32>,
+    pub raw_hit_count: Option<u32>,
+    pub unique_identity_count: Option<u32>,
+    pub merged_candidate_count: Option<u32>,
+    pub scored_count: Option<u32>,
+    pub post_gate_count: Option<u32>,
+    pub selected_count: Option<u32>,
+    pub reason_counts: Vec<RecallFusionReasonCountWire>,
+}
+
 wire_struct!(CalibrationEvidenceWire {
     section_schema_revision: Option<u16>, evaluation: Option<String>, state: Option<String>,
     provider_id: Option<String>, model_id: Option<String>, estimator_revision: Option<u16>,
@@ -252,10 +277,15 @@ impl ContextEvidenceSection {
 pub enum EvidenceProjectionDegradedReason {
     #[serde(rename = "context_evidence_projection_degraded")]
     ProjectionFailed,
+    #[serde(rename = "recall_evidence_unavailable")]
+    RecallEvidenceUnavailable,
 }
 impl EvidenceProjectionDegradedReason {
     pub const fn canonical_name(self) -> &'static str {
-        "context_evidence_projection_degraded"
+        match self {
+            Self::ProjectionFailed => "context_evidence_projection_degraded",
+            Self::RecallEvidenceUnavailable => "recall_evidence_unavailable",
+        }
     }
 }
 
@@ -669,6 +699,32 @@ pub fn try_project_context_evidence(
             semantic_fold,
         }),
         recall: Some(RecallEvidenceWire {
+            origin: Some(
+                match value.recall.origin {
+                    crate::RecallEvidenceOrigin::ActualExecution => "actual_execution",
+                    crate::RecallEvidenceOrigin::LegacyProjectionUnknown => {
+                        "legacy_projection_unknown"
+                    }
+                }
+                .into(),
+            ),
+            fusion_counts_observed: Some(value.recall.fusion_counts_observed),
+            active_channels: value
+                .recall
+                .active_channels
+                .iter()
+                .map(|c| c.as_str().to_owned())
+                .collect(),
+            execution_status: value.recall.execution_status.map(|s| {
+                serde_json::to_value(s)
+                    .expect("status")
+                    .as_str()
+                    .expect("status name")
+                    .to_owned()
+            }),
+            vector_gate: value.recall.vector_gate.clone(),
+            degraded_reason: value.recall.degraded_reason.clone(),
+            shadow: value.recall.shadow.clone(),
             section_schema_revision: Some(value.recall.section_schema_revision),
             score_revision: Some(value.recall.score_revision),
             configured_mode: Some(recall_mode(value.recall.configured_mode)),
@@ -801,7 +857,24 @@ pub fn sanitize_and_validate_wire_v2(
         }
     }
     if let Some(section) = &mut value.recall {
-        revision!(section);
+        if section
+            .section_schema_revision
+            .is_some_and(|r| r != 1 && r != 2)
+        {
+            return Err(InvalidRevision.into());
+        }
+        sanitize_option(&mut section.origin, false)?;
+        sanitize_option(&mut section.execution_status, false)?;
+        sanitize_option(&mut section.vector_gate, false)?;
+        sanitize_option(&mut section.degraded_reason, false)?;
+        sanitize_vec(&mut section.active_channels)?;
+        if section.active_channels.len() > 3 {
+            return Err(InvalidRange.into());
+        }
+        if let Some(shadow) = &section.shadow {
+            crate::context_evidence::validate_recall_shadow(shadow)
+                .map_err(|_| ContextEvidenceProjectionError::from(InvalidRange))?;
+        }
         sanitize_option(&mut section.configured_mode, false)?;
         sanitize_option(&mut section.production_path, false)?;
         sanitize_option(&mut section.runtime_reason, false)?;
@@ -1099,9 +1172,27 @@ fn section_values_conflict<T: Serialize>(v2: Option<&T>, legacy: &T) -> bool {
     let Ok(v2) = serde_json::to_value(v2) else {
         return true;
     };
-    let Ok(legacy) = serde_json::to_value(legacy) else {
+    let Ok(mut legacy) = serde_json::to_value(legacy) else {
         return true;
     };
+    // Historical flat fields did not observe fusion or rollout; unknown values
+    // cannot contradict a current execution with an independently observed section.
+    if legacy.get("origin").and_then(serde_json::Value::as_str) == Some("legacy_projection_unknown")
+    {
+        if let Some(fields) = legacy.as_object_mut() {
+            for key in [
+                "origin",
+                "fusion_counts_observed",
+                "section_schema_revision",
+                "production_path",
+                "raw_hit_count",
+                "unique_identity_count",
+                "merged_candidate_count",
+            ] {
+                fields.remove(key);
+            }
+        }
+    }
     !json_contains_legacy_subset(&v2, &legacy)
 }
 

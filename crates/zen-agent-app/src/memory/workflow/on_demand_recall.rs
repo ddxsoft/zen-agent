@@ -269,6 +269,8 @@ mod tests {
         let outcome = MemoryRecallOutcome {
             results,
             diagnostics: MemoryRecallDiagnostics {
+                active_channels: Vec::new(),
+                execution_status: None,
                 adapter_path: MemoryRecallAdapterPath::Fts,
                 candidate_count: result_count,
                 scored_count: result_count,

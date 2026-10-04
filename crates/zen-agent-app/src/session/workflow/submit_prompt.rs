@@ -90,6 +90,7 @@ pub async fn run_bounded_frontier(
 const M3_DEFAULT_MAX_CONTEXT_UNITS: u32 = 8_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptAssemblyTrace {
+    pub recall_evidence: Option<zen_agent_domain::RecallEvidence>,
     pub(crate) context_evidence_source:
         Option<crate::session::context_evidence::ContextEvidenceSource>,
     pub used_context_units: u32,
@@ -470,6 +471,7 @@ pub fn build_prompt_pressure_trace_for_messages(
     let used_context_units = estimate_context_units(messages);
     let mut trace = PromptAssemblyTrace {
         context_evidence_source: None,
+        recall_evidence: None,
         used_context_units,
         current_estimated_input_units: used_context_units,
         estimator_revision: 1,
@@ -999,6 +1001,7 @@ fn prompt_trace_from_assembly_plan(
 ) -> PromptAssemblyTrace {
     PromptAssemblyTrace {
         context_evidence_source: None,
+        recall_evidence: None,
         used_context_units: assembly_plan.estimated_used_units,
         current_estimated_input_units: assembly_plan.estimated_used_units,
         estimator_revision: 1,

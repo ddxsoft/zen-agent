@@ -113,6 +113,24 @@ impl PromptExecutionWorkflow {
         }
     }
 
+    pub(crate) fn user_prompt_with_memory_provenance(
+        task: &TaskRecord,
+        prompt_text: String,
+        authority: crate::memory::workflow::archivist_source::MemoryArchivistAuthority,
+    ) -> anyhow::Result<String> {
+        let mut payload = serde_json::to_value(Self::user_prompt_submitted_payload(
+            task.turn_id.clone(),
+            prompt_text,
+        ))?;
+        payload["memory_provenance_v1"] = serde_json::to_value(
+            crate::memory::workflow::archivist_source::MemoryArchivistPromptProvenance {
+                task_id: task.task_id.0.to_string(),
+                authority,
+            },
+        )?;
+        Ok(payload.to_string())
+    }
+
     pub(crate) fn skill_context_skipped_payload(
         task_id: String,
         skipped: &SkippedSkillAttachment,

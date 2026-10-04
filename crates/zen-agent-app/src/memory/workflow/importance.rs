@@ -362,6 +362,8 @@ mod tests {
     ) -> MemoryRecallOutcome {
         MemoryRecallOutcome {
             diagnostics: MemoryRecallDiagnostics {
+                active_channels: Vec::new(),
+                execution_status: None,
                 adapter_path: MemoryRecallAdapterPath::KeywordFallback,
                 candidate_count: results.len() as u32,
                 scored_count: results.len() as u32,

@@ -374,3 +374,29 @@ fn projection_outcome_is_sanitized_and_fail_closed() {
         "context_evidence_projection_degraded"
     );
 }
+
+#[test]
+fn v0201_recall_channel_names_share_the_wire_sanitizer() {
+    let wire: ContextControlEvidenceWireV2 = serde_json::from_value(serde_json::json!({
+        "schema_revision": 2,
+        "recall": { "section_schema_revision": 2, "active_channels": ["fts", "keyword"] }
+    }))
+    .unwrap();
+    assert_eq!(
+        sanitize_and_validate_wire_v2(wire.clone())
+            .unwrap()
+            .recall
+            .unwrap()
+            .active_channels,
+        vec!["fts", "keyword"]
+    );
+    let mut invalid = wire;
+    invalid.recall.as_mut().unwrap().active_channels = vec!["api_key=sk-m5-channel-secret".into()];
+    let error = sanitize_and_validate_wire_v2(invalid)
+        .expect_err("channel names use the canonical reason validator");
+    assert_eq!(
+        error.kind,
+        ContextEvidenceProjectionErrorKind::InvalidIdentifier
+    );
+    assert!(!error.to_string().contains("sk-m5-channel-secret"));
+}

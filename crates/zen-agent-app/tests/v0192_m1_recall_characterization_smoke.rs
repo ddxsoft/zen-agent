@@ -326,6 +326,8 @@ fn plan_legacy_fixture(
         fts_outcome: MemoryRecallOutcome {
             results: fts_results,
             diagnostics: MemoryRecallDiagnostics {
+                active_channels: Vec::new(),
+                execution_status: None,
                 adapter_path: MemoryRecallAdapterPath::Fts,
                 candidate_count: count,
                 scored_count: count,
@@ -684,6 +686,8 @@ fn production_fixture() -> MemoryRecallOutcome {
     MemoryRecallOutcome {
         results: vec![fts_hit(shared_id(), 100, 12)],
         diagnostics: MemoryRecallDiagnostics {
+            active_channels: Vec::new(),
+            execution_status: None,
             adapter_path: MemoryRecallAdapterPath::Fts,
             candidate_count: 1,
             scored_count: 1,

@@ -530,6 +530,7 @@ pub(crate) struct PromptContextSourceRequest {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PromptContextSourceData {
+    pub recall_evidence: Option<zen_agent_domain::RecallEvidence>,
     pub memories: Vec<MemoryRecord>,
     pub working_memories: Vec<MemoryRecord>,
     pub working_memory_state: String,

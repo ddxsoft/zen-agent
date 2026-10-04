@@ -13,10 +13,13 @@ fn assert_or_update_fixture(name: &str, contents: &str) {
     if std::env::var("ZEN_UPDATE_M4_COMPAT_FIXTURES").as_deref() == Ok("1") {
         std::fs::write(&path, contents).expect("update M4 compatibility fixture");
     }
-    assert_eq!(
-        std::fs::read_to_string(&path).expect("read M4 fixture"),
-        contents
-    );
+    // Object order is not part of the JSON wire contract. Field presence,
+    // values and array order remain checked against the frozen fixture.
+    let expected: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("read M4 fixture"))
+            .expect("decode M4 fixture");
+    let actual: Value = serde_json::from_str(contents).expect("decode generated snapshot");
+    assert_eq!(expected, actual);
 }
 
 fn event(sequence_no: i64, event_kind: RuntimeEventKind, payload: Value) -> RuntimeEventRecord {

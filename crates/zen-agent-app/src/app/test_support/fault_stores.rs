@@ -370,6 +370,8 @@ impl MemoryStorePort for FaultInjectingMemoryStore {
         let count = results.len() as u32;
         Ok(MemoryRecallOutcome {
             diagnostics: MemoryRecallDiagnostics {
+                active_channels: Vec::new(),
+                execution_status: None,
                 adapter_path: MemoryRecallAdapterPath::KeywordFallback,
                 candidate_count: count,
                 scored_count: count,

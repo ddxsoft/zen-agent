@@ -84,7 +84,7 @@ impl SqliteRuntimeStateStore {
         let authority =
             SqliteApprovalAuthorityStore::connect_v0200_fenced(configured_path, ttl_policy).await?;
         let backup =
-            memory_migration::prepare_memory_reliability_migration(&authority.pool).await?;
+            memory_migration::prepare_memory_reliability_migration(&authority.pool, true).await?;
         memory_migration::migrate_memory_reliability_v1(&authority.pool, backup).await?;
         schema::apply_schema(&authority.pool).await?;
         memory_migration::migrate_memory_reliability_v1(&authority.pool, None).await?;
@@ -142,7 +142,7 @@ impl SqliteRuntimeStateStore {
             .acquire_timeout(Duration::from_secs(30))
             .connect_with(options)
             .await?;
-        let backup = memory_migration::prepare_memory_reliability_migration(&pool).await?;
+        let backup = memory_migration::prepare_memory_reliability_migration(&pool, false).await?;
         memory_migration::migrate_memory_reliability_v1(&pool, backup).await?;
         schema::apply_schema(&pool).await?;
         memory_migration::migrate_memory_reliability_v1(&pool, None).await?;

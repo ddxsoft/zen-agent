@@ -875,23 +875,21 @@ impl MemoryService {
             source_sequence_start: Some(1),
             source_sequence_end: Some(1),
         };
-        let candidate = self.propose_memory_deposition_candidate(proposal).await?;
+        let receipt = self.admit_memory_deposition_proposal(proposal).await?;
+        let duplicate = !receipt.inserted;
+        let candidate = receipt.candidate;
         let run = MemoryDepositionRunSummary::new(
             workspace_id,
             "explicit".to_owned(),
             1,
             1,
             u32::from(
-                candidate.state == MemoryDepositionState::Proposed
-                    || candidate.state == MemoryDepositionState::Accepted,
+                !duplicate
+                    && (candidate.state == MemoryDepositionState::Proposed
+                        || candidate.state == MemoryDepositionState::Accepted),
             ),
-            u32::from(candidate.state == MemoryDepositionState::Skipped),
-            u32::from(
-                candidate
-                    .skip_reason
-                    .as_ref()
-                    .is_some_and(|reason| reason.as_str() == "duplicate"),
-            ),
+            u32::from(duplicate || candidate.state == MemoryDepositionState::Skipped),
+            u32::from(duplicate),
             now,
         )?;
         self.deps
@@ -945,8 +943,12 @@ impl MemoryService {
                 now,
             )?;
             run.degraded_count = 1;
-            run.degraded_reason = Some(zen_agent_domain::MemoryDepositionDegradedReason::ReentrySuppressed);
-            run.session_id = session_id.as_deref().map(|id| Uuid::parse_str(id).map(SessionId)).transpose()?;
+            run.degraded_reason =
+                Some(zen_agent_domain::MemoryDepositionDegradedReason::ReentrySuppressed);
+            run.session_id = session_id
+                .as_deref()
+                .map(|id| Uuid::parse_str(id).map(SessionId))
+                .transpose()?;
             return self
                 .deps
                 .deposition
