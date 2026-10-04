@@ -14,12 +14,11 @@ use zen_agent_domain::{
     ApprovalRequestState, ApprovalRequiredPayload, ApprovalResolvedPayload, ApprovalSafetyContext,
     AssistantTurnCompletedPayload, BackgroundJobCompletedPayload, BackgroundJobId,
     BackgroundJobLifecycleState, BackgroundJobRecord, BackgroundJobScheduledPayload,
-    BackgroundJobStartedPayload, ContextSignalEmittedPayload, LearningIntentReviewState,
-    McpApprovalBindingDigest, McpApprovalConsumeOutcome, MemoryArchivistMode,
-    MemoryArchivistPreset, MemoryArchivistThresholdInput, MemoryDepositionDegradedReason,
-    MemoryDepositionPolicy, MemoryDepositionRunSummary, MemoryDepositionSkipReason,
-    MemoryDepositionState, MemoryRecord, MemoryScope, RememberedApprovalDecision, RuntimeEventKind,
-    RuntimeEventRecord, SchedulerFailureClass, SchedulerMutationOutcome, SchedulerRetryDisposition,
+    BackgroundJobStartedPayload, ContextSignalEmittedPayload, McpApprovalBindingDigest,
+    McpApprovalConsumeOutcome, MemoryArchivistMode, MemoryArchivistPreset,
+    MemoryArchivistThresholdInput, MemoryDepositionDegradedReason, MemoryDepositionPolicy,
+    MemoryDepositionRunSummary, RememberedApprovalDecision, RuntimeEventKind, RuntimeEventRecord,
+    SchedulerFailureClass, SchedulerMutationOutcome, SchedulerRetryDisposition,
     ScopedApprovalRequestRecord, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord,
     TaskId, TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
     ToolCallCompletedPayload, ToolCallLifecycleState, ToolCallRequestedPayload,
@@ -51,14 +50,6 @@ use crate::{
             lifecycle_label as scoped_lifecycle_label, scoped_compatibility_projection,
             select_approval_scope, ScopedApprovalHandoff,
         },
-    },
-    memory::workflow::{
-        archivist::{
-            build_deterministic_archivist_proposals, MemoryArchivistSourceSummary,
-            MemoryArchivistWorkflowInput,
-        },
-        deposition::build_memory_deposition_candidate,
-        write::admit_memory_record_write,
     },
     scheduler::background_job::{retry_disposition, retry_due_at, sanitize_scheduler_error},
     scheduler::{
@@ -1757,6 +1748,34 @@ impl TaskService {
                 limit: worker.batch_limit,
             })
             .await?;
+        // Durable pending windows survive the gap between a page commit and job completion.
+        // Rescan bounded metadata on each scheduler tick so a crash cannot strand a page.
+        if self.deps.memory_deposition_policy.enabled
+            && self.deps.memory_deposition_policy.archivist_mode
+                == MemoryArchivistMode::Deterministic
+        {
+            let pending = self
+                .deps
+                .memory_deposition
+                .list_pending_memory_archivist_progress(worker.batch_limit.min(100) as u32)
+                .await?;
+            for progress in pending {
+                let trigger = if self.deps.memory_deposition_policy.preset
+                    == MemoryArchivistPreset::Threshold
+                {
+                    "threshold"
+                } else {
+                    "background"
+                };
+                self.enqueue_threshold_memory_archivist(
+                    &progress.session_id,
+                    &progress.workspace_id,
+                    now,
+                    trigger,
+                )
+                .await?;
+            }
+        }
         let mut summary = SchedulerTickSummary {
             retry_scheduled_count: recovery.retry_scheduled_count,
             dead_lettered_count: recovery.dead_lettered_count,
@@ -2690,6 +2709,7 @@ impl TaskService {
             let run = self
                 .persist_degraded_archivist_run(
                     workspace_id,
+                    &job.session_id,
                     trigger,
                     MemoryDepositionDegradedReason::ReentrySuppressed,
                 )
@@ -2712,6 +2732,7 @@ impl TaskService {
             Ok(Err(_)) => {
                 self.persist_degraded_archivist_run(
                     workspace_id,
+                    &job.session_id,
                     trigger,
                     MemoryDepositionDegradedReason::ExtractionFailed,
                 )
@@ -2720,6 +2741,7 @@ impl TaskService {
             Err(_) => {
                 self.persist_degraded_archivist_run(
                     workspace_id,
+                    &job.session_id,
                     trigger,
                     MemoryDepositionDegradedReason::Timeout,
                 )
@@ -2740,6 +2762,7 @@ impl TaskService {
     async fn persist_degraded_archivist_run(
         &self,
         workspace_id: String,
+        session_id: &zen_agent_domain::SessionId,
         trigger: &str,
         reason: MemoryDepositionDegradedReason,
     ) -> Result<MemoryDepositionRunSummary> {
@@ -2753,6 +2776,7 @@ impl TaskService {
             0,
             OffsetDateTime::now_utc(),
         )?;
+        run.session_id = Some(session_id.clone());
         run.degraded_count = 1;
         run.degraded_reason = Some(reason);
         self.deps
@@ -2769,65 +2793,44 @@ impl TaskService {
         let workspace_id = payload["workspace_id"]
             .as_str()
             .ok_or_else(|| anyhow!("threshold check missing workspace_id"))?;
-        let events = self.deps.journal.list(&job.session_id).await?;
+        let progress = self
+            .deps
+            .memory_deposition
+            .get_memory_archivist_progress(workspace_id, &job.session_id)
+            .await?;
+        let after = progress.as_ref().map_or(0, |p| p.scanned_through_sequence);
+        let latest = self
+            .deps
+            .journal
+            .archivist_latest_sequence(&job.session_id)
+            .await?;
+        let pending = progress.as_ref().and_then(|p| p.pending_through_sequence);
+        let through = pending.unwrap_or(latest);
+        let metrics = self
+            .deps
+            .journal
+            .archivist_metrics(&job.session_id, after, through)
+            .await?;
+        let turn_count = metrics.completed_turns;
+        let tool_call_count = metrics.completed_tool_calls;
+        // The persisted policy name is historical: this metric remains UTF-8 bytes.
+        let token_growth = metrics.payload_utf8_bytes.min(u32::MAX as u64) as u32;
+        let turns_since_last_archivist = metrics.completed_turns;
         let max_events = self
             .deps
             .memory_deposition_policy
             .thresholds
             .max_source_events as usize;
-        let bounded = &events[events.len().saturating_sub(max_events)..];
-        let turn_count = bounded
-            .iter()
-            .filter(|event| event.event_kind == RuntimeEventKind::AssistantTurnCompleted)
-            .count() as u32;
-        let tool_call_count = bounded
-            .iter()
-            .filter(|event| event.event_kind == RuntimeEventKind::ToolCallCompleted)
-            .count() as u32;
-        let latest_archivist_run = self
+        let bounded = self
             .deps
-            .memory_deposition
-            .list_latest_memory_deposition_runs(workspace_id, 1)
-            .await?
-            .into_iter()
-            .next();
-        let last_archivist_sequence_end = latest_archivist_run
-            .as_ref()
-            .and_then(|run| run.source_sequence_end);
-        let growth_events: Vec<&RuntimeEventRecord> = bounded
-            .iter()
-            .filter(|event| {
-                last_archivist_sequence_end
-                    .map(|last_sequence| event.sequence_no > last_sequence)
-                    .unwrap_or(true)
-            })
-            .collect();
-        let token_growth = growth_events
-            .iter()
-            .map(|event| event.payload_json.len() as u64)
-            .sum::<u64>()
-            .min(u32::MAX as u64) as u32;
-        let observed_turns_since_last_archivist = growth_events
-            .iter()
-            .filter(|event| event.event_kind == RuntimeEventKind::AssistantTurnCompleted)
-            .count() as u32;
-        let turns_since_last_archivist = if latest_archivist_run.is_none()
-            && self
-                .deps
-                .memory_deposition_policy
-                .thresholds
-                .min_turns_between
-                > 0
-        {
-            observed_turns_since_last_archivist.max(
-                self.deps
-                    .memory_deposition_policy
-                    .thresholds
-                    .min_turns_between,
+            .journal
+            .archivist_page(
+                &job.session_id,
+                latest.saturating_sub(max_events as i64),
+                latest,
+                max_events,
             )
-        } else {
-            observed_turns_since_last_archivist
-        };
+            .await?;
         let extraction_running_for_workspace = self
             .archivist_running
             .lock()
@@ -2870,11 +2873,18 @@ impl TaskService {
             },
         );
 
-        if evaluation.fired {
+        let pending_continuation = pending.is_some()
+            && !extraction_in_progress
+            && self.deps.memory_deposition_policy.enabled
+            && self.deps.memory_deposition_policy.thresholds.enabled
+            && self.deps.memory_deposition_policy.preset.allows_threshold();
+        let fired = evaluation.fired || pending_continuation;
+        if fired {
             self.enqueue_threshold_memory_archivist(
                 &job.session_id,
                 workspace_id,
                 OffsetDateTime::now_utc(),
+                "threshold",
             )
             .await?;
         }
@@ -2882,8 +2892,9 @@ impl TaskService {
             String::new(),
             json!({
                 "status": "threshold_evaluated",
-                "outcome": evaluation.outcome.as_str(),
-                "fired": evaluation.fired,
+                "outcome": if pending_continuation { "pending_window_continuation" } else { evaluation.outcome.as_str() },
+                "fired": fired,
+                "pending_window_continuation": pending_continuation,
                 "turn_count": turn_count,
                 "tool_call_count": tool_call_count,
                 "context_pressure_basis_points": context_pressure_basis_points,
@@ -2900,6 +2911,7 @@ impl TaskService {
         session_id: &zen_agent_domain::SessionId,
         workspace_id: &str,
         now: OffsetDateTime,
+        trigger: &str,
     ) -> Result<Option<BackgroundJobRecord>> {
         const JOB_TYPE: &str = "memory_deposition.archivist";
         if !self
@@ -2919,7 +2931,7 @@ impl TaskService {
                 session_id: session_id.clone(),
                 turn_id: String::new(),
                 workspace_id: workspace_id.to_owned(),
-                input_text: "memory archivist threshold extraction".to_owned(),
+                input_text: format!("memory archivist {trigger} extraction"),
                 lifecycle_state: TaskLifecycleState::Planned,
                 created_at: now,
                 updated_at: now,
@@ -2937,7 +2949,7 @@ impl TaskService {
                     "schema_version": "v0.8.5-m3-threshold-archivist-v1",
                     "workspace_id": workspace_id,
                     "session_id": session_id.0.to_string(),
-                    "trigger": "threshold",
+                    "trigger": trigger,
                 })
                 .to_string(),
                 due_at: now,
@@ -2976,193 +2988,16 @@ impl TaskService {
             );
         }
 
-        let (sources, source_budget_exceeded) = self
-            .collect_memory_archivist_sources(trigger, &workspace_id, session_id.as_deref())
-            .await?;
-        let start = sources
-            .first()
-            .map(|source| source.sequence_no)
-            .unwrap_or(0);
-        let end = sources
-            .last()
-            .map(|source| source.sequence_no)
-            .unwrap_or(start);
-        let max_candidates = if trigger == "threshold" {
-            self.deps.memory_deposition_policy.thresholds.max_candidates
-        } else {
-            self.deps.memory_deposition_policy.max_candidates
-        };
-        let max_preview_chars = if trigger == "threshold" {
-            self.deps
-                .memory_deposition_policy
-                .thresholds
-                .max_preview_chars
-        } else {
-            self.deps.memory_deposition_policy.max_preview_chars
-        };
-        let proposals = build_deterministic_archivist_proposals(MemoryArchivistWorkflowInput {
-            workspace_id: workspace_id.clone(),
-            session_id,
-            sources,
-            max_candidates: max_candidates as usize,
-            now,
-        })?;
-
-        let mut proposed_count = 0;
-        let mut skipped_count = 0;
-        let mut duplicate_count = 0;
-        for proposal in proposals {
-            let mut candidate =
-                build_memory_deposition_candidate(proposal, max_preview_chars as usize, now)?;
-
-            if candidate.state == MemoryDepositionState::Proposed
-                && self
-                    .has_pending_learning_intent_for_archivist(&candidate)
-                    .await?
-            {
-                candidate.state = MemoryDepositionState::Skipped;
-                candidate.skip_reason = Some(MemoryDepositionSkipReason::PendingLearningIntent);
-                candidate.updated_at = now;
-            }
-            let mut accepted_memory = None;
-            if candidate.state == MemoryDepositionState::Proposed
-                && self
-                    .deps
-                    .memory_deposition_policy
-                    .auto_accept_kinds
-                    .contains(&candidate.kind)
-            {
-                let record = match candidate.scope {
-                    MemoryScope::User => MemoryRecord::new_user(
-                        candidate.title_preview.clone(),
-                        candidate.content_preview.clone(),
-                        now,
-                    ),
-                    MemoryScope::Workspace => MemoryRecord::new_workspace(
-                        candidate.workspace_id.clone(),
-                        candidate.title_preview.clone(),
-                        candidate.content_preview.clone(),
-                        now,
-                    ),
-                    MemoryScope::Session => {
-                        candidate.state = MemoryDepositionState::Skipped;
-                        candidate.skip_reason = Some(MemoryDepositionSkipReason::BudgetExceeded);
-                        candidate.updated_at = now;
-                        self.deps
-                            .memory_deposition
-                            .persist_memory_deposition_candidate(candidate)
-                            .await?;
-                        skipped_count += 1;
-                        continue;
-                    }
-                };
-                let admission = admit_memory_record_write(record);
-                candidate.state = MemoryDepositionState::Accepted;
-                candidate.accepted_memory_id = Some(admission.record.memory_id.clone());
-                accepted_memory = Some(admission.record);
-                candidate.updated_at = now;
-            }
-
-            let receipt = self
-                .deps
-                .memory_deposition
-                .admit_memory_deposition(zen_agent_domain::MemoryDepositionAdmission {
-                    candidate,
-                    accepted_memory,
-                })
-                .await?;
-            if !receipt.inserted {
-                duplicate_count += 1;
-                continue;
-            }
-            let candidate = receipt.candidate;
-            match candidate.state {
-                MemoryDepositionState::Proposed | MemoryDepositionState::Accepted => {
-                    proposed_count += 1;
-                }
-                MemoryDepositionState::Skipped => {
-                    skipped_count += 1;
-                    if candidate.skip_reason == Some(MemoryDepositionSkipReason::Duplicate) {
-                        duplicate_count += 1;
-                    }
-                }
-                MemoryDepositionState::Rejected | MemoryDepositionState::Degraded => {}
-            }
-        }
-
-        let mut run = MemoryDepositionRunSummary::new(
+        crate::memory::workflow::archivist_page::run_archivist_page(
+            self.deps.journal.as_ref(),
+            self.deps.memory_deposition.as_ref(),
+            self.deps.learning_intents.as_ref(),
+            &self.deps.memory_deposition_policy,
             workspace_id,
-            trigger.to_owned(),
-            start,
-            end,
-            proposed_count,
-            skipped_count,
-            duplicate_count,
-            now,
-        )?;
-        if source_budget_exceeded {
-            run.degraded_count = 1;
-            run.degraded_reason = Some(MemoryDepositionDegradedReason::BudgetExceeded);
-        }
-        self.deps
-            .memory_deposition
-            .persist_memory_deposition_run(run)
-            .await
-    }
-
-    async fn collect_memory_archivist_sources(
-        &self,
-        trigger: &str,
-        workspace_id: &str,
-        session_id: Option<&str>,
-    ) -> Result<(Vec<MemoryArchivistSourceSummary>, bool)> {
-        let limit = if trigger == "threshold" {
-            self.deps
-                .memory_deposition_policy
-                .thresholds
-                .max_source_events
-        } else {
-            self.deps.memory_deposition_policy.max_source_events
-        } as usize;
-        let mut sources = Vec::new();
-        if let Some(session_id) = session_id {
-            let session_id = zen_agent_domain::SessionId(Uuid::parse_str(session_id)?);
-            let events = self.deps.journal.list(&session_id).await?;
-            sources.extend(
-                crate::memory::workflow::archivist_source::build_archivist_sources(
-                    workspace_id,
-                    Some(session_id.0.to_string()),
-                    &events,
-                ),
-            );
-        }
-        let budget_exceeded = sources.len() > limit;
-        if budget_exceeded {
-            sources = sources.split_off(sources.len().saturating_sub(limit));
-        }
-        Ok((sources, budget_exceeded))
-    }
-
-    async fn has_pending_learning_intent_for_archivist(
-        &self,
-        candidate: &zen_agent_domain::MemoryDepositionCandidate,
-    ) -> Result<bool> {
-        let pending = self
-            .deps
-            .learning_intents
-            .list_learning_intents(
-                &candidate.workspace_id,
-                Some(LearningIntentReviewState::PendingReview),
-                50,
-            )
-            .await?;
-        let candidate_content = normalize_task_deposition_match_text(&candidate.content_preview);
-        Ok(pending.iter().any(|intent| {
-            let intent_content = normalize_task_deposition_match_text(&intent.proposed_content);
-            !candidate_content.is_empty()
-                && (intent_content.contains(&candidate_content)
-                    || candidate_content.contains(&intent_content))
-        }))
+            session_id,
+            trigger,
+        )
+        .await
     }
 
     pub(crate) async fn transition_record(
@@ -3764,14 +3599,6 @@ impl ApprovalCommands for TaskService {
             build_approval_request_snapshot(&approval),
         ))
     }
-}
-
-fn normalize_task_deposition_match_text(value: &str) -> String {
-    value
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_ascii_lowercase()
 }
 
 fn memory_archivist_output_json(run: &MemoryDepositionRunSummary) -> String {

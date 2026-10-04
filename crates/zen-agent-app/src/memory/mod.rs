@@ -6,6 +6,7 @@ pub mod snapshot;
 
 pub mod workflow {
     pub mod archivist;
+    pub(crate) mod archivist_page;
     pub(crate) mod archivist_source;
     pub mod deposition;
     pub mod evidence_ingestion;

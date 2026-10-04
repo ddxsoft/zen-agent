@@ -145,6 +145,28 @@ pub struct CommittedMemoryImportance {
 
 #[async_trait]
 pub trait MemoryDepositionStorePort: Send + Sync {
+    async fn list_pending_memory_archivist_progress(
+        &self,
+        _limit: u32,
+    ) -> Result<Vec<zen_agent_domain::MemoryArchivistProgress>> {
+        anyhow::bail!("pending memory archivist progress is unsupported")
+    }
+
+    async fn get_memory_archivist_progress(
+        &self,
+        _workspace_id: &str,
+        _session_id: &SessionId,
+    ) -> Result<Option<zen_agent_domain::MemoryArchivistProgress>> {
+        anyhow::bail!("memory archivist progress is unsupported")
+    }
+
+    async fn commit_memory_archivist_page(
+        &self,
+        _page: zen_agent_domain::MemoryArchivistPageCommit,
+    ) -> Result<zen_agent_domain::MemoryArchivistPageCommitOutcome> {
+        anyhow::bail!("atomic memory archivist pages are unsupported")
+    }
+
     /// Atomically admits a canonical candidate, optional accepted memory and its FTS row.
     /// Implementations must not emulate this with independent writes.
     async fn admit_memory_deposition(

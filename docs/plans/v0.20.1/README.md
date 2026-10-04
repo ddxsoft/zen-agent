@@ -1,6 +1,6 @@
 # v0.20.1 — Memory Reliability Fixes
 
-日期：2026-10-04。状态：实施进行中，M1/M2 已完成开发验证，`release_ready=false`。
+日期：2026-10-04。状态：实施进行中，M1—M3 已完成开发验证，`release_ready=false`。
 
 ## 文档入口
 
@@ -20,7 +20,7 @@
 | --- | --- | --- | --- | --- |
 | M1 写入安全 | 统一脱敏、可信来源权限、历史读取保护 | 审评基线 | MR01/MR15 反例通过，普通文本不退化，无可信权限提升 | 开发验证通过 |
 | M2 持久化与去重 | v2 key、canonical admission、事务关联、迁移基础 | M1 | MR02/MR03，双连接并发、注入失败与旧库恢复通过 | 开发验证通过 |
-| M3 后台归档 | 正确 gate、session progress、CAS、有界页和预算 | M2 | MR04/MR05/MR06，多会话/重启/重复 backlog 不丢事件 | 进行中 |
+| M3 后台归档 | 正确 gate、session progress、CAS、有界页和预算 | M2 | MR04/MR05/MR06，多会话/重启/重复 backlog 不丢事件 | 开发验证通过 |
 | M4 召回可靠性 | optional failure 隔离、FTS guards/BM25、vector freshness、importance | M1/M2 | MR07/MR10/MR11/MR12/MR13，三模式与回退路径通过 | 未开始 |
 | M5 证据与发行验收 | 实际 diagnostics/Evidence/Shadow、真实语料、迁移演练、release closure | M3/M4 | MR08/MR09/MR14，全 15 项与最终资格 gate 通过 | 未开始 |
 
@@ -35,9 +35,9 @@
 | MR01 | P1 | JSON/空格密钥漏脱敏 | M1-T1 | JSON、嵌套、空格/冒号、引用、UTF-8、历史读取、截断、幂等 | 开发验证通过 |
 | MR02 | P2 | duplicate REPLACE canonical candidate | M2-T2 | Accepted/Proposed 均保留 ID、关联、importance；并发与事务回滚 | 开发验证通过 |
 | MR03 | P2 | WORKSPACE key 缺 namespace | M2-T1、M2-T3 | 两 workspace 相同内容独立；USER 相同内容全局去重；旧库迁移 | 开发验证通过 |
-| MR04 | P2 | minimum tools 不足仍 fired | M3-T1 | tools=0/7/8，growth/turns 边界，零输入不转 legacy | 未修复 |
-| MR05 | P2 | workspace run cursor 跨 session | M3-T2、M3-T3 | A=1200 不压制 B=1；失败、重启、CAS、旧无 session run | 未修复 |
-| MR06 | P2 | candidate budget 在去重前消费 | M3-T3 | 前 8 个重复之后第 9 个新候选；cursor 不越过未处理事件 | 未修复 |
+| MR04 | P2 | minimum tools 不足仍 fired | M3-T1 | tools=0/7/8，growth/turns 边界，零输入不转 legacy | 开发验证通过 |
+| MR05 | P2 | workspace run cursor 跨 session | M3-T2、M3-T3 | A=1200 不压制 B=1；失败、重启、CAS、旧无 session run | 开发验证通过 |
+| MR06 | P2 | candidate budget 在去重前消费 | M3-T3 | 前 8 个重复之后第 9 个新候选；cursor 不越过未处理事件 | 开发验证通过 |
 | MR07 | P2 | vector preflight 硬失败阻断 lexical | M4-T1 | inspect/statistics/timeout/fetch 故障仍得到独立词法命中 | 未修复 |
 | MR08 | P2 | normalized diagnostics 虚构 hybrid/无故障 | M5-T1 | hybrid=false、FTS不可用、全部通道失败、authoritative 故障准确 | 未修复 |
 | MR09 | P2 | Evidence V2 虚构 mode/revision/counts | M5-T2 | Legacy/Shadow/Canary/Default/kill switch，历史事件缺席不猜测 | 未修复 |
@@ -50,7 +50,7 @@
 
 ## 发布阻断项
 
-- M3—M5 尚未完成；审评时 162 项 focused smoke 通过只说明旧测试没有覆盖反例。
+- M4—M5 尚未完成；审评时 162 项 focused smoke 通过只说明旧测试没有覆盖反例。
 - 当前 v0.20.0 尚处于 alpha 源版本；不能宣布 v0.20.1 已具备正式发行基线。
 - 数据库迁移必须有一致性备份、重复执行和失败回滚证据；不可将已覆盖的历史候选当作自动恢复。
 - 任何必需资格测试未执行或失败、版本/提交/配置变化后证据失效，均保持 `release_ready=false`。

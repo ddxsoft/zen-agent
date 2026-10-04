@@ -14,6 +14,66 @@ use super::SqliteRuntimeStateStore;
 
 #[async_trait]
 impl RuntimeEventStorePort for SqliteRuntimeStateStore {
+    async fn summarize_memory_archivist_window(
+        &self,
+        session_id: &SessionId,
+        after: i64,
+        through: i64,
+    ) -> Result<zen_agent_domain::MemoryArchivistWindowMetrics> {
+        let row = sqlx::query("SELECT COALESCE(SUM(length(CAST(payload_json AS BLOB))),0) AS bytes, COALESCE(SUM(event_kind='AssistantTurnCompleted'),0) AS turns, COALESCE(SUM(event_kind='ToolCallCompleted'),0) AS tools FROM runtime_events WHERE session_id=?1 AND sequence_no>?2 AND sequence_no<=?3")
+            .bind(session_id.0.to_string()).bind(after).bind(through).fetch_one(&self.pool).await?;
+        Ok(zen_agent_domain::MemoryArchivistWindowMetrics {
+            payload_utf8_bytes: u64::try_from(row.get::<i64, _>("bytes"))?,
+            completed_turns: u32::try_from(row.get::<i64, _>("turns"))?,
+            completed_tool_calls: u32::try_from(row.get::<i64, _>("tools"))?,
+        })
+    }
+
+    async fn list_memory_archivist_events(
+        &self,
+        session_id: &SessionId,
+        after: i64,
+        through: i64,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        if !(1..=4096).contains(&limit) {
+            anyhow::bail!("invalid archivist event page limit");
+        }
+        let rows = sqlx::query("SELECT event_id,session_id,sequence_no,event_kind,payload_json,recorded_at FROM runtime_events WHERE session_id=?1 AND sequence_no>?2 AND sequence_no<=?3 ORDER BY sequence_no LIMIT ?4")
+            .bind(session_id.0.to_string()).bind(after).bind(through).bind(limit as i64).fetch_all(&self.pool).await?;
+        rows.into_iter().map(map_event_row).collect()
+    }
+
+    async fn list_memory_archivist_verdicts(
+        &self,
+        session_id: &SessionId,
+        task_ids: &[String],
+        through: i64,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        if task_ids.is_empty() {
+            return Ok(vec![]);
+        }
+        if task_ids.len() > 4096 {
+            anyhow::bail!("archivist provenance limit exceeded");
+        }
+        let mut query = QueryBuilder::new("SELECT event_id,session_id,MAX(sequence_no) AS sequence_no,event_kind,payload_json,recorded_at FROM runtime_events WHERE session_id=");
+        query.push_bind(session_id.0.to_string()).push(" AND sequence_no<=").push_bind(through)
+            .push(" AND event_kind=").push_bind(RuntimeEventKind::PromptGuardVerdictRecorded.as_str())
+            .push(" AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json,'$.task_id') END IN (");
+        let mut values = query.separated(",");
+        for task_id in task_ids {
+            values.push_bind(task_id);
+        }
+        query.push(") GROUP BY json_extract(payload_json,'$.task_id') ORDER BY sequence_no");
+        query
+            .build()
+            .fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(map_event_row)
+            .collect()
+    }
+
     async fn append_event(&self, mut event: RuntimeEventRecord) -> Result<RuntimeEventRecord> {
         // Sequence allocation is store-owned SSOT. Callers may pass stale
         // `events.len()+1` or a concurrent next_sequence_no; always take

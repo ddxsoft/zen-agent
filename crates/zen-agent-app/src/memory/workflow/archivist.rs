@@ -24,7 +24,6 @@ pub(crate) struct MemoryArchivistWorkflowInput {
     pub workspace_id: String,
     pub session_id: Option<String>,
     pub sources: Vec<MemoryArchivistSourceSummary>,
-    pub max_candidates: usize,
     pub now: OffsetDateTime,
 }
 
@@ -32,7 +31,7 @@ pub(crate) fn build_deterministic_archivist_proposals(
     input: MemoryArchivistWorkflowInput,
 ) -> Result<Vec<MemoryDepositionProposalInput>> {
     let mut proposals = Vec::new();
-    for source in input.sources.into_iter().take(input.max_candidates) {
+    for source in input.sources {
         let lower = source.summary.to_ascii_lowercase();
         let Some((signal, scope, title)) = classify_archivist_source(&source, &lower) else {
             continue;
@@ -55,9 +54,6 @@ pub(crate) fn build_deterministic_archivist_proposals(
             source_sequence_start: Some(source.sequence_no),
             source_sequence_end: Some(source.sequence_no),
         });
-        if proposals.len() >= input.max_candidates {
-            break;
-        }
     }
     Ok(proposals)
 }

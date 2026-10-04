@@ -1037,6 +1037,7 @@ pub enum MemoryArchivistThresholdOutcome {
     ExtractionInProgress,
     TurnsBetween,
     TokenGrowth,
+    MinimumToolCallsNotMet,
 }
 
 impl MemoryArchivistThresholdOutcome {
@@ -1052,6 +1053,7 @@ impl MemoryArchivistThresholdOutcome {
             Self::ExtractionInProgress => "extraction_in_progress",
             Self::TurnsBetween => "turns_between",
             Self::TokenGrowth => "token_growth",
+            Self::MinimumToolCallsNotMet => "minimum_tool_calls_not_met",
         }
     }
 }
@@ -1139,32 +1141,23 @@ pub fn evaluate_memory_archivist_threshold(
             MemoryArchivistThresholdOutcome::BelowThreshold
         }
     };
-    let m4_metrics_present = input.token_growth > 0
-        || input.turns_since_last_archivist > 0
-        || input.extraction_in_progress;
+    let refined_thresholds = thresholds.min_token_growth > 0
+        || thresholds.min_tool_calls > 0
+        || thresholds.min_turns_between > 0;
     let outcome = if !policy.enabled || !policy.preset.allows_threshold() || !thresholds.enabled {
         MemoryArchivistThresholdOutcome::Disabled
-    } else if !m4_metrics_present {
-        legacy_outcome()
     } else if input.extraction_in_progress {
         MemoryArchivistThresholdOutcome::ExtractionInProgress
+    } else if !refined_thresholds {
+        legacy_outcome()
     } else if thresholds.min_turns_between > 0
         && input.turns_since_last_archivist < thresholds.min_turns_between
     {
         MemoryArchivistThresholdOutcome::TurnsBetween
     } else if thresholds.min_token_growth > 0 && input.token_growth < thresholds.min_token_growth {
-        if matches!(
-            legacy_outcome(),
-            MemoryArchivistThresholdOutcome::TurnCount
-                | MemoryArchivistThresholdOutcome::ToolCallCount
-                | MemoryArchivistThresholdOutcome::ContextPressure
-        ) {
-            MemoryArchivistThresholdOutcome::TokenGrowth
-        } else {
-            MemoryArchivistThresholdOutcome::BelowThreshold
-        }
+        MemoryArchivistThresholdOutcome::TokenGrowth
     } else if thresholds.min_tool_calls > 0 && input.tool_call_count < thresholds.min_tool_calls {
-        MemoryArchivistThresholdOutcome::ToolCallCount
+        MemoryArchivistThresholdOutcome::MinimumToolCallsNotMet
     } else if thresholds.min_token_growth > 0
         || thresholds.min_tool_calls > 0
         || thresholds.min_turns_between > 0
@@ -1198,6 +1191,50 @@ pub struct MemoryDepositionAdmission {
 pub struct MemoryDepositionAdmissionReceipt {
     pub candidate: MemoryDepositionCandidate,
     pub inserted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryArchivistProgress {
+    pub workspace_id: String,
+    pub session_id: SessionId,
+    pub scanned_through_sequence: i64,
+    pub pending_through_sequence: Option<i64>,
+    pub revision: u64,
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct MemoryArchivistWindowMetrics {
+    pub payload_utf8_bytes: u64,
+    pub completed_turns: u32,
+    pub completed_tool_calls: u32,
+}
+
+#[derive(Debug, Clone)]
+pub struct MemoryArchivistPageItem {
+    pub sequence_no: i64,
+    pub admission: Option<MemoryDepositionAdmission>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MemoryArchivistPageCommit {
+    pub workspace_id: String,
+    pub session_id: SessionId,
+    pub expected_revision: Option<u64>,
+    pub pending_through_sequence: i64,
+    pub items: Vec<MemoryArchivistPageItem>,
+    pub max_source_events: usize,
+    pub max_candidates: usize,
+    pub run: MemoryDepositionRunSummary,
+}
+
+#[derive(Debug, Clone)]
+pub enum MemoryArchivistPageCommitOutcome {
+    Committed {
+        progress: MemoryArchivistProgress,
+        run: MemoryDepositionRunSummary,
+    },
+    Conflict,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1319,6 +1356,8 @@ impl MemoryDepositionCandidate {
 pub struct MemoryDepositionRunSummary {
     pub run_id: MemoryDepositionRunId,
     pub workspace_id: String,
+    #[serde(default)]
+    pub session_id: Option<SessionId>,
     pub trigger: String,
     pub source_sequence_start: Option<i64>,
     pub source_sequence_end: Option<i64>,
@@ -1347,6 +1386,7 @@ impl MemoryDepositionRunSummary {
             run_id: MemoryDepositionRunId(Uuid::new_v4()),
             workspace_id,
             trigger,
+            session_id: None,
             source_sequence_start: Some(source_sequence_start),
             source_sequence_end: Some(source_sequence_end),
             proposed_count,

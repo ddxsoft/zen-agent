@@ -684,6 +684,50 @@ impl SessionDiagnosticsReader for SessionService {
 
 #[async_trait]
 impl RuntimeEventJournal for SessionService {
+    async fn archivist_latest_sequence(&self, session_id: &SessionId) -> Result<i64> {
+        Ok(self
+            .deps
+            .runtime_events
+            .summarize_session_events(session_id)
+            .await?
+            .last_sequence_no
+            .unwrap_or(0))
+    }
+    async fn archivist_metrics(
+        &self,
+        session_id: &SessionId,
+        after: i64,
+        through: i64,
+    ) -> Result<zen_agent_domain::MemoryArchivistWindowMetrics> {
+        self.deps
+            .runtime_events
+            .summarize_memory_archivist_window(session_id, after, through)
+            .await
+    }
+    async fn archivist_page(
+        &self,
+        session_id: &SessionId,
+        after: i64,
+        through: i64,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        self.deps
+            .runtime_events
+            .list_memory_archivist_events(session_id, after, through, limit)
+            .await
+    }
+    async fn archivist_verdicts(
+        &self,
+        session_id: &SessionId,
+        task_ids: &[String],
+        through: i64,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        self.deps
+            .runtime_events
+            .list_memory_archivist_verdicts(session_id, task_ids, through)
+            .await
+    }
+
     async fn append(
         &self,
         session_id: &SessionId,

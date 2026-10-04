@@ -4,6 +4,280 @@ use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::*;
 use zen_agent_ports::{MemoryDepositionStorePort, MemoryStorePort};
 
+#[tokio::test]
+async fn archivist_pending_restart_and_competing_commits_do_not_lose_events() -> Result<()> {
+    use zen_agent_ports::{RuntimeEventStorePort, SessionStorePort};
+    let directory = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}",
+        directory
+            .path()
+            .join("pages.sqlite")
+            .to_string_lossy()
+            .replace('\\', "/")
+    );
+    let store = SqliteRuntimeStateStore::connect(&url).await?;
+    let now = OffsetDateTime::now_utc();
+    let session_id = SessionId(uuid::Uuid::new_v4());
+    store
+        .create_session(SessionRecord {
+            session_id: session_id.clone(),
+            workspace_id: "a".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let mut items = vec![];
+    for text in ["First new fact", "Second new fact"] {
+        let event = store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(uuid::Uuid::new_v4()),
+                session_id: session_id.clone(),
+                sequence_no: 0,
+                event_kind: RuntimeEventKind::UserPromptSubmitted,
+                payload_json: "{}".to_owned(),
+                recorded_at: now,
+            })
+            .await?;
+        let mut c = candidate("a", MemoryScope::Workspace);
+        c.content_preview = text.to_owned();
+        c.duplicate_key =
+            derive_memory_deposition_duplicate_key_v2("a", &c.scope, c.kind, "", text)?;
+        c.source_sequence_start = Some(event.sequence_no);
+        c.source_sequence_end = Some(event.sequence_no);
+        c.source_event_ids = vec![event.event_id.0.to_string()];
+        items.push(MemoryArchivistPageItem {
+            sequence_no: event.sequence_no,
+            admission: Some(MemoryDepositionAdmission {
+                candidate: c,
+                accepted_memory: None,
+            }),
+        });
+    }
+    let mut page = MemoryArchivistPageCommit {
+        workspace_id: "a".to_owned(),
+        session_id: session_id.clone(),
+        expected_revision: None,
+        pending_through_sequence: 2,
+        items,
+        max_source_events: 64,
+        max_candidates: 1,
+        run: MemoryDepositionRunSummary::new(
+            "a".to_owned(),
+            "explicit".to_owned(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            now,
+        )?,
+    };
+    let raw = sqlx::SqlitePool::connect(&url).await?;
+    sqlx::query("CREATE TRIGGER fail_page_run BEFORE INSERT ON memory_deposition_runs BEGIN SELECT RAISE(ABORT,'synthetic run failure'); END").execute(&raw).await?;
+    assert!(store
+        .commit_memory_archivist_page(page.clone())
+        .await
+        .is_err());
+    assert!(store
+        .get_memory_archivist_progress("a", &session_id)
+        .await?
+        .is_none());
+    assert!(store
+        .list_latest_memory_deposition_candidates("a", 10)
+        .await?
+        .is_empty());
+    sqlx::query("DROP TRIGGER fail_page_run")
+        .execute(&raw)
+        .await?;
+    let MemoryArchivistPageCommitOutcome::Committed { progress, run } =
+        store.commit_memory_archivist_page(page.clone()).await?
+    else {
+        panic!("expected commit")
+    };
+    assert_eq!(progress.scanned_through_sequence, 1);
+    assert_eq!(progress.pending_through_sequence, Some(2));
+    assert_eq!(run.source_sequence_end, Some(1));
+    let restarted = SqliteRuntimeStateStore::connect(&url).await?;
+    assert_eq!(
+        restarted
+            .get_memory_archivist_progress("a", &session_id)
+            .await?,
+        Some(progress.clone())
+    );
+    page.expected_revision = Some(progress.revision);
+    page.items.remove(0);
+    page.run.run_id = MemoryDepositionRunId(uuid::Uuid::new_v4());
+    sqlx::query("CREATE TRIGGER fail_page_candidate BEFORE INSERT ON memory_deposition_candidates BEGIN SELECT RAISE(ABORT,'synthetic candidate failure'); END").execute(&raw).await?;
+    assert!(restarted
+        .commit_memory_archivist_page(page.clone())
+        .await
+        .is_err());
+    assert_eq!(
+        restarted
+            .get_memory_archivist_progress("a", &session_id)
+            .await?,
+        Some(progress)
+    );
+    assert_eq!(
+        restarted
+            .list_latest_memory_deposition_candidates("a", 10)
+            .await?
+            .len(),
+        1
+    );
+    sqlx::query("DROP TRIGGER fail_page_candidate")
+        .execute(&raw)
+        .await?;
+    let (a, b) = tokio::join!(
+        store.commit_memory_archivist_page(page.clone()),
+        restarted.commit_memory_archivist_page(page)
+    );
+    let outcomes = [a?, b?];
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|o| matches!(o, MemoryArchivistPageCommitOutcome::Committed { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|o| matches!(o, MemoryArchivistPageCommitOutcome::Conflict))
+            .count(),
+        1
+    );
+    let progress = restarted
+        .get_memory_archivist_progress("a", &session_id)
+        .await?
+        .unwrap();
+    assert_eq!(progress.scanned_through_sequence, 2);
+    assert_eq!(progress.pending_through_sequence, None);
+    assert_eq!(
+        restarted
+            .list_latest_memory_deposition_candidates("a", 10)
+            .await?
+            .len(),
+        2
+    );
+    for (kind, payload) in [
+        (RuntimeEventKind::AssistantTurnCompleted, "你好"),
+        (RuntimeEventKind::ToolCallCompleted, "{}"),
+    ] {
+        store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(uuid::Uuid::new_v4()),
+                session_id: session_id.clone(),
+                sequence_no: 0,
+                event_kind: kind,
+                payload_json: payload.to_owned(),
+                recorded_at: now,
+            })
+            .await?;
+    }
+    let metrics = store
+        .summarize_memory_archivist_window(&session_id, 2, 4)
+        .await?;
+    assert_eq!(metrics.payload_utf8_bytes, 8);
+    assert_eq!(metrics.completed_turns, 1);
+    assert_eq!(metrics.completed_tool_calls, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn archivist_page_deduplicates_before_budget_and_is_session_scoped() -> Result<()> {
+    use zen_agent_ports::{RuntimeEventStorePort, SessionStorePort};
+    let store = SqliteRuntimeStateStore::connect("sqlite::memory:").await?;
+    let session_id = SessionId(uuid::Uuid::new_v4());
+    let now = OffsetDateTime::now_utc();
+    store
+        .create_session(SessionRecord {
+            session_id: session_id.clone(),
+            workspace_id: "a".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let mut items = vec![];
+    for index in 0..9 {
+        let event = store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(uuid::Uuid::new_v4()),
+                session_id: session_id.clone(),
+                sequence_no: 0,
+                event_kind: RuntimeEventKind::UserPromptSubmitted,
+                payload_json: "{}".to_owned(),
+                recorded_at: now,
+            })
+            .await?;
+        let mut c = candidate("a", MemoryScope::Workspace);
+        if index == 8 {
+            c.content_preview = "A new ninth fact".to_owned();
+            c.duplicate_key = derive_memory_deposition_duplicate_key_v2(
+                "a",
+                &c.scope,
+                c.kind,
+                "",
+                &c.content_preview,
+            )?;
+        }
+        c.source_sequence_start = Some(event.sequence_no);
+        c.source_sequence_end = Some(event.sequence_no);
+        c.source_event_ids = vec![event.event_id.0.to_string()];
+        items.push(MemoryArchivistPageItem {
+            sequence_no: event.sequence_no,
+            admission: Some(MemoryDepositionAdmission {
+                candidate: c,
+                accepted_memory: None,
+            }),
+        });
+    }
+    let page = MemoryArchivistPageCommit {
+        workspace_id: "a".to_owned(),
+        session_id: session_id.clone(),
+        expected_revision: None,
+        pending_through_sequence: 9,
+        items,
+        max_source_events: 64,
+        max_candidates: 8,
+        run: MemoryDepositionRunSummary::new(
+            "a".to_owned(),
+            "explicit".to_owned(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            now,
+        )?,
+    };
+    let outcome = store.commit_memory_archivist_page(page.clone()).await?;
+    let MemoryArchivistPageCommitOutcome::Committed { progress, run } = outcome else {
+        panic!("expected commit")
+    };
+    assert_eq!(progress.scanned_through_sequence, 9);
+    assert_eq!(progress.pending_through_sequence, None);
+    assert_eq!(run.proposed_count, 2);
+    assert_eq!(run.duplicate_count, 7);
+    assert_eq!(run.session_id, Some(session_id.clone()));
+    assert!(matches!(
+        store.commit_memory_archivist_page(page).await?,
+        MemoryArchivistPageCommitOutcome::Conflict
+    ));
+    assert!(store
+        .get_memory_archivist_progress("a", &SessionId(uuid::Uuid::new_v4()))
+        .await?
+        .is_none());
+    Ok(())
+}
+
 fn candidate(workspace: &str, scope: MemoryScope) -> MemoryDepositionCandidate {
     MemoryDepositionCandidate::new(
         workspace.to_owned(),

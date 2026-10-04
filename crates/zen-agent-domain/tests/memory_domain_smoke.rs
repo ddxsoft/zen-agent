@@ -594,6 +594,9 @@ fn archivist_threshold_evaluation_has_stable_advisory_outcomes() {
         preset: MemoryArchivistPreset::Threshold,
         thresholds: MemoryArchivistThresholds {
             enabled: true,
+            min_token_growth: 0,
+            min_tool_calls: 0,
+            min_turns_between: 0,
             turn_count: 20,
             tool_call_count: 12,
             context_pressure_basis_points: 7_500,
@@ -681,7 +684,7 @@ fn archivist_threshold_refinement_requires_growth_tools_turns_and_gap() {
         },
     );
     assert!(!below.fired);
-    assert_eq!(below.outcome.as_str(), "below_threshold");
+    assert_eq!(below.outcome.as_str(), "token_growth");
 
     let locked = zen_agent_domain::evaluate_memory_archivist_threshold(
         &policy,
@@ -776,9 +779,7 @@ fn memory_deposition_candidate_validates_scope_preview_and_duplicate_key() {
         candidate.rule_sub_key.as_deref(),
         Some("tool:native.fs.grep")
     );
-    assert!(candidate
-        .duplicate_key
-        .starts_with("WORKSPACE:tool_rule:tool:native.fs.grep:"));
+    assert!(candidate.duplicate_key.starts_with("v2:"));
     assert!(!candidate.title_preview.contains("sk-"));
     assert!(!candidate.content_preview.contains("sk-"));
 

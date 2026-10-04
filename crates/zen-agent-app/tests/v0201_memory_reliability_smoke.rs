@@ -1,6 +1,230 @@
 use anyhow::Result;
 use zen_agent_app::{sanitize_context_diagnostic_note_for_test, RuntimeTestBuilder};
 
+#[tokio::test]
+async fn archivist_scheduler_does_not_use_another_sessions_high_cursor() -> Result<()> {
+    use zen_agent_domain::*;
+    use zen_agent_ports::{MemoryDepositionStorePort, RuntimeEventStorePort};
+    let directory = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}",
+        directory
+            .path()
+            .join("sessions.sqlite")
+            .to_string_lossy()
+            .replace('\\', "/")
+    );
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        archivist_mode: MemoryArchivistMode::Deterministic,
+        preset: MemoryArchivistPreset::Threshold,
+        archivist_trigger: MemoryArchivistTrigger::Threshold,
+        thresholds: MemoryArchivistThresholds {
+            enabled: true,
+            turn_count: 10_000,
+            tool_call_count: 0,
+            context_pressure_basis_points: 0,
+            min_token_growth: 1,
+            min_tool_calls: 0,
+            min_turns_between: 1,
+            max_source_events: 4096,
+            ..Default::default()
+        },
+        max_source_events: 4096,
+        ..Default::default()
+    };
+    let runtime = RuntimeTestBuilder::sqlite()
+        .with_database_url(&url)
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let a = runtime.session().start_session().await?;
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&url).await?;
+    let session_a = SessionId(uuid::Uuid::parse_str(&a.session_id)?);
+    // Use actual session events and a production background extraction, not a planted cursor.
+    for _ in 0..1200 {
+        store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(uuid::Uuid::new_v4()),
+                session_id: session_a.clone(),
+                sequence_no: 0,
+                event_kind: RuntimeEventKind::AssistantTurnCompleted,
+                payload_json: "{}".to_owned(),
+                recorded_at: time::OffsetDateTime::now_utc(),
+            })
+            .await?;
+    }
+    runtime
+        .task()
+        .enqueue_memory_archivist_for_test(a.session_id.clone(), a.workspace_id.clone())
+        .await?;
+    runtime
+        .task()
+        .run_due_background_jobs_once(time::OffsetDateTime::now_utc())
+        .await?;
+    let progress_a = store
+        .get_memory_archivist_progress(&a.workspace_id, &session_a)
+        .await?
+        .unwrap();
+    assert!(progress_a.scanned_through_sequence >= 1200);
+    let b = runtime.session().start_session().await?;
+    runtime
+        .session()
+        .submit_prompt(
+            b.session_id.clone(),
+            "Decision: session B's new fact".to_owned(),
+        )
+        .await?;
+    runtime
+        .task()
+        .run_due_background_jobs_once(time::OffsetDateTime::now_utc())
+        .await?;
+    runtime
+        .task()
+        .run_due_background_jobs_once(time::OffsetDateTime::now_utc())
+        .await?;
+    let candidates = runtime
+        .memory()
+        .list_latest_memory_deposition_candidates_for_test(&b.workspace_id, 20)
+        .await?;
+    assert!(candidates
+        .iter()
+        .any(|c| c.content_preview == "Decision: session B's new fact"));
+    let progress_b = store
+        .get_memory_archivist_progress(
+            &b.workspace_id,
+            &SessionId(uuid::Uuid::parse_str(&b.session_id)?),
+        )
+        .await?
+        .unwrap();
+    assert!(progress_b.scanned_through_sequence > 0 && progress_b.scanned_through_sequence < 1200);
+    assert_eq!(
+        store
+            .get_memory_archivist_progress(&a.workspace_id, &session_a)
+            .await?,
+        Some(progress_a)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn archivist_small_pages_keep_provenance_and_resume_without_new_turns() -> Result<()> {
+    use zen_agent_domain::*;
+    use zen_agent_ports::MemoryDepositionStorePort;
+    let directory = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}",
+        directory
+            .path()
+            .join("small-pages.sqlite")
+            .to_string_lossy()
+            .replace('\\', "/")
+    );
+    let runtime = RuntimeTestBuilder::sqlite()
+        .with_database_url(&url)
+        .with_memory_deposition_policy(MemoryDepositionPolicy {
+            enabled: true,
+            archivist_mode: MemoryArchivistMode::Deterministic,
+            max_source_events: 1,
+            auto_accept_kinds: vec![MemoryDepositionKind::Preference],
+            ..Default::default()
+        })
+        .build_memory_aware()
+        .await?;
+    let session = runtime.session().start_session().await?;
+    runtime
+        .session()
+        .submit_prompt_from_ingress(
+            zen_agent_app::SubmitPromptInput {
+                session_id: session.session_id.clone(),
+                turn_id: None,
+                prompt_text: "I prefer complete source provenance".to_owned(),
+                skill_names: vec![],
+            },
+            zen_agent_app::TrustedIngressContext::local_loopback_control_plane(
+                "127.0.0.1:50051".parse()?,
+                Some("127.0.0.1:50052".parse()?),
+            )?,
+        )
+        .await?;
+    runtime
+        .task()
+        .enqueue_memory_archivist_for_test(session.session_id.clone(), session.workspace_id.clone())
+        .await?;
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&url).await?;
+    let session_id = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
+    let mut completed = false;
+    for _ in 0..100 {
+        runtime
+            .task()
+            .run_due_background_jobs_once(time::OffsetDateTime::now_utc())
+            .await?;
+        let progress = store
+            .get_memory_archivist_progress(&session.workspace_id, &session_id)
+            .await?
+            .unwrap();
+        if progress.pending_through_sequence.is_none() {
+            completed = true;
+            break;
+        }
+    }
+    assert!(completed, "pending window did not resume");
+    let candidates = runtime
+        .memory()
+        .list_latest_memory_deposition_candidates_for_test(&session.workspace_id, 20)
+        .await?;
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].state, MemoryDepositionState::Accepted);
+    assert_eq!(candidates[0].scope, MemoryScope::User);
+    Ok(())
+}
+
+#[tokio::test]
+async fn archivist_budget_repeated_candidates_do_not_starve_a_later_new_candidate() -> Result<()> {
+    use zen_agent_domain::*;
+    use zen_agent_ports::RuntimeEventStorePort;
+    let directory = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}",
+        directory
+            .path()
+            .join("budget.sqlite")
+            .to_string_lossy()
+            .replace('\\', "/")
+    );
+    let runtime = RuntimeTestBuilder::sqlite()
+        .with_database_url(&url)
+        .with_memory_deposition_policy(MemoryDepositionPolicy {
+            enabled: true,
+            archivist_mode: MemoryArchivistMode::Deterministic,
+            max_candidates: 8,
+            ..Default::default()
+        })
+        .build_memory_aware()
+        .await?;
+    let session = runtime.session().start_session().await?;
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&url).await?;
+    for index in 0..9 {
+        store.append_event(RuntimeEventRecord { event_id: RuntimeEventId(uuid::Uuid::new_v4()),
+            session_id: SessionId(uuid::Uuid::parse_str(&session.session_id)?), sequence_no: 0,
+            event_kind: RuntimeEventKind::UserPromptSubmitted,
+            payload_json: serde_json::json!({"prompt_text": if index < 8 { "Decision: repeated" } else { "Decision: ninth new fact" }}).to_string(),
+            recorded_at: time::OffsetDateTime::now_utc(), }).await?;
+    }
+    runtime
+        .memory()
+        .run_memory_archivist_for_test(session.workspace_id.clone(), Some(session.session_id))
+        .await?;
+    let candidates = runtime
+        .memory()
+        .list_latest_memory_deposition_candidates_for_test(&session.workspace_id, 20)
+        .await?;
+    assert!(candidates
+        .iter()
+        .any(|c| c.content_preview == "Decision: ninth new fact"));
+    Ok(())
+}
+
 #[test]
 fn redaction_is_idempotent_for_an_already_redacted_bearer() {
     let value = "Authorization: Bearer [REDACTED]";

@@ -24,6 +24,34 @@ pub struct SessionRuntimeEventSummary {
 
 #[async_trait]
 pub trait RuntimeEventStorePort: Send + Sync {
+    async fn summarize_memory_archivist_window(
+        &self,
+        _session_id: &SessionId,
+        _after: i64,
+        _through: i64,
+    ) -> Result<zen_agent_domain::MemoryArchivistWindowMetrics> {
+        anyhow::bail!("memory archivist window metrics are unsupported")
+    }
+
+    async fn list_memory_archivist_events(
+        &self,
+        _session_id: &SessionId,
+        _after: i64,
+        _through: i64,
+        _limit: usize,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        anyhow::bail!("bounded memory archivist events are unsupported")
+    }
+
+    async fn list_memory_archivist_verdicts(
+        &self,
+        _session_id: &SessionId,
+        _task_ids: &[String],
+        _through: i64,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        anyhow::bail!("memory archivist provenance lookup is unsupported")
+    }
+
     async fn append_event(&self, event: RuntimeEventRecord) -> Result<RuntimeEventRecord>;
 
     async fn list_session_events(&self, session_id: &SessionId) -> Result<Vec<RuntimeEventRecord>>;

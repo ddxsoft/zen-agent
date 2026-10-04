@@ -459,6 +459,43 @@ impl MemoryEvidenceStorePort for FaultInjectingMemoryStore {
 
 #[async_trait]
 impl MemoryDepositionStorePort for FaultInjectingMemoryStore {
+    async fn list_pending_memory_archivist_progress(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<zen_agent_domain::MemoryArchivistProgress>> {
+        self.inner
+            .list_pending_memory_archivist_progress(limit)
+            .await
+    }
+
+    async fn get_memory_archivist_progress(
+        &self,
+        workspace_id: &str,
+        session_id: &zen_agent_domain::SessionId,
+    ) -> Result<Option<zen_agent_domain::MemoryArchivistProgress>> {
+        self.inner
+            .get_memory_archivist_progress(workspace_id, session_id)
+            .await
+    }
+    async fn commit_memory_archivist_page(
+        &self,
+        page: zen_agent_domain::MemoryArchivistPageCommit,
+    ) -> Result<zen_agent_domain::MemoryArchivistPageCommitOutcome> {
+        if self.deposition_run_delay_ms > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(
+                self.deposition_run_delay_ms,
+            ))
+            .await;
+        }
+        self.inner.commit_memory_archivist_page(page).await
+    }
+    async fn admit_memory_deposition(
+        &self,
+        input: zen_agent_domain::MemoryDepositionAdmission,
+    ) -> Result<zen_agent_domain::MemoryDepositionAdmissionReceipt> {
+        self.inner.admit_memory_deposition(input).await
+    }
+
     async fn persist_memory_deposition_candidate(
         &self,
         candidate: MemoryDepositionCandidate,

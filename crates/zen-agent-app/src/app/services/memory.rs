@@ -36,10 +36,6 @@ use crate::{
         },
         snapshot::{MemoryEvidenceSnapshot, MemorySnapshot},
         workflow::{
-            archivist::{
-                build_deterministic_archivist_proposals, MemoryArchivistSourceSummary,
-                MemoryArchivistWorkflowInput,
-            },
             deposition::{build_memory_deposition_candidate, MemoryDepositionProposalInput},
             evidence_ingestion::build_memory_evidence_ingest_batch,
             importance::{apply_importance_rerank, MAX_IMPORTANCE_RERANK_CANDIDATES},
@@ -949,6 +945,8 @@ impl MemoryService {
                 now,
             )?;
             run.degraded_count = 1;
+            run.degraded_reason = Some(zen_agent_domain::MemoryDepositionDegradedReason::ReentrySuppressed);
+            run.session_id = session_id.as_deref().map(|id| Uuid::parse_str(id).map(SessionId)).transpose()?;
             return self
                 .deps
                 .deposition
@@ -969,67 +967,16 @@ impl MemoryService {
         workspace_id: String,
         session_id: Option<String>,
     ) -> Result<MemoryDepositionRunSummary> {
-        let now = OffsetDateTime::now_utc();
-
-        let sources = self
-            .collect_archivist_source_summaries(&workspace_id, session_id.as_deref())
-            .await?;
-        let start = sources
-            .first()
-            .map(|source| source.sequence_no)
-            .unwrap_or(0);
-        let end = sources
-            .last()
-            .map(|source| source.sequence_no)
-            .unwrap_or(start);
-        let proposals = build_deterministic_archivist_proposals(MemoryArchivistWorkflowInput {
-            workspace_id: workspace_id.clone(),
-            session_id,
-            sources,
-            max_candidates: self.deps.deposition_policy.max_candidates as usize,
-            now,
-        })?;
-
-        let mut proposed_count = 0;
-        let mut skipped_count = 0;
-        let mut duplicate_count = 0;
-        for proposal in proposals {
-            let receipt = self.admit_memory_deposition_proposal(proposal).await?;
-            if !receipt.inserted {
-                duplicate_count += 1;
-                continue;
-            }
-            let candidate = receipt.candidate;
-            match candidate.state.as_str() {
-                "proposed" | "accepted" => proposed_count += 1,
-                "skipped" => {
-                    skipped_count += 1;
-                    if candidate
-                        .skip_reason
-                        .as_ref()
-                        .is_some_and(|reason| reason.as_str() == "duplicate")
-                    {
-                        duplicate_count += 1;
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        let run = MemoryDepositionRunSummary::new(
+        crate::memory::workflow::archivist_page::run_archivist_page(
+            self.deps.journal.as_ref(),
+            self.deps.deposition.as_ref(),
+            self.deps.learning_intents.as_ref(),
+            &self.deps.deposition_policy,
             workspace_id,
-            trigger.to_owned(),
-            start,
-            end,
-            proposed_count,
-            skipped_count,
-            duplicate_count,
-            now,
-        )?;
-        self.deps
-            .deposition
-            .persist_memory_deposition_run(run)
-            .await
+            session_id,
+            trigger,
+        )
+        .await
     }
 
     async fn acquire_memory_archivist_run(&self, workspace_id: &str) -> bool {
@@ -1055,33 +1002,6 @@ impl MemoryService {
             .deposition
             .list_latest_memory_deposition_runs(workspace_id, limit)
             .await
-    }
-
-    async fn collect_archivist_source_summaries(
-        &self,
-        workspace_id: &str,
-        session_id: Option<&str>,
-    ) -> Result<Vec<MemoryArchivistSourceSummary>> {
-        let limit = self.deps.deposition_policy.max_source_events as usize;
-        let mut sources = Vec::new();
-
-        if let Some(session_id) = session_id {
-            let session_id = SessionId(Uuid::parse_str(session_id)?);
-            let events = self.deps.journal.list(&session_id).await?;
-            sources.extend(
-                crate::memory::workflow::archivist_source::build_archivist_sources(
-                    workspace_id,
-                    Some(session_id.0.to_string()),
-                    &events,
-                ),
-            );
-        }
-
-        if sources.len() > limit {
-            let keep_from = sources.len().saturating_sub(limit);
-            sources = sources.split_off(keep_from);
-        }
-        Ok(sources)
     }
 
     #[allow(clippy::too_many_arguments)]

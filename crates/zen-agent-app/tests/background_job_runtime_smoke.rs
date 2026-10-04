@@ -134,9 +134,9 @@ async fn context_pressure_threshold_reuses_prompt_assembly_evidence() -> Result<
 #[tokio::test]
 async fn archivist_gate_requires_tool_call_floor_and_in_progress_lock() -> Result<()> {
     let mut policy = threshold_policy_with_counts(1, 1, 0);
-    policy.thresholds.min_token_growth = 4_000;
+    policy.thresholds.min_token_growth = 0;
     policy.thresholds.min_tool_calls = 8;
-    policy.thresholds.min_turns_between = 4;
+    policy.thresholds.min_turns_between = 1;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_memory_deposition_policy(policy)
         .build_memory_aware()
@@ -168,10 +168,10 @@ async fn archivist_gate_requires_tool_call_floor_and_in_progress_lock() -> Resul
         .await?;
     let output = jobs[0].output_json.as_deref().expect("threshold output");
     assert!(
-        output.contains("\"outcome\":\"tool_call_count\""),
+        output.contains("\"outcome\":\"minimum_tool_calls_not_met\""),
         "{output}"
     );
-    assert!(output.contains("\"fired\":true"), "{output}");
+    assert!(output.contains("\"fired\":false"), "{output}");
     assert!(output.contains("\"tool_call_count\":0"), "{output}");
     assert!(!output.contains("first turn below m4 gate"));
 
@@ -250,7 +250,7 @@ async fn failed_threshold_archivist_does_not_block_prompt_or_scheduler() -> Resu
 }
 
 #[tokio::test]
-async fn archivist_records_source_budget_exhaustion() -> Result<()> {
+async fn archivist_source_budget_keeps_unscanned_events_pending() -> Result<()> {
     let policy = MemoryDepositionPolicy {
         enabled: true,
         archivist_mode: MemoryArchivistMode::Deterministic,
@@ -289,11 +289,14 @@ async fn archivist_records_source_budget_exhaustion() -> Result<()> {
         .memory()
         .list_latest_memory_deposition_runs_for_test(&started.workspace_id, 10)
         .await?;
-    assert_eq!(runs[0].degraded_count, 1);
-    assert_eq!(
-        runs[0].degraded_reason.map(|reason| reason.as_str()),
-        Some("budget_exceeded")
-    );
+    assert_eq!(runs[0].degraded_count, 0);
+    assert_eq!(runs[0].source_sequence_end, Some(1));
+    let continued = service
+        .memory()
+        .run_memory_archivist_for_test(started.workspace_id, Some(started.session_id))
+        .await?;
+    assert_eq!(continued.source_sequence_start, Some(2));
+    assert_eq!(continued.source_sequence_end, Some(2));
     Ok(())
 }
 

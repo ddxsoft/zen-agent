@@ -69,6 +69,27 @@ use super::services::model_call_start::ModelCallStartRuntimePort;
 
 #[async_trait]
 pub(crate) trait RuntimeEventJournal: Send + Sync {
+    async fn archivist_latest_sequence(&self, session_id: &SessionId) -> Result<i64>;
+    async fn archivist_metrics(
+        &self,
+        session_id: &SessionId,
+        after: i64,
+        through: i64,
+    ) -> Result<zen_agent_domain::MemoryArchivistWindowMetrics>;
+    async fn archivist_page(
+        &self,
+        session_id: &SessionId,
+        after: i64,
+        through: i64,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEventRecord>>;
+    async fn archivist_verdicts(
+        &self,
+        session_id: &SessionId,
+        task_ids: &[String],
+        through: i64,
+    ) -> Result<Vec<RuntimeEventRecord>>;
+
     async fn append(
         &self,
         session_id: &SessionId,
