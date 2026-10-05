@@ -1,5 +1,6 @@
 use crate::error::ClientError;
 use crate::snapshots::{RuntimeEventSnapshot, SubmitPromptSnapshot};
+use futures::FutureExt;
 use std::str::FromStr;
 use tokio::time::{timeout, Duration};
 
@@ -390,16 +391,26 @@ impl ChatEventWatcher {
 
         let stream = self.stream.as_mut().expect("stream initialized above");
         let mut stream_closed = false;
-        while self.pending_events.len() < self.config.batch_limit {
-            let next = timeout(self.config.stream_idle_timeout, stream.next_event()).await;
-            let Some(event) = (match next {
-                Ok(result) => result?,
-                Err(_) => break,
-            }) else {
-                stream_closed = true;
-                break;
-            };
-            self.pending_events.push(event);
+        match timeout(self.config.stream_idle_timeout, stream.next_event()).await {
+            Ok(Ok(Some(event))) => self.pending_events.push(event),
+            Ok(Ok(None)) => stream_closed = true,
+            Ok(Err(error)) => return Err(error),
+            Err(_) => {}
+        }
+        // Coalesce ready data without waiting for another event after receiving the first.
+        while !stream_closed
+            && !self.pending_events.is_empty()
+            && self.pending_events.len() < self.config.batch_limit.max(1)
+        {
+            match stream.next_event().now_or_never() {
+                Some(Ok(Some(event))) => self.pending_events.push(event),
+                Some(Ok(None)) => stream_closed = true,
+                Some(Err(_)) => {
+                    stream_closed = true;
+                    break;
+                }
+                None => break,
+            }
         }
         if stream_closed {
             self.stream = None;

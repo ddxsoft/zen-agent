@@ -5462,6 +5462,7 @@ dependencies = [
 name = "zen-agent-client"
 version = "0.20.0-alpha.1"
 dependencies = [
+ "futures",
  "http",
  "serde",
  "serde_json",

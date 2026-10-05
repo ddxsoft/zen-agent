@@ -31,7 +31,7 @@ pub async fn watch_session_events_stream(
     after_sequence_no: u64,
     replay_limit: u32,
 ) -> Result<SessionEventStream, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
+    let channel = crate::connect::connect_stream_channel(endpoint.as_str()).await?;
     let mut session = SessionControlClient::new(channel);
     let stream = session
         .watch_session_events(WatchSessionEventsRequest {
@@ -52,7 +52,7 @@ pub async fn watch_session_events_until(
     replay_limit: u32,
     limit: usize,
 ) -> Result<Vec<RuntimeEventSnapshot>, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
+    let channel = crate::connect::connect_stream_channel(endpoint.as_str()).await?;
     let mut session = SessionControlClient::new(channel);
     let mut stream = session
         .watch_session_events(WatchSessionEventsRequest {
@@ -106,7 +106,7 @@ pub async fn watch_task_events_until(
     after_sequence_no: u64,
     limit: usize,
 ) -> Result<Vec<TaskEventSnapshot>, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
+    let channel = crate::connect::connect_stream_channel(endpoint.as_str()).await?;
     let mut tasks = TaskControlClient::new(channel);
     let mut stream = tasks
         .watch_task_events(WatchTaskEventsRequest {

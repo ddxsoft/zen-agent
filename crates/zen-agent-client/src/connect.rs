@@ -1,33 +1,128 @@
 use crate::error::{redact_sensitive, validate_endpoint, ClientError};
+use std::{
+    collections::VecDeque,
+    sync::{Mutex, OnceLock},
+    time::Duration,
+};
 use tonic::transport::Channel;
 
-pub async fn connect_channel(endpoint: &str) -> Result<Channel, ClientError> {
+const CHANNEL_CACHE_CAPACITY: usize = 32;
+type CachedChannel = (tokio::runtime::Id, String, TransportPolicy, Channel);
+static CHANNELS: OnceLock<Mutex<VecDeque<CachedChannel>>> = OnceLock::new();
+
+fn cached_channel(endpoint: &str, policy: TransportPolicy) -> Option<Channel> {
+    let runtime = tokio::runtime::Handle::current().id();
+    let mut channels = CHANNELS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let index = channels
+        .iter()
+        .position(|(id, url, p, _)| *id == runtime && url == endpoint && *p == policy)?;
+    let entry = channels.remove(index)?;
+    let channel = entry.3.clone();
+    channels.push_back(entry);
+    Some(channel)
+}
+
+fn cache_channel(endpoint: &str, policy: TransportPolicy, channel: Channel) -> Channel {
+    let runtime = tokio::runtime::Handle::current().id();
+    let mut channels = CHANNELS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some((_, _, _, existing)) = channels
+        .iter()
+        .find(|(id, url, p, _)| *id == runtime && url == endpoint && *p == policy)
+    {
+        return existing.clone();
+    }
+    if channels.len() >= CHANNEL_CACHE_CAPACITY {
+        channels.pop_front();
+    }
+    channels.push_back((runtime, endpoint.to_owned(), policy, channel.clone()));
+    channel
+}
+
+fn transport_endpoint(
+    endpoint: &str,
+    policy: TransportPolicy,
+) -> Result<tonic::transport::Endpoint, ClientError> {
     validate_endpoint(endpoint)?;
-    let endpoint_owned = endpoint.to_owned();
-    tonic::transport::Endpoint::from_shared(endpoint_owned.clone())
-        .map_err(|err| ClientError::InvalidEndpoint {
-            endpoint: endpoint_owned.clone(),
-            reason: err.to_string(),
-        })?
-        .connect()
-        .await
-        .map_err(|_| ClientError::Unreachable {
-            endpoint: endpoint_owned,
+    tonic::transport::Endpoint::from_shared(endpoint.to_owned())
+        .map(|e| {
+            e.connect_timeout(policy.connect_timeout)
+                .timeout(policy.request_timeout)
         })
+        .map_err(|e| ClientError::InvalidEndpoint {
+            endpoint: endpoint.to_owned(),
+            reason: e.to_string(),
+        })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TransportPolicy {
+    pub connect_timeout: std::time::Duration,
+    pub request_timeout: std::time::Duration,
+}
+impl Default for TransportPolicy {
+    fn default() -> Self {
+        Self {
+            connect_timeout: std::time::Duration::from_secs(5),
+            request_timeout: std::time::Duration::from_secs(120),
+        }
+    }
+}
+pub async fn connect_channel_with_policy(
+    endpoint: &str,
+    policy: TransportPolicy,
+) -> Result<Channel, ClientError> {
+    let transport = transport_endpoint(endpoint, policy)?;
+    if let Some(channel) = cached_channel(endpoint, policy) {
+        return Ok(channel);
+    }
+    let channel = tokio::time::timeout(policy.connect_timeout, transport.connect())
+        .await
+        .map_err(|_| ClientError::Timeout {
+            endpoint: endpoint.to_owned(),
+        })?
+        .map_err(|_| ClientError::Unreachable {
+            endpoint: endpoint.to_owned(),
+        })?;
+    Ok(cache_channel(endpoint, policy, channel))
+}
+
+pub async fn connect_channel(endpoint: &str) -> Result<Channel, ClientError> {
+    connect_channel_with_policy(endpoint, TransportPolicy::default()).await
 }
 
 pub fn connect_channel_lazy(endpoint: &str) -> Result<Channel, ClientError> {
-    validate_endpoint(endpoint)?;
-    let endpoint_owned = endpoint.to_owned();
-    tonic::transport::Endpoint::from_shared(endpoint_owned.clone())
-        .map_err(|err| ClientError::InvalidEndpoint {
-            endpoint: endpoint_owned,
-            reason: err.to_string(),
-        })
-        .map(|endpoint| endpoint.connect_lazy())
+    let policy = TransportPolicy::default();
+    let transport = transport_endpoint(endpoint, policy)?;
+    Ok(cached_channel(endpoint, policy)
+        .unwrap_or_else(|| cache_channel(endpoint, policy, transport.connect_lazy())))
+}
+
+pub async fn connect_stream_channel(endpoint: &str) -> Result<Channel, ClientError> {
+    // Bounds response headers; stream bodies use the watcher's separate idle policy.
+    connect_channel_with_policy(
+        endpoint,
+        TransportPolicy {
+            request_timeout: Duration::from_secs(10),
+            ..Default::default()
+        },
+    )
+    .await
 }
 
 pub fn map_status(status: tonic::Status) -> ClientError {
+    // tonic 0.12 reports its local transport timeout as CANCELLED.
+    if status.code() == tonic::Code::Cancelled && status.message() == "Timeout expired" {
+        return ClientError::RpcFailed {
+            code: "DEADLINE_EXCEEDED".into(),
+            message: "request deadline exceeded".into(),
+        };
+    }
     ClientError::RpcFailed {
         code: match status.code() {
             tonic::Code::Ok => "OK",

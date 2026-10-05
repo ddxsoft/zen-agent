@@ -9,7 +9,7 @@ Start: 2026-10-06; baseline commit 5ecb70e9. Primary workspace/master, sequentia
 | 3 Chat output | Complete | RED: message chat wrote session diagnostics outside OutputSink. GREEN: 11 tests passed; JSON/JSONL/quiet checked as real processes with stream and poll arguments. Live event behavior follows in task 7. |
 | 4 TUI recovery | Complete | RED: explicit poll reconnected and failed resync stayed Resyncing. GREEN: 102 recovery/reducer/event-loop/sequence/invariant tests passed; repeated fallback budget stays bounded across resync success. |
 | 5 Runtime supervision | Complete | RED: producer error and full-queue renderer failure both exceeded 1s. GREEN: 13 supervision, guard-restoration and bounded queue tests passed. Driver receivers close before blocking producer join. |
-| 6 Batch/transport policies | Pending | Pending |
+| 6 Batch/transport policies | Complete | RED: sparse delta stalled, 3 calls used 3 connections, stalled peer exceeded 500ms. GREEN: 35 client tests passed. Runtime-scoped 32-entry cache; connect 5s, unary response 120s, watch response headers 10s; watcher idle remains separate. |
 | 7 Live stream/cancellation | Pending | Pending |
 | 8 Incremental scrolling | Pending | Pending |
 | 9 Conversation redaction | Pending | Pending |
