@@ -28,6 +28,43 @@ use zen_agent_ports::{
 };
 
 #[tokio::test]
+async fn filesystem_bad_package_remains_visible_without_enabling_source_fallback() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    for (label, name) in [("profile", "skill.lower"), ("skills", "skill.healthy")] {
+        let package = temp.path().join(label).join("good");
+        std::fs::create_dir_all(&package)?;
+        std::fs::write(package.join("SKILL.md"), format!("---\nname: {name}\ndescription: Safe.\nversion: 1.0.0\ncategory: test\n---\nSafe instructions."))?;
+    }
+    std::fs::write(temp.path().join("skills/bad.json"), "{")?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(
+        temp.path().join("profile"),
+        temp.path().join("skills"),
+    );
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model_and_extension_catalog(zen_agent_adapters::StubChatModel, catalog)
+        .await?;
+    let projection = app
+        .extensions()
+        .list_skill_catalog(ListSkillCatalogRequest { refresh: true })
+        .await?;
+    assert!(projection
+        .entries()
+        .iter()
+        .any(|entry| entry.identity().stable_name() == "skill.healthy"));
+    let lower = projection
+        .entries()
+        .iter()
+        .find(|entry| entry.identity().stable_name() == "skill.lower")
+        .unwrap();
+    assert_eq!(lower.availability(), &SkillAvailability::Blocked);
+    assert!(projection
+        .entries()
+        .iter()
+        .any(|entry| entry.identity().stable_name().starts_with("invalid:")));
+    Ok(())
+}
+
+#[tokio::test]
 async fn lifecycle_active_body_is_checked_before_prompt_attachment() -> Result<()> {
     use zen_agent_ports::SkillRegistryStorePort;
     let temp = tempfile::tempdir()?;

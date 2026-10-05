@@ -388,9 +388,13 @@ impl FilesystemSkillCatalog {
         format: SkillPackageFormat,
         reasons: Vec<String>,
     ) -> SkillPackageDescriptor {
+        let mut invalid_name = format!("invalid:{relative_package_path}");
+        if invalid_name.len() > zen_agent_domain::MAX_SESSION_SKILL_NAME_BYTES {
+            invalid_name = format!("invalid:{:x}", Sha256::digest(invalid_name.as_bytes()));
+        }
         SkillPackageDescriptor {
             metadata: SkillPackageMetadata {
-                name: format!("invalid:{relative_package_path}"),
+                name: invalid_name,
                 description: "Invalid skill package metadata.".to_owned(),
                 version: "0.0.0".to_owned(),
                 category: "invalid".to_owned(),
@@ -476,6 +480,9 @@ impl FilesystemSkillCatalog {
     }
 
     fn is_valid_skill_stable_name(name: &str) -> bool {
+        if name.len() > zen_agent_domain::MAX_SESSION_SKILL_NAME_BYTES {
+            return false;
+        }
         let mut chars = name.chars();
         let Some(first) = chars.next() else {
             return false;
@@ -1289,40 +1296,50 @@ impl FilesystemSkillCatalog {
         let main_blocked = Self::contains_prompt_injection_pattern(&raw);
         let (frontmatter_raw, body) = match Self::split_frontmatter(&raw) {
             Ok(parts) => parts,
-            Err(error) => {
+            Err(_) => {
                 return Ok(Self::invalid_package(
                     source_kind,
                     root_label,
                     relative_package_path,
                     SkillPackageFormat::DirectorySkillPackage,
-                    vec![format!("malformed frontmatter: {error}")],
+                    vec!["malformed frontmatter".to_owned()],
                 ));
             }
         };
         let frontmatter: SkillPackageFrontmatter = match serde_yaml::from_str(&frontmatter_raw) {
             Ok(frontmatter) => frontmatter,
-            Err(error) => {
+            Err(_) => {
                 return Ok(Self::invalid_package(
                     source_kind,
                     root_label,
                     relative_package_path,
                     SkillPackageFormat::DirectorySkillPackage,
-                    vec![format!("malformed frontmatter: {error}")],
+                    vec!["malformed frontmatter".to_owned()],
                 ));
             }
         };
         let missing = Self::missing_required_fields(&frontmatter);
         if !missing.is_empty() {
-            return Ok(Self::invalid_package(
+            let mut invalid = Self::invalid_package(
                 source_kind,
                 root_label,
                 relative_package_path,
                 SkillPackageFormat::DirectorySkillPackage,
                 missing,
-            ));
+            );
+            if let Some(name) = frontmatter
+                .name
+                .filter(|name| Self::is_valid_skill_stable_name(name))
+            {
+                invalid.metadata.name = name;
+            }
+            return Ok(invalid);
         }
 
         let name = frontmatter.name.expect("validated name");
+        if name.len() > zen_agent_domain::MAX_SESSION_SKILL_NAME_BYTES {
+            return Ok(invalid_main("skill.authoring.metadata.stable_name_invalid"));
+        }
         let (linked_files, mut scan) = match Self::collect_linked_files(entry_path, budget) {
             Ok(value) => value,
             Err(error)
@@ -1338,8 +1355,20 @@ impl FilesystemSkillCatalog {
                     },
                 )
             }
-            Err(error) => return Err(error),
+            Err(error) if Self::is_request_budget_error(&error) => return Err(error),
+            Err(_) => (
+                Vec::new(),
+                SkillPackageScanReport {
+                    verdict: SkillPackageScanVerdict::Block,
+                    reasons: vec!["skill.io.package_unreadable".to_owned()],
+                },
+            ),
         };
+        if !Self::is_valid_skill_stable_name(&name) {
+            scan.verdict = SkillPackageScanVerdict::Block;
+            scan.reasons
+                .push("skill.authoring.metadata.stable_name_invalid".to_owned());
+        }
         if main_blocked {
             scan.verdict = SkillPackageScanVerdict::Block;
             scan.reasons
@@ -1451,66 +1480,189 @@ impl FilesystemSkillCatalog {
         root_label: &str,
         budget: &mut SkillScanBudget,
     ) -> Result<Vec<SkillPackageDescriptor>> {
-        if !path.exists() {
-            return Ok(Vec::new());
+        match std::fs::symlink_metadata(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(_) => return Err(anyhow!("skill source root is unavailable")),
+            Ok(_) => {}
         }
-        if !path.is_dir() {
-            return Err(anyhow!(
-                "skills path is not a directory: {}",
-                path.display()
-            ));
+        if !std::fs::metadata(path)?.is_dir() {
+            return Err(anyhow!("skill source root is not a directory"));
         }
-
         let entries = Self::bounded_directory_entries(path, None, budget)?;
         let mut packages = Vec::new();
-
         for entry in entries {
             let entry_path = entry.path();
             let entry_name = entry.file_name().to_string_lossy().to_string();
-            if entry.file_type()?.is_dir() {
-                budget.start_package(&entry_path)?;
-                if std::fs::symlink_metadata(entry_path.join("SKILL.md")).is_ok() {
-                    packages.push(Self::load_directory_package(
-                        &entry_path,
-                        &entry_name,
+            let relative = Self::relative_package_path(root_label, &entry_name);
+            let file_type = match entry.file_type() {
+                Ok(value) => value,
+                Err(_) => {
+                    budget.start_package(&entry_path)?;
+                    packages.push(Self::invalid_package(
                         source_kind.clone(),
                         root_label,
-                        budget,
-                    )?);
+                        relative,
+                        SkillPackageFormat::DirectorySkillPackage,
+                        vec!["skill.io.package_unreadable".to_owned()],
+                    ));
+                    continue;
                 }
+            };
+            let is_json = entry_path.extension().and_then(|value| value.to_str()) == Some("json");
+            if file_type.is_symlink() {
+                budget.start_package(&entry_path)?;
+                packages.push(Self::invalid_package(
+                    source_kind.clone(),
+                    root_label,
+                    relative,
+                    if is_json {
+                        SkillPackageFormat::LegacyJsonDescriptor
+                    } else {
+                        SkillPackageFormat::DirectorySkillPackage
+                    },
+                    vec![
+                        "symlink escape candidate: package".to_owned(),
+                        "skill.io.package_unreadable".to_owned(),
+                    ],
+                ));
                 continue;
             }
-            if entry_path.extension().and_then(|value| value.to_str()) != Some("json") {
+            if file_type.is_dir() {
+                budget.start_package(&entry_path)?;
+                let result = Self::load_directory_package(
+                    &entry_path,
+                    &entry_name,
+                    source_kind.clone(),
+                    root_label,
+                    budget,
+                );
+                let package = match result {
+                    Ok(value) => value,
+                    Err(error) if Self::is_request_budget_error(&error) => return Err(error),
+                    Err(error) => Self::invalid_package(
+                        source_kind.clone(),
+                        root_label,
+                        relative,
+                        SkillPackageFormat::DirectorySkillPackage,
+                        vec![if error
+                            .downcast_ref::<std::io::Error>()
+                            .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                            && std::fs::symlink_metadata(entry_path.join("SKILL.md")).is_err()
+                        {
+                            "missing SKILL.md".to_owned()
+                        } else {
+                            "skill.io.package_unreadable".to_owned()
+                        }],
+                    ),
+                };
+                packages.push(package);
                 continue;
             }
-
+            if !is_json {
+                continue;
+            }
             budget.start_package(&entry_path)?;
-            let bytes =
-                read_budgeted_skill_file(&entry_path, &entry_path, MAX_SKILL_FILE_BYTES, budget)?;
-            let skill: SkillDescriptor = serde_json::from_slice(&bytes)?;
-            if skill.access_mode != ExtensionAccessMode::PromptContext {
-                return Err(anyhow!(
-                    "skill descriptor must use PromptContext access: {}",
-                    entry_path.display()
-                ));
+            let mut known_name = None;
+            let result: Result<SkillPackageDescriptor> = (|| {
+                let bytes = read_budgeted_skill_file(
+                    &entry_path,
+                    &entry_path,
+                    MAX_SKILL_FILE_BYTES,
+                    budget,
+                )?;
+                if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    known_name = value
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .filter(|name| Self::is_valid_skill_stable_name(name))
+                        .map(str::to_owned);
+                }
+                let skill: SkillDescriptor = serde_json::from_slice(&bytes)?;
+                if skill.access_mode != ExtensionAccessMode::PromptContext
+                    || skill.may_be_runtime_owner
+                    || !Self::is_valid_skill_stable_name(&skill.name)
+                {
+                    return Err(anyhow!("skill.io.invalid_descriptor"));
+                }
+                Ok(Self::legacy_json_package(
+                    skill,
+                    source_kind.clone(),
+                    root_label,
+                    relative.clone(),
+                ))
+            })();
+            match result {
+                Ok(value) => packages.push(value),
+                Err(error) if Self::is_request_budget_error(&error) => return Err(error),
+                Err(error) => {
+                    let reason = match error.downcast_ref::<SkillIoError>() {
+                        Some(SkillIoError::TooLarge) => "skill.io.file_too_large",
+                        Some(SkillIoError::NonRegular) => "skill.io.non_regular_file",
+                        Some(SkillIoError::Budget(_)) => {
+                            "skill.io.package_budget_exceeded:read_bytes"
+                        }
+                        Some(_) => "skill.io.package_unreadable",
+                        None => "skill.io.invalid_descriptor",
+                    };
+                    let mut package = Self::invalid_package(
+                        source_kind.clone(),
+                        root_label,
+                        relative,
+                        SkillPackageFormat::LegacyJsonDescriptor,
+                        vec![reason.to_owned()],
+                    );
+                    if let Some(name) = known_name {
+                        package.metadata.name = name;
+                    }
+                    packages.push(package);
+                }
             }
-            if skill.may_be_runtime_owner {
-                return Err(anyhow!(
-                    "skill descriptor may_be_runtime_owner must be false: {}",
-                    entry_path.display()
-                ));
-            }
-
-            let relative_package_path = Self::relative_package_path(root_label, &entry_name);
-            packages.push(Self::legacy_json_package(
-                skill,
-                source_kind.clone(),
-                root_label,
-                relative_package_path,
-            ));
         }
-
         Ok(packages)
+    }
+
+    fn is_request_budget_error(error: &anyhow::Error) -> bool {
+        error
+            .downcast_ref::<SkillBudgetExceeded>()
+            .is_some_and(|e| e.request)
+            || matches!(error.downcast_ref::<SkillIoError>(), Some(SkillIoError::Budget(e)) if e.request)
+    }
+
+    fn apply_source_coverage(
+        packages: &mut [SkillPackageDescriptor],
+    ) -> Vec<SkillPackageSourceKind> {
+        let mut incomplete = Vec::new();
+        for package in packages.iter() {
+            if !Self::is_valid_skill_stable_name(&package.metadata.name)
+                && !incomplete.contains(&package.source.kind)
+            {
+                incomplete.push(package.source.kind.clone());
+            }
+        }
+        for package in packages {
+            let lower = match package.source.kind {
+                SkillPackageSourceKind::Static => {
+                    incomplete.contains(&SkillPackageSourceKind::Profile)
+                        || incomplete.contains(&SkillPackageSourceKind::Workspace)
+                }
+                SkillPackageSourceKind::Profile => {
+                    incomplete.contains(&SkillPackageSourceKind::Workspace)
+                }
+                SkillPackageSourceKind::Workspace => false,
+            };
+            if lower {
+                package.is_attachable = false;
+                package.context_blocks.clear();
+                package.scan.verdict = SkillPackageScanVerdict::Block;
+                package
+                    .scan
+                    .reasons
+                    .push("skill.io.source_coverage_unknown".to_owned());
+                package.scan.reasons.sort();
+                package.scan.reasons.dedup();
+            }
+        }
+        incomplete
     }
 
     fn load_packages_from_dir(
@@ -1551,7 +1703,9 @@ impl FilesystemSkillCatalog {
             &mut merged,
             budget,
         )?;
-        Ok(merged.into_values().collect())
+        let mut packages: Vec<_> = merged.into_values().collect();
+        Self::apply_source_coverage(&mut packages);
+        Ok(packages)
     }
 
     fn package_dir_for_view(&self, package: &SkillPackageDescriptor) -> Result<Option<PathBuf>> {
@@ -1717,7 +1871,44 @@ impl FilesystemSkillCatalog {
         }
 
         for reason in &package.scan.reasons {
-            if reason.starts_with("skill.io.package_budget_exceeded") {
+            let io_code = match reason.as_str() {
+                "skill.io.package_unreadable" | "SKILL.md cannot be safely read" => {
+                    Some(SkillAuthoringDiagnosticReasonCode::PackageUnreadable)
+                }
+                "skill.io.invalid_descriptor" => {
+                    Some(SkillAuthoringDiagnosticReasonCode::InvalidDescriptor)
+                }
+                "skill.io.source_coverage_unknown" => {
+                    Some(SkillAuthoringDiagnosticReasonCode::SourceCoverageUnknown)
+                }
+                "skill.io.file_too_large" | "oversized skill file: SKILL.md" => {
+                    Some(SkillAuthoringDiagnosticReasonCode::FileTooLarge)
+                }
+                "skill.io.non_regular_file" | "SKILL.md is not a regular file" => {
+                    Some(SkillAuthoringDiagnosticReasonCode::NonRegularFile)
+                }
+                "skill.authoring.metadata.stable_name_invalid" => {
+                    Some(SkillAuthoringDiagnosticReasonCode::SkillStableNameInvalid)
+                }
+                _ => None,
+            };
+            if let Some(code) = io_code {
+                issues.push(Self::skill_authoring_issue(
+                    SkillAuthoringDiagnosticSeverity::Error,
+                    code,
+                    None,
+                    "Skill package cannot be safely admitted.",
+                    "Repair the package and refresh the skill catalog.",
+                ));
+            } else if reason == "missing SKILL.md" {
+                issues.push(Self::skill_authoring_issue(
+                    SkillAuthoringDiagnosticSeverity::Error,
+                    SkillAuthoringDiagnosticReasonCode::SkillMdMissing,
+                    Some("SKILL.md".to_owned()),
+                    "Skill package directory is missing SKILL.md.",
+                    "Add SKILL.md with valid frontmatter and package instructions.",
+                ));
+            } else if reason.starts_with("skill.io.package_budget_exceeded") {
                 issues.push(Self::skill_authoring_issue(
                     SkillAuthoringDiagnosticSeverity::Error,
                     SkillAuthoringDiagnosticReasonCode::PackageBudgetExceeded,
@@ -1823,6 +2014,15 @@ impl FilesystemSkillCatalog {
         }
 
         if let Some(package_dir) = self.package_dir_for_view(package)? {
+            if std::fs::symlink_metadata(&package_dir)
+                .is_ok_and(|metadata| metadata.file_type().is_symlink())
+            {
+                return Ok(SkillAuthoringDiagnostics::new(
+                    package.metadata.name.clone(),
+                    package_path,
+                    issues,
+                ));
+            }
             if let Some(source) = self.executable_source_for_package(package, budget)? {
                 if source.reason_code == ExecutableSourceReasonCode::ManifestInvalidShape {
                     issues.push(Self::skill_authoring_issue(
@@ -1874,42 +2074,6 @@ impl FilesystemSkillCatalog {
             issues,
         ))
     }
-
-    fn missing_skill_md_diagnostics_from_dir(
-        path: &Path,
-        source_kind: SkillPackageSourceKind,
-        root_label: &str,
-        budget: &mut SkillScanBudget,
-    ) -> Result<Vec<SkillAuthoringDiagnostics>> {
-        if !path.exists() {
-            return Ok(Vec::new());
-        }
-        let mut diagnostics = Vec::new();
-        let entries = Self::bounded_directory_entries(path, None, budget)?;
-        for entry in entries {
-            if !entry.file_type()?.is_dir() {
-                continue;
-            }
-            let entry_name = entry.file_name().to_string_lossy().to_string();
-            if entry.path().join("SKILL.md").is_file() {
-                continue;
-            }
-            let relative_package_path = Self::relative_package_path(root_label, &entry_name);
-            let _ = source_kind;
-            diagnostics.push(SkillAuthoringDiagnostics::new(
-                format!("invalid:{relative_package_path}"),
-                relative_package_path,
-                vec![Self::skill_authoring_issue(
-                    SkillAuthoringDiagnosticSeverity::Error,
-                    SkillAuthoringDiagnosticReasonCode::SkillMdMissing,
-                    Some("SKILL.md".to_owned()),
-                    "Skill package directory is missing SKILL.md.",
-                    "Add SKILL.md with valid frontmatter and package instructions.",
-                )],
-            ));
-        }
-        Ok(diagnostics)
-    }
 }
 
 #[async_trait]
@@ -1933,6 +2097,7 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
                 "workspace",
                 budget,
             )?);
+            let incomplete_source_kinds = Self::apply_source_coverage(&mut candidates);
             let mut winners = BTreeMap::new();
             for package in &candidates {
                 winners.insert(package.metadata.name.clone(), package.clone());
@@ -1985,18 +2150,6 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
                 }
                 diagnostics.push(diagnostic);
             }
-            diagnostics.extend(Self::missing_skill_md_diagnostics_from_dir(
-                &catalog.profile_skills_dir,
-                SkillPackageSourceKind::Profile,
-                "profile",
-                budget,
-            )?);
-            diagnostics.extend(Self::missing_skill_md_diagnostics_from_dir(
-                &catalog.workspace_skills_dir,
-                SkillPackageSourceKind::Workspace,
-                "workspace",
-                budget,
-            )?);
             diagnostics.sort_by(|left, right| left.skill_name.cmp(&right.skill_name));
             diagnostics.dedup_by(|left, right| left.skill_name == right.skill_name);
             let mut source_revisions = Vec::new();
@@ -2060,6 +2213,7 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
                 diagnostics,
                 source_revisions,
                 source_identities,
+                incomplete_source_kinds,
             })
         })
         .await?
@@ -2145,6 +2299,7 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
             "workspace",
             budget,
         )?);
+        Self::apply_source_coverage(&mut packages);
         Ok(packages)
     }
 

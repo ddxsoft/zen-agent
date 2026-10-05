@@ -271,6 +271,9 @@ fn map_diagnostic_reason(value: SkillAuthoringDiagnosticReasonCode) -> SkillAuth
         SkillAuthoringDiagnosticReasonCode::FileTooLarge
         | SkillAuthoringDiagnosticReasonCode::PackageBudgetExceeded
         | SkillAuthoringDiagnosticReasonCode::CatalogBudgetExceeded
+        | SkillAuthoringDiagnosticReasonCode::PackageUnreadable
+        | SkillAuthoringDiagnosticReasonCode::InvalidDescriptor
+        | SkillAuthoringDiagnosticReasonCode::SourceCoverageUnknown
         | SkillAuthoringDiagnosticReasonCode::NonRegularFile => {
             SkillAuthoringIssueCode::Unknown(value.as_str().to_owned())
         }

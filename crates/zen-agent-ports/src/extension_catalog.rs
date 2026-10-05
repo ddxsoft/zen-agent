@@ -20,6 +20,7 @@ pub struct SkillPackageEvaluationSnapshot {
     pub diagnostics: Vec<SkillAuthoringDiagnostics>,
     pub source_revisions: Vec<SkillPackageCatalogSourceRevision>,
     pub source_identities: Vec<(SkillPackageSourceKind, String)>,
+    pub incomplete_source_kinds: Vec<SkillPackageSourceKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +74,7 @@ pub trait ExtensionCatalogPort: Send + Sync {
             diagnostics: self.list_skill_authoring_diagnostics().await?,
             source_revisions: self.skill_package_catalog_source_revisions().await?,
             source_identities,
+            incomplete_source_kinds: Vec::new(),
         })
     }
     /// Opaque stable identity of a configured source root, not its current contents.

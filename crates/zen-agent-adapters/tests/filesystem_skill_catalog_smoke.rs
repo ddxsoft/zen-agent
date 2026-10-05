@@ -1292,7 +1292,7 @@ Body.
         .list_skill_authoring_diagnostics()
         .await?
         .into_iter()
-        .find(|diagnostic| diagnostic.skill_name == "invalid:skills/missing-description")
+        .find(|diagnostic| diagnostic.skill_name == "skill.missing-description")
         .expect("missing description diagnostic");
 
     assert!(diagnostic.issues.iter().any(|issue| {
@@ -2551,5 +2551,214 @@ async fn scan_budget_includes_manifest_diagnostic_rereads() -> Result<()> {
         .iter()
         .flat_map(|value| &value.issues)
         .any(|issue| issue.reason_code.as_str() == "skill.io.package_budget_exceeded"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn malformed_descriptor_does_not_hide_healthy_workspace_skill() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let package = temp.path().join("skills/good");
+    std::fs::create_dir_all(&package)?;
+    std::fs::write(
+        package.join("SKILL.md"),
+        main_file_fixture("Healthy instructions."),
+    )?;
+    std::fs::write(temp.path().join("skills/bad.json"), b"{")?;
+    let catalog =
+        FilesystemSkillCatalog::new(temp.path().join("profile"), temp.path().join("skills"));
+    let packages = catalog.list_skill_packages().await?;
+    assert!(packages
+        .iter()
+        .any(|p| p.metadata.name == "skill.main-file" && p.is_attachable));
+    assert!(packages
+        .iter()
+        .any(|p| p.scan.verdict == SkillPackageScanVerdict::Block));
+    let snapshot = catalog.load_skill_evaluation_snapshot().await?;
+    assert!(snapshot
+        .diagnostics
+        .iter()
+        .flat_map(|value| &value.issues)
+        .any(|issue| issue.reason_code.as_str() == "skill.io.invalid_descriptor"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn malformed_workspace_descriptor_prevents_unknown_lower_source_fallback() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile = temp.path().join("profile/good");
+    std::fs::create_dir_all(&profile)?;
+    std::fs::write(
+        profile.join("SKILL.md"),
+        main_file_fixture("Profile instructions."),
+    )?;
+    std::fs::create_dir_all(temp.path().join("skills"))?;
+    std::fs::write(temp.path().join("skills/bad.json"), b"{")?;
+    let catalog =
+        FilesystemSkillCatalog::new(temp.path().join("profile"), temp.path().join("skills"));
+    let snapshot = catalog.load_skill_evaluation_snapshot().await?;
+    assert_eq!(
+        snapshot.incomplete_source_kinds,
+        vec![SkillPackageSourceKind::Workspace]
+    );
+    let lower = snapshot
+        .packages
+        .iter()
+        .find(|p| p.metadata.name == "skill.main-file")
+        .unwrap();
+    assert!(!lower.is_attachable);
+    assert!(lower.context_blocks.is_empty());
+    assert!(lower
+        .scan
+        .reasons
+        .iter()
+        .any(|reason| reason == "skill.io.source_coverage_unknown"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_named_workspace_descriptor_keeps_shadowing_profile() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile = temp.path().join("profile/good");
+    std::fs::create_dir_all(&profile)?;
+    std::fs::write(
+        profile.join("SKILL.md"),
+        main_file_fixture("Profile instructions."),
+    )?;
+    std::fs::create_dir_all(temp.path().join("skills"))?;
+    let mut descriptor = zen_agent_domain::SkillDescriptor::static_context(
+        "skill.main-file",
+        "Invalid permissions",
+        vec![],
+    );
+    descriptor.may_be_runtime_owner = true;
+    std::fs::write(
+        temp.path().join("skills/bad.json"),
+        serde_json::to_vec(&descriptor)?,
+    )?;
+    let catalog =
+        FilesystemSkillCatalog::new(temp.path().join("profile"), temp.path().join("skills"));
+    let snapshot = catalog.load_skill_evaluation_snapshot().await?;
+    assert!(snapshot.incomplete_source_kinds.is_empty());
+    let winner = snapshot
+        .packages
+        .iter()
+        .find(|p| p.metadata.name == "skill.main-file")
+        .unwrap();
+    assert_eq!(winner.source.kind, SkillPackageSourceKind::Workspace);
+    assert!(!winner.is_attachable);
+    Ok(())
+}
+
+#[tokio::test]
+async fn dangling_package_link_is_blocked_without_hiding_healthy_skill() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let workspace = temp.path().join("skills");
+    let package = workspace.join("linked");
+    let healthy = workspace.join("healthy");
+    let target = temp.path().join("outside");
+    std::fs::create_dir_all(&package)?;
+    std::fs::create_dir_all(&healthy)?;
+    std::fs::create_dir_all(&target)?;
+    std::fs::write(package.join("SKILL.md"), main_file_fixture("Safe."))?;
+    std::fs::write(
+        healthy.join("SKILL.md"),
+        main_file_fixture("Healthy.").replace("skill.main-file", "skill.healthy"),
+    )?;
+    if create_dir_symlink(&target, package.join("dangling")).is_err() {
+        eprintln!("SKIP: platform does not allow creating the directory link fixture");
+        return Ok(());
+    }
+    std::fs::remove_dir(&target)?;
+    let catalog = FilesystemSkillCatalog::new(temp.path().join("profile"), workspace);
+    let snapshot = catalog.load_skill_evaluation_snapshot().await?;
+    assert!(snapshot
+        .packages
+        .iter()
+        .any(|p| p.metadata.name == "skill.main-file" && !p.is_attachable));
+    assert!(snapshot
+        .packages
+        .iter()
+        .any(|p| p.metadata.name == "skill.healthy" && p.is_attachable));
+    assert!(snapshot.incomplete_source_kinds.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn missing_metadata_keeps_known_name_and_blocks_its_lower_source() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    for label in ["profile", "skills"] {
+        let package = temp.path().join(label).join("same");
+        std::fs::create_dir_all(&package)?;
+        let content = main_file_fixture("Safe.");
+        let content = if label == "skills" {
+            content.replace("description: Main file fixture.\n", "")
+        } else {
+            content
+        };
+        std::fs::write(package.join("SKILL.md"), content)?;
+    }
+    let catalog =
+        FilesystemSkillCatalog::new(temp.path().join("profile"), temp.path().join("skills"));
+    let snapshot = catalog.load_skill_evaluation_snapshot().await?;
+    let winner = snapshot
+        .packages
+        .iter()
+        .find(|p| p.metadata.name == "skill.main-file")
+        .unwrap();
+    assert_eq!(winner.source.kind, SkillPackageSourceKind::Workspace);
+    assert!(!winner.is_attachable);
+    assert!(snapshot.incomplete_source_kinds.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_package_names_are_bounded_and_do_not_leak_parser_body() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let package = temp.path().join("skills/long-name");
+    std::fs::create_dir_all(&package)?;
+    std::fs::write(
+        package.join("SKILL.md"),
+        main_file_fixture("Safe.").replace("skill.main-file", &"a".repeat(200)),
+    )?;
+    let malformed = temp.path().join("skills/malformed");
+    std::fs::create_dir_all(&malformed)?;
+    std::fs::write(
+        malformed.join("SKILL.md"),
+        "---\nname: [PRIVATE_BODY_SENTINEL\n---\n",
+    )?;
+    let catalog =
+        FilesystemSkillCatalog::new(temp.path().join("profile"), temp.path().join("skills"));
+    let snapshot = catalog.load_skill_evaluation_snapshot().await?;
+    assert!(snapshot
+        .packages
+        .iter()
+        .all(|p| p.metadata.name.len() <= zen_agent_domain::MAX_SESSION_SKILL_NAME_BYTES));
+    let encoded = serde_json::to_string(&snapshot.diagnostics)?;
+    assert!(!encoded.contains("PRIVATE_BODY_SENTINEL"));
+    assert!(snapshot.packages.iter().all(|p| p
+        .scan
+        .reasons
+        .iter()
+        .all(|r| !r.contains("PRIVATE_BODY_SENTINEL"))));
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_utf8_descriptor_is_isolated_and_root_non_directory_fails() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let workspace = temp.path().join("skills");
+    std::fs::create_dir_all(&workspace)?;
+    std::fs::write(workspace.join("bad.json"), [0xff, 0xfe])?;
+    let catalog = FilesystemSkillCatalog::new(temp.path().join("profile"), workspace);
+    assert!(catalog
+        .load_skill_evaluation_snapshot()
+        .await?
+        .packages
+        .iter()
+        .any(|p| !p.is_attachable));
+    let root_file = temp.path().join("root-file");
+    std::fs::write(&root_file, b"not a directory")?;
+    let catalog = FilesystemSkillCatalog::new(temp.path().join("profile"), root_file);
+    assert!(catalog.load_skill_evaluation_snapshot().await.is_err());
     Ok(())
 }
