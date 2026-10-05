@@ -735,6 +735,9 @@ impl RuntimeServices {
             )),
             tools: handles.tool_registry.clone(),
             model_supports_tools: handles.chat_model.supports_tools(),
+            runtime_events: handles.runtime_events.clone(),
+            tasks: handles.tasks.clone(),
+            task_graphs: handles.task_graphs.clone(),
             workspace_root: workspace_root.clone(),
             mcp_client: options.mcp_client.clone(),
             mcp_operator_store: options.mcp_operator_store.clone(),
@@ -2946,6 +2949,16 @@ impl RuntimeArchitecture {
         request: RecommendSkillsRequest,
     ) -> anyhow::Result<SkillRecommendationSnapshot> {
         self.services.extensions.recommend_skills(request).await
+    }
+
+    pub(crate) async fn get_session_skill_usage(
+        &self,
+        request: crate::GetSessionSkillUsageRequest,
+    ) -> Result<crate::SessionSkillUsageSnapshot, crate::SkillUsageError> {
+        self.services
+            .extensions
+            .get_session_skill_usage(request)
+            .await
     }
 
     pub(crate) async fn prepare_skill_use(

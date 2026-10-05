@@ -1,7 +1,350 @@
 use super::*;
 use crate::extensions::skill_usage::*;
+use crate::extensions::skill_usage_projection::*;
 
 impl ExtensionService {
+    pub(crate) async fn get_session_skill_usage(
+        &self,
+        request: GetSessionSkillUsageRequest,
+    ) -> Result<SessionSkillUsageSnapshot, SkillUsageError> {
+        if !(1..=100).contains(&request.page_size)
+            || request
+                .page_token
+                .as_ref()
+                .is_some_and(|token| token.len() > 1024)
+        {
+            return Err(SkillUsageError::new(
+                SkillUsageErrorKind::InvalidArgument,
+                "skill.usage.invalid_page",
+            ));
+        }
+        let session_id = GetSessionSkillStateRequest {
+            session_id: request.session_id,
+        }
+        .validate()
+        .map_err(usage_mutation_error)?;
+        let session = self
+            .deps
+            .sessions
+            .get_session(&session_id)
+            .await
+            .map_err(|_| usage_unavailable())?
+            .ok_or_else(usage_not_found)?;
+        let now = OffsetDateTime::now_utc();
+        let state = self
+            .deps
+            .session_skill_state
+            .get_state(&session_id, now)
+            .await
+            .ok()
+            .filter(|state| state.session_id == session_id);
+        let evaluation = self
+            .load_skill_evaluation_snapshot_with_refresh(&session, request.refresh)
+            .await
+            .ok();
+        let catalog_scope = evaluation
+            .as_ref()
+            .map(|evaluation| evaluation.catalog.scope().opaque_fingerprint())
+            .unwrap_or_else(|| "unavailable".into());
+        let turn = self.usage_turn_evidence(&session).await;
+        let mut items = BTreeMap::<String, SkillUsageItemSnapshot>::new();
+        let mut selected = BTreeMap::new();
+        if let Some(state) = &state {
+            for attachment in &state.active_attachments {
+                let name = attachment
+                    .skill_identity
+                    .stable_skill_name
+                    .as_str()
+                    .to_owned();
+                let selection = match &evaluation {
+                    None => SkillUsageSelection::Unavailable,
+                    Some(evaluation) => {
+                        let preview = PreviewSkillForSessionRequest {
+                            session_id: session_id.0.to_string(),
+                            skill_name: name.clone(),
+                            intent_summary: None,
+                        }
+                        .validate();
+                        match preview {
+                            Ok(preview) => match self
+                                .evaluate_skill_in_snapshot(
+                                    &preview,
+                                    attachment.skill_identity.identity_version,
+                                    &session,
+                                    evaluation,
+                                    false,
+                                )
+                                .await
+                            {
+                                Ok(current) => {
+                                    match current.snapshot.content_identity().proposal_identity() {
+                                        Ok(identity)
+                                            if identity
+                                                .same_binding(&attachment.skill_identity) =>
+                                        {
+                                            SkillUsageSelection::Current
+                                        }
+                                        Ok(_) => SkillUsageSelection::Stale,
+                                        Err(_) => SkillUsageSelection::Unavailable,
+                                    }
+                                }
+                                Err(error)
+                                    if error.kind() == SkillPreviewServiceErrorKind::NotFound =>
+                                {
+                                    SkillUsageSelection::Stale
+                                }
+                                Err(_) => SkillUsageSelection::Unavailable,
+                            },
+                            Err(_) => SkillUsageSelection::Unavailable,
+                        }
+                    }
+                };
+                selected.insert(name, selection);
+            }
+        }
+        if let Some(evaluation) = &evaluation {
+            let environment =
+                crate::extensions::skill_admission::current_skill_environment(&evaluation.tools);
+            let policy = SkillAttachmentPolicy {
+                disabled_skill_names: evaluation.disabled_names.clone(),
+            };
+            for entry in evaluation.catalog.entries() {
+                let name = entry.identity().stable_name();
+                let Some(package) = evaluation
+                    .packages
+                    .packages
+                    .iter()
+                    .find(|package| package.metadata.name == name)
+                else {
+                    continue;
+                };
+                let admission = crate::extensions::skill_admission::evaluate_skill_admission(
+                    package,
+                    &environment,
+                    &policy,
+                );
+                let mut item = empty_usage_item(name, state.is_some(), turn.default_state);
+                item.display_name = entry.display_name().into();
+                item.purpose = entry.description().into();
+                item.admission = admission.posture.into();
+                item.reason_codes = admission.reason_codes;
+                item.missing_requirement_names = admission.missing_names;
+                item.omitted_count = admission.omitted_missing_names as u32;
+                items.insert(name.to_owned(), item);
+            }
+        }
+        for (name, selection) in &selected {
+            let item = items
+                .entry(name.clone())
+                .or_insert_with(|| empty_usage_item(name, state.is_some(), turn.default_state));
+            item.selection = *selection;
+            item.sources.push(SkillUsageSourceSnapshot {
+                kind: SkillUsageSourceKind::Session,
+                scope: SkillUsageSourceScope::Session,
+                stable_name: name.clone(),
+                version_id: None,
+                effective: self.deps.session_skill_prompt_inheritance_enabled
+                    && *selection == SkillUsageSelection::Current
+                    && matches!(
+                        item.admission,
+                        SkillUsageAdmission::Ready | SkillUsageAdmission::Warn
+                    ),
+            });
+            if *selection == SkillUsageSelection::Stale {
+                item.reason_codes
+                    .push("skill.session.attachment_stale".into());
+            }
+        }
+        let mut sources_available = true;
+        match self.deps.skill_registry.list_active_skill_versions().await {
+            Err(_) => sources_available = false,
+            Ok(versions) => {
+                for version in versions {
+                    let entry = match self
+                        .deps
+                        .skill_registry
+                        .get_skill_registry_entry(&version.skill_registry_entry_id)
+                        .await
+                    {
+                        Ok(Some(entry)) => entry,
+                        _ => {
+                            sources_available = false;
+                            continue;
+                        }
+                    };
+                    if zen_agent_domain::SessionSkillName::new(entry.stable_name.clone()).is_err() {
+                        sources_available = false;
+                        continue;
+                    }
+                    let decision = crate::extensions::skill_attachment_evaluator::evaluate_lifecycle_skill_attachment(entry.clone(), version.clone());
+                    let effective = matches!(decision, SkillAttachmentDecision::Attach(_));
+                    let global = SkillUsageSourceSnapshot {
+                        kind: SkillUsageSourceKind::Lifecycle,
+                        scope: SkillUsageSourceScope::Global,
+                        stable_name: entry.stable_name.clone(),
+                        version_id: Some(version.skill_version_id.0.to_string()),
+                        effective,
+                    };
+                    let item = items.entry(entry.stable_name.clone()).or_insert_with(|| {
+                        empty_usage_item(&entry.stable_name, state.is_some(), turn.default_state)
+                    });
+                    item.sources.push(global.clone());
+                    if !evaluation.as_ref().is_some_and(|evaluation| {
+                        evaluation
+                            .packages
+                            .packages
+                            .iter()
+                            .any(|package| package.metadata.name == entry.stable_name)
+                    }) {
+                        item.display_name = entry.display_name;
+                        item.purpose = entry.description;
+                        item.admission = if effective {
+                            SkillUsageAdmission::Ready
+                        } else {
+                            SkillUsageAdmission::Blocked
+                        };
+                    }
+                    if let Some(provenance) = &version.filesystem_provenance {
+                        if let Some(item) = items.get_mut(&provenance.package_name) {
+                            item.sources.push(global);
+                        }
+                    }
+                }
+            }
+        }
+        for (name, observed) in &turn.items {
+            let item = items
+                .entry(name.clone())
+                .or_insert_with(|| empty_usage_item(name, state.is_some(), turn.default_state));
+            item.last_turn = observed.state;
+            item.last_turn_reason_codes = observed.reason_codes.clone();
+            if let Some(kind) = observed.source {
+                item.sources.push(SkillUsageSourceSnapshot {
+                    kind,
+                    scope: SkillUsageSourceScope::LastTurn,
+                    stable_name: name.clone(),
+                    version_id: observed.version_id.clone(),
+                    effective: observed.state == SkillUsageLastTurn::Used,
+                });
+            }
+        }
+        let facts_available = evaluation.is_some() && state.is_some() && sources_available;
+        let daily_use_capable = self.deps.skill_daily_use_ui_enabled
+            && self.deps.skill_proposal_creation_enabled
+            && self.deps.session_skill_prompt_inheritance_enabled;
+        for item in items.values_mut() {
+            if state.is_none() {
+                item.selection = SkillUsageSelection::Unavailable;
+                item.reason_codes
+                    .push("skill.usage.selection_unavailable".into());
+            }
+            if evaluation.is_none() {
+                item.reason_codes
+                    .push("skill.usage.catalog_unavailable".into());
+            }
+            if !sources_available {
+                item.reason_codes
+                    .push("skill.usage.sources_unavailable".into());
+            }
+            if turn.default_state == SkillUsageLastTurn::Unavailable {
+                item.reason_codes
+                    .push("skill.usage.evidence_unavailable".into());
+            }
+            let has_package = evaluation.as_ref().is_some_and(|evaluation| {
+                evaluation
+                    .packages
+                    .packages
+                    .iter()
+                    .any(|package| package.metadata.name == item.skill_name)
+            });
+            item.primary_action =
+                usage_primary_action(item, facts_available, daily_use_capable, has_package);
+            if zen_agent_domain::SessionSkillName::new(item.skill_name.clone()).is_err() {
+                item.primary_action = SkillUsageAction::Inspect;
+            }
+            bound_usage_item(item);
+        }
+        paginate_usage(
+            SessionSkillUsageSnapshot {
+                session_id: session_id.0.to_string(),
+                revision: state.as_ref().map(|state| state.revision),
+                daily_use_ui_enabled: self.deps.skill_daily_use_ui_enabled,
+                catalog_available: evaluation.is_some(),
+                selection_available: state.is_some(),
+                sources_available,
+                evidence_available: turn.default_state != SkillUsageLastTurn::Unavailable,
+                last_turn_id: turn.turn_id.clone(),
+                items: items.into_values().collect(),
+                next_page_token: None,
+                generated_at_unix_secs: now.unix_timestamp(),
+                truncated: false,
+                omitted_count: 0,
+            },
+            request.page_size,
+            request.page_token.as_deref(),
+            &catalog_scope,
+            turn.through_sequence_no,
+        )
+    }
+
+    async fn usage_turn_evidence(&self, session: &SessionRecord) -> SkillUsageTurnEvidence {
+        let latest = match self
+            .deps
+            .runtime_events
+            .get_latest_submitted_skill_turn(&session.session_id)
+            .await
+        {
+            Ok(None) => {
+                return SkillUsageTurnEvidence {
+                    default_state: SkillUsageLastTurn::NoTurn,
+                    turn_id: None,
+                    through_sequence_no: None,
+                    items: BTreeMap::new(),
+                }
+            }
+            Ok(Some(latest)) => latest,
+            Err(_) => return SkillUsageTurnEvidence::unavailable(),
+        };
+        let root = match self
+            .deps
+            .tasks
+            .get_task_for_turn(&session.session_id, &latest.turn_id)
+            .await
+        {
+            Ok(Some(root))
+                if root.session_id == session.session_id
+                    && root.turn_id == latest.turn_id
+                    && root.workspace_id == session.workspace_id =>
+            {
+                root
+            }
+            _ => return SkillUsageTurnEvidence::unavailable(),
+        };
+        match self
+            .deps
+            .task_graphs
+            .get_task_graph_edge_by_child(&root.task_id)
+            .await
+        {
+            Ok(None) => {}
+            _ => return SkillUsageTurnEvidence::unavailable(),
+        }
+        match self
+            .deps
+            .runtime_events
+            .read_skill_turn_evidence(&zen_agent_ports::SkillTurnEvidenceQuery {
+                session_id: session.session_id.clone(),
+                after_sequence_no: latest.prompt_sequence_no,
+                through_sequence_no: latest.through_sequence_no,
+                limit: 4096,
+            })
+            .await
+        {
+            Ok(page) => project_usage_turn_evidence(&latest, &root.task_id.0.to_string(), page),
+            Err(_) => SkillUsageTurnEvidence::unavailable(),
+        }
+    }
+
     pub(crate) async fn prepare_skill_use(
         &self,
         request: PrepareSkillUseRequest,
@@ -438,4 +781,30 @@ pub(super) fn usage_unavailable() -> SkillUsageError {
 }
 fn usage_not_found() -> SkillUsageError {
     SkillUsageError::new(SkillUsageErrorKind::NotFound, "skill.usage.not_found")
+}
+
+fn empty_usage_item(
+    name: &str,
+    selection_available: bool,
+    last_turn: SkillUsageLastTurn,
+) -> SkillUsageItemSnapshot {
+    SkillUsageItemSnapshot {
+        skill_name: name.to_owned(),
+        display_name: name.to_owned(),
+        purpose: String::new(),
+        admission: SkillUsageAdmission::Unavailable,
+        selection: if selection_available {
+            SkillUsageSelection::None
+        } else {
+            SkillUsageSelection::Unavailable
+        },
+        last_turn,
+        last_turn_reason_codes: vec![],
+        sources: vec![],
+        reason_codes: vec![],
+        missing_requirement_names: vec![],
+        primary_action: SkillUsageAction::None,
+        truncated: false,
+        omitted_count: 0,
+    }
 }

@@ -118,6 +118,10 @@ pub(crate) trait ExtensionsRuntimeBoundary: Send + Sync {
         &self,
         request: RecommendSkillsRequest,
     ) -> Result<SkillRecommendationSnapshot>;
+    async fn get_session_skill_usage(
+        &self,
+        request: crate::GetSessionSkillUsageRequest,
+    ) -> std::result::Result<crate::SessionSkillUsageSnapshot, crate::SkillUsageError>;
     async fn prepare_skill_use(
         &self,
         request: crate::PrepareSkillUseRequest,
@@ -458,6 +462,12 @@ impl<'a> ExtensionsAppService<'a> {
         request: RecommendSkillsRequest,
     ) -> Result<SkillRecommendationSnapshot> {
         self.runtime.recommend_skills(request).await
+    }
+    pub async fn get_session_skill_usage(
+        &self,
+        request: crate::GetSessionSkillUsageRequest,
+    ) -> std::result::Result<crate::SessionSkillUsageSnapshot, crate::SkillUsageError> {
+        self.runtime.get_session_skill_usage(request).await
     }
     pub async fn prepare_skill_use(
         &self,

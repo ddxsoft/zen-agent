@@ -20,5 +20,6 @@ pub mod skill_preview;
 pub mod skill_prompt_renderer;
 pub mod skill_recommendation;
 pub mod skill_usage;
+pub mod skill_usage_projection;
 pub mod snapshot;
 pub mod workflow;

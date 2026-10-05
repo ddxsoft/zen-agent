@@ -317,6 +317,12 @@ impl ZenAgentApp {
         self.architecture().snapshot()
     }
 
+    pub async fn get_session_skill_usage_for_test(
+        &self,
+        request: crate::GetSessionSkillUsageRequest,
+    ) -> Result<crate::SessionSkillUsageSnapshot, crate::SkillUsageError> {
+        self.architecture().get_session_skill_usage(request).await
+    }
     pub async fn prepare_skill_use_for_test(
         &self,
         request: crate::PrepareSkillUseRequest,

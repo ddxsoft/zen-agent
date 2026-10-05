@@ -36,6 +36,68 @@ usage_enum!(SkillUsageAction {
     ManageLifecycle => "manage_lifecycle", Refresh => "refresh", None => "none",
 });
 
+usage_enum!(SkillUsageAdmission {
+    Ready => "ready", Warn => "warn", Disabled => "disabled", Blocked => "blocked",
+    SetupRequired => "setup_required", Fallback => "fallback", Unavailable => "unavailable",
+});
+usage_enum!(SkillUsageSelection { None => "none", Current => "current", Stale => "stale", Unavailable => "unavailable" });
+usage_enum!(SkillUsageLastTurn {
+    NoTurn => "no_turn", Waiting => "waiting", Used => "used", Skipped => "skipped", NoRecord => "no_record", Unavailable => "unavailable",
+});
+usage_enum!(SkillUsageSourceKind { Session => "session", Legacy => "legacy", Lifecycle => "lifecycle" });
+usage_enum!(SkillUsageSourceScope { Session => "session", LastTurn => "last_turn", Global => "global" });
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GetSessionSkillUsageRequest {
+    pub session_id: String,
+    pub page_size: u32,
+    pub page_token: Option<String>,
+    pub refresh: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillUsageSourceSnapshot {
+    pub kind: SkillUsageSourceKind,
+    pub scope: SkillUsageSourceScope,
+    pub stable_name: String,
+    pub version_id: Option<String>,
+    pub effective: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillUsageItemSnapshot {
+    pub skill_name: String,
+    pub display_name: String,
+    pub purpose: String,
+    pub admission: SkillUsageAdmission,
+    pub selection: SkillUsageSelection,
+    pub last_turn: SkillUsageLastTurn,
+    pub last_turn_reason_codes: Vec<String>,
+    pub sources: Vec<SkillUsageSourceSnapshot>,
+    pub reason_codes: Vec<String>,
+    pub missing_requirement_names: Vec<String>,
+    pub primary_action: SkillUsageAction,
+    pub truncated: bool,
+    pub omitted_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionSkillUsageSnapshot {
+    pub session_id: String,
+    pub revision: Option<u64>,
+    pub daily_use_ui_enabled: bool,
+    pub catalog_available: bool,
+    pub selection_available: bool,
+    pub sources_available: bool,
+    pub evidence_available: bool,
+    pub last_turn_id: Option<String>,
+    pub items: Vec<SkillUsageItemSnapshot>,
+    pub next_page_token: Option<String>,
+    pub generated_at_unix_secs: i64,
+    pub truncated: bool,
+    pub omitted_count: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillUseReviewSnapshot {
     pub session_id: String,

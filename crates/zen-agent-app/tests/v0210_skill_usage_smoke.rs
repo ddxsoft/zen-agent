@@ -11,6 +11,53 @@ use zen_agent_ports::{
 };
 
 #[tokio::test]
+async fn usage_latest_turn_does_not_inherit_older_attachment_evidence() -> Result<()> {
+    use zen_agent_app::{
+        AttachSessionSkillDirectRequest, DetachSessionSkillRequest, RuntimeBuilder,
+        SessionSkillOperatorSource,
+    };
+    let app = RuntimeBuilder::sqlite_defaults().build().await?;
+    let session = app.session().start_session().await?;
+    app.attach_session_skill_direct_for_test(AttachSessionSkillDirectRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "skill.safe-execution".into(),
+        expected_revision: 0,
+        operator_source: SessionSkillOperatorSource::Api,
+    })
+    .await?;
+    app.session()
+        .submit_prompt(session.session_id.clone(), "root A".into())
+        .await?;
+    app.detach_session_skill_for_test(DetachSessionSkillRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "skill.safe-execution".into(),
+        expected_revision: 1,
+        operator_source: SessionSkillOperatorSource::Api,
+    })
+    .await?;
+    app.session()
+        .submit_prompt(session.session_id.clone(), "root B".into())
+        .await?;
+    let usage = app
+        .extensions()
+        .get_session_skill_usage(zen_agent_app::GetSessionSkillUsageRequest {
+            session_id: session.session_id,
+            page_size: 100,
+            page_token: None,
+            refresh: false,
+        })
+        .await?;
+    let item = usage
+        .items
+        .iter()
+        .find(|item| item.skill_name == "skill.safe-execution")
+        .expect("item");
+    assert_eq!(item.selection, zen_agent_app::SkillUsageSelection::None);
+    assert_eq!(item.last_turn, zen_agent_app::SkillUsageLastTurn::NoRecord);
+    Ok(())
+}
+
+#[tokio::test]
 async fn daily_use_same_identity_does_not_prepare_another_confirmation() -> Result<()> {
     use zen_agent_app::{
         AttachSessionSkillDirectRequest, PrepareSkillUseRequest, RuntimeBuilder,
@@ -591,5 +638,487 @@ async fn daily_use_old_accepted_proposal_does_not_claim_attached_after_removal()
     assert_eq!(repeated.outcome, SkillUseOutcome::Conflict);
     assert!(repeated.state.active().is_empty());
     assert_eq!(repeated.state.revision(), 2);
+    Ok(())
+}
+
+fn usage_request(session_id: &str) -> zen_agent_app::GetSessionSkillUsageRequest {
+    zen_agent_app::GetSessionSkillUsageRequest {
+        session_id: session_id.into(),
+        page_size: 100,
+        page_token: None,
+        refresh: false,
+    }
+}
+
+#[tokio::test]
+async fn usage_selection_and_last_turn_budget_skip_remain_independent() -> Result<()> {
+    use zen_agent_app::{
+        AttachSessionSkillDirectRequest, RuntimeBuilder, SessionSkillOperatorSource,
+        SkillUsageLastTurn, SkillUsageSelection,
+    };
+    use zen_agent_domain::{ContextBudgetPolicy, ContextSectionBudget, ContextSectionPriority};
+    let mut policy = ContextBudgetPolicy::legacy_default();
+    policy.section_budgets = vec![ContextSectionBudget {
+        kind: "skill".into(),
+        priority: ContextSectionPriority::Low,
+        max_rendered_bytes: Some(0),
+        max_context_units: None,
+    }];
+    let app = RuntimeBuilder::sqlite_defaults()
+        .with_context_budget_policy(policy)
+        .build()
+        .await?;
+    let session = app.session().start_session().await?;
+    app.attach_session_skill_direct_for_test(AttachSessionSkillDirectRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "skill.safe-execution".into(),
+        expected_revision: 0,
+        operator_source: SessionSkillOperatorSource::Api,
+    })
+    .await?;
+    let before = app
+        .get_session_skill_usage_for_test(usage_request(&session.session_id))
+        .await?;
+    let item = before
+        .items
+        .iter()
+        .find(|item| item.skill_name == "skill.safe-execution")
+        .unwrap();
+    assert_eq!(item.selection, SkillUsageSelection::Current);
+    assert_eq!(item.last_turn, SkillUsageLastTurn::NoTurn);
+    app.session()
+        .submit_prompt(session.session_id.clone(), "small budget".into())
+        .await?;
+    let after = app
+        .get_session_skill_usage_for_test(usage_request(&session.session_id))
+        .await?;
+    let item = after
+        .items
+        .iter()
+        .find(|item| item.skill_name == "skill.safe-execution")
+        .unwrap();
+    assert_eq!(item.selection, SkillUsageSelection::Current);
+    assert_eq!(item.last_turn, SkillUsageLastTurn::Skipped);
+    assert!(item
+        .last_turn_reason_codes
+        .iter()
+        .any(|code| code.contains("budget")));
+    assert_eq!(after.revision, Some(1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn usage_evidence_failure_does_not_erase_current_selection() -> Result<()> {
+    use zen_agent_app::{
+        AttachSessionSkillDirectRequest, RuntimeBuilder, SessionSkillOperatorSource,
+        SkillUsageLastTurn, SkillUsageSelection,
+    };
+    let store = SqliteRuntimeStateStore::connect("sqlite::memory:").await?;
+    let app = RuntimeBuilder::sqlite_defaults()
+        .with_sqlite_runtime_state_store(store.clone())
+        .build()
+        .await?;
+    let session = app.session().start_session().await?;
+    app.attach_session_skill_direct_for_test(AttachSessionSkillDirectRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "skill.safe-execution".into(),
+        expected_revision: 0,
+        operator_source: SessionSkillOperatorSource::Api,
+    })
+    .await?;
+    store
+        .append_event(RuntimeEventRecord {
+            event_id: RuntimeEventId(Uuid::new_v4()),
+            session_id: SessionId(Uuid::parse_str(&session.session_id)?),
+            sequence_no: 0,
+            event_kind: RuntimeEventKind::UserPromptSubmitted,
+            payload_json: "{".into(),
+            recorded_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    let usage = app
+        .get_session_skill_usage_for_test(usage_request(&session.session_id))
+        .await?;
+    let item = usage
+        .items
+        .iter()
+        .find(|item| item.skill_name == "skill.safe-execution")
+        .unwrap();
+    assert_eq!(item.selection, SkillUsageSelection::Current);
+    assert_eq!(item.last_turn, SkillUsageLastTurn::Unavailable);
+    assert!(usage.selection_available && !usage.evidence_available);
+    assert_eq!(usage.revision, Some(1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn usage_running_root_ignores_child_skill_evidence_then_reports_no_record() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect("sqlite::memory:").await?;
+    let app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_sqlite_runtime_state_store(store.clone())
+        .build()
+        .await?;
+    let session = app.session().start_session().await?;
+    let session_id = SessionId(Uuid::parse_str(&session.session_id)?);
+    let record = store.get_session(&session_id).await?.unwrap();
+    let now = OffsetDateTime::now_utc();
+    let root = store
+        .create_task(TaskRecord {
+            task_id: TaskId(Uuid::new_v4()),
+            session_id: session_id.clone(),
+            turn_id: "root-B".into(),
+            workspace_id: record.workspace_id,
+            input_text: "private".into(),
+            lifecycle_state: TaskLifecycleState::Executing,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    for (kind, payload) in [
+        (
+            RuntimeEventKind::UserPromptSubmitted,
+            serde_json::json!({"turn_id":"root-B","prompt_text":"private"}),
+        ),
+        (
+            RuntimeEventKind::SkillContextAttached,
+            serde_json::json!({"task_id":Uuid::new_v4().to_string(),"skill_name":"skill.safe-execution","source":"legacy_explicit"}),
+        ),
+    ] {
+        store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session_id.clone(),
+                sequence_no: 0,
+                event_kind: kind,
+                payload_json: payload.to_string(),
+                recorded_at: now,
+            })
+            .await?;
+    }
+    let waiting = app
+        .get_session_skill_usage_for_test(usage_request(&session.session_id))
+        .await?;
+    assert_eq!(
+        waiting
+            .items
+            .iter()
+            .find(|item| item.skill_name == "skill.safe-execution")
+            .unwrap()
+            .last_turn,
+        zen_agent_app::SkillUsageLastTurn::Waiting
+    );
+    store.append_event(RuntimeEventRecord { event_id: RuntimeEventId(Uuid::new_v4()), session_id, sequence_no: 0, event_kind: RuntimeEventKind::AssistantTurnCompleted,
+        payload_json: serde_json::json!({"task_id":root.task_id.0.to_string(),"turn_id":"root-B","assistant_text":"done"}).to_string(), recorded_at: now }).await?;
+    let completed = app
+        .get_session_skill_usage_for_test(usage_request(&session.session_id))
+        .await?;
+    let item = completed
+        .items
+        .iter()
+        .find(|item| item.skill_name == "skill.safe-execution")
+        .unwrap();
+    assert_eq!(item.last_turn, zen_agent_app::SkillUsageLastTurn::NoRecord);
+    assert!(item.sources.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn usage_legacy_source_is_only_last_turn_and_never_persistent_selection() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect("sqlite::memory:").await?;
+    let app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_sqlite_runtime_state_store(store.clone())
+        .build()
+        .await?;
+    let session = app.session().start_session().await?;
+    let session_id = SessionId(Uuid::parse_str(&session.session_id)?);
+    let record = store.get_session(&session_id).await?.unwrap();
+    let now = OffsetDateTime::now_utc();
+    let root = store
+        .create_task(TaskRecord {
+            task_id: TaskId(Uuid::new_v4()),
+            session_id: session_id.clone(),
+            turn_id: "legacy".into(),
+            workspace_id: record.workspace_id,
+            input_text: "private".into(),
+            lifecycle_state: TaskLifecycleState::Completed,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    for (kind, payload) in [
+        (
+            RuntimeEventKind::UserPromptSubmitted,
+            serde_json::json!({"turn_id":"legacy","prompt_text":"private"}),
+        ),
+        (
+            RuntimeEventKind::SkillContextAttached,
+            serde_json::json!({"task_id":root.task_id.0.to_string(),"skill_name":"skill.safe-execution","source":"legacy_explicit"}),
+        ),
+        (
+            RuntimeEventKind::AssistantTurnCompleted,
+            serde_json::json!({"task_id":root.task_id.0.to_string(),"turn_id":"legacy","assistant_text":"done"}),
+        ),
+    ] {
+        store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session_id.clone(),
+                sequence_no: 0,
+                event_kind: kind,
+                payload_json: payload.to_string(),
+                recorded_at: now,
+            })
+            .await?;
+    }
+    let usage = app
+        .get_session_skill_usage_for_test(usage_request(&session.session_id))
+        .await?;
+    let item = usage
+        .items
+        .iter()
+        .find(|item| item.skill_name == "skill.safe-execution")
+        .unwrap();
+    assert_eq!(item.selection, zen_agent_app::SkillUsageSelection::None);
+    assert_eq!(item.last_turn, zen_agent_app::SkillUsageLastTurn::Used);
+    assert!(item.sources.iter().any(|source| source.kind
+        == zen_agent_app::SkillUsageSourceKind::Legacy
+        && source.scope == zen_agent_app::SkillUsageSourceScope::LastTurn));
+    Ok(())
+}
+
+#[tokio::test]
+async fn usage_state_failure_disables_actions_and_status_never_creates_proposals() -> Result<()> {
+    use zen_agent_app::{
+        AttachSessionSkillDirectRequest, RuntimeBuilder, SessionSkillOperatorSource,
+    };
+    use zen_agent_ports::SessionSkillOperationsStorePort;
+    let temp = tempfile::tempdir()?;
+    let db_url = format!(
+        "sqlite://{}",
+        temp.path()
+            .join("usage.sqlite3")
+            .to_string_lossy()
+            .replace('\\', "/")
+    );
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let app = RuntimeBuilder::sqlite_defaults()
+        .with_sqlite_runtime_state_store(store.clone())
+        .with_skill_daily_use_ui_enabled(true)
+        .build()
+        .await?;
+    let session = app.session().start_session().await?;
+    let before = store
+        .inspect_session_skill_store(OffsetDateTime::now_utc())
+        .await?;
+    for _ in 0..3 {
+        app.get_session_skill_usage_for_test(usage_request(&session.session_id))
+            .await?;
+    }
+    assert_eq!(
+        before,
+        store
+            .inspect_session_skill_store(OffsetDateTime::now_utc())
+            .await?
+    );
+    app.attach_session_skill_direct_for_test(AttachSessionSkillDirectRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "skill.safe-execution".into(),
+        expected_revision: 0,
+        operator_source: SessionSkillOperatorSource::Api,
+    })
+    .await?;
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    sqlx::query("UPDATE session_skill_attachments SET content_identity_digest='corrupt' WHERE session_id=?1").bind(&session.session_id).execute(&pool).await?;
+    let usage = app
+        .get_session_skill_usage_for_test(usage_request(&session.session_id))
+        .await?;
+    assert!(!usage.selection_available);
+    assert_eq!(usage.revision, None);
+    assert!(usage.items.iter().all(|item| item.selection
+        == zen_agent_app::SkillUsageSelection::Unavailable
+        && item.primary_action == zen_agent_app::SkillUsageAction::None));
+    Ok(())
+}
+
+#[tokio::test]
+async fn usage_pages_are_read_only_and_old_tokens_fail_after_selection_or_readiness_change(
+) -> Result<()> {
+    use zen_agent_app::{
+        AttachSessionSkillDirectRequest, RuntimeBuilder, SessionSkillOperatorSource,
+        SkillUsageErrorKind,
+    };
+    let app = RuntimeBuilder::sqlite_defaults()
+        .with_skill_daily_use_ui_enabled(true)
+        .build()
+        .await?;
+    let session = app.session().start_session().await?;
+    let mut request = usage_request(&session.session_id);
+    request.page_size = 1;
+    let first = app
+        .get_session_skill_usage_for_test(request.clone())
+        .await?;
+    assert_eq!(first.items.len(), 1);
+    request.page_token = Some(first.next_page_token.expect("more skills"));
+    let second = app
+        .get_session_skill_usage_for_test(request.clone())
+        .await?;
+    assert_ne!(first.items[0].skill_name, second.items[0].skill_name);
+    app.attach_session_skill_direct_for_test(AttachSessionSkillDirectRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "skill.safe-execution".into(),
+        expected_revision: 0,
+        operator_source: SessionSkillOperatorSource::Api,
+    })
+    .await?;
+    let error = app
+        .get_session_skill_usage_for_test(request)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), SkillUsageErrorKind::InvalidArgument);
+    assert_eq!(error.reason_code(), "skill.usage.page_stale");
+    let mut fresh = usage_request(&session.session_id);
+    fresh.page_size = 1;
+    let first = app.get_session_skill_usage_for_test(fresh.clone()).await?;
+    fresh.page_token = Some(first.next_page_token.unwrap());
+    app.extensions()
+        .disable_skill_package("skill.safe-execution".into(), None)
+        .await?;
+    assert_eq!(
+        app.get_session_skill_usage_for_test(fresh)
+            .await
+            .unwrap_err()
+            .reason_code(),
+        "skill.usage.page_stale"
+    );
+    for page_size in [0, 101] {
+        let mut invalid = usage_request(&session.session_id);
+        invalid.page_size = page_size;
+        assert!(app.get_session_skill_usage_for_test(invalid).await.is_err());
+    }
+    let state = app
+        .get_session_skill_state_for_test(zen_agent_app::GetSessionSkillStateRequest {
+            session_id: session.session_id,
+        })
+        .await?;
+    assert!(state.pending().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn usage_content_change_is_stale_and_removal_preserves_global_source() -> Result<()> {
+    use zen_agent_app::{
+        DetachSessionSkillRequest, RuntimeBuilder, SessionSkillOperatorSource, SkillUsageAction,
+        SkillUsageSelection, SkillUsageSourceKind, SkillUsageSourceScope,
+    };
+    let temp = tempfile::tempdir()?;
+    let package = temp.path().join("skills/global");
+    std::fs::create_dir_all(&package)?;
+    let manifest = package.join("SKILL.md");
+    let original = "---\nname: skill.global\ndescription: Global fixture.\nversion: 1.0.0\ncategory: test\n---\nSafe instructions.\n";
+    std::fs::write(&manifest, original)?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(
+        temp.path().join("profile"),
+        temp.path().join("skills"),
+    );
+    let app = RuntimeBuilder::sqlite_defaults()
+        .with_database_url("sqlite::memory:")
+        .with_workspace_root(temp.path().to_path_buf())
+        .with_skill_daily_use_ui_enabled(true)
+        .build_with_chat_model_and_extension_catalog(zen_agent_adapters::StubChatModel, catalog)
+        .await?;
+    let session = app.session().start_session().await?;
+    let imported = app
+        .learning()
+        .import_filesystem_skill_package("skill.global".into(), "fixture".into())
+        .await?
+        .unwrap();
+    app.learning()
+        .activate_skill_version(
+            imported.skill_registry_entry_id,
+            imported.versions[0].skill_version_id.clone(),
+        )
+        .await?;
+    let global_only = app
+        .get_session_skill_usage_for_test(usage_request(&session.session_id))
+        .await?;
+    let global = global_only
+        .items
+        .iter()
+        .find(|item| item.skill_name == imported.stable_name)
+        .unwrap();
+    assert_eq!(global.selection, SkillUsageSelection::None);
+    assert_eq!(global.primary_action, SkillUsageAction::ManageLifecycle);
+    let review = app
+        .prepare_skill_use_for_test(daily_prepare(&session.session_id, "skill.global"))
+        .await?;
+    let accepted = app
+        .confirm_skill_use_for_test(daily_confirm(&review))
+        .await?;
+    std::fs::write(&manifest, format!("{original}Updated instructions.\n"))?;
+    let mut refresh = usage_request(&session.session_id);
+    refresh.refresh = true;
+    let changed = app.get_session_skill_usage_for_test(refresh).await?;
+    assert_eq!(
+        changed
+            .items
+            .iter()
+            .find(|item| item.skill_name == "skill.global")
+            .unwrap()
+            .selection,
+        SkillUsageSelection::Stale
+    );
+    app.detach_session_skill_for_test(DetachSessionSkillRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "skill.global".into(),
+        expected_revision: accepted.state.revision(),
+        operator_source: SessionSkillOperatorSource::Api,
+    })
+    .await?;
+    let removed = app
+        .get_session_skill_usage_for_test(usage_request(&session.session_id))
+        .await?;
+    let item = removed
+        .items
+        .iter()
+        .find(|item| item.skill_name == "skill.global")
+        .unwrap();
+    assert_eq!(item.selection, SkillUsageSelection::None);
+    assert_eq!(item.primary_action, SkillUsageAction::ManageLifecycle);
+    assert!(item
+        .sources
+        .iter()
+        .any(|source| source.kind == SkillUsageSourceKind::Lifecycle
+            && source.scope == SkillUsageSourceScope::Global
+            && source.effective));
+    assert!(!item
+        .sources
+        .iter()
+        .any(|source| source.kind == SkillUsageSourceKind::Session));
+    Ok(())
+}
+
+#[tokio::test]
+async fn usage_page_token_cannot_be_reused_in_another_session() -> Result<()> {
+    let app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .build()
+        .await?;
+    let first = app.session().start_session().await?;
+    let second = app.session().start_session().await?;
+    let mut request = usage_request(&first.session_id);
+    request.page_size = 1;
+    let token = app
+        .get_session_skill_usage_for_test(request.clone())
+        .await?
+        .next_page_token
+        .unwrap();
+    request.session_id = second.session_id;
+    request.page_token = Some(token);
+    assert_eq!(
+        app.get_session_skill_usage_for_test(request)
+            .await
+            .unwrap_err()
+            .reason_code(),
+        "skill.usage.page_stale"
+    );
     Ok(())
 }

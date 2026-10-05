@@ -275,6 +275,9 @@ pub(crate) struct ExtensionServiceDeps {
     pub authoring: Arc<crate::SkillAuthoringService>,
     pub tools: Arc<dyn ToolRegistryPort>,
     pub model_supports_tools: bool,
+    pub runtime_events: Arc<dyn zen_agent_ports::RuntimeEventStorePort>,
+    pub tasks: Arc<dyn zen_agent_ports::TaskStorePort>,
+    pub task_graphs: Arc<dyn crate::app::composition::TaskGraphRuntimeStore>,
     pub workspace_root: PathBuf,
     pub mcp_client: Option<Arc<dyn McpClientPort>>,
     pub mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
@@ -1089,6 +1092,15 @@ impl ExtensionService {
         &self,
         session: &SessionRecord,
     ) -> Result<SkillEvaluationSnapshot, SkillPreviewServiceError> {
+        self.load_skill_evaluation_snapshot_with_refresh(session, false)
+            .await
+    }
+
+    async fn load_skill_evaluation_snapshot_with_refresh(
+        &self,
+        session: &SessionRecord,
+        refresh: bool,
+    ) -> Result<SkillEvaluationSnapshot, SkillPreviewServiceError> {
         let packages = self
             .deps
             .catalog
@@ -1097,7 +1109,7 @@ impl ExtensionService {
             .map_err(|_| preview_unavailable("skill.preview.catalog_unavailable"))?;
         let catalog = self
             .list_skill_catalog_with_evaluation(
-                ListSkillCatalogRequest { refresh: false },
+                ListSkillCatalogRequest { refresh },
                 Some(&packages),
             )
             .await

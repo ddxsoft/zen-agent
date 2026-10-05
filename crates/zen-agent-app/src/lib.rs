@@ -924,3 +924,9 @@ pub use extensions::skill_usage::{
     ConfirmSkillUseRequest, PrepareSkillUseRequest, SkillUsageAction, SkillUsageError,
     SkillUsageErrorKind, SkillUseMutationSnapshot, SkillUseOutcome, SkillUseReviewSnapshot,
 };
+
+pub use extensions::skill_usage::{
+    GetSessionSkillUsageRequest, SessionSkillUsageSnapshot, SkillUsageAdmission,
+    SkillUsageItemSnapshot, SkillUsageLastTurn, SkillUsageSelection, SkillUsageSourceKind,
+    SkillUsageSourceScope, SkillUsageSourceSnapshot,
+};
