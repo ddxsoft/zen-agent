@@ -28,6 +28,22 @@ impl Reduction {
 }
 
 pub fn reduce(state: &mut AppState, action: Action) -> Reduction {
+    if matches!(
+        &action,
+        Action::Session(_)
+            | Action::Composer(ComposerAction::Submit { .. })
+            | Action::Operator(
+                OperatorAction::RequestMutation(_)
+                    | OperatorAction::Refresh
+                    | OperatorAction::ReturnToChat
+                    | OperatorAction::Open(_)
+            )
+    ) {
+        state.skill_review = None;
+    }
+    if let Some(reduction) = reduce_skill_review_input(state, &action) {
+        return finish_reduction(state, reduction);
+    }
     if let Some(reduction) = reduce_modal_input(state, &action) {
         return finish_reduction(state, reduction);
     }
@@ -38,6 +54,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Reduction {
         Action::Approval(action) => reduce_approval(state, action),
         Action::Confirmation(action) => reduce_confirmation(state, action),
         Action::Operator(action) => reduce_operator(state, action),
+        Action::SkillReview(action) => reduce_skill_review(state, action),
         Action::Chat(action) => reduce_chat(state, action),
         Action::Session(action) => reduce_session(state, action),
         Action::Service(action) => reduce_service(state, action),
@@ -410,10 +427,15 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
         EffectResult::OperatorMutationApplied { intent } => state
             .operator_mutation
             .matches_submission(completion.id, intent),
-        EffectResult::Failed(EffectFailureCode::OperatorMutationFailed) => matches!(
-            state.operator_mutation,
-            OperatorMutationState::Submitting { effect_id, .. } if effect_id == completion.id
-        ),
+        EffectResult::Failed(EffectFailureCode::OperatorMutationFailed) => {
+            matches!(
+                state.operator_mutation,
+                OperatorMutationState::Submitting { effect_id, .. } if effect_id == completion.id
+            ) || state
+                .skill_review
+                .as_ref()
+                .is_some_and(|review| review.in_flight == Some(completion.id))
+        }
         EffectResult::Failed(EffectFailureCode::SubmitFailed) => state
             .conversation
             .pending_user
@@ -652,6 +674,7 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                 ProjectionReplaceMode::PreserveViewport,
             );
             state.approval = None;
+            state.skill_review = None;
             state.confirmation = None;
             state.approval_correlation = None;
             state.context.approval = None;
@@ -688,6 +711,42 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             state.tasks_view.data = LoadState::Ready(tasks);
             clamp_tasks_selection(state);
             state.dirty.work_view = true;
+        }
+        EffectResult::SkillUsePrepared(snapshot) => {
+            if let Some(review) = state.skill_review.as_mut().filter(|review| {
+                review.in_flight == Some(completion.id)
+                    && review.scope == completion.scope
+                    && review.skill_name == snapshot.skill_name
+                    && review.scope.session_id.as_deref() == Some(snapshot.session_id.as_str())
+            }) {
+                review.in_flight = None;
+                review.snapshot = Some(snapshot);
+                state.dirty.work_view = true;
+            }
+        }
+        EffectResult::SkillUseConfirmed(snapshot) => {
+            if state.skill_review.as_ref().is_some_and(|review| {
+                review.in_flight == Some(completion.id)
+                    && review.submitting
+                    && review.skill_name == snapshot.skill_name
+            }) {
+                state.skill_review = None;
+                state.skill_use_result = Some(snapshot);
+                let refresh = issue_skills_fetch(state, true);
+                effects.extend(refresh.effects);
+                state.dirty.work_view = true;
+            }
+        }
+        EffectResult::SkillReviewRejected => {
+            if state
+                .skill_review
+                .as_ref()
+                .is_some_and(|review| review.in_flight == Some(completion.id) && review.submitting)
+            {
+                state.skill_review = None;
+                effects.extend(issue_skills_fetch(state, true).effects);
+                state.dirty.work_view = true;
+            }
         }
         EffectResult::SkillsFetched(skills) => {
             state.skills_view.data = LoadState::Ready(skills);
@@ -889,6 +948,14 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             state.dirty.status_bar = true;
         }
         EffectResult::Failed(EffectFailureCode::OperatorFetchFailed) => {
+            if state
+                .skill_review
+                .as_ref()
+                .is_some_and(|review| review.in_flight == Some(completion.id))
+            {
+                state.skill_review = None;
+                state.dirty.work_view = true;
+            }
             if matches!(
                 state.status_view.control_plane,
                 LoadState::Loading { effect_id } if effect_id == completion.id
@@ -927,6 +994,19 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             state.dirty.status_bar = true;
         }
         EffectResult::Failed(EffectFailureCode::OperatorMutationFailed) => {
+            if state
+                .skill_review
+                .as_ref()
+                .is_some_and(|review| review.in_flight == Some(completion.id))
+            {
+                state.skill_review = None;
+                state.notifications.push(AppNotice {
+                    code: AppNoticeCode::EffectFailed(EffectFailureCode::OperatorMutationFailed),
+                });
+                state.dirty.work_view = true;
+                state.dirty.status_bar = true;
+                return Reduction::changed(vec![]);
+            }
             let OperatorMutationState::Submitting { pending, .. } =
                 std::mem::take(&mut state.operator_mutation)
             else {
@@ -1495,6 +1575,7 @@ fn prepare_session_switch(state: &mut AppState, session_id: String) -> EffectSco
             .resize(conversation_width, conversation_height);
     }
     state.approval = None;
+    state.skill_review = None;
     state.confirmation = None;
     state.approval_correlation = None;
     state.context.task = None;
@@ -2162,7 +2243,22 @@ fn activate_skill(state: &mut AppState) -> Reduction {
         state.dirty.work_view = true;
         return Reduction::changed(vec![]);
     }
-    request_operator_mutation(state, pending.expect("checked").intent)
+    let pending = pending.expect("checked");
+    if skill_data(state)
+        .and_then(|data| data.usage.as_ref())
+        .is_some_and(|usage| usage.daily_use_ui_enabled)
+    {
+        match &pending.intent {
+            OperatorMutation::Skill(SkillMutationIntent::Attach { skill_name, .. }) => {
+                return reduce_skill_review(state, SkillReviewAction::Prepare(skill_name.clone()))
+            }
+            OperatorMutation::Skill(SkillMutationIntent::Detach { .. }) => {
+                return submit_operator_mutation(state, pending)
+            }
+            _ => {}
+        }
+    }
+    request_operator_mutation(state, pending.intent)
 }
 
 fn issue_mcp_fetch(state: &mut AppState) -> Reduction {
@@ -2672,6 +2768,8 @@ fn install_pending_approval(
     legal_scopes: Vec<zen_agent_client::ApprovalScopeSnapshot>,
     reusable_approval_allowed: bool,
 ) {
+    state.skill_review = None;
+    state.dirty.work_view = true;
     state.approval_correlation = Some(ApprovalCorrelation {
         request_id,
         session_id,
@@ -2746,6 +2844,7 @@ fn clear_resolved_approval(state: &mut AppState, request_id: &str) {
         return;
     }
     state.approval = None;
+    state.skill_review = None;
     state.confirmation = None;
     state.approval_correlation = None;
     state.context.approval = None;
@@ -2888,6 +2987,7 @@ fn submit_approval_decision(state: &mut AppState, decision: ApprovalDecision) ->
 
 fn close_approval_locally(state: &mut AppState) -> Reduction {
     state.approval = None;
+    state.skill_review = None;
     if state.overlay.map(|overlay| overlay.kind) == Some(OverlayKind::Approval) {
         state.overlay = None;
     }
@@ -2968,6 +3068,7 @@ fn reduce_confirmation(state: &mut AppState, action: ConfirmationAction) -> Redu
         }
         ConfirmationAction::Confirm => {
             state.approval = None;
+            state.skill_review = None;
             state.approval_correlation = None;
             state.context.approval = None;
             state.overlay = None;
@@ -2995,6 +3096,7 @@ fn abandon_and_create_session(state: &mut AppState) -> Reduction {
     state.composer.submission = SubmissionState::Idle;
     clear_interrupt_posture(state);
     state.approval = None;
+    state.skill_review = None;
     state.approval_correlation = None;
     state.context.approval = None;
     state.operator_mutation = OperatorMutationState::Idle;
@@ -3242,5 +3344,145 @@ mod approval_scope_tests {
             normalized_approval_scopes(vec![ApprovalScopeSnapshot::ExactRule], false),
             vec![ApprovalScopeSnapshot::Once]
         );
+    }
+}
+
+fn reduce_skill_review(state: &mut AppState, action: SkillReviewAction) -> Reduction {
+    match action {
+        SkillReviewAction::Prepare(skill_name) => {
+            if state.skill_review.is_some()
+                || state.approval.is_some()
+                || state.confirmation.is_some()
+                || !matches!(state.operator_mutation, OperatorMutationState::Idle)
+                || !state.can_issue_effects(1)
+            {
+                return Reduction::unchanged();
+            }
+            let allowed = skill_data(state)
+                .and_then(|data| data.usage.as_ref())
+                .is_some_and(|usage| {
+                    usage.daily_use_ui_enabled
+                        && Some(usage.session_id.as_str())
+                            == state.session.selected_session_id.as_deref()
+                        && usage.items.iter().any(|item| {
+                            item.skill_name == skill_name
+                                && item.primary_action == zen_agent_client::SkillUsageAction::Use
+                        })
+                });
+            if !allowed || state.session.selected_session_id.is_none() {
+                return Reduction::unchanged();
+            }
+            let effect = state.issue_effect(EffectKind::PrepareSkillUse {
+                skill_name: skill_name.clone(),
+            });
+            state.skill_review = Some(SkillReviewState {
+                scope: effect.scope.clone(),
+                skill_name,
+                snapshot: None,
+                in_flight: Some(effect.id),
+                submitting: false,
+                scroll: 0,
+            });
+            state.skill_use_result = None;
+            state.dirty.work_view = true;
+            Reduction::changed(vec![effect])
+        }
+        SkillReviewAction::Cancel => {
+            if state
+                .skill_review
+                .as_ref()
+                .is_some_and(|review| review.submitting)
+            {
+                return Reduction::unchanged();
+            }
+            if state.skill_review.take().is_none() {
+                return Reduction::unchanged();
+            }
+            state.dirty.work_view = true;
+            Reduction::changed(vec![])
+        }
+        SkillReviewAction::Confirm | SkillReviewAction::Reject => {
+            let Some(review) = state.skill_review.as_ref() else {
+                return Reduction::unchanged();
+            };
+            let Some(snapshot) = review.snapshot.as_ref() else {
+                return Reduction::unchanged();
+            };
+            let allowed = review_can_confirm(
+                review.scope == state.effect_scope(),
+                review.in_flight.is_some(),
+                snapshot.proposal_id.is_some(),
+                snapshot.confirmation_available(),
+                state.approval.is_some() || state.confirmation.is_some(),
+            );
+            if !allowed || !state.can_issue_effects(1) {
+                return Reduction::unchanged();
+            }
+            let request = zen_agent_client::ConfirmSkillUseRequest {
+                session_id: snapshot.session_id.clone(),
+                skill_name: snapshot.skill_name.clone(),
+                proposal_id: snapshot.proposal_id.clone().expect("checked"),
+                expected_revision: snapshot.expected_revision,
+                operator_source: "operator_tui".into(),
+            };
+            let kind = if action == SkillReviewAction::Confirm {
+                EffectKind::ConfirmSkillUse { request }
+            } else {
+                EffectKind::RejectSkillReview {
+                    request: zen_agent_client::ResolveSkillAttachmentProposalRequest {
+                        session_id: request.session_id,
+                        proposal_id: request.proposal_id,
+                        decision: "reject".into(),
+                        expected_revision: request.expected_revision,
+                        operator_source: request.operator_source,
+                    },
+                }
+            };
+            let effect = state.issue_effect(kind);
+            let review = state.skill_review.as_mut().expect("checked");
+            review.in_flight = Some(effect.id);
+            review.submitting = true;
+            state.dirty.work_view = true;
+            Reduction::changed(vec![effect])
+        }
+    }
+}
+fn reduce_skill_review_input(state: &mut AppState, action: &Action) -> Option<Reduction> {
+    if state.skill_review.is_none() || state.approval.is_some() || state.confirmation.is_some() {
+        return None;
+    }
+    match action {
+        Action::Navigation(NavigationAction::Activate)
+        | Action::Operator(OperatorAction::Activate) => {
+            Some(reduce_skill_review(state, SkillReviewAction::Confirm))
+        }
+        Action::Navigation(
+            NavigationAction::Escape
+            | NavigationAction::CloseOverlay
+            | NavigationAction::InterruptOrClear,
+        )
+        | Action::Operator(OperatorAction::Escape) => {
+            Some(reduce_skill_review(state, SkillReviewAction::Cancel))
+        }
+        Action::Composer(ComposerAction::InsertText(text)) if text == "y" => {
+            Some(reduce_skill_review(state, SkillReviewAction::Confirm))
+        }
+        Action::Composer(ComposerAction::InsertText(text)) if text == "n" => {
+            Some(reduce_skill_review(state, SkillReviewAction::Cancel))
+        }
+        Action::Composer(ComposerAction::InsertText(text)) if text == "x" => {
+            Some(reduce_skill_review(state, SkillReviewAction::Reject))
+        }
+        Action::Navigation(NavigationAction::MoveNext | NavigationAction::MovePrevious) => {
+            let review = state.skill_review.as_mut().expect("checked");
+            if matches!(action, Action::Navigation(NavigationAction::MoveNext)) {
+                review.scroll = review.scroll.saturating_add(1);
+            } else {
+                review.scroll = review.scroll.saturating_sub(1);
+            }
+            state.dirty.work_view = true;
+            Some(Reduction::changed(vec![]))
+        }
+        _ => None,
     }
 }

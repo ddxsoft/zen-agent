@@ -992,3 +992,25 @@ fn thin_submit_overlay_upgrades_when_informed_approval_event_arrives() {
         "upgraded overlay must submit Approve"
     );
 }
+
+#[test]
+fn daily_skill_review_is_cleared_when_tool_approval_arrives() {
+    use zen_agent_tui_app::app::{SkillReviewAction, SkillReviewState};
+    let mut state = selected_state();
+    state.skill_review = Some(SkillReviewState {
+        scope: state.effect_scope(),
+        skill_name: "skill.demo".into(),
+        snapshot: None,
+        in_flight: None,
+        submitting: false,
+        scroll: 0,
+    });
+    apply_required(&mut state);
+    assert!(state.approval.is_some());
+    assert!(state.skill_review.is_none());
+    assert!(
+        reduce(&mut state, Action::SkillReview(SkillReviewAction::Confirm))
+            .effects
+            .is_empty()
+    );
+}

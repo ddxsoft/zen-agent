@@ -350,6 +350,10 @@ pub fn effect_failure_code(kind: &EffectKind) -> EffectFailureCode {
         }
         EffectKind::FetchTasks => EffectFailureCode::OperatorFetchFailed,
         EffectKind::FetchSkills { .. } => EffectFailureCode::OperatorFetchFailed,
+        EffectKind::PrepareSkillUse { .. } => EffectFailureCode::OperatorFetchFailed,
+        EffectKind::ConfirmSkillUse { .. } | EffectKind::RejectSkillReview { .. } => {
+            EffectFailureCode::OperatorMutationFailed
+        }
         EffectKind::FetchMcp => EffectFailureCode::OperatorFetchFailed,
         EffectKind::FetchChannels { .. } => EffectFailureCode::OperatorFetchFailed,
         EffectKind::FetchDiagnostics { .. } => EffectFailureCode::OperatorFetchFailed,
@@ -876,20 +880,21 @@ impl EffectHandler for TypedClientEffectHandler {
                         )
                         .await
                         .ok();
-                        let preview = match (scope.session_id.as_ref(), catalog.entries.first()) {
-                            (Some(session_id), Some(entry)) => {
-                                zen_agent_client::skill::preview_skill_for_session(
-                                    self.endpoint.clone(),
-                                    zen_agent_client::skill::PreviewSkillForSessionRequest {
-                                        session_id: session_id.clone(),
-                                        skill_name: entry.identity.stable_name.clone(),
-                                        intent_summary: None,
-                                    },
-                                )
-                                .await
-                                .ok()
-                            }
-                            _ => None,
+                        // Opening a page must never prepare a persistent proposal.
+                        let preview: Option<zen_agent_client::SkillPreviewSnapshot> = None;
+                        let usage = match scope.session_id.as_ref() {
+                            Some(session_id) => zen_agent_client::get_session_skill_usage(
+                                self.endpoint.clone(),
+                                zen_agent_client::GetSessionSkillUsageRequest {
+                                    session_id: session_id.clone(),
+                                    page_size: 100,
+                                    page_token: None,
+                                    refresh: refresh_catalog,
+                                },
+                            )
+                            .await
+                            .ok(),
+                            None => None,
                         };
                         let mut projection = ProjectionSession::new("operator:skills");
                         let document = project_operator_skills(
@@ -994,12 +999,42 @@ impl EffectHandler for TypedClientEffectHandler {
                             })
                             .collect();
                         Ok(EffectResult::SkillsFetched(SkillsViewData {
+                            usage,
                             summary,
                             rows,
                         }))
                     }
                     Err(error) => Err(error),
                 }
+            }
+            EffectKind::PrepareSkillUse { skill_name } => {
+                let Some(session_id) = scope.session_id.clone() else {
+                    return Some(EffectCompletion {
+                        id,
+                        scope,
+                        result: EffectResult::Failed(EffectFailureCode::OperatorFetchFailed),
+                    });
+                };
+                zen_agent_client::prepare_skill_use(
+                    self.endpoint.clone(),
+                    zen_agent_client::PrepareSkillUseRequest {
+                        session_id,
+                        skill_name,
+                        operator_source: "operator_tui".into(),
+                    },
+                )
+                .await
+                .map(EffectResult::SkillUsePrepared)
+            }
+            EffectKind::ConfirmSkillUse { request } => {
+                zen_agent_client::confirm_skill_use(self.endpoint.clone(), request)
+                    .await
+                    .map(EffectResult::SkillUseConfirmed)
+            }
+            EffectKind::RejectSkillReview { request } => {
+                zen_agent_client::resolve_skill_attachment_proposal(self.endpoint.clone(), request)
+                    .await
+                    .map(|_| EffectResult::SkillReviewRejected)
             }
             EffectKind::FetchMcp => {
                 match zen_agent_client::mcp::list_mcp_servers(self.endpoint.clone()).await {

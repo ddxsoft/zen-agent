@@ -73,6 +73,15 @@ async fn spawn_service() -> (
     oneshot::Sender<()>,
     tokio::task::JoinHandle<anyhow::Result<()>>,
 ) {
+    spawn_skill_service(false).await
+}
+async fn spawn_skill_service(
+    daily: bool,
+) -> (
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<anyhow::Result<()>>,
+) {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind test service");
@@ -89,15 +98,19 @@ async fn spawn_service() -> (
     ));
     std::fs::create_dir_all(&workspace).expect("create test workspace");
     let database_url = sqlite_url(workspace.join("status.sqlite3"));
+    let mut config = zen_agent_service::config::resolve_service_config(
+        Some(listener.local_addr().unwrap()),
+        Some(database_url),
+        Some(workspace.join("profile")),
+    )
+    .expect("isolated config");
+    config.workspace_root = workspace;
+    config.skill_daily_use_ui_enabled = daily;
+    config.chat_model = zen_agent_service::config::ResolvedChatModelConfig::stub_default();
     let task = tokio::spawn(async move {
-        zen_agent_service::run_with_listener_shutdown_database_url_workspace_root(
-            listener,
-            database_url,
-            workspace,
-            async move {
-                let _ = shutdown_rx.await;
-            },
-        )
+        zen_agent_service::run_with_listener_config_shutdown(listener, config, async move {
+            let _ = shutdown_rx.await;
+        })
         .await
     });
     (endpoint, shutdown_tx, task)
@@ -187,7 +200,11 @@ async fn skills_effect_uses_real_typed_grpc_and_returns_safe_rows() {
     let session = zen_agent_client::session::start_session(endpoint.clone())
         .await
         .expect("start skills session");
-    let handler = TypedClientEffectHandler::new(endpoint);
+    let before =
+        zen_agent_client::get_session_skill_state(endpoint.clone(), session.session_id.clone())
+            .await
+            .unwrap();
+    let handler = TypedClientEffectHandler::new(endpoint.clone());
     let (service_tx, _service_rx) = mpsc::channel(1);
     let completion = handler
         .run(
@@ -195,7 +212,7 @@ async fn skills_effect_uses_real_typed_grpc_and_returns_safe_rows() {
                 EffectId(20),
                 EffectScope {
                     generation: 0,
-                    session_id: Some(session.session_id),
+                    session_id: Some(session.session_id.clone()),
                 },
                 EffectKind::FetchSkills {
                     refresh_catalog: true,
@@ -216,6 +233,14 @@ async fn skills_effect_uses_real_typed_grpc_and_returns_safe_rows() {
         }
         other => panic!("unexpected skills result: {other:?}"),
     }
+    let after =
+        zen_agent_client::get_session_skill_state(endpoint.clone(), session.session_id.clone())
+            .await
+            .unwrap();
+    assert_eq!(
+        before, after,
+        "opening the list must not create any proposal"
+    );
     let _ = shutdown.send(());
     server
         .await
@@ -324,4 +349,111 @@ async fn diagnostics_effect_uses_real_typed_grpc_and_e1_safe_projection() {
         .await
         .expect("service task join")
         .expect("service stop");
+}
+
+#[tokio::test]
+async fn daily_skill_tui_inline_review_confirms_once_and_cancel_is_local() {
+    use zen_agent_tui_app::app::*;
+    let (endpoint, shutdown, server) = spawn_skill_service(true).await;
+    let session = zen_agent_client::start_session(endpoint.clone())
+        .await
+        .unwrap();
+    let handler = TypedClientEffectHandler::new(endpoint.clone());
+    let (tx, _rx) = mpsc::channel(1);
+    let mut state = AppState::default();
+    state.session.selected_session_id = Some(session.session_id.clone());
+    state.connection = ConnectionState::Connected;
+    let fetch = reduce(
+        &mut state,
+        Action::Operator(OperatorAction::Open(WorkViewKind::Skills)),
+    )
+    .effects
+    .remove(0);
+    let completion = handler.run(fetch, tx.clone(), None).await.unwrap();
+    reduce(&mut state, Action::EffectCompleted(completion));
+    let initial =
+        zen_agent_client::get_session_skill_state(endpoint.clone(), session.session_id.clone())
+            .await
+            .unwrap();
+    assert!(initial.pending.is_empty());
+    assert_eq!(initial.revision, 0);
+    let prepare = reduce(
+        &mut state,
+        Action::SkillReview(SkillReviewAction::Prepare("skill.safe-execution".into())),
+    )
+    .effects
+    .remove(0);
+    assert!(state.confirmation.is_none());
+    let completion = handler.run(prepare, tx.clone(), None).await.unwrap();
+    reduce(&mut state, Action::EffectCompleted(completion));
+    assert!(state
+        .skill_review
+        .as_ref()
+        .unwrap()
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .confirmation_available());
+    let cancel = reduce(&mut state, Action::SkillReview(SkillReviewAction::Cancel));
+    assert!(cancel.effects.is_empty());
+    let cancelled =
+        zen_agent_client::get_session_skill_state(endpoint.clone(), session.session_id.clone())
+            .await
+            .unwrap();
+    assert_eq!(cancelled.revision, 0);
+    assert_eq!(cancelled.pending.len(), 1);
+    let prepare = reduce(
+        &mut state,
+        Action::SkillReview(SkillReviewAction::Prepare("skill.safe-execution".into())),
+    )
+    .effects
+    .remove(0);
+    let completion = handler.run(prepare, tx.clone(), None).await.unwrap();
+    reduce(&mut state, Action::EffectCompleted(completion));
+    let confirm = reduce(&mut state, Action::Navigation(NavigationAction::Activate));
+    assert_eq!(confirm.effects.len(), 1);
+    assert!(state.confirmation.is_none());
+    assert!(matches!(
+        confirm.effects[0].kind,
+        EffectKind::ConfirmSkillUse { .. }
+    ));
+    assert!(
+        reduce(&mut state, Action::SkillReview(SkillReviewAction::Confirm))
+            .effects
+            .is_empty()
+    );
+    let completion = handler
+        .run(confirm.effects[0].clone(), tx.clone(), None)
+        .await
+        .unwrap();
+    let refresh = reduce(&mut state, Action::EffectCompleted(completion));
+    assert!(state.skill_review.is_none());
+    let current =
+        zen_agent_client::get_session_skill_state(endpoint.clone(), session.session_id.clone())
+            .await
+            .unwrap();
+    assert_eq!(current.revision, 1);
+    assert_eq!(current.active.len(), 1);
+    assert!(current.pending.is_empty());
+    let completion = handler
+        .run(refresh.effects[0].clone(), tx, None)
+        .await
+        .unwrap();
+    reduce(&mut state, Action::EffectCompleted(completion));
+    let LoadState::Ready(data) = &state.skills_view.data else {
+        panic!("refreshed page");
+    };
+    assert_eq!(
+        data.usage
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .find(|i| i.skill_name == "skill.safe-execution")
+            .unwrap()
+            .selection,
+        zen_agent_client::SkillUsageSelection::Current
+    );
+    let _ = shutdown.send(());
+    server.await.unwrap().unwrap();
 }

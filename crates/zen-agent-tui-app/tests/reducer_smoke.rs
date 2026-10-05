@@ -2252,3 +2252,149 @@ fn page_scroll_moves_the_focused_context_panel() {
     );
     assert_eq!(state.context.scroll_offset, bottom - 1);
 }
+
+fn daily_skill_state() -> AppState {
+    use zen_agent_client::*;
+    let mut state = state_with_loaded_session();
+    state.route =
+        zen_agent_tui_app::app::Route::WorkView(zen_agent_tui_app::app::WorkViewKind::Skills);
+    state.skills_view.data =
+        zen_agent_tui_app::app::LoadState::Ready(zen_agent_tui_app::app::SkillsViewData {
+            usage: Some(SessionSkillUsageSnapshot {
+                session_id: "session-1".into(),
+                revision: Some(0),
+                daily_use_ui_enabled: true,
+                catalog_available: true,
+                selection_available: true,
+                sources_available: true,
+                evidence_available: true,
+                last_turn_id: None,
+                items: vec![SkillUsageItemSnapshot {
+                    skill_name: "skill.demo".into(),
+                    display_name: "demo".into(),
+                    purpose: "safe".into(),
+                    admission: SkillUsageAdmission::Ready,
+                    selection: SkillUsageSelection::None,
+                    last_turn: SkillUsageLastTurn::NoTurn,
+                    last_turn_reason_codes: vec![],
+                    sources: vec![],
+                    reason_codes: vec![],
+                    missing_requirement_names: vec![],
+                    primary_action: SkillUsageAction::Use,
+                    truncated: false,
+                    omitted_count: 0,
+                }],
+                next_page_token: None,
+                generated_at_unix_secs: 0,
+                truncated: false,
+                omitted_count: 0,
+            }),
+            summary: vec![],
+            rows: vec![],
+        });
+    state
+}
+fn daily_skill_review() -> zen_agent_client::SkillUseReviewSnapshot {
+    use zen_agent_client::*;
+    SkillUseReviewSnapshot {
+        session_id: "session-1".into(),
+        skill_name: "skill.demo".into(),
+        expected_revision: 0,
+        outcome: SkillUseOutcome::ConfirmationRequired,
+        proposal_id: Some("proposal-1".into()),
+        expires_at_unix_secs: Some(100),
+        purpose: "safe".into(),
+        source: "workspace".into(),
+        version: None,
+        content_identity_digest: Some("sha256:fixture".into()),
+        warnings: vec![],
+        missing_requirement_names: vec![],
+        reason_codes: vec![],
+        primary_action: SkillUsageAction::Confirm,
+        truncated: false,
+        omitted_count: 0,
+    }
+}
+#[test]
+fn daily_skill_cancel_and_session_switch_ignore_late_prepare() {
+    use zen_agent_tui_app::app::SkillReviewAction;
+    for switch in [false, true] {
+        let mut state = daily_skill_state();
+        let prepare = reduce(
+            &mut state,
+            Action::SkillReview(SkillReviewAction::Prepare("skill.demo".into())),
+        )
+        .effects
+        .remove(0);
+        assert!(reduce(
+            &mut state,
+            Action::SkillReview(SkillReviewAction::Prepare("skill.demo".into()))
+        )
+        .effects
+        .is_empty());
+        if switch {
+            reduce(
+                &mut state,
+                Action::Session(SessionAction::Select("session-2".into())),
+            );
+        } else {
+            reduce(&mut state, Action::SkillReview(SkillReviewAction::Cancel));
+        }
+        reduce(
+            &mut state,
+            Action::EffectCompleted(EffectCompletion {
+                id: prepare.id,
+                scope: prepare.scope,
+                result: EffectResult::SkillUsePrepared(daily_skill_review()),
+            }),
+        );
+        assert!(state.skill_review.is_none());
+        assert!(
+            reduce(&mut state, Action::SkillReview(SkillReviewAction::Confirm))
+                .effects
+                .is_empty()
+        );
+    }
+}
+#[test]
+fn daily_skill_only_current_review_can_confirm_once() {
+    use zen_agent_tui_app::app::SkillReviewAction;
+    let mut state = daily_skill_state();
+    let prepare = reduce(
+        &mut state,
+        Action::SkillReview(SkillReviewAction::Prepare("skill.demo".into())),
+    )
+    .effects
+    .remove(0);
+    assert!(
+        reduce(&mut state, Action::SkillReview(SkillReviewAction::Confirm))
+            .effects
+            .is_empty()
+    );
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: prepare.id,
+            scope: prepare.scope,
+            result: EffectResult::SkillUsePrepared(daily_skill_review()),
+        }),
+    );
+    let accepted = reduce(&mut state, Action::SkillReview(SkillReviewAction::Confirm));
+    assert_eq!(accepted.effects.len(), 1);
+    assert!(state.confirmation.is_none());
+    let EffectKind::ConfirmSkillUse { request } = &accepted.effects[0].kind else {
+        panic!("one inline confirmation");
+    };
+    assert_eq!(request.proposal_id, "proposal-1");
+    assert_eq!(request.expected_revision, 0);
+    assert!(
+        reduce(&mut state, Action::SkillReview(SkillReviewAction::Confirm))
+            .effects
+            .is_empty()
+    );
+    assert!(
+        reduce(&mut state, Action::SkillReview(SkillReviewAction::Reject))
+            .effects
+            .is_empty()
+    );
+}

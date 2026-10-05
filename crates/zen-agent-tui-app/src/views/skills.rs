@@ -1,4 +1,9 @@
-use ratatui::{layout::Rect, text::Line, widgets::Paragraph, Frame};
+use ratatui::{
+    layout::Rect,
+    text::Line,
+    widgets::{Paragraph, Wrap},
+    Frame,
+};
 
 use crate::app::{AppState, LoadState, SkillsViewData};
 use crate::theme::ThemeRole;
@@ -11,6 +16,61 @@ pub(super) fn render(
     state: &AppState,
     context: &RenderContext<'_>,
 ) {
+    if let Some(review) = state.skill_review.as_ref() {
+        let mut lines = vec![Line::from(
+            "Skill Review | Enter/y confirm | Esc/n close | x reject | arrows scroll",
+        )];
+        lines.push(Line::from(format!(
+            "{} | this session, from the next submitted turn",
+            zen_agent_presentation::redact_operator_text(&review.skill_name).0
+        )));
+        if let Some(snapshot) = review.snapshot.as_ref() {
+            lines.push(Line::from(format!(
+                "outcome: {}",
+                snapshot.outcome.as_str()
+            )));
+            for (key, value) in [
+                ("purpose", snapshot.purpose.as_str()),
+                ("source", snapshot.source.as_str()),
+            ] {
+                lines.push(Line::from(format!(
+                    "{key}: {}",
+                    zen_agent_presentation::redact_operator_text(value).0
+                )));
+            }
+            for warning in &snapshot.warnings {
+                lines.push(Line::from(format!(
+                    "warning: {}",
+                    zen_agent_presentation::redact_operator_text(warning).0
+                )));
+            }
+            for missing in &snapshot.missing_requirement_names {
+                lines.push(Line::from(format!(
+                    "setup: {}",
+                    zen_agent_presentation::redact_operator_text(missing).0
+                )));
+            }
+            if snapshot.truncated {
+                lines.push(Line::from(format!(
+                    "details truncated: {} omitted",
+                    snapshot.omitted_count
+                )));
+            }
+        } else {
+            lines.push(Line::from("preparing review"));
+        }
+        if review.in_flight.is_some() {
+            lines.push(Line::from("request in progress; confirmation disabled"));
+        }
+        frame.render_widget(
+            Paragraph::new(lines)
+                .wrap(Wrap { trim: false })
+                .scroll((review.scroll, 0))
+                .block(panel("Skills", context)),
+            area,
+        );
+        return;
+    }
     let width = inner_width(area);
     let capacity = usize::from(area.height.saturating_sub(2));
     let lines = match &state.skills_view.data {

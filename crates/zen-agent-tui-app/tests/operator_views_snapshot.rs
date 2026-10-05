@@ -273,6 +273,7 @@ fn skills_view_renders_only_allowlisted_projected_fields() {
     let mut state = AppState::default();
     state.route = Route::WorkView(WorkViewKind::Skills);
     state.skills_view.data = LoadState::Ready(SkillsViewData {
+        usage: None,
         summary: vec![status_block("skills_summary", "Unified Skills")],
         rows: vec![OperatorRow {
             block: StatusBlock {

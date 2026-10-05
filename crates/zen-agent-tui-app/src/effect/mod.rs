@@ -67,6 +67,15 @@ pub enum EffectKind {
     FetchSkills {
         refresh_catalog: bool,
     },
+    PrepareSkillUse {
+        skill_name: String,
+    },
+    ConfirmSkillUse {
+        request: zen_agent_client::ConfirmSkillUseRequest,
+    },
+    RejectSkillReview {
+        request: zen_agent_client::ResolveSkillAttachmentProposalRequest,
+    },
     FetchMcp,
     FetchChannels {
         filter: String,
@@ -143,6 +152,9 @@ pub enum EffectResult {
     StatusSkillCatalogFetched(Vec<StatusBlock>),
     TasksFetched(Vec<zen_agent_presentation::TaskStatusBlock>),
     SkillsFetched(SkillsViewData),
+    SkillUsePrepared(zen_agent_client::SkillUseReviewSnapshot),
+    SkillUseConfirmed(zen_agent_client::SkillUseMutationSnapshot),
+    SkillReviewRejected,
     McpFetched(McpViewData),
     ChannelsFetched(ChannelsViewData),
     DiagnosticsFetched(DiagnosticsViewData),

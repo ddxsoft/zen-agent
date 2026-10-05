@@ -365,6 +365,7 @@ fn skills_route_preserves_snapshot_identity_through_confirmation() {
             id: fetch.id,
             scope: fetch.scope,
             result: EffectResult::SkillsFetched(SkillsViewData {
+                usage: None,
                 summary: vec![status_block("skills_summary", "1 skill")],
                 rows: vec![OperatorRow {
                     block: status_block("skill", "skill.demo"),

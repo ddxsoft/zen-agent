@@ -17,6 +17,7 @@ pub enum Action {
     Approval(ApprovalAction),
     Confirmation(ConfirmationAction),
     Operator(OperatorAction),
+    SkillReview(SkillReviewAction),
     Chat(ChatAction),
     Session(SessionAction),
     Service(ServiceAction),
@@ -289,4 +290,12 @@ pub enum ServiceAction {
         scope: EffectScope,
         mode: WatchMode,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkillReviewAction {
+    Prepare(String),
+    Confirm,
+    Cancel,
+    Reject,
 }

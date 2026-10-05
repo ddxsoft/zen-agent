@@ -30,6 +30,8 @@ pub struct AppState {
     pub context: ContextState,
     pub approval: Option<ApprovalUiState>,
     pub confirmation: Option<Confirmation>,
+    pub skill_review: Option<super::SkillReviewState>,
+    pub skill_use_result: Option<zen_agent_client::SkillUseMutationSnapshot>,
     pub status_view: StatusViewState,
     pub tasks_view: WorkViewState<Vec<TaskStatusBlock>>,
     pub skills_view: WorkViewState<SkillsViewData>,
@@ -491,6 +493,7 @@ pub struct OperatorRow<T> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SkillsViewData {
+    pub usage: Option<zen_agent_client::SessionSkillUsageSnapshot>,
     pub summary: Vec<StatusBlock>,
     pub rows: Vec<OperatorRow<StatusBlock>>,
 }
@@ -620,6 +623,8 @@ impl Default for AppState {
             context: ContextState::default(),
             approval: None,
             confirmation: None,
+            skill_review: None,
+            skill_use_result: None,
             status_view: StatusViewState::default(),
             tasks_view: WorkViewState::default(),
             skills_view: WorkViewState::default(),
