@@ -625,9 +625,7 @@ pub async fn get_session_skill_usage_compatible(
     request: GetSessionSkillUsageRequest,
 ) -> Result<SessionSkillUsageSnapshot, ClientError> {
     match get_session_skill_usage(endpoint.clone(), request.clone()).await {
-        Err(ClientError::RpcFailed { code, .. })
-            if code == tonic::Code::Unimplemented.to_string() =>
-        {
+        Err(ClientError::RpcFailed { code, .. }) if code == "UNIMPLEMENTED" => {
             if request.page_token.is_some() {
                 return Err(invalid("legacy service does not support usage pagination"));
             }

@@ -1,10 +1,10 @@
 # v0.20.3 implementation evidence
 
-Start: 2026-10-06; baseline commit 5ecb70e9. Primary workspace/master, sequential execution, no subagents. Baseline verification is pending; historical review tests are not new implementation evidence.
+Start: 2026-10-06; baseline commit 5ecb70e9. Primary workspace/master, sequential execution, no subagents. Baseline: 31 directed tests passed (CLI exit/typed dispatch and TUI state/sequence). Historical review tests are not new implementation evidence.
 
 | Task | State | RED / GREEN evidence |
 | --- | --- | --- |
-| 1 Stable errors/startup modes | In progress | Pending |
+| 1 Stable errors/startup modes | Complete | RED: real RPC mapping and 2 startup-mode tests failed. GREEN: 27 tests passed, including old-service read-only compatibility. |
 | 2 Structured outcomes | Pending | Pending |
 | 3 Chat output | Pending | Pending |
 | 4 TUI recovery | Pending | Pending |

@@ -1436,7 +1436,7 @@ async fn daily_skill_old_server_returns_unimplemented_without_fallback_write() {
     .await
     .unwrap_err();
     assert!(
-        matches!(error, zen_agent_client::ClientError::RpcFailed { code, .. } if code == tonic::Code::Unimplemented.to_string())
+        matches!(error, zen_agent_client::ClientError::RpcFailed { code, .. } if code == "UNIMPLEMENTED")
     );
     let error = zen_agent_client::confirm_skill_use(
         server.endpoint.clone(),
@@ -1451,7 +1451,7 @@ async fn daily_skill_old_server_returns_unimplemented_without_fallback_write() {
     .await
     .unwrap_err();
     assert!(
-        matches!(error, zen_agent_client::ClientError::RpcFailed { code, .. } if code == tonic::Code::Unimplemented.to_string())
+        matches!(error, zen_agent_client::ClientError::RpcFailed { code, .. } if code == "UNIMPLEMENTED")
     );
     let error = zen_agent_client::get_session_skill_usage(
         server.endpoint.clone(),
@@ -1465,7 +1465,7 @@ async fn daily_skill_old_server_returns_unimplemented_without_fallback_write() {
     .await
     .unwrap_err();
     assert!(
-        matches!(error, zen_agent_client::ClientError::RpcFailed { code, .. } if code == tonic::Code::Unimplemented.to_string())
+        matches!(error, zen_agent_client::ClientError::RpcFailed { code, .. } if code == "UNIMPLEMENTED")
     );
     assert_eq!(
         server

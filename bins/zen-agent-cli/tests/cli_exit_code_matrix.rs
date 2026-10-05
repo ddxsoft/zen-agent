@@ -87,6 +87,49 @@ fn rpc_status_overrides_and_unknown_fallback_are_stable() {
 }
 
 #[test]
+fn real_rpc_statuses_preserve_protocol_codes_and_exit_categories() {
+    for (wire, category, symbol, exit) in [
+        (
+            tonic::Code::Unavailable,
+            ErrorCategory::ServiceUnreachable,
+            "UNAVAILABLE",
+            4,
+        ),
+        (
+            tonic::Code::DeadlineExceeded,
+            ErrorCategory::ClientTimeout,
+            "DEADLINE_EXCEEDED",
+            7,
+        ),
+        (
+            tonic::Code::PermissionDenied,
+            ErrorCategory::OperationRejected,
+            "PERMISSION_DENIED",
+            6,
+        ),
+        (
+            tonic::Code::FailedPrecondition,
+            ErrorCategory::OperationRejected,
+            "FAILED_PRECONDITION",
+            6,
+        ),
+        (
+            tonic::Code::Internal,
+            ErrorCategory::RpcProtocol,
+            "INTERNAL",
+            5,
+        ),
+    ] {
+        assert_mapping(
+            zen_agent_client::map_status(tonic::Status::new(wire, "safe")),
+            category,
+            symbol,
+            exit,
+        );
+    }
+}
+
+#[test]
 fn usage_cancellation_and_sink_errors_use_frozen_contract() {
     let usage = CliError::usage("EMPTY_INPUT", "input is required");
     assert_eq!(usage.category, ErrorCategory::Usage);

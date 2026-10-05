@@ -23,9 +23,20 @@ fn execute() -> u8 {
             Err(error) => write_startup_error(error),
         };
     }
+    let color = cli.color;
+    let output = match crate::output::resolve_output_mode(cli.output, cli.json) {
+        Ok(output) => output,
+        Err(error) => {
+            return write_cli_error(
+                error,
+                cli.output.unwrap_or(crate::output::OutputMode::Human),
+                color,
+            )
+        }
+    };
     let input = match InvocationInput::capture(&cli) {
         Ok(input) => input,
-        Err(error) => return write_cli_error(error),
+        Err(error) => return write_cli_error(error, output, color),
     };
     let handle = std::thread::Builder::new()
         .name("zen-cli-runtime".to_owned())
@@ -42,10 +53,15 @@ fn execute() -> u8 {
     match handle {
         Ok(handle) => match handle.join() {
             Ok(Ok(execution)) => write_execution(execution),
-            Ok(Err(error)) => write_startup_error(error),
-            Err(_) => write_protocol_error("RUNTIME_PANIC", "zen cli runtime thread panicked"),
+            Ok(Err(error)) => write_startup_error_with_modes(error, output, color),
+            Err(_) => write_protocol_error(
+                "RUNTIME_PANIC",
+                "zen cli runtime thread panicked",
+                output,
+                color,
+            ),
         },
-        Err(error) => write_startup_error(error.into()),
+        Err(error) => write_startup_error_with_modes(error.into(), output, color),
     }
 }
 
@@ -92,6 +108,18 @@ fn write_execution(execution: RootExecution) -> u8 {
 }
 
 fn write_startup_error(error: anyhow::Error) -> u8 {
+    write_startup_error_with_modes(
+        error,
+        crate::output::OutputMode::Human,
+        crate::output::ColorMode::Never,
+    )
+}
+
+fn write_startup_error_with_modes(
+    error: anyhow::Error,
+    output: crate::output::OutputMode,
+    color: crate::output::ColorMode,
+) -> u8 {
     let mapped = error
         .downcast_ref::<zen_agent_client::ClientError>()
         .map(crate::output::CliError::from_client)
@@ -101,25 +129,26 @@ fn write_startup_error(error: anyhow::Error) -> u8 {
                 zen_agent_client::redact_sensitive(&error.to_string()),
             )
         });
-    write_execution(RootExecution::command(
-        Err(mapped),
-        crate::output::OutputMode::Human,
-        crate::output::ColorMode::Never,
-    ))
+    write_execution(RootExecution::command(Err(mapped), output, color))
 }
 
-fn write_cli_error(error: crate::output::CliError) -> u8 {
-    write_execution(RootExecution::command(
-        Err(error),
-        crate::output::OutputMode::Human,
-        crate::output::ColorMode::Never,
-    ))
+fn write_cli_error(
+    error: crate::output::CliError,
+    output: crate::output::OutputMode,
+    color: crate::output::ColorMode,
+) -> u8 {
+    write_execution(RootExecution::command(Err(error), output, color))
 }
 
-fn write_protocol_error(code: &str, message: &str) -> u8 {
+fn write_protocol_error(
+    code: &str,
+    message: &str,
+    output: crate::output::OutputMode,
+    color: crate::output::ColorMode,
+) -> u8 {
     write_execution(RootExecution::command(
         Err(crate::output::CliError::protocol(code, message)),
-        crate::output::OutputMode::Human,
-        crate::output::ColorMode::Never,
+        output,
+        color,
     ))
 }
