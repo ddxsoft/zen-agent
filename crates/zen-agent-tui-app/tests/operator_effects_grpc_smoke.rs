@@ -92,6 +92,19 @@ async fn spawn_skill_service_with_count(
     oneshot::Sender<()>,
     tokio::task::JoinHandle<anyhow::Result<()>>,
 ) {
+    let (endpoint, shutdown, server, _) = spawn_skill_service_with_root(daily, package_count).await;
+    (endpoint, shutdown, server)
+}
+
+async fn spawn_skill_service_with_root(
+    daily: bool,
+    package_count: usize,
+) -> (
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<anyhow::Result<()>>,
+    PathBuf,
+) {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind test service");
@@ -121,7 +134,7 @@ async fn spawn_skill_service_with_count(
         Some(workspace.join("profile")),
     )
     .expect("isolated config");
-    config.workspace_root = workspace;
+    config.workspace_root = workspace.clone();
     config.skill_daily_use_ui_enabled = daily;
     config.chat_model = zen_agent_service::config::ResolvedChatModelConfig::stub_default();
     let task = tokio::spawn(async move {
@@ -130,11 +143,107 @@ async fn spawn_skill_service_with_count(
         })
         .await
     });
-    (endpoint, shutdown_tx, task)
+    (endpoint, shutdown_tx, task, workspace)
 }
 
 fn sqlite_url(path: PathBuf) -> String {
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+#[tokio::test]
+async fn daily_skill_tui_stale_selection_can_remove_without_losing_reconfirmation() {
+    use zen_agent_tui_app::app::*;
+    for missing in [false, true] {
+        let (endpoint, shutdown, server, root) = spawn_skill_service_with_root(true, 1).await;
+        let session = zen_agent_client::start_session(endpoint.clone())
+            .await
+            .unwrap();
+        zen_agent_client::attach_session_skill(
+            endpoint.clone(),
+            zen_agent_client::AttachSessionSkillRequest {
+                session_id: session.session_id.clone(),
+                skill_name: "skill.page-000".into(),
+                expected_revision: 0,
+                operator_source: "operator_tui".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let manifest = root.join("profile/skills/page-000/SKILL.md");
+        if missing {
+            std::fs::remove_file(&manifest).unwrap();
+        } else {
+            let content = std::fs::read_to_string(&manifest).unwrap();
+            std::fs::write(&manifest, format!("{content}New safe guidance.\n")).unwrap();
+        }
+        let handler = TypedClientEffectHandler::new(endpoint.clone());
+        let (tx, _rx) = mpsc::channel(1);
+        let mut state = AppState::default();
+        state.session.selected_session_id = Some(session.session_id.clone());
+        state.connection = ConnectionState::Connected;
+        let fetch = reduce(
+            &mut state,
+            Action::Operator(OperatorAction::Open(WorkViewKind::Skills)),
+        )
+        .effects
+        .remove(0);
+        reduce(
+            &mut state,
+            Action::EffectCompleted(handler.run(fetch, tx.clone(), None).await.unwrap()),
+        );
+        let LoadState::Ready(data) = &state.skills_view.data else {
+            panic!("skills");
+        };
+        let index = data
+            .usage
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .position(|item| item.skill_name == "skill.page-000")
+            .unwrap();
+        let row = &data.rows[index];
+        assert!(row.intents.iter().any(|intent| matches!(&intent.intent, OperatorMutation::Skill(SkillMutationIntent::Detach { skill_name, .. }) if skill_name == "skill.page-000")), "a stale persistent selection must be removable");
+        if !missing {
+            assert!(row.intents.iter().any(|intent| matches!(
+                &intent.intent,
+                OperatorMutation::Skill(SkillMutationIntent::Attach { .. })
+            )));
+        }
+        state.skills_view.selected = index;
+        let remove = reduce(
+            &mut state,
+            Action::Composer(ComposerAction::InsertText("x".into())),
+        )
+        .effects
+        .remove(0);
+        assert!(
+            matches!(&remove.kind, EffectKind::ExecuteOperatorMutation { pending } if matches!(&pending.intent, OperatorMutation::Skill(SkillMutationIntent::Detach { .. })))
+        );
+        assert!(state.skill_review.is_none());
+        assert!(state.confirmation.is_none());
+        assert!(
+            reduce(
+                &mut state,
+                Action::Composer(ComposerAction::InsertText("x".into()))
+            )
+            .effects
+            .is_empty(),
+            "removal must not submit twice while in flight"
+        );
+        reduce(
+            &mut state,
+            Action::EffectCompleted(handler.run(remove, tx, None).await.unwrap()),
+        );
+        let actual = zen_agent_client::get_session_skill_state(endpoint, session.session_id)
+            .await
+            .unwrap();
+        assert_eq!(actual.revision, 2);
+        assert!(actual.active.is_empty());
+        assert!(actual.pending.is_empty());
+        let _ = shutdown.send(());
+        server.await.unwrap().unwrap();
+    }
 }
 
 #[tokio::test]

@@ -651,6 +651,59 @@ fn usage_request(session_id: &str) -> zen_agent_app::GetSessionSkillUsageRequest
 }
 
 #[tokio::test]
+async fn daily_skill_missing_package_keeps_a_removable_stale_selection() -> Result<()> {
+    use zen_agent_app::{RuntimeBuilder, SkillUsageAction, SkillUsageSelection};
+    let temp = tempfile::tempdir()?;
+    let package = temp.path().join("skills/removal");
+    std::fs::create_dir_all(&package)?;
+    let manifest = package.join("SKILL.md");
+    std::fs::write(&manifest, "---\nname: skill.removal\ndescription: Removal fixture.\nversion: 1.0.0\ncategory: test\n---\nSafe guidance.\n")?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(
+        temp.path().join("profile"),
+        temp.path().join("skills"),
+    );
+    let app = RuntimeBuilder::sqlite_defaults()
+        .with_database_url("sqlite::memory:")
+        .with_workspace_root(temp.path().to_path_buf())
+        .with_skill_daily_use_ui_enabled(true)
+        .build_with_chat_model_and_extension_catalog(zen_agent_adapters::StubChatModel, catalog)
+        .await?;
+    let session = app.session().start_session().await?;
+    let review = app
+        .extensions()
+        .prepare_skill_use(daily_prepare(&session.session_id, "skill.removal"))
+        .await?;
+    let accepted = app
+        .extensions()
+        .confirm_skill_use(daily_confirm(&review))
+        .await?;
+    std::fs::remove_file(manifest)?;
+    let mut request = usage_request(&session.session_id);
+    request.refresh = true;
+    let snapshot = app.extensions().get_session_skill_usage(request).await?;
+    let item = snapshot
+        .items
+        .iter()
+        .find(|item| item.skill_name == "skill.removal")
+        .unwrap();
+    assert_eq!(item.selection, SkillUsageSelection::Stale);
+    assert_eq!(item.primary_action, SkillUsageAction::Remove);
+    assert!(item.removal_available);
+    let removed = app
+        .extensions()
+        .detach_session_skill(zen_agent_app::DetachSessionSkillRequest {
+            session_id: session.session_id,
+            skill_name: "skill.removal".into(),
+            expected_revision: accepted.state.revision(),
+            operator_source: zen_agent_app::SessionSkillOperatorSource::Api,
+        })
+        .await?;
+    assert!(removed.state().active().is_empty());
+    assert_eq!(removed.state().revision(), 2);
+    Ok(())
+}
+
+#[tokio::test]
 async fn usage_selection_and_last_turn_budget_skip_remain_independent() -> Result<()> {
     use zen_agent_app::{
         AttachSessionSkillDirectRequest, RuntimeBuilder, SessionSkillOperatorSource,

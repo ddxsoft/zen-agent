@@ -109,6 +109,7 @@ fn daily_skill_wire_usage_rejects_unknown_states_and_excessive_text() {
         reason_codes: vec![],
         missing_requirement_names: vec![],
         primary_action: "use".into(),
+        removal_available: false,
         truncated: false,
         omitted_count: 0,
     };
@@ -249,5 +250,74 @@ fn daily_skill_client_maps_all_new_io_diagnostics() {
             zen_agent_client::SkillAuthoringReasonCode::from_wire(code.into()),
             zen_agent_client::SkillAuthoringReasonCode::Unknown(_)
         ));
+    }
+}
+
+#[test]
+fn daily_skill_removal_capability_requires_known_persistent_selection_and_state() {
+    use zen_agent_client::{SessionSkillUsageSnapshot, SkillUsageItemSnapshot};
+    use zen_agent_proto::control as wire;
+    let item = wire::SkillUsageItemSnapshot {
+        skill_name: "skill.safe".into(),
+        admission: "ready".into(),
+        selection: "stale".into(),
+        last_turn: "no_turn".into(),
+        primary_action: "use".into(),
+        removal_available: true,
+        ..Default::default()
+    };
+    assert!(
+        SkillUsageItemSnapshot::try_from(item.clone())
+            .unwrap()
+            .removal_available
+    );
+    let mut absent = item.clone();
+    absent.removal_available = false;
+    assert!(
+        !SkillUsageItemSnapshot::try_from(absent)
+            .unwrap()
+            .removal_available
+    );
+    let mut unsupported = item.clone();
+    unsupported.reason_codes = vec!["future.reason".into()];
+    assert!(
+        !SkillUsageItemSnapshot::try_from(unsupported)
+            .unwrap()
+            .removal_available
+    );
+    for selection in ["none", "unavailable", "future"] {
+        let mut invalid = item.clone();
+        invalid.selection = selection.into();
+        assert!(SkillUsageItemSnapshot::try_from(invalid).is_err());
+    }
+    let mut known_skip = item.clone();
+    known_skip.last_turn_reason_codes = vec!["budget_blocked".into()];
+    assert!(
+        SkillUsageItemSnapshot::try_from(known_skip)
+            .unwrap()
+            .removal_available
+    );
+    let page = wire::SessionSkillUsageSnapshot {
+        session_id: "session".into(),
+        revision: Some(1),
+        catalog_available: true,
+        selection_available: true,
+        sources_available: true,
+        items: vec![item],
+        ..Default::default()
+    };
+    assert!(SessionSkillUsageSnapshot::try_from(page.clone()).is_ok());
+    for missing in ["catalog", "selection", "sources", "revision"] {
+        let mut invalid = page.clone();
+        match missing {
+            "catalog" => invalid.catalog_available = false,
+            "selection" => invalid.selection_available = false,
+            "sources" => invalid.sources_available = false,
+            _ => invalid.revision = None,
+        }
+        assert!(
+            SessionSkillUsageSnapshot::try_from(invalid).is_err(),
+            "{missing}"
+        );
     }
 }

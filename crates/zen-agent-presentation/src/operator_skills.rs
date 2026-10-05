@@ -318,6 +318,10 @@ pub fn project_skill_usage(
             field("last_turn", item.last_turn.as_str()),
             field("purpose", &item.purpose),
             field(
+                "removal_available",
+                (usage.daily_use_ui_enabled && item.removal_available).to_string(),
+            ),
+            field(
                 "primary_action",
                 if usage.daily_use_ui_enabled {
                     item.primary_action.as_str()

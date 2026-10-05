@@ -645,6 +645,7 @@ fn daily_usage_fixture() -> zen_agent_client::SessionSkillUsageSnapshot {
             reason_codes: vec![],
             missing_requirement_names: vec![],
             primary_action: SkillUsageAction::Remove,
+            removal_available: true,
             truncated: false,
             omitted_count: 0,
         }],

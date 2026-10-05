@@ -83,6 +83,8 @@ pub struct SkillUsageItemSnapshot {
     pub reason_codes: Vec<String>,
     pub missing_requirement_names: Vec<String>,
     pub primary_action: SkillUsageAction,
+    #[serde(default)]
+    pub removal_available: bool,
     pub truncated: bool,
     pub omitted_count: u32,
 }
@@ -221,6 +223,7 @@ impl TryFrom<wire::SkillUsageItemSnapshot> for SkillUsageItemSnapshot {
             reason_codes: value.reason_codes,
             missing_requirement_names: value.missing_requirement_names,
             primary_action: SkillUsageAction::from_wire(&value.primary_action)?,
+            removal_available: value.removal_available,
             truncated: value.truncated,
             omitted_count: value.omitted_count,
         };
@@ -228,6 +231,15 @@ impl TryFrom<wire::SkillUsageItemSnapshot> for SkillUsageItemSnapshot {
             & normalize_reasons(&mut snapshot.last_turn_reason_codes);
         if !supported {
             snapshot.primary_action = SkillUsageAction::None;
+            snapshot.removal_available = false;
+        }
+        if snapshot.removal_available
+            && !matches!(
+                snapshot.selection,
+                SkillUsageSelection::Current | SkillUsageSelection::Stale
+            )
+        {
+            return Err(invalid("skill removal requires a persistent selection"));
         }
         Ok(snapshot)
     }
@@ -266,6 +278,14 @@ impl TryFrom<wire::SessionSkillUsageSnapshot> for SessionSkillUsageSnapshot {
             omitted_count: value.omitted_count,
         };
         budget(&snapshot, 128 * 1024)?;
+        if snapshot.items.iter().any(|item| item.removal_available)
+            && !(snapshot.catalog_available
+                && snapshot.selection_available
+                && snapshot.sources_available
+                && snapshot.revision.is_some())
+        {
+            return Err(invalid("skill removal requires available state"));
+        }
         Ok(snapshot)
     }
 }
@@ -672,6 +692,7 @@ pub async fn get_session_skill_usage_compatible(
                     reason_codes: vec!["skill.usage.legacy_service".into()],
                     missing_requirement_names: vec![],
                     primary_action: SkillUsageAction::None,
+                    removal_available: false,
                     truncated: false,
                     omitted_count: 0,
                 })

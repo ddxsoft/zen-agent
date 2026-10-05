@@ -1676,6 +1676,23 @@ fn skill_usage_view_data(
                             summary_code,
                         });
                     }
+                    if item.removal_available
+                        && !intents.iter().any(|pending| {
+                            matches!(
+                                &pending.intent,
+                                OperatorMutation::Skill(SkillMutationIntent::Detach { .. })
+                            )
+                        })
+                    {
+                        intents.push(PendingOperatorMutation {
+                            intent: OperatorMutation::Skill(SkillMutationIntent::Detach {
+                                session_id: session_id.clone(),
+                                skill_name: item.skill_name.clone(),
+                                expected_revision: revision,
+                            }),
+                            summary_code: "operator.skill.remove",
+                        });
+                    }
                 }
             }
             OperatorRow { block, intents }

@@ -2281,6 +2281,7 @@ fn daily_skill_state() -> AppState {
                     reason_codes: vec![],
                     missing_requirement_names: vec![],
                     primary_action: SkillUsageAction::Use,
+                    removal_available: false,
                     truncated: false,
                     omitted_count: 0,
                 }],

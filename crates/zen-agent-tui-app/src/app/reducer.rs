@@ -1152,6 +1152,35 @@ fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
         };
     }
     if state.route == Route::WorkView(WorkViewKind::Skills)
+        && matches!(&action, ComposerAction::InsertText(text) if text == "x")
+    {
+        if state.approval.is_some()
+            || state.confirmation.is_some()
+            || !matches!(state.operator_mutation, OperatorMutationState::Idle)
+        {
+            return Reduction::unchanged();
+        }
+        let pending = skill_data(state)
+            .filter(|data| {
+                data.usage
+                    .as_ref()
+                    .is_some_and(|usage| usage.daily_use_ui_enabled)
+            })
+            .and_then(|data| data.rows.get(state.skills_view.selected))
+            .and_then(|row| {
+                row.intents.iter().find(|pending| {
+                    matches!(
+                        &pending.intent,
+                        OperatorMutation::Skill(SkillMutationIntent::Detach { .. })
+                    )
+                })
+            })
+            .cloned();
+        return pending.map_or_else(Reduction::unchanged, |pending| {
+            submit_operator_mutation(state, pending)
+        });
+    }
+    if state.route == Route::WorkView(WorkViewKind::Skills)
         && matches!(&action, ComposerAction::InsertText(text) if text == "p")
     {
         let token = skill_data(state)
@@ -2275,7 +2304,10 @@ fn activate_skill(state: &mut AppState) -> Reduction {
                     )
                 }
                 OperatorMutation::Skill(SkillMutationIntent::Detach { .. }) => {
-                    return submit_operator_mutation(state, pending.clone())
+                    if !matches!(state.operator_mutation, OperatorMutationState::Idle) {
+                        return Reduction::unchanged();
+                    }
+                    return submit_operator_mutation(state, pending.clone());
                 }
                 _ => {}
             }

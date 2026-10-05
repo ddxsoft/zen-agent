@@ -58,6 +58,18 @@ pub(crate) fn usage_primary_action(
     if item.selection == SkillUsageSelection::Current {
         return SkillUsageAction::Remove;
     }
+    if item.selection == SkillUsageSelection::Stale {
+        return if daily_use_capable
+            && has_package
+            && matches!(
+                item.admission,
+                SkillUsageAdmission::Ready | SkillUsageAdmission::Warn
+            ) {
+            SkillUsageAction::Use
+        } else {
+            SkillUsageAction::Remove
+        };
+    }
     if item.sources.iter().any(|source| {
         source.kind == SkillUsageSourceKind::Lifecycle
             && source.scope == SkillUsageSourceScope::Global
@@ -408,6 +420,7 @@ mod tests {
                 reason_codes: vec!["r".repeat(1025); 17],
                 missing_requirement_names: vec!["m".repeat(1025); 17],
                 primary_action: SkillUsageAction::Use,
+                removal_available: false,
                 truncated: false,
                 omitted_count: 0,
             };

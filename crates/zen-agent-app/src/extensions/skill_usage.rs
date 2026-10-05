@@ -77,6 +77,8 @@ pub struct SkillUsageItemSnapshot {
     pub reason_codes: Vec<String>,
     pub missing_requirement_names: Vec<String>,
     pub primary_action: SkillUsageAction,
+    #[serde(default)]
+    pub removal_available: bool,
     pub truncated: bool,
     pub omitted_count: u32,
 }

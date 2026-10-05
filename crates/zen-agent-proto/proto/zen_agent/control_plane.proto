@@ -1026,6 +1026,7 @@ message SkillUsageItemSnapshot {
   string primary_action = 11;
   bool truncated = 12;
   uint32 omitted_count = 13;
+  bool removal_available = 14;
 }
 
 message SessionSkillUsageSnapshot {

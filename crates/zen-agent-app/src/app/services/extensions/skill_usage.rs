@@ -259,8 +259,14 @@ impl ExtensionService {
             });
             item.primary_action =
                 usage_primary_action(item, facts_available, daily_use_capable, has_package);
+            item.removal_available = facts_available
+                && matches!(
+                    item.selection,
+                    SkillUsageSelection::Current | SkillUsageSelection::Stale
+                );
             if zen_agent_domain::SessionSkillName::new(item.skill_name.clone()).is_err() {
                 item.primary_action = SkillUsageAction::Inspect;
+                item.removal_available = false;
             }
             bound_usage_item(item);
         }
@@ -804,6 +810,7 @@ fn empty_usage_item(
         reason_codes: vec![],
         missing_requirement_names: vec![],
         primary_action: SkillUsageAction::None,
+        removal_available: false,
         truncated: false,
         omitted_count: 0,
     }

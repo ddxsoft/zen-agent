@@ -31,6 +31,7 @@ pub(super) fn map_skill_usage_item_snapshot(
         reason_codes: value.reason_codes.clone(),
         missing_requirement_names: value.missing_requirement_names.clone(),
         primary_action: value.primary_action.as_str().to_owned(),
+        removal_available: value.removal_available,
         truncated: value.truncated,
         omitted_count: value.omitted_count,
     }

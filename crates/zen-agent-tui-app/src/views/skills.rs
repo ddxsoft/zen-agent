@@ -113,7 +113,7 @@ fn skill_lines(
         .collect::<Vec<_>>();
     if let Some(usage) = &data.usage {
         lines.push(Line::from(if usage.daily_use_ui_enabled {
-            "Enter: use/remove | d: read-only details | r: refresh first page"
+            "Enter: use/remove | x: remove session attachment | d: details | r: refresh"
         } else if usage.catalog_available {
             "Enter: details | d: read-only details | r: refresh first page"
         } else {

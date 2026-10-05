@@ -4135,3 +4135,20 @@ fn daily_skill_requests_keep_fixed_wire_field_numbers() {
         vec![10, 1, b's', 16, 1, 26, 1, b'p', 32, 1]
     );
 }
+
+#[test]
+fn daily_skill_removal_capability_is_additive_and_defaults_to_false() {
+    use prost::Message;
+    use zen_agent_proto::control::SkillUsageItemSnapshot;
+    assert!(
+        !SkillUsageItemSnapshot::decode([10, 1, b'k'].as_slice())
+            .unwrap()
+            .removal_available
+    );
+    let item = SkillUsageItemSnapshot {
+        skill_name: "k".into(),
+        removal_available: true,
+        ..Default::default()
+    };
+    assert_eq!(item.encode_to_vec(), [10, 1, b'k', 112, 1]);
+}
