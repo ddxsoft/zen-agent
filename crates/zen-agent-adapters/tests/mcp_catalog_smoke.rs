@@ -34,6 +34,12 @@ fn mcp_catalog_preserves_complete_json_schema_and_rejects_invalid_schema() -> Re
         schema
     );
     assert!(normalize_mcp_catalog(input("invalid".into())).is_err());
+    assert_eq!(
+        normalize_mcp_catalog(input("invalid".repeat(4096)))
+            .unwrap_err()
+            .to_string(),
+        "mcp.schema.too_large"
+    );
     assert!(normalize_mcp_catalog(input(
         serde_json::json!({"type":"object","description":"x".repeat(16*1024)}).to_string()
     ))

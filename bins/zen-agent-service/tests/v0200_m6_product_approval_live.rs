@@ -72,6 +72,196 @@ async fn v0200_m6_product_approval_live() -> Result<()> {
     run_live_product_count(&env).await
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a provisioned Docker identity and Linux MCP fixture"]
+async fn mcp_stdio_docker_product_live() -> Result<()> {
+    let image = required_env("ZEN_AGENT_M6_IMAGE")?;
+    ensure!(image_is_immutable_digest(&image), "mcp_live_image_invalid");
+    let docker = LiveDockerControl::from_env(&image)?;
+    let root = live_workspace_root()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&root)?;
+    let config_path = write_live_service_config(&layout.service_config_path, &docker)?;
+    let mut profile: serde_json::Value = serde_json::from_slice(&std::fs::read(&config_path)?)?;
+    let limits = &mut profile["sandbox"]["docker"];
+    for key in ["tmpfs_mb", "scratch_mb", "output_mb", "writable_layer_mb"] {
+        limits[key] = serde_json::json!(16);
+    }
+    limits["memory_mb"] = serde_json::json!(256);
+    limits["timeout_seconds"] = serde_json::json!(300);
+    limits["max_output_bytes"] = serde_json::json!(131072);
+    std::fs::write(&config_path, serde_json::to_vec_pretty(&profile)?)?;
+
+    let bundle = root.join("mcp-bundle");
+    std::fs::create_dir_all(&bundle)?;
+    let payload = std::fs::read(required_env("ZEN_AGENT_M6_WORKLOAD")?)?;
+    std::fs::write(bundle.join("server"), &payload)?;
+    std::fs::write(
+        bundle.join("manifest.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "schema_revision":"v0.20.0-workload-bundle-v1", "platform":"linux", "entry":"server",
+            "entry_sha256":format!("sha256:{:x}", Sha256::digest(&payload)), "interpreter":null, "dependencies":[]
+        }))?,
+    )?;
+    let configs = root.join(".zen-agent/mcp");
+    std::fs::create_dir_all(&configs)?;
+    std::fs::write(
+        configs.join("docker-live.toml"),
+        r#"
+server_id = "docker_live"
+enabled = true
+transport = "stdio"
+command = "mcp-bundle/server"
+timeout_secs = 60
+connect_timeout_secs = 60
+request_timeout_secs = 60
+tool_execution_timeout_secs = 60
+max_response_bytes = 4096
+startup_policy = "manual"
+allowed_tool_names = ["search_docs"]
+read_only = true
+"#,
+    )?;
+    let mut config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
+    config.scheduler.enabled = false;
+    config.workspace_root = root.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let service = tokio::spawn(async move {
+        zen_agent_service::grpc::serve_with_listener_shutdown_and_config(
+            listener,
+            config,
+            async move {
+                let _ = stop_rx.await;
+            },
+        )
+        .await
+    });
+    let sequence = async {
+        eprintln!("MCP_DOCKER_PRODUCT_LIVE phase=health");
+        wait_until_serving(&endpoint).await?;
+        eprintln!("MCP_DOCKER_PRODUCT_LIVE phase=trust");
+        zen_agent_client::upsert_external_source_trust_policy(
+            endpoint.clone(),
+            zen_agent_client::ExternalSourceTrustUpsertRequest {
+                source_kind: "mcp".into(),
+                source_id: "mcp.docker_live".into(),
+                transport: "stdio".into(),
+                allow_network_egress: false,
+                allow_local_process: true,
+                credential_scope: "mcp".into(),
+                permission: "read".into(),
+            },
+        )
+        .await?;
+        let session =
+            zen_agent_client::start_session_in_directory(endpoint.clone(), root.clone()).await?;
+        eprintln!("MCP_DOCKER_PRODUCT_LIVE phase=connect_approval");
+        let pending = submit_prompt(
+            endpoint.clone(),
+            session.session_id.clone(),
+            "tool:mcp.docker_live.__connect {}".into(),
+        )
+        .await?;
+        ensure!(
+            pending.task_lifecycle_state == "WAITING_APPROVAL"
+                && !pending.approval_request_id.is_empty(),
+            "mcp_live_missing_approval:{pending:?}"
+        );
+        eprintln!("MCP_DOCKER_PRODUCT_LIVE phase=approved_handshake");
+        respond_approval_scoped(
+            endpoint.clone(),
+            ScopedApprovalResponseRequest {
+                approval_request_id: pending.approval_request_id,
+                session_id: String::new(),
+                turn_id: String::new(),
+                tool_call_id: String::new(),
+                request_id: String::new(),
+                decision: "approve".into(),
+                note: "MCP live test".into(),
+                approval_scope: ApprovalScopeSnapshot::Once,
+            },
+        )
+        .await?;
+        wait_for_task_state(&endpoint, &session.session_id, "COMPLETED").await?;
+        eprintln!("MCP_DOCKER_PRODUCT_LIVE phase=actual_call");
+        let actual = submit_prompt(
+            endpoint.clone(),
+            session.session_id.clone(),
+            r#"tool:mcp.docker_live.search_docs {"query":"docker-live"}"#.into(),
+        )
+        .await?;
+        ensure!(
+            actual.task_lifecycle_state == "COMPLETED",
+            "mcp_live_call_failed:{actual:?}"
+        );
+        ensure!(
+            actual.assistant_text.contains("MCP_DOCKER_ACTUAL_CALL"),
+            "mcp_live_missing_actual_result:{actual:?}"
+        );
+        let diagnostics = zen_agent_client::get_session_diagnostics(
+            endpoint.clone(),
+            session.session_id.clone(),
+            0,
+            100,
+        )
+        .await?;
+        ensure!(
+            diagnostics.latest_tool_contract_kind == "mcp_tool_execution_result",
+            "mcp_live_wrong_contract:{}",
+            diagnostics.latest_tool_contract_kind
+        );
+        let other =
+            zen_agent_client::start_session_in_directory(endpoint.clone(), root.clone()).await?;
+        eprintln!("MCP_DOCKER_PRODUCT_LIVE phase=isolation");
+        let denied = submit_prompt(
+            endpoint.clone(),
+            other.session_id,
+            r#"tool:mcp.docker_live.search_docs {"query":"docker-live"}"#.into(),
+        )
+        .await;
+        ensure!(
+            matches!(denied, Err(zen_agent_client::ClientError::RpcFailed { message, .. })
+                if message == "policy rejected tool: mcp.docker_live.search_docs"),
+            "mcp_live_cross_session_not_denied"
+        );
+        eprintln!("MCP_DOCKER_PRODUCT_LIVE phase=disconnect");
+        let disconnected = submit_prompt(
+            endpoint.clone(),
+            session.session_id.clone(),
+            "tool:mcp.docker_live.__disconnect {}".into(),
+        )
+        .await?;
+        ensure!(
+            disconnected.task_lifecycle_state == "COMPLETED",
+            "mcp_live_disconnect_failed:{disconnected:?}"
+        );
+        let closed = submit_prompt(
+            endpoint.clone(),
+            session.session_id,
+            r#"tool:mcp.docker_live.search_docs {"query":"docker-live"}"#.into(),
+        )
+        .await;
+        ensure!(
+            matches!(closed, Err(zen_agent_client::ClientError::RpcFailed { message, .. })
+                if message == "policy rejected tool: mcp.docker_live.search_docs"),
+            "mcp_live_closed_not_denied"
+        );
+        Ok::<_, anyhow::Error>(())
+    };
+    let sequence = tokio::time::timeout(Duration::from_secs(600), sequence).await;
+    let _ = stop_tx.send(());
+    tokio::time::timeout(Duration::from_secs(90), service).await???;
+    sequence??;
+    ensure!(
+        docker.residue()?.containers == 0,
+        "mcp_live_container_residue"
+    );
+    eprintln!("MCP_DOCKER_PRODUCT_LIVE PASS approval=once handshake=list call=actual isolation=pass disconnect=pass residue=0 image={image}");
+    Ok(())
+}
+
 fn required_env_names() -> [&'static str; 3] {
     [
         "ZEN_AGENT_M6_IMAGE",

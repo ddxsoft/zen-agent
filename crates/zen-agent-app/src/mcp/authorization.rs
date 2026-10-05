@@ -241,6 +241,8 @@ impl<'a> McpAuthorizationAppService<'a> {
         } else {
             None
         };
+        let pkce_job = pkce_job
+            .filter(|job| job.binding.config_digest == config_digest_without_prefix(config));
         let authorization = match metadata_record.as_ref() {
             Some(metadata_record) => {
                 let binding = metadata_record.registration.to_token_binding(
@@ -256,7 +258,8 @@ impl<'a> McpAuthorizationAppService<'a> {
         };
         let job = store
             .current_device_authorization_job(&workspace_id, &server)
-            .await?;
+            .await?
+            .filter(|job| job.binding.config_digest == config_digest_without_prefix(config));
         let mut authorization_state = authorization
             .as_ref()
             .map(|record| record.state)

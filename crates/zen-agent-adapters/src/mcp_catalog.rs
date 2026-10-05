@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{ensure, Result};
 use zen_agent_domain::{
     McpServerId, ToolAvailability, ToolBackend, ToolCategory, ToolInputSchema, ToolPermissionLevel,
     ToolScope, ToolSource, ToolSpec,
@@ -86,6 +86,10 @@ fn normalize_tool(
     server_available: bool,
     sandbox_capability: String,
 ) -> Result<ToolSpec> {
+    ensure!(
+        descriptor.input_schema_json.len() <= 16 * 1024,
+        "mcp.schema.too_large"
+    );
     let read_only_visible = server_available && descriptor.read_only;
     let mut spec = ToolSpec::native(
         server_id.normalized_tool_name(&descriptor.name)?,

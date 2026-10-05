@@ -30,6 +30,48 @@ fn rejects_invalid_rpc_envelopes_and_tiny_output_budget() {
 }
 
 #[test]
+fn rejects_malformed_catalog_descriptors_instead_of_fabricating_defaults() {
+    for tool in [
+        serde_json::json!({"inputSchema":{"type":"object"}}),
+        serde_json::json!({"name":"search"}),
+        serde_json::json!({"name":"search","inputSchema":false}),
+        serde_json::json!({"name":"search","inputSchema":{"type":"object"},"description":2}),
+        serde_json::json!({"name":"search","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":"true"}}),
+    ] {
+        assert!(map_mcp_tools_list_result_for_test(serde_json::json!({"tools":[tool]})).is_err());
+    }
+    for resource in [
+        serde_json::json!({"name":"readme"}),
+        serde_json::json!({"uri":"file:///readme"}),
+    ] {
+        assert!(map_mcp_resources_list_result_for_test(
+            serde_json::json!({"resources":[resource]})
+        )
+        .is_err());
+    }
+}
+
+#[test]
+fn malformed_is_error_flag_cannot_be_reported_as_tool_success() {
+    for flag in [
+        serde_json::json!("true"),
+        serde_json::json!(1),
+        serde_json::Value::Null,
+    ] {
+        assert!(map_mcp_tool_call_result_for_test(
+            serde_json::json!({"content":[], "isError":flag}),
+            &McpInvokeToolRequest {
+                server_id: "docs".into(),
+                raw_tool_name: "search".into(),
+                input_json: "{}".into(),
+                max_result_bytes: 1024
+            },
+        )
+        .is_err());
+    }
+}
+
+#[test]
 fn final_output_budget_includes_utf8_and_escaped_truncation_envelope() -> Result<()> {
     let raw = serde_json::json!({"content":[{"text":"\"中文\n\\".repeat(512)}]});
     for budget in [96, 128, 256, 1024] {

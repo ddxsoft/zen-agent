@@ -3,7 +3,39 @@
 //! because `#[command(subcommand)]` fields cannot be `pub` (rustc E0449).
 
 use clap::Parser;
-use zen_agent_cli::args::{Cli, Command, KnowledgeCommand, OpsCommand};
+use zen_agent_cli::args::{Cli, Command, KnowledgeCommand, McpCommand, OpsCommand};
+
+#[test]
+fn stdio_connect_and_disconnect_require_an_explicit_application_session() {
+    for action in ["connect", "disconnect"] {
+        assert!(Cli::try_parse_from(["zen", "mcp", action, "docs"]).is_err());
+        let cli = Cli::try_parse_from(["zen", "mcp", action, "docs", "--session-id", "session-1"])
+            .unwrap();
+        match cli.command {
+            Some(Command::Mcp {
+                command:
+                    McpCommand::Connect {
+                        server_id,
+                        session_id,
+                    },
+            }) if action == "connect" => {
+                assert_eq!(server_id, "docs");
+                assert_eq!(session_id, "session-1");
+            }
+            Some(Command::Mcp {
+                command:
+                    McpCommand::Disconnect {
+                        server_id,
+                        session_id,
+                    },
+            }) if action == "disconnect" => {
+                assert_eq!(server_id, "docs");
+                assert_eq!(session_id, "session-1");
+            }
+            _ => panic!("wrong MCP action"),
+        }
+    }
+}
 
 #[test]
 fn args_module_exports_cli_and_parses_ops_status() {

@@ -367,9 +367,8 @@ async fn dynamic_pool_discovers_authorization_after_startup_and_blocks_revoke_be
     let store = Arc::new(
         SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("dynamic-oauth")).await?,
     );
-    let tokens = Arc::new(McpOAuthProtectedTokenStore::new(
-        InMemoryProtectedSecretBackend::default(),
-    ));
+    let backend = ReadCountingBackend::default();
+    let tokens = Arc::new(McpOAuthProtectedTokenStore::new(backend.clone()));
     let source = McpOAuthCredentialSource {
         credential_ref: CredentialReference::new("mcp.oauth.docs")?,
         workspace_id: WorkspaceId("default".into()),
@@ -465,6 +464,15 @@ async fn dynamic_pool_discovers_authorization_after_startup_and_blocks_revoke_be
             McpOAuthTokenMaterial::new(ACCESS_SENTINEL.into(), None, None)?,
         )
         .await?;
+    let prior_reads = backend.reads.load(Ordering::SeqCst);
+    let readiness = pool
+        .readiness_snapshot(CredentialReadinessQuery {
+            scope: Some(CredentialScope::Mcp),
+        })
+        .await?;
+    assert_eq!(readiness.configured_count, 1);
+    assert_eq!(backend.reads.load(Ordering::SeqCst), prior_reads);
+    assert!(!format!("{readiness:?}").contains(ACCESS_SENTINEL));
     assert_eq!(
         pool.resolve_secret(lookup()).await?.expose(),
         ACCESS_SENTINEL
@@ -482,6 +490,12 @@ async fn dynamic_pool_discovers_authorization_after_startup_and_blocks_revoke_be
     policy.readiness_state = ExternalSourceTrustReadinessState::Blocked;
     store.upsert_trust_policy(policy.clone()).await?;
     assert!(pool.resolve_secret(lookup()).await.is_err());
+    assert_eq!(
+        pool.readiness_snapshot(CredentialReadinessQuery::default())
+            .await?
+            .configured_count,
+        0
+    );
     policy.readiness_state = ExternalSourceTrustReadinessState::Trusted;
     store.upsert_trust_policy(policy).await?;
 
@@ -544,7 +558,7 @@ async fn dynamic_pool_discovers_authorization_after_startup_and_blocks_revoke_be
             request_timeout_secs: 2,
             max_response_bytes: 4096,
         }],
-        pool,
+        pool.clone(),
     )?;
     client
         .initialize(McpInitializeRequest {
@@ -568,7 +582,35 @@ async fn dynamic_pool_discovers_authorization_after_startup_and_blocks_revoke_be
         .is_err());
     assert_eq!(requests.load(Ordering::SeqCst), 2);
     receiver.abort();
+    let prior_reads = backend.reads.load(Ordering::SeqCst);
+    assert_eq!(
+        pool.readiness_snapshot(CredentialReadinessQuery::default())
+            .await?
+            .configured_count,
+        0
+    );
+    assert_eq!(backend.reads.load(Ordering::SeqCst), prior_reads);
     Ok(())
+}
+
+#[derive(Clone, Default)]
+struct ReadCountingBackend {
+    inner: InMemoryProtectedSecretBackend,
+    reads: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl zen_agent_adapters::ProtectedSecretBackend for ReadCountingBackend {
+    async fn set_secret(&self, account: &str, secret: &str) -> Result<()> {
+        zen_agent_adapters::ProtectedSecretBackend::set_secret(&self.inner, account, secret).await
+    }
+    async fn get_secret(&self, account: &str) -> Result<Option<String>> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        zen_agent_adapters::ProtectedSecretBackend::get_secret(&self.inner, account).await
+    }
+    async fn delete_secret(&self, account: &str) -> Result<()> {
+        zen_agent_adapters::ProtectedSecretBackend::delete_secret(&self.inner, account).await
+    }
 }
 
 fn binding_for_server(server_id: &str, config_digest: &str) -> Result<McpOAuthTokenBinding> {

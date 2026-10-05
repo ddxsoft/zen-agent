@@ -594,6 +594,7 @@ impl SandboxProcessBridge {
                 })?;
             let mut tools = catalog.source.tools;
             for tool in &mut tools {
+                tool.backend = zen_agent_domain::ToolBackend::McpStdio;
                 tool.max_result_bytes = Some(config.max_response_bytes as usize);
             }
             entry.tools = Some(tools);

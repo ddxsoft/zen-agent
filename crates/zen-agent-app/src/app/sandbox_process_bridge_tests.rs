@@ -134,6 +134,7 @@ async fn approved_stdio_handshake_catalog_and_call_are_scoped_and_do_not_report_
         .unwrap();
     assert_eq!(tools.len(), 1);
     assert_eq!(tools[0].name, "mcp.docs.search");
+    assert_eq!(tools[0].backend, zen_agent_domain::ToolBackend::McpStdio);
     assert_eq!(
         tools[0].input_schema.raw_json_schema.as_ref().unwrap()["properties"]["count"]["type"],
         "integer"
@@ -243,7 +244,7 @@ async fn failed_stdio_initialize_terminates_and_never_publishes_catalog() {
 
 #[tokio::test]
 async fn mcp_cancellation_drift_and_shutdown_terminate_and_hide_connections() {
-    for reason in ["cancel", "drift", "shutdown"] {
+    for reason in ["cancel", "drift", "shutdown", "expiry"] {
         let token = CancellationToken::new();
         let fixture = process_fixture(token.clone());
         let digest = fixture.request.plan.tool_descriptor_digest().clone();
@@ -283,6 +284,18 @@ async fn mcp_cancellation_drift_and_shutdown_terminate_and_hide_connections() {
             .await
             .unwrap();
         match reason {
+            "expiry" => {
+                tokio::time::pause();
+                tokio::task::yield_now().await;
+                tokio::time::advance(std::time::Duration::from_secs(61)).await;
+                tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                    while !runtime.calls().contains(&RuntimeCall::Terminate) {
+                        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                    }
+                })
+                .await
+                .unwrap();
+            }
             "cancel" => {
                 token.cancel();
                 tokio::time::timeout(std::time::Duration::from_secs(2), async {

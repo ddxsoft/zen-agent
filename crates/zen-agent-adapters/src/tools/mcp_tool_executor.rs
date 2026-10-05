@@ -378,6 +378,9 @@ impl ToolExecutorPort for McpToolExecutor {
         })
         .to_string();
 
+        let (output_json, _, _, _) =
+            crate::mcp_protocol::bound_mcp_json_output(output_json, max_result_bytes)?;
+
         if result.is_error {
             Ok(ToolExecutionResult::failed_with_evidence(
                 "mcp.tool.remote_error",

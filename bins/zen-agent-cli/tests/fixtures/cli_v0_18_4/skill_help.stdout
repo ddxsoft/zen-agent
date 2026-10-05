@@ -1,6 +1,9 @@
 Usage: zen.exe skill [OPTIONS] <COMMAND>
 
 Commands:
+  use               Review a skill and confirm its use for this session
+  remove            Stop the session attachment and explain any remaining sources
+  status            Read selection, last-turn usage and source scopes
   catalog           
   packages          
   candidates        

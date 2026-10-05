@@ -149,31 +149,59 @@ pub fn map_mcp_tools_list_result(result: serde_json::Value) -> Result<Vec<McpToo
         .get("tools")
         .and_then(|value| value.as_array())
         .ok_or_else(|| anyhow!("missing MCP tools list"))?;
-    Ok(tools
+    tools
         .iter()
-        .map(|tool| McpToolDescriptor {
-            name: tool
-                .get("name")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_owned(),
-            description: tool
-                .get("description")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_owned(),
-            input_schema_json: tool
+        .map(|tool| {
+            let schema = tool
                 .get("inputSchema")
-                .cloned()
-                .unwrap_or_else(|| serde_json::json!({ "type": "object" }))
-                .to_string(),
-            read_only: tool
-                .get("annotations")
-                .and_then(|annotations| annotations.get("readOnlyHint"))
-                .and_then(|value| value.as_bool())
-                .unwrap_or(false),
+                .ok_or_else(|| anyhow!("mcp.operator.transport.protocol_invalid"))?;
+            zen_agent_domain::ToolInputSchema::from_json_schema(schema.clone())?;
+            let read_only = if let Some(annotations) = tool.get("annotations") {
+                ensure!(
+                    annotations.is_object(),
+                    "mcp.operator.transport.protocol_invalid"
+                );
+                match annotations.get("readOnlyHint") {
+                    None => false,
+                    Some(value) => value
+                        .as_bool()
+                        .ok_or_else(|| anyhow!("mcp.operator.transport.protocol_invalid"))?,
+                }
+            } else {
+                false
+            };
+            Ok(McpToolDescriptor {
+                name: required_catalog_string(tool, "name")?,
+                description: optional_catalog_string(tool, "description")?.unwrap_or_default(),
+                input_schema_json: schema.to_string(),
+                read_only,
+            })
         })
-        .collect())
+        .collect()
+}
+
+fn required_catalog_string(value: &serde_json::Value, field: &str) -> Result<String> {
+    let text = value
+        .get(field)
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| anyhow!("mcp.operator.transport.protocol_invalid"))?;
+    ensure!(
+        !text.is_empty() && text.trim() == text && !text.chars().any(char::is_control),
+        "mcp.operator.transport.protocol_invalid"
+    );
+    Ok(text.to_owned())
+}
+
+fn optional_catalog_string(value: &serde_json::Value, field: &str) -> Result<Option<String>> {
+    value
+        .get(field)
+        .map(|value| {
+            value
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| anyhow!("mcp.operator.transport.protocol_invalid"))
+        })
+        .transpose()
 }
 
 pub fn map_mcp_resources_list_result(
@@ -183,25 +211,16 @@ pub fn map_mcp_resources_list_result(
         .get("resources")
         .and_then(|value| value.as_array())
         .ok_or_else(|| anyhow!("missing MCP resources list"))?;
-    Ok(resources
+    resources
         .iter()
-        .map(|resource| McpResourceDescriptor {
-            uri: resource
-                .get("uri")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_owned(),
-            name: resource
-                .get("name")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_owned(),
-            content_type: resource
-                .get("mimeType")
-                .and_then(|value| value.as_str())
-                .map(str::to_owned),
+        .map(|resource| {
+            Ok(McpResourceDescriptor {
+                uri: required_catalog_string(resource, "uri")?,
+                name: required_catalog_string(resource, "name")?,
+                content_type: optional_catalog_string(resource, "mimeType")?,
+            })
         })
-        .collect())
+        .collect()
 }
 
 pub fn map_mcp_resource_read_result(
@@ -224,10 +243,16 @@ pub fn map_mcp_tool_call_result(
     result: serde_json::Value,
     request: &McpInvokeToolRequest,
 ) -> Result<McpInvokeToolResult> {
-    let is_error = result
-        .get("isError")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
+    ensure!(
+        result.is_object(),
+        "mcp.operator.transport.protocol_invalid"
+    );
+    let is_error = match result.get("isError") {
+        None => false,
+        Some(flag) => flag
+            .as_bool()
+            .ok_or_else(|| anyhow!("mcp.operator.transport.protocol_invalid"))?,
+    };
     let (output_json, original_bytes, returned_bytes, truncated) =
         bound_mcp_json_output(result.to_string(), request.max_result_bytes)?;
     Ok(McpInvokeToolResult {

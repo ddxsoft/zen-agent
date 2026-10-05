@@ -668,6 +668,49 @@ async fn restart_lost_device_context_invalidates_job_and_starts_new_authorizatio
 }
 
 #[tokio::test]
+async fn pending_authorization_from_old_configuration_is_not_reported_as_current() -> Result<()> {
+    let public = Arc::new(FakePublicOAuthStore::default());
+    let auth = Arc::new(FakeAuthorizationStore::default());
+    let tokens = Arc::new(FakeTokenStore::default());
+    let workflow = Arc::new(FakeOAuthWorkflow::default());
+    let policy =
+        http_mcp_trust_policy_for_test("00000000-0000-0000-0000-000000000741", "mcp.docs_http")?;
+    let app = test_app(
+        Some(policy.clone()),
+        workflow.clone(),
+        public.clone(),
+        auth.clone(),
+        tokens.clone(),
+        Some(oauth_operator_config()),
+    )
+    .await?;
+    app.mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+    let mut changed = oauth_operator_config();
+    changed.endpoint_url = Some("https://changed.example/rpc".into());
+    let changed_app = test_app(
+        Some(policy),
+        workflow.clone(),
+        public,
+        auth,
+        tokens,
+        Some(changed),
+    )
+    .await?;
+    let status = changed_app
+        .mcp_authorization()
+        .mcp_authorization_status_for_operator("docs_http")
+        .await?;
+    assert_eq!(
+        status.authorization_state,
+        Some(McpAuthorizationState::AuthorizationRequired)
+    );
+    assert_eq!(workflow.start_count(), 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn request_preflight_refreshes_once_when_authorization_requires_refresh() -> Result<()> {
     let workflow = Arc::new(FakeOAuthWorkflow::default());
     workflow.set_refresh_outcome(McpOAuthRefreshOutcome::Refreshed {

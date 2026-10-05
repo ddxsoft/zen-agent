@@ -2,6 +2,8 @@ Usage: zen.exe mcp [OPTIONS] <COMMAND>
 
 Commands:
   list                  
+  connect               
+  disconnect            
   inspect               
   enable                
   disable               

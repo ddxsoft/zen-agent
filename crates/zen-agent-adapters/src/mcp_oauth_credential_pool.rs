@@ -71,35 +71,48 @@ impl McpOAuthCredentialPool {
         })
     }
 
-    fn public_metadata(source: &McpOAuthCredentialSource) -> CredentialMetadataSnapshot {
+    async fn public_metadata(
+        &self,
+        source: &McpOAuthCredentialSource,
+    ) -> CredentialMetadataSnapshot {
+        let (state, reason) = match self.public_authorization(source).await {
+            Ok(_) => (CredentialState::Configured, None),
+            Err(error) => {
+                let code = error.to_string();
+                let state = if code == "mcp.operator.disabled" {
+                    CredentialState::Disabled
+                } else {
+                    CredentialState::SetupNeeded
+                };
+                let reason = if code.starts_with("mcp.authorization.")
+                    || code.starts_with("mcp.trust.")
+                    || code == "mcp.operator.disabled"
+                {
+                    code
+                } else {
+                    "credential.lookup_failed".into()
+                };
+                (state, Some(reason))
+            }
+        };
         CredentialMetadataSnapshot {
             credential_ref: source.credential_ref.clone(),
             kind: CredentialKind::BearerToken,
             scope: CredentialScope::Mcp,
             source: CredentialSource::LocalEncryptedStore,
-            state: CredentialState::SetupNeeded,
+            state,
             redaction_marker: "redacted".into(),
             missing_env_key: None,
             last_checked_at: None,
             rotation_hint: None,
-            reason_code: Some("mcp.authorization.required".into()),
+            reason_code: reason,
         }
     }
-}
-
-#[async_trait]
-impl CredentialPoolPort for McpOAuthCredentialPool {
-    async fn resolve_secret(
+    // Passive metadata reads public state only; no protected token backend access.
+    async fn public_authorization(
         &self,
-        request: CredentialLookupRequest,
-    ) -> Result<ResolvedCredentialSecret> {
-        let Some(source) = self
-            .sources
-            .iter()
-            .find(|source| source.credential_ref == request.credential_ref)
-        else {
-            return self.fallback.resolve_secret(request).await;
-        };
+        source: &McpOAuthCredentialSource,
+    ) -> Result<zen_agent_domain::McpOAuthAuthorizationRecord> {
         ensure!(source.enabled, "mcp.operator.disabled");
         if let Some(overridden) = self
             .operator
@@ -172,19 +185,34 @@ impl CredentialPoolPort for McpOAuthCredentialPool {
                 .is_none_or(|expiry| expiry > OffsetDateTime::now_utc()),
             "mcp.authorization.refresh_required"
         );
+        Ok(record)
+    }
+}
+
+#[async_trait]
+impl CredentialPoolPort for McpOAuthCredentialPool {
+    async fn resolve_secret(
+        &self,
+        request: CredentialLookupRequest,
+    ) -> Result<ResolvedCredentialSecret> {
+        let Some(source) = self
+            .sources
+            .iter()
+            .find(|source| source.credential_ref == request.credential_ref)
+        else {
+            return self.fallback.resolve_secret(request).await;
+        };
+        let record = self.public_authorization(source).await?;
         let token = self
             .tokens
-            .resolve_access_token(&binding)
+            .resolve_access_token(&record.binding)
             .await?
             .ok_or_else(|| anyhow!("credential.setup_needed"))?;
         // Recheck public state after touching the protected backend.
-        let current = self
-            .authorization
-            .current_authorization(&binding)
-            .await?
-            .ok_or_else(|| anyhow!("mcp.authorization.required"))?;
+        let current = self.public_authorization(source).await?;
         ensure!(
             current.state == McpAuthorizationState::Authorized
+                && current.binding == record.binding
                 && current.updated_at == record.updated_at,
             "mcp.authorization.required"
         );
@@ -202,7 +230,7 @@ impl CredentialPoolPort for McpOAuthCredentialPool {
             .iter()
             .find(|source| source.credential_ref == request.credential_ref)
         {
-            return Ok(Some(Self::public_metadata(source)));
+            return Ok(Some(self.public_metadata(source).await));
         }
         self.fallback.get_metadata(request).await
     }
@@ -215,7 +243,9 @@ impl CredentialPoolPort for McpOAuthCredentialPool {
             .scope
             .is_none_or(|scope| scope == CredentialScope::Mcp)
         {
-            metadata.extend(self.sources.iter().map(Self::public_metadata));
+            for source in &self.sources {
+                metadata.push(self.public_metadata(source).await);
+            }
         }
         Ok(metadata)
     }
