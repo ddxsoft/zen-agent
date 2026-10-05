@@ -15,6 +15,25 @@ use zen_agent_ports::{
 };
 
 #[tokio::test]
+async fn mcp_is_error_is_a_failed_tool_result() -> Result<()> {
+    let mcp = Arc::new(McpStdioClient::fake_for_test_with_runtime("docs",vec![],vec![],vec![],vec![FakeMcpToolOutput {raw_tool_name:"search".into(),output_json:serde_json::json!({"isError":true,"content":[{"type":"text","text":"invalid arguments"}]}).to_string()}]));
+    mcp.initialize(McpInitializeRequest {
+        server_id: "docs".into(),
+    })
+    .await?;
+    let result = McpToolExecutor::new(mcp)
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "mcp.docs.search".into(),
+            input_json: "{}".into(),
+            context: ToolExecutionContext::test_default(),
+            backend: Some(ToolBackend::Mcp),
+        })
+        .await?;
+    assert!(result.is_failed());
+    Ok(())
+}
+
+#[tokio::test]
 async fn mcp_tool_executor_invokes_raw_tool_from_normalized_name() -> Result<()> {
     let mcp = Arc::new(McpStdioClient::fake_for_test_with_runtime(
         "docs",

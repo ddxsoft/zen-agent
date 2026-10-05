@@ -378,7 +378,14 @@ impl ToolExecutorPort for McpToolExecutor {
         })
         .to_string();
 
-        Ok(ToolExecutionResult::succeeded(output_json))
+        if result.is_error {
+            Ok(ToolExecutionResult::failed_with_evidence(
+                "mcp.tool.remote_error",
+                output_json,
+            ))
+        } else {
+            Ok(ToolExecutionResult::succeeded(output_json))
+        }
     }
 }
 

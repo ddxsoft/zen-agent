@@ -73,6 +73,7 @@ fn mcp_read_and_invoke_requests_carry_runtime_bounds() {
         resource_uri: "mcp://docs/file:///README.md".to_owned(),
     };
     let invoke_result = McpInvokeToolResult {
+        is_error: false,
         output_json: serde_json::json!({ "content": [] }).to_string(),
         original_bytes: 9000,
         returned_bytes: 8192,

@@ -2,7 +2,7 @@ use anyhow::{anyhow, Result};
 
 use crate::mcp_protocol::{
     build_mcp_json_rpc_notification, build_mcp_json_rpc_request, decode_mcp_stdio_message,
-    encode_mcp_stdio_message,
+    encode_mcp_stdio_message, extract_mcp_response,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,18 +69,6 @@ impl McpStdioFraming {
     ) -> Result<serde_json::Value> {
         let response = decode_mcp_stdio_message(payload)
             .map_err(|_| anyhow!("mcp.operator.transport.protocol_invalid"))?;
-        if response.get("id") != Some(&serde_json::json!(request.request_id)) {
-            return Err(anyhow!("mcp.operator.transport.protocol_invalid"));
-        }
-        if let Some(error) = response.get("error") {
-            if error.get("code").and_then(serde_json::Value::as_i64) == Some(-32601) {
-                return Err(anyhow!("mcp.operator.transport.method_not_found"));
-            }
-            return Err(anyhow!("mcp.operator.transport.protocol_invalid"));
-        }
-        response
-            .get("result")
-            .cloned()
-            .ok_or_else(|| anyhow!("mcp.operator.transport.protocol_invalid"))
+        extract_mcp_response(response, request.request_id)
     }
 }

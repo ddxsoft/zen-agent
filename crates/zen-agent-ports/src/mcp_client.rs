@@ -67,6 +67,7 @@ pub struct McpReadResourceResult {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpInvokeToolResult {
+    pub is_error: bool,
     pub output_json: String,
     pub original_bytes: usize,
     pub returned_bytes: usize,

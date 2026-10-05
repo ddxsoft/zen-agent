@@ -63,17 +63,17 @@ async fn mcp_http_client_initializes_lists_reads_invokes_and_closes() -> Result<
         .read_resource(McpReadResourceRequest {
             server_id: "docs_http".to_owned(),
             resource_uri: "https://mcp.example.test/resources/readme".to_owned(),
-            max_result_bytes: 16,
+            max_result_bytes: 128,
         })
         .await?;
-    assert!(read.returned_bytes <= 16 || read.truncated);
+    assert!(read.returned_bytes <= 128);
 
     let invoke = client
         .invoke_tool(McpInvokeToolRequest {
             server_id: "docs_http".to_owned(),
             raw_tool_name: "search_docs".to_owned(),
             input_json: serde_json::json!({ "query": "mcp" }).to_string(),
-            max_result_bytes: 16,
+            max_result_bytes: 128,
         })
         .await?;
     assert_eq!(invoke.raw_tool_name, "search_docs");

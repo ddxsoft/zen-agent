@@ -2105,6 +2105,7 @@ impl McpClientPort for CountingMcpClient {
     async fn invoke_tool(&self, request: McpInvokeToolRequest) -> Result<McpInvokeToolResult> {
         self.invoke_count.fetch_add(1, Ordering::SeqCst);
         Ok(McpInvokeToolResult {
+            is_error: false,
             output_json: "{}".to_owned(),
             original_bytes: 2,
             returned_bytes: 2,

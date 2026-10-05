@@ -1,10 +1,75 @@
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, ensure, Result};
 use zen_agent_ports::{
     McpInvokeToolRequest, McpInvokeToolResult, McpReadResourceRequest, McpReadResourceResult,
     McpResourceDescriptor, McpToolDescriptor,
 };
 
 pub const MAX_MCP_FRAME_BYTES: usize = 128 * 1024;
+
+#[derive(Debug, Clone)]
+pub struct McpNegotiatedCapabilities {
+    pub protocol_version: String,
+    pub tools: bool,
+    pub resources: bool,
+}
+
+pub fn mcp_initialize_params(version: &str) -> serde_json::Value {
+    serde_json::json!({
+        "protocolVersion":version,"capabilities":{},
+        "clientInfo":{"name":"zen-agent","version":env!("CARGO_PKG_VERSION")}
+    })
+}
+
+pub fn negotiate_mcp_initialize(result: &serde_json::Value) -> Result<McpNegotiatedCapabilities> {
+    let version = result
+        .get("protocolVersion")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| anyhow!("mcp.operator.transport.protocol_invalid"))?;
+    ensure!(
+        matches!(version, "2025-06-18" | "2024-11-05"),
+        "mcp.operator.transport.protocol_invalid"
+    );
+    let info = result
+        .get("serverInfo")
+        .ok_or_else(|| anyhow!("mcp.operator.transport.protocol_invalid"))?;
+    ensure!(
+        info.get("name")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|name| !name.is_empty())
+            && info
+                .get("version")
+                .and_then(serde_json::Value::as_str)
+                .is_some(),
+        "mcp.operator.transport.protocol_invalid"
+    );
+    let caps = result
+        .get("capabilities")
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| anyhow!("mcp.operator.transport.protocol_invalid"))?;
+    ensure!(
+        caps.get("tools").is_none_or(serde_json::Value::is_object)
+            && caps
+                .get("resources")
+                .is_none_or(serde_json::Value::is_object),
+        "mcp.operator.transport.protocol_invalid"
+    );
+    Ok(McpNegotiatedCapabilities {
+        protocol_version: version.to_owned(),
+        tools: caps.contains_key("tools"),
+        resources: caps.contains_key("resources"),
+    })
+}
+
+pub fn extract_mcp_response(
+    response: serde_json::Value,
+    expected_id: u64,
+) -> Result<serde_json::Value> {
+    ensure!(
+        response.get("id").and_then(serde_json::Value::as_u64) == Some(expected_id),
+        "mcp.operator.transport.protocol_invalid"
+    );
+    extract_mcp_json_rpc_result(response)
+}
 
 pub fn encode_mcp_stdio_message(value: &serde_json::Value) -> Result<Vec<u8>> {
     let body = serde_json::to_vec(value)?;
@@ -56,8 +121,22 @@ pub fn build_mcp_json_rpc_notification(
 }
 
 pub fn extract_mcp_json_rpc_result(response: serde_json::Value) -> Result<serde_json::Value> {
+    ensure!(
+        response.get("jsonrpc").and_then(serde_json::Value::as_str) == Some("2.0")
+            && response
+                .get("id")
+                .and_then(serde_json::Value::as_u64)
+                .is_some()
+            && response.get("result").is_some() != response.get("error").is_some(),
+        "mcp.operator.transport.protocol_invalid"
+    );
     if let Some(error) = response.get("error") {
-        return Err(anyhow!("MCP JSON-RPC error: {error}"));
+        let code = error.get("code").and_then(serde_json::Value::as_i64);
+        return Err(anyhow!(if code == Some(-32601) {
+            "mcp.operator.transport.method_not_found"
+        } else {
+            "mcp.operator.transport.protocol_invalid"
+        }));
     }
     response
         .get("result")
@@ -130,7 +209,7 @@ pub fn map_mcp_resource_read_result(
     request: &McpReadResourceRequest,
 ) -> Result<McpReadResourceResult> {
     let (content_json, original_bytes, returned_bytes, truncated) =
-        bound_mcp_json_output(result.to_string(), request.max_result_bytes);
+        bound_mcp_json_output(result.to_string(), request.max_result_bytes)?;
     Ok(McpReadResourceResult {
         content_json,
         original_bytes,
@@ -145,9 +224,14 @@ pub fn map_mcp_tool_call_result(
     result: serde_json::Value,
     request: &McpInvokeToolRequest,
 ) -> Result<McpInvokeToolResult> {
+    let is_error = result
+        .get("isError")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
     let (output_json, original_bytes, returned_bytes, truncated) =
-        bound_mcp_json_output(result.to_string(), request.max_result_bytes);
+        bound_mcp_json_output(result.to_string(), request.max_result_bytes)?;
     Ok(McpInvokeToolResult {
+        is_error,
         output_json,
         original_bytes,
         returned_bytes,
@@ -157,32 +241,64 @@ pub fn map_mcp_tool_call_result(
     })
 }
 
-pub fn bound_mcp_json_output(raw: String, max_result_bytes: usize) -> (String, usize, usize, bool) {
+pub fn bound_mcp_json_output(
+    raw: String,
+    max_result_bytes: usize,
+) -> Result<(String, usize, usize, bool)> {
     let original_bytes = raw.len();
-    if max_result_bytes == 0 {
-        let bounded = serde_json::json!({
+    if original_bytes <= max_result_bytes {
+        return Ok((raw, original_bytes, original_bytes, false));
+    }
+    let envelope = |end: usize| {
+        serde_json::json!({
             "contract_kind": "mcp_output_truncated",
-            "content_prefix": "",
+            "content_prefix": &raw[..end],
             "truncated": true
         })
-        .to_string();
-        let returned_bytes = bounded.len();
-        return (bounded, original_bytes, returned_bytes, true);
+        .to_string()
+    };
+    ensure!(
+        envelope(0).len() <= max_result_bytes,
+        "mcp.output_budget_too_small"
+    );
+    let (mut low, mut high) = (0, raw.len().min(max_result_bytes));
+    while low < high {
+        let mut mid = low + (high - low).div_ceil(2);
+        while !raw.is_char_boundary(mid) {
+            mid -= 1;
+        }
+        if mid <= low {
+            break;
+        }
+        if envelope(mid).len() <= max_result_bytes {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
     }
-    if original_bytes <= max_result_bytes {
-        return (raw, original_bytes, original_bytes, false);
-    }
-
-    let mut end = max_result_bytes.min(raw.len());
-    while !raw.is_char_boundary(end) {
-        end -= 1;
-    }
-    let bounded = serde_json::json!({
-        "contract_kind": "mcp_output_truncated",
-        "content_prefix": &raw[..end],
-        "truncated": true
-    })
-    .to_string();
+    let bounded = envelope(low);
     let returned_bytes = bounded.len();
-    (bounded, original_bytes, returned_bytes, true)
+    Ok((bounded, original_bytes, returned_bytes, true))
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    #[test]
+    fn negotiates_only_supported_versions_and_declared_capabilities() {
+        let params = mcp_initialize_params("2025-06-18");
+        assert_eq!(params["capabilities"], serde_json::json!({}));
+        let mut result = serde_json::json!({"protocolVersion":"2025-06-18","serverInfo":{"name":"fixture","version":"1"},"capabilities":{"tools":{}}});
+        let caps = negotiate_mcp_initialize(&result).unwrap();
+        assert!(caps.tools && !caps.resources);
+        result["protocolVersion"] = serde_json::json!("2099-01-01");
+        assert!(negotiate_mcp_initialize(&result).is_err());
+        assert!(
+            negotiate_mcp_initialize(&serde_json::json!({"protocolVersion":"2024-11-05"})).is_err()
+        );
+        assert!(
+            extract_mcp_response(serde_json::json!({"jsonrpc":"2.0","id":2,"result":{}}), 1)
+                .is_err()
+        );
+    }
 }

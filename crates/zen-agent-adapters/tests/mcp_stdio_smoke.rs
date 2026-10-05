@@ -205,11 +205,11 @@ async fn fake_transport_preserves_catalog_and_bounded_result_contracts() -> Resu
         }],
         vec![FakeMcpResourceContent {
             uri: "fixture://readme".to_owned(),
-            content_json: serde_json::json!({"text":"abcdef"}).to_string(),
+            content_json: serde_json::json!({"text":"abcdef".repeat(64)}).to_string(),
         }],
         vec![FakeMcpToolOutput {
             raw_tool_name: "search_docs".to_owned(),
-            output_json: serde_json::json!({"matches":["abcdef"]}).to_string(),
+            output_json: serde_json::json!({"matches":["abcdef".repeat(64)]}).to_string(),
         }],
     );
     assert_eq!(
@@ -244,7 +244,7 @@ async fn fake_transport_preserves_catalog_and_bounded_result_contracts() -> Resu
             .read_resource(McpReadResourceRequest {
                 server_id: "docs".to_owned(),
                 resource_uri: "fixture://readme".to_owned(),
-                max_result_bytes: 10,
+                max_result_bytes: 128,
             })
             .await?
             .truncated
@@ -255,7 +255,7 @@ async fn fake_transport_preserves_catalog_and_bounded_result_contracts() -> Resu
                 server_id: "docs".to_owned(),
                 raw_tool_name: "search_docs".to_owned(),
                 input_json: "{}".to_owned(),
-                max_result_bytes: 16,
+                max_result_bytes: 128,
             })
             .await?
             .truncated

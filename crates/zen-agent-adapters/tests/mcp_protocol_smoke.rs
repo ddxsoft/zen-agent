@@ -7,6 +7,54 @@ use zen_agent_adapters::{
 use zen_agent_ports::{McpInvokeToolRequest, McpReadResourceRequest};
 
 #[test]
+fn rejects_invalid_rpc_envelopes_and_tiny_output_budget() {
+    for response in [
+        serde_json::json!({"result":{}}),
+        serde_json::json!({"jsonrpc":"1.0","id":1,"result":{}}),
+        serde_json::json!({"jsonrpc":"2.0","id":1,"result":{},"error":{"code":-1}}),
+        serde_json::json!({"jsonrpc":"2.0","id":null,"result":{}}),
+    ] {
+        assert!(extract_mcp_json_rpc_result_for_test(response).is_err());
+    }
+    let request = McpInvokeToolRequest {
+        server_id: "docs".into(),
+        raw_tool_name: "search".into(),
+        input_json: "{}".into(),
+        max_result_bytes: 12,
+    };
+    assert!(map_mcp_tool_call_result_for_test(
+        serde_json::json!({"content":[{"text":"x".repeat(512)}]}),
+        &request
+    )
+    .is_err());
+}
+
+#[test]
+fn final_output_budget_includes_utf8_and_escaped_truncation_envelope() -> Result<()> {
+    let raw = serde_json::json!({"content":[{"text":"\"中文\n\\".repeat(512)}]});
+    for budget in [96, 128, 256, 1024] {
+        let result = map_mcp_tool_call_result_for_test(
+            raw.clone(),
+            &McpInvokeToolRequest {
+                server_id: "docs".into(),
+                raw_tool_name: "search".into(),
+                input_json: "{}".into(),
+                max_result_bytes: budget,
+            },
+        )?;
+        assert!(result.truncated);
+        assert_eq!(result.returned_bytes, result.output_json.len());
+        assert!(
+            result.returned_bytes <= budget,
+            "{} exceeds {budget}",
+            result.returned_bytes
+        );
+        let _: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn mcp_protocol_builds_json_rpc_requests_and_extracts_results() -> Result<()> {
     let request =
         build_mcp_json_rpc_request_for_test(1, "tools/list", serde_json::json!({ "cursor": null }));
@@ -48,26 +96,26 @@ fn mcp_protocol_maps_tools_resources_and_bounded_outputs() -> Result<()> {
     assert_eq!(resources[0].content_type.as_deref(), Some("text/markdown"));
 
     let read = map_mcp_resource_read_result_for_test(
-        serde_json::json!({ "contents": [{ "text": "abcdef" }] }),
+        serde_json::json!({ "contents": [{ "text": "abcdef".repeat(64) }] }),
         &McpReadResourceRequest {
             server_id: "docs_http".to_owned(),
             resource_uri: "https://mcp.example.test/resources/readme".to_owned(),
-            max_result_bytes: 12,
+            max_result_bytes: 128,
         },
     )?;
     assert_eq!(read.server_id, "docs_http");
-    assert!(read.returned_bytes <= 12 || read.truncated);
+    assert!(read.truncated && read.returned_bytes <= 128);
 
     let tool = map_mcp_tool_call_result_for_test(
-        serde_json::json!({ "content": [{ "type": "text", "text": "abcdef" }] }),
+        serde_json::json!({ "content": [{ "type": "text", "text": "abcdef".repeat(64) }] }),
         &McpInvokeToolRequest {
             server_id: "docs_http".to_owned(),
             raw_tool_name: "search_docs".to_owned(),
             input_json: "{}".to_owned(),
-            max_result_bytes: 12,
+            max_result_bytes: 128,
         },
     )?;
     assert_eq!(tool.raw_tool_name, "search_docs");
-    assert!(tool.returned_bytes <= 12 || tool.truncated);
+    assert!(tool.truncated && tool.returned_bytes <= 128);
     Ok(())
 }

@@ -213,7 +213,7 @@ impl McpClientPort for McpStdioClient {
                 .find(|content| content.uri == request.resource_uri)
                 .ok_or_else(|| anyhow!("unknown MCP resource: {}", request.resource_uri))?;
             let (content_json, original_bytes, returned_bytes, truncated) =
-                bound_mcp_json_output(content.content_json.clone(), request.max_result_bytes);
+                bound_mcp_json_output(content.content_json.clone(), request.max_result_bytes)?;
             return Ok(McpReadResourceResult {
                 content_json,
                 original_bytes,
@@ -242,8 +242,12 @@ impl McpClientPort for McpStdioClient {
                 .find(|output| output.raw_tool_name == request.raw_tool_name)
                 .ok_or_else(|| anyhow!("unknown MCP tool: {}", request.raw_tool_name))?;
             let (output_json, original_bytes, returned_bytes, truncated) =
-                bound_mcp_json_output(output.output_json.clone(), request.max_result_bytes);
+                bound_mcp_json_output(output.output_json.clone(), request.max_result_bytes)?;
             return Ok(McpInvokeToolResult {
+                is_error: serde_json::from_str::<serde_json::Value>(&output.output_json)?
+                    .get("isError")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false),
                 output_json,
                 original_bytes,
                 returned_bytes,

@@ -72,6 +72,7 @@ impl McpClientPort for CountingClient {
     async fn invoke_tool(&self, request: McpInvokeToolRequest) -> Result<McpInvokeToolResult> {
         self.called();
         Ok(McpInvokeToolResult {
+            is_error: false,
             output_json: "{}".to_owned(),
             original_bytes: 2,
             returned_bytes: 2,
