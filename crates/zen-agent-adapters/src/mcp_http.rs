@@ -1,24 +1,29 @@
+use crate::mcp_protocol::{
+    build_mcp_json_rpc_notification, build_mcp_json_rpc_request, extract_mcp_response,
+    map_mcp_resource_read_result, map_mcp_resources_list_result, map_mcp_tool_call_result,
+    map_mcp_tools_list_result, mcp_initialize_params, negotiate_mcp_initialize,
+    McpNegotiatedCapabilities,
+};
+use crate::{
+    mcp_auth::resolve_mcp_request_headers, mcp_pagination::CatalogPageBudget,
+    mcp_sse_parser::SseParser, McpHeaderBinding,
+};
+use anyhow::{anyhow, ensure, Result};
+use async_trait::async_trait;
+use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
-
-use anyhow::{anyhow, Result};
-use async_trait::async_trait;
-use zen_agent_domain::McpConnectionState;
 use zen_agent_ports::{
     CredentialPoolPort, McpClientPort, McpConnectionStatus, McpInitializeRequest,
     McpInvokeToolRequest, McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest,
     McpReadResourceRequest, McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
 };
-
-use crate::mcp_auth::resolve_mcp_request_headers;
-use crate::mcp_protocol::{
-    build_mcp_json_rpc_request, extract_mcp_json_rpc_result, map_mcp_resource_read_result,
-    map_mcp_resources_list_result, map_mcp_tool_call_result, map_mcp_tools_list_result,
-};
-use crate::McpHeaderBinding;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpHttpServerConfig {
@@ -29,226 +34,408 @@ pub struct McpHttpServerConfig {
     pub request_timeout_secs: u64,
     pub max_response_bytes: u64,
 }
-
+#[derive(Clone, Default)]
+struct HttpSession {
+    session_id: Option<String>,
+    capabilities: Option<McpNegotiatedCapabilities>,
+}
 #[derive(Clone)]
 pub struct McpHttpClient {
     configs: Arc<BTreeMap<String, McpHttpServerConfig>>,
+    clients: Arc<BTreeMap<String, reqwest::Client>>,
     statuses: Arc<Mutex<BTreeMap<String, McpConnectionStatus>>>,
-    client: reqwest::Client,
+    sessions: Arc<Mutex<BTreeMap<String, HttpSession>>>,
+    gates: Arc<BTreeMap<String, tokio::sync::Mutex<()>>>,
+    next_id: Arc<AtomicU64>,
     credential_pool: Arc<dyn CredentialPoolPort>,
 }
-
 impl McpHttpClient {
     pub fn new(
         configs: Vec<McpHttpServerConfig>,
         credential_pool: Arc<dyn CredentialPoolPort>,
     ) -> Result<Self> {
-        let connect_timeout_secs = configs
-            .iter()
-            .map(|config| config.connect_timeout_secs)
-            .min()
-            .unwrap_or(5);
-        let request_timeout_secs = configs
-            .iter()
-            .map(|config| config.request_timeout_secs)
-            .min()
-            .unwrap_or(30);
-        let client = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(connect_timeout_secs))
-            .timeout(Duration::from_secs(request_timeout_secs))
-            .build()?;
+        let mut clients = BTreeMap::new();
+        let mut gates = BTreeMap::new();
+        let mut indexed = BTreeMap::new();
+        for config in configs {
+            ensure!(
+                config.connect_timeout_secs > 0
+                    && config.request_timeout_secs > 0
+                    && config.max_response_bytes > 0,
+                "mcp.config.invalid_timeout_or_bound"
+            );
+            let client = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(Duration::from_secs(config.connect_timeout_secs))
+                .timeout(Duration::from_secs(config.request_timeout_secs))
+                .build()?;
+            clients.insert(config.server_id.clone(), client);
+            gates.insert(config.server_id.clone(), tokio::sync::Mutex::new(()));
+            ensure!(
+                indexed.insert(config.server_id.clone(), config).is_none(),
+                "mcp.config.duplicate_server"
+            );
+        }
         Ok(Self {
-            configs: Arc::new(
-                configs
-                    .into_iter()
-                    .map(|config| (config.server_id.clone(), config))
-                    .collect(),
-            ),
+            configs: Arc::new(indexed),
+            clients: Arc::new(clients),
             statuses: Arc::new(Mutex::new(BTreeMap::new())),
-            client,
+            sessions: Arc::new(Mutex::new(BTreeMap::new())),
+            gates: Arc::new(gates),
+            next_id: Arc::new(AtomicU64::new(1)),
             credential_pool,
         })
     }
-
-    fn config(&self, server_id: &str) -> Result<&McpHttpServerConfig> {
+    fn config(&self, id: &str) -> Result<&McpHttpServerConfig> {
         self.configs
-            .get(server_id)
-            .ok_or_else(|| anyhow!("unknown MCP server: {server_id}"))
+            .get(id)
+            .ok_or_else(|| anyhow!("unknown MCP server: {id}"))
     }
-
-    fn configured_status(&self, server_id: &str) -> Result<McpConnectionStatus> {
-        self.config(server_id)?;
+    fn gate(&self, id: &str) -> Result<&tokio::sync::Mutex<()>> {
+        self.gates
+            .get(id)
+            .ok_or_else(|| anyhow!("unknown MCP server: {id}"))
+    }
+    fn configured_status(&self, id: &str) -> Result<McpConnectionStatus> {
+        self.config(id)?;
         Ok(self
             .statuses
             .lock()
-            .expect("mcp http status mutex")
-            .get(server_id)
+            .expect("mcp status")
+            .get(id)
             .cloned()
             .unwrap_or_else(|| McpConnectionStatus {
-                server_id: server_id.to_owned(),
-                state: McpConnectionState::NotStarted.as_str().to_owned(),
-                message: "not initialized".to_owned(),
+                server_id: id.into(),
+                state: "not_started".into(),
+                message: "not initialized".into(),
             }))
     }
-
     fn set_status(&self, status: McpConnectionStatus) {
         self.statuses
             .lock()
-            .expect("mcp http status mutex")
+            .expect("mcp status")
             .insert(status.server_id.clone(), status);
     }
-
-    async fn send_json_rpc(
+    fn capabilities(&self, id: &str) -> Result<McpNegotiatedCapabilities> {
+        self.config(id)?;
+        ensure!(
+            self.configured_status(id)?.state == "ready",
+            "MCP server is not initialized"
+        );
+        self.sessions
+            .lock()
+            .expect("mcp sessions")
+            .get(id)
+            .and_then(|session| session.capabilities.clone())
+            .ok_or_else(|| anyhow!("MCP server is not initialized"))
+    }
+    async fn request_builder(
         &self,
-        server_id: &str,
-        method: &str,
-        params: serde_json::Value,
-    ) -> Result<serde_json::Value> {
-        let config = self.config(server_id)?;
+        id: &str,
+        method: reqwest::Method,
+    ) -> Result<reqwest::RequestBuilder> {
+        let config = self.config(id)?;
         let headers =
             resolve_mcp_request_headers(self.credential_pool.as_ref(), &config.header_bindings)
                 .await?;
-        let response = self
-            .client
-            .post(&config.endpoint_url)
+        let session = self
+            .sessions
+            .lock()
+            .expect("mcp sessions")
+            .get(id)
+            .cloned()
+            .unwrap_or_default();
+        let mut builder = self.clients[id]
+            .request(method, &config.endpoint_url)
             .headers(headers)
-            .json(&build_mcp_json_rpc_request(1, method, params))
-            .send()
-            .await?;
-        let status = response.status();
-        if status == reqwest::StatusCode::UNAUTHORIZED {
-            return Err(anyhow!("MCP HTTP unauthorized"));
+            .header(
+                reqwest::header::ACCEPT,
+                "application/json, text/event-stream",
+            );
+        if let Some(session_id) = session.session_id {
+            builder = builder.header("MCP-Session-Id", session_id);
         }
-        if !status.is_success() {
-            return Err(anyhow!("MCP HTTP request failed with status {status}"));
+        if let Some(caps) = session.capabilities {
+            builder = builder.header("MCP-Protocol-Version", caps.protocol_version);
         }
-        let body = response.text().await?;
-        if body.len() as u64 > config.max_response_bytes {
-            return Err(anyhow!("MCP HTTP response exceeds configured bound"));
-        }
-        let response_json: serde_json::Value = serde_json::from_str(&body)
-            .map_err(|error| anyhow!("MCP HTTP protocol_invalid: {error}"))?;
-        extract_mcp_json_rpc_result(response_json).map_err(|_| anyhow!("MCP HTTP protocol invalid"))
+        Ok(builder)
     }
-
-    fn ensure_ready(&self, server_id: &str) -> Result<()> {
-        let status = self.configured_status(server_id)?;
-        if status.state != McpConnectionState::Ready.as_str() {
-            return Err(anyhow!("MCP server is not initialized"));
+    async fn send_json_rpc(&self, id: &str, method: &str, params: Value) -> Result<Value> {
+        let request_id = self
+            .next_id
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .map_err(|_| anyhow!("mcp.operator.transport.protocol_invalid"))?;
+        let mut response = self
+            .request_builder(id, reqwest::Method::POST)
+            .await?
+            .json(&build_mcp_json_rpc_request(request_id, method, params))
+            .send()
+            .await
+            .map_err(http_network_error)?;
+        check_status(response.status())?;
+        if method == "initialize" {
+            if let Some(value) = response.headers().get("MCP-Session-Id") {
+                let value = value
+                    .to_str()
+                    .map_err(|_| anyhow!("mcp.operator.transport.protocol_invalid"))?;
+                ensure!(
+                    !value.is_empty()
+                        && value.len() <= 1024
+                        && value.bytes().all(|byte| (0x21..=0x7e).contains(&byte)),
+                    "mcp.operator.transport.protocol_invalid"
+                );
+                self.sessions
+                    .lock()
+                    .expect("mcp sessions")
+                    .entry(id.into())
+                    .or_default()
+                    .session_id = Some(value.into());
+            }
+        }
+        let limit = self.config(id)?.max_response_bytes;
+        ensure!(
+            !response.content_length().is_some_and(|size| size > limit),
+            "mcp.operator.transport.response_too_large"
+        );
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim();
+        let is_sse = content_type == "text/event-stream";
+        ensure!(
+            is_sse || content_type == "application/json",
+            "mcp.operator.transport.protocol_invalid"
+        );
+        let mut bytes = Vec::new();
+        let mut received = 0u64;
+        let mut parser = SseParser::new(limit)?;
+        while let Some(chunk) = response.chunk().await.map_err(http_network_error)? {
+            received = received
+                .checked_add(chunk.len() as u64)
+                .ok_or_else(|| anyhow!("mcp.operator.transport.response_too_large"))?;
+            ensure!(
+                received <= limit,
+                "mcp.operator.transport.response_too_large"
+            );
+            if is_sse {
+                for event in parser.push(&chunk)? {
+                    ensure!(
+                        event.event_type == "message",
+                        "mcp.operator.transport.protocol_invalid"
+                    );
+                    let value: Value = serde_json::from_str(&event.data)
+                        .map_err(|_| anyhow!("mcp.operator.transport.protocol_invalid"))?;
+                    if value.get("id").is_none() {
+                        ensure!(
+                            value["jsonrpc"] == "2.0"
+                                && value.get("method").and_then(Value::as_str).is_some(),
+                            "mcp.operator.transport.protocol_invalid"
+                        );
+                        continue;
+                    }
+                    return extract_mcp_response(value, request_id);
+                }
+            } else {
+                bytes.extend_from_slice(&chunk);
+            }
+        }
+        ensure!(!is_sse, "mcp.operator.transport.protocol_invalid");
+        extract_mcp_response(
+            serde_json::from_slice(&bytes)
+                .map_err(|_| anyhow!("mcp.operator.transport.protocol_invalid"))?,
+            request_id,
+        )
+    }
+    async fn initialized_notification(&self, id: &str) -> Result<()> {
+        let mut response = self
+            .request_builder(id, reqwest::Method::POST)
+            .await?
+            .json(&build_mcp_json_rpc_notification(
+                "notifications/initialized",
+                json!({}),
+            ))
+            .send()
+            .await
+            .map_err(http_network_error)?;
+        check_status(response.status())?;
+        let mut received = 0u64;
+        while let Some(chunk) = response.chunk().await.map_err(http_network_error)? {
+            received += chunk.len() as u64;
+            ensure!(
+                received <= self.config(id)?.max_response_bytes,
+                "mcp.operator.transport.response_too_large"
+            );
+            ensure!(
+                chunk.iter().all(u8::is_ascii_whitespace),
+                "mcp.operator.transport.protocol_invalid"
+            );
         }
         Ok(())
     }
-}
-
-#[async_trait]
-impl McpClientPort for McpHttpClient {
-    async fn initialize(&self, request: McpInitializeRequest) -> Result<McpConnectionStatus> {
-        let result = self
-            .send_json_rpc(&request.server_id, "initialize", serde_json::json!({}))
-            .await;
-        match result {
-            Ok(_) => {
-                let status = McpConnectionStatus {
-                    server_id: request.server_id,
-                    state: McpConnectionState::Ready.as_str().to_owned(),
-                    message: "MCP HTTP server initialized".to_owned(),
-                };
-                self.set_status(status.clone());
-                Ok(status)
-            }
-            Err(error) => {
-                if error.to_string().contains("unknown MCP server") {
-                    return Err(error);
-                }
-                let normalized = normalize_http_mcp_error(&error);
-                let status = McpConnectionStatus {
-                    server_id: request.server_id,
-                    state: McpConnectionState::Degraded.as_str().to_owned(),
-                    message: normalized.to_string(),
-                };
-                self.set_status(status);
-                Err(normalized)
+    async fn list_pages(&self, id: &str, method: &str, field: &str) -> Result<Vec<Value>> {
+        let mut budget = CatalogPageBudget::default();
+        let mut values = vec![];
+        let mut params = json!({});
+        loop {
+            let result = self.send_json_rpc(id, method, params).await?;
+            let page = result
+                .get(field)
+                .and_then(Value::as_array)
+                .ok_or_else(|| anyhow!("mcp.operator.transport.protocol_invalid"))?;
+            let cursor = budget.observe(&result, page.len())?;
+            values.extend(page.iter().cloned());
+            match cursor {
+                Some(cursor) => params = json!({"cursor":cursor}),
+                None => return Ok(values),
             }
         }
     }
-
-    async fn list_tools(&self, request: McpListToolsRequest) -> Result<Vec<McpToolDescriptor>> {
-        self.ensure_ready(&request.server_id)?;
-        let result = self
-            .send_json_rpc(&request.server_id, "tools/list", serde_json::json!({}))
-            .await?;
-        map_mcp_tools_list_result(result)
+}
+#[async_trait]
+impl McpClientPort for McpHttpClient {
+    async fn initialize(&self, request: McpInitializeRequest) -> Result<McpConnectionStatus> {
+        let id = &request.server_id;
+        let _guard = self.gate(id)?.lock().await;
+        if self.capabilities(id).is_ok() {
+            return self.configured_status(id);
+        }
+        self.sessions.lock().expect("mcp sessions").remove(id);
+        let result = async {
+            let result = self
+                .send_json_rpc(id, "initialize", mcp_initialize_params("2025-06-18"))
+                .await?;
+            let caps = negotiate_mcp_initialize(&result)?;
+            self.sessions
+                .lock()
+                .expect("mcp sessions")
+                .entry(id.clone())
+                .or_default()
+                .capabilities = Some(caps);
+            self.initialized_notification(id).await
+        }
+        .await;
+        let status = McpConnectionStatus {
+            server_id: id.clone(),
+            state: if result.is_ok() { "ready" } else { "degraded" }.into(),
+            message: if result.is_ok() {
+                "MCP HTTP server initialized".into()
+            } else {
+                normalize_http_mcp_error(result.as_ref().unwrap_err()).to_string()
+            },
+        };
+        self.set_status(status.clone());
+        if let Err(error) = result {
+            self.sessions.lock().expect("mcp sessions").remove(id);
+            return Err(normalize_http_mcp_error(&error));
+        }
+        Ok(status)
     }
-
+    async fn list_tools(&self, request: McpListToolsRequest) -> Result<Vec<McpToolDescriptor>> {
+        let id = &request.server_id;
+        let _guard = self.gate(id)?.lock().await;
+        if !self.capabilities(id)?.tools {
+            return Ok(vec![]);
+        }
+        map_mcp_tools_list_result(json!({"tools":self.list_pages(id,"tools/list","tools").await?}))
+    }
     async fn list_resources(
         &self,
         request: McpListResourcesRequest,
     ) -> Result<Vec<McpResourceDescriptor>> {
-        self.ensure_ready(&request.server_id)?;
-        let result = self
-            .send_json_rpc(&request.server_id, "resources/list", serde_json::json!({}))
-            .await?;
-        map_mcp_resources_list_result(result)
+        let id = &request.server_id;
+        let _guard = self.gate(id)?.lock().await;
+        if !self.capabilities(id)?.resources {
+            return Ok(vec![]);
+        }
+        map_mcp_resources_list_result(
+            json!({"resources":self.list_pages(id,"resources/list","resources").await?}),
+        )
     }
-
     async fn read_resource(
         &self,
         request: McpReadResourceRequest,
     ) -> Result<McpReadResourceResult> {
-        self.ensure_ready(&request.server_id)?;
-        let result = self
-            .send_json_rpc(
-                &request.server_id,
-                "resources/read",
-                serde_json::json!({ "uri": request.resource_uri }),
-            )
-            .await?;
-        map_mcp_resource_read_result(result, &request)
+        let id = &request.server_id;
+        let _guard = self.gate(id)?.lock().await;
+        ensure!(
+            self.capabilities(id)?.resources,
+            "mcp.capability_not_supported"
+        );
+        map_mcp_resource_read_result(
+            self.send_json_rpc(id, "resources/read", json!({"uri":request.resource_uri}))
+                .await?,
+            &request,
+        )
     }
-
     async fn invoke_tool(&self, request: McpInvokeToolRequest) -> Result<McpInvokeToolResult> {
-        self.ensure_ready(&request.server_id)?;
-        let input_json: serde_json::Value = serde_json::from_str(&request.input_json)?;
-        let result = self
-            .send_json_rpc(
-                &request.server_id,
+        let id = &request.server_id;
+        let _guard = self.gate(id)?.lock().await;
+        ensure!(self.capabilities(id)?.tools, "mcp.capability_not_supported");
+        let arguments: Value = serde_json::from_str(&request.input_json)?;
+        map_mcp_tool_call_result(
+            self.send_json_rpc(
+                id,
                 "tools/call",
-                serde_json::json!({ "name": request.raw_tool_name, "arguments": input_json }),
+                json!({"name":request.raw_tool_name,"arguments":arguments}),
             )
-            .await?;
-        map_mcp_tool_call_result(result, &request)
+            .await?,
+            &request,
+        )
     }
-
-    async fn connection_status(&self, server_id: &str) -> Result<McpConnectionStatus> {
-        self.configured_status(server_id)
+    async fn connection_status(&self, id: &str) -> Result<McpConnectionStatus> {
+        self.configured_status(id)
     }
-
-    async fn close(&self, server_id: &str) -> Result<()> {
-        self.config(server_id)?;
-        self.statuses
-            .lock()
-            .expect("mcp http status mutex")
-            .remove(server_id);
-        Ok(())
+    async fn close(&self, id: &str) -> Result<()> {
+        let _guard = self.gate(id)?.lock().await;
+        let session = self.sessions.lock().expect("mcp sessions").get(id).cloned();
+        let result = async {
+            if session.is_some_and(|session| session.session_id.is_some()) {
+                let response = self
+                    .request_builder(id, reqwest::Method::DELETE)
+                    .await?
+                    .send()
+                    .await
+                    .map_err(http_network_error)?;
+                if !matches!(response.status().as_u16(), 404 | 405 | 501) {
+                    check_status(response.status())?;
+                }
+            }
+            Ok(())
+        }
+        .await;
+        self.sessions.lock().expect("mcp sessions").remove(id);
+        self.statuses.lock().expect("mcp status").remove(id);
+        result
     }
 }
-
+fn check_status(status: reqwest::StatusCode) -> Result<()> {
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(anyhow!("mcp.operator.transport.unauthorized"));
+    }
+    ensure!(status.is_success(), "mcp.operator.transport.connect_failed");
+    Ok(())
+}
+fn http_network_error(error: reqwest::Error) -> anyhow::Error {
+    if error.is_timeout() {
+        anyhow!("mcp.operator.transport.timeout")
+    } else {
+        normalize_http_mcp_error(&error.into())
+    }
+}
 fn normalize_http_mcp_error(error: &anyhow::Error) -> anyhow::Error {
     let message = error.to_string().to_ascii_lowercase();
-    if message.contains("mcp.operator.credential.missing") {
+    if message.starts_with("mcp.") || message.starts_with("credential.") {
         anyhow!(error.to_string())
-    } else if message.contains("credential.disabled") {
-        anyhow!("credential.disabled")
-    } else if message.contains("401") || message.contains("unauthorized") {
-        anyhow!("mcp.operator.transport.unauthorized")
     } else if message.contains("timeout") {
         anyhow!("mcp.operator.transport.timeout")
     } else if message.contains("tls") || message.contains("certificate") {
         anyhow!("mcp.operator.transport.tls_failed")
-    } else if message.contains("missing mcp json-rpc result")
-        || message.contains("protocol")
-        || message.contains("json")
-    {
+    } else if message.contains("protocol") || message.contains("json") {
         anyhow!("mcp.operator.transport.protocol_invalid")
     } else {
         anyhow!("mcp.operator.transport.connect_failed")

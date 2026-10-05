@@ -18,7 +18,7 @@ async fn mcp_resource_read_returns_bounded_audit_snapshot() -> Result<()> {
             server_id: "docs".to_owned(),
             resource_uri: "mcp://docs/file:///README.md".to_owned(),
             allowed_uri_prefixes: vec!["mcp://docs/file:///".to_owned()],
-            max_result_bytes: 64,
+            max_result_bytes: 128,
         })
         .await?;
 
@@ -28,7 +28,7 @@ async fn mcp_resource_read_returns_bounded_audit_snapshot() -> Result<()> {
         "mcp://docs/file:///README.md"
     );
     assert_eq!(snapshot.outcome, "SUCCEEDED");
-    assert!(snapshot.returned_bytes <= 64 || snapshot.truncated);
+    assert!(snapshot.returned_bytes <= 128);
     assert_eq!(snapshot.reason_code, "mcp.resource.read_succeeded");
     assert_eq!(
         snapshot.truncation_reason_code.as_deref(),

@@ -300,7 +300,7 @@ async fn read_http_json_rpc_request(
                     .then(|| value.trim().parse::<usize>())
             })
             .transpose()?
-            .ok_or_else(|| anyhow!("missing content length"))?;
+            .unwrap_or(0);
         let request_length = header_end + 4 + content_length;
         if buffer.len() < request_length {
             continue;
@@ -309,12 +309,19 @@ async fn read_http_json_rpc_request(
         let (headers, body) = request
             .split_once("\r\n\r\n")
             .ok_or_else(|| anyhow!("missing request body"))?;
-        let body = serde_json::from_str(body)?;
+        let body = if content_length == 0 {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_str(body)?
+        };
         return Ok((headers.to_owned(), body));
     }
 }
 
 fn fixture_response(mode: FixtureMode, headers: String, request: serde_json::Value) -> String {
+    if headers.starts_with("DELETE ") {
+        return http_response(405, "Method Not Allowed", String::new());
+    }
     match mode {
         FixtureMode::Unauthorized => {
             http_response(401, "Unauthorized", "MCP HTTP unauthorized".to_owned())
@@ -343,8 +350,19 @@ fn fixture_response(mode: FixtureMode, headers: String, request: serde_json::Val
                 .get("method")
                 .and_then(|value| value.as_str())
                 .unwrap_or_default();
+            if method == "notifications/initialized" {
+                assert!(request.get("id").is_none());
+                return http_response(202, "Accepted", String::new());
+            }
+            if method == "initialize" {
+                assert_eq!(request["params"]["protocolVersion"], "2025-06-18");
+                assert_eq!(request["params"]["capabilities"], serde_json::json!({}));
+                assert!(request["params"]["clientInfo"]["name"].is_string());
+            }
             let result = match method {
-                "initialize" => serde_json::json!({"protocolVersion":"2024-11-05"}),
+                "initialize" => {
+                    serde_json::json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{},"resources":{}},"serverInfo":{"name":"fixture","version":"1"}})
+                }
                 "tools/list" => serde_json::json!({"tools":[{
                     "name":"search_docs",
                     "description":"Search docs",
@@ -363,7 +381,7 @@ fn fixture_response(mode: FixtureMode, headers: String, request: serde_json::Val
             http_response(
                 200,
                 "OK",
-                serde_json::json!({"jsonrpc":"2.0","id":1,"result":result}).to_string(),
+                serde_json::json!({"jsonrpc":"2.0","id":request["id"],"result":result}).to_string(),
             )
         }
     }

@@ -31,11 +31,15 @@ mod mcp_oauth_http;
 #[cfg(feature = "full")]
 mod mcp_oauth_token_store;
 #[cfg(feature = "full")]
+mod mcp_pagination;
+#[cfg(feature = "full")]
 mod mcp_pkce_callback;
 #[cfg(feature = "full")]
 mod mcp_protocol;
 #[cfg(feature = "full")]
 mod mcp_sse;
+#[cfg(feature = "full")]
+mod mcp_sse_parser;
 #[cfg(feature = "full")]
 mod mcp_stdio;
 #[cfg(feature = "full")]

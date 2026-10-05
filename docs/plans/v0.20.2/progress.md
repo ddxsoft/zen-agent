@@ -6,8 +6,8 @@
 | --- | --- | --- | --- |
 | 1 | Schema / 只读准入 | 完成 | RED: 新 Schema / HTTP attest 各 1 失败；GREEN: 目录 5、OpenAI 11、Anthropic 10、投影 5、快照 3、bridge 2，合计 36 通过 |
 | 2 | 共用协议 / 结果预算 | 完成 | RED: 无效 RPC / 最终限额 / isError 各失败；GREEN: lifecycle 1、protocol 4、stdio 9、executor 9、ports 3，合计 26 通过 |
-| 3 | Streamable HTTP | 进行中 | 修复前 6 项通过，夹具握手不严格 |
-| 4 | legacy SSE | 待执行 | 修复前 5 项通过，夹具 POST 返回消息 |
+| 3 | Streamable HTTP | 完成 | RED: 严格互通 3 失败、取消恢复 1 失败；GREEN: interop 4、HTTP 6、router 2、operator 36、resource 2、session routing 3；共用 parser/分页及 adapter lib 50 通过 |
+| 4 | legacy SSE | 进行中 | 修复前 5 项通过，夹具 POST 返回消息 |
 | 5 | OAuth 生命周期 | 待执行 | 修复前 app 16 项通过，未覆盖自然过期 |
 | 6 | OAuth 生产装配 | 待执行 | 修复前 credential 5 项通过，未覆盖 service 装配 |
 | 7 | stdio 会话闭环 | 待执行 | 尚无生产 end-to-end 验收 |
@@ -18,3 +18,5 @@
 Task 1 自审：完整 Schema 通过三个模型入口；旧数据缺 raw_json_schema 仍反序列化；超限 / 无效 Schema 拒绝；持久目录按字节拒绝超限而不截断 JSON；精确白名单与信任门禁保留。`cargo fmt --all` 因 Windows os error 206 命令过长失败，已改逐文件 rustfmt 并通过 diff whitespace 检查。
 
 Task 2 自审：共同初始化 / 协商验证与 stdio 回复校验共用；RPC 错误不暴露远端 error 文本；UTF-8 / 转义 JSON 截断将信封计入预算，小于最小信封返回稳定错误；isError 在有界结果之外保留，工具执行返回失败。旧测试的“超限但 truncated 即通过”断言已去除。
+
+Task 3 自审：完整握手 / 通知 / session 与版本头；JSON 和 CRLF 分块 SSE；只声明 tools 的服务器不会收到 resources/list；完整两页，重复 cursor / 错误 ID / 未知版本拒绝；单服务器独立超时；增量限额在 EOF 前拒绝；取消握手后不能使用工具且可重新初始化；显式 DELETE，405 允许。受影响 app 资源夹具使用 128 字节真实预算并严格检查输出长度。
