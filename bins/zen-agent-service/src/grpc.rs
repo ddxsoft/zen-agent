@@ -833,7 +833,7 @@ impl ControlPlaneGrpc {
                 .collect(),
             credential_pool.clone(),
         )?);
-        let sse_client = Arc::new(McpSseClient::new(
+        let sse_client = Arc::new(McpSseClient::new_with_credentials(
             mcp_report
                 .configs
                 .iter()
@@ -847,6 +847,13 @@ impl ControlPlaneGrpc {
                     request_timeout_secs: mcp.request_timeout_secs,
                     max_response_bytes: mcp.max_response_bytes,
                 })
+                .collect(),
+            credential_pool.clone(),
+            mcp_report
+                .configs
+                .iter()
+                .filter(|mcp| mcp.transport == "sse")
+                .map(|mcp| (mcp.server_id.clone(), mcp.header_bindings.clone()))
                 .collect(),
         )?);
         let mut routes = Vec::new();
