@@ -1,0 +1,315 @@
+use clap::Parser;
+use zen_agent_cli::args::Cli;
+
+#[test]
+fn daily_skill_cli_parses_simple_use_remove_and_status() {
+    for args in [
+        vec![
+            "zen",
+            "skill",
+            "use",
+            "skill.safe-execution",
+            "--session-id",
+            "session",
+        ],
+        vec![
+            "zen",
+            "skill",
+            "use",
+            "skill.safe-execution",
+            "--session-id",
+            "session",
+            "--confirm",
+            "proposal",
+        ],
+        vec![
+            "zen",
+            "skill",
+            "remove",
+            "skill.safe-execution",
+            "--session-id",
+            "session",
+        ],
+        vec![
+            "zen",
+            "skill",
+            "status",
+            "--session-id",
+            "session",
+            "--json",
+        ],
+    ] {
+        assert!(Cli::try_parse_from(args.clone()).is_ok(), "{args:?}");
+    }
+}
+
+mod support;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+use std::time::Duration;
+use zen_agent_cli::commands::skill_usage::*;
+
+#[test]
+fn daily_skill_machine_output_and_explicit_proposal_never_prompt() {
+    assert!(should_prompt_skill_use(true, true, false, false));
+    assert!(!should_prompt_skill_use(true, true, true, false));
+    assert!(!should_prompt_skill_use(true, true, false, true));
+    assert!(!should_prompt_skill_use(false, true, false, false));
+    assert!(!should_prompt_skill_use(true, false, false, false));
+    assert!(Cli::try_parse_from([
+        "zen",
+        "session",
+        "skills",
+        "status",
+        "--session-id",
+        "session"
+    ])
+    .is_ok());
+}
+
+#[tokio::test]
+async fn daily_skill_confirmation_defaults_to_no_for_eof_unknown_or_deadline() {
+    for (value, expected) in [
+        (Some("y"), true),
+        (Some("YES"), true),
+        (Some("n"), false),
+        (Some(""), false),
+        (Some("y extra"), false),
+        (None, false),
+    ] {
+        assert_eq!(
+            skill_confirmation_or_default(
+                async { value.map(str::to_owned) },
+                Duration::from_secs(1)
+            )
+            .await,
+            expected
+        );
+    }
+    assert!(!skill_confirmation_or_default(std::future::pending(), Duration::from_millis(1)).await);
+}
+
+#[tokio::test]
+async fn daily_skill_noninteractive_never_reads_input_and_explicit_id_does_not_prepare(
+) -> anyhow::Result<()> {
+    let (endpoint, shutdown, task) = support::spawn_daily_skill_test_server().await?;
+    let session = support::start_session(endpoint.clone()).await?;
+    let reads = Arc::new(AtomicUsize::new(0));
+    let observed = reads.clone();
+    let prepared = request_skill_use_with_confirmation(
+        endpoint.clone(),
+        session.clone(),
+        "skill.safe-execution".into(),
+        None,
+        should_prompt_skill_use(true, true, true, false),
+        move |_| {
+            observed.fetch_add(1, Ordering::SeqCst);
+            async { Some("y".into()) }
+        },
+    )
+    .await?;
+    let SkillUseCommandSnapshot::Review(review) = prepared else {
+        panic!("must wait for confirmation")
+    };
+    assert!(review.confirmation_available());
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+    let state =
+        zen_agent_client::get_session_skill_state(endpoint.clone(), session.clone()).await?;
+    assert_eq!(state.revision, 0);
+    assert_eq!(state.pending.len(), 1);
+    let proposal = review.proposal_id.unwrap();
+    let wrong = request_skill_use_with_confirmation(
+        endpoint.clone(),
+        session.clone(),
+        "skill.cli-second".into(),
+        Some(proposal.clone()),
+        true,
+        |_| async { panic!("explicit confirm must not read input") },
+    )
+    .await;
+    assert!(wrong.is_err());
+    let unchanged =
+        zen_agent_client::get_session_skill_state(endpoint.clone(), session.clone()).await?;
+    assert_eq!(unchanged.revision, 0);
+    assert_eq!(unchanged.pending[0].proposal_id, proposal);
+    let accepted = request_skill_use_with_confirmation(
+        endpoint.clone(),
+        session.clone(),
+        "skill.safe-execution".into(),
+        Some(proposal),
+        true,
+        |_| async { panic!("explicit confirm must not read input") },
+    )
+    .await?;
+    let SkillUseCommandSnapshot::Mutation(mutation) = accepted else {
+        panic!("must confirm existing proposal")
+    };
+    assert_eq!(mutation.state.revision, 1);
+    assert_eq!(
+        mutation.outcome,
+        zen_agent_client::SkillUseOutcome::Attached
+    );
+    assert!(mutation.state.pending.is_empty());
+    let same = request_skill_use_with_confirmation(
+        endpoint.clone(),
+        session.clone(),
+        "skill.safe-execution".into(),
+        None,
+        true,
+        |_| async { panic!("already attached must not ask again") },
+    )
+    .await?;
+    assert!(
+        matches!(same, SkillUseCommandSnapshot::Review(review) if review.outcome == zen_agent_client::SkillUseOutcome::AlreadyAttached)
+    );
+    let removed = request_skill_remove(endpoint, session, "skill.safe-execution".into()).await?;
+    assert_eq!(removed.mutation.state.revision, 2);
+    assert_eq!(
+        removed
+            .usage
+            .items
+            .iter()
+            .find(|item| item.skill_name == "skill.safe-execution")
+            .unwrap()
+            .selection,
+        zen_agent_client::SkillUsageSelection::None
+    );
+    support::shutdown_test_server(shutdown, task).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn daily_skill_tty_callback_asks_once_and_local_cancel_never_accepts_or_rejects(
+) -> anyhow::Result<()> {
+    let (endpoint, shutdown, task) = support::spawn_daily_skill_test_server().await?;
+    for answer in [Some("y"), Some("n"), None] {
+        let session = support::start_session(endpoint.clone()).await?;
+        let reads = Arc::new(AtomicUsize::new(0));
+        let observed = reads.clone();
+        let result = request_skill_use_with_confirmation(
+            endpoint.clone(),
+            session.clone(),
+            "skill.safe-execution".into(),
+            None,
+            true,
+            move |_| {
+                observed.fetch_add(1, Ordering::SeqCst);
+                async move { answer.map(str::to_owned) }
+            },
+        )
+        .await?;
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        let state = zen_agent_client::get_session_skill_state(endpoint.clone(), session).await?;
+        if answer == Some("y") {
+            assert!(matches!(result, SkillUseCommandSnapshot::Mutation(_)));
+            assert_eq!(state.revision, 1);
+            assert_eq!(state.active.len(), 1);
+            assert!(state.pending.is_empty());
+        } else {
+            assert!(matches!(result, SkillUseCommandSnapshot::Review(_)));
+            assert_eq!(state.revision, 0);
+            assert!(state.active.is_empty());
+            assert_eq!(state.pending.len(), 1);
+            assert_eq!(state.pending[0].status.as_str(), "pending");
+        }
+    }
+    support::shutdown_test_server(shutdown, task).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn daily_skill_binary_json_and_closed_stdin_only_prepare() -> anyhow::Result<()> {
+    let (endpoint, shutdown, task) = support::spawn_daily_skill_test_server().await?;
+    let session = support::start_session(endpoint.clone()).await?;
+    let output = support::command::zen_command(&endpoint)
+        .args([
+            "skill",
+            "use",
+            "skill.safe-execution",
+            "--session-id",
+            &session,
+            "--json",
+        ])
+        .stdin(std::process::Stdio::null())
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value = support::assert_ok_json(&String::from_utf8(output.stdout)?);
+    assert_eq!(value["data"]["outcome"], "confirmation_required");
+    let proposal = value["data"]["proposal_id"].as_str().unwrap();
+    let state =
+        zen_agent_client::get_session_skill_state(endpoint.clone(), session.clone()).await?;
+    assert!(state.active.is_empty());
+    assert_eq!(state.pending.len(), 1);
+    let accepted = support::command::zen_command(&endpoint)
+        .args([
+            "skill",
+            "use",
+            "skill.safe-execution",
+            "--session-id",
+            &session,
+            "--confirm",
+            proposal,
+            "--output",
+            "jsonl",
+        ])
+        .stdin(std::process::Stdio::null())
+        .output()?;
+    assert!(
+        accepted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+    let state =
+        zen_agent_client::get_session_skill_state(endpoint.clone(), session.clone()).await?;
+    assert_eq!(state.revision, 1);
+    assert!(state.pending.is_empty());
+    let quiet = support::command::zen_command(&endpoint)
+        .args([
+            "skill",
+            "status",
+            "--session-id",
+            &session,
+            "--output",
+            "quiet",
+        ])
+        .stdin(std::process::Stdio::null())
+        .output()?;
+    assert!(quiet.status.success());
+    assert!(quiet.stdout.is_empty());
+    support::shutdown_test_server(shutdown, task).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn daily_skill_actual_pty_requires_one_y_or_n() -> anyhow::Result<()> {
+    let (endpoint, shutdown, task) = support::spawn_daily_skill_test_server().await?;
+    for (answer, revision) in [(b"y\r\n".as_slice(), 1), (b"n\r\n".as_slice(), 0)] {
+        let session = support::start_session(endpoint.clone()).await?;
+        let args = vec![
+            "--endpoint".into(),
+            endpoint.clone(),
+            "skill".into(),
+            "use".into(),
+            "skill.safe-execution".into(),
+            "--session-id".into(),
+            session.clone(),
+        ];
+        let run = support::pty::run_in_pty(env!("CARGO_BIN_EXE_zen"), &args, "[y/N]", answer);
+        assert!(run.status.success());
+        assert_eq!(run.output.matches("[y/N]").count(), 1);
+        assert_eq!(
+            zen_agent_client::get_session_skill_state(endpoint.clone(), session)
+                .await?
+                .revision,
+            revision
+        );
+    }
+    support::shutdown_test_server(shutdown, task).await?;
+    Ok(())
+}

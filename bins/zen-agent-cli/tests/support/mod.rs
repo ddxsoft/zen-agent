@@ -18,6 +18,24 @@ pub async fn spawn_test_server() -> Result<(
     oneshot::Sender<()>,
     tokio::task::JoinHandle<Result<()>>,
 )> {
+    spawn_skill_test_server(false).await
+}
+
+pub async fn spawn_daily_skill_test_server() -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    spawn_skill_test_server(true).await
+}
+
+async fn spawn_skill_test_server(
+    daily_use_enabled: bool,
+) -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
     let temp_root = std::env::temp_dir().join(format!("zen-agent-cli-m4-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp_root)?;
     let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
@@ -36,11 +54,12 @@ pub async fn spawn_test_server() -> Result<(
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     write_profile_endpoints(&layout, addr)?;
-    let config = zen_agent_service::config::resolve_service_config(
+    let mut config = zen_agent_service::config::resolve_service_config(
         None,
         None,
         Some(layout.profile_dir.clone()),
     )?;
+    config.skill_daily_use_ui_enabled = daily_use_enabled;
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let server_task = tokio::spawn(async move {
         zen_agent_service::run_with_listener_config_shutdown(listener, config, async move {

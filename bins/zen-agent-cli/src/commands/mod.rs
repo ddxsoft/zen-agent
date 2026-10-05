@@ -17,6 +17,7 @@ mod provider;
 mod registry;
 mod scheduler;
 mod session;
+pub mod skill_usage;
 mod skills;
 mod sources;
 mod stewardship;

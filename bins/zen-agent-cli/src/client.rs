@@ -15,6 +15,7 @@ pub use zen_agent_client::scheduler::*;
 pub use zen_agent_client::session::*;
 pub use zen_agent_client::skill::*;
 pub use zen_agent_client::skill_effectiveness::*;
+pub use zen_agent_client::skill_usage::*;
 pub use zen_agent_client::snapshots::*;
 pub use zen_agent_client::stewardship::*;
 pub use zen_agent_client::task::*;

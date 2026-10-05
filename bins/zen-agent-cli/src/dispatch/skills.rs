@@ -9,6 +9,9 @@ use super::{CommandContext, CommandOutcome, CommandPayload, CommandResult, Dispa
 
 pub(crate) fn route(command: &SkillCommand) -> DispatchRoute {
     let action = match command {
+        SkillCommand::Use { .. } => "use",
+        SkillCommand::Remove { .. } => "remove",
+        SkillCommand::Status { .. } => "status",
         SkillCommand::Catalog { .. } => "catalog",
         SkillCommand::Packages { .. } => "packages",
         SkillCommand::Candidates { .. } => "candidates",
@@ -24,6 +27,62 @@ pub(crate) async fn dispatch_typed(
     command: SkillCommand,
 ) -> CommandResult {
     match command {
+        SkillCommand::Use {
+            session_id,
+            skill_name,
+            confirm,
+        } => {
+            crate::commands::skill_usage::dispatch_skill_use(
+                context, session_id, skill_name, confirm,
+            )
+            .await
+        }
+        SkillCommand::Remove {
+            session_id,
+            skill_name,
+        } => {
+            let snapshot = crate::commands::skill_usage::request_skill_remove(
+                context.client.endpoint().into(),
+                session_id,
+                skill_name,
+            )
+            .await
+            .map_err(|error| crate::output::CliError::from_client(&error))?;
+            let rendered = format!(
+                "{}\n{}",
+                snapshot.mutation.human_summary,
+                crate::commands::skill_usage::format_skill_usage_status(&snapshot.usage)
+            );
+            let data = serde_json::to_value(snapshot)
+                .map_err(|_| crate::output::CliError::output_write_failed())?;
+            Ok(CommandOutcome::success(CommandPayload::text(
+                data, rendered,
+            )))
+        }
+        SkillCommand::Status {
+            session_id,
+            page_size,
+            page_token,
+            refresh,
+        } => {
+            let snapshot = crate::client::get_session_skill_usage(
+                context.client.endpoint().into(),
+                crate::client::GetSessionSkillUsageRequest {
+                    session_id,
+                    page_size,
+                    page_token,
+                    refresh,
+                },
+            )
+            .await
+            .map_err(|error| crate::output::CliError::from_client(&error))?;
+            let rendered = crate::commands::skill_usage::format_skill_usage_status(&snapshot);
+            let data = serde_json::to_value(snapshot)
+                .map_err(|_| crate::output::CliError::output_write_failed())?;
+            Ok(CommandOutcome::success(CommandPayload::text(
+                data, rendered,
+            )))
+        }
         SkillCommand::Catalog {
             command: SkillsCommand::List { refresh, .. },
         } => {
