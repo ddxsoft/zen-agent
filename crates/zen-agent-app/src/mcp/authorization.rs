@@ -119,18 +119,36 @@ impl<'a> McpAuthorizationAppService<'a> {
             .current_device_authorization_job(&workspace_id, &server_id)
             .await?
         {
-            return Ok(McpAuthorizationStartOperatorResult {
-                server_id: config.server_id.clone(),
-                job_id: job.job_id,
-                verification_uri: job.verification_uri,
-                user_code: None,
-                expires_at: job.expires_at,
-                poll_interval_secs: job.poll_interval_secs,
-                state: job.state,
-                reason_code: job
-                    .reason_code
-                    .unwrap_or_else(|| job.state.as_reason_code().to_owned()),
-            });
+            let live = job.expires_at > OffsetDateTime::now_utc()
+                && job.binding.config_digest == config_digest_without_prefix(config)
+                && self
+                    .workflow()?
+                    .authorization_job_status(&job.job_id)
+                    .await?
+                    .is_some();
+            if live {
+                return Ok(McpAuthorizationStartOperatorResult {
+                    server_id: config.server_id.clone(),
+                    job_id: job.job_id,
+                    verification_uri: job.verification_uri,
+                    user_code: None,
+                    expires_at: job.expires_at,
+                    poll_interval_secs: job.poll_interval_secs,
+                    state: job.state,
+                    reason_code: job
+                        .reason_code
+                        .unwrap_or_else(|| job.state.as_reason_code().to_owned()),
+                });
+            }
+            store
+                .mark_device_authorization_job_state(
+                    &job.job_id,
+                    McpOAuthDeviceAuthorizationJobState::Expired,
+                    Some("mcp.authorization.device_context_lost".into()),
+                    None,
+                    OffsetDateTime::now_utc(),
+                )
+                .await?;
         }
 
         let workflow = self.workflow()?;
@@ -239,7 +257,7 @@ impl<'a> McpAuthorizationAppService<'a> {
         let job = store
             .current_device_authorization_job(&workspace_id, &server)
             .await?;
-        let authorization_state = authorization
+        let mut authorization_state = authorization
             .as_ref()
             .map(|record| record.state)
             .or_else(|| {
@@ -248,7 +266,7 @@ impl<'a> McpAuthorizationAppService<'a> {
                         McpAuthorizationState::DevicePending
                     }
                     McpOAuthPkceAuthorizationJobState::Authorized => {
-                        McpAuthorizationState::Authorized
+                        McpAuthorizationState::AuthorizationRequired
                     }
                     McpOAuthPkceAuthorizationJobState::Denied => McpAuthorizationState::Denied,
                     McpOAuthPkceAuthorizationJobState::Expired => McpAuthorizationState::Expired,
@@ -262,13 +280,55 @@ impl<'a> McpAuthorizationAppService<'a> {
                         McpAuthorizationState::DevicePending
                     }
                     McpOAuthDeviceAuthorizationJobState::Authorized => {
-                        McpAuthorizationState::Authorized
+                        McpAuthorizationState::AuthorizationRequired
                     }
                     McpOAuthDeviceAuthorizationJobState::Denied => McpAuthorizationState::Denied,
                     McpOAuthDeviceAuthorizationJobState::Expired => McpAuthorizationState::Expired,
                 })
             });
-        let reason_code = authorization
+        if let Some(record) = &authorization {
+            if record.state == McpAuthorizationState::Authorized {
+                authorization_state = Some(
+                    if self
+                        .token_store()?
+                        .resolve_access_token(&record.binding)
+                        .await?
+                        .is_none()
+                    {
+                        McpAuthorizationState::AuthorizationRequired
+                    } else {
+                        effective_authorization_state(record, OffsetDateTime::now_utc())
+                    },
+                );
+            }
+        } else if authorization_state == Some(McpAuthorizationState::DevicePending) {
+            let live = if let Some(job) = &pkce_job {
+                job.expires_at > OffsetDateTime::now_utc()
+                    && self
+                        .runtime
+                        .options()
+                        .mcp_oauth_pkce_authorization_secrets
+                        .lock()
+                        .await
+                        .contains_key(job.job_id.as_str())
+            } else if let Some(job) = &job {
+                job.expires_at > OffsetDateTime::now_utc()
+                    && self
+                        .workflow()?
+                        .authorization_job_status(&job.job_id)
+                        .await?
+                        .is_some()
+            } else {
+                false
+            };
+            if !live {
+                authorization_state = Some(McpAuthorizationState::AuthorizationRequired);
+            }
+        }
+        if authorization_state.is_none() && config.oauth_registration.is_some() {
+            authorization_state = Some(McpAuthorizationState::AuthorizationRequired);
+        }
+        let mut reason_code = authorization
             .as_ref()
             .and_then(|record| record.reason_code.clone())
             .or_else(|| pkce_job.as_ref().and_then(|job| job.reason_code.clone()))
@@ -280,6 +340,11 @@ impl<'a> McpAuthorizationAppService<'a> {
                 })
             })
             .unwrap_or_else(|| "mcp.authorization.status".to_owned());
+        if authorization_state == Some(McpAuthorizationState::AuthorizationRequired) {
+            reason_code = "mcp.authorization.required".into();
+        } else if authorization_state == Some(McpAuthorizationState::RefreshRequired) {
+            reason_code = "mcp.authorization.refresh_required".into();
+        }
         Ok(McpAuthorizationStatusSnapshot {
             server_id: config.server_id.clone(),
             job,
@@ -318,6 +383,33 @@ impl<'a> McpAuthorizationAppService<'a> {
         let workspace_id = build_bootstrap_workspace();
         let server_id = McpServerId::new(config.server_id.clone())?;
         let workflow = self.workflow()?;
+        if let Some(old) = self
+            .pkce_store()?
+            .current_pkce_authorization_job(&workspace_id, &server_id)
+            .await?
+        {
+            let _guard = self.binding_lock(&old.binding).await;
+            self.pkce_store()?
+                .mark_pkce_authorization_job_state(
+                    &old.job_id,
+                    McpOAuthPkceAuthorizationJobState::Expired,
+                    Some("mcp.authorization.replaced".into()),
+                    OffsetDateTime::now_utc(),
+                )
+                .await?;
+            self.runtime
+                .options()
+                .mcp_oauth_pkce_authorization_secrets
+                .lock()
+                .await
+                .remove(old.job_id.as_str());
+            self.runtime
+                .options()
+                .mcp_oauth_pkce_callback_sessions
+                .lock()
+                .await
+                .remove(old.job_id.as_str());
+        }
         let metadata = workflow
             .discover_metadata(McpOAuthMetadataDiscoveryRequest {
                 metadata_url: format!(
@@ -352,9 +444,9 @@ impl<'a> McpAuthorizationAppService<'a> {
             .map_err(|_| anyhow!(McpPkceAuthorizationReasonCode::CallbackBindFailed.as_str()))?;
         let callback_address = callback_session.callback_address().to_owned();
         let redirect_uri = callback_session.redirect_uri().to_owned();
-        let state = random_pkce_secret("state");
-        let nonce = random_pkce_secret("nonce");
-        let code_verifier = random_pkce_secret("verifier");
+        let state = random_pkce_secret("state")?;
+        let nonce = random_pkce_secret("nonce")?;
+        let code_verifier = random_pkce_secret("verifier")?;
         let code_challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(code_verifier.as_bytes()));
         let started = workflow
             .start_pkce_authorization(McpOAuthPkceAuthorizationUrlRequest {
@@ -368,7 +460,7 @@ impl<'a> McpAuthorizationAppService<'a> {
             .await?;
         let now = OffsetDateTime::now_utc();
         let job_id = McpOAuthPkceAuthorizationJobId::new(uuid::Uuid::new_v4().to_string())?;
-        let expires_at = now + Duration::minutes(10);
+        let expires_at = started.expires_at.min(now + Duration::minutes(10));
         let job = McpOAuthPkceAuthorizationJob::new_pending(McpOAuthPkceAuthorizationJobInput {
             job_id: job_id.clone(),
             workspace_id,
@@ -452,6 +544,17 @@ impl<'a> McpAuthorizationAppService<'a> {
             .current_pkce_authorization_job(&workspace_id, &McpServerId::new(secrets.server_id)?)
             .await?;
         let job = current.ok_or_else(|| anyhow!("mcp.authorization.required"))?;
+        let _guard = self.binding_lock(&job.binding).await;
+        let job = self
+            .pkce_store()?
+            .current_pkce_authorization_job(&workspace_id, &job.server_id)
+            .await?
+            .ok_or_else(|| anyhow!("mcp.authorization.required"))?;
+        let config = self.config(job.server_id.as_str())?;
+        self.ensure_authorization_gates(config).await?;
+        if job.binding.config_digest != config_digest_without_prefix(config) {
+            return Err(anyhow!("mcp.authorization.binding_mismatch"));
+        }
         if sha256_hex(&secrets.nonce) != job.nonce_digest {
             return Err(anyhow!(
                 McpPkceAuthorizationReasonCode::NonceMismatch.as_str()
@@ -493,6 +596,8 @@ impl<'a> McpAuthorizationAppService<'a> {
         let now = OffsetDateTime::now_utc();
         match outcome {
             McpOAuthPkceTokenExchangeOutcome::Authorized { token_material } => {
+                self.ensure_authorization_gates(config).await?;
+                let expires_at = token_material.expires_at();
                 self.token_store()?
                     .store_tokens(&job.binding, token_material)
                     .await?;
@@ -501,7 +606,7 @@ impl<'a> McpAuthorizationAppService<'a> {
                         job.binding.clone(),
                         McpAuthorizationState::Authorized,
                         now,
-                        Some(now + Duration::hours(1)),
+                        expires_at,
                         Some("mcp.authorization.authorized".to_owned()),
                     )?)
                     .await?;
@@ -572,12 +677,30 @@ impl<'a> McpAuthorizationAppService<'a> {
             .device_authorization_job_by_id(&job_id)
             .await?
             .ok_or_else(|| anyhow!("mcp.authorization.required"))?;
+        let _guard = self.binding_lock(&current.binding).await;
+        let current = self
+            .device_store()?
+            .device_authorization_job_by_id(&job_id)
+            .await?
+            .ok_or_else(|| anyhow!("mcp.authorization.required"))?;
+        let config = self.config(current.server_id.as_str())?;
+        self.ensure_authorization_gates(config).await?;
+        if !matches!(
+            current.state,
+            McpOAuthDeviceAuthorizationJobState::Pending
+                | McpOAuthDeviceAuthorizationJobState::SlowDown
+        ) || current.expires_at <= OffsetDateTime::now_utc()
+            || current.binding.config_digest != config_digest_without_prefix(config)
+        {
+            return Err(anyhow!("mcp.authorization.required"));
+        }
         let outcome = self
             .workflow()?
             .poll_device_authorization(McpOAuthDevicePollRequest {
                 job_id: job_id.clone(),
             })
             .await?;
+        self.ensure_authorization_gates(config).await?;
         self.apply_poll_outcome(current, outcome).await
     }
 
@@ -603,12 +726,60 @@ impl<'a> McpAuthorizationAppService<'a> {
             server,
             metadata_record.config_digest.clone(),
         )?;
+        let _guard = self.binding_lock(&binding).await;
         let refresh_token = self
             .token_store()?
             .take_refresh_token_for_authorization(&binding)
             .await?;
         let now = OffsetDateTime::now_utc();
         self.token_store()?.delete_tokens(&binding).await?;
+        if let Some(job) = self
+            .device_store()?
+            .current_device_authorization_job(&binding.workspace_id, &binding.server_id)
+            .await?
+        {
+            self.device_store()?
+                .mark_device_authorization_job_state(
+                    &job.job_id,
+                    McpOAuthDeviceAuthorizationJobState::Expired,
+                    Some("mcp.authorization.revoked".into()),
+                    None,
+                    now,
+                )
+                .await?;
+        }
+        if let Some(store) = self
+            .runtime
+            .options()
+            .mcp_oauth_pkce_authorization_store
+            .as_deref()
+        {
+            if let Some(job) = store
+                .current_pkce_authorization_job(&binding.workspace_id, &binding.server_id)
+                .await?
+            {
+                store
+                    .mark_pkce_authorization_job_state(
+                        &job.job_id,
+                        McpOAuthPkceAuthorizationJobState::Failed,
+                        Some("mcp.authorization.revoked".into()),
+                        now,
+                    )
+                    .await?;
+                self.runtime
+                    .options()
+                    .mcp_oauth_pkce_authorization_secrets
+                    .lock()
+                    .await
+                    .remove(job.job_id.as_str());
+                self.runtime
+                    .options()
+                    .mcp_oauth_pkce_callback_sessions
+                    .lock()
+                    .await
+                    .remove(job.job_id.as_str());
+            }
+        }
         self.authorization_store()?
             .upsert_authorization(McpOAuthAuthorizationRecord::new(
                 binding.clone(),
@@ -641,6 +812,14 @@ impl<'a> McpAuthorizationAppService<'a> {
         &self,
         server_id: &str,
     ) -> Result<McpAuthorizationRefreshOperatorResult> {
+        self.refresh_authorization(server_id, true).await
+    }
+
+    async fn refresh_authorization(
+        &self,
+        server_id: &str,
+        force: bool,
+    ) -> Result<McpAuthorizationRefreshOperatorResult> {
         let config = self.config(server_id)?;
         self.ensure_authorization_gates(config).await?;
         let workspace_id = build_bootstrap_workspace();
@@ -659,11 +838,48 @@ impl<'a> McpAuthorizationAppService<'a> {
             server,
             cached.config_digest.clone(),
         )?;
-        let outcome = match self
+        let observed = self
+            .authorization_store()?
+            .current_authorization(&binding)
+            .await?;
+        let _guard = self.binding_lock(&binding).await;
+        let current = self
+            .authorization_store()?
+            .current_authorization(&binding)
+            .await?;
+        if let Some(record) = &current {
+            if matches!(
+                record.state,
+                McpAuthorizationState::Revoked | McpAuthorizationState::Denied
+            ) {
+                return Err(anyhow!("mcp.authorization.required"));
+            }
+            let changed = observed
+                .as_ref()
+                .is_none_or(|old| old.updated_at != record.updated_at);
+            if (!force || changed)
+                && effective_authorization_state(record, OffsetDateTime::now_utc())
+                    == McpAuthorizationState::Authorized
+                && self
+                    .token_store()?
+                    .resolve_access_token(&binding)
+                    .await?
+                    .is_some()
+            {
+                return Ok(McpAuthorizationRevokeOperatorResult {
+                    server_id: server_id.into(),
+                    state: McpAuthorizationState::Authorized,
+                    reason_code: "mcp.authorization.authorized".into(),
+                    redaction_marker: "REDACTED".into(),
+                });
+            }
+        }
+        let refresh_token = self
             .token_store()?
             .take_refresh_token_for_authorization(&binding)
-            .await?
-        {
+            .await?;
+        let had_refresh_token = refresh_token.is_some();
+        let outcome = match refresh_token {
             Some(refresh_token) => {
                 self.workflow()?
                     .refresh_authorization(McpOAuthRefreshRequest {
@@ -680,6 +896,8 @@ impl<'a> McpAuthorizationAppService<'a> {
         let now = OffsetDateTime::now_utc();
         match outcome {
             McpOAuthRefreshOutcome::Refreshed { token_material } => {
+                self.ensure_authorization_gates(config).await?;
+                let expires_at = token_material.expires_at();
                 self.token_store()?
                     .store_tokens(&binding, token_material)
                     .await?;
@@ -688,7 +906,7 @@ impl<'a> McpAuthorizationAppService<'a> {
                         binding,
                         McpAuthorizationState::Authorized,
                         now,
-                        None,
+                        expires_at,
                         Some("mcp.authorization.authorized".to_owned()),
                     )?)
                     .await?;
@@ -699,21 +917,30 @@ impl<'a> McpAuthorizationAppService<'a> {
                     redaction_marker: "REDACTED".to_owned(),
                 })
             }
-            McpOAuthRefreshOutcome::Failed { .. } => {
-                self.token_store()?.delete_tokens(&binding).await?;
+            McpOAuthRefreshOutcome::Failed { reason_code } => {
+                let state = if reason_code == "mcp.authorization.invalid_grant" {
+                    McpAuthorizationState::Revoked
+                } else if had_refresh_token {
+                    McpAuthorizationState::RefreshRequired
+                } else {
+                    McpAuthorizationState::Expired
+                };
+                if state != McpAuthorizationState::RefreshRequired {
+                    self.token_store()?.delete_tokens(&binding).await?;
+                }
                 self.authorization_store()?
                     .upsert_authorization(McpOAuthAuthorizationRecord::new(
                         binding,
-                        McpAuthorizationState::Expired,
+                        state,
                         now,
                         None,
-                        Some("mcp.authorization.refresh_failed".to_owned()),
+                        Some(reason_code.clone()),
                     )?)
                     .await?;
                 Ok(McpAuthorizationRevokeOperatorResult {
                     server_id: config.server_id.clone(),
-                    state: McpAuthorizationState::Expired,
-                    reason_code: "mcp.authorization.refresh_failed".to_owned(),
+                    state,
+                    reason_code,
                     redaction_marker: "REDACTED".to_owned(),
                 })
             }
@@ -729,9 +956,8 @@ impl<'a> McpAuthorizationAppService<'a> {
             .await?;
         match status.authorization_state {
             Some(McpAuthorizationState::RefreshRequired) | Some(McpAuthorizationState::Expired) => {
-                self.refresh_mcp_authorization_for_operator(server_id)
-                    .await
-                    .map(Some)
+                let refreshed = self.refresh_authorization(server_id, false).await?;
+                Ok(Some(refreshed))
             }
             Some(McpAuthorizationState::Authorized) | None => Ok(None),
             Some(_) => Err(anyhow!(status.reason_code)),
@@ -791,6 +1017,7 @@ impl<'a> McpAuthorizationAppService<'a> {
         match state {
             McpOAuthDeviceAuthorizationJobState::Authorized => {
                 let token_material = token_material.expect("authorized token material");
+                let expires_at = token_material.expires_at();
                 self.token_store()?
                     .store_tokens(&current.binding, token_material)
                     .await?;
@@ -799,7 +1026,7 @@ impl<'a> McpAuthorizationAppService<'a> {
                         current.binding.clone(),
                         McpAuthorizationState::Authorized,
                         now,
-                        Some(now + Duration::hours(1)),
+                        expires_at,
                         Some(reason_code.clone()),
                     )?)
                     .await?;
@@ -873,6 +1100,25 @@ impl<'a> McpAuthorizationAppService<'a> {
             .ok_or_else(|| anyhow!("mcp.authorization.workflow_unconfigured"))
     }
 
+    async fn binding_lock(
+        &self,
+        binding: &zen_agent_domain::McpOAuthTokenBinding,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        let mut locks = self.runtime.options().mcp_oauth_binding_locks.lock().await;
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        let key = binding_digest(binding);
+        let lock = locks
+            .get(&key)
+            .and_then(std::sync::Weak::upgrade)
+            .unwrap_or_else(|| {
+                let lock = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+                locks.insert(key, std::sync::Arc::downgrade(&lock));
+                lock
+            });
+        drop(locks);
+        lock.lock_owned().await
+    }
+
     fn device_store(&self) -> Result<&dyn McpOAuthDeviceAuthorizationStorePort> {
         self.runtime
             .options()
@@ -931,8 +1177,26 @@ fn registration_from_summary(
     })
 }
 
-fn random_pkce_secret(label: &str) -> String {
-    format!("{label}-{}", uuid::Uuid::new_v4().simple())
+fn random_pkce_secret(_label: &str) -> Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|_| anyhow!("mcp.authorization.random_unavailable"))?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn effective_authorization_state(
+    record: &McpOAuthAuthorizationRecord,
+    now: OffsetDateTime,
+) -> McpAuthorizationState {
+    if record.state == McpAuthorizationState::Authorized {
+        if let Some(expiry) = record.expires_at {
+            let lifetime = (expiry - record.updated_at).whole_seconds().max(0);
+            let margin = Duration::seconds(30.min(lifetime / 2));
+            if now >= expiry - margin {
+                return McpAuthorizationState::RefreshRequired;
+            }
+        }
+    }
+    record.state
 }
 
 fn sha256_hex(value: &str) -> String {
@@ -980,4 +1244,18 @@ fn config_digest_without_prefix(config: &McpOperatorConfigInput) -> String {
         .strip_prefix("sha256:")
         .unwrap_or(digest.as_str())
         .to_owned()
+}
+
+#[cfg(test)]
+mod pkce_secret_tests {
+    use super::*;
+    #[test]
+    fn verifier_has_rfc7636_length_and_unreserved_characters() {
+        let verifier = random_pkce_secret("verifier").unwrap();
+        assert!((43..=128).contains(&verifier.len()));
+        assert!(verifier
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-._~".contains(&byte)));
+        assert_ne!(verifier, random_pkce_secret("verifier").unwrap());
+    }
 }

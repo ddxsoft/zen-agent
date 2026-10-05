@@ -87,7 +87,7 @@ async fn oauth_http_refresh_and_revoke_return_redacted_stable_failures() -> Resu
     assert!(matches!(
         refresh,
         McpOAuthRefreshOutcome::Failed { ref reason_code }
-            if reason_code == "mcp.authorization.refresh_failed"
+            if reason_code == "mcp.authorization.invalid_grant"
     ));
 
     let missing_endpoint = client

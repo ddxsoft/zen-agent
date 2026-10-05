@@ -142,11 +142,6 @@ where
                 .set_secret(&refresh_account, refresh_token)
                 .await
                 .map_err(redacted_setup_needed_error)?;
-        } else {
-            self.backend
-                .delete_secret(&refresh_account)
-                .await
-                .map_err(redacted_setup_needed_error)?;
         }
         Ok(())
     }

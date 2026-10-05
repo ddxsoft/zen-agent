@@ -468,6 +468,206 @@ async fn refresh_replaces_protected_tokens_and_keeps_authorization() -> Result<(
 }
 
 #[tokio::test]
+async fn revoked_pending_device_job_cannot_reauthorize_by_polling() -> Result<()> {
+    let workflow = Arc::new(FakeOAuthWorkflow::default());
+    let tokens = Arc::new(FakeTokenStore::default());
+    let app = test_app(
+        Some(http_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000741",
+            "mcp.docs_http",
+        )?),
+        workflow.clone(),
+        Arc::new(FakePublicOAuthStore::default()),
+        Arc::new(FakeAuthorizationStore::default()),
+        tokens.clone(),
+        Some(oauth_operator_config()),
+    )
+    .await?;
+    let pending = app
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+    app.mcp_authorization()
+        .revoke_mcp_authorization_for_operator("docs_http")
+        .await?;
+    assert!(app
+        .mcp_authorization()
+        .poll_mcp_authorization_for_operator(pending.job_id)
+        .await
+        .is_err());
+    assert_eq!(workflow.poll_count(), 0);
+    assert!(tokens.latest_access_token().is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn transient_refresh_failure_preserves_tokens_and_invalid_grant_revokes() -> Result<()> {
+    for reason in [
+        "mcp.authorization.refresh_retryable",
+        "mcp.authorization.invalid_grant",
+    ] {
+        let workflow = Arc::new(FakeOAuthWorkflow::default());
+        let tokens = Arc::new(FakeTokenStore::default());
+        let auth = Arc::new(FakeAuthorizationStore::default());
+        let app = test_app(
+            Some(http_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000741",
+                "mcp.docs_http",
+            )?),
+            workflow.clone(),
+            Arc::new(FakePublicOAuthStore::default()),
+            auth.clone(),
+            tokens.clone(),
+            Some(oauth_operator_config()),
+        )
+        .await?;
+        let started = app
+            .mcp_authorization()
+            .authorize_mcp_server_for_operator("docs_http")
+            .await?;
+        for _ in 0..3 {
+            app.mcp_authorization()
+                .poll_mcp_authorization_for_operator(started.job_id.clone())
+                .await?;
+        }
+        workflow.set_refresh_outcome(McpOAuthRefreshOutcome::Failed {
+            reason_code: reason.into(),
+        });
+        let refreshed = app
+            .mcp_authorization()
+            .refresh_mcp_authorization_for_operator("docs_http")
+            .await?;
+        if reason.ends_with("invalid_grant") {
+            assert!(tokens.latest_access_token().is_none());
+            assert_eq!(refreshed.state, McpAuthorizationState::Revoked);
+        } else {
+            assert!(tokens.latest_refresh_token().is_some());
+            assert_eq!(refreshed.state, McpAuthorizationState::RefreshRequired);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn real_expiry_is_persisted_and_concurrent_preflight_refreshes_once() -> Result<()> {
+    let workflow = Arc::new(FakeOAuthWorkflow::default());
+    let expiry = OffsetDateTime::now_utc() + Duration::minutes(2);
+    *workflow.issued_expiry.lock().unwrap() = Some(expiry);
+    workflow.set_refresh_outcome(McpOAuthRefreshOutcome::Refreshed {
+        token_material: McpOAuthTokenMaterial::new(
+            "fresh".into(),
+            Some("refresh".into()),
+            Some(OffsetDateTime::now_utc() + Duration::hours(1)),
+        )?,
+    });
+    let auth = Arc::new(FakeAuthorizationStore::default());
+    let tokens = Arc::new(FakeTokenStore::default());
+    let app = test_app(
+        Some(http_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000741",
+            "mcp.docs_http",
+        )?),
+        workflow.clone(),
+        Arc::new(FakePublicOAuthStore::default()),
+        auth.clone(),
+        tokens.clone(),
+        Some(oauth_operator_config()),
+    )
+    .await?;
+    let started = app
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+    for _ in 0..3 {
+        app.mcp_authorization()
+            .poll_mcp_authorization_for_operator(started.job_id.clone())
+            .await?;
+    }
+    assert_eq!(
+        auth.records.lock().unwrap().last().unwrap().expires_at,
+        Some(expiry)
+    );
+    {
+        let mut records = auth.records.lock().unwrap();
+        let record = records.last_mut().unwrap();
+        record.expires_at = Some(OffsetDateTime::now_utc() - Duration::seconds(1));
+        record.updated_at = OffsetDateTime::now_utc() - Duration::hours(1);
+    }
+    assert_eq!(
+        app.mcp_authorization()
+            .mcp_authorization_status_for_operator("docs_http")
+            .await?
+            .authorization_state,
+        Some(McpAuthorizationState::RefreshRequired)
+    );
+    let service = app.mcp_authorization();
+    let (first, second) = tokio::join!(
+        service.refresh_mcp_authorization_before_request_for_operator("docs_http"),
+        service.refresh_mcp_authorization_before_request_for_operator("docs_http")
+    );
+    first?;
+    second?;
+    assert_eq!(workflow.refresh_count(), 1);
+    tokens.tokens.lock().unwrap().clear();
+    assert_eq!(
+        service
+            .mcp_authorization_status_for_operator("docs_http")
+            .await?
+            .authorization_state,
+        Some(McpAuthorizationState::AuthorizationRequired)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn restart_lost_device_context_invalidates_job_and_starts_new_authorization() -> Result<()> {
+    let public = Arc::new(FakePublicOAuthStore::default());
+    let auth = Arc::new(FakeAuthorizationStore::default());
+    let tokens = Arc::new(FakeTokenStore::default());
+    let policy =
+        http_mcp_trust_policy_for_test("00000000-0000-0000-0000-000000000741", "mcp.docs_http")?;
+    let app = test_app(
+        Some(policy.clone()),
+        Arc::new(FakeOAuthWorkflow::default()),
+        public.clone(),
+        auth.clone(),
+        tokens.clone(),
+        Some(oauth_operator_config()),
+    )
+    .await?;
+    let old = app
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+    let restarted = test_app(
+        Some(policy),
+        Arc::new(FakeOAuthWorkflow::default()),
+        public.clone(),
+        auth,
+        tokens,
+        Some(oauth_operator_config()),
+    )
+    .await?;
+    let new = restarted
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+    assert_ne!(old.job_id, new.job_id);
+    assert_eq!(
+        public
+            .jobs
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|job| job.job_id == old.job_id)
+            .unwrap()
+            .state,
+        McpOAuthDeviceAuthorizationJobState::Expired
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn request_preflight_refreshes_once_when_authorization_requires_refresh() -> Result<()> {
     let workflow = Arc::new(FakeOAuthWorkflow::default());
     workflow.set_refresh_outcome(McpOAuthRefreshOutcome::Refreshed {
@@ -962,6 +1162,8 @@ impl McpOAuthPkceCallbackSessionPort for FakePkceCallbackSession {
 
 #[derive(Default)]
 struct FakeOAuthWorkflow {
+    jobs: Mutex<Vec<McpOAuthDeviceAuthorizationJob>>,
+    issued_expiry: Mutex<Option<OffsetDateTime>>,
     metadata_calls: Mutex<u32>,
     start_calls: Mutex<u32>,
     poll_calls: Mutex<u32>,
@@ -1055,7 +1257,10 @@ impl McpOAuthAuthorizationWorkflowPort for FakeOAuthWorkflow {
             now,
         )?;
         Ok(McpOAuthDeviceAuthorizationStart {
-            job,
+            job: {
+                self.jobs.lock().unwrap().push(job.clone());
+                job
+            },
             verification_uri: "https://issuer.example/verify".to_owned(),
             user_code: USER_CODE_SENTINEL.to_owned(),
             poll_interval_secs: 5,
@@ -1091,7 +1296,7 @@ impl McpOAuthAuthorizationWorkflowPort for FakeOAuthWorkflow {
                 token_material: McpOAuthTokenMaterial::new(
                     ACCESS_TOKEN_SENTINEL.to_owned(),
                     Some(REFRESH_TOKEN_SENTINEL.to_owned()),
-                    None,
+                    *self.issued_expiry.lock().unwrap(),
                 )?,
             },
         })
@@ -1099,9 +1304,15 @@ impl McpOAuthAuthorizationWorkflowPort for FakeOAuthWorkflow {
 
     async fn authorization_job_status(
         &self,
-        _job_id: &McpOAuthDeviceAuthorizationJobId,
+        job_id: &McpOAuthDeviceAuthorizationJobId,
     ) -> Result<Option<McpOAuthDeviceAuthorizationJob>> {
-        Ok(None)
+        Ok(self
+            .jobs
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|job| &job.job_id == job_id)
+            .cloned())
     }
 
     async fn start_pkce_authorization(
@@ -1149,6 +1360,7 @@ impl McpOAuthAuthorizationWorkflowPort for FakeOAuthWorkflow {
         _request: McpOAuthRefreshRequest,
     ) -> Result<McpOAuthRefreshOutcome> {
         *self.refresh_calls.lock().expect("refresh lock") += 1;
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
         Ok(self
             .refresh_outcome
             .lock()
@@ -1383,6 +1595,7 @@ impl McpAuthorizationStorePort for FakeAuthorizationStore {
             .lock()
             .expect("auth lock")
             .iter()
+            .rev()
             .find(|record| record.binding.matches(binding))
             .cloned())
     }

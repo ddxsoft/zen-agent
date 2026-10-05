@@ -189,7 +189,7 @@ pub(crate) struct AttachmentFeedbackContext {
     pub task_id: Option<String>,
     pub occurred_at: time::OffsetDateTime,
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct McpPkceAuthorizationSecretMaterial {
     pub server_id: String,
     pub state: String,
@@ -224,6 +224,8 @@ pub(crate) struct RuntimeOptions {
         Option<Arc<dyn McpOAuthPkceCallbackListenerFactoryPort>>,
     pub mcp_oauth_pkce_callback_sessions: McpPkceCallbackSessionStore,
     pub mcp_oauth_authorization_workflow: Option<Arc<dyn McpOAuthAuthorizationWorkflowPort>>,
+    pub mcp_oauth_binding_locks:
+        Arc<tokio::sync::Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>>,
     pub executable_source_lifecycle_store: Option<Arc<dyn ExecutableSourceLifecycleStorePort>>,
     pub external_source_trust_policy_store: Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>,
     pub hook_registry: Option<Arc<dyn HookRegistryPort>>,

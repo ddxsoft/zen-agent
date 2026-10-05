@@ -23,6 +23,30 @@ use zen_agent_ports::{
 
 const METADATA_INVALID: &str = "mcp.authorization.metadata_invalid";
 
+fn token_expiry(seconds: Option<i64>) -> Result<Option<OffsetDateTime>> {
+    seconds
+        .map(|seconds| {
+            ensure!(seconds > 0, "mcp.authorization.token_expiry_invalid");
+            OffsetDateTime::now_utc()
+                .checked_add(time::Duration::seconds(seconds))
+                .ok_or_else(|| anyhow!("mcp.authorization.token_expiry_invalid"))
+        })
+        .transpose()
+}
+
+#[cfg(test)]
+mod expiry_tests {
+    use super::*;
+    #[test]
+    fn expiry_rejects_nonpositive_and_overflowing_provider_lifetimes() {
+        for seconds in [0, -1, i64::MAX] {
+            assert!(token_expiry(Some(seconds)).is_err());
+        }
+        assert!(token_expiry(Some(1)).unwrap().unwrap() > OffsetDateTime::now_utc());
+        assert_eq!(token_expiry(None).unwrap(), None);
+    }
+}
+
 pub struct McpOAuthHttpClient {
     client: reqwest::Client,
     max_response_bytes: usize,
@@ -173,9 +197,7 @@ impl McpOAuthHttpClient {
                 token_material: McpOAuthTokenMaterial::new(
                     token.access_token,
                     token.refresh_token,
-                    token.expires_in.map(|seconds| {
-                        OffsetDateTime::now_utc() + time::Duration::seconds(seconds)
-                    }),
+                    token_expiry(token.expires_in)?,
                 )?,
             });
         }
@@ -301,13 +323,12 @@ impl McpOAuthHttpClient {
         let Ok(token) = serde_json::from_slice::<TokenSuccessResponse>(&bytes) else {
             return Ok(pkce_code_exchange_failed());
         };
-        let Ok(token_material) = McpOAuthTokenMaterial::new(
-            token.access_token,
-            token.refresh_token,
-            token
-                .expires_in
-                .map(|seconds| OffsetDateTime::now_utc() + time::Duration::seconds(seconds)),
-        ) else {
+        let Ok(expires_at) = token_expiry(token.expires_in) else {
+            return Ok(pkce_code_exchange_failed());
+        };
+        let Ok(token_material) =
+            McpOAuthTokenMaterial::new(token.access_token, token.refresh_token, expires_at)
+        else {
             return Ok(pkce_code_exchange_failed());
         };
         Ok(McpOAuthPkceTokenExchangeOutcome::Authorized { token_material })
@@ -338,18 +359,24 @@ impl McpOAuthHttpClient {
             return Ok(refresh_failed());
         };
         if !status.is_success() {
+            if serde_json::from_slice::<TokenErrorResponse>(&bytes)
+                .is_ok_and(|error| error.error == "invalid_grant")
+            {
+                return Ok(McpOAuthRefreshOutcome::Failed {
+                    reason_code: "mcp.authorization.invalid_grant".into(),
+                });
+            }
             return Ok(refresh_failed());
         }
         let Ok(token) = serde_json::from_slice::<TokenSuccessResponse>(&bytes) else {
             return Ok(refresh_failed());
         };
-        let Ok(token_material) = McpOAuthTokenMaterial::new(
-            token.access_token,
-            token.refresh_token,
-            token
-                .expires_in
-                .map(|seconds| OffsetDateTime::now_utc() + time::Duration::seconds(seconds)),
-        ) else {
+        let Ok(expires_at) = token_expiry(token.expires_in) else {
+            return Ok(refresh_failed());
+        };
+        let Ok(token_material) =
+            McpOAuthTokenMaterial::new(token.access_token, token.refresh_token, expires_at)
+        else {
             return Ok(refresh_failed());
         };
         Ok(McpOAuthRefreshOutcome::Refreshed { token_material })
@@ -417,10 +444,26 @@ impl McpOAuthHttpClient {
         serde_json::from_slice(&bytes).map_err(|_| anyhow!("{reason}"))
     }
 
-    async fn response_bytes(&self, response: reqwest::Response, reason: &str) -> Result<Vec<u8>> {
-        let bytes = response.bytes().await.map_err(|_| anyhow!("{reason}"))?;
-        ensure!(bytes.len() <= self.max_response_bytes, "{reason}");
-        Ok(bytes.to_vec())
+    async fn response_bytes(
+        &self,
+        mut response: reqwest::Response,
+        reason: &str,
+    ) -> Result<Vec<u8>> {
+        ensure!(
+            !response
+                .content_length()
+                .is_some_and(|bytes| bytes > self.max_response_bytes as u64),
+            "{reason}"
+        );
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| anyhow!("{reason}"))? {
+            ensure!(
+                chunk.len() <= self.max_response_bytes.saturating_sub(bytes.len()),
+                "{reason}"
+            );
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
     }
 
     fn effective_url(&self, url: &str) -> Result<String> {
@@ -464,7 +507,8 @@ impl McpOAuthAuthorizationWorkflowPort for McpOAuthHttpClient {
             request.server_id,
             request.binding,
             started.verification_uri().to_owned(),
-            now + time::Duration::seconds(i64::try_from(started.expires_in_secs())?),
+            token_expiry(Some(i64::try_from(started.expires_in_secs())?))?
+                .ok_or_else(|| anyhow!(METADATA_INVALID))?,
             started.interval_secs(),
             Some(
                 McpOAuthDeviceAuthorizationJobState::Pending
@@ -473,18 +517,21 @@ impl McpOAuthAuthorizationWorkflowPort for McpOAuthHttpClient {
             ),
             now,
         )?;
-        self.device_authorizations
+        let mut contexts = self
+            .device_authorizations
             .lock()
-            .expect("oauth device lock")
-            .insert(
-                job.job_id.as_str().to_owned(),
-                DeviceAuthorizationContext {
-                    metadata: request.metadata,
-                    registration: request.registration,
-                    device_code: started.device_code().expose_secret().to_owned(),
-                    job: job.clone(),
-                },
-            );
+            .expect("oauth device lock");
+        contexts.retain(|_, context| context.job.expires_at > now);
+        ensure!(contexts.len() < 64, "mcp.authorization.too_many_pending");
+        contexts.insert(
+            job.job_id.as_str().to_owned(),
+            DeviceAuthorizationContext {
+                metadata: request.metadata,
+                registration: request.registration,
+                device_code: started.device_code().expose_secret().to_owned(),
+                job: job.clone(),
+            },
+        );
 
         Ok(McpOAuthDeviceAuthorizationStart {
             job,
@@ -512,6 +559,15 @@ impl McpOAuthAuthorizationWorkflowPort for McpOAuthHttpClient {
                 &context.device_code,
             )
             .await?;
+        if !matches!(
+            outcome,
+            McpOAuthDevicePollOutcome::Pending { .. } | McpOAuthDevicePollOutcome::SlowDown { .. }
+        ) {
+            self.device_authorizations
+                .lock()
+                .expect("oauth device lock")
+                .remove(request.job_id.as_str());
+        }
         map_device_poll_outcome(context.job, outcome)
     }
 

@@ -931,6 +931,21 @@ async fn mcp_sse_pkce_e2e_rejects_config_metadata_trust_and_readonly_drift_befor
         )?],
     )
     .await?;
+    let started = readonly_drift
+        .mcp_authorization()
+        .authorize_mcp_server_with_pkce_for_operator("docs_sse")
+        .await?;
+    callback_factory.set_callback(McpOAuthPkceCallback {
+        authorization_code: "readonly-code".into(),
+        state: workflow.latest_pkce_state().unwrap(),
+    });
+    readonly_drift
+        .mcp_authorization()
+        .wait_for_mcp_pkce_callback_for_operator(
+            started.job_id,
+            std::time::Duration::from_millis(50),
+        )
+        .await?;
     let readonly_check = readonly_drift
         .diagnostics()
         .check_mcp_server_for_operator("docs_sse")
@@ -955,11 +970,11 @@ async fn mcp_sse_pkce_e2e_rejects_config_metadata_trust_and_readonly_drift_befor
     let allowlist_drift_client = CountingMcpClient::ready_with_catalog("docs_sse", 1, 0);
     let allowlist_drift = build_pkce_sse_operator_app(
         allowlist_drift_client.clone(),
-        workflow,
+        workflow.clone(),
         auth_store,
         token_store,
         public_store,
-        callback_factory,
+        callback_factory.clone(),
         sse_pkce_operator_config(vec!["other_tool".to_owned()]),
         vec![sse_mcp_trust_policy_for_test(
             "00000000-0000-0000-0000-000000000762",
@@ -967,6 +982,21 @@ async fn mcp_sse_pkce_e2e_rejects_config_metadata_trust_and_readonly_drift_befor
         )?],
     )
     .await?;
+    let started = allowlist_drift
+        .mcp_authorization()
+        .authorize_mcp_server_with_pkce_for_operator("docs_sse")
+        .await?;
+    callback_factory.set_callback(McpOAuthPkceCallback {
+        authorization_code: "allowlist-code".into(),
+        state: workflow.latest_pkce_state().unwrap(),
+    });
+    allowlist_drift
+        .mcp_authorization()
+        .wait_for_mcp_pkce_callback_for_operator(
+            started.job_id,
+            std::time::Duration::from_millis(50),
+        )
+        .await?;
     let allowlist_check = allowlist_drift
         .diagnostics()
         .check_mcp_server_for_operator("docs_sse")
@@ -1296,7 +1326,7 @@ async fn authorization_refresh_failure_blocks_check_before_mcp_connect() -> Resu
     assert_eq!(mcp_client.initialize_count(), 0);
     assert_eq!(
         auth_store.latest_state(),
-        Some(McpAuthorizationState::Expired)
+        Some(McpAuthorizationState::RefreshRequired)
     );
     Ok(())
 }
@@ -1821,7 +1851,7 @@ async fn authorized_state_retains_mcp_check_action_in_readiness() -> Result<()> 
         server["authorization_reason_code"],
         "mcp.authorization.authorized"
     );
-    assert_eq!(server["authorization_expiry"], "current");
+    assert_eq!(server["authorization_expiry"], "no_expiry");
     assert_eq!(server["next_action"], "mcp check docs_http");
     assert_eq!(
         evidence["mcp_next_actions"]

@@ -72,10 +72,14 @@ async fn protected_token_store_round_trips_exact_binding_replaces_and_deletes() 
             .expose_secret(),
         REPLACEMENT_ACCESS_SENTINEL
     );
-    assert!(store
-        .take_refresh_token_for_authorization(&binding)
-        .await?
-        .is_none());
+    assert_eq!(
+        store
+            .take_refresh_token_for_authorization(&binding)
+            .await?
+            .expect("omitted replacement refresh token must preserve prior token")
+            .expose_secret(),
+        REFRESH_SENTINEL
+    );
 
     store.delete_tokens(&binding).await?;
     assert!(store.resolve_access_token(&binding).await?.is_none());

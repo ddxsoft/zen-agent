@@ -5367,6 +5367,7 @@ dependencies = [
  "chrono-tz",
  "croner",
  "ed25519-dalek",
+ "getrandom 0.4.2",
  "hmac",
  "serde",
  "serde_json",
