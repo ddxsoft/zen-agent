@@ -48,6 +48,7 @@ impl SegmentLayout {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HeightCache {
     entries: HashMap<HeightCacheKey, SegmentLayout>,
+    by_segment: HashMap<SegmentId, HashSet<HeightCacheKey>>,
 }
 
 impl HeightCache {
@@ -57,15 +58,32 @@ impl HeightCache {
 
     pub fn insert(&mut self, key: HeightCacheKey, layout: SegmentLayout) {
         assert!(layout.height < 32_768, "segment height contract exceeded");
+        self.by_segment
+            .entry(key.segment_id.clone())
+            .or_default()
+            .insert(key.clone());
         self.entries.insert(key, layout);
     }
 
     pub fn invalidate_segments(&mut self, ids: &HashSet<SegmentId>) {
-        self.entries.retain(|key, _| !ids.contains(&key.segment_id));
+        for id in ids {
+            if let Some(keys) = self.by_segment.remove(id) {
+                for key in keys {
+                    self.entries.remove(&key);
+                }
+            }
+        }
     }
 
     pub fn retain_layout(&mut self, layout: LayoutKey) {
         self.entries.retain(|key, _| key.layout == layout);
+        self.by_segment.clear();
+        for key in self.entries.keys() {
+            self.by_segment
+                .entry(key.segment_id.clone())
+                .or_default()
+                .insert(key.clone());
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -82,6 +100,10 @@ impl HeightCache {
 
     #[cfg(test)]
     pub(crate) fn insert_unchecked(&mut self, key: HeightCacheKey, layout: SegmentLayout) {
+        self.by_segment
+            .entry(key.segment_id.clone())
+            .or_default()
+            .insert(key.clone());
         self.entries.insert(key, layout);
     }
 }

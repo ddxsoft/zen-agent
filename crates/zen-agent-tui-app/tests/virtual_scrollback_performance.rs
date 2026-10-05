@@ -32,6 +32,59 @@ fn ten_thousand_blocks() -> ScrollbackState {
 }
 
 #[test]
+fn tail_updates_do_not_visit_historical_height_entries() {
+    let mut state = ten_thousand_blocks();
+    state.scroll_by_rows(100);
+    let anchor = state.viewport.anchor().cloned();
+    let before = state.render_work_counters();
+    state.upsert(assistant(
+        9_999,
+        2,
+        "updated tail with multiple lines\nsecond\nthird".into(),
+    ));
+    let updated = state.render_work_counters();
+    assert!(updated.index_nodes_visited - before.index_nodes_visited <= 32);
+    assert!(
+        updated.height_entries_examined - before.height_entries_examined <= 4,
+        "tail revision scanned history: {before:?} -> {updated:?}"
+    );
+    assert_eq!(state.viewport.anchor().cloned(), anchor);
+    let before = state.render_work_counters();
+    state.upsert(assistant(10_000, 1, "new tail".into()));
+    assert!(
+        state.render_work_counters().height_entries_examined - before.height_entries_examined <= 2
+    );
+    assert!(state.render_work_counters().index_nodes_visited - before.index_nodes_visited <= 32);
+    assert_eq!(state.viewport.anchor().cloned(), anchor);
+}
+
+#[test]
+fn tail_growth_and_shrink_match_full_layout_height_oracle() {
+    let mut state = ten_thousand_blocks();
+    for (revision, text) in [
+        (2, "paragraph\n\n".repeat(40)),
+        (3, "short tail".into()),
+        (4, "".into()),
+    ] {
+        state.upsert(assistant(9_999, revision, text));
+        let mut oracle = ScrollbackState::default();
+        oracle.resize(80, 20);
+        oracle.replace_all(state.store.blocks().to_vec());
+        assert_eq!(state.index.len(), oracle.index.len());
+        for index in 0..=state.index.len() {
+            assert_eq!(
+                state.index.prefix_height(index),
+                oracle.index.prefix_height(index)
+            );
+        }
+        assert_eq!(
+            state.viewport.visible_range(&state.index),
+            oracle.viewport.visible_range(&oracle.index)
+        );
+    }
+}
+
+#[test]
 fn ten_thousand_blocks_query_only_logarithmic_index_plus_visible_segments() {
     let state = ten_thousand_blocks();
     let range = state.viewport.visible_range(&state.index);

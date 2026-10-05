@@ -41,6 +41,7 @@ pub struct StoreChange {
     pub changed_segments: HashSet<SegmentId>,
     pub examined_blocks: usize,
     pub rich_stats: RichStoreStats,
+    pub height_from: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -82,6 +83,14 @@ impl ScrollbackStore {
             .and_then(|index| self.segments.get(*index))
     }
 
+    pub fn segment_range_for_block(&self, id: &BlockId) -> Range<usize> {
+        let Some(index) = self.block_index.get(id).copied() else {
+            return 0..0;
+        };
+        self.segments.partition_point(|s| s.block_index < index)
+            ..self.segments.partition_point(|s| s.block_index <= index)
+    }
+
     pub fn upsert(&mut self, incoming: ConversationBlock) -> StoreChange {
         let id = incoming.block_id().clone();
         if let Some(index) = self.block_index.get(&id).copied() {
@@ -98,12 +107,14 @@ impl ScrollbackStore {
         let index = self.blocks.len();
         self.block_index.insert(id, index);
         self.blocks.push(incoming);
+        let height_from = Some(self.segments.len());
         let changed_segments = self.append_block_segments(index);
         StoreChange {
             changed: true,
             inserted_blocks: 1,
             changed_segments,
             examined_blocks: 1,
+            height_from,
             ..StoreChange::default()
         }
     }
@@ -172,6 +183,7 @@ impl ScrollbackStore {
             changed_segments,
             examined_blocks: 1,
             rich_stats: RichStoreStats::default(),
+            height_from: Some(first),
         }
     }
 
@@ -221,6 +233,7 @@ impl ScrollbackStore {
             .segments
             .partition_point(|segment| segment.block_index <= block_index);
         let later_segments = self.segments[block_end..].to_vec();
+        let height_from = later_segments.is_empty().then_some(keep_end);
 
         let old_suffix = self.segments[keep_end..block_end]
             .iter()
@@ -268,6 +281,7 @@ impl ScrollbackStore {
                 reused_frozen_segments: keep_end.saturating_sub(first),
                 rebuilt_all: update.stats.rebuilt_all,
             },
+            height_from,
         }
     }
 
@@ -355,6 +369,7 @@ impl ScrollbackStore {
                 rebuilt_all: true,
                 ..RichStoreStats::default()
             },
+            height_from: None,
         }
     }
 }

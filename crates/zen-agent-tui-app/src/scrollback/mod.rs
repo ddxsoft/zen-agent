@@ -23,6 +23,8 @@ pub struct RenderWorkCounters {
     pub projected_blocks: u64,
     pub laid_out_segments: u64,
     pub painted_rows: u64,
+    pub height_entries_examined: u64,
+    pub index_nodes_visited: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,7 +111,7 @@ impl ScrollbackState {
             }
         }
         self.invalidate_change(&change);
-        self.reflow_all();
+        self.reflow_change(&change);
         if was_following {
             self.follow_latest();
         } else {
@@ -137,7 +139,7 @@ impl ScrollbackState {
             self.viewport.set_folded(block_id, true);
         }
         self.invalidate_change(&change);
-        self.reflow_all();
+        self.reflow_change(&change);
         if was_following {
             self.follow_latest();
         } else {
@@ -164,7 +166,7 @@ impl ScrollbackState {
             return false;
         }
         self.invalidate_change(&change);
-        self.reflow_all();
+        self.reflow_change(&change);
         if was_following {
             self.follow_latest();
         } else {
@@ -308,38 +310,63 @@ impl ScrollbackState {
         self.heights.invalidate_segments(&change.changed_segments);
     }
 
-    fn reflow_all(&mut self) {
-        let mut heights = Vec::with_capacity(self.store.segments().len());
-        for segment in self.store.segments() {
-            let key = HeightCacheKey {
-                segment_id: segment.id.clone(),
-                revision: segment.revision,
-                layout: self.layout,
+    fn segment_height(&mut self, index: usize) -> u32 {
+        self.render_work.height_entries_examined =
+            self.render_work.height_entries_examined.saturating_add(1);
+        let segment = &self.store.segments()[index];
+        let key = HeightCacheKey {
+            segment_id: segment.id.clone(),
+            revision: segment.revision,
+            layout: self.layout,
+        };
+        if self.heights.get(&key).is_none() {
+            let block = self
+                .store
+                .block(segment.block_index)
+                .expect("segment block index");
+            let context = BlockRenderContext {
+                width: self.layout.width,
+                theme: Theme::default_dark(),
+                color_depth: ColorDepth::from_cache_code(self.layout.color_depth)
+                    .expect("validated color depth"),
+                folded: self.viewport.is_folded(block.block_id()),
             };
-            if self.heights.get(&key).is_none() {
-                let block = self
-                    .store
-                    .block(segment.block_index)
-                    .expect("store maintains segment block indexes");
-                let context = BlockRenderContext {
-                    width: self.layout.width,
-                    theme: Theme::default_dark(),
-                    color_depth: ColorDepth::from_cache_code(self.layout.color_depth)
-                        .expect("layout color depth is reducer validated"),
-                    folded: self.viewport.is_folded(block.block_id()),
-                };
-                let layout = layout_segment(block, segment, &context);
-                self.render_work.laid_out_segments =
-                    self.render_work.laid_out_segments.saturating_add(1);
-                self.render_work.painted_rows = self
-                    .render_work
-                    .painted_rows
-                    .saturating_add(u64::from(layout.metrics.height));
-                self.heights.insert(key.clone(), layout.metrics);
-            }
-            heights.push(self.heights.get(&key).expect("layout inserted").height);
+            let layout = layout_segment(block, segment, &context);
+            self.render_work.laid_out_segments =
+                self.render_work.laid_out_segments.saturating_add(1);
+            self.render_work.painted_rows = self
+                .render_work
+                .painted_rows
+                .saturating_add(u64::from(layout.metrics.height));
+            self.heights.insert(key.clone(), layout.metrics);
         }
-        self.index.rebuild(heights);
+        self.heights.get(&key).expect("layout inserted").height
+    }
+
+    fn reflow_all(&mut self) {
+        let heights = (0..self.store.segments().len())
+            .map(|index| self.segment_height(index))
+            .collect::<Vec<_>>();
+        self.render_work.index_nodes_visited += self.index.rebuild(heights) as u64;
+    }
+
+    fn reflow_change(&mut self, change: &StoreChange) {
+        let Some(first) = change.height_from else {
+            self.reflow_all();
+            return;
+        };
+        let old_len = self.index.len();
+        for index in first..self.store.segments().len() {
+            let height = self.segment_height(index);
+            let work = if index < old_len {
+                self.index.update(index, height)
+            } else {
+                self.index.append(height)
+            };
+            self.render_work.index_nodes_visited += work as u64;
+        }
+        self.render_work.index_nodes_visited +=
+            self.index.truncate(self.store.segments().len()) as u64;
     }
 
     fn snapshot_fallback(
@@ -428,41 +455,33 @@ impl ScrollbackState {
                     .get(&key)
                     .is_some_and(|metrics| metrics.height > 0)
         };
-        let resolved = self
+        let range = self
             .store
-            .segments()
-            .iter()
-            .enumerate()
+            .segment_range_for_block(&anchor.segment_id.block_id);
+        let resolved = range
+            .map(|index| (index, &self.store.segments()[index]))
             .filter(|(_, segment)| {
                 segment.id.block_id == anchor.segment_id.block_id
                     && segment.id.sanitized_content_start_byte <= anchor.source_byte_offset
                     && has_height(segment)
             })
             .max_by_key(|(_, segment)| segment.id.sanitized_content_start_byte);
-        let fallback = captured
-            .fallback
-            .as_ref()
-            .and_then(|fallback| match fallback.edge {
-                AnchorEdge::Start => {
-                    self.store
-                        .segments()
-                        .iter()
-                        .enumerate()
-                        .find(|(_, segment)| {
-                            segment.id.block_id == fallback.block_id && has_height(segment)
-                        })
-                }
-                AnchorEdge::End => {
-                    self.store
-                        .segments()
-                        .iter()
-                        .enumerate()
-                        .rev()
-                        .find(|(_, segment)| {
-                            segment.id.block_id == fallback.block_id && has_height(segment)
-                        })
-                }
-            });
+        let fallback = captured.fallback.as_ref().and_then(|fallback| {
+            let range = self.store.segment_range_for_block(&fallback.block_id);
+            match fallback.edge {
+                AnchorEdge::Start => range
+                    .map(|index| (index, &self.store.segments()[index]))
+                    .find(|(_, segment)| {
+                        segment.id.block_id == fallback.block_id && has_height(segment)
+                    }),
+                AnchorEdge::End => range
+                    .rev()
+                    .map(|index| (index, &self.store.segments()[index]))
+                    .find(|(_, segment)| {
+                        segment.id.block_id == fallback.block_id && has_height(segment)
+                    }),
+            }
+        });
         let Some((segment_index, segment)) = resolved.or(fallback) else {
             self.viewport.restore_position(0, None, &self.index);
             return;

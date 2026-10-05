@@ -109,6 +109,38 @@ fn segment_height_cannot_reach_signed_u16_boundary() {
 }
 
 #[test]
+fn tail_append_truncate_and_point_update_match_rebuilt_prefixes() {
+    let mut index = PrefixHeightIndex::default();
+    let mut heights = Vec::new();
+    for height in (0..1000).map(|i| (i % 7) as u32) {
+        heights.push(height);
+        assert!(index.append(height) <= 32);
+        assert_eq!(
+            index.total_height(),
+            heights.iter().map(|h| u64::from(*h)).sum::<u64>()
+        );
+    }
+    for length in [999, 512, 31, 1, 0] {
+        index.truncate(length);
+        heights.truncate(length);
+        for height in [0, 9, 2, 5] {
+            index.append(height);
+            heights.push(height);
+        }
+        index.update(0, 3);
+        heights[0] = 3;
+        let mut rebuilt = PrefixHeightIndex::default();
+        rebuilt.rebuild(heights.clone());
+        for end in 0..=heights.len() {
+            assert_eq!(index.prefix_height(end), rebuilt.prefix_height(end));
+        }
+        for row in 0..index.total_height() {
+            assert_eq!(index.lower_bound(row), rebuilt.lower_bound(row));
+        }
+    }
+}
+
+#[test]
 fn prefix_index_updates_and_locates_rows_without_linear_scan() {
     let mut index = PrefixHeightIndex::default();
     index.rebuild([2_u32, 3, 1, 4]);
