@@ -874,11 +874,30 @@ fn preview_posture(
             vec![SessionSkillReasonCode::PreviewReady],
             SkillPreviewNextAction::None,
         ),
-        SkillAttachmentDecision::Skip(skipped) if skipped.reason_code == "setup_needed" => (
-            SkillPreviewPosture::SetupRequired,
-            vec![SessionSkillReasonCode::PreviewSetupRequired],
-            SkillPreviewNextAction::CompleteSetup,
-        ),
+        SkillAttachmentDecision::Skip(skipped)
+            if matches!(
+                skipped.reason_code.as_str(),
+                "setup_needed" | "missing_required_tool" | "missing_required_toolset"
+            ) =>
+        {
+            (
+                SkillPreviewPosture::SetupRequired,
+                vec![SessionSkillReasonCode::PreviewSetupRequired],
+                SkillPreviewNextAction::CompleteSetup,
+            )
+        }
+        SkillAttachmentDecision::Skip(skipped)
+            if matches!(
+                skipped.reason_code.as_str(),
+                "fallback_tool_available" | "fallback_toolset_available" | "platform_mismatch"
+            ) =>
+        {
+            (
+                SkillPreviewPosture::Degraded,
+                vec![SessionSkillReasonCode::PreviewDegraded],
+                SkillPreviewNextAction::Inspect,
+            )
+        }
         SkillAttachmentDecision::Skip(_) => (
             SkillPreviewPosture::Blocked,
             vec![SessionSkillReasonCode::PreviewBlocked],

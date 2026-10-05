@@ -265,6 +265,7 @@ pub struct RuntimeDependencyConfig {
     channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
     max_model_tool_turns: Option<usize>,
     skill_discovery_tools_enabled: bool,
+    skill_daily_use_ui_enabled: bool,
     skill_proposal_creation_enabled: Option<bool>,
     session_skill_prompt_inheritance_enabled: Option<bool>,
     session_skill_maintenance_policy: Option<crate::SessionSkillMaintenancePolicy>,
@@ -359,6 +360,11 @@ impl RuntimeBuilder {
 
     pub fn with_skill_discovery_tools_enabled(mut self, enabled: bool) -> Self {
         self.config.skill_discovery_tools_enabled = enabled;
+        self
+    }
+
+    pub fn with_skill_daily_use_ui_enabled(mut self, enabled: bool) -> Self {
+        self.config.skill_daily_use_ui_enabled = enabled;
         self
     }
 
@@ -1064,6 +1070,7 @@ impl RuntimeBuilder {
             channel_transport_registry: self.config.channel_transport_registry,
             max_model_tool_turns: self.config.max_model_tool_turns,
             skill_discovery_tools_enabled: self.config.skill_discovery_tools_enabled,
+            skill_daily_use_ui_enabled: self.config.skill_daily_use_ui_enabled,
             skill_proposal_creation_enabled: self
                 .config
                 .skill_proposal_creation_enabled

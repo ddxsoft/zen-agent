@@ -919,3 +919,8 @@ pub async fn build_compatibility_snapshot_for_p5_m4() -> anyhow::Result<Compatib
     let service = CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4());
     service.list_compatibility().await
 }
+
+pub use extensions::skill_usage::{
+    ConfirmSkillUseRequest, PrepareSkillUseRequest, SkillUsageAction, SkillUsageError,
+    SkillUsageErrorKind, SkillUseMutationSnapshot, SkillUseOutcome, SkillUseReviewSnapshot,
+};

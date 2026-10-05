@@ -30,6 +30,7 @@ impl RuntimeOptions {
             memory_deposition_enabled: self.memory_deposition_policy.enabled,
             knowledge_configured: self.knowledge.is_some(),
             skill_discovery_tools_enabled: self.skill_discovery_tools_enabled,
+            skill_daily_use_ui_enabled: self.skill_daily_use_ui_enabled,
             skill_proposal_creation_enabled: self.skill_proposal_creation_enabled,
             session_skill_prompt_inheritance_enabled: self.session_skill_prompt_inheritance_enabled,
             frontier_release_default: self.frontier_release_default,

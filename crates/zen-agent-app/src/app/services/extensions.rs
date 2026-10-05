@@ -1,3 +1,5 @@
+mod skill_usage;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -289,6 +291,7 @@ pub(crate) struct ExtensionServiceDeps {
     pub skill_effectiveness: Arc<crate::SkillEffectivenessLearningService>,
     pub sessions: Arc<dyn SessionRuntimeReader>,
     pub session_skill_state: Arc<SessionSkillStateService>,
+    pub skill_daily_use_ui_enabled: bool,
     pub skill_proposal_creation_enabled: bool,
     pub session_skill_prompt_inheritance_enabled: bool,
     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,

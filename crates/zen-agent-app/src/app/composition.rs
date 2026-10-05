@@ -251,6 +251,7 @@ pub(crate) struct RuntimeOptions {
     pub channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
     pub max_model_tool_turns: Option<usize>,
     pub skill_discovery_tools_enabled: bool,
+    pub skill_daily_use_ui_enabled: bool,
     pub skill_proposal_creation_enabled: bool,
     pub session_skill_prompt_inheritance_enabled: bool,
     pub session_skill_maintenance_policy: crate::SessionSkillMaintenancePolicy,
@@ -283,6 +284,7 @@ pub struct RuntimeOptionsSnapshot {
     pub memory_deposition_enabled: bool,
     pub knowledge_configured: bool,
     pub skill_discovery_tools_enabled: bool,
+    pub skill_daily_use_ui_enabled: bool,
     pub skill_proposal_creation_enabled: bool,
     pub session_skill_prompt_inheritance_enabled: bool,
     pub frontier_release_default: zen_agent_domain::FrontierRuntimeMode,
@@ -753,6 +755,7 @@ impl RuntimeServices {
             skill_effectiveness: skill_effectiveness.clone(),
             sessions: session.clone(),
             session_skill_state: session_skill_state.clone(),
+            skill_daily_use_ui_enabled: options.skill_daily_use_ui_enabled,
             skill_proposal_creation_enabled: options.skill_proposal_creation_enabled,
             session_skill_prompt_inheritance_enabled: options
                 .session_skill_prompt_inheritance_enabled,
@@ -2943,6 +2946,74 @@ impl RuntimeArchitecture {
         request: RecommendSkillsRequest,
     ) -> anyhow::Result<SkillRecommendationSnapshot> {
         self.services.extensions.recommend_skills(request).await
+    }
+
+    pub(crate) async fn prepare_skill_use(
+        &self,
+        request: crate::PrepareSkillUseRequest,
+    ) -> Result<crate::SkillUseReviewSnapshot, crate::SkillUsageError> {
+        let execution = self.services.extensions.prepare_skill_use(request).await?;
+        self.append_daily_skill_evidence(&execution.session_id, execution.evidence)
+            .await?;
+        Ok(execution.snapshot)
+    }
+
+    pub(crate) async fn confirm_skill_use(
+        &self,
+        request: crate::ConfirmSkillUseRequest,
+    ) -> Result<crate::SkillUseMutationSnapshot, crate::SkillUsageError> {
+        let execution = self.services.extensions.confirm_skill_use(request).await?;
+        let session_id = SessionId(
+            uuid::Uuid::parse_str(&execution.snapshot.session_id).map_err(|_| {
+                crate::SkillUsageError::new(
+                    crate::SkillUsageErrorKind::Unavailable,
+                    "skill.usage.evidence_unavailable",
+                )
+            })?,
+        );
+        self.append_daily_skill_evidence(&session_id, execution.evidence)
+            .await?;
+        Ok(execution.snapshot)
+    }
+
+    async fn append_daily_skill_evidence(
+        &self,
+        session_id: &SessionId,
+        records: Vec<crate::SkillDiscoveryEvidenceRecord>,
+    ) -> Result<(), crate::SkillUsageError> {
+        if records.is_empty() {
+            return Ok(());
+        }
+        let summary = self
+            .handles
+            .runtime_events
+            .summarize_session_events(session_id)
+            .await
+            .map_err(|_| {
+                crate::SkillUsageError::new(
+                    crate::SkillUsageErrorKind::Unavailable,
+                    "skill.usage.evidence_unavailable",
+                )
+            })?;
+        let mut next_sequence_no = summary.last_sequence_no.unwrap_or(0).saturating_add(1);
+        for record in records {
+            self.services
+                .session
+                .append(
+                    session_id,
+                    &mut next_sequence_no,
+                    record.event_kind,
+                    record.payload_json,
+                )
+                .await
+                .map_err(|_| {
+                    crate::SkillUsageError::new(
+                        crate::SkillUsageErrorKind::Unavailable,
+                        "skill.usage.evidence_unavailable",
+                    )
+                })?;
+        }
+        Ok(())
     }
 
     pub(crate) async fn preview_skill_for_session(
