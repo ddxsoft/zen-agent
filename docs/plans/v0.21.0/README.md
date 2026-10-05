@@ -1,6 +1,6 @@
 # v0.21.0 技能优化开发任务索引
 
-日期：2026-10-05。状态：按用户要求在当前主工作区 master 顺序执行，不使用子代理；`release_ready=false`。
+日期：2026-10-05。状态：第一阶段功能开发与核心测试完成；按用户要求在主工作区 master 顺序执行，未使用子代理。`release_ready=false`，正式发行延后至第三阶段版本。
 
 ## 文档入口
 
@@ -8,6 +8,8 @@
 - [详细开发任务计划](../../superpowers/plans/2026-10-05-v0.21.0-skill-reliability-and-daily-use-implementation-plan.md)
 - [原始讨论草案与三阶段路线](../../superpowers/specs/2026-10-05-skill-daily-use-simplification-design.md)
 - [实施进度与验证记录](2026-10-05-zen-agent-v0.21.0-implementation-progress.md)
+- [核心测试结果与局限](2026-10-05-zen-agent-v0.21.0-validation-notes.md)
+- [日常使用操作指南](../../operations/2026-10-05-zen-agent-v0.21.0-skill-daily-use-guide.md)
 
 功能计划标识 `v0.21.0 — Skill Reliability and Daily Use`。本次不升级预览或正式版本，源码保持 `0.20.0-alpha.1`；正式发行延期至第三阶段版本，具体版本号届时确定。设计基线 `a8281cb47626ac9b1e2338d2fe191c6e3ec282e7`。
 
@@ -33,8 +35,8 @@
 | M2-T3 | Chat 唯一 review、无 ID 确认与兼容 | M2-T1 | UX02 | 完成 |
 | M3-T1 | TUI 只读列表、内联一次确认 | M2 出口 | UX01/UX02 | 完成 |
 | M3-T2 | 呈现、范围说明和旧服务兼容 | M3-T1 | UX03 | 完成 |
-| M4-T1 | 核心行为测试与功能缺口修复 | M3 出口 | 核心功能 | 进行中 |
-| M4-T2 | 使用说明、核心验证记录和功能结项 | M4-T1 | 开发收尾 | 未开始 |
+| M4-T1 | 核心行为测试与功能缺口修复 | M3 出口 | 核心功能 | 完成 |
+| M4-T2 | 使用说明、核心验证记录和功能结项 | M4-T1 | 开发收尾 | 完成 |
 
 ## 里程碑检查点
 
@@ -42,7 +44,7 @@
 - [x] M1：目录/index/review/挂载准入一致；prepare/confirm 原子边界成立；最近根轮次与 unavailable 正确。
 - [x] M2：一次确认、非交互无默认接受、Chat 不跨会话/审批目标；全部旧命令兼容。
 - [x] M3：浏览页面零 proposal，卡片仅一次确认；来源、预算 skip 和真实使用清楚。
-- [ ] M4：核心测试通过、已知核心功能缺口关闭、指南与开发验证记录完整；只标记功能开发完成。
+- [x] M4：核心测试通过、已知核心功能缺口关闭、指南与开发验证记录完整；只标记功能开发完成。
 
 用户已指定当前主工作区顺序实施，不使用子代理。本次保持 master，不创建 worktree 或派发其他任务。每任务先反例/RED、最小实现、GREEN，再独立提交和审阅。
 
