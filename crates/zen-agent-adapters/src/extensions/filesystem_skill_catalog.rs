@@ -24,6 +24,7 @@ use zen_agent_ports::{
     SkillPackageCatalogSourceRevision, SkillPackageExportDescriptor, SkillPackageExportRequest,
 };
 
+use super::skill_catalog_io::{inspect_skill_file, read_skill_file, SkillIoError};
 use crate::StaticExtensionCatalog;
 
 const MAX_SKILL_FILE_BYTES: u64 = 65_536;
@@ -474,13 +475,40 @@ impl FilesystemSkillCatalog {
     fn add_manifest_authoring_issues(
         package_dir: &Path,
         issues: &mut Vec<SkillAuthoringDiagnosticIssue>,
+        read_body: bool,
     ) -> Result<()> {
         let manifest_path = package_dir.join("EXECUTABLES.json");
-        if !manifest_path.is_file() {
+        let bytes = match inspect_skill_file(&manifest_path, MAX_SKILL_FILE_BYTES).and_then(|_| {
+            if read_body {
+                read_skill_file(&manifest_path, MAX_SKILL_FILE_BYTES)
+            } else {
+                Ok(Vec::new())
+            }
+        }) {
+            Ok(bytes) => bytes,
+            Err(SkillIoError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(())
+            }
+            Err(error) => {
+                let code = match error {
+                    SkillIoError::TooLarge => SkillAuthoringDiagnosticReasonCode::FileTooLarge,
+                    SkillIoError::NonRegular => SkillAuthoringDiagnosticReasonCode::NonRegularFile,
+                    _ => SkillAuthoringDiagnosticReasonCode::ExecutableManifestInvalid,
+                };
+                issues.push(Self::skill_authoring_issue(
+                    SkillAuthoringDiagnosticSeverity::Error,
+                    code,
+                    Some("EXECUTABLES.json".to_owned()),
+                    "Executable manifest cannot be safely read.",
+                    "Use a regular UTF-8 JSON file no larger than 65,536 bytes.",
+                ));
+                return Ok(());
+            }
+        };
+        if !read_body {
             return Ok(());
         }
-        let raw = std::fs::read_to_string(&manifest_path)?;
-        let declaration: SkillExecutableDeclarationFile = match serde_json::from_str(&raw) {
+        let declaration: SkillExecutableDeclarationFile = match serde_json::from_slice(&bytes) {
             Ok(declaration) => declaration,
             Err(_) => {
                 issues.push(Self::skill_authoring_issue(
@@ -660,16 +688,19 @@ impl FilesystemSkillCatalog {
             }
         };
 
-        let raw = std::fs::read_to_string(&manifest_path)?;
-        let declaration: SkillExecutableDeclarationFile = match serde_json::from_str(&raw) {
-            Ok(declaration) => declaration,
-            Err(_) => {
-                return Ok(Some(invalid_source(
-                    ExecutableSourceReasonCode::ManifestInvalidShape,
-                    "Fix EXECUTABLES.json shape before enabling skill executable tools.",
-                )));
-            }
-        };
+        let declaration: SkillExecutableDeclarationFile =
+            match read_skill_file(&manifest_path, MAX_SKILL_FILE_BYTES)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            {
+                Some(declaration) => declaration,
+                None => {
+                    return Ok(Some(invalid_source(
+                        ExecutableSourceReasonCode::ManifestInvalidShape,
+                        "Fix EXECUTABLES.json shape before enabling skill executable tools.",
+                    )));
+                }
+            };
         if declaration.tools.is_empty() {
             return Ok(Some(invalid_source(
                 ExecutableSourceReasonCode::ManifestMissingToolMetadata,
@@ -1012,25 +1043,26 @@ impl FilesystemSkillCatalog {
     ) -> Result<SkillLinkedFileDescriptor> {
         let relative_path = Self::relative_path(package_dir, file_path)?;
         let kind = Self::linked_file_kind(&relative_path);
-        let metadata = std::fs::metadata(file_path)?;
+        let metadata = std::fs::symlink_metadata(file_path)?;
         let size_bytes = metadata.len();
         let mut scan_state = SkillLinkedFileScanState::Allow;
         let mut reasons = Vec::new();
-        let content_digest = if is_symlink {
-            "sha256:unavailable".to_owned()
-        } else {
-            let mut file = std::fs::File::open(file_path)?;
-            let mut hasher = Sha256::new();
-            let mut buffer = [0_u8; 8 * 1024];
-            loop {
-                let read = file.read(&mut buffer)?;
-                if read == 0 {
-                    break;
+        let bytes = if !is_symlink && metadata.is_file() && size_bytes <= MAX_SKILL_FILE_BYTES {
+            match read_skill_file(file_path, MAX_SKILL_FILE_BYTES) {
+                Ok(bytes) => Some(bytes),
+                Err(_) => {
+                    scan_state = SkillLinkedFileScanState::Block;
+                    reasons.push(format!("unreadable linked file: {relative_path}"));
+                    None
                 }
-                hasher.update(&buffer[..read]);
             }
-            format!("sha256:{:x}", hasher.finalize())
+        } else {
+            None
         };
+        let content_digest = bytes
+            .as_ref()
+            .map(|bytes| format!("sha256:{:x}", Sha256::digest(bytes)))
+            .unwrap_or_else(|| "sha256:unavailable".to_owned());
 
         if is_symlink {
             scan_state = SkillLinkedFileScanState::Block;
@@ -1049,11 +1081,15 @@ impl FilesystemSkillCatalog {
             reasons.push(format!("script file present: {relative_path}"));
         }
 
-        if size_bytes <= MAX_SKILL_FILE_BYTES && !is_symlink {
-            let content = std::fs::read_to_string(file_path).unwrap_or_default();
-            if Self::contains_prompt_injection_pattern(&content) {
+        if let Some(bytes) = bytes {
+            if let Ok(content) = std::str::from_utf8(&bytes) {
+                if Self::contains_prompt_injection_pattern(content) {
+                    scan_state = SkillLinkedFileScanState::Block;
+                    reasons.push(format!("prompt injection pattern in {relative_path}"));
+                }
+            } else if kind != SkillLinkedFileKind::Asset {
                 scan_state = SkillLinkedFileScanState::Block;
-                reasons.push(format!("prompt injection pattern in {relative_path}"));
+                reasons.push(format!("invalid UTF-8 linked file: {relative_path}"));
             }
         }
 
@@ -1155,13 +1191,13 @@ impl FilesystemSkillCatalog {
             return Ok(invalid_main("oversized skill file: SKILL.md"));
         }
         // Bound the read too: the file can grow after the metadata check.
-        let mut bytes = Vec::new();
-        std::fs::File::open(&skill_md_path)?
-            .take(MAX_SKILL_FILE_BYTES + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_SKILL_FILE_BYTES {
-            return Ok(invalid_main("oversized skill file: SKILL.md"));
-        }
+        let bytes = match read_skill_file(&skill_md_path, MAX_SKILL_FILE_BYTES) {
+            Ok(bytes) => bytes,
+            Err(SkillIoError::TooLarge) => {
+                return Ok(invalid_main("oversized skill file: SKILL.md"))
+            }
+            Err(_) => return Ok(invalid_main("SKILL.md cannot be safely read")),
+        };
         let raw = match String::from_utf8(bytes) {
             Ok(raw) => raw,
             Err(_) => return Ok(invalid_main("SKILL.md is not valid UTF-8")),
@@ -1346,8 +1382,8 @@ impl FilesystemSkillCatalog {
                 continue;
             }
 
-            let raw = std::fs::read_to_string(&entry_path)?;
-            let skill: SkillDescriptor = serde_json::from_str(&raw)?;
+            let bytes = read_skill_file(&entry_path, MAX_SKILL_FILE_BYTES)?;
+            let skill: SkillDescriptor = serde_json::from_slice(&bytes)?;
             if skill.access_mode != ExtensionAccessMode::PromptContext {
                 return Err(anyhow!(
                     "skill descriptor must use PromptContext access: {}",
@@ -1621,7 +1657,17 @@ impl FilesystemSkillCatalog {
 
         for linked_file in &package.linked_files {
             for reason in &linked_file.reasons {
-                if reason.contains("oversized linked file") {
+                if linked_file.relative_path == "EXECUTABLES.json"
+                    && reason.contains("invalid UTF-8")
+                {
+                    issues.push(Self::skill_authoring_issue(
+                        SkillAuthoringDiagnosticSeverity::Error,
+                        SkillAuthoringDiagnosticReasonCode::ExecutableManifestInvalid,
+                        Some(linked_file.relative_path.clone()),
+                        "Executable manifest is not valid UTF-8.",
+                        "Save EXECUTABLES.json as UTF-8 JSON.",
+                    ));
+                } else if reason.contains("oversized linked file") {
                     issues.push(Self::skill_authoring_issue(
                         SkillAuthoringDiagnosticSeverity::Error,
                         SkillAuthoringDiagnosticReasonCode::LinkedFileOversized,
@@ -1637,7 +1683,10 @@ impl FilesystemSkillCatalog {
                         "A script file is present in the skill package.",
                         "Review the script and executable manifest before enabling tool execution.",
                     ));
-                } else if reason.contains("symlink") || reason.contains("prompt injection pattern")
+                } else if reason.contains("symlink")
+                    || reason.contains("prompt injection pattern")
+                    || reason.contains("invalid UTF-8")
+                    || reason.contains("unreadable linked file")
                 {
                     issues.push(Self::skill_authoring_issue(
                         SkillAuthoringDiagnosticSeverity::Error,
@@ -1672,7 +1721,11 @@ impl FilesystemSkillCatalog {
                     ));
                 }
             }
-            Self::add_manifest_authoring_issues(&package_dir, &mut issues)?;
+            Self::add_manifest_authoring_issues(
+                &package_dir,
+                &mut issues,
+                package.scan.verdict != SkillPackageScanVerdict::Block,
+            )?;
         }
 
         issues.sort_by(|left, right| {

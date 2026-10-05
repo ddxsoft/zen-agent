@@ -2,6 +2,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use std::path::PathBuf;
 use std::sync::Arc;
+use zen_agent_adapters::FilesystemSkillCatalog;
 use zen_agent_domain::{
     ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode, RemoteCatalogEntryKind,
     RemoteRegistrySourceConfig, RemoteRegistryTransport, RuntimeResolutionEvidence,
@@ -2175,6 +2176,34 @@ struct StaticRuntimeResolver {
     evidence: RuntimeResolutionEvidence,
 }
 
+struct ForbiddenDiagnosticResolver;
+
+#[async_trait]
+impl RuntimeResolverPort for ForbiddenDiagnosticResolver {
+    async fn resolve_runtime(&self, _: RuntimeResolveRequest) -> Result<RuntimeResolutionEvidence> {
+        panic!("authoring diagnostics must not resolve, install, or execute a runtime")
+    }
+}
+
+#[tokio::test]
+async fn authoring_diagnostics_do_not_resolve_or_install_runtime() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let workspace = temp.path().join("skills");
+    write_runtime_executable_fixture(&workspace, "runtime-diagnostic", "skill.runtime-diagnostic")?;
+    let catalog = FilesystemSkillCatalog::new(temp.path().join("profile"), workspace)
+        .with_runtime_resolver(
+            Arc::new(ForbiddenDiagnosticResolver),
+            ManagedRuntimeConfig::default(),
+        );
+    assert!(!catalog
+        .load_skill_evaluation_snapshot()
+        .await?
+        .diagnostics
+        .is_empty());
+    assert!(!catalog.list_skill_authoring_diagnostics().await?.is_empty());
+    Ok(())
+}
+
 #[async_trait]
 impl RuntimeResolverPort for StaticRuntimeResolver {
     async fn resolve_runtime(
@@ -2256,4 +2285,155 @@ fn create_file_symlink(
     link: impl AsRef<std::path::Path>,
 ) -> std::io::Result<()> {
     std::os::windows::fs::symlink_file(original, link)
+}
+
+#[tokio::test]
+async fn oversized_manifest_has_a_bounded_diagnostic() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let package = temp.path().join("skills/manifest-limit");
+    std::fs::create_dir_all(&package)?;
+    std::fs::write(package.join("SKILL.md"), main_file_fixture("Safe body."))?;
+    std::fs::write(package.join("EXECUTABLES.json"), vec![b'x'; 65_537])?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(
+        temp.path().join("profile"),
+        temp.path().join("skills"),
+    );
+    let snapshot = catalog.load_skill_evaluation_snapshot().await?;
+    assert!(snapshot
+        .diagnostics
+        .iter()
+        .flat_map(|value| &value.issues)
+        .any(
+            |issue| issue.reason_code.as_str() == "skill.io.file_too_large"
+                && issue.source.as_deref() == Some("EXECUTABLES.json")
+        ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_utf8_manifest_is_a_package_diagnostic() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let package = temp.path().join("skills/manifest-utf8");
+    std::fs::create_dir_all(&package)?;
+    std::fs::write(package.join("SKILL.md"), main_file_fixture("Safe body."))?;
+    std::fs::write(package.join("EXECUTABLES.json"), [0xff, 0xfe])?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(
+        temp.path().join("profile"),
+        temp.path().join("skills"),
+    );
+    let snapshot = catalog.load_skill_evaluation_snapshot().await?;
+    assert!(snapshot
+        .diagnostics
+        .iter()
+        .flat_map(|value| &value.issues)
+        .any(|issue| issue.reason_code
+            == SkillAuthoringDiagnosticReasonCode::ExecutableManifestInvalid));
+    Ok(())
+}
+
+#[tokio::test]
+async fn manifest_directory_is_rejected_without_reading() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let package = temp.path().join("skills/manifest-directory");
+    std::fs::create_dir_all(package.join("EXECUTABLES.json"))?;
+    std::fs::write(package.join("SKILL.md"), main_file_fixture("Safe body."))?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(
+        temp.path().join("profile"),
+        temp.path().join("skills"),
+    );
+    let snapshot = catalog.load_skill_evaluation_snapshot().await?;
+    assert!(snapshot
+        .diagnostics
+        .iter()
+        .flat_map(|value| &value.issues)
+        .any(
+            |issue| issue.reason_code.as_str() == "skill.io.non_regular_file"
+                && issue.source.as_deref() == Some("EXECUTABLES.json")
+        ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn oversized_linked_file_is_not_hashed() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let package = temp.path().join("skills/linked-limit");
+    std::fs::create_dir_all(&package)?;
+    std::fs::write(package.join("SKILL.md"), main_file_fixture("Safe body."))?;
+    std::fs::write(package.join("large.txt"), vec![b'x'; 65_537])?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(
+        temp.path().join("profile"),
+        temp.path().join("skills"),
+    );
+    let snapshot = catalog.load_skill_evaluation_snapshot().await?;
+    let linked = snapshot
+        .packages
+        .iter()
+        .flat_map(|value| &value.linked_files)
+        .find(|value| value.relative_path == "large.txt")
+        .expect("linked descriptor");
+    assert_eq!(linked.scan_state, SkillLinkedFileScanState::Block);
+    assert_eq!(linked.content_digest, "sha256:unavailable");
+    Ok(())
+}
+
+#[tokio::test]
+async fn blocked_main_still_reports_oversized_manifest() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let package = temp.path().join("skills/blocked");
+    std::fs::create_dir_all(&package)?;
+    std::fs::write(package.join("SKILL.md"), vec![b'x'; 65_537])?;
+    std::fs::write(package.join("EXECUTABLES.json"), vec![b'x'; 65_537])?;
+    let catalog =
+        FilesystemSkillCatalog::new(temp.path().join("profile"), temp.path().join("skills"));
+    let snapshot = catalog.load_skill_evaluation_snapshot().await?;
+    assert!(!snapshot.packages[0].is_attachable);
+    assert!(snapshot
+        .diagnostics
+        .iter()
+        .flat_map(|value| &value.issues)
+        .any(
+            |issue| issue.reason_code.as_str() == "skill.io.file_too_large"
+                && issue.source.as_deref() == Some("EXECUTABLES.json")
+        ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn exact_boundary_linked_file_is_hashed_once() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let temp = tempfile::tempdir()?;
+    let package = temp.path().join("skills/boundary");
+    std::fs::create_dir_all(&package)?;
+    std::fs::write(package.join("SKILL.md"), main_file_fixture("Safe body."))?;
+    let bytes = vec![b'x'; 65_536];
+    std::fs::write(package.join("boundary.txt"), &bytes)?;
+    let catalog =
+        FilesystemSkillCatalog::new(temp.path().join("profile"), temp.path().join("skills"));
+    let snapshot = catalog.load_skill_evaluation_snapshot().await?;
+    let file = &snapshot.packages[0].linked_files[0];
+    assert_eq!(file.scan_state, SkillLinkedFileScanState::Allow);
+    assert_eq!(
+        file.content_digest,
+        format!("sha256:{:x}", Sha256::digest(&bytes))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_utf8_text_linked_file_is_blocked() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let package = temp.path().join("skills/encoding");
+    std::fs::create_dir_all(&package)?;
+    std::fs::write(package.join("SKILL.md"), main_file_fixture("Safe body."))?;
+    std::fs::write(package.join("invalid.txt"), [0xff])?;
+    let catalog =
+        FilesystemSkillCatalog::new(temp.path().join("profile"), temp.path().join("skills"));
+    let snapshot = catalog.load_skill_evaluation_snapshot().await?;
+    assert!(!snapshot.packages[0].is_attachable);
+    assert!(snapshot.packages[0]
+        .scan
+        .reasons
+        .iter()
+        .any(|reason| reason.contains("UTF-8")));
+    Ok(())
 }

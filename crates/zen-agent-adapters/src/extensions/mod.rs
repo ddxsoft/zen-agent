@@ -3,6 +3,7 @@ mod filesystem_skill_package_writer;
 mod local_plugin_executable_catalog;
 mod local_skill_executable_catalog;
 mod remote_registry_catalog;
+mod skill_catalog_io;
 mod static_extension_catalog;
 mod workspace_skill_target_policy;
 

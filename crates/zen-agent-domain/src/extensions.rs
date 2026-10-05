@@ -816,6 +816,8 @@ impl SkillAuthoringDiagnosticStatus {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SkillAuthoringDiagnosticReasonCode {
+    FileTooLarge,
+    NonRegularFile,
     SkillMdMissing,
     SkillMdFrontmatterInvalid,
     SkillMetadataMissing,
@@ -841,6 +843,8 @@ pub enum SkillAuthoringDiagnosticReasonCode {
 impl SkillAuthoringDiagnosticReasonCode {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::FileTooLarge => "skill.io.file_too_large",
+            Self::NonRegularFile => "skill.io.non_regular_file",
             Self::SkillMdMissing => "skill.authoring.skill_md.missing",
             Self::SkillMdFrontmatterInvalid => "skill.authoring.skill_md.frontmatter_invalid",
             Self::SkillMetadataMissing => "skill.authoring.metadata.missing",
