@@ -51,6 +51,103 @@ use std::sync::{
 use std::time::Duration;
 use zen_agent_cli::commands::skill_usage::*;
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn daily_skill_binary_conflict_returns_rejected_json_and_exit() -> anyhow::Result<()> {
+    use zen_agent_client::*;
+    let (endpoint, shutdown, task) = support::spawn_daily_skill_test_server().await?;
+    let session = support::start_session(endpoint.clone()).await?;
+    let review = prepare_skill_use(
+        endpoint.clone(),
+        PrepareSkillUseRequest {
+            session_id: session.clone(),
+            skill_name: "skill.safe-execution".into(),
+            operator_source: "operator_cli".into(),
+        },
+    )
+    .await?;
+    let proposal = review.proposal_id.unwrap();
+    let accepted = confirm_skill_use(
+        endpoint.clone(),
+        ConfirmSkillUseRequest {
+            session_id: session.clone(),
+            skill_name: "skill.safe-execution".into(),
+            proposal_id: proposal.clone(),
+            expected_revision: review.expected_revision,
+            operator_source: "operator_cli".into(),
+        },
+    )
+    .await?;
+    detach_session_skill(
+        endpoint.clone(),
+        DetachSessionSkillRequest {
+            session_id: session.clone(),
+            skill_name: "skill.safe-execution".into(),
+            expected_revision: accepted.state.revision,
+            operator_source: "operator_cli".into(),
+        },
+    )
+    .await?;
+    let output = support::command::zen_command(&endpoint)
+        .args([
+            "skill",
+            "use",
+            "skill.safe-execution",
+            "--session-id",
+            &session,
+            "--confirm",
+            &proposal,
+            "--json",
+        ])
+        .stdin(std::process::Stdio::null())
+        .output()?;
+    let state = get_session_skill_state(endpoint, session).await?;
+    support::shutdown_test_server(shutdown, task).await?;
+    assert_eq!(
+        output.status.code(),
+        Some(6),
+        "a typed conflict must not return success: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(json["ok"], false);
+    assert_eq!(json["error"]["category"], "operation_rejected");
+    assert_eq!(json["error"]["code"], "SKILL_USE_CONFLICT");
+    assert_eq!(state.revision, 2);
+    assert!(state.active.is_empty());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn daily_skill_binary_disabled_feature_returns_configuration_error() -> anyhow::Result<()> {
+    let (endpoint, shutdown, task) = support::spawn_test_server().await?;
+    let session = support::start_session(endpoint.clone()).await?;
+    let output = support::command::zen_command(&endpoint)
+        .args([
+            "skill",
+            "use",
+            "skill.safe-execution",
+            "--session-id",
+            &session,
+            "--json",
+        ])
+        .stdin(std::process::Stdio::null())
+        .output()?;
+    let state = zen_agent_client::get_session_skill_state(endpoint, session).await?;
+    support::shutdown_test_server(shutdown, task).await?;
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "a disabled capability must not return success"
+    );
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(json["ok"], false);
+    assert_eq!(json["error"]["category"], "config");
+    assert_eq!(json["error"]["code"], "SKILL_USE_FEATURE_DISABLED");
+    assert_eq!(state.revision, 0);
+    assert!(state.pending.is_empty() && state.active.is_empty());
+    Ok(())
+}
+
 #[test]
 fn daily_skill_machine_output_and_explicit_proposal_never_prompt() {
     assert!(should_prompt_skill_use(true, true, false, false));

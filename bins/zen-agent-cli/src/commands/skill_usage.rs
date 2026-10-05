@@ -236,6 +236,17 @@ pub(crate) async fn dispatch_skill_use(
     if let SkillUseCommandSnapshot::Review(review) = &mut result {
         *review = zen_agent_presentation::operator_safe_skill_review(review);
     }
+    let (outcome, failure_summary) = match &result {
+        SkillUseCommandSnapshot::Review(review) => {
+            (review.outcome, format_skill_use_review(review))
+        }
+        SkillUseCommandSnapshot::Mutation(mutation) => {
+            (mutation.outcome, mutation.human_summary.clone())
+        }
+    };
+    if let Some(error) = skill_use_outcome_error(outcome, failure_summary) {
+        return Err(error);
+    }
     let human = match &result {
         SkillUseCommandSnapshot::Review(review)
             if interactive && review.confirmation_available() =>
@@ -256,4 +267,58 @@ pub(crate) async fn dispatch_skill_use(
     Ok(crate::dispatch::CommandOutcome::success(
         crate::dispatch::CommandPayload::text(data, human),
     ))
+}
+
+fn skill_use_outcome_error(
+    outcome: SkillUseOutcome,
+    summary: String,
+) -> Option<crate::output::CliError> {
+    use crate::output::CliError;
+    let code = format!("SKILL_USE_{}", outcome.as_str().to_ascii_uppercase());
+    match outcome {
+        SkillUseOutcome::ConfirmationRequired
+        | SkillUseOutcome::Attached
+        | SkillUseOutcome::AlreadyAttached => None,
+        SkillUseOutcome::SetupRequired | SkillUseOutcome::FeatureDisabled => {
+            Some(CliError::config(code, summary))
+        }
+        SkillUseOutcome::Blocked
+        | SkillUseOutcome::Conflict
+        | SkillUseOutcome::Expired
+        | SkillUseOutcome::Stale => Some(CliError::rejected(code, summary)),
+        SkillUseOutcome::Unavailable => Some(CliError::protocol(code, summary)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn daily_skill_business_results_only_allow_completed_or_pending_success() {
+        for outcome in [
+            SkillUseOutcome::ConfirmationRequired,
+            SkillUseOutcome::Attached,
+            SkillUseOutcome::AlreadyAttached,
+        ] {
+            assert!(skill_use_outcome_error(outcome, "summary".into()).is_none());
+        }
+        for outcome in [
+            SkillUseOutcome::SetupRequired,
+            SkillUseOutcome::FeatureDisabled,
+            SkillUseOutcome::Blocked,
+            SkillUseOutcome::Conflict,
+            SkillUseOutcome::Expired,
+            SkillUseOutcome::Stale,
+            SkillUseOutcome::Unavailable,
+        ] {
+            let error =
+                skill_use_outcome_error(outcome, "summary".into()).expect("business failure");
+            assert_ne!(error.exit_code(), 0, "{outcome:?}");
+            assert_eq!(
+                error.code,
+                format!("SKILL_USE_{}", outcome.as_str().to_ascii_uppercase())
+            );
+        }
+    }
 }
