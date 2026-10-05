@@ -19,45 +19,94 @@ pub(crate) async fn dispatch_typed(
     command: KnowledgeCommand,
 ) -> CommandResult {
     match command {
-        KnowledgeCommand::List { json } => super::rendered_outcome(
-            crate::run_knowledge_list_command(context.client.endpoint().to_owned(), json).await,
-        ),
-        KnowledgeCommand::Inspect { backend_id, json } => super::rendered_outcome(
-            crate::run_knowledge_inspect_command(
+        KnowledgeCommand::List { json } => {
+            let snapshot = crate::sanitize_knowledge_list(
+                crate::client::list_knowledge_backends(context.client.endpoint().to_owned())
+                    .await
+                    .map_err(|e| crate::output::CliError::from_client(&e))?,
+            );
+            let legacy = if json {
+                Some(
+                    crate::format_knowledge_list_json(&snapshot)
+                        .map_err(super::map_anyhow_error)?,
+                )
+            } else {
+                None
+            };
+            super::snapshot_outcome(&snapshot, crate::format_knowledge_list(&snapshot), legacy)
+        }
+        KnowledgeCommand::Inspect { backend_id, json } => {
+            let snapshot = crate::sanitize_knowledge_backend(
+                crate::client::inspect_knowledge_backend(
+                    context.client.endpoint().to_owned(),
+                    backend_id,
+                )
+                .await
+                .map_err(|e| crate::output::CliError::from_client(&e))?,
+            );
+            let legacy = if json {
+                Some(
+                    crate::format_knowledge_inspect_json(&snapshot)
+                        .map_err(super::map_anyhow_error)?,
+                )
+            } else {
+                None
+            };
+            super::snapshot_outcome(
+                &snapshot,
+                crate::format_knowledge_inspect(&snapshot),
+                legacy,
+            )
+        }
+        KnowledgeCommand::Check { backend_id, json } => {
+            let mut snapshot = crate::client::check_knowledge_backend(
                 context.client.endpoint().to_owned(),
                 backend_id,
-                json,
             )
-            .await,
-        ),
-        KnowledgeCommand::Check { backend_id, json } => super::rendered_outcome(
-            crate::run_knowledge_check_command(
-                context.client.endpoint().to_owned(),
-                backend_id,
-                json,
-            )
-            .await,
-        ),
+            .await
+            .map_err(|e| crate::output::CliError::from_client(&e))?;
+            crate::sanitize_knowledge_check(&mut snapshot);
+            let legacy = if json {
+                Some(
+                    crate::format_knowledge_check_json(&snapshot)
+                        .map_err(super::map_anyhow_error)?,
+                )
+            } else {
+                None
+            };
+            super::snapshot_outcome(&snapshot, crate::format_knowledge_check(&snapshot), legacy)
+        }
         KnowledgeCommand::Search {
             query,
             backend_ids,
             json,
-        } => super::rendered_outcome(
-            crate::run_knowledge_search_command(
-                context.client.endpoint().to_owned(),
-                crate::client::KnowledgeSearchCommand {
-                    query_text: query,
-                    backend_ids,
-                    source_ids: Vec::new(),
-                    metadata_filter: std::collections::BTreeMap::new(),
-                    top_k: 8,
-                    token_budget: 2_048,
-                    timeout_ms: 2_000,
-                },
-                json,
-            )
-            .await,
-        ),
+        } => {
+            let snapshot = crate::sanitize_knowledge_search(
+                crate::client::search_knowledge(
+                    context.client.endpoint().to_owned(),
+                    crate::client::KnowledgeSearchCommand {
+                        query_text: query,
+                        backend_ids,
+                        source_ids: Vec::new(),
+                        metadata_filter: std::collections::BTreeMap::new(),
+                        top_k: 8,
+                        token_budget: 2_048,
+                        timeout_ms: 2_000,
+                    },
+                )
+                .await
+                .map_err(|e| crate::output::CliError::from_client(&e))?,
+            );
+            let legacy = if json {
+                Some(
+                    crate::format_knowledge_search_json(&snapshot)
+                        .map_err(super::map_anyhow_error)?,
+                )
+            } else {
+                None
+            };
+            super::snapshot_outcome(&snapshot, crate::format_knowledge_search(&snapshot), legacy)
+        }
     }
 }
 

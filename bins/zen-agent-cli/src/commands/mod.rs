@@ -2516,6 +2516,10 @@ pub async fn run_task_command(endpoint: String, task_id: String) -> Result<Strin
     let task = client::get_task(endpoint, task_id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("task not found"))?;
+    format_task_snapshot(task)
+}
+
+pub(crate) fn format_task_snapshot(task: client::TaskSnapshot) -> Result<String> {
     Ok(format!(
         concat!(
             "task_id: {task_id}\n",
@@ -2548,6 +2552,12 @@ pub async fn run_inspect_task_command(
 ) -> Result<String> {
     let snapshot =
         client::get_task_diagnostics(endpoint, task_id, after_sequence_no, limit).await?;
+    format_task_diagnostics_snapshot(snapshot)
+}
+
+pub(crate) fn format_task_diagnostics_snapshot(
+    snapshot: client::TaskDiagnosticsSnapshot,
+) -> Result<String> {
     let latest_approval_state = snapshot
         .latest_approval
         .as_ref()
@@ -2750,6 +2760,10 @@ pub async fn run_cancel_task_command(
     note: String,
 ) -> Result<String> {
     let task = client::cancel_task(endpoint, task_id, note).await?;
+    format_cancelled_task_snapshot(task)
+}
+
+pub(crate) fn format_cancelled_task_snapshot(task: client::TaskSnapshot) -> Result<String> {
     Ok(format!(
         concat!(
             "task_id: {task_id}\n",
@@ -2770,6 +2784,12 @@ pub async fn run_watch_task_command(
     limit: usize,
 ) -> Result<String> {
     let events = client::watch_task_events_until(endpoint, task_id, 1, limit).await?;
+    format_task_event_snapshots(events)
+}
+
+pub(crate) fn format_task_event_snapshots(
+    events: Vec<client::TaskEventSnapshot>,
+) -> Result<String> {
     Ok(events
         .into_iter()
         .map(|event| {

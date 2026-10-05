@@ -339,8 +339,20 @@ pub(crate) fn rendered_outcome(result: Result<String>) -> CommandResult {
     let data = serde_json::from_str::<serde_json::Value>(&rendered)
         .ok()
         .map(|value| value.get("data").cloned().unwrap_or(value))
-        .unwrap_or(serde_json::Value::Null);
+        .unwrap_or_else(|| serde_json::json!({ "text": rendered }));
     Ok(CommandOutcome::success(CommandPayload::text(
         data, rendered,
+    )))
+}
+
+pub(crate) fn snapshot_outcome<T: serde::Serialize + ?Sized>(
+    snapshot: &T,
+    human: String,
+    legacy_rendered: Option<String>,
+) -> CommandResult {
+    let data = serde_json::to_value(snapshot).map_err(|error| map_anyhow_error(error.into()))?;
+    Ok(CommandOutcome::success(CommandPayload::text(
+        data,
+        legacy_rendered.unwrap_or(human),
     )))
 }

@@ -21,34 +21,68 @@ pub(crate) async fn dispatch_typed(
     command: SchedulerCommand,
 ) -> CommandResult {
     match command {
-        SchedulerCommand::Status { json } => super::rendered_outcome(
-            crate::run_scheduler_status_command(context.client.endpoint().to_owned(), json).await,
-        ),
+        SchedulerCommand::Status { json } => {
+            let snapshot =
+                crate::client::get_scheduler_status(context.client.endpoint().to_owned())
+                    .await
+                    .map_err(|e| crate::output::CliError::from_client(&e))?;
+            let legacy = if json {
+                Some(
+                    crate::format_scheduler_status_json(&snapshot)
+                        .map_err(super::map_anyhow_error)?,
+                )
+            } else {
+                None
+            };
+            super::snapshot_outcome(&snapshot, crate::format_scheduler_status(&snapshot), legacy)
+        }
         SchedulerCommand::Queue {
             kind,
             state,
             limit,
             json,
-        } => super::rendered_outcome(
-            crate::run_scheduler_queue_command(
+        } => {
+            let snapshot = crate::client::list_scheduler_queue(
                 context.client.endpoint().to_owned(),
                 crate::client::SchedulerQueueQuery {
                     kind,
                     execution_state: state,
                     limit,
                 },
-                json,
             )
-            .await,
-        ),
-        SchedulerCommand::Inspect { kind, id, json } => super::rendered_outcome(
-            crate::run_scheduler_inspect_command(
+            .await
+            .map_err(|e| crate::output::CliError::from_client(&e))?;
+            let legacy = if json {
+                Some(
+                    crate::format_scheduler_queue_json(&snapshot)
+                        .map_err(super::map_anyhow_error)?,
+                )
+            } else {
+                None
+            };
+            super::snapshot_outcome(&snapshot, crate::format_scheduler_queue(&snapshot), legacy)
+        }
+        SchedulerCommand::Inspect { kind, id, json } => {
+            let snapshot = crate::client::inspect_scheduler_work(
                 context.client.endpoint().to_owned(),
                 crate::client::SchedulerWorkRef { kind, work_id: id },
-                json,
             )
-            .await,
-        ),
+            .await
+            .map_err(|e| crate::output::CliError::from_client(&e))?;
+            let legacy = if json {
+                Some(
+                    crate::format_scheduler_work_detail_json(&snapshot)
+                        .map_err(super::map_anyhow_error)?,
+                )
+            } else {
+                None
+            };
+            super::snapshot_outcome(
+                &snapshot,
+                crate::format_scheduler_work_detail(&snapshot),
+                legacy,
+            )
+        }
         SchedulerCommand::Retry {
             kind,
             id,
@@ -56,8 +90,8 @@ pub(crate) async fn dispatch_typed(
             expected_updated_at,
             reason,
             json,
-        } => super::rendered_outcome(
-            crate::run_scheduler_retry_command(
+        } => {
+            let snapshot = crate::client::retry_scheduler_work(
                 context.client.endpoint().to_owned(),
                 crate::client::SchedulerMutationRequest {
                     work: crate::client::SchedulerWorkRef { kind, work_id: id },
@@ -65,10 +99,23 @@ pub(crate) async fn dispatch_typed(
                     expected_updated_at,
                     operator_reason: reason,
                 },
-                json,
             )
-            .await,
-        ),
+            .await
+            .map_err(|e| crate::output::CliError::from_client(&e))?;
+            let legacy = if json {
+                Some(
+                    crate::format_scheduler_operation_json(&snapshot)
+                        .map_err(super::map_anyhow_error)?,
+                )
+            } else {
+                None
+            };
+            super::snapshot_outcome(
+                &snapshot,
+                crate::format_scheduler_operation(&snapshot),
+                legacy,
+            )
+        }
         SchedulerCommand::Cancel {
             kind,
             id,
@@ -76,8 +123,8 @@ pub(crate) async fn dispatch_typed(
             expected_updated_at,
             reason,
             json,
-        } => super::rendered_outcome(
-            crate::run_scheduler_cancel_command(
+        } => {
+            let snapshot = crate::client::cancel_scheduler_work(
                 context.client.endpoint().to_owned(),
                 crate::client::SchedulerMutationRequest {
                     work: crate::client::SchedulerWorkRef { kind, work_id: id },
@@ -85,33 +132,72 @@ pub(crate) async fn dispatch_typed(
                     expected_updated_at,
                     operator_reason: reason,
                 },
-                json,
             )
-            .await,
-        ),
+            .await
+            .map_err(|e| crate::output::CliError::from_client(&e))?;
+            let legacy = if json {
+                Some(
+                    crate::format_scheduler_operation_json(&snapshot)
+                        .map_err(super::map_anyhow_error)?,
+                )
+            } else {
+                None
+            };
+            super::snapshot_outcome(
+                &snapshot,
+                crate::format_scheduler_operation(&snapshot),
+                legacy,
+            )
+        }
         SchedulerCommand::RecoverStale { command } => match command {
-            SchedulerRecoverStaleCommand::Preview { kind, limit, json } => super::rendered_outcome(
-                crate::run_scheduler_recover_stale_preview_command(
+            SchedulerRecoverStaleCommand::Preview { kind, limit, json } => {
+                let snapshot = crate::client::preview_recover_stale_scheduler_work(
                     context.client.endpoint().to_owned(),
                     kind,
                     limit,
-                    json,
                 )
-                .await,
-            ),
+                .await
+                .map_err(|e| crate::output::CliError::from_client(&e))?;
+                let legacy = if json {
+                    Some(
+                        crate::format_scheduler_recovery_previews_json(&snapshot)
+                            .map_err(super::map_anyhow_error)?,
+                    )
+                } else {
+                    None
+                };
+                super::snapshot_outcome(
+                    &snapshot,
+                    crate::format_scheduler_recovery_previews(&snapshot),
+                    legacy,
+                )
+            }
             SchedulerRecoverStaleCommand::Apply {
                 preview_token,
                 reason,
                 json,
-            } => super::rendered_outcome(
-                crate::run_scheduler_recover_stale_apply_command(
+            } => {
+                let snapshot = crate::client::apply_recover_stale_scheduler_work(
                     context.client.endpoint().to_owned(),
                     preview_token,
                     reason,
-                    json,
                 )
-                .await,
-            ),
+                .await
+                .map_err(|e| crate::output::CliError::from_client(&e))?;
+                let legacy = if json {
+                    Some(
+                        crate::format_scheduler_operation_json(&snapshot)
+                            .map_err(super::map_anyhow_error)?,
+                    )
+                } else {
+                    None
+                };
+                super::snapshot_outcome(
+                    &snapshot,
+                    crate::format_scheduler_operation(&snapshot),
+                    legacy,
+                )
+            }
         },
     }
 }

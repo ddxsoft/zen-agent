@@ -5,7 +5,7 @@ Start: 2026-10-06; baseline commit 5ecb70e9. Primary workspace/master, sequentia
 | Task | State | RED / GREEN evidence |
 | --- | --- | --- |
 | 1 Stable errors/startup modes | Complete | RED: real RPC mapping and 2 startup-mode tests failed. GREEN: 27 tests passed, including old-service read-only compatibility. |
-| 2 Structured outcomes | Pending | Pending |
+| 2 Structured outcomes | Complete | RED: global JSON task list returned Null. GREEN: 14 output, typed dispatch and presentation parity tests passed. Task graph/remaining legacy adapters expose explicit text data. |
 | 3 Chat output | Pending | Pending |
 | 4 TUI recovery | Pending | Pending |
 | 5 Runtime supervision | Pending | Pending |

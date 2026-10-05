@@ -1,5 +1,56 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
+mod support;
+
+#[tokio::test]
+async fn global_output_modes_preserve_domain_data_without_local_json_flags() -> anyhow::Result<()> {
+    use clap::Parser;
+    use zen_agent_cli::{dispatch::RootOutcome, input::InvocationInput, launch::TerminalFacts};
+    let (endpoint, shutdown, server) = support::spawn_test_server().await?;
+    let session = support::start_session(endpoint.clone()).await?;
+    support::submit_prompt(endpoint.clone(), session, "nonempty task fixture").await?;
+    for mode in ["json", "jsonl"] {
+        for (domain, action, field) in [
+            ("task", "list", "tasks"),
+            ("knowledge", "list", "backends"),
+            ("scheduler", "status", "health"),
+        ] {
+            let cli = zen_agent_cli::args::Cli::try_parse_from([
+                "zen",
+                "--endpoint",
+                &endpoint,
+                "--output",
+                mode,
+                domain,
+                action,
+            ])?;
+            let execution = zen_agent_cli::dispatch::run_cli_typed(
+                cli,
+                InvocationInput::for_test(TerminalFacts::non_terminal(), None),
+            )
+            .await;
+            let RootOutcome::Command(result) = execution.outcome else {
+                panic!("command outcome")
+            };
+            let outcome = result.expect("domain success");
+            assert!(
+                !outcome.payload.data[field].is_null(),
+                "{domain} {mode}: {:?}",
+                outcome.payload.data
+            );
+            if domain == "task" {
+                assert!(outcome.payload.data[field]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|task| task["input_text"] == "nonempty task fixture"));
+                assert!(outcome.payload.human.contains("nonempty task fixture"));
+            }
+        }
+    }
+    support::shutdown_test_server(shutdown, server).await?;
+    Ok(())
+}
 
 fn invalid_stdin(mode: &str) -> std::process::Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_zen"))
