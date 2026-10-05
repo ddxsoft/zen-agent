@@ -42,3 +42,212 @@ fn session_skill_wire_enums_map_known_values() {
         SessionSkillAttachedBySnapshot::OperatorCli
     );
 }
+
+fn daily_review_wire() -> zen_agent_proto::control::SkillUseReviewSnapshot {
+    zen_agent_proto::control::SkillUseReviewSnapshot {
+        session_id: "session".into(),
+        skill_name: "skill.safe".into(),
+        expected_revision: Some(0),
+        outcome: "confirmation_required".into(),
+        proposal_id: Some("proposal".into()),
+        expires_at_unix_secs: Some(100),
+        purpose: "Safe work".into(),
+        source: "workspace".into(),
+        version: Some("1".into()),
+        content_identity_digest: Some("sha256:binding".into()),
+        warnings: vec![],
+        missing_requirement_names: vec![],
+        reason_codes: vec![],
+        primary_action: "confirm".into(),
+        truncated: false,
+        omitted_count: 0,
+    }
+}
+
+#[test]
+fn daily_skill_wire_review_rejects_missing_and_unknown_critical_fields() {
+    use zen_agent_client::SkillUseReviewSnapshot;
+    let good = daily_review_wire();
+    assert!(SkillUseReviewSnapshot::try_from(good.clone()).is_ok());
+    for field in [
+        "outcome", "action", "proposal", "session", "skill", "revision", "expiry", "digest",
+    ] {
+        let mut bad = good.clone();
+        match field {
+            "outcome" => bad.outcome = "future".into(),
+            "action" => bad.primary_action = "future".into(),
+            "proposal" => bad.proposal_id = None,
+            "session" => bad.session_id.clear(),
+            "skill" => bad.skill_name.clear(),
+            "revision" => bad.expected_revision = None,
+            "expiry" => bad.expires_at_unix_secs = None,
+            "digest" => bad.content_identity_digest = None,
+            _ => unreachable!(),
+        }
+        assert!(SkillUseReviewSnapshot::try_from(bad).is_err(), "{field}");
+    }
+    assert!(
+        SkillUseReviewSnapshot::try_from(zen_agent_proto::control::PrepareSkillUseReply {
+            snapshot: None
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn daily_skill_wire_usage_rejects_unknown_states_and_excessive_text() {
+    use zen_agent_client::SessionSkillUsageSnapshot;
+    let item = zen_agent_proto::control::SkillUsageItemSnapshot {
+        skill_name: "skill.safe".into(),
+        display_name: "Safe".into(),
+        purpose: "Purpose".into(),
+        admission: "ready".into(),
+        selection: "none".into(),
+        last_turn: "no_turn".into(),
+        last_turn_reason_codes: vec![],
+        sources: vec![],
+        reason_codes: vec![],
+        missing_requirement_names: vec![],
+        primary_action: "use".into(),
+        truncated: false,
+        omitted_count: 0,
+    };
+    let good = zen_agent_proto::control::SessionSkillUsageSnapshot {
+        session_id: "session".into(),
+        revision: Some(0),
+        daily_use_ui_enabled: true,
+        catalog_available: true,
+        selection_available: true,
+        sources_available: true,
+        evidence_available: true,
+        last_turn_id: None,
+        items: vec![item],
+        next_page_token: None,
+        generated_at_unix_secs: 0,
+        truncated: false,
+        omitted_count: 0,
+    };
+    assert!(SessionSkillUsageSnapshot::try_from(good.clone()).is_ok());
+    let mut unsupported = good.clone();
+    unsupported.items[0].reason_codes = vec!["future.reason".into()];
+    let mapped = SessionSkillUsageSnapshot::try_from(unsupported).unwrap();
+    assert_eq!(
+        mapped.items[0].primary_action,
+        zen_agent_client::SkillUsageAction::None
+    );
+    assert!(mapped.items[0].reason_codes[0].starts_with("unsupported"));
+
+    for field in [
+        "admission",
+        "selection",
+        "last_turn",
+        "action",
+        "purpose",
+        "reasons",
+        "revision",
+    ] {
+        let mut bad = good.clone();
+        match field {
+            "admission" => bad.items[0].admission = "future".into(),
+            "selection" => bad.items[0].selection = "future".into(),
+            "last_turn" => bad.items[0].last_turn = "future".into(),
+            "action" => bad.items[0].primary_action = "future".into(),
+            "purpose" => bad.items[0].purpose = "x".repeat(1025),
+            "reasons" => bad.items[0].reason_codes = vec!["reason".into(); 17],
+            "revision" => bad.revision = None,
+            _ => unreachable!(),
+        }
+        assert!(SessionSkillUsageSnapshot::try_from(bad).is_err(), "{field}");
+    }
+}
+
+#[test]
+fn daily_skill_mutation_requires_state_bound_to_the_same_session() {
+    use zen_agent_client::SkillUseMutationSnapshot;
+    let good = zen_agent_proto::control::SkillUseMutationSnapshot {
+        session_id: "session".into(),
+        skill_name: "skill.safe".into(),
+        outcome: "feature_disabled".into(),
+        state: Some(zen_agent_proto::control::SessionSkillStateSnapshot {
+            session_id: "session".into(),
+            revision: 0,
+            active: vec![],
+            pending: vec![],
+            updated_at_unix_secs: 0,
+        }),
+        reason_codes: vec!["skill.usage.feature_disabled".into()],
+        primary_action: "none".into(),
+        human_summary: "Disabled".into(),
+    };
+    assert!(SkillUseMutationSnapshot::try_from(good.clone()).is_ok());
+    let mut wrong = good.clone();
+    wrong.state.as_mut().unwrap().session_id = "other".into();
+    assert!(SkillUseMutationSnapshot::try_from(wrong).is_err());
+    let mut missing = good;
+    missing.state = None;
+    assert!(SkillUseMutationSnapshot::try_from(missing).is_err());
+    assert!(
+        SkillUseMutationSnapshot::try_from(zen_agent_proto::control::ConfirmSkillUseReply {
+            snapshot: None
+        })
+        .is_err()
+    );
+    assert!(zen_agent_client::SessionSkillUsageSnapshot::try_from(
+        zen_agent_proto::control::GetSessionSkillUsageReply { snapshot: None }
+    )
+    .is_err());
+}
+
+#[test]
+fn daily_skill_source_kind_and_scope_are_closed() {
+    use zen_agent_client::SkillUsageSourceSnapshot;
+    let good = zen_agent_proto::control::SkillUsageSourceSnapshot {
+        kind: "session".into(),
+        scope: "session".into(),
+        stable_name: "skill.safe".into(),
+        version_id: None,
+        effective: true,
+    };
+    assert!(SkillUsageSourceSnapshot::try_from(good.clone()).is_ok());
+    let mut bad = good.clone();
+    bad.kind = "future".into();
+    assert!(SkillUsageSourceSnapshot::try_from(bad).is_err());
+    let mut bad = good;
+    bad.scope = "future".into();
+    assert!(SkillUsageSourceSnapshot::try_from(bad).is_err());
+}
+
+#[test]
+fn daily_skill_unknown_review_reason_remains_readable_without_confirmation() {
+    let mut wire = daily_review_wire();
+    wire.reason_codes = vec!["future.reason".into()];
+    let review = zen_agent_client::SkillUseReviewSnapshot::try_from(wire).unwrap();
+    assert!(!review.confirmation_available());
+    assert_eq!(
+        review.primary_action,
+        zen_agent_client::SkillUsageAction::None
+    );
+    assert_eq!(review.reason_codes[0], "unsupported:future.reason");
+}
+
+#[test]
+fn daily_skill_client_maps_all_new_io_diagnostics() {
+    for code in [
+        "skill.io.file_too_large",
+        "skill.io.non_regular_file",
+        "skill.io.package_budget_exceeded",
+        "skill.io.catalog_budget_exceeded",
+        "skill.io.package_unreadable",
+        "skill.io.invalid_descriptor",
+        "skill.io.source_coverage_unknown",
+    ] {
+        assert!(!matches!(
+            zen_agent_client::SkillAuthoringIssueCode::from_wire(code.into()),
+            zen_agent_client::SkillAuthoringIssueCode::Unknown(_)
+        ));
+        assert!(!matches!(
+            zen_agent_client::SkillAuthoringReasonCode::from_wire(code.into()),
+            zen_agent_client::SkillAuthoringReasonCode::Unknown(_)
+        ));
+    }
+}

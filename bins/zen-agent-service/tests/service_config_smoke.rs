@@ -42,6 +42,7 @@ fn clear_service_env() {
         "ZEN_AGENT_CHANNEL_DELIVERY_WORKER_HOLDER_ID",
         "ZEN_AGENT_SKILL_DISCOVERY_TOOLS_ENABLED",
         "ZEN_AGENT_SKILL_PROPOSAL_CREATION_ENABLED",
+        "ZEN_AGENT_SKILL_DAILY_USE_UI_ENABLED",
         "ZEN_AGENT_SESSION_SKILL_PROMPT_INHERITANCE_ENABLED",
         "ZEN_AGENT_SESSION_SKILL_CLEANUP_ENABLED",
         "ZEN_AGENT_SESSION_SKILL_CLEANUP_INTERVAL_SECS",
@@ -1573,5 +1574,46 @@ fn session_tool_budget_defaults_to_unlimited_and_accepts_a_positive_cap() -> any
         zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))
             .expect_err("zero session tool budget must fail");
     assert!(error.to_string().contains("session_tool_budget"));
+    Ok(())
+}
+
+#[test]
+fn daily_skill_invalid_flag_is_rejected_by_config_loader() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::env::set_var("ZEN_AGENT_SKILL_DAILY_USE_UI_ENABLED", "invalid");
+    let result =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir));
+    clear_service_env();
+    assert!(result.is_err(), "invalid daily-use flag must fail startup");
+    Ok(())
+}
+
+#[test]
+fn daily_skill_flag_defaults_off_and_parses_explicit_values() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    assert!(
+        !zen_agent_service::config::resolve_service_config(
+            None,
+            None,
+            Some(layout.profile_dir.clone())
+        )?
+        .skill_daily_use_ui_enabled
+    );
+    for (raw, expected) in [("true", true), ("false", false)] {
+        std::env::set_var("ZEN_AGENT_SKILL_DAILY_USE_UI_ENABLED", raw);
+        let result = zen_agent_service::config::resolve_service_config(
+            None,
+            None,
+            Some(layout.profile_dir.clone()),
+        );
+        clear_service_env();
+        assert_eq!(result?.skill_daily_use_ui_enabled, expected);
+    }
     Ok(())
 }

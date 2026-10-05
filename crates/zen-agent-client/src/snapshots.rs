@@ -3471,6 +3471,13 @@ skill_catalog_wire_enum!(SkillAuthoringSourceKind {
     Simulation => "skill.authoring.source.simulation",
 });
 skill_catalog_wire_enum!(SkillAuthoringIssueCode {
+    FileTooLarge => "skill.io.file_too_large",
+    NonRegularFile => "skill.io.non_regular_file",
+    PackageBudgetExceeded => "skill.io.package_budget_exceeded",
+    CatalogBudgetExceeded => "skill.io.catalog_budget_exceeded",
+    PackageUnreadable => "skill.io.package_unreadable",
+    InvalidDescriptor => "skill.io.invalid_descriptor",
+    SourceCoverageUnknown => "skill.io.source_coverage_unknown",
     InvalidName => "skill.authoring.invalid_name",
     InvalidDescription => "skill.authoring.invalid_description",
     InvalidCategory => "skill.authoring.invalid_category",
@@ -3488,6 +3495,13 @@ skill_catalog_wire_enum!(SkillAuthoringIssueCode {
     RequiredRuntimeMissing => "skill.authoring.required_runtime_missing",
 });
 skill_catalog_wire_enum!(SkillAuthoringReasonCode {
+    FileTooLarge => "skill.io.file_too_large",
+    NonRegularFile => "skill.io.non_regular_file",
+    PackageBudgetExceeded => "skill.io.package_budget_exceeded",
+    CatalogBudgetExceeded => "skill.io.catalog_budget_exceeded",
+    PackageUnreadable => "skill.io.package_unreadable",
+    InvalidDescriptor => "skill.io.invalid_descriptor",
+    SourceCoverageUnknown => "skill.io.source_coverage_unknown",
     ActiveVersionReady => "skill.catalog.active_version_ready",
     ScanWarning => "skill.catalog.scan_warning",
     AuthoringDiagnosticsPresent => "skill.catalog.authoring_diagnostics_present",

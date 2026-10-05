@@ -1,5 +1,7 @@
 #![allow(clippy::result_large_err)] // tonic::Status is required by generated gRPC service traits.
 
+mod skill_usage;
+
 use crate::approval_expiry::ApprovalExpirySupervisor;
 use crate::config::{
     ResolvedChatModelConfig, ResolvedModelEntry, ResolvedModelReliabilityConfig,
@@ -873,6 +875,7 @@ impl ControlPlaneGrpc {
             .with_semantic_fold_runtime_config(config.semantic_fold_runtime_config.clone())
             .with_max_model_tool_turns(config.max_model_tool_turns)
             .with_skill_discovery_tools_enabled(config.skill_discovery_tools_enabled)
+            .with_skill_daily_use_ui_enabled(config.skill_daily_use_ui_enabled)
             .with_skill_proposal_creation_enabled(config.skill_proposal_creation_enabled)
             .with_session_skill_prompt_inheritance_enabled(
                 config.session_skill_prompt_inheritance_enabled,
@@ -1430,6 +1433,76 @@ impl RuntimeControl for ControlPlaneGrpc {
 
 #[tonic::async_trait]
 impl ExtensionControl for ControlPlaneGrpc {
+    async fn prepare_skill_use(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::PrepareSkillUseRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::PrepareSkillUseReply>, tonic::Status>
+    {
+        let request = request.into_inner();
+        let snapshot = self
+            .app
+            .extensions()
+            .prepare_skill_use(zen_agent_app::PrepareSkillUseRequest {
+                session_id: request.session_id,
+                skill_name: request.skill_name,
+                operator_source: parse_session_skill_operator_source(&request.operator_source)?,
+            })
+            .await
+            .map_err(skill_usage::map_usage_error)?;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::PrepareSkillUseReply {
+                snapshot: Some(skill_usage::map_skill_use_review_snapshot(&snapshot)),
+            },
+        ))
+    }
+    async fn confirm_skill_use(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::ConfirmSkillUseRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::ConfirmSkillUseReply>, tonic::Status>
+    {
+        let request = request.into_inner();
+        let snapshot = self
+            .app
+            .extensions()
+            .confirm_skill_use(zen_agent_app::ConfirmSkillUseRequest {
+                session_id: request.session_id,
+                skill_name: request.skill_name,
+                proposal_id: request.proposal_id,
+                expected_revision: request.expected_revision,
+                operator_source: parse_session_skill_operator_source(&request.operator_source)?,
+            })
+            .await
+            .map_err(skill_usage::map_usage_error)?;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::ConfirmSkillUseReply {
+                snapshot: Some(skill_usage::map_skill_use_mutation_snapshot(&snapshot)),
+            },
+        ))
+    }
+    async fn get_session_skill_usage(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::GetSessionSkillUsageRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::GetSessionSkillUsageReply>, tonic::Status>
+    {
+        let request = request.into_inner();
+        let snapshot = self
+            .app
+            .extensions()
+            .get_session_skill_usage(zen_agent_app::GetSessionSkillUsageRequest {
+                session_id: request.session_id,
+                page_size: request.page_size,
+                page_token: request.page_token,
+                refresh: request.refresh,
+            })
+            .await
+            .map_err(skill_usage::map_usage_error)?;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::GetSessionSkillUsageReply {
+                snapshot: Some(skill_usage::map_session_skill_usage_snapshot(&snapshot)),
+            },
+        ))
+    }
+
     async fn list_extensions(
         &self,
         _request: tonic::Request<ListExtensionsRequest>,

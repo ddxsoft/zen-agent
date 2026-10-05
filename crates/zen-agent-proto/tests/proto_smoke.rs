@@ -4097,3 +4097,41 @@ fn unified_ingress_proto_is_additive_and_route_specific() {
         );
     }
 }
+
+#[test]
+fn daily_skill_requests_keep_fixed_wire_field_numbers() {
+    use prost::Message;
+    use zen_agent_proto::control::{
+        ConfirmSkillUseRequest, GetSessionSkillUsageRequest, PrepareSkillUseRequest,
+    };
+    let prepare = PrepareSkillUseRequest {
+        session_id: "s".into(),
+        skill_name: "k".into(),
+        operator_source: "a".into(),
+    };
+    assert_eq!(
+        prepare.encode_to_vec(),
+        vec![10, 1, b's', 18, 1, b'k', 26, 1, b'a']
+    );
+    let confirm = ConfirmSkillUseRequest {
+        session_id: "s".into(),
+        skill_name: "k".into(),
+        proposal_id: "p".into(),
+        expected_revision: 7,
+        operator_source: "a".into(),
+    };
+    assert_eq!(
+        confirm.encode_to_vec(),
+        vec![10, 1, b's', 18, 1, b'k', 26, 1, b'p', 32, 7, 42, 1, b'a']
+    );
+    let usage = GetSessionSkillUsageRequest {
+        session_id: "s".into(),
+        page_size: 1,
+        page_token: Some("p".into()),
+        refresh: true,
+    };
+    assert_eq!(
+        usage.encode_to_vec(),
+        vec![10, 1, b's', 16, 1, 26, 1, b'p', 32, 1]
+    );
+}

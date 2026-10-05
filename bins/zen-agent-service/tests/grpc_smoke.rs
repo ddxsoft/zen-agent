@@ -1495,13 +1495,15 @@ Use workspace evidence before guessing.
                 == Some("skill.viewable")
         })
         .expect("skill.viewable catalog entry");
-    assert_eq!(
-        viewable_catalog_entry.availability,
-        "skill.catalog.review_needed"
+    assert_eq!(viewable_catalog_entry.availability, "skill.catalog.ready");
+    assert!(
+        !viewable_catalog_entry
+            .lifecycle
+            .as_ref()
+            .unwrap()
+            .has_active_version
     );
-    assert!(viewable_catalog_entry
-        .reason_codes
-        .contains(&"skill.catalog.no_active_version".to_owned()));
+    assert!(viewable_catalog_entry.is_attachable);
     assert!(catalog.scope.is_some());
     assert!(!catalog.generated_at.is_empty());
 
@@ -1796,12 +1798,15 @@ async fn grpc_skill_daily_plan_preserves_focus_snapshot_and_unknown_codes() -> R
     assert!(!reply.generated_at.is_empty());
     assert_eq!(reply.items.len(), 1);
     assert_eq!(reply.items[0].stable_name, "skill.pdf");
-    assert_eq!(reply.items[0].availability, "skill.catalog.review_needed");
-    assert!(reply.items[0]
+    assert_eq!(reply.items[0].availability, "skill.catalog.ready");
+    assert!(!reply.items[0]
         .reason_codes
         .contains(&"skill.catalog.no_active_version".to_owned()));
-    assert_eq!(reply.items[0].next_action, "skill.catalog.review_lifecycle");
-    assert!(!reply.items[0].is_directly_usable);
+    assert_eq!(
+        reply.items[0].next_action,
+        "skill.catalog.use_active_version"
+    );
+    assert!(reply.items[0].is_directly_usable);
     assert!(reply.items[0]
         .command_hint
         .as_deref()
@@ -7762,7 +7767,26 @@ async fn grpc_session_diagnostics_returns_tool_catalog_metadata() -> Result<()> 
         tools.registered_tool_count, 17,
         "registered tools={names:?}"
     );
-    assert_eq!(tools.visible_tool_count, 17, "visible tools={names:?}");
+    assert_eq!(
+        tools.visible_tool_count as usize,
+        tools.tools.iter().filter(|tool| tool.model_visible).count()
+    );
+    assert!(tools
+        .tools
+        .iter()
+        .any(|tool| tool.name == "native.fs.read" && tool.model_visible));
+    assert!(tools.visible_tool_count <= tools.registered_tool_count);
+    for name in [
+        "native.git.status",
+        "native.git.log",
+        "native.git.diff",
+        "native.git.show",
+    ] {
+        assert!(tools.tools.iter().any(|tool| tool.name == name
+            && tool.availability == "setup_needed"
+            && !tool.model_visible
+            && tool.visibility_reason_code == "FILTERED_UNAVAILABLE"));
+    }
     assert!(tools.tools.iter().any(|tool| {
         tool.name == "memory.recall_on_demand"
             && tool.toolset == "memory"
@@ -9333,4 +9357,231 @@ fn grpc_skill_authoring_mapping_does_not_recompute_business_decisions() {
             "gRPC authoring mapping contains {forbidden}"
         );
     }
+}
+
+#[tokio::test]
+async fn grpc_daily_skill_prepare_confirm_status_preserves_binding_and_legacy_api() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let mut config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    config.skill_daily_use_ui_enabled = true;
+    let (endpoint, shutdown_tx, server_task) = spawn_service_with_resolved_config(config).await?;
+    let mut sessions = SessionControlClient::connect(endpoint.clone()).await?;
+    let session = sessions
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
+        .await?
+        .into_inner();
+    let review = zen_agent_client::prepare_skill_use(
+        endpoint.clone(),
+        zen_agent_client::PrepareSkillUseRequest {
+            session_id: session.session_id.clone(),
+            skill_name: "skill.safe-execution".into(),
+            operator_source: "operator_api".into(),
+        },
+    )
+    .await?;
+    assert_eq!(
+        review.outcome,
+        zen_agent_client::SkillUseOutcome::ConfirmationRequired
+    );
+    let before =
+        zen_agent_client::get_session_skill_state(endpoint.clone(), session.session_id.clone())
+            .await?;
+    assert_eq!(before.revision, 0);
+    assert!(before.active.is_empty());
+    let proposal = review.proposal_id.clone().unwrap();
+    let wrong = zen_agent_client::confirm_skill_use(
+        endpoint.clone(),
+        zen_agent_client::ConfirmSkillUseRequest {
+            session_id: session.session_id.clone(),
+            skill_name: "skill.other".into(),
+            proposal_id: proposal.clone(),
+            expected_revision: 0,
+            operator_source: "operator_api".into(),
+        },
+    )
+    .await;
+    assert!(wrong.is_err());
+    assert_eq!(
+        zen_agent_client::get_session_skill_state(endpoint.clone(), session.session_id.clone())
+            .await?
+            .revision,
+        0
+    );
+    let accepted = zen_agent_client::confirm_skill_use(
+        endpoint.clone(),
+        zen_agent_client::ConfirmSkillUseRequest {
+            session_id: session.session_id.clone(),
+            skill_name: review.skill_name.clone(),
+            proposal_id: proposal,
+            expected_revision: review.expected_revision,
+            operator_source: "operator_api".into(),
+        },
+    )
+    .await?;
+    assert_eq!(
+        accepted.outcome,
+        zen_agent_client::SkillUseOutcome::Attached
+    );
+    assert_eq!(accepted.state.revision, 1);
+    for _ in 0..2 {
+        let usage = zen_agent_client::get_session_skill_usage(
+            endpoint.clone(),
+            zen_agent_client::GetSessionSkillUsageRequest {
+                session_id: session.session_id.clone(),
+                page_size: 100,
+                page_token: None,
+                refresh: false,
+            },
+        )
+        .await?;
+        assert!(usage.daily_use_ui_enabled);
+        let item = usage
+            .items
+            .iter()
+            .find(|item| item.skill_name == review.skill_name)
+            .unwrap();
+        assert_eq!(
+            item.selection,
+            zen_agent_client::SkillUsageSelection::Current
+        );
+        assert_eq!(item.last_turn, zen_agent_client::SkillUsageLastTurn::NoTurn);
+    }
+    let same = zen_agent_client::prepare_skill_use(
+        endpoint.clone(),
+        zen_agent_client::PrepareSkillUseRequest {
+            session_id: session.session_id.clone(),
+            skill_name: review.skill_name,
+            operator_source: "operator_api".into(),
+        },
+    )
+    .await?;
+    assert_eq!(
+        same.outcome,
+        zen_agent_client::SkillUseOutcome::AlreadyAttached
+    );
+    assert!(same.proposal_id.is_none());
+    let after = zen_agent_client::get_session_skill_state(endpoint, session.session_id).await?;
+    assert_eq!(after.revision, 1);
+    assert!(after.pending.is_empty());
+    shutdown_tx.send(()).ok();
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_daily_skill_flags_are_read_only_and_operator_source_is_validated() -> Result<()> {
+    for (daily, proposals, inheritance, expected) in [
+        (
+            false,
+            true,
+            true,
+            zen_agent_client::SkillUseOutcome::FeatureDisabled,
+        ),
+        (
+            true,
+            false,
+            true,
+            zen_agent_client::SkillUseOutcome::SetupRequired,
+        ),
+        (
+            true,
+            true,
+            false,
+            zen_agent_client::SkillUseOutcome::SetupRequired,
+        ),
+    ] {
+        let temp = tempfile::tempdir()?;
+        let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+        seed_default_skill_descriptors(&layout)?;
+        let mut config = zen_agent_service::config::resolve_service_config(
+            None,
+            None,
+            Some(layout.profile_dir),
+        )?;
+        config.skill_daily_use_ui_enabled = daily;
+        config.skill_proposal_creation_enabled = proposals;
+        config.session_skill_prompt_inheritance_enabled = inheritance;
+        let (endpoint, shutdown_tx, server_task) =
+            spawn_service_with_resolved_config(config).await?;
+        let mut sessions = SessionControlClient::connect(endpoint.clone()).await?;
+        let session = sessions
+            .start_session(StartSessionRequest {
+                working_directory: String::new(),
+            })
+            .await?
+            .into_inner();
+        let review = zen_agent_client::prepare_skill_use(
+            endpoint.clone(),
+            zen_agent_client::PrepareSkillUseRequest {
+                session_id: session.session_id.clone(),
+                skill_name: "skill.safe-execution".into(),
+                operator_source: "operator_api".into(),
+            },
+        )
+        .await?;
+        assert_eq!(review.outcome, expected);
+        assert!(review.proposal_id.is_none());
+        let confirmation = zen_agent_client::confirm_skill_use(
+            endpoint.clone(),
+            zen_agent_client::ConfirmSkillUseRequest {
+                session_id: session.session_id.clone(),
+                skill_name: "skill.safe-execution".into(),
+                proposal_id: Uuid::new_v4().to_string(),
+                expected_revision: 0,
+                operator_source: "operator_api".into(),
+            },
+        )
+        .await?;
+        assert_eq!(confirmation.outcome, expected);
+        let usage = zen_agent_client::get_session_skill_usage(
+            endpoint.clone(),
+            zen_agent_client::GetSessionSkillUsageRequest {
+                session_id: session.session_id.clone(),
+                page_size: 100,
+                page_token: None,
+                refresh: true,
+            },
+        )
+        .await?;
+        assert_eq!(usage.daily_use_ui_enabled, daily);
+        let state =
+            zen_agent_client::get_session_skill_state(endpoint.clone(), session.session_id.clone())
+                .await?;
+        assert!(state.pending.is_empty() && state.active.is_empty());
+        assert_eq!(state.revision, 0);
+        let mut extensions = ExtensionControlClient::connect(endpoint.clone()).await?;
+        let invalid = extensions
+            .prepare_skill_use(zen_agent_proto::control::PrepareSkillUseRequest {
+                session_id: session.session_id.clone(),
+                skill_name: "skill.safe-execution".into(),
+                operator_source: "model".into(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(invalid.code(), tonic::Code::InvalidArgument);
+        if !daily {
+            let legacy = zen_agent_client::attach_session_skill(
+                endpoint,
+                zen_agent_client::AttachSessionSkillRequest {
+                    session_id: session.session_id,
+                    skill_name: "skill.safe-execution".into(),
+                    expected_revision: 0,
+                    operator_source: "operator_api".into(),
+                },
+            )
+            .await?;
+            assert_eq!(legacy.posture.as_str(), "attached");
+        }
+        shutdown_tx.send(()).ok();
+        server_task.await??;
+    }
+    Ok(())
 }

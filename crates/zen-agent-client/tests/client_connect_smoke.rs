@@ -454,6 +454,7 @@ use zen_agent_proto::control::{
 };
 
 struct RecordingExtensionControl {
+    legacy_write_count: Arc<std::sync::atomic::AtomicUsize>,
     list_refresh_values: Arc<Mutex<Vec<bool>>>,
     explain_refresh_values: Arc<Mutex<Vec<bool>>>,
     recommend_requests: Arc<Mutex<Vec<RecommendSkillsRequest>>>,
@@ -470,6 +471,33 @@ struct RecordingExtensionControl {
 
 #[tonic::async_trait]
 impl ExtensionControl for RecordingExtensionControl {
+    async fn prepare_skill_use(
+        &self,
+        _request: tonic::Request<zen_agent_proto::control::PrepareSkillUseRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::PrepareSkillUseReply>, tonic::Status>
+    {
+        Err(tonic::Status::unimplemented(
+            "daily use unavailable on this server",
+        ))
+    }
+    async fn confirm_skill_use(
+        &self,
+        _request: tonic::Request<zen_agent_proto::control::ConfirmSkillUseRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::ConfirmSkillUseReply>, tonic::Status>
+    {
+        Err(tonic::Status::unimplemented(
+            "daily use unavailable on this server",
+        ))
+    }
+    async fn get_session_skill_usage(
+        &self,
+        _request: tonic::Request<zen_agent_proto::control::GetSessionSkillUsageRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::GetSessionSkillUsageReply>, tonic::Status>
+    {
+        Err(tonic::Status::unimplemented(
+            "daily use unavailable on this server",
+        ))
+    }
     async fn list_skill_catalog(
         &self,
         request: tonic::Request<ListSkillCatalogRequest>,
@@ -525,6 +553,8 @@ impl ExtensionControl for RecordingExtensionControl {
         tonic::Response<zen_agent_proto::control::ResolveSkillAttachmentProposalReply>,
         tonic::Status,
     > {
+        self.legacy_write_count
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(tonic::Response::new(
             zen_agent_proto::control::ResolveSkillAttachmentProposalReply { snapshot: None },
         ))
@@ -535,6 +565,8 @@ impl ExtensionControl for RecordingExtensionControl {
         _request: tonic::Request<zen_agent_proto::control::AttachSessionSkillRequest>,
     ) -> Result<tonic::Response<zen_agent_proto::control::AttachSessionSkillReply>, tonic::Status>
     {
+        self.legacy_write_count
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(tonic::Response::new(
             zen_agent_proto::control::AttachSessionSkillReply { snapshot: None },
         ))
@@ -545,6 +577,8 @@ impl ExtensionControl for RecordingExtensionControl {
         _request: tonic::Request<zen_agent_proto::control::DetachSessionSkillRequest>,
     ) -> Result<tonic::Response<zen_agent_proto::control::DetachSessionSkillReply>, tonic::Status>
     {
+        self.legacy_write_count
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(tonic::Response::new(
             zen_agent_proto::control::DetachSessionSkillReply { snapshot: None },
         ))
@@ -918,6 +952,7 @@ impl ExtensionControl for RecordingExtensionControl {
 }
 
 struct RecordingExtensionControlServer {
+    legacy_write_count: Arc<std::sync::atomic::AtomicUsize>,
     endpoint: String,
     list_refresh_values: Arc<Mutex<Vec<bool>>>,
     explain_refresh_values: Arc<Mutex<Vec<bool>>>,
@@ -1076,7 +1111,9 @@ async fn start_recording_extension_control_with_replies(
     let create_requests = Arc::new(Mutex::new(Vec::new()));
     let check_requests = Arc::new(Mutex::new(Vec::new()));
     let dry_run_requests = Arc::new(Mutex::new(Vec::new()));
+    let legacy_write_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let service = RecordingExtensionControl {
+        legacy_write_count: Arc::clone(&legacy_write_count),
         list_refresh_values: Arc::clone(&list_refresh_values),
         explain_refresh_values: Arc::clone(&explain_refresh_values),
         recommend_requests: Arc::clone(&recommend_requests),
@@ -1099,6 +1136,7 @@ async fn start_recording_extension_control_with_replies(
     });
 
     RecordingExtensionControlServer {
+        legacy_write_count,
         endpoint,
         list_refresh_values,
         explain_refresh_values,
@@ -1367,4 +1405,57 @@ fn skill_recommendation_snapshot_fixture() -> SkillRecommendationSnapshot {
         unknown_active_skill_names: vec![],
         omitted_unknown_active_skill_count: 0,
     }
+}
+
+#[tokio::test]
+async fn daily_skill_old_server_returns_unimplemented_without_fallback_write() {
+    let server = start_recording_extension_control().await;
+    let error = zen_agent_client::prepare_skill_use(
+        server.endpoint.clone(),
+        zen_agent_client::PrepareSkillUseRequest {
+            session_id: "session".into(),
+            skill_name: "skill.safe".into(),
+            operator_source: "operator_cli".into(),
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(error, zen_agent_client::ClientError::RpcFailed { code, .. } if code == tonic::Code::Unimplemented.to_string())
+    );
+    let error = zen_agent_client::confirm_skill_use(
+        server.endpoint.clone(),
+        zen_agent_client::ConfirmSkillUseRequest {
+            session_id: "session".into(),
+            skill_name: "skill.safe".into(),
+            proposal_id: "proposal".into(),
+            expected_revision: 0,
+            operator_source: "operator_cli".into(),
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(error, zen_agent_client::ClientError::RpcFailed { code, .. } if code == tonic::Code::Unimplemented.to_string())
+    );
+    let error = zen_agent_client::get_session_skill_usage(
+        server.endpoint.clone(),
+        zen_agent_client::GetSessionSkillUsageRequest {
+            session_id: "session".into(),
+            page_size: 100,
+            page_token: None,
+            refresh: false,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(error, zen_agent_client::ClientError::RpcFailed { code, .. } if code == tonic::Code::Unimplemented.to_string())
+    );
+    assert_eq!(
+        server
+            .legacy_write_count
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
 }

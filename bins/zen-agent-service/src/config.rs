@@ -56,6 +56,7 @@ pub struct ResolvedServiceConfig {
     /// `None` means the session has no tool-unit cap.
     pub session_tool_budget: Option<u32>,
     pub skill_discovery_tools_enabled: bool,
+    pub skill_daily_use_ui_enabled: bool,
     pub skill_proposal_creation_enabled: bool,
     pub session_skill_prompt_inheritance_enabled: bool,
     pub session_skill_cleanup_enabled: bool,
@@ -774,6 +775,15 @@ pub fn resolve_service_config(
             ))
         }
     };
+    let skill_daily_use_ui_enabled = match env::var("ZEN_AGENT_SKILL_DAILY_USE_UI_ENABLED") {
+        Ok(raw) => parse_bool("ZEN_AGENT_SKILL_DAILY_USE_UI_ENABLED", &raw)?,
+        Err(env::VarError::NotPresent) => false,
+        Err(_) => {
+            return Err(anyhow!(
+                "ZEN_AGENT_SKILL_DAILY_USE_UI_ENABLED is not valid Unicode"
+            ))
+        }
+    };
     let skill_proposal_creation_enabled =
         fail_closed_bool_env("ZEN_AGENT_SKILL_PROPOSAL_CREATION_ENABLED", true)?;
     let session_skill_prompt_inheritance_enabled =
@@ -828,6 +838,7 @@ pub fn resolve_service_config(
         max_model_tool_turns,
         session_tool_budget,
         skill_discovery_tools_enabled,
+        skill_daily_use_ui_enabled,
         skill_proposal_creation_enabled,
         session_skill_prompt_inheritance_enabled,
         session_skill_cleanup_enabled,
