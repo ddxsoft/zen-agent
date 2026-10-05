@@ -169,6 +169,8 @@ async fn daily_skill_noninteractive_never_reads_input_and_explicit_id_does_not_p
     assert_eq!(
         removed
             .usage
+            .as_ref()
+            .unwrap()
             .items
             .iter()
             .find(|item| item.skill_name == "skill.safe-execution")
@@ -310,6 +312,49 @@ async fn daily_skill_actual_pty_requires_one_y_or_n() -> anyhow::Result<()> {
             revision
         );
     }
+    support::shutdown_test_server(shutdown, task).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn daily_skill_removal_preserves_success_when_status_read_fails() -> anyhow::Result<()> {
+    let (endpoint, shutdown, task) = support::spawn_daily_skill_test_server().await?;
+    let session = support::start_session(endpoint.clone()).await?;
+    request_skill_use_with_confirmation(
+        endpoint.clone(),
+        session.clone(),
+        "skill.safe-execution".into(),
+        None,
+        true,
+        |_| async { Some("y".into()) },
+    )
+    .await?;
+    let result = request_skill_remove_with_usage(
+        endpoint.clone(),
+        session.clone(),
+        "skill.safe-execution".into(),
+        |_, _| async {
+            Err(zen_agent_client::ClientError::RpcFailed {
+                code: "Unavailable".into(),
+                message: "temporary status failure".into(),
+            })
+        },
+    )
+    .await;
+    let state = zen_agent_client::get_session_skill_state(endpoint, session).await?;
+    assert!(state.active.is_empty());
+    assert_eq!(
+        state.revision, 2,
+        "detach has already succeeded exactly once"
+    );
+    assert!(
+        result.is_ok(),
+        "a failed read must not disguise the successful mutation"
+    );
+    let reply = result.unwrap();
+    assert_eq!(reply.mutation.state, state);
+    assert!(reply.usage.is_none());
+    assert!(format_skill_remove(&reply).contains("Usage status unavailable"));
     support::shutdown_test_server(shutdown, task).await?;
     Ok(())
 }

@@ -67,6 +67,9 @@ pub enum EffectKind {
     FetchSkills {
         refresh_catalog: bool,
     },
+    FetchSkillUsagePage {
+        page_token: String,
+    },
     PrepareSkillUse {
         skill_name: String,
     },

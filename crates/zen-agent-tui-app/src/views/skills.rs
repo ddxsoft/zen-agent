@@ -17,45 +17,29 @@ pub(super) fn render(
     context: &RenderContext<'_>,
 ) {
     if let Some(review) = state.skill_review.as_ref() {
-        let mut lines = vec![Line::from(
-            "Skill Review | Enter/y confirm | Esc/n close | x reject | arrows scroll",
-        )];
+        let can_confirm = review
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.confirmation_available())
+            && review.in_flight.is_none();
+        let mut lines = vec![Line::from(if can_confirm {
+            "Skill Review | Enter/y confirm | Esc/n close | x reject | arrows scroll"
+        } else {
+            "Skill Review | Esc/n close | arrows scroll | confirmation unavailable"
+        })];
         lines.push(Line::from(format!(
             "{} | this session, from the next submitted turn",
             zen_agent_presentation::redact_operator_text(&review.skill_name).0
         )));
         if let Some(snapshot) = review.snapshot.as_ref() {
-            lines.push(Line::from(format!(
-                "outcome: {}",
-                snapshot.outcome.as_str()
-            )));
-            for (key, value) in [
-                ("purpose", snapshot.purpose.as_str()),
-                ("source", snapshot.source.as_str()),
-            ] {
-                lines.push(Line::from(format!(
-                    "{key}: {}",
-                    zen_agent_presentation::redact_operator_text(value).0
-                )));
-            }
-            for warning in &snapshot.warnings {
-                lines.push(Line::from(format!(
-                    "warning: {}",
-                    zen_agent_presentation::redact_operator_text(warning).0
-                )));
-            }
-            for missing in &snapshot.missing_requirement_names {
-                lines.push(Line::from(format!(
-                    "setup: {}",
-                    zen_agent_presentation::redact_operator_text(missing).0
-                )));
-            }
-            if snapshot.truncated {
-                lines.push(Line::from(format!(
-                    "details truncated: {} omitted",
-                    snapshot.omitted_count
-                )));
-            }
+            let mut projection = zen_agent_presentation::ProjectionSession::new("tui:review");
+            let document =
+                zen_agent_presentation::project_skill_use_review(snapshot, &mut projection);
+            lines.extend(
+                zen_agent_presentation::format_skill_operator_document(&document)
+                    .lines()
+                    .map(|line| Line::from(line.to_owned())),
+            );
         } else {
             lines.push(Line::from("preparing review"));
         }
@@ -73,7 +57,7 @@ pub(super) fn render(
     }
     let width = inner_width(area);
     let capacity = usize::from(area.height.saturating_sub(2));
-    let lines = match &state.skills_view.data {
+    let mut lines = match &state.skills_view.data {
         LoadState::Idle => vec![Line::from("not loaded")],
         LoadState::Loading { .. } => vec![Line::from("loading")],
         LoadState::Failed(_) => vec![Line::from("unavailable: operator_fetch_failed")],
@@ -89,6 +73,16 @@ pub(super) fn render(
         }
         LoadState::Ready(data) => skill_lines(data, state, width, capacity),
     };
+    if let Some(result) = &state.skill_use_result {
+        lines.insert(
+            0,
+            Line::from(format!(
+                "skill result: {} | {}",
+                zen_agent_presentation::safe_skill_metadata(&result.skill_name),
+                result.outcome.as_str()
+            )),
+        );
+    }
     frame.render_widget(
         Paragraph::new(lines)
             .style(
@@ -117,6 +111,29 @@ fn skill_lines(
             ))
         })
         .collect::<Vec<_>>();
+    if let Some(usage) = &data.usage {
+        lines.push(Line::from(if usage.daily_use_ui_enabled {
+            "Enter: use/remove | d: read-only details | r: refresh first page"
+        } else if usage.catalog_available {
+            "Enter: details | d: read-only details | r: refresh first page"
+        } else {
+            "Read-only compatibility | d: read-only details | r: refresh"
+        }));
+        if !usage.evidence_available {
+            lines.push(Line::from(
+                "Usage evidence unavailable; refresh when the service is ready.",
+            ));
+        }
+        if usage.next_page_token.is_some() {
+            lines.push(Line::from("More skills: p for next page"));
+        }
+        if usage.truncated {
+            lines.push(Line::from(format!(
+                "{} details omitted",
+                usage.omitted_count
+            )));
+        }
+    }
     if data.rows.is_empty() {
         lines.push(Line::from("no skills reported by service"));
         return lines;

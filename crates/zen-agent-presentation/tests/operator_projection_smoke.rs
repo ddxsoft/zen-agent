@@ -615,3 +615,172 @@ fn tool_event_projection_classifies_state_without_copying_result_payload() {
     assert_eq!(block.summary, "native.fs.read SUCCESS");
     assert!(!format!("{document:?}").contains("secret-sentinel"));
 }
+
+fn daily_usage_fixture() -> zen_agent_client::SessionSkillUsageSnapshot {
+    use zen_agent_client::*;
+    SessionSkillUsageSnapshot {
+        session_id: "session".into(),
+        revision: Some(3),
+        daily_use_ui_enabled: true,
+        catalog_available: true,
+        selection_available: true,
+        sources_available: true,
+        evidence_available: true,
+        last_turn_id: Some("root".into()),
+        items: vec![SkillUsageItemSnapshot {
+            skill_name: "skill.demo".into(),
+            display_name: "demo".into(),
+            purpose: "Bearer SECRET_TOKEN".into(),
+            admission: SkillUsageAdmission::Ready,
+            selection: SkillUsageSelection::Current,
+            last_turn: SkillUsageLastTurn::Skipped,
+            last_turn_reason_codes: vec!["skill.attachment.context_budget".into()],
+            sources: vec![SkillUsageSourceSnapshot {
+                kind: SkillUsageSourceKind::Lifecycle,
+                scope: SkillUsageSourceScope::Global,
+                stable_name: "skill.demo".into(),
+                version_id: Some("version".into()),
+                effective: true,
+            }],
+            reason_codes: vec![],
+            missing_requirement_names: vec![],
+            primary_action: SkillUsageAction::Remove,
+            truncated: false,
+            omitted_count: 0,
+        }],
+        next_page_token: Some("next-page".into()),
+        generated_at_unix_secs: 0,
+        truncated: true,
+        omitted_count: 1,
+    }
+}
+#[test]
+fn daily_usage_preserves_selection_turn_scope_and_all_closed_states() {
+    use zen_agent_client::*;
+    use zen_agent_presentation::*;
+    let mut usage = daily_usage_fixture();
+    let mut projection = ProjectionSession::new("usage");
+    let rendered = format_skill_operator_document(&project_skill_usage(&usage, &mut projection));
+    assert!(rendered.contains("selected for this session"));
+    assert!(rendered.contains("skipped in latest turn"));
+    assert!(rendered.contains("global activation (global)"));
+    assert!(rendered.contains("context_budget"));
+    assert!(rendered.contains("next-page"));
+    assert!(rendered.contains("omitted_count"));
+    assert!(!rendered.contains("SECRET_TOKEN"));
+    for turn in [
+        SkillUsageLastTurn::NoTurn,
+        SkillUsageLastTurn::Waiting,
+        SkillUsageLastTurn::Used,
+        SkillUsageLastTurn::Skipped,
+        SkillUsageLastTurn::NoRecord,
+        SkillUsageLastTurn::Unavailable,
+    ] {
+        for selection in [
+            SkillUsageSelection::None,
+            SkillUsageSelection::Current,
+            SkillUsageSelection::Stale,
+            SkillUsageSelection::Unavailable,
+        ] {
+            usage.items[0].last_turn = turn;
+            usage.items[0].selection = selection;
+            let doc = project_skill_usage(&usage, &mut projection);
+            let PresentationBlock::Status(block) = &doc.blocks[1] else {
+                panic!("usage row");
+            };
+            assert!(block
+                .fields
+                .iter()
+                .any(|field| field.key == "last_turn" && field.value == turn.as_str()));
+            assert!(block
+                .fields
+                .iter()
+                .any(|field| field.key == "selection" && field.value == selection.as_str()));
+            if turn == SkillUsageLastTurn::Unavailable {
+                assert!(block.summary.contains("evidence unavailable"));
+                assert!(!block.summary.contains("no recorded use"));
+            }
+        }
+    }
+    for admission in [
+        SkillUsageAdmission::Ready,
+        SkillUsageAdmission::Warn,
+        SkillUsageAdmission::Disabled,
+        SkillUsageAdmission::Blocked,
+        SkillUsageAdmission::SetupRequired,
+        SkillUsageAdmission::Fallback,
+        SkillUsageAdmission::Unavailable,
+    ] {
+        usage.items[0].admission = admission;
+        let doc = project_skill_usage(&usage, &mut projection);
+        let PresentationBlock::Status(block) = &doc.blocks[1] else {
+            panic!("usage row");
+        };
+        assert_eq!(block.state, admission.as_str());
+    }
+    usage.items[0].selection = SkillUsageSelection::None;
+    usage.items[0].primary_action = SkillUsageAction::ManageLifecycle;
+    let rendered = format_skill_operator_document(&project_skill_usage(&usage, &mut projection));
+    assert!(rendered.contains("manage_lifecycle"));
+    assert!(rendered.contains("global activation"));
+    assert!(!rendered.contains("primary_action: remove"));
+    usage.daily_use_ui_enabled = false;
+    let rendered = format_skill_operator_document(&project_skill_usage(&usage, &mut projection));
+    assert!(rendered.contains("primary_action: none"));
+}
+#[test]
+fn daily_review_projects_only_redacted_metadata_and_scope() {
+    use zen_agent_client::*;
+    use zen_agent_presentation::*;
+    let review = SkillUseReviewSnapshot {
+        session_id: "session".into(),
+        skill_name: "skill.demo".into(),
+        expected_revision: 0,
+        outcome: SkillUseOutcome::ConfirmationRequired,
+        proposal_id: Some("proposal".into()),
+        expires_at_unix_secs: Some(100),
+        purpose: "Safe review".into(),
+        source: "C:/private/SKILL.md".into(),
+        version: Some("1.0.0".into()),
+        content_identity_digest: Some("sha256:hidden".into()),
+        warnings: vec!["Bearer SECRET_TOKEN".into()],
+        missing_requirement_names: vec!["PATH".into()],
+        reason_codes: vec!["skill.preview.ready".into()],
+        primary_action: SkillUsageAction::Confirm,
+        truncated: true,
+        omitted_count: 2,
+    };
+    let mut projection = ProjectionSession::new("review");
+    let rendered =
+        format_skill_operator_document(&project_skill_use_review(&review, &mut projection));
+    assert!(rendered.contains("1.0.0"));
+    assert!(rendered.contains("next submitted turn"));
+    assert!(rendered.contains("warning"));
+    assert!(rendered.contains("PATH"));
+    assert!(!rendered.contains("C:/private"));
+    assert!(!rendered.contains("SECRET_TOKEN"));
+    assert!(!rendered.contains("sha256:hidden"));
+    let safe = serde_json::to_string(&operator_safe_skill_review(&review)).unwrap();
+    assert!(!safe.contains("C:/private"));
+    assert!(!safe.contains("SECRET_TOKEN"));
+}
+
+#[test]
+fn daily_usage_json_redacts_source_metadata() {
+    let mut usage = daily_usage_fixture();
+    usage.items[0].sources[0].stable_name = "C:/private/source".into();
+    usage.items[0].sources[0].version_id = Some("Bearer SOURCE_SECRET".into());
+    let safe = zen_agent_presentation::operator_safe_skill_usage(&usage);
+    let json = serde_json::to_string(&safe).unwrap();
+    assert!(!json.contains("C:/private"));
+    assert!(!json.contains("SOURCE_SECRET"));
+    assert_eq!(safe.items[0].selection, usage.items[0].selection);
+    assert_eq!(
+        safe.items[0].sources[0].scope,
+        usage.items[0].sources[0].scope
+    );
+    assert_eq!(
+        safe.items[0].sources[0].effective,
+        usage.items[0].sources[0].effective
+    );
+}

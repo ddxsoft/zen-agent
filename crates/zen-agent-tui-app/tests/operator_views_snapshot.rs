@@ -429,3 +429,100 @@ fn diagnostics_view_renders_only_e1_safe_blocks() {
     assert!(rendered.contains("Provider request timed out"));
     assert!(!rendered.contains("Bearer E1_SECRET"));
 }
+
+#[test]
+fn daily_skill_review_omits_absolute_paths_and_credentials() {
+    use zen_agent_client::{SkillUsageAction, SkillUseOutcome, SkillUseReviewSnapshot};
+    use zen_agent_tui_app::app::SkillReviewState;
+    let mut state = AppState::default();
+    state.route = Route::WorkView(WorkViewKind::Skills);
+    state.skill_review = Some(SkillReviewState {
+        scope: state.effect_scope(),
+        skill_name: "skill.demo".into(),
+        snapshot: Some(SkillUseReviewSnapshot {
+            session_id: "session-1".into(),
+            skill_name: "skill.demo".into(),
+            expected_revision: 0,
+            outcome: SkillUseOutcome::ConfirmationRequired,
+            proposal_id: Some("proposal-1".into()),
+            expires_at_unix_secs: Some(100),
+            purpose: "Review metadata".into(),
+            source: "C:/private/SKILL.md".into(),
+            version: Some("1.0.0".into()),
+            content_identity_digest: Some("sha256:fixture".into()),
+            warnings: vec!["Bearer SECRET_TOKEN".into()],
+            missing_requirement_names: vec![],
+            reason_codes: vec![],
+            primary_action: SkillUsageAction::Confirm,
+            truncated: false,
+            omitted_count: 0,
+        }),
+        in_flight: None,
+        submitting: false,
+        scroll: 0,
+    });
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal
+        .draw(|frame| {
+            render_runtime_preview(frame, &state, capabilities(ColorDepth::Ansi16), "safe")
+        })
+        .unwrap();
+    let rendered = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(rendered.contains("skill.demo"));
+    assert!(!rendered.contains("C:/private"));
+    assert!(!rendered.contains("SKILL.md"));
+    assert!(!rendered.contains("SECRET_TOKEN"));
+    assert!(
+        rendered.contains("1.0.0"),
+        "review must show version before confirmation"
+    );
+}
+
+#[test]
+fn daily_skill_disabled_ui_hides_new_default_action_hint() {
+    let mut state = AppState::default();
+    state.route = Route::WorkView(WorkViewKind::Skills);
+    state.skills_view.data = LoadState::Ready(zen_agent_tui_app::app::SkillsViewData {
+        usage: Some(zen_agent_client::SessionSkillUsageSnapshot {
+            session_id: "session".into(),
+            revision: Some(0),
+            daily_use_ui_enabled: false,
+            catalog_available: false,
+            selection_available: false,
+            sources_available: false,
+            evidence_available: false,
+            last_turn_id: None,
+            items: vec![],
+            next_page_token: None,
+            generated_at_unix_secs: 0,
+            truncated: false,
+            omitted_count: 0,
+        }),
+        summary: vec![],
+        rows: vec![],
+    });
+    let mut terminal = Terminal::new(TestBackend::new(140, 32)).unwrap();
+    terminal
+        .draw(|frame| {
+            render_runtime_preview(frame, &state, capabilities(ColorDepth::Ansi16), "safe")
+        })
+        .unwrap();
+    let rendered = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(
+        !rendered.contains("Enter: use/remove"),
+        "disabled and legacy fallback pages must not advertise new write actions"
+    );
+    assert!(rendered.contains("read-only details"));
+}

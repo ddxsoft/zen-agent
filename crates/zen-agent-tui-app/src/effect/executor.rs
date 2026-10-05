@@ -350,7 +350,9 @@ pub fn effect_failure_code(kind: &EffectKind) -> EffectFailureCode {
         }
         EffectKind::FetchTasks => EffectFailureCode::OperatorFetchFailed,
         EffectKind::FetchSkills { .. } => EffectFailureCode::OperatorFetchFailed,
-        EffectKind::PrepareSkillUse { .. } => EffectFailureCode::OperatorFetchFailed,
+        EffectKind::PrepareSkillUse { .. } | EffectKind::FetchSkillUsagePage { .. } => {
+            EffectFailureCode::OperatorFetchFailed
+        }
         EffectKind::ConfirmSkillUse { .. } | EffectKind::RejectSkillReview { .. } => {
             EffectFailureCode::OperatorMutationFailed
         }
@@ -842,6 +844,38 @@ impl EffectHandler for TypedClientEffectHandler {
                     })
             }
             EffectKind::FetchSkills { refresh_catalog } => {
+                let usage = match scope.session_id.as_ref() {
+                    Some(session_id) => match zen_agent_client::get_session_skill_usage_compatible(
+                        self.endpoint.clone(),
+                        zen_agent_client::GetSessionSkillUsageRequest {
+                            session_id: session_id.clone(),
+                            page_size: 100,
+                            page_token: None,
+                            refresh: refresh_catalog,
+                        },
+                    )
+                    .await
+                    {
+                        Ok(usage) => Some(usage),
+                        Err(_) => {
+                            return Some(EffectCompletion {
+                                id,
+                                scope,
+                                result: EffectResult::Failed(
+                                    EffectFailureCode::OperatorFetchFailed,
+                                ),
+                            })
+                        }
+                    },
+                    None => None,
+                };
+                if let Some(usage) = usage.as_ref().filter(|usage| usage.daily_use_ui_enabled) {
+                    return Some(EffectCompletion {
+                        id,
+                        scope: scope.clone(),
+                        result: EffectResult::SkillsFetched(skill_usage_view_data(usage, &scope)),
+                    });
+                }
                 match zen_agent_client::skill::list_skill_catalog(
                     self.endpoint.clone(),
                     refresh_catalog,
@@ -882,20 +916,6 @@ impl EffectHandler for TypedClientEffectHandler {
                         .ok();
                         // Opening a page must never prepare a persistent proposal.
                         let preview: Option<zen_agent_client::SkillPreviewSnapshot> = None;
-                        let usage = match scope.session_id.as_ref() {
-                            Some(session_id) => zen_agent_client::get_session_skill_usage(
-                                self.endpoint.clone(),
-                                zen_agent_client::GetSessionSkillUsageRequest {
-                                    session_id: session_id.clone(),
-                                    page_size: 100,
-                                    page_token: None,
-                                    refresh: refresh_catalog,
-                                },
-                            )
-                            .await
-                            .ok(),
-                            None => None,
-                        };
                         let mut projection = ProjectionSession::new("operator:skills");
                         let document = project_operator_skills(
                             &catalog,
@@ -995,6 +1015,9 @@ impl EffectHandler for TypedClientEffectHandler {
                                         summary_code,
                                     });
                                 }
+                                if usage.as_ref().is_some_and(|value| !value.catalog_available) {
+                                    intents.clear();
+                                }
                                 OperatorRow { block, intents }
                             })
                             .collect();
@@ -1006,6 +1029,26 @@ impl EffectHandler for TypedClientEffectHandler {
                     }
                     Err(error) => Err(error),
                 }
+            }
+            EffectKind::FetchSkillUsagePage { page_token } => {
+                let Some(session_id) = scope.session_id.clone() else {
+                    return Some(EffectCompletion {
+                        id,
+                        scope,
+                        result: EffectResult::Failed(EffectFailureCode::OperatorFetchFailed),
+                    });
+                };
+                zen_agent_client::get_session_skill_usage_compatible(
+                    self.endpoint.clone(),
+                    zen_agent_client::GetSessionSkillUsageRequest {
+                        session_id,
+                        page_size: 100,
+                        page_token: Some(page_token),
+                        refresh: false,
+                    },
+                )
+                .await
+                .map(|usage| EffectResult::SkillsFetched(skill_usage_view_data(&usage, &scope)))
             }
             EffectKind::PrepareSkillUse { skill_name } => {
                 let Some(session_id) = scope.session_id.clone() else {
@@ -1584,5 +1627,63 @@ mod approval_safety_tests {
             .legal_scopes
             .push(ApprovalScopeSnapshot::Unknown(91));
         assert!(!reusable_approval_is_safe(&unknown));
+    }
+}
+
+fn skill_usage_view_data(
+    usage: &zen_agent_client::SessionSkillUsageSnapshot,
+    scope: &EffectScope,
+) -> SkillsViewData {
+    let mut projection = ProjectionSession::new("operator:skills:usage");
+    let mut blocks = status_blocks(zen_agent_presentation::project_skill_usage(
+        usage,
+        &mut projection,
+    ))
+    .into_iter();
+    let summary = blocks.next().into_iter().collect();
+    let rows = blocks
+        .zip(usage.items.iter())
+        .map(|(block, item)| {
+            let mut intents = Vec::new();
+            if usage.daily_use_ui_enabled
+                && Some(usage.session_id.as_str()) == scope.session_id.as_deref()
+            {
+                if let (Some(session_id), Some(revision)) =
+                    (scope.session_id.as_ref(), usage.revision)
+                {
+                    let intent = match item.primary_action {
+                        zen_agent_client::SkillUsageAction::Use => Some((
+                            SkillMutationIntent::Attach {
+                                session_id: session_id.clone(),
+                                skill_name: item.skill_name.clone(),
+                                expected_revision: revision,
+                            },
+                            "operator.skill.use",
+                        )),
+                        zen_agent_client::SkillUsageAction::Remove => Some((
+                            SkillMutationIntent::Detach {
+                                session_id: session_id.clone(),
+                                skill_name: item.skill_name.clone(),
+                                expected_revision: revision,
+                            },
+                            "operator.skill.remove",
+                        )),
+                        _ => None,
+                    };
+                    if let Some((intent, summary_code)) = intent {
+                        intents.push(PendingOperatorMutation {
+                            intent: OperatorMutation::Skill(intent),
+                            summary_code,
+                        });
+                    }
+                }
+            }
+            OperatorRow { block, intents }
+        })
+        .collect();
+    SkillsViewData {
+        usage: Some(zen_agent_presentation::operator_safe_skill_usage(usage)),
+        summary,
+        rows,
     }
 }

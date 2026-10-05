@@ -13,7 +13,7 @@ pub enum SkillUseCommandSnapshot {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SkillRemoveCommandSnapshot {
     pub mutation: SessionSkillMutationSnapshot,
-    pub usage: SessionSkillUsageSnapshot,
+    pub usage: Option<SessionSkillUsageSnapshot>,
 }
 
 pub fn should_prompt_skill_use(
@@ -96,6 +96,26 @@ pub async fn request_skill_remove(
     session_id: String,
     skill_name: String,
 ) -> Result<SkillRemoveCommandSnapshot, ClientError> {
+    request_skill_remove_with_usage(
+        endpoint,
+        session_id,
+        skill_name,
+        get_session_skill_usage_compatible,
+    )
+    .await
+}
+
+/// The status reader is separate from the already-authoritative detach result.
+pub async fn request_skill_remove_with_usage<F, Fut>(
+    endpoint: String,
+    session_id: String,
+    skill_name: String,
+    read_usage: F,
+) -> Result<SkillRemoveCommandSnapshot, ClientError>
+where
+    F: FnOnce(String, GetSessionSkillUsageRequest) -> Fut,
+    Fut: Future<Output = Result<SessionSkillUsageSnapshot, ClientError>>,
+{
     let state = get_session_skill_state(endpoint.clone(), session_id.clone()).await?;
     let mutation = detach_session_skill(
         endpoint.clone(),
@@ -107,7 +127,7 @@ pub async fn request_skill_remove(
         },
     )
     .await?;
-    let usage = get_session_skill_usage(
+    let usage = read_usage(
         endpoint,
         GetSessionSkillUsageRequest {
             session_id,
@@ -116,82 +136,47 @@ pub async fn request_skill_remove(
             refresh: false,
         },
     )
-    .await?;
+    .await
+    .ok()
+    .map(|usage| zen_agent_presentation::operator_safe_skill_usage(&usage));
     Ok(SkillRemoveCommandSnapshot { mutation, usage })
 }
 
+pub fn format_skill_remove(reply: &SkillRemoveCommandSnapshot) -> String {
+    let status = reply
+        .usage
+        .as_ref()
+        .map(format_skill_usage_status)
+        .unwrap_or_else(|| {
+            "Usage status unavailable; refresh with zen skill status to check remaining sources."
+                .into()
+        });
+    format!(
+        "{}\n{}",
+        zen_agent_presentation::safe_skill_metadata(&reply.mutation.human_summary),
+        status
+    )
+}
+
 pub fn format_skill_use_review(review: &SkillUseReviewSnapshot) -> String {
-    let mut lines = vec![
-        format!("Skill: {}", review.skill_name),
-        format!("Purpose: {}", review.purpose),
-        format!("Source: {}", review.source),
-        format!(
-            "Version: {}",
-            review.version.as_deref().unwrap_or("unavailable")
-        ),
-        "Scope: this session, starting with the next submitted turn.".into(),
-        format!("Outcome: {}", review.outcome.as_str()),
-    ];
-    for warning in &review.warnings {
-        lines.push(format!("Warning: {warning}"));
-    }
-    for missing in &review.missing_requirement_names {
-        lines.push(format!("Needs setup: {missing}"));
-    }
-    for reason in &review.reason_codes {
-        lines.push(format!("Reason: {reason}"));
-    }
-    if review.truncated {
-        lines.push(format!("Some details omitted: {}", review.omitted_count));
-    }
+    let mut session = zen_agent_presentation::ProjectionSession::new("cli:review");
+    let document = zen_agent_presentation::project_skill_use_review(review, &mut session);
+    let mut text = zen_agent_presentation::format_skill_operator_document(&document);
     if review.confirmation_available() {
-        lines.push(format!(
-            "Waiting for confirmation: zen skill use {} --session-id {} --confirm {}",
+        text.push_str(&format!(
+            "\nWaiting for confirmation: zen skill use {} --session-id {} --confirm {}",
             review.skill_name,
             review.session_id,
             review.proposal_id.as_deref().unwrap()
         ));
     }
-    lines.join("\n")
+    text
 }
-
 pub fn format_skill_usage_status(usage: &SessionSkillUsageSnapshot) -> String {
-    let mut lines = vec![
-        format!("Session: {}", usage.session_id),
-        format!(
-            "Revision: {}",
-            usage
-                .revision
-                .map_or("unavailable".into(), |v| v.to_string())
-        ),
-    ];
-    for item in &usage.items {
-        lines.push(format!(
-            "{}: admission={}, selection={}, last_turn={}",
-            item.skill_name,
-            item.admission.as_str(),
-            item.selection.as_str(),
-            item.last_turn.as_str()
-        ));
-        for source in &item.sources {
-            lines.push(format!(
-                "  Source: {} / {} ({})",
-                source.kind.as_str(),
-                source.scope.as_str(),
-                source.stable_name
-            ));
-        }
-        for reason in &item.last_turn_reason_codes {
-            lines.push(format!("  Turn reason: {reason}"));
-        }
-    }
-    if let Some(token) = &usage.next_page_token {
-        lines.push(format!("More skills: --page-token {token}"));
-    }
-    if usage.truncated {
-        lines.push(format!("Some details omitted: {}", usage.omitted_count));
-    }
-    lines.join("\n")
+    let mut session = zen_agent_presentation::ProjectionSession::new("cli:usage");
+    zen_agent_presentation::format_skill_operator_document(
+        &zen_agent_presentation::project_skill_usage(usage, &mut session),
+    )
 }
 
 async fn terminal_skill_confirmation(review: SkillUseReviewSnapshot) -> Option<String> {
@@ -238,7 +223,7 @@ pub(crate) async fn dispatch_skill_use(
         !matches!(context.output, crate::output::OutputMode::Human),
         confirm.is_some(),
     );
-    let result = request_skill_use_with_confirmation(
+    let mut result = request_skill_use_with_confirmation(
         context.client.endpoint().into(),
         session_id,
         skill_name,
@@ -248,6 +233,9 @@ pub(crate) async fn dispatch_skill_use(
     )
     .await
     .map_err(|error| crate::output::CliError::from_client(&error))?;
+    if let SkillUseCommandSnapshot::Review(review) = &mut result {
+        *review = zen_agent_presentation::operator_safe_skill_review(review);
+    }
     let human = match &result {
         SkillUseCommandSnapshot::Review(review)
             if interactive && review.confirmation_available() =>

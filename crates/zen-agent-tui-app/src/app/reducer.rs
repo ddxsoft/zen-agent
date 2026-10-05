@@ -1151,6 +1151,33 @@ fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
             _ => Reduction::unchanged(),
         };
     }
+    if state.route == Route::WorkView(WorkViewKind::Skills)
+        && matches!(&action, ComposerAction::InsertText(text) if text == "p")
+    {
+        let token = skill_data(state)
+            .and_then(|data| data.usage.as_ref())
+            .and_then(|usage| usage.next_page_token.clone());
+        if let Some(page_token) = token {
+            if state.skill_review.is_none() && state.can_issue_effects(1) {
+                let effect = state.issue_effect(EffectKind::FetchSkillUsagePage { page_token });
+                state.skills_view.data = LoadState::Loading {
+                    effect_id: effect.id,
+                };
+                state.skills_view.selected = 0;
+                state.skills_view.detail_open = false;
+                state.dirty.work_view = true;
+                return Reduction::changed(vec![effect]);
+            }
+        }
+        return Reduction::unchanged();
+    }
+    if state.route == Route::WorkView(WorkViewKind::Skills)
+        && matches!(&action, ComposerAction::InsertText(text) if text == "d")
+    {
+        state.skills_view.detail_open = !state.skills_view.detail_open;
+        state.dirty.work_view = true;
+        return Reduction::changed(vec![]);
+    }
     if matches!(state.route, Route::WorkView(_)) {
         return match action {
             ComposerAction::InsertText(text) if text == "r" => {
@@ -2235,29 +2262,33 @@ fn activate_skill(state: &mut AppState) -> Reduction {
         .and_then(|data| data.rows.get(state.skills_view.selected))
         .and_then(|row| row.intents.first())
         .cloned();
-    if pending.is_none() {
-        return Reduction::unchanged();
+    if skill_data(state)
+        .and_then(|data| data.usage.as_ref())
+        .is_some_and(|usage| usage.daily_use_ui_enabled)
+    {
+        if let Some(pending) = pending.as_ref() {
+            match &pending.intent {
+                OperatorMutation::Skill(SkillMutationIntent::Attach { skill_name, .. }) => {
+                    return reduce_skill_review(
+                        state,
+                        SkillReviewAction::Prepare(skill_name.clone()),
+                    )
+                }
+                OperatorMutation::Skill(SkillMutationIntent::Detach { .. }) => {
+                    return submit_operator_mutation(state, pending.clone())
+                }
+                _ => {}
+            }
+        }
     }
     if !state.skills_view.detail_open {
         state.skills_view.detail_open = true;
         state.dirty.work_view = true;
         return Reduction::changed(vec![]);
     }
-    let pending = pending.expect("checked");
-    if skill_data(state)
-        .and_then(|data| data.usage.as_ref())
-        .is_some_and(|usage| usage.daily_use_ui_enabled)
-    {
-        match &pending.intent {
-            OperatorMutation::Skill(SkillMutationIntent::Attach { skill_name, .. }) => {
-                return reduce_skill_review(state, SkillReviewAction::Prepare(skill_name.clone()))
-            }
-            OperatorMutation::Skill(SkillMutationIntent::Detach { .. }) => {
-                return submit_operator_mutation(state, pending)
-            }
-            _ => {}
-        }
-    }
+    let Some(pending) = pending else {
+        return Reduction::unchanged();
+    };
     request_operator_mutation(state, pending.intent)
 }
 

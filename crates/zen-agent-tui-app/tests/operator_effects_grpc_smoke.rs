@@ -82,6 +82,16 @@ async fn spawn_skill_service(
     oneshot::Sender<()>,
     tokio::task::JoinHandle<anyhow::Result<()>>,
 ) {
+    spawn_skill_service_with_count(daily, 0).await
+}
+async fn spawn_skill_service_with_count(
+    daily: bool,
+    package_count: usize,
+) -> (
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<anyhow::Result<()>>,
+) {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind test service");
@@ -97,6 +107,13 @@ async fn spawn_skill_service(
         std::process::id()
     ));
     std::fs::create_dir_all(&workspace).expect("create test workspace");
+    for index in 0..package_count {
+        let package = workspace
+            .join("profile/skills")
+            .join(format!("page-{index:03}"));
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(package.join("SKILL.md"), format!("---\nname: skill.page-{index:03}\ndescription: pagination fixture\nversion: 1.0.0\ncategory: test\n---\nSafe instructions.\n")).unwrap();
+    }
     let database_url = sqlite_url(workspace.join("status.sqlite3"));
     let mut config = zen_agent_service::config::resolve_service_config(
         Some(listener.local_addr().unwrap()),
@@ -377,12 +394,17 @@ async fn daily_skill_tui_inline_review_confirms_once_and_cancel_is_local() {
             .unwrap();
     assert!(initial.pending.is_empty());
     assert_eq!(initial.revision, 0);
-    let prepare = reduce(
-        &mut state,
-        Action::SkillReview(SkillReviewAction::Prepare("skill.safe-execution".into())),
-    )
-    .effects
-    .remove(0);
+    let LoadState::Ready(data) = &state.skills_view.data else {
+        panic!("list");
+    };
+    state.skills_view.selected = data
+        .rows
+        .iter()
+        .position(|row| row.block.summary.contains("skill.safe-execution"))
+        .unwrap();
+    let prepare = reduce(&mut state, Action::Navigation(NavigationAction::Activate))
+        .effects
+        .remove(0);
     assert!(state.confirmation.is_none());
     let completion = handler.run(prepare, tx.clone(), None).await.unwrap();
     reduce(&mut state, Action::EffectCompleted(completion));
@@ -453,6 +475,130 @@ async fn daily_skill_tui_inline_review_confirms_once_and_cancel_is_local() {
             .unwrap()
             .selection,
         zen_agent_client::SkillUsageSelection::Current
+    );
+    state.skills_view.selected = data
+        .rows
+        .iter()
+        .position(|row| row.block.summary.contains("skill.safe-execution"))
+        .unwrap();
+    let remove = reduce(&mut state, Action::Navigation(NavigationAction::Activate));
+    assert_eq!(remove.effects.len(), 1);
+    assert!(
+        state.confirmation.is_none(),
+        "removal does not introduce another confirmation"
+    );
+    let completion = handler
+        .run(remove.effects[0].clone(), mpsc::channel(1).0, None)
+        .await
+        .unwrap();
+    reduce(&mut state, Action::EffectCompleted(completion));
+    let removed =
+        zen_agent_client::get_session_skill_state(endpoint.clone(), session.session_id.clone())
+            .await
+            .unwrap();
+    assert_eq!(removed.revision, 2);
+    assert!(removed.active.is_empty());
+    let _ = shutdown.send(());
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn daily_skill_tui_pages_and_details_do_not_create_proposals() {
+    use zen_agent_tui_app::app::*;
+    let (endpoint, shutdown, server) = spawn_skill_service_with_count(true, 105).await;
+    let session = zen_agent_client::start_session(endpoint.clone())
+        .await
+        .unwrap();
+    let handler = TypedClientEffectHandler::new(endpoint.clone());
+    let (tx, _rx) = mpsc::channel(1);
+    let mut state = AppState::default();
+    state.session.selected_session_id = Some(session.session_id.clone());
+    state.connection = ConnectionState::Connected;
+    let fetch = reduce(
+        &mut state,
+        Action::Operator(OperatorAction::Open(WorkViewKind::Skills)),
+    )
+    .effects
+    .remove(0);
+    reduce(
+        &mut state,
+        Action::EffectCompleted(handler.run(fetch, tx.clone(), None).await.unwrap()),
+    );
+    let LoadState::Ready(data) = &state.skills_view.data else {
+        panic!("first page")
+    };
+    let first = data.usage.as_ref().unwrap();
+    assert_eq!(first.items.len(), 100);
+    assert!(first.next_page_token.is_some());
+    let first_names = first
+        .items
+        .iter()
+        .map(|item| item.skill_name.clone())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(reduce(
+        &mut state,
+        Action::Composer(ComposerAction::InsertText("d".into()))
+    )
+    .effects
+    .is_empty());
+    let page = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::InsertText("p".into())),
+    )
+    .effects
+    .remove(0);
+    assert!(matches!(page.kind, EffectKind::FetchSkillUsagePage { .. }));
+    assert!(reduce(
+        &mut state,
+        Action::Composer(ComposerAction::InsertText("p".into()))
+    )
+    .effects
+    .is_empty());
+    reduce(
+        &mut state,
+        Action::EffectCompleted(handler.run(page, tx.clone(), None).await.unwrap()),
+    );
+    let LoadState::Ready(data) = &state.skills_view.data else {
+        panic!("second page")
+    };
+    let second = data.usage.as_ref().unwrap();
+    assert!(!second.items.is_empty());
+    assert!(second.items.len() <= 100);
+    assert!(second.next_page_token.is_none());
+    assert!(second
+        .items
+        .iter()
+        .all(|item| !first_names.contains(&item.skill_name)));
+    assert_eq!(state.skills_view.selected, 0);
+    assert!(!state.skills_view.detail_open);
+    let actual = zen_agent_client::get_session_skill_state(endpoint.clone(), session.session_id)
+        .await
+        .unwrap();
+    assert_eq!(actual.revision, 0);
+    assert!(actual.pending.is_empty());
+    assert!(actual.active.is_empty());
+    let refresh = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::InsertText("r".into())),
+    )
+    .effects
+    .remove(0);
+    reduce(
+        &mut state,
+        Action::EffectCompleted(handler.run(refresh, tx, None).await.unwrap()),
+    );
+    let LoadState::Ready(data) = &state.skills_view.data else {
+        panic!("refresh page")
+    };
+    assert_eq!(
+        data.usage
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .map(|item| item.skill_name.clone())
+            .collect::<std::collections::BTreeSet<_>>(),
+        first_names
     );
     let _ = shutdown.send(());
     server.await.unwrap().unwrap();

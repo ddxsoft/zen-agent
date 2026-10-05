@@ -48,11 +48,7 @@ pub(crate) async fn dispatch_typed(
             )
             .await
             .map_err(|error| crate::output::CliError::from_client(&error))?;
-            let rendered = format!(
-                "{}\n{}",
-                snapshot.mutation.human_summary,
-                crate::commands::skill_usage::format_skill_usage_status(&snapshot.usage)
-            );
+            let rendered = crate::commands::skill_usage::format_skill_remove(&snapshot);
             let data = serde_json::to_value(snapshot)
                 .map_err(|_| crate::output::CliError::output_write_failed())?;
             Ok(CommandOutcome::success(CommandPayload::text(
@@ -65,7 +61,7 @@ pub(crate) async fn dispatch_typed(
             page_token,
             refresh,
         } => {
-            let snapshot = crate::client::get_session_skill_usage(
+            let snapshot = crate::client::get_session_skill_usage_compatible(
                 context.client.endpoint().into(),
                 crate::client::GetSessionSkillUsageRequest {
                     session_id,
@@ -76,6 +72,7 @@ pub(crate) async fn dispatch_typed(
             )
             .await
             .map_err(|error| crate::output::CliError::from_client(&error))?;
+            let snapshot = zen_agent_presentation::operator_safe_skill_usage(&snapshot);
             let rendered = crate::commands::skill_usage::format_skill_usage_status(&snapshot);
             let data = serde_json::to_value(snapshot)
                 .map_err(|_| crate::output::CliError::output_write_failed())?;

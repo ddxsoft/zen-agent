@@ -788,7 +788,7 @@ where
             Ok(false)
         }
         ChatSlashCommand::Skills => {
-            if let Ok(usage) = zen_agent_client::get_session_skill_usage(
+            if let Ok(usage) = zen_agent_client::get_session_skill_usage_compatible(
                 state.endpoint.clone(),
                 zen_agent_client::GetSessionSkillUsageRequest {
                     session_id: state.session_id.clone(),
@@ -1002,13 +1002,9 @@ where
             .await
             {
                 Ok(reply) => {
+                    let rendered = crate::commands::skill_usage::format_skill_remove(&reply);
                     state.confirmed_state = reply.mutation.state;
-                    stderr
-                        .write_all(
-                            crate::commands::skill_usage::format_skill_usage_status(&reply.usage)
-                                .as_bytes(),
-                        )
-                        .await?;
+                    stderr.write_all(rendered.as_bytes()).await?;
                 }
                 Err(error) => {
                     stderr

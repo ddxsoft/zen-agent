@@ -454,6 +454,7 @@ use zen_agent_proto::control::{
 };
 
 struct RecordingExtensionControl {
+    catalog_reply: Arc<Mutex<ListSkillCatalogReply>>,
     legacy_write_count: Arc<std::sync::atomic::AtomicUsize>,
     list_refresh_values: Arc<Mutex<Vec<bool>>>,
     explain_refresh_values: Arc<Mutex<Vec<bool>>>,
@@ -507,7 +508,7 @@ impl ExtensionControl for RecordingExtensionControl {
             .expect("list refresh lock")
             .push(request.into_inner().refresh);
         Ok(tonic::Response::new(ListSkillCatalogReply {
-            projection: Some(skill_catalog_projection_fixture()),
+            projection: self.catalog_reply.lock().unwrap().projection.clone(),
         }))
     }
 
@@ -586,11 +587,19 @@ impl ExtensionControl for RecordingExtensionControl {
 
     async fn get_session_skill_state(
         &self,
-        _request: tonic::Request<zen_agent_proto::control::GetSessionSkillStateRequest>,
+        request: tonic::Request<zen_agent_proto::control::GetSessionSkillStateRequest>,
     ) -> Result<tonic::Response<zen_agent_proto::control::GetSessionSkillStateReply>, tonic::Status>
     {
         Ok(tonic::Response::new(
-            zen_agent_proto::control::GetSessionSkillStateReply { snapshot: None },
+            zen_agent_proto::control::GetSessionSkillStateReply {
+                snapshot: Some(zen_agent_proto::control::SessionSkillStateSnapshot {
+                    session_id: request.into_inner().session_id,
+                    revision: 7,
+                    active: vec![],
+                    pending: vec![],
+                    updated_at_unix_secs: 0,
+                }),
+            },
         ))
     }
 
@@ -952,6 +961,7 @@ impl ExtensionControl for RecordingExtensionControl {
 }
 
 struct RecordingExtensionControlServer {
+    catalog_reply: Arc<Mutex<ListSkillCatalogReply>>,
     legacy_write_count: Arc<std::sync::atomic::AtomicUsize>,
     endpoint: String,
     list_refresh_values: Arc<Mutex<Vec<bool>>>,
@@ -1112,7 +1122,11 @@ async fn start_recording_extension_control_with_replies(
     let check_requests = Arc::new(Mutex::new(Vec::new()));
     let dry_run_requests = Arc::new(Mutex::new(Vec::new()));
     let legacy_write_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let catalog_reply = Arc::new(Mutex::new(ListSkillCatalogReply {
+        projection: Some(skill_catalog_projection_fixture()),
+    }));
     let service = RecordingExtensionControl {
+        catalog_reply: catalog_reply.clone(),
         legacy_write_count: Arc::clone(&legacy_write_count),
         list_refresh_values: Arc::clone(&list_refresh_values),
         explain_refresh_values: Arc::clone(&explain_refresh_values),
@@ -1136,6 +1150,7 @@ async fn start_recording_extension_control_with_replies(
     });
 
     RecordingExtensionControlServer {
+        catalog_reply,
         legacy_write_count,
         endpoint,
         list_refresh_values,
@@ -1451,6 +1466,73 @@ async fn daily_skill_old_server_returns_unimplemented_without_fallback_write() {
     .unwrap_err();
     assert!(
         matches!(error, zen_agent_client::ClientError::RpcFailed { code, .. } if code == tonic::Code::Unimplemented.to_string())
+    );
+    assert_eq!(
+        server
+            .legacy_write_count
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
+}
+
+#[tokio::test]
+async fn daily_skill_old_service_read_only_fallback_has_no_write_action() {
+    let server = start_recording_extension_control().await;
+    let usage = zen_agent_client::get_session_skill_usage_compatible(
+        server.endpoint.clone(),
+        zen_agent_client::GetSessionSkillUsageRequest {
+            session_id: "session".into(),
+            page_size: 100,
+            page_token: None,
+            refresh: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(usage.revision, Some(7));
+    assert!(!usage.daily_use_ui_enabled);
+    assert!(!usage.evidence_available);
+    assert!(!usage.items.is_empty());
+    assert!(usage.items.iter().all(|item| item.primary_action
+        == zen_agent_client::SkillUsageAction::None
+        && item.last_turn == zen_agent_client::SkillUsageLastTurn::Unavailable));
+    assert_eq!(
+        server
+            .legacy_write_count
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
+    assert_eq!(*server.list_refresh_values.lock().unwrap(), vec![true]);
+}
+
+#[tokio::test]
+async fn daily_skill_legacy_fallback_rejects_unbounded_identity_text() {
+    let server = start_recording_extension_control().await;
+    server
+        .catalog_reply
+        .lock()
+        .unwrap()
+        .projection
+        .as_mut()
+        .unwrap()
+        .entries[0]
+        .identity
+        .as_mut()
+        .unwrap()
+        .stable_name = "x".repeat(1025);
+    let result = zen_agent_client::get_session_skill_usage_compatible(
+        server.endpoint.clone(),
+        zen_agent_client::GetSessionSkillUsageRequest {
+            session_id: "session".into(),
+            page_size: 100,
+            page_token: None,
+            refresh: false,
+        },
+    )
+    .await;
+    assert!(
+        result.is_err(),
+        "legacy fallback must enforce new display bounds too"
     );
     assert_eq!(
         server

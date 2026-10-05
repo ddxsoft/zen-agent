@@ -597,3 +597,102 @@ impl SkillUseReviewSnapshot {
             && self.proposal_id.as_ref().is_some_and(|id| !id.is_empty())
     }
 }
+
+/// Old services degrade to the original read-only state/catalog. No write fallback is allowed.
+pub async fn get_session_skill_usage_compatible(
+    endpoint: String,
+    request: GetSessionSkillUsageRequest,
+) -> Result<SessionSkillUsageSnapshot, ClientError> {
+    match get_session_skill_usage(endpoint.clone(), request.clone()).await {
+        Err(ClientError::RpcFailed { code, .. })
+            if code == tonic::Code::Unimplemented.to_string() =>
+        {
+            if request.page_token.is_some() {
+                return Err(invalid("legacy service does not support usage pagination"));
+            }
+            if request.page_size == 0 || request.page_size > 100 {
+                return Err(invalid("invalid usage page size"));
+            }
+            let state =
+                crate::get_session_skill_state(endpoint.clone(), request.session_id.clone())
+                    .await?;
+            let catalog = crate::list_skill_catalog(endpoint, request.refresh).await?;
+            if state.session_id != request.session_id || state.active.len() > 8 {
+                return Err(invalid("invalid legacy session skill state"));
+            }
+            // Legacy RPCs do not page. Bound the extra projection work even
+            // when the old catalog contains more entries than a new page.
+            const MAX_LEGACY_CANDIDATES: usize = 1024;
+            let mut names = std::collections::BTreeSet::new();
+            for name in state
+                .active
+                .iter()
+                .map(|item| &item.stable_skill_name)
+                .chain(
+                    catalog
+                        .entries
+                        .iter()
+                        .take(MAX_LEGACY_CANDIDATES)
+                        .map(|item| &item.identity.stable_name),
+                )
+            {
+                identity(name)?;
+                names.insert(name.clone());
+            }
+            // Beyond the scan limit we count omitted catalog records without
+            // materializing their names; duplicates there cannot be resolved.
+            let omitted = names
+                .len()
+                .saturating_sub(request.page_size as usize)
+                .saturating_add(catalog.entries.len().saturating_sub(MAX_LEGACY_CANDIDATES));
+            let items = names
+                .into_iter()
+                .take(request.page_size as usize)
+                .map(|skill_name| SkillUsageItemSnapshot {
+                    display_name: skill_name.clone(),
+                    purpose: String::new(),
+                    admission: SkillUsageAdmission::Unavailable,
+                    selection: SkillUsageSelection::Unavailable,
+                    last_turn: SkillUsageLastTurn::Unavailable,
+                    last_turn_reason_codes: vec!["skill.usage.legacy_service".into()],
+                    sources: state
+                        .active
+                        .iter()
+                        .filter(|item| item.stable_skill_name == skill_name)
+                        .map(|_| SkillUsageSourceSnapshot {
+                            kind: SkillUsageSourceKind::Session,
+                            scope: SkillUsageSourceScope::Session,
+                            stable_name: skill_name.clone(),
+                            version_id: None,
+                            effective: false,
+                        })
+                        .collect(),
+                    skill_name,
+                    reason_codes: vec!["skill.usage.legacy_service".into()],
+                    missing_requirement_names: vec![],
+                    primary_action: SkillUsageAction::None,
+                    truncated: false,
+                    omitted_count: 0,
+                })
+                .collect();
+            let snapshot = SessionSkillUsageSnapshot {
+                session_id: request.session_id,
+                revision: Some(state.revision),
+                daily_use_ui_enabled: false,
+                catalog_available: false,
+                selection_available: false,
+                sources_available: false,
+                evidence_available: false,
+                last_turn_id: None,
+                items,
+                next_page_token: None,
+                generated_at_unix_secs: 0,
+                truncated: omitted > 0,
+                omitted_count: omitted.min(u32::MAX as usize) as u32,
+            };
+            budget(&snapshot, 128 * 1024)?;
+            Ok(snapshot)
+        }
+        result => result,
+    }
+}

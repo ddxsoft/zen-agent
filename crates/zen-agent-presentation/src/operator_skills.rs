@@ -138,3 +138,277 @@ fn status(
         reason_codes,
     })
 }
+
+/// Only metadata fields in the operator contract are projected; instructions and raw errors are absent.
+pub fn safe_skill_metadata(value: &str) -> String {
+    let (redacted, _) = crate::redact_operator_text(value);
+    let absolute = redacted.split_whitespace().any(|part| {
+        let part = part.trim_matches(['\"', '\'', '(', ')', '[', ']']);
+        let bytes = part.as_bytes();
+        part.starts_with('/')
+            || part.starts_with("\\\\")
+            || part.starts_with("file://")
+            || (bytes.len() > 2
+                && bytes[0].is_ascii_alphabetic()
+                && bytes[1] == b':'
+                && matches!(bytes[2], b'/' | b'\\'))
+    });
+    if absolute || redacted.contains("SKILL.md") || redacted.contains("EXECUTABLES.json") {
+        return "[omitted:absolute_path]".into();
+    }
+    let clean = redacted
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>();
+    crate::truncate_utf8_prefix(&clean, 1024).0.to_owned()
+}
+pub fn operator_safe_skill_review(
+    value: &zen_agent_client::SkillUseReviewSnapshot,
+) -> zen_agent_client::SkillUseReviewSnapshot {
+    let mut value = value.clone();
+    value.purpose = safe_skill_metadata(&value.purpose);
+    value.source = safe_skill_metadata(&value.source);
+    value.version = value.version.as_deref().map(safe_skill_metadata);
+    for text in value
+        .warnings
+        .iter_mut()
+        .chain(value.reason_codes.iter_mut())
+    {
+        *text = safe_skill_metadata(text);
+    }
+    for name in &mut value.missing_requirement_names {
+        *name = safe_skill_requirement_name(name);
+    }
+    value
+}
+pub fn operator_safe_skill_usage(
+    value: &zen_agent_client::SessionSkillUsageSnapshot,
+) -> zen_agent_client::SessionSkillUsageSnapshot {
+    let mut value = value.clone();
+    for item in &mut value.items {
+        item.display_name = safe_skill_metadata(&item.display_name);
+        item.purpose = safe_skill_metadata(&item.purpose);
+        for source in &mut item.sources {
+            source.stable_name = safe_skill_metadata(&source.stable_name);
+            source.version_id = source.version_id.as_deref().map(safe_skill_metadata);
+        }
+        for name in &mut item.missing_requirement_names {
+            *name = safe_skill_requirement_name(name);
+        }
+        for text in item
+            .reason_codes
+            .iter_mut()
+            .chain(item.last_turn_reason_codes.iter_mut())
+        {
+            *text = safe_skill_metadata(text);
+        }
+    }
+    value
+}
+pub fn project_skill_use_review(
+    review: &zen_agent_client::SkillUseReviewSnapshot,
+    session: &mut ProjectionSession,
+) -> PresentationDocument {
+    let review = operator_safe_skill_review(review);
+    let mut fields = vec![
+        field("purpose", review.purpose),
+        field("source", review.source),
+        field(
+            "version",
+            review.version.unwrap_or_else(|| "unavailable".into()),
+        ),
+        field(
+            "scope",
+            "this session, starting with the next submitted turn",
+        ),
+        field("primary_action", review.primary_action.as_str()),
+    ];
+    fields.extend(
+        review
+            .warnings
+            .into_iter()
+            .map(|text| field("warning", text)),
+    );
+    fields.extend(
+        review
+            .missing_requirement_names
+            .into_iter()
+            .map(|text| field("needs_setup", text)),
+    );
+    if review.truncated {
+        fields.push(field("omitted_count", review.omitted_count.to_string()));
+    }
+    PresentationDocument {
+        schema_version: PRESENTATION_SCHEMA_VERSION,
+        blocks: vec![status(
+            session,
+            &["skill_review", &review.session_id, &review.skill_name],
+            "skill_review",
+            review.outcome.as_str(),
+            &review.skill_name,
+            fields,
+            review.reason_codes,
+        )],
+        warnings: vec![],
+    }
+}
+pub fn project_skill_usage(
+    usage: &zen_agent_client::SessionSkillUsageSnapshot,
+    session: &mut ProjectionSession,
+) -> PresentationDocument {
+    use zen_agent_client::{
+        SkillUsageLastTurn as Turn, SkillUsageSelection as Selection,
+        SkillUsageSourceKind as Source, SkillUsageSourceScope as Scope,
+    };
+    let usage = operator_safe_skill_usage(usage);
+    let mut fields = vec![
+        field(
+            "revision",
+            usage
+                .revision
+                .map_or("unavailable".into(), |r| r.to_string()),
+        ),
+        field("daily_use_enabled", usage.daily_use_ui_enabled.to_string()),
+        field("catalog_available", usage.catalog_available.to_string()),
+        field("selection_available", usage.selection_available.to_string()),
+        field("sources_available", usage.sources_available.to_string()),
+        field("evidence_available", usage.evidence_available.to_string()),
+        field(
+            "last_turn",
+            usage.last_turn_id.as_deref().unwrap_or("no submitted turn"),
+        ),
+    ];
+    if let Some(token) = &usage.next_page_token {
+        fields.push(field("next_page_token", token.clone()));
+    }
+    if usage.truncated {
+        fields.push(field("omitted_count", usage.omitted_count.to_string()));
+    }
+    let mut blocks = vec![status(
+        session,
+        &["skill_usage", &usage.session_id],
+        "skill_usage_summary",
+        if usage.catalog_available && usage.selection_available && usage.evidence_available {
+            "ready"
+        } else {
+            "unavailable"
+        },
+        "Session skill usage",
+        fields,
+        vec![],
+    )];
+    blocks.extend(usage.items.iter().map(|item| {
+        let selection = match item.selection {
+            Selection::None => "not selected in this session",
+            Selection::Current => "selected for this session",
+            Selection::Stale => "selection needs a new review",
+            Selection::Unavailable => "selection unavailable",
+        };
+        let turn = match item.last_turn {
+            Turn::NoTurn => "no submitted turn",
+            Turn::Waiting => "waiting for turn evidence",
+            Turn::Used => "used in latest turn",
+            Turn::Skipped => "skipped in latest turn",
+            Turn::NoRecord => "no recorded use in latest turn",
+            Turn::Unavailable => "usage evidence unavailable",
+        };
+        let mut fields = vec![
+            field("admission", item.admission.as_str()),
+            field("selection", item.selection.as_str()),
+            field("last_turn", item.last_turn.as_str()),
+            field("purpose", &item.purpose),
+            field(
+                "primary_action",
+                if usage.daily_use_ui_enabled {
+                    item.primary_action.as_str()
+                } else {
+                    "none"
+                },
+            ),
+        ];
+        for source in &item.sources {
+            let kind = match source.kind {
+                Source::Session => "confirmed session selection",
+                Source::Legacy => "explicit turn selection",
+                Source::Lifecycle => "global activation",
+            };
+            let scope = match source.scope {
+                Scope::Session => "session",
+                Scope::LastTurn => "last turn",
+                Scope::Global => "global",
+            };
+            fields.push(field(
+                "source",
+                format!(
+                    "{kind} ({scope}): {}",
+                    safe_skill_metadata(&source.stable_name)
+                ),
+            ));
+            fields.push(field("source_effective", source.effective.to_string()));
+        }
+        fields.extend(
+            item.last_turn_reason_codes
+                .iter()
+                .map(|text| field("turn_reason", text)),
+        );
+        fields.extend(
+            item.missing_requirement_names
+                .iter()
+                .map(|text| field("needs_setup", text)),
+        );
+        if item.truncated {
+            fields.push(field("omitted_count", item.omitted_count.to_string()));
+        }
+        status(
+            session,
+            &["skill_usage", &usage.session_id, &item.skill_name],
+            "skill_usage",
+            item.admission.as_str(),
+            &format!(
+                "{}: {selection}; {turn}",
+                safe_skill_metadata(&item.skill_name)
+            ),
+            fields,
+            item.reason_codes.clone(),
+        )
+    }));
+    PresentationDocument {
+        schema_version: PRESENTATION_SCHEMA_VERSION,
+        blocks,
+        warnings: vec![],
+    }
+}
+pub fn format_skill_operator_document(document: &PresentationDocument) -> String {
+    let mut lines = Vec::new();
+    for block in &document.blocks {
+        if let PresentationBlock::Status(block) = block {
+            lines.push(format!("{} | {}", block.summary, block.state));
+            lines.extend(
+                block
+                    .fields
+                    .iter()
+                    .map(|field| format!("  {}: {}", field.key, field.value)),
+            );
+            lines.extend(
+                block
+                    .reason_codes
+                    .iter()
+                    .map(|reason| format!("  reason: {reason}")),
+            );
+        }
+    }
+    lines.join("\n")
+}
+
+fn safe_skill_requirement_name(name: &str) -> String {
+    if !name.is_empty()
+        && name.len() <= 1024
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
+        name.to_owned()
+    } else {
+        safe_skill_metadata(name)
+    }
+}
