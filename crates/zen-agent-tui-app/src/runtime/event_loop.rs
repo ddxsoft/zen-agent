@@ -278,6 +278,8 @@ where
         }
 
         let effective_mode = batch.effective_mode;
+        let degraded = batch.notice_code.is_some();
+        let has_events = !batch.events.is_empty();
         let scope = batch.scope.clone();
         let outcome = self.sequence.push(batch);
         if matches!(outcome, SequenceOutcome::Stale) {
@@ -285,11 +287,25 @@ where
             return;
         }
 
-        if effective_mode == WatchMode::Poll {
+        if effective_mode == WatchMode::Poll && degraded {
             self.apply_action(
                 Action::Service(ServiceAction::WatchModeChanged {
                     scope,
                     mode: WatchMode::Poll,
+                }),
+                effects,
+            );
+        }
+        if effective_mode == WatchMode::Stream
+            && has_events
+            && matches!(outcome, SequenceOutcome::Applied(_))
+            && self.state.session.recovery == crate::app::RecoveryState::Watching
+            && self.state.session.recovery_attempt > 0
+        {
+            self.apply_action(
+                Action::Service(ServiceAction::WatchModeChanged {
+                    scope: self.state.effect_scope(),
+                    mode: WatchMode::Stream,
                 }),
                 effects,
             );

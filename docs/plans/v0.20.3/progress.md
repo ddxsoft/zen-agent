@@ -7,7 +7,7 @@ Start: 2026-10-06; baseline commit 5ecb70e9. Primary workspace/master, sequentia
 | 1 Stable errors/startup modes | Complete | RED: real RPC mapping and 2 startup-mode tests failed. GREEN: 27 tests passed, including old-service read-only compatibility. |
 | 2 Structured outcomes | Complete | RED: global JSON task list returned Null. GREEN: 14 output, typed dispatch and presentation parity tests passed. Task graph/remaining legacy adapters expose explicit text data. |
 | 3 Chat output | Complete | RED: message chat wrote session diagnostics outside OutputSink. GREEN: 11 tests passed; JSON/JSONL/quiet checked as real processes with stream and poll arguments. Live event behavior follows in task 7. |
-| 4 TUI recovery | Pending | Pending |
+| 4 TUI recovery | Complete | RED: explicit poll reconnected and failed resync stayed Resyncing. GREEN: 102 recovery/reducer/event-loop/sequence/invariant tests passed; repeated fallback budget stays bounded across resync success. |
 | 5 Runtime supervision | Pending | Pending |
 | 6 Batch/transport policies | Pending | Pending |
 | 7 Live stream/cancellation | Pending | Pending |

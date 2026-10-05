@@ -405,6 +405,28 @@ async fn completion_and_terminal_are_serviced_under_continuous_service_input() {
 }
 
 #[tokio::test]
+async fn explicit_poll_batches_without_fallback_notice_do_not_reconnect() {
+    let mut harness = RuntimeHarness::new().await;
+    for sequence in 1..=2 {
+        let mut batch = harness.batch(vec![delta(sequence)]);
+        batch.effective_mode = WatchMode::Poll;
+        harness.ingress.send_service(batch).await.unwrap();
+        harness.driver.run_cycle().await.unwrap();
+    }
+    assert_eq!(
+        harness.driver.state().session.recovery,
+        RecoveryState::Watching
+    );
+    assert_eq!(harness.driver.state().conversation.applied_sequence, 2);
+    assert!(!harness
+        .effects
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|e| matches!(e.kind, EffectKind::Reconnect { .. })));
+}
+
+#[tokio::test]
 async fn poll_batch_routes_visible_degradation_without_raw_notice_text() {
     let mut harness = RuntimeHarness::new().await;
     let mut batch = harness.batch(vec![delta(1)]);
