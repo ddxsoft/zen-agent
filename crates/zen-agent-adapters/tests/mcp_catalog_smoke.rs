@@ -2,6 +2,45 @@ use anyhow::Result;
 use zen_agent_adapters::{normalize_mcp_catalog, McpCatalogInput};
 use zen_agent_ports::{McpResourceDescriptor, McpToolDescriptor};
 
+#[test]
+fn mcp_catalog_preserves_complete_json_schema_and_rejects_invalid_schema() -> Result<()> {
+    let schema = serde_json::json!({
+        "type":"object", "required":["limit", "filters"],
+        "properties": {
+            "limit":{"type":"integer","minimum":1},
+            "filters":{"type":"object","properties":{"tags":{"type":"array","items":{"enum":["a","b"]}}}},
+            "verbose":{"type":"boolean","default":false}
+        }, "additionalProperties":true
+    });
+    let input = |schema_json: String| McpCatalogInput {
+        server_id: "docs".into(),
+        display_name: "Docs".into(),
+        transport: "http".into(),
+        enabled: true,
+        connection_state: "ready".into(),
+        trust_state: Some("trusted".into()),
+        credential_refs: vec![],
+        resources: vec![],
+        tools: vec![McpToolDescriptor {
+            name: "search".into(),
+            description: "Search".into(),
+            input_schema_json: schema_json,
+            read_only: true,
+        }],
+    };
+    let catalog = normalize_mcp_catalog(input(schema.to_string()))?;
+    assert_eq!(
+        serde_json::to_value(&catalog.source.tools[0].input_schema)?["raw_json_schema"],
+        schema
+    );
+    assert!(normalize_mcp_catalog(input("invalid".into())).is_err());
+    assert!(normalize_mcp_catalog(input(
+        serde_json::json!({"type":"object","description":"x".repeat(16*1024)}).to_string()
+    ))
+    .is_err());
+    Ok(())
+}
+
 fn read_only_tool(name: &str) -> McpToolDescriptor {
     McpToolDescriptor {
         name: name.to_owned(),

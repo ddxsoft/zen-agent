@@ -90,9 +90,7 @@ fn normalize_tool(
     let mut spec = ToolSpec::native(
         server_id.normalized_tool_name(&descriptor.name)?,
         descriptor.description,
-        ToolInputSchema::object(required_fields_from_json_schema(
-            &descriptor.input_schema_json,
-        )),
+        ToolInputSchema::from_json_schema(serde_json::from_str(&descriptor.input_schema_json)?)?,
     )
     .with_backend(
         if !descriptor.read_only && sandbox_capability == "mcp_stdio" {
@@ -131,18 +129,4 @@ fn mcp_sandbox_capability(transport: &str) -> String {
         _ => "mcp_stdio",
     }
     .to_owned()
-}
-
-fn required_fields_from_json_schema(schema: &str) -> Vec<(String, String)> {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(schema) else {
-        return Vec::new();
-    };
-    let Some(required) = value.get("required").and_then(|value| value.as_array()) else {
-        return Vec::new();
-    };
-    required
-        .iter()
-        .filter_map(|value| value.as_str())
-        .map(|name| (name.to_owned(), "json".to_owned()))
-        .collect()
 }

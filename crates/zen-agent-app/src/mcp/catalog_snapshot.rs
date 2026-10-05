@@ -96,7 +96,10 @@ fn sanitize_tool_descriptor(tool: McpToolDescriptor) -> Option<McpCatalogSanitiz
     if contains_control_characters(&description) {
         return None;
     }
-    let input_schema_json = truncate_field(&tool.input_schema_json, MAX_TOOL_SCHEMA_LEN);
+    if tool.input_schema_json.len() > MAX_TOOL_SCHEMA_LEN {
+        return None;
+    }
+    let input_schema_json = tool.input_schema_json;
     if contains_control_characters(&input_schema_json)
         || !is_valid_json_object_schema(&input_schema_json)
     {

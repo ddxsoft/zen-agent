@@ -20,6 +20,7 @@ pub fn local_plugin_executable_tool_spec_from_manifest(
                 value_type: "string".to_owned(),
             }],
             optional_fields: Vec::new(),
+            raw_json_schema: None,
         },
         is_high_frequency: false,
         category: ToolCategory::Integration,

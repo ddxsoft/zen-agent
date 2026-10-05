@@ -409,6 +409,8 @@ impl ToolAvailability {
 pub struct ToolInputSchema {
     pub required_fields: Vec<ToolInputField>,
     pub optional_fields: Vec<ToolInputField>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_json_schema: Option<serde_json::Value>,
 }
 
 impl ToolInputSchema {
@@ -437,7 +439,62 @@ impl ToolInputSchema {
         Self {
             required_fields,
             optional_fields,
+            raw_json_schema: None,
         }
+    }
+
+    pub fn from_json_schema(schema: serde_json::Value) -> Result<Self> {
+        ensure!(schema.is_object(), "mcp.schema.invalid");
+        ensure!(
+            schema.get("type").is_none_or(|kind| kind == "object"),
+            "mcp.schema.invalid"
+        );
+        ensure!(
+            serde_json::to_vec(&schema)?.len() <= 16 * 1024,
+            "mcp.schema.too_large"
+        );
+        let required = schema.get("required").and_then(serde_json::Value::as_array);
+        ensure!(
+            schema.get("required").is_none() || required.is_some(),
+            "mcp.schema.invalid"
+        );
+        if let Some(required) = required {
+            ensure!(
+                required.iter().all(serde_json::Value::is_string),
+                "mcp.schema.invalid"
+            );
+        }
+        let properties = schema
+            .get("properties")
+            .and_then(serde_json::Value::as_object);
+        ensure!(
+            schema.get("properties").is_none() || properties.is_some(),
+            "mcp.schema.invalid"
+        );
+        let mut required_fields = Vec::new();
+        let mut optional_fields = Vec::new();
+        if let Some(properties) = properties {
+            for (name, property) in properties {
+                let field = ToolInputField {
+                    name: name.clone(),
+                    value_type: property
+                        .get("type")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("json")
+                        .to_owned(),
+                };
+                if required.is_some_and(|fields| fields.iter().any(|value| value == name)) {
+                    required_fields.push(field);
+                } else {
+                    optional_fields.push(field);
+                }
+            }
+        }
+        Ok(Self {
+            required_fields,
+            optional_fields,
+            raw_json_schema: Some(schema),
+        })
     }
 
     pub fn requires_field(&self, name: &str) -> bool {

@@ -23,6 +23,40 @@ fn openai_compatible_chat_model_is_frozen_as_legacy_complete_adapter() {
 }
 
 #[tokio::test]
+async fn openai_request_preserves_remote_mcp_schema() -> Result<()> {
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let server = TestHttpServer::spawn(
+        vec![HttpResponseSpec::json(
+            200,
+            r#"{"choices":[{"message":{"role":"assistant","content":"done"}}]}"#,
+        )],
+        captured.clone(),
+    )
+    .await?;
+    let schema = serde_json::json!({"type":"object","properties":{"limit":{"type":"integer","minimum":1},"filter":{"type":"object","properties":{"tags":{"type":"array","items":{"enum":["x","y"]}}}}},"required":["limit"],"additionalProperties":true});
+    let model = zen_agent_adapters::OpenAiCompatibleChatModel::new(
+        server.base_url(),
+        "model".into(),
+        "key".into(),
+        std::time::Duration::from_secs(5),
+    )?;
+    model
+        .complete(ChatCompletionRequest {
+            messages: vec![ModelMessage::user("search")],
+            tools: vec![ToolSpec::native(
+                "mcp.docs.search",
+                "Search",
+                ToolInputSchema::from_json_schema(schema.clone())?,
+            )],
+        })
+        .await?;
+    let requests = captured.lock().await;
+    let body: serde_json::Value = serde_json::from_slice(&requests[0].body)?;
+    assert_eq!(body["tools"][0]["function"]["parameters"], schema);
+    Ok(())
+}
+
+#[tokio::test]
 async fn openai_compatible_chat_model_maps_request_and_decodes_final_text() -> Result<()> {
     let captured = Arc::new(Mutex::new(Vec::new()));
     let server = TestHttpServer::spawn(

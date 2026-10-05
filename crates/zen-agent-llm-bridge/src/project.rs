@@ -138,9 +138,13 @@ fn project_tool_spec(tool: ToolSpec) -> LlmTool {
 }
 
 fn input_schema_to_json_schema(input_schema: ToolInputSchema) -> serde_json::Value {
+    if let Some(schema) = input_schema.raw_json_schema {
+        return schema;
+    }
     let properties = input_schema
         .required_fields
         .iter()
+        .chain(input_schema.optional_fields.iter())
         .map(|field| {
             (
                 field.name.clone(),

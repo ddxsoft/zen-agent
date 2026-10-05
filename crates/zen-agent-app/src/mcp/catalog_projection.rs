@@ -29,7 +29,10 @@ pub(crate) fn project_snapshot_tools_for_config(
     let tools = snapshot_tools
         .iter()
         .filter(|tool| {
-            allowed.contains(tool.name.as_str()) && (tool.read_only || allow_mutation_projection)
+            let effective_read_only =
+                tool.read_only || (config.operator_attest_read_only && config.read_only);
+            allowed.contains(tool.name.as_str())
+                && (effective_read_only || allow_mutation_projection)
         })
         .map(|tool| {
             let effective_read_only =
@@ -171,6 +174,34 @@ mod tests {
             description: "tool".to_owned(),
             input_schema_json: r#"{"type":"object"}"#.to_owned(),
             read_only,
+        }
+    }
+
+    #[test]
+    fn http_and_sse_attest_admit_only_exact_allowlisted_tools() {
+        for transport in ["http", "sse"] {
+            let mut config = base_config("tavily");
+            config.transport = transport.into();
+            config.operator_attest_read_only = true;
+            let tools = project_snapshot_tools_for_config(
+                &config,
+                &[
+                    sanitized_tool("tavily_search", false),
+                    sanitized_tool("not_allowed", true),
+                ],
+                Some("trusted"),
+            )
+            .expect("project");
+            assert_eq!(tools.len(), 1);
+            assert_eq!(tools[0].scope, ToolScope::ModelVisible);
+            config.operator_attest_read_only = false;
+            assert!(project_snapshot_tools_for_config(
+                &config,
+                &[sanitized_tool("tavily_search", false)],
+                Some("trusted")
+            )
+            .expect("project")
+            .is_empty());
         }
     }
 

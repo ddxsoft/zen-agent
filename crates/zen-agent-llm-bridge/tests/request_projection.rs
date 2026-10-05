@@ -5,6 +5,42 @@ use zen_agent_domain::{
 use zen_agent_llm_bridge::project::{chat_request_to_llm_request, RequestProjectionContext};
 
 #[test]
+fn preserves_remote_schema_and_native_optional_fields() {
+    let schema = serde_json::json!({"type":"object","properties":{"count":{"type":"integer"},"options":{"type":"object","properties":{"tags":{"type":"array","items":{"enum":["a","b"]}}}}},"required":["count"]});
+    let remote = ToolInputSchema::from_json_schema(schema.clone()).unwrap();
+    let native = ToolInputSchema::object_with_optional(
+        vec![("path".into(), "string".into())],
+        vec![("limit".into(), "integer".into())],
+    );
+    let legacy: ToolInputSchema =
+        serde_json::from_str(r#"{"required_fields":[],"optional_fields":[]}"#).unwrap();
+    assert!(legacy.raw_json_schema.is_none());
+    let projected = chat_request_to_llm_request(
+        ChatCompletionRequest {
+            messages: vec![],
+            tools: vec![
+                ToolSpec::native("remote", "remote", remote),
+                ToolSpec::native("native", "native", native),
+            ],
+        },
+        RequestProjectionContext {
+            request_id: None,
+            provider_profile: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(projected.tools[0].parameters.schema, schema);
+    assert_eq!(
+        projected.tools[1].parameters.schema["properties"]["limit"]["type"],
+        "integer"
+    );
+    assert_eq!(
+        projected.tools[1].parameters.schema["required"],
+        serde_json::json!(["path"])
+    );
+}
+
+#[test]
 fn projects_chat_request_messages_tools_and_metadata() {
     let request = ChatCompletionRequest {
         messages: vec![

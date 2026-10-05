@@ -236,7 +236,7 @@ fn map_tool_spec(tool: &ToolSpec) -> Value {
         "function": {
             "name": tool.name,
             "description": tool.description,
-            "parameters": {
+            "parameters": tool.input_schema.raw_json_schema.clone().unwrap_or_else(|| json!({
                 "type": "object",
                 "properties": tool
                     .input_schema
@@ -252,7 +252,7 @@ fn map_tool_spec(tool: &ToolSpec) -> Value {
                     .map(|field| Value::String(field.name.clone()))
                     .collect::<Vec<_>>(),
                 "additionalProperties": false,
-            }
+            }))
         }
     })
 }
