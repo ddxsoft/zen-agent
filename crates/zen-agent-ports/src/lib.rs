@@ -234,7 +234,8 @@ pub use remote_registry::{
     RemoteRegistryReviewQuery, RemoteRegistryReviewStorePort, RemoteRegistryStagedProposalQuery,
 };
 pub use runtime_event_store::{
-    RuntimeEventReplayMetadata, RuntimeEventStorePort, SessionRuntimeEventSummary,
+    LatestSubmittedSkillTurn, RuntimeEventReplayMetadata, RuntimeEventStorePort,
+    SessionRuntimeEventSummary, SkillTurnEvidencePage, SkillTurnEvidenceQuery,
 };
 pub use runtime_resolver::{
     RuntimeBootstrapPort, RuntimeBootstrapRequest, RuntimeCacheCleanupApplyRequest,

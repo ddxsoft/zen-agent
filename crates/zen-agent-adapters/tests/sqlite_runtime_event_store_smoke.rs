@@ -537,3 +537,257 @@ fn temp_sqlite_database_url(name: &str) -> String {
     let normalized = path.to_string_lossy().replace('\\', "/");
     format!("sqlite://{normalized}")
 }
+
+#[tokio::test]
+async fn skill_turn_evidence_rejects_oversized_body_before_materialization() -> Result<()> {
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("skill-turn-size")).await?;
+    let session_id = SessionId(Uuid::new_v4());
+    let now = OffsetDateTime::now_utc();
+    store
+        .create_session(SessionRecord {
+            session_id: session_id.clone(),
+            workspace_id: "workspace-1".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    store
+        .append_event(RuntimeEventRecord {
+            event_id: RuntimeEventId(Uuid::new_v4()),
+            session_id: session_id.clone(),
+            sequence_no: 1,
+            event_kind: RuntimeEventKind::SkillContextAttached,
+            payload_json: "x".repeat(16 * 1024 + 1),
+            recorded_at: now,
+        })
+        .await?;
+    let page = store
+        .read_skill_turn_evidence(&zen_agent_ports::SkillTurnEvidenceQuery {
+            session_id,
+            after_sequence_no: 0,
+            through_sequence_no: 1,
+            limit: 4096,
+        })
+        .await?;
+    assert!(page.payload_unavailable);
+    assert!(page.events.is_empty());
+    assert_eq!(page.materialized_bytes, 0);
+    Ok(())
+}
+
+async fn skill_turn_store(label: &str) -> Result<(SqliteRuntimeStateStore, SessionId)> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(label)).await?;
+    let session_id = SessionId(Uuid::new_v4());
+    let now = OffsetDateTime::now_utc();
+    store
+        .create_session(SessionRecord {
+            session_id: session_id.clone(),
+            workspace_id: "workspace-1".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    Ok((store, session_id))
+}
+
+async fn skill_turn_append(
+    store: &SqliteRuntimeStateStore,
+    session_id: &SessionId,
+    kind: RuntimeEventKind,
+    payload: String,
+) -> Result<()> {
+    store
+        .append_event(RuntimeEventRecord {
+            event_id: RuntimeEventId(Uuid::new_v4()),
+            session_id: session_id.clone(),
+            sequence_no: 0,
+            event_kind: kind,
+            payload_json: payload,
+            recorded_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn skill_turn_latest_prompt_anchors_the_window_without_returning_prompt_text() -> Result<()> {
+    let (store, session) = skill_turn_store("skill-turn-latest").await?;
+    assert!(store
+        .get_latest_submitted_skill_turn(&session)
+        .await?
+        .is_none());
+    for (kind, payload) in [
+        (
+            RuntimeEventKind::UserPromptSubmitted,
+            r#"{"turn_id":"A","prompt_text":"private A"}"#,
+        ),
+        (
+            RuntimeEventKind::SkillContextAttached,
+            r#"{"task_id":"root-A","skill_name":"skill.old"}"#,
+        ),
+        (
+            RuntimeEventKind::UserPromptSubmitted,
+            r#"{"turn_id":"B","prompt_text":"private B"}"#,
+        ),
+        (
+            RuntimeEventKind::SkillContextAttached,
+            r#"{"task_id":"child-B","skill_name":"skill.child"}"#,
+        ),
+        (
+            RuntimeEventKind::AssistantTurnCompleted,
+            r#"{"task_id":"root-B","turn_id":"B","assistant_text":"done"}"#,
+        ),
+    ] {
+        skill_turn_append(&store, &session, kind, payload.to_owned()).await?;
+    }
+    let latest = store
+        .get_latest_submitted_skill_turn(&session)
+        .await?
+        .expect("latest");
+    assert_eq!(latest.turn_id, "B");
+    assert_eq!(
+        (latest.prompt_sequence_no, latest.through_sequence_no),
+        (3, 5)
+    );
+    skill_turn_append(
+        &store,
+        &session,
+        RuntimeEventKind::SkillContextAttached,
+        r#"{"task_id":"root-B","skill_name":"skill.later"}"#.to_owned(),
+    )
+    .await?;
+    let page = store
+        .read_skill_turn_evidence(&zen_agent_ports::SkillTurnEvidenceQuery {
+            session_id: session,
+            after_sequence_no: latest.prompt_sequence_no,
+            through_sequence_no: latest.through_sequence_no,
+            limit: 4096,
+        })
+        .await?;
+    assert_eq!(page.events.len(), 2);
+    assert!(!page.has_more && !page.payload_unavailable);
+    assert!(page
+        .events
+        .iter()
+        .all(|event| !event.payload_json.contains("private")
+            && !event.payload_json.contains("skill.old")
+            && !event.payload_json.contains("skill.later")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn skill_turn_invalid_latest_binding_does_not_fall_back_to_older_prompt() -> Result<()> {
+    for payload in [
+        "{",
+        r#"{"turn_id":""}"#,
+        r#"{"turn_id":42}"#,
+        r#"{"prompt_text":"legacy"}"#,
+    ] {
+        let (store, session) = skill_turn_store("skill-turn-binding").await?;
+        skill_turn_append(
+            &store,
+            &session,
+            RuntimeEventKind::UserPromptSubmitted,
+            r#"{"turn_id":"valid"}"#.to_owned(),
+        )
+        .await?;
+        skill_turn_append(
+            &store,
+            &session,
+            RuntimeEventKind::UserPromptSubmitted,
+            payload.to_owned(),
+        )
+        .await?;
+        assert!(store
+            .get_latest_submitted_skill_turn(&session)
+            .await
+            .is_err());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn skill_turn_page_caps_rows_and_total_materialized_bytes() -> Result<()> {
+    let (store, session) = skill_turn_store("skill-turn-total").await?;
+    let padding = "x".repeat(16 * 1024 - 2);
+    for _ in 0..33 {
+        skill_turn_append(
+            &store,
+            &session,
+            RuntimeEventKind::SkillContextAttached,
+            format!("\"{padding}\""),
+        )
+        .await?;
+    }
+    let query = zen_agent_ports::SkillTurnEvidenceQuery {
+        session_id: session.clone(),
+        after_sequence_no: 0,
+        through_sequence_no: 33,
+        limit: 4096,
+    };
+    let page = store.read_skill_turn_evidence(&query).await?;
+    assert_eq!(page.materialized_bytes, 512 * 1024);
+    assert_eq!(page.events.len(), 32);
+    assert!(page.payload_unavailable);
+    for limit in [0, 4097] {
+        assert!(store
+            .read_skill_turn_evidence(&zen_agent_ports::SkillTurnEvidenceQuery {
+                limit,
+                ..query.clone()
+            })
+            .await
+            .is_err());
+    }
+    let (store, session) = skill_turn_store("skill-turn-count").await?;
+    for _ in 0..4097 {
+        skill_turn_append(
+            &store,
+            &session,
+            RuntimeEventKind::TurnCancelled,
+            "{}".to_owned(),
+        )
+        .await?;
+    }
+    let page = store
+        .read_skill_turn_evidence(&zen_agent_ports::SkillTurnEvidenceQuery {
+            session_id: session,
+            after_sequence_no: 0,
+            through_sequence_no: 4097,
+            limit: 4096,
+        })
+        .await?;
+    assert_eq!(page.events.len(), 4096);
+    assert!(page.has_more);
+    assert_eq!(page.materialized_bytes, 8192);
+    Ok(())
+}
+
+#[tokio::test]
+async fn skill_turn_evidence_marks_bad_json_unavailable() -> Result<()> {
+    let (store, session) = skill_turn_store("skill-turn-bad-json").await?;
+    skill_turn_append(
+        &store,
+        &session,
+        RuntimeEventKind::SkillContextAttached,
+        "{".to_owned(),
+    )
+    .await?;
+    let page = store
+        .read_skill_turn_evidence(&zen_agent_ports::SkillTurnEvidenceQuery {
+            session_id: session,
+            after_sequence_no: 0,
+            through_sequence_no: 1,
+            limit: 4096,
+        })
+        .await?;
+    assert!(page.payload_unavailable);
+    assert_eq!(page.materialized_bytes, 1);
+    Ok(())
+}

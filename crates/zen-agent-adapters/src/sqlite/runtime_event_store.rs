@@ -6,7 +6,8 @@ use sqlx::{QueryBuilder, Row, Sqlite};
 use uuid::Uuid;
 use zen_agent_domain::{RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId};
 use zen_agent_ports::{
-    RuntimeEventReplayMetadata, RuntimeEventStorePort, SessionRuntimeEventSummary,
+    LatestSubmittedSkillTurn, RuntimeEventReplayMetadata, RuntimeEventStorePort,
+    SessionRuntimeEventSummary, SkillTurnEvidencePage, SkillTurnEvidenceQuery,
 };
 
 use super::session_store::parse_timestamp;
@@ -14,6 +15,90 @@ use super::SqliteRuntimeStateStore;
 
 #[async_trait]
 impl RuntimeEventStorePort for SqliteRuntimeStateStore {
+    async fn get_latest_submitted_skill_turn(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<LatestSubmittedSkillTurn>> {
+        // The prompt and high-water mark come from one SQLite read snapshot.
+        let mut tx = self.pool.begin().await?;
+        let row = sqlx::query("SELECT sequence_no, CASE WHEN json_valid(payload_json) THEN json_type(payload_json,'$.turn_id') END AS turn_type, CASE WHEN json_valid(payload_json) AND length(json_extract(payload_json,'$.turn_id')) BETWEEN 1 AND 128 THEN json_extract(payload_json,'$.turn_id') END AS turn_id FROM runtime_events WHERE session_id=?1 AND event_kind='UserPromptSubmitted' ORDER BY sequence_no DESC LIMIT 1")
+            .bind(session_id.0.to_string()).fetch_optional(&mut *tx).await?;
+        let Some(row) = row else {
+            tx.commit().await?;
+            return Ok(None);
+        };
+        let turn_type: Option<String> = row.try_get("turn_type")?;
+        let turn_id: Option<String> = row.try_get("turn_id")?;
+        let turn_id = turn_id
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| anyhow!("latest skill turn binding is unavailable"))?;
+        if turn_type.as_deref() != Some("text") {
+            anyhow::bail!("latest skill turn binding is invalid");
+        }
+        let through: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(sequence_no),0) FROM runtime_events WHERE session_id=?1",
+        )
+        .bind(session_id.0.to_string())
+        .fetch_one(&mut *tx)
+        .await?;
+        let prompt_sequence_no = row.try_get("sequence_no")?;
+        tx.commit().await?;
+        Ok(Some(LatestSubmittedSkillTurn {
+            turn_id,
+            prompt_sequence_no,
+            through_sequence_no: through,
+        }))
+    }
+
+    async fn read_skill_turn_evidence(
+        &self,
+        query: &SkillTurnEvidenceQuery,
+    ) -> Result<SkillTurnEvidencePage> {
+        if !(1..=4096).contains(&query.limit)
+            || query.after_sequence_no < 0
+            || query.through_sequence_no < query.after_sequence_no
+        {
+            anyhow::bail!("invalid skill evidence window");
+        }
+        let mut tx = self.pool.begin().await?;
+        let rows = sqlx::query("SELECT event_id,sequence_no,length(CAST(payload_json AS BLOB)) AS payload_bytes FROM runtime_events WHERE session_id=?1 AND sequence_no>?2 AND sequence_no<=?3 AND event_kind IN ('SkillContextAttached','SkillContextSkipped','AssistantTurnCompleted','AssistantTurnFailed','TurnCancelled') ORDER BY sequence_no LIMIT ?4")
+            .bind(query.session_id.0.to_string()).bind(query.after_sequence_no).bind(query.through_sequence_no).bind(query.limit as i64).fetch_all(&mut *tx).await?;
+        let last_sequence = rows
+            .last()
+            .map(|row| row.get::<i64, _>("sequence_no"))
+            .unwrap_or(query.after_sequence_no);
+        let has_more: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM runtime_events WHERE session_id=?1 AND sequence_no>?2 AND sequence_no<=?3 AND event_kind IN ('SkillContextAttached','SkillContextSkipped','AssistantTurnCompleted','AssistantTurnFailed','TurnCancelled'))")
+            .bind(query.session_id.0.to_string()).bind(last_sequence).bind(query.through_sequence_no).fetch_one(&mut *tx).await?;
+        let mut page = SkillTurnEvidencePage {
+            events: Vec::new(),
+            has_more,
+            payload_unavailable: false,
+            materialized_bytes: 0,
+        };
+        for metadata in rows {
+            let length = usize::try_from(metadata.try_get::<i64, _>("payload_bytes")?)?;
+            if length > 16 * 1024
+                || page
+                    .materialized_bytes
+                    .checked_add(length)
+                    .is_none_or(|next| next > 512 * 1024)
+            {
+                page.payload_unavailable = true;
+                continue;
+            }
+            let row = sqlx::query("SELECT event_id,session_id,sequence_no,event_kind,payload_json,recorded_at FROM runtime_events WHERE session_id=?1 AND event_id=?2")
+                .bind(query.session_id.0.to_string()).bind(metadata.try_get::<String,_>("event_id")?).fetch_one(&mut *tx).await?;
+            page.materialized_bytes += length;
+            let event = map_event_row(row)?;
+            if serde_json::from_str::<serde_json::Value>(&event.payload_json).is_err() {
+                page.payload_unavailable = true;
+            }
+            page.events.push(event);
+        }
+        tx.commit().await?;
+        Ok(page)
+    }
+
     async fn summarize_memory_archivist_window(
         &self,
         session_id: &SessionId,
@@ -424,6 +509,32 @@ fn map_event_row(row: sqlx::sqlite::SqliteRow) -> Result<RuntimeEventRecord> {
         payload_json: row.get("payload_json"),
         recorded_at: parse_timestamp(row.get::<&str, _>("recorded_at"))?,
     })
+}
+
+#[cfg(test)]
+mod skill_turn_query_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn skill_turn_window_uses_session_sequence_index() -> Result<()> {
+        let store = SqliteRuntimeStateStore::connect("sqlite::memory:").await?;
+        let rows = sqlx::query("EXPLAIN QUERY PLAN SELECT event_id,sequence_no,length(CAST(payload_json AS BLOB)) FROM runtime_events WHERE session_id=?1 AND sequence_no>?2 AND sequence_no<=?3 AND event_kind IN ('SkillContextAttached','SkillContextSkipped','AssistantTurnCompleted','AssistantTurnFailed','TurnCancelled') ORDER BY sequence_no LIMIT ?4")
+            .bind("session").bind(1_i64).bind(10_i64).bind(4096_i64).fetch_all(&store.pool).await?;
+        let details = rows
+            .iter()
+            .map(|row| row.get::<String, _>("detail"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            details.contains("SEARCH runtime_events USING INDEX"),
+            "{details}"
+        );
+        assert!(
+            details.contains("session_id=? AND sequence_no>? AND sequence_no<?"),
+            "{details}"
+        );
+        Ok(())
+    }
 }
 
 fn map_replay_metadata_row(row: sqlx::sqlite::SqliteRow) -> Result<RuntimeEventReplayMetadata> {

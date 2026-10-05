@@ -22,8 +22,45 @@ pub struct SessionRuntimeEventSummary {
     pub last_recorded_at: Option<OffsetDateTime>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LatestSubmittedSkillTurn {
+    pub turn_id: String,
+    pub prompt_sequence_no: i64,
+    pub through_sequence_no: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillTurnEvidenceQuery {
+    pub session_id: SessionId,
+    pub after_sequence_no: i64,
+    pub through_sequence_no: i64,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct SkillTurnEvidencePage {
+    pub events: Vec<RuntimeEventRecord>,
+    pub has_more: bool,
+    pub payload_unavailable: bool,
+    pub materialized_bytes: usize,
+}
+
 #[async_trait]
 pub trait RuntimeEventStorePort: Send + Sync {
+    async fn get_latest_submitted_skill_turn(
+        &self,
+        _session_id: &SessionId,
+    ) -> Result<Option<LatestSubmittedSkillTurn>> {
+        anyhow::bail!("bounded latest skill turn lookup is unsupported")
+    }
+
+    async fn read_skill_turn_evidence(
+        &self,
+        _query: &SkillTurnEvidenceQuery,
+    ) -> Result<SkillTurnEvidencePage> {
+        anyhow::bail!("bounded skill turn evidence is unsupported")
+    }
+
     async fn summarize_memory_archivist_window(
         &self,
         _session_id: &SessionId,
