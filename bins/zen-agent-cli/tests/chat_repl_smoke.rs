@@ -570,3 +570,117 @@ async fn skill_daily_chat_skills_and_explain_render_daily_plan() -> anyhow::Resu
     support::shutdown_test_server(shutdown_tx, server_task).await?;
     Ok(())
 }
+
+#[test]
+fn daily_skill_parser_preserves_literal_names() {
+    assert_eq!(
+        format!(
+            "{:?}",
+            parse_chat_slash_command("/skill use skill.safe-execution")
+        ),
+        "Some(SkillUse(\"skill.safe-execution\"))"
+    );
+    assert_eq!(
+        format!("{:?}", parse_chat_slash_command("/skill confirm")),
+        "Some(SkillConfirmCurrent)"
+    );
+    assert!(matches!(
+        parse_chat_slash_command("/skill use"),
+        Some(ChatSlashCommand::Skill(_))
+    ));
+    assert!(matches!(
+        parse_chat_slash_command("/skill remove"),
+        Some(ChatSlashCommand::Skill(_))
+    ));
+}
+
+#[tokio::test]
+async fn daily_skill_chat_confirm_cancel_reject_and_scope() -> anyhow::Result<()> {
+    let (endpoint, tx, task) = support::spawn_daily_skill_test_server().await?;
+    for (middle, revision, proposal_status) in [
+        (vec!["/skill confirm", "/skill confirm"], 1, "accepted"),
+        (vec!["/cancel", "/skill confirm"], 0, "pending"),
+        (vec!["hello", "/skill confirm"], 0, "pending"),
+        (vec!["/new", "/skill confirm"], 0, "pending"),
+        (vec!["/skill reject", "/skill confirm"], 0, "rejected"),
+    ] {
+        let session = support::start_session(endpoint.clone()).await?;
+        let mut lines = vec!["/skill use skill.safe-execution"];
+        lines.extend(middle);
+        lines.push("/quit");
+        let mut reader = VecChatLineReader::from_lines(lines);
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        run_repl_chat_with_reader(
+            endpoint.clone(),
+            ChatCommandArgs {
+                session_id: Some(session.clone()),
+                ..Default::default()
+            },
+            &mut reader,
+            &mut out,
+            &mut err,
+        )
+        .await?;
+        let current = zen_agent_client::get_session_skill_state(endpoint.clone(), session).await?;
+        assert_eq!(
+            current.revision,
+            revision,
+            "{}",
+            String::from_utf8_lossy(&err)
+        );
+        assert_eq!(current.active.len(), revision as usize);
+        // Accepted/rejected proposals leave the pending collection; local cancel retains pending.
+        assert_eq!(
+            current.pending.len(),
+            usize::from(proposal_status == "pending")
+        );
+    }
+    support::shutdown_test_server(tx, task).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn daily_skill_chat_other_approval_prevents_skill_confirmation() -> anyhow::Result<()> {
+    let (endpoint, tx, task) = support::spawn_daily_skill_test_server().await?;
+    let session = support::start_session(endpoint.clone()).await?;
+    let reply = zen_agent_client::submit_prompt(
+        endpoint.clone(),
+        session.clone(),
+        "approval:deploy prod".into(),
+    )
+    .await?;
+    assert!(!reply.approval_request_id.is_empty());
+    let mut reader = VecChatLineReader::from_lines([
+        "/skill use skill.safe-execution",
+        "/skill confirm",
+        "/quit",
+    ]);
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    run_repl_chat_with_reader(
+        endpoint.clone(),
+        ChatCommandArgs {
+            session_id: Some(session.clone()),
+            ..Default::default()
+        },
+        &mut reader,
+        &mut out,
+        &mut err,
+    )
+    .await?;
+    let current =
+        zen_agent_client::get_session_skill_state(endpoint.clone(), session.clone()).await?;
+    assert!(current.active.is_empty());
+    assert_eq!(current.revision, 0);
+    let diagnostics =
+        zen_agent_client::get_session_diagnostics(endpoint.clone(), session, 0, 8).await?;
+    let approval = diagnostics
+        .latest_approval
+        .expect("pending approval still exists");
+    assert_eq!(approval.approval_request_id, reply.approval_request_id);
+    assert_eq!(approval.approval_state.to_lowercase(), "pending");
+    assert!(String::from_utf8_lossy(&err).contains("no current skill review"));
+    support::shutdown_test_server(tx, task).await?;
+    Ok(())
+}

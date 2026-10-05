@@ -113,6 +113,10 @@ pub enum ChatSlashCommand {
     Deny(Option<String>),
     Skills,
     SkillRecommend(Option<String>),
+    SkillUse(String),
+    SkillRemove(String),
+    SkillConfirmCurrent,
+    SkillRejectCurrent,
     SkillPreview(String),
     SkillConfirm(String),
     SkillReject(String),
@@ -143,6 +147,7 @@ struct ChatRuntimeState {
     latest_approval_request_id: Option<String>,
     latest_user_prompt: Option<String>,
     pending_skill_feedback: Option<PendingSkillFeedback>,
+    pending_skill_review: Option<crate::skill_review::PendingSkillReview>,
 }
 
 #[derive(Debug, Clone)]
@@ -177,6 +182,7 @@ impl ChatRuntimeState {
             latest_approval_request_id: None,
             latest_user_prompt: None,
             pending_skill_feedback: None,
+            pending_skill_review: None,
         })
     }
 
@@ -279,6 +285,14 @@ fn parse_skill_discovery_command(trimmed: &str, rest: Option<&str>) -> ChatSlash
         .filter(|value| !value.is_empty());
 
     match subcommand {
+        "use" if argument.is_some() => {
+            single_skill_argument(trimmed, argument, ChatSlashCommand::SkillUse)
+        }
+        "remove" if argument.is_some() => {
+            single_skill_argument(trimmed, argument, ChatSlashCommand::SkillRemove)
+        }
+        "confirm" if argument.is_none() => ChatSlashCommand::SkillConfirmCurrent,
+        "reject" if argument.is_none() => ChatSlashCommand::SkillRejectCurrent,
         "recommend" => ChatSlashCommand::SkillRecommend(argument.map(ToOwned::to_owned)),
         "preview" => single_skill_argument(trimmed, argument, ChatSlashCommand::SkillPreview),
         "confirm" => single_skill_argument(trimmed, argument, ChatSlashCommand::SkillConfirm),
@@ -442,6 +456,7 @@ where
     W: AsyncWrite + Unpin,
     E: AsyncWrite + Unpin,
 {
+    crate::skill_review::clear_skill_review(&mut state.pending_skill_review);
     let before =
         zen_agent_client::fetch_session_snapshot(state.endpoint.clone(), state.session_id.clone())
             .await
@@ -523,6 +538,7 @@ where
                 }
 
                 if let Some(approval_request_id) = approval_request_id(&event) {
+                    crate::skill_review::clear_skill_review(&mut state.pending_skill_review);
                     state.latest_approval_request_id = Some(approval_request_id.clone());
                     stderr
                         .write_all(
@@ -701,6 +717,22 @@ where
     E: AsyncWrite + Unpin,
     O: FnMut(&ChatDailyPlanRequestObservation),
 {
+    if matches!(
+        &command,
+        ChatSlashCommand::Quit
+            | ChatSlashCommand::New
+            | ChatSlashCommand::Approve(_)
+            | ChatSlashCommand::Deny(_)
+            | ChatSlashCommand::SkillUse(_)
+            | ChatSlashCommand::SkillRemove(_)
+            | ChatSlashCommand::SkillPreview(_)
+            | ChatSlashCommand::SkillConfirm(_)
+            | ChatSlashCommand::SkillReject(_)
+            | ChatSlashCommand::SkillFeedback { .. }
+            | ChatSlashCommand::Skill(_)
+    ) {
+        crate::skill_review::clear_skill_review(&mut state.pending_skill_review);
+    }
     match command {
         ChatSlashCommand::Quit => {
             state.pending_skill_feedback = None;
@@ -756,6 +788,23 @@ where
             Ok(false)
         }
         ChatSlashCommand::Skills => {
+            if let Ok(usage) = zen_agent_client::get_session_skill_usage(
+                state.endpoint.clone(),
+                zen_agent_client::GetSessionSkillUsageRequest {
+                    session_id: state.session_id.clone(),
+                    page_size: 100,
+                    page_token: None,
+                    refresh: false,
+                },
+            )
+            .await
+            {
+                stderr
+                    .write_all(
+                        crate::commands::skill_usage::format_skill_usage_status(&usage).as_bytes(),
+                    )
+                    .await?;
+            }
             stderr
                 .write_all(
                     format!(
@@ -837,6 +886,136 @@ where
             stderr
                 .write_all(crate::format_skill_daily_plan(&snapshot).as_bytes())
                 .await?;
+            stderr.flush().await?;
+            Ok(false)
+        }
+        ChatSlashCommand::SkillUse(name) => {
+            state.pending_skill_feedback = None;
+            match zen_agent_client::prepare_skill_use(
+                state.endpoint.clone(),
+                zen_agent_client::PrepareSkillUseRequest {
+                    session_id: state.session_id.clone(),
+                    skill_name: name,
+                    operator_source: "operator_cli".into(),
+                },
+            )
+            .await
+            {
+                Ok(review) => {
+                    stderr
+                        .write_all(
+                            crate::commands::skill_usage::format_skill_use_review(&review)
+                                .as_bytes(),
+                        )
+                        .await?;
+                    if state.latest_approval_request_id.is_none()
+                        && load_pending_approval(&state.endpoint, &state.session_id)
+                            .await?
+                            .is_none()
+                    {
+                        state.pending_skill_review =
+                            crate::skill_review::PendingSkillReview::from_review(&review);
+                    }
+                    if state.pending_skill_review.is_some() {
+                        stderr.write_all(b"/skill confirm to use from the next turn; /cancel to close; /skill reject to reject.\n").await?;
+                    }
+                }
+                Err(error) => {
+                    stderr.write_all(format!("skill review unavailable: {error}; use the explicit legacy commands if needed.\n").as_bytes()).await?;
+                }
+            }
+            stderr.flush().await?;
+            Ok(false)
+        }
+        command
+        @ (ChatSlashCommand::SkillConfirmCurrent | ChatSlashCommand::SkillRejectCurrent) => {
+            // Consume before any await: duplicate input can never reuse the cursor.
+            let pending = state.pending_skill_review.take();
+            let pending = match pending {
+                Some(p)
+                    if p.session_id == state.session_id
+                        && state.latest_approval_request_id.is_none() =>
+                {
+                    Some(p)
+                }
+                _ => None,
+            };
+            let other_approval = load_pending_approval(&state.endpoint, &state.session_id).await;
+            if pending.is_none() || !matches!(other_approval, Ok(None)) {
+                stderr
+                    .write_all(b"no current skill review available; review the skill again.\n")
+                    .await?;
+                stderr.flush().await?;
+                return Ok(false);
+            }
+            let pending = pending.expect("checked local cursor");
+            let result = if matches!(command, ChatSlashCommand::SkillConfirmCurrent) {
+                zen_agent_client::confirm_skill_use(
+                    state.endpoint.clone(),
+                    zen_agent_client::ConfirmSkillUseRequest {
+                        session_id: pending.session_id,
+                        skill_name: pending.skill_name,
+                        proposal_id: pending.proposal_id,
+                        expected_revision: pending.expected_revision,
+                        operator_source: "operator_cli".into(),
+                    },
+                )
+                .await
+                .map(|reply| (reply.state, reply.human_summary))
+            } else {
+                zen_agent_client::resolve_skill_attachment_proposal(
+                    state.endpoint.clone(),
+                    zen_agent_client::ResolveSkillAttachmentProposalRequest {
+                        session_id: pending.session_id,
+                        proposal_id: pending.proposal_id,
+                        decision: "reject".into(),
+                        expected_revision: pending.expected_revision,
+                        operator_source: "operator_cli".into(),
+                    },
+                )
+                .await
+                .map(|reply| (reply.state, reply.human_summary))
+            };
+            match result {
+                Ok((current, summary)) => {
+                    state.confirmed_state = current;
+                    stderr.write_all(format!("{summary}\n").as_bytes()).await?;
+                }
+                Err(error) => {
+                    stderr
+                        .write_all(
+                            format!("skill confirmation failed: {error}; review again.\n")
+                                .as_bytes(),
+                        )
+                        .await?;
+                }
+            }
+            stderr.flush().await?;
+            Ok(false)
+        }
+        ChatSlashCommand::SkillRemove(name) => {
+            match crate::commands::skill_usage::request_skill_remove(
+                state.endpoint.clone(),
+                state.session_id.clone(),
+                name,
+            )
+            .await
+            {
+                Ok(reply) => {
+                    state.confirmed_state = reply.mutation.state;
+                    stderr
+                        .write_all(
+                            crate::commands::skill_usage::format_skill_usage_status(&reply.usage)
+                                .as_bytes(),
+                        )
+                        .await?;
+                }
+                Err(error) => {
+                    stderr
+                        .write_all(format!("skill removal failed: {error}\n").as_bytes())
+                        .await?;
+                }
+            }
             stderr.flush().await?;
             Ok(false)
         }
@@ -966,7 +1145,9 @@ where
             Ok(false)
         }
         ChatSlashCommand::Cancel => {
-            let message = if state.pending_skill_feedback.take().is_some() {
+            let message = if state.pending_skill_review.take().is_some() {
+                "skill review closed; pending proposal expires automatically\n"
+            } else if state.pending_skill_feedback.take().is_some() {
                 "skill feedback canceled\n"
             } else {
                 "nothing to cancel\n"
