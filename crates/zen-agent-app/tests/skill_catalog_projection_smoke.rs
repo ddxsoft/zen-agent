@@ -65,6 +65,165 @@ async fn filesystem_bad_package_remains_visible_without_enabling_source_fallback
 }
 
 #[tokio::test]
+async fn configured_environment_is_ready_in_catalog_review_and_attachment() -> Result<()> {
+    assert!(
+        std::env::var_os("PATH").is_some(),
+        "fixture requires a configured PATH name"
+    );
+    let temp = tempfile::tempdir()?;
+    let package = temp.path().join("skills/configured");
+    std::fs::create_dir_all(&package)?;
+    std::fs::write(package.join("SKILL.md"), "---\nname: skill.configured\ndescription: Configured.\nversion: 1.0.0\ncategory: test\nrequired_environment_variables: [PATH]\n---\nSafe instructions.")?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(
+        temp.path().join("profile"),
+        temp.path().join("skills"),
+    );
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model_and_extension_catalog(zen_agent_adapters::StubChatModel, catalog)
+        .await?;
+    let projection = app
+        .extensions()
+        .list_skill_catalog(ListSkillCatalogRequest { refresh: true })
+        .await?;
+    let entry = projection
+        .entries()
+        .iter()
+        .find(|e| e.identity().stable_name() == "skill.configured")
+        .unwrap();
+    assert_eq!(entry.readiness().posture(), "ready");
+    assert!(entry.readiness().missing_requirement_names().is_empty());
+    let session = app.session().start_session().await?;
+    let review = app
+        .preview_skill_for_session_for_test(zen_agent_app::PreviewSkillForSessionRequest {
+            session_id: session.session_id.clone(),
+            skill_name: "skill.configured".to_owned(),
+            intent_summary: None,
+        })
+        .await?;
+    assert_eq!(review.posture(), &zen_agent_app::SkillPreviewPosture::Ready);
+    app.attach_session_skill_direct_for_test(zen_agent_app::AttachSessionSkillDirectRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "skill.configured".to_owned(),
+        expected_revision: 0,
+        operator_source: zen_agent_app::SessionSkillOperatorSource::Api,
+    })
+    .await?;
+    assert_eq!(
+        app.get_session_skill_state_for_test(zen_agent_app::GetSessionSkillStateRequest {
+            session_id: session.session_id
+        })
+        .await?
+        .active()
+        .len(),
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn missing_tool_is_setup_required_in_catalog_and_cannot_attach() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let package = temp.path().join("skills/missing-tool");
+    std::fs::create_dir_all(&package)?;
+    std::fs::write(package.join("SKILL.md"), "---\nname: skill.missing-tool\ndescription: Missing tool.\nversion: 1.0.0\ncategory: test\nrequires_tools: [v0210.unregistered]\n---\nSafe instructions.")?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(
+        temp.path().join("profile"),
+        temp.path().join("skills"),
+    );
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model_and_extension_catalog(zen_agent_adapters::StubChatModel, catalog)
+        .await?;
+    let projection = app
+        .extensions()
+        .list_skill_catalog(ListSkillCatalogRequest { refresh: true })
+        .await?;
+    let entry = projection
+        .entries()
+        .iter()
+        .find(|e| e.identity().stable_name() == "skill.missing-tool")
+        .unwrap();
+    assert_eq!(entry.readiness().posture(), "setup_needed");
+    assert!(entry
+        .readiness()
+        .missing_requirement_names()
+        .iter()
+        .any(|name| name == "v0210.unregistered"));
+    let session = app.session().start_session().await?;
+    app.attach_session_skill_direct_for_test(zen_agent_app::AttachSessionSkillDirectRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "skill.missing-tool".to_owned(),
+        expected_revision: 0,
+        operator_source: zen_agent_app::SessionSkillOperatorSource::Api,
+    })
+    .await?;
+    assert!(app
+        .get_session_skill_state_for_test(zen_agent_app::GetSessionSkillStateRequest {
+            session_id: session.session_id
+        })
+        .await?
+        .active()
+        .is_empty());
+    Ok(())
+}
+
+#[test]
+fn independent_filesystem_admission_does_not_require_lifecycle_activation() -> Result<()> {
+    let projection =
+        assemble_skill_catalog_projection(fixture_input(workspace_package("skill.independent")))?;
+    let entry = &projection.entries()[0];
+    assert_eq!(entry.availability(), &SkillAvailability::Ready);
+    assert!(!entry.lifecycle().has_active_version());
+    Ok(())
+}
+
+#[derive(Clone, Default)]
+struct SkillIndexCaptureModel(Arc<std::sync::Mutex<Vec<zen_agent_domain::ModelMessage>>>);
+
+#[async_trait]
+impl zen_agent_ports::ChatModelPort for SkillIndexCaptureModel {
+    async fn complete(
+        &self,
+        request: zen_agent_domain::ChatCompletionRequest,
+    ) -> Result<zen_agent_domain::ChatCompletionResult> {
+        self.0.lock().unwrap().extend(request.messages);
+        Ok(zen_agent_domain::ChatCompletionResult {
+            outcome: zen_agent_domain::ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: zen_agent_domain::ModelMessage::assistant("done"),
+            },
+        })
+    }
+}
+
+#[tokio::test]
+async fn disabled_package_is_absent_from_actual_model_available_index() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let package = temp.path().join("skills/disabled");
+    std::fs::create_dir_all(&package)?;
+    std::fs::write(package.join("SKILL.md"), "---\nname: skill.disabled-index\ndescription: Disabled.\nversion: 1.0.0\ncategory: test\n---\nSafe instructions.")?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(
+        temp.path().join("profile"),
+        temp.path().join("skills"),
+    );
+    let model = SkillIndexCaptureModel::default();
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model_and_extension_catalog(model.clone(), catalog)
+        .await?;
+    app.extensions()
+        .disable_skill_package("skill.disabled-index".to_owned(), None)
+        .await?;
+    let session = app.session().start_session().await?;
+    app.session()
+        .submit_prompt(session.session_id, "Please summarize briefly.".to_owned())
+        .await?;
+    let messages = model.0.lock().unwrap();
+    assert!(!messages.is_empty());
+    assert!(!messages
+        .iter()
+        .any(|message| message.content.contains("skill.disabled-index")));
+    Ok(())
+}
+
+#[tokio::test]
 async fn lifecycle_active_body_is_checked_before_prompt_attachment() -> Result<()> {
     use zen_agent_ports::SkillRegistryStorePort;
     let temp = tempfile::tempdir()?;
@@ -292,10 +451,8 @@ fn projection_assembly_preserves_package_when_lifecycle_is_missing() -> Result<(
         .iter()
         .find(|entry| entry.identity().stable_name() == "skill.alpha")
         .expect("entry");
-    assert_eq!(entry.availability(), &SkillAvailability::ReviewNeeded);
-    assert!(entry
-        .reason_codes()
-        .contains(&SkillReasonCode::NoActiveVersion));
+    assert_eq!(entry.availability(), &SkillAvailability::Ready);
+    assert!(!entry.lifecycle().has_active_version());
     assert!(entry
         .effectiveness()
         .reason_codes()
@@ -672,10 +829,8 @@ async fn lifecycle_activation_updates_cached_catalog_without_refresh() -> Result
             refresh: false,
         })
         .await?;
-    assert!(before
-        .entry()
-        .reason_codes()
-        .contains(&SkillReasonCode::NoActiveVersion));
+    assert!(!before.entry().lifecycle().has_active_version());
+    assert_eq!(before.entry().availability(), &SkillAvailability::Ready);
 
     assert_eq!(imported.stable_name, "skill.package.skill.lifecycle.cache");
     let activated = app
@@ -703,10 +858,7 @@ async fn lifecycle_activation_updates_cached_catalog_without_refresh() -> Result
         "unexpected reasons: {:?}",
         after.entry().reason_codes()
     );
-    assert!(!after
-        .entry()
-        .reason_codes()
-        .contains(&SkillReasonCode::NoActiveVersion));
+    assert!(after.entry().lifecycle().has_active_version());
     std::fs::remove_dir_all(root)?;
     Ok(())
 }

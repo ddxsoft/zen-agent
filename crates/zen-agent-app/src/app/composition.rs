@@ -732,6 +732,7 @@ impl RuntimeServices {
                 handles.tool_registry.clone(),
             )),
             tools: handles.tool_registry.clone(),
+            model_supports_tools: handles.chat_model.supports_tools(),
             workspace_root: workspace_root.clone(),
             mcp_client: options.mcp_client.clone(),
             mcp_operator_store: options.mcp_operator_store.clone(),
@@ -810,6 +811,8 @@ impl RuntimeServices {
             memory_evidence: handles.memory_evidence.clone(),
             profiles: handles.profiles.clone(),
             extension_catalog: handles.extensions.clone(),
+            extensions: extensions.clone(),
+            tool: tool.clone(),
             stewardship: handles.stewardship.clone(),
             context_sources: Some(prompt_context.clone()),
             provider_cost_estimator: options.provider_cost_estimator.clone(),
@@ -5366,10 +5369,12 @@ impl RuntimeArchitecture {
         } else {
             skill_blocks
         };
-        let skill_index = crate::session::workflow::skill_context::load_skill_index_entries(
-            &*self.handles.extensions,
-        )
-        .await;
+        let visible_tools = self.services.tool.list_visible_tools_for_model().await?;
+        let skill_index = self
+            .services
+            .extensions
+            .load_skill_index_entries_with_tools(&visible_tools)
+            .await;
         let mut recovery_note = build_recovery_note(
             &prompt_context,
             &memory_recall_state,

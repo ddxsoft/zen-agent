@@ -6,6 +6,7 @@ pub mod service;
 pub mod session_skill_attachment;
 pub mod session_skill_maintenance;
 pub mod session_skill_metrics;
+pub mod skill_admission;
 pub mod skill_attachment_evaluator;
 pub mod skill_authoring;
 pub mod skill_authoring_check;

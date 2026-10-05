@@ -43,7 +43,6 @@ use crate::session::diagnostics::{
 use crate::session::workflow::{
     replay::load_or_rebuild_session_prompt_context,
     skill_attachment::SkillAttachmentResolution,
-    skill_context::load_skill_index_entries,
     submit_prompt::{assemble_turn_messages_with_trace, CompressionPromptContext},
 };
 use crate::task::workflow::tool_calls::{
@@ -60,6 +59,8 @@ pub(crate) struct TurnServiceDeps {
     pub memory_evidence: Arc<dyn MemoryEvidenceStorePort>,
     pub profiles: Arc<dyn ProfileFactStorePort>,
     pub extension_catalog: Arc<dyn ExtensionCatalogPort>,
+    pub extensions: Arc<super::extensions::ExtensionService>,
+    pub tool: Arc<super::tool::ToolService>,
     pub stewardship: Arc<dyn StewardshipStorePort>,
     pub context_sources: Option<Arc<dyn PromptContextSources>>,
     pub provider_cost_estimator: Option<ProviderCostEstimator>,
@@ -305,10 +306,12 @@ impl TurnService {
             .iter()
             .flat_map(|attachment| attachment.blocks.clone())
             .collect::<Vec<_>>();
-        let skill_index = load_skill_index_entries::<dyn ExtensionCatalogPort>(
-            self.deps.extension_catalog.as_ref(),
-        )
-        .await;
+        let visible_tools = self.deps.tool.list_visible_tools_for_model().await?;
+        let skill_index = self
+            .deps
+            .extensions
+            .load_skill_index_entries_with_tools(&visible_tools)
+            .await;
         let memory_evidence_chunks = match session {
             Some(session) => self
                 .retrieve_memory_evidence_for_prompt(session, 8)

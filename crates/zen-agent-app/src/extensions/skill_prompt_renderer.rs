@@ -48,27 +48,44 @@ pub fn render_available_skill_index(entries: &[SkillIndexEntry]) -> String {
 }
 
 pub fn build_skill_index_entries(packages: Vec<SkillPackageDescriptor>) -> Vec<SkillIndexEntry> {
-    let mut entries: Vec<SkillIndexEntry> = packages
+    build_skill_index_entries_with_admission(
+        packages,
+        &super::skill_admission::current_skill_environment(&[]),
+        &super::skill_attachment_evaluator::SkillAttachmentPolicy::default(),
+    )
+}
+
+pub(crate) fn build_skill_index_entries_with_admission(
+    packages: Vec<SkillPackageDescriptor>,
+    environment: &super::skill_attachment_evaluator::SkillRuntimeEnvironmentSnapshot,
+    policy: &super::skill_attachment_evaluator::SkillAttachmentPolicy,
+) -> Vec<SkillIndexEntry> {
+    let mut entries = packages
         .into_iter()
-        .map(|package| {
-            let readiness_state = if package.readiness.required_environment_variables.is_empty()
-                && package.readiness.required_config_keys.is_empty()
-            {
-                "ready"
-            } else {
-                "setup_required"
-            };
-            SkillIndexEntry {
+        .filter_map(|package| {
+            let admission =
+                super::skill_admission::evaluate_skill_admission(&package, environment, policy);
+            if !super::skill_admission::model_candidate_allowed(&admission.decision) {
+                return None;
+            }
+            Some(SkillIndexEntry {
                 name: package.metadata.name,
                 description: package.metadata.description,
                 source: package.source.root_label,
                 category: package.metadata.category,
                 scan_verdict: format!("{:?}", package.scan.verdict),
-                readiness_state: readiness_state.to_owned(),
-                is_attachable: package.is_attachable,
-            }
+                readiness_state: if admission.posture
+                    == super::skill_admission::SkillAdmissionPosture::Warn
+                {
+                    "warnings"
+                } else {
+                    "ready"
+                }
+                .to_owned(),
+                is_attachable: true,
+            })
         })
-        .collect();
+        .collect::<Vec<_>>();
     entries.sort_by(|left, right| left.name.cmp(&right.name));
     entries.truncate(MAX_SKILL_INDEX_ENTRIES);
     entries

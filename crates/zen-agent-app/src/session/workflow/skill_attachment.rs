@@ -40,9 +40,9 @@ pub(crate) struct SkillAttachmentResolution {
 }
 
 pub(crate) use crate::extensions::skill_attachment_evaluator::{
-    derive_available_tool_names_and_toolsets, evaluate_skill_package_attachment,
-    ResolvedSkillAttachment, SkillAttachmentDecision, SkillAttachmentPolicy,
-    SkillRuntimeEnvironmentSnapshot as SkillRuntimeEnvironment, SkippedSkillAttachment,
+    evaluate_skill_package_attachment, ResolvedSkillAttachment, SkillAttachmentDecision,
+    SkillAttachmentPolicy, SkillRuntimeEnvironmentSnapshot as SkillRuntimeEnvironment,
+    SkippedSkillAttachment,
 };
 
 pub(crate) async fn build_skill_runtime_environment<R, K>(
@@ -64,28 +64,8 @@ pub(crate) async fn build_skill_runtime_environment_from_tools<K>(
 where
     K: ExtensionCatalogPort + ?Sized,
 {
-    let (available_tools, available_toolsets) =
-        derive_available_tool_names_and_toolsets(&visible_tools);
-    let packages = extension_catalog.list_skill_packages().await?;
-    let configured_environment_variables = packages
-        .iter()
-        .flat_map(|package| {
-            package
-                .readiness
-                .required_environment_variables
-                .iter()
-                .filter(|name| std::env::var_os(name).is_some())
-                .cloned()
-        })
-        .collect();
-
-    Ok(SkillRuntimeEnvironment {
-        platform: std::env::consts::OS.to_owned(),
-        available_tools,
-        available_toolsets,
-        configured_environment_variables,
-        configured_config_keys: vec![],
-    })
+    let _ = extension_catalog;
+    Ok(crate::extensions::skill_admission::current_skill_environment(&visible_tools))
 }
 
 #[allow(dead_code)]
@@ -170,9 +150,10 @@ mod tests {
     };
 
     use super::{
-        derive_available_tool_names_and_toolsets, evaluate_skill_package_attachment,
-        SkillAttachmentDecision, SkillAttachmentPolicy, SkillRuntimeEnvironment,
+        evaluate_skill_package_attachment, SkillAttachmentDecision, SkillAttachmentPolicy,
+        SkillRuntimeEnvironment,
     };
+    use crate::extensions::skill_attachment_evaluator::derive_available_tool_names_and_toolsets;
 
     fn env() -> SkillRuntimeEnvironment {
         SkillRuntimeEnvironment {

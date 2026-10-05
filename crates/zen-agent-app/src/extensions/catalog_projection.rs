@@ -270,6 +270,14 @@ fn prune_expired_entries(
 pub fn assemble_skill_catalog_projection(
     input: SkillCatalogProjectionAssemblyInput,
 ) -> Result<SkillCatalogProjection> {
+    let environment = super::skill_admission::current_skill_environment(&[]);
+    assemble_skill_catalog_projection_with_environment(input, &environment)
+}
+
+pub(crate) fn assemble_skill_catalog_projection_with_environment(
+    input: SkillCatalogProjectionAssemblyInput,
+    environment: &super::skill_attachment_evaluator::SkillRuntimeEnvironmentSnapshot,
+) -> Result<SkillCatalogProjection> {
     let SkillCatalogProjectionAssemblyInput {
         workspace_id,
         source_revisions,
@@ -343,30 +351,35 @@ pub fn assemble_skill_catalog_projection(
         let effectiveness = active_version.map(|version| &version.effectiveness);
         let effectiveness_insufficient_data =
             effectiveness.is_none() || effectiveness.is_some_and(|value| value.usage_count == 0);
-        let missing_requirement_names = package
-            .readiness
-            .required_environment_variables
-            .iter()
-            .chain(package.readiness.required_config_keys.iter())
-            .cloned()
-            .collect::<Vec<_>>();
-        let missing_requirement_kinds = [
-            (!package.readiness.required_environment_variables.is_empty())
-                .then(|| "environment".to_owned()),
-            (!package.readiness.required_config_keys.is_empty())
-                .then(|| "configuration".to_owned()),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
-        let setup_required = !missing_requirement_names.is_empty();
-        let readiness_input = readiness_summary(
+        let admission = super::skill_admission::evaluate_skill_admission(
+            &package,
+            environment,
+            &super::skill_attachment_evaluator::SkillAttachmentPolicy {
+                disabled_skill_names: if package_disabled {
+                    vec![stable_name.clone()]
+                } else {
+                    vec![]
+                },
+            },
+        );
+        let missing_requirement_names = admission.missing_names.clone();
+        let missing_requirement_kinds = admission.missing_kinds.clone();
+        let setup_required =
+            admission.posture == super::skill_admission::SkillAdmissionPosture::Setup;
+        let mut readiness_input = readiness_summary(
             package_disabled,
             &package.scan.verdict,
             setup_required,
             missing_requirement_kinds,
             missing_requirement_names,
         );
+        if matches!(
+            admission.posture,
+            super::skill_admission::SkillAdmissionPosture::Fallback
+                | super::skill_admission::SkillAdmissionPosture::Unavailable
+        ) {
+            readiness_input.posture = "unavailable".to_owned();
+        }
         let diagnostics_input = diagnostic_summary(diagnostic);
         let effectiveness_input = effectiveness_summary(effectiveness);
         let lifecycle_input = SkillCatalogLifecycleSummaryInput {
@@ -388,8 +401,11 @@ pub fn assemble_skill_catalog_projection(
             format!("{} is blocked by scan.", package.metadata.name)
         } else if setup_required {
             format!("{} requires setup.", package.metadata.name)
-        } else if lifecycle_review_needed || no_active_version {
-            format!("{} is pending lifecycle review.", package.metadata.name)
+        } else if !super::skill_admission::model_candidate_allowed(&admission.decision) {
+            format!(
+                "{} is unavailable in the current environment.",
+                package.metadata.name
+            )
         } else {
             format!("{} is ready to use.", package.metadata.name)
         };
@@ -413,7 +429,7 @@ pub fn assemble_skill_catalog_projection(
                 }
                 .to_owned(),
                 scan_verdict: package.scan.verdict.clone(),
-                is_attachable: package.is_attachable,
+                is_attachable: super::skill_admission::model_candidate_allowed(&admission.decision),
                 diagnostics: diagnostics_input,
                 readiness: readiness_input,
                 effectiveness: effectiveness_input,
@@ -422,10 +438,16 @@ pub fn assemble_skill_catalog_projection(
                     package_disabled,
                     scan_blocked: package.scan.verdict == SkillPackageScanVerdict::Block,
                     setup_required,
-                    required_tool_missing: false,
-                    required_runtime_missing: false,
-                    lifecycle_review_needed,
-                    no_active_version,
+                    required_tool_missing: admission.reason_codes.iter().any(|code| {
+                        code == "missing_required_tool" || code == "missing_required_toolset"
+                    }),
+                    required_runtime_missing: matches!(
+                        admission.posture,
+                        super::skill_admission::SkillAdmissionPosture::Fallback
+                            | super::skill_admission::SkillAdmissionPosture::Unavailable
+                    ),
+                    lifecycle_review_needed: false,
+                    no_active_version: false,
                     scan_warning: package.scan.verdict == SkillPackageScanVerdict::Warn,
                     authoring_diagnostics_present: diagnostic
                         .is_some_and(|item| !item.issues.is_empty()),

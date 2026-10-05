@@ -59,9 +59,9 @@ use crate::{
     build_bootstrap_workspace,
     extensions::{
         catalog_projection::{
-            assemble_skill_catalog_projection, skill_catalog_cache_key, ExplainSkillCatalogRequest,
-            ListSkillCatalogRequest, SkillCatalogCacheLookup, SkillCatalogProjectionAssemblyInput,
-            SkillCatalogProjectionCache,
+            assemble_skill_catalog_projection_with_environment, skill_catalog_cache_key,
+            ExplainSkillCatalogRequest, ListSkillCatalogRequest, SkillCatalogCacheLookup,
+            SkillCatalogProjectionAssemblyInput, SkillCatalogProjectionCache,
         },
         catalog_snapshot::{SkillCatalogExplainSnapshot, SkillCatalogProjection},
         lifecycle::{
@@ -179,11 +179,10 @@ use crate::{
     },
     session::workflow::skill_attachment::{
         build_skill_runtime_environment, build_skill_runtime_environment_from_tools,
-        derive_available_tool_names_and_toolsets, evaluate_skill_package_attachment,
-        resolve_skill_attachments_with_environment, SkillAttachmentDecision, SkillAttachmentPolicy,
-        SkillAttachmentResolution, SkillRuntimeEnvironment,
+        evaluate_skill_package_attachment, resolve_skill_attachments_with_environment,
+        SkillAttachmentDecision, SkillAttachmentPolicy, SkillAttachmentResolution,
     },
-    session::workflow::skill_context::{load_skill_index_entries, SkillIndexEntry},
+    session::workflow::skill_context::SkillIndexEntry,
     shared::time::format_rfc3339,
 };
 
@@ -273,6 +272,7 @@ pub(crate) struct ExtensionServiceDeps {
     pub skill_catalog_cache: Arc<SkillCatalogProjectionCache>,
     pub authoring: Arc<crate::SkillAuthoringService>,
     pub tools: Arc<dyn ToolRegistryPort>,
+    pub model_supports_tools: bool,
     pub workspace_root: PathBuf,
     pub mcp_client: Option<Arc<dyn McpClientPort>>,
     pub mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
@@ -359,7 +359,50 @@ impl ExtensionService {
     }
 
     pub(crate) async fn load_skill_index_entries(&self) -> Vec<SkillIndexEntry> {
-        load_skill_index_entries(self.deps.catalog.as_ref()).await
+        let Ok(tools) = self.skill_visible_tools().await else {
+            return Vec::new();
+        };
+        self.load_skill_index_entries_with_tools(&tools).await
+    }
+
+    pub(crate) async fn load_skill_index_entries_with_tools(
+        &self,
+        tools: &[ToolSpec],
+    ) -> Vec<SkillIndexEntry> {
+        let Ok(packages) = self.deps.catalog.list_skill_packages().await else {
+            return Vec::new();
+        };
+        let Ok(disabled_skill_names) = self
+            .deps
+            .package_state
+            .list_disabled_skill_names(&operator_workspace_id())
+            .await
+        else {
+            return Vec::new();
+        };
+        crate::extensions::skill_prompt_renderer::build_skill_index_entries_with_admission(
+            packages,
+            &crate::extensions::skill_admission::current_skill_environment(tools),
+            &SkillAttachmentPolicy {
+                disabled_skill_names,
+            },
+        )
+    }
+
+    async fn skill_visible_tools(&self) -> Result<Vec<ToolSpec>> {
+        use crate::task::workflow::visible_tools::{
+            resolve_visible_tools, runtime_visible_tool_sandbox_capabilities,
+            VisibleToolResolverContext,
+        };
+        Ok(resolve_visible_tools(
+            self.deps.tools.list_tools(ToolSpecQuery::all()).await?,
+            VisibleToolResolverContext {
+                model_supports_tools: self.deps.model_supports_tools,
+                sandbox_capabilities: runtime_visible_tool_sandbox_capabilities(),
+                ..Default::default()
+            },
+        )
+        .visible_tools)
     }
 
     pub(crate) async fn list_extensions(&self) -> Result<ExtensionsCatalogSnapshot> {
@@ -609,6 +652,18 @@ impl ExtensionService {
         let lifecycle_revision = revision_for_lifecycle(&registry_entries, &active_versions);
         let runtime_readiness_revision =
             runtime_readiness_revision(self.deps.tools.as_ref()).await?;
+        let environment = crate::extensions::skill_admission::current_skill_environment(
+            &self.skill_visible_tools().await?,
+        );
+        let mut readiness_hasher = Sha256::new();
+        readiness_hasher.update(runtime_readiness_revision.as_bytes());
+        readiness_hasher.update(serde_json::to_vec(&(
+            &environment.platform,
+            &environment.available_tools,
+            &environment.available_toolsets,
+            &environment.configured_environment_variables,
+        ))?);
+        let runtime_readiness_revision = format!("sha256:{:x}", readiness_hasher.finalize());
         let key = skill_catalog_cache_key(
             &workspace_id,
             &source_revisions,
@@ -682,19 +737,22 @@ impl ExtensionService {
         let versions = self
             .load_skill_versions_for_entries(&registry_entries)
             .await?;
-        let projection = assemble_skill_catalog_projection(SkillCatalogProjectionAssemblyInput {
-            workspace_id,
-            source_revisions,
-            runtime_readiness_fingerprint: runtime_readiness_revision,
-            package_state_revision,
-            lifecycle_revision,
-            packages,
-            package_states,
-            authoring_diagnostics,
-            registry_entries,
-            versions,
-            generated_at: OffsetDateTime::now_utc(),
-        })?;
+        let projection = assemble_skill_catalog_projection_with_environment(
+            SkillCatalogProjectionAssemblyInput {
+                workspace_id,
+                source_revisions,
+                runtime_readiness_fingerprint: runtime_readiness_revision,
+                package_state_revision,
+                lifecycle_revision,
+                packages,
+                package_states,
+                authoring_diagnostics,
+                registry_entries,
+                versions,
+                generated_at: OffsetDateTime::now_utc(),
+            },
+            &environment,
+        )?;
         tracing::debug!(
             target: "skill_catalog",
             cache_hit = false,
@@ -1054,9 +1112,7 @@ impl ExtensionService {
             .await
             .map_err(|_| preview_unavailable("skill.preview.catalog_unavailable"))?;
         let tools = self
-            .deps
-            .tools
-            .list_tools(ToolSpecQuery::all())
+            .skill_visible_tools()
             .await
             .map_err(|_| preview_unavailable("skill.preview.readiness_unavailable"))?;
         Ok(SkillEvaluationSnapshot {
@@ -1103,32 +1159,16 @@ impl ExtensionService {
             .disabled_names
             .iter()
             .any(|name| name == request.skill_name().as_str());
-        let (available_tools, available_toolsets) =
-            derive_available_tool_names_and_toolsets(&evaluation.tools);
-        let environment = SkillRuntimeEnvironment {
-            platform: std::env::consts::OS.to_owned(),
-            available_tools,
-            available_toolsets,
-            configured_environment_variables: package
-                .readiness
-                .required_environment_variables
-                .iter()
-                .filter(|name| std::env::var_os(name).is_some())
-                .cloned()
-                .collect(),
-            configured_config_keys: Vec::new(),
-        };
-        let attachment_decision = evaluate_skill_package_attachment(
-            package.clone(),
+        let environment =
+            crate::extensions::skill_admission::current_skill_environment(&evaluation.tools);
+        let attachment_decision = crate::extensions::skill_admission::evaluate_skill_admission(
+            &package,
             &environment,
             &SkillAttachmentPolicy {
-                disabled_skill_names: if disabled {
-                    vec![request.skill_name().as_str().to_owned()]
-                } else {
-                    Vec::new()
-                },
+                disabled_skill_names: evaluation.disabled_names.clone(),
             },
-        );
+        )
+        .decision;
         let budget_projection = project_skill_preview_budget(&package);
         let executable_source = if include_executable_metadata {
             self.deps
@@ -4260,6 +4300,12 @@ async fn runtime_readiness_revision(tools: &dyn ToolRegistryPort) -> Result<Stri
         for capability in tool.required_sandbox_capabilities {
             hasher.update(capability.as_bytes());
         }
+    }
+    let environment = crate::extensions::skill_admission::current_skill_environment(&[]);
+    hasher.update(environment.platform.as_bytes());
+    for name in environment.configured_environment_variables {
+        hasher.update((name.len() as u64).to_le_bytes());
+        hasher.update(name.as_bytes());
     }
     Ok(format!("sha256:{:x}", hasher.finalize()))
 }
