@@ -77,7 +77,11 @@ where
             aborted = true;
             break;
         }
-        let result = execute(input_index, input).await;
+        let result = tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => { aborted = true; break; },
+            result = execute(input_index, input) => result,
+        };
         match &result {
             Ok(_) => succeeded += 1,
             Err(error) => {

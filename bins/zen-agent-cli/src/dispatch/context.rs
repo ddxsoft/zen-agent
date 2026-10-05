@@ -9,6 +9,7 @@ pub struct CommandContext {
     pub output: OutputMode,
     pub color: ColorMode,
     pub cancellation: CancellationToken,
+    pub event_sender: Option<tokio::sync::mpsc::Sender<super::CommandEvent>>,
 }
 
 impl CommandContext {
@@ -26,6 +27,7 @@ impl CommandContext {
             output,
             color,
             cancellation: CancellationToken::new(),
+            event_sender: None,
         })
     }
 }

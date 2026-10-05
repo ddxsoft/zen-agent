@@ -26,7 +26,6 @@ mod task;
 use crate::client;
 use anyhow::Result;
 use std::path::PathBuf;
-use tokio::time::{timeout, Duration};
 
 pub async fn run_scheduler_status_command(endpoint: String, json: bool) -> Result<String> {
     let status = client::get_scheduler_status(endpoint).await?;
@@ -1723,61 +1722,31 @@ pub async fn run_streaming_prompt_command_with_skills(
     skill_names: Vec<String>,
     stream_limit: usize,
 ) -> Result<String> {
-    let before = client::fetch_session_snapshot(endpoint.clone(), session_id.clone()).await?;
-    let mut after_sequence_no = before.runtime_event_count;
-    let submit_endpoint = endpoint.clone();
-    let submit_session_id = session_id.clone();
-    let submit_prompt = prompt_text.clone();
-    let submit_skills = skill_names.clone();
-
-    let submit_task = tokio::spawn(async move {
-        client::submit_prompt_with_skills(
-            submit_endpoint,
-            submit_session_id,
-            submit_prompt,
-            submit_skills,
-        )
-        .await
-    });
-
-    let reply = submit_task.await??;
-    let mut events = Vec::new();
-
-    while events.len() < stream_limit {
-        let remaining = stream_limit.saturating_sub(events.len()).clamp(1, 16);
-        let batch = timeout(
-            Duration::from_millis(1500),
-            client::watch_session_events_until(
-                endpoint.clone(),
-                session_id.clone(),
-                after_sequence_no,
-                64,
-                remaining,
-            ),
-        )
-        .await
-        .unwrap_or_else(|_| Ok(Vec::new()))?;
-
-        if batch.is_empty() {
-            break;
-        }
-
-        after_sequence_no = batch
-            .last()
-            .map(|event| event.sequence_no)
-            .unwrap_or(after_sequence_no);
-        let reached_terminal = batch.iter().any(crate::is_terminal_prompt_event);
-        events.extend(batch);
-        if reached_terminal {
-            break;
-        }
-    }
-
-    let mut lines = events
+    let context = crate::dispatch::CommandContext::from_endpoint(endpoint)?;
+    let outcome = crate::dispatch::submit_streamed_prompt(
+        &context,
+        session_id,
+        prompt_text,
+        skill_names,
+        zen_agent_client::ChatEventLoopConfig {
+            batch_limit: stream_limit.clamp(1, 256),
+            ..Default::default()
+        },
+    )
+    .await
+    .map_err(anyhow::Error::new)?;
+    let mut lines = outcome
+        .events
         .iter()
-        .map(crate::format_runtime_event_line)
+        .filter_map(|event| event.data["rendered"].as_str())
+        .map(str::to_owned)
         .collect::<Vec<_>>();
-    lines.push(format!("assistant: {}", reply.assistant_text));
+    lines.push(format!(
+        "assistant: {}",
+        outcome.payload.data["assistant_text"]
+            .as_str()
+            .unwrap_or_default()
+    ));
     Ok(lines.join("\n"))
 }
 

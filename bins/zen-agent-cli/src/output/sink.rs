@@ -12,6 +12,8 @@ pub struct OutputSink<'a, WOut: Write, WErr: Write> {
     color: ColorMode,
     #[allow(dead_code)]
     stdout_is_terminal: bool,
+    sequence: super::jsonl::Sequence,
+    live_visible: Option<String>,
 }
 
 impl<'a, WOut: Write, WErr: Write> OutputSink<'a, WOut, WErr> {
@@ -28,6 +30,30 @@ impl<'a, WOut: Write, WErr: Write> OutputSink<'a, WOut, WErr> {
             mode,
             color,
             stdout_is_terminal,
+            sequence: super::jsonl::Sequence::new(),
+            live_visible: None,
+        }
+    }
+
+    pub fn set_mode(&mut self, mode: OutputMode) {
+        self.mode = mode;
+    }
+
+    pub fn write_event(&mut self, event: &crate::dispatch::CommandEvent) -> Result<(), CliError> {
+        match self.mode {
+            OutputMode::Jsonl => {
+                let encoded = super::jsonl::encode_event(event, &mut self.sequence)
+                    .map_err(|_| CliError::output_write_failed())?;
+                self.write_stdout(&encoded)
+            }
+            OutputMode::Human | OutputMode::Plain if event.event_type == "assistant.delta" => {
+                self.live_visible = event.data["accumulated_text"].as_str().map(str::to_owned);
+                let text = super::error::sanitize_output_text(
+                    event.data["text"].as_str().unwrap_or_default(),
+                );
+                self.write_stdout(text.as_bytes())
+            }
+            _ => Ok(()),
         }
     }
 
@@ -36,6 +62,21 @@ impl<'a, WOut: Write, WErr: Write> OutputSink<'a, WOut, WErr> {
             .as_ref()
             .map_or_else(|error| error.exit_code(), |_| 0);
         match (self.mode, result) {
+            (OutputMode::Human | OutputMode::Plain, Ok(outcome))
+                if outcome.payload.data["streamed"] == true && self.live_visible.is_some() =>
+            {
+                let answer = super::error::sanitize_output_text(
+                    outcome.payload.data["assistant_text"]
+                        .as_str()
+                        .unwrap_or_default(),
+                );
+                let visible = self.live_visible.take().unwrap();
+                let tail = answer
+                    .strip_prefix(&visible)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("\n{answer}"));
+                self.write_stdout(format!("{tail}\n").as_bytes())?;
+            }
             (OutputMode::Human, Ok(outcome)) => {
                 let encoded = super::error::sanitize_output_text(&super::human::encode(outcome));
                 self.write_stdout(encoded.as_bytes())?
@@ -50,7 +91,7 @@ impl<'a, WOut: Write, WErr: Write> OutputSink<'a, WOut, WErr> {
                 self.write_stdout(&encoded)?;
             }
             (OutputMode::Jsonl, _) => {
-                let encoded = super::jsonl::encode_result(result)
+                let encoded = super::jsonl::encode_result_with_sequence(result, &mut self.sequence)
                     .map_err(|_| CliError::output_write_failed())?;
                 self.write_stdout(&encoded)?;
             }

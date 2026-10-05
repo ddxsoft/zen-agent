@@ -5447,6 +5447,7 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
+ "tokio-stream",
  "tokio-util",
  "tonic",
  "uuid",

@@ -479,100 +479,103 @@ where
 
     state.latest_user_prompt = bounded_latest_prompt(prompt_text);
 
-    let reply = state
-        .driver()
-        .submit_prompt(prompt_text.to_owned())
-        .await
-        .context("submit chat prompt")?;
-
-    if !reply.approval_request_id.trim().is_empty() {
-        state.latest_approval_request_id = Some(reply.approval_request_id.clone());
-    }
+    let _ = watcher.establish().await;
+    let driver = state.driver();
+    let submit = driver.submit_prompt(prompt_text.to_owned());
+    tokio::pin!(submit);
+    let mut reply: Option<zen_agent_client::SubmitPromptSnapshot> = None;
+    let mut catch_up_deadline = None;
 
     let mut wrote_output = false;
     let mut saw_delta = false;
     let mut highest_sequence_no = before.runtime_event_count;
 
-    tokio::time::timeout(STREAM_CATCH_UP_TIMEOUT, async {
-        while highest_sequence_no < reply.runtime_event_count {
-            let batch = watcher
-                .next_batch()
-                .await
-                .context("read chat event batch")?;
+    while reply
+        .as_ref()
+        .is_none_or(|reply| highest_sequence_no < reply.runtime_event_count)
+    {
+        let batch = tokio::select! {
+            result = &mut submit, if reply.is_none() => {
+                let result = result.context("submit chat prompt")?;
+                if !result.approval_request_id.trim().is_empty() { state.latest_approval_request_id = Some(result.approval_request_id.clone()); }
+                reply = Some(result);
+                catch_up_deadline = Some(tokio::time::Instant::now() + STREAM_CATCH_UP_TIMEOUT);
+                continue;
+            }
+            batch = watcher.next_batch() => batch.context("read chat event batch")?,
+            _ = tokio::time::sleep_until(catch_up_deadline.unwrap_or_else(|| tokio::time::Instant::now() + std::time::Duration::from_secs(120))), if reply.is_some() => {
+                return Err(anyhow!("timed out waiting for chat events"));
+            }
+            signal = tokio::signal::ctrl_c() => {
+                signal?;
+                return Err(crate::output::CliError::cancelled().into());
+            }
+        };
 
-            if let Some(notice) = batch.notice {
+        if let Some(notice) = batch.notice {
+            stderr
+                .write_all(format!("{}\n", notice.message).as_bytes())
+                .await?;
+        }
+
+        if batch.events.is_empty() {
+            continue;
+        }
+
+        for event in batch.events {
+            highest_sequence_no = highest_sequence_no.max(event.sequence_no);
+
+            if let Some(delta_text) = assistant_delta_text(&event) {
+                stdout.write_all(delta_text.as_bytes()).await?;
+                saw_delta = true;
+                wrote_output = true;
+            }
+
+            if let Some(progress) = crate::model_recovery_progress(&event) {
+                stderr.write_all(format!("{progress}\n").as_bytes()).await?;
+            }
+
+            if let Some(terminal) = crate::model_terminal_output(&event) {
+                if !saw_delta {
+                    if let Some(partial_text) = preserved_partial_text(&event) {
+                        stdout.write_all(partial_text.as_bytes()).await?;
+                    }
+                }
                 stderr
-                    .write_all(format!("{}\n", notice.message).as_bytes())
+                    .write_all(format!("{}\n", terminal.message).as_bytes())
+                    .await?;
+                // A typed terminal event is authoritative. Do not fall back to
+                // the reply body, which may contain an unredacted provider error.
+                wrote_output = true;
+            }
+
+            if let Some(approval_request_id) = approval_request_id(&event) {
+                crate::skill_review::clear_skill_review(&mut state.pending_skill_review);
+                state.latest_approval_request_id = Some(approval_request_id.clone());
+                stderr
+                    .write_all(format!("approval_request_id: {approval_request_id}\n").as_bytes())
+                    .await?;
+                stderr
+                    .write_all(
+                        format_oneshot_approval_hint(&approval_request_id, &state.session_id)
+                            .as_bytes(),
+                    )
                     .await?;
             }
 
-            if batch.events.is_empty() {
-                continue;
-            }
-
-            for event in batch.events {
-                highest_sequence_no = highest_sequence_no.max(event.sequence_no);
-
-                if let Some(delta_text) = assistant_delta_text(&event) {
-                    stdout.write_all(delta_text.as_bytes()).await?;
-                    saw_delta = true;
-                    wrote_output = true;
-                }
-
-                if let Some(progress) = crate::model_recovery_progress(&event) {
-                    stderr.write_all(format!("{progress}\n").as_bytes()).await?;
-                }
-
-                if let Some(terminal) = crate::model_terminal_output(&event) {
-                    if !saw_delta {
-                        if let Some(partial_text) = preserved_partial_text(&event) {
-                            stdout.write_all(partial_text.as_bytes()).await?;
-                        }
-                    }
-                    stderr
-                        .write_all(format!("{}\n", terminal.message).as_bytes())
-                        .await?;
-                    // A typed terminal event is authoritative. Do not fall back to
-                    // the reply body, which may contain an unredacted provider error.
-                    wrote_output = true;
-                }
-
-                if let Some(approval_request_id) = approval_request_id(&event) {
-                    crate::skill_review::clear_skill_review(&mut state.pending_skill_review);
-                    state.latest_approval_request_id = Some(approval_request_id.clone());
-                    stderr
-                        .write_all(
-                            format!("approval_request_id: {approval_request_id}\n").as_bytes(),
-                        )
-                        .await?;
-                    stderr
-                        .write_all(
-                            format_oneshot_approval_hint(&approval_request_id, &state.session_id)
-                                .as_bytes(),
-                        )
-                        .await?;
-                }
-
-                if !saw_delta {
-                    if let Some(assistant_text) = completed_assistant_text(&event) {
-                        if !assistant_text.is_empty() {
-                            stdout.write_all(assistant_text.as_bytes()).await?;
-                            wrote_output = true;
-                        }
+            if !saw_delta {
+                if let Some(assistant_text) = completed_assistant_text(&event) {
+                    if !assistant_text.is_empty() {
+                        stdout.write_all(assistant_text.as_bytes()).await?;
+                        wrote_output = true;
                     }
                 }
             }
         }
-
-        Ok::<(), anyhow::Error>(())
-    })
-    .await
-    .map_err(|_| {
-        anyhow!(
-            "timed out waiting for chat events to reach sequence {}",
-            reply.runtime_event_count
-        )
-    })??;
+        stdout.flush().await?;
+        stderr.flush().await?;
+    }
+    let reply = reply.expect("submit reply is required to leave the loop");
 
     if !wrote_output && !reply.assistant_text.is_empty() {
         stdout.write_all(reply.assistant_text.as_bytes()).await?;

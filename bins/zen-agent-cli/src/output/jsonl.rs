@@ -33,8 +33,37 @@ struct Envelope<'a> {
 }
 
 pub fn encode_result(result: &CommandResult) -> Result<Vec<u8>> {
-    let mut output = Vec::new();
     let mut sequence = Sequence::new();
+    encode_result_with_sequence(result, &mut sequence)
+}
+
+pub fn encode_event(
+    event: &crate::dispatch::CommandEvent,
+    sequence: &mut Sequence,
+) -> Result<Vec<u8>> {
+    let mut output = Vec::new();
+    write_line(
+        &mut output,
+        Envelope {
+            schema_version: 1,
+            event_type: event.event_type,
+            sequence: sequence.next(),
+            session_id: event
+                .session_id
+                .as_deref()
+                .map(crate::output::error::sanitize_output_text),
+            data: crate::output::error::sanitize_json_value(&event.data),
+            error: None,
+        },
+    )?;
+    Ok(output)
+}
+
+pub fn encode_result_with_sequence(
+    result: &CommandResult,
+    sequence: &mut Sequence,
+) -> Result<Vec<u8>> {
+    let mut output = Vec::new();
     match result {
         Ok(outcome) => {
             for event in &outcome.events {
@@ -57,7 +86,8 @@ pub fn encode_result(result: &CommandResult) -> Result<Vec<u8>> {
                 .events
                 .iter()
                 .rev()
-                .find_map(|event| event.session_id.as_deref());
+                .find_map(|event| event.session_id.as_deref())
+                .or_else(|| outcome.payload.data["session_id"].as_str());
             write_line(
                 &mut output,
                 Envelope {

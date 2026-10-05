@@ -38,6 +38,9 @@ fn execute() -> u8 {
         Ok(input) => input,
         Err(error) => return write_cli_error(error, output, color),
     };
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    let runtime_cancellation = cancellation.clone();
+    let (events_tx, mut events_rx) = tokio::sync::mpsc::channel(32);
     let handle = std::thread::Builder::new()
         .name("zen-cli-runtime".to_owned())
         .stack_size(16 * 1024 * 1024)
@@ -46,21 +49,70 @@ fn execute() -> u8 {
                 .enable_all()
                 .thread_stack_size(16 * 1024 * 1024)
                 .build()?;
-            let result = runtime.block_on(crate::dispatch::run_cli_typed(cli, input));
+            let result = runtime.block_on(async move {
+                let signal_cancellation = runtime_cancellation.clone();
+                let signal_task = tokio::spawn(async move {
+                    if tokio::signal::ctrl_c().await.is_ok() {
+                        signal_cancellation.cancel();
+                    }
+                });
+                let result = crate::dispatch::run_cli_typed_with_control(
+                    cli,
+                    input,
+                    runtime_cancellation,
+                    Some(events_tx),
+                )
+                .await;
+                signal_task.abort();
+                result
+            });
             runtime.shutdown_timeout(std::time::Duration::from_millis(100));
             Ok(result)
         });
     match handle {
-        Ok(handle) => match handle.join() {
-            Ok(Ok(execution)) => write_execution(execution),
-            Ok(Err(error)) => write_startup_error_with_modes(error, output, color),
-            Err(_) => write_protocol_error(
-                "RUNTIME_PANIC",
-                "zen cli runtime thread panicked",
-                output,
-                color,
-            ),
-        },
+        Ok(handle) => {
+            // Hold handles, not persistent stdout locks: an interactive TUI owns its terminal.
+            let mut stdout = std::io::stdout();
+            let mut stderr = std::io::stderr();
+            let terminal = stdout.is_terminal();
+            let mut sink =
+                crate::output::OutputSink::new(&mut stdout, &mut stderr, output, color, terminal);
+            let mut output_error = None;
+            while let Some(event) = events_rx.blocking_recv() {
+                if let Err(error) = sink.write_event(&event) {
+                    cancellation.cancel();
+                    events_rx.close();
+                    output_error = Some(error);
+                    break;
+                }
+            }
+            drop(events_rx);
+            let execution = match handle.join() {
+                Ok(Ok(execution)) => execution,
+                Ok(Err(error)) => RootExecution::command(
+                    Err(crate::dispatch::map_anyhow_error(error)),
+                    output,
+                    color,
+                ),
+                Err(_) => RootExecution::command(
+                    Err(crate::output::CliError::protocol(
+                        "RUNTIME_PANIC",
+                        "zen cli runtime thread panicked",
+                    )),
+                    output,
+                    color,
+                ),
+            };
+            if let Some(error) = output_error {
+                return error.exit_code();
+            }
+            sink.set_mode(execution.output);
+            match &execution.outcome {
+                RootOutcome::Command(result) => sink.write_result(result),
+                RootOutcome::Batch(batch) => sink.write_batch(batch),
+            }
+            .unwrap_or_else(|e| e.exit_code())
+        }
         Err(error) => write_startup_error_with_modes(error.into(), output, color),
     }
 }
@@ -138,17 +190,4 @@ fn write_cli_error(
     color: crate::output::ColorMode,
 ) -> u8 {
     write_execution(RootExecution::command(Err(error), output, color))
-}
-
-fn write_protocol_error(
-    code: &str,
-    message: &str,
-    output: crate::output::OutputMode,
-    color: crate::output::ColorMode,
-) -> u8 {
-    write_execution(RootExecution::command(
-        Err(crate::output::CliError::protocol(code, message)),
-        output,
-        color,
-    ))
 }

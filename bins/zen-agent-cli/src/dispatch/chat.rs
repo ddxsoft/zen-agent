@@ -23,8 +23,17 @@ pub(crate) async fn dispatch_chat_typed(context: &CommandContext, args: ChatArgs
     if let Some(message) = args.message.as_ref().or(args.positional_message.as_ref()) {
         let message = message.clone();
         let session_id = ensure_session_id(context, args.session_id).await?;
-        let mut outcome =
-            submit_ask_once(context, session_id, message, args.skill_names, false, 16).await?;
+        let mut outcome = super::stream::submit_streamed_prompt(
+            context,
+            session_id,
+            message,
+            args.skill_names,
+            zen_agent_client::ChatEventLoopConfig {
+                event_mode: args.event_mode.into(),
+                ..Default::default()
+            },
+        )
+        .await?;
         let answer = outcome.payload.data["assistant_text"]
             .as_str()
             .unwrap_or_default();
@@ -98,19 +107,17 @@ pub(super) async fn submit_ask_once(
     stream_limit: usize,
 ) -> CommandResult {
     if stream {
-        let rendered = crate::run_streaming_prompt_command_with_skills(
-            context.client.endpoint().to_owned(),
+        return super::stream::submit_streamed_prompt(
+            context,
             session_id,
             prompt_text,
             skill_names,
-            stream_limit,
+            zen_agent_client::ChatEventLoopConfig {
+                batch_limit: stream_limit.clamp(1, 256),
+                ..Default::default()
+            },
         )
-        .await
-        .map_err(super::map_anyhow_error)?;
-        return Ok(CommandOutcome::success(CommandPayload::text(
-            serde_json::json!({"streamed": true}),
-            rendered,
-        )));
+        .await;
     }
 
     let snapshot = crate::client::submit_prompt_with_skills(
@@ -121,6 +128,10 @@ pub(super) async fn submit_ask_once(
     )
     .await
     .map_err(|error| crate::output::CliError::from_client(&error))?;
+    Ok(prompt_outcome(snapshot))
+}
+
+pub(super) fn prompt_outcome(snapshot: crate::client::SubmitPromptSnapshot) -> CommandOutcome {
     let rendered = format!(
         concat!(
             "session_id: {session_id}\n",
@@ -155,9 +166,7 @@ pub(super) async fn submit_ask_once(
         "applied_skills": snapshot.applied_skills,
         "assistant_text": snapshot.assistant_text,
     });
-    Ok(CommandOutcome::success(CommandPayload::text(
-        data, rendered,
-    )))
+    CommandOutcome::success(CommandPayload::text(data, rendered))
 }
 
 pub(crate) async fn dispatch_ask_typed(context: &CommandContext, args: AskArgs) -> CommandResult {

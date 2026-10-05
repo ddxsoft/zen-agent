@@ -26,6 +26,7 @@ mod session;
 mod skills;
 mod sources;
 mod stewardship;
+mod stream;
 mod task;
 
 pub use crate::output::ErrorCategory;
@@ -33,12 +34,16 @@ pub use batch::{run_ordered_batch, BatchItem, BatchOutcome, BatchSummary};
 pub use context::{ColorMode, CommandContext, OutputMode};
 pub use outcome::{CommandEvent, CommandOutcome, CommandPayload, CommandResult, CompletionKind};
 pub use route::{route_command, DispatchRoute};
+pub(crate) use stream::submit_streamed_prompt;
 
 use crate::args::*;
 use crate::input::InvocationInput;
 use anyhow::Result;
 
 pub(crate) fn map_anyhow_error(error: anyhow::Error) -> crate::output::CliError {
+    if let Some(error) = error.downcast_ref::<crate::output::CliError>() {
+        return error.clone();
+    }
     error
         .downcast_ref::<zen_agent_client::ClientError>()
         .map(crate::output::CliError::from_client)
@@ -74,7 +79,10 @@ pub async fn dispatch_typed(
     context: &CommandContext,
     canonical: CanonicalCommand,
 ) -> CommandResult {
-    match canonical {
+    tokio::select! {
+        biased;
+        _ = context.cancellation.cancelled() => Err(crate::output::CliError::cancelled()),
+        result = async { match canonical {
         CanonicalCommand::Chat(args) => chat::dispatch_chat_typed(context, args).await,
         CanonicalCommand::Ask(args) => chat::dispatch_ask_typed(context, args).await,
         CanonicalCommand::Session(command) => session::dispatch_typed(context, command).await,
@@ -90,6 +98,7 @@ pub async fn dispatch_typed(
         CanonicalCommand::Completions(_) => {
             unreachable!("completions are handled synchronously before runtime initialization")
         }
+    } } => result,
     }
 }
 
@@ -163,6 +172,15 @@ fn launch_facts(
 }
 
 pub async fn run_cli_typed(cli: Cli, input: InvocationInput) -> RootExecution {
+    run_cli_typed_with_control(cli, input, tokio_util::sync::CancellationToken::new(), None).await
+}
+
+pub async fn run_cli_typed_with_control(
+    cli: Cli,
+    input: InvocationInput,
+    cancellation: tokio_util::sync::CancellationToken,
+    event_sender: Option<tokio::sync::mpsc::Sender<CommandEvent>>,
+) -> RootExecution {
     let launch_facts = launch_facts(&cli, &input);
     let mut piped_stdin = input.piped_stdin;
     let Cli {
@@ -301,7 +319,7 @@ pub async fn run_cli_typed(cli: Cli, input: InvocationInput) -> RootExecution {
             );
         }
     };
-    let context = match CommandContext::from_endpoint_with_modes(endpoint, output, color) {
+    let mut context = match CommandContext::from_endpoint_with_modes(endpoint, output, color) {
         Ok(context) => context,
         Err(error) => {
             return RootExecution::command(
@@ -311,6 +329,8 @@ pub async fn run_cli_typed(cli: Cli, input: InvocationInput) -> RootExecution {
             );
         }
     };
+    context.cancellation = cancellation;
+    context.event_sender = event_sender;
     if target == crate::launch::LaunchTarget::PlainRepl {
         let CanonicalCommand::Chat(args) = canonical else {
             unreachable!("plain REPL launch target is only valid for chat --plain")
