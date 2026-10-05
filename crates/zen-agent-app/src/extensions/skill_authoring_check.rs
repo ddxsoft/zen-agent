@@ -269,6 +269,8 @@ fn map_diagnostic_severity(value: SkillAuthoringDiagnosticSeverity) -> SkillAuth
 fn map_diagnostic_reason(value: SkillAuthoringDiagnosticReasonCode) -> SkillAuthoringIssueCode {
     match value {
         SkillAuthoringDiagnosticReasonCode::FileTooLarge
+        | SkillAuthoringDiagnosticReasonCode::PackageBudgetExceeded
+        | SkillAuthoringDiagnosticReasonCode::CatalogBudgetExceeded
         | SkillAuthoringDiagnosticReasonCode::NonRegularFile => {
             SkillAuthoringIssueCode::Unknown(value.as_str().to_owned())
         }

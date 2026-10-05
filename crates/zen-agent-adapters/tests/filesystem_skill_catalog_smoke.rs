@@ -2437,3 +2437,119 @@ async fn invalid_utf8_text_linked_file_is_blocked() -> Result<()> {
         .any(|reason| reason.contains("UTF-8")));
     Ok(())
 }
+
+#[tokio::test]
+async fn scan_budget_blocks_package_entry_overflow() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let package = temp.path().join("skills/entries");
+    std::fs::create_dir_all(&package)?;
+    std::fs::write(package.join("SKILL.md"), main_file_fixture("Safe."))?;
+    for index in 0..256 {
+        std::fs::write(package.join(format!("{index:03}.txt")), b"safe")?;
+    }
+    let catalog =
+        FilesystemSkillCatalog::new(temp.path().join("profile"), temp.path().join("skills"));
+    let snapshot = catalog.load_skill_evaluation_snapshot().await?;
+    assert!(!snapshot.packages[0].is_attachable);
+    assert!(snapshot
+        .diagnostics
+        .iter()
+        .flat_map(|value| &value.issues)
+        .any(|issue| issue.reason_code.as_str() == "skill.io.package_budget_exceeded"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn scan_budget_blocks_deep_package() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let package = temp.path().join("skills/deep");
+    std::fs::create_dir_all(&package)?;
+    std::fs::write(package.join("SKILL.md"), main_file_fixture("Safe."))?;
+    let mut deep = package;
+    for _ in 0..17 {
+        deep = deep.join("d");
+    }
+    std::fs::create_dir_all(&deep)?;
+    std::fs::write(deep.join("deep.txt"), b"safe")?;
+    let catalog =
+        FilesystemSkillCatalog::new(temp.path().join("profile"), temp.path().join("skills"));
+    assert!(!catalog.load_skill_evaluation_snapshot().await?.packages[0].is_attachable);
+    Ok(())
+}
+
+#[tokio::test]
+async fn scan_budget_blocks_cumulative_package_reads() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let package = temp.path().join("skills/reads");
+    std::fs::create_dir_all(&package)?;
+    std::fs::write(package.join("SKILL.md"), main_file_fixture("Safe."))?;
+    for index in 0..64 {
+        std::fs::write(package.join(format!("{index:03}.txt")), vec![b'x'; 65_536])?;
+    }
+    let catalog =
+        FilesystemSkillCatalog::new(temp.path().join("profile"), temp.path().join("skills"));
+    assert!(!catalog.load_skill_evaluation_snapshot().await?.packages[0].is_attachable);
+    Ok(())
+}
+
+#[tokio::test]
+async fn scan_budget_combines_source_candidate_limits() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    for label in ["profile", "skills"] {
+        for index in 0..513 {
+            let package = temp.path().join(label).join(format!("{index:04}"));
+            std::fs::create_dir_all(&package)?;
+        }
+    }
+    let catalog =
+        FilesystemSkillCatalog::new(temp.path().join("profile"), temp.path().join("skills"));
+    assert!(catalog.load_skill_evaluation_snapshot().await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn scan_budget_fingerprint_rejects_root_depth_overflow() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut deep = temp.path().join("skills");
+    for _ in 0..33 {
+        deep = deep.join("d");
+    }
+    std::fs::create_dir_all(&deep)?;
+    let catalog =
+        FilesystemSkillCatalog::new(temp.path().join("profile"), temp.path().join("skills"));
+    assert!(catalog
+        .skill_package_catalog_source_revisions()
+        .await
+        .is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn scan_budget_includes_manifest_diagnostic_rereads() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let workspace = temp.path().join("skills");
+    write_runtime_executable_fixture(&workspace, "rereads", "skill.rereads")?;
+    let package = workspace.join("rereads");
+    let manifest_path = package.join("EXECUTABLES.json");
+    let mut manifest = std::fs::read_to_string(&manifest_path)?;
+    manifest.push_str(&" ".repeat(30_000 - manifest.len()));
+    std::fs::write(&manifest_path, manifest)?;
+    for index in 0..63 {
+        std::fs::write(package.join(format!("{index:03}.txt")), vec![b'x'; 65_536])?;
+    }
+    let catalog = FilesystemSkillCatalog::new(temp.path().join("profile"), workspace);
+    let snapshot = catalog.load_skill_evaluation_snapshot().await?;
+    let package = snapshot
+        .packages
+        .iter()
+        .find(|p| p.metadata.name == "skill.rereads")
+        .unwrap();
+    assert!(!package.is_attachable);
+    assert!(package.context_blocks.is_empty());
+    assert!(snapshot
+        .diagnostics
+        .iter()
+        .flat_map(|value| &value.issues)
+        .any(|issue| issue.reason_code.as_str() == "skill.io.package_budget_exceeded"));
+    Ok(())
+}

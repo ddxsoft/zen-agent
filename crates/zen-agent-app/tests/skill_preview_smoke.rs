@@ -283,10 +283,47 @@ fn preview(
     preview_with_budget(session_id, package, budget_projection)
 }
 
+#[test]
+fn preview_v1_healthy_identity_matches_fixed_golden_and_unknown_version_fails() -> Result<()> {
+    let package = package(SkillPackageScanVerdict::Allow, true, false, "reference-v1");
+    let session = uuid::Uuid::nil().to_string();
+    let preview = preview_with_identity(
+        &session,
+        package.clone(),
+        project_skill_preview_budget(&package),
+        1,
+    )?;
+    assert_eq!(
+        preview.content_identity().source_root_identity(),
+        "sha256:cb5e758eb6fa77eeddb4dbac5dc8c7b934dc070846d6b7556ce6a3e80693bfbc"
+    );
+    assert_eq!(
+        preview.content_identity().content_hash(),
+        "sha256:56f713d0f55ef2a83d8d38c052749d1575aa9073b18eb0a9590ab3b6edaa98e2"
+    );
+    assert!(preview_with_identity(
+        &session,
+        package.clone(),
+        project_skill_preview_budget(&package),
+        99
+    )
+    .is_err());
+    Ok(())
+}
+
 fn preview_with_budget(
     session_id: &str,
     package: SkillPackageDescriptor,
     budget_projection: SkillAttachmentBudgetProjection,
+) -> Result<zen_agent_app::SkillPreviewSnapshot> {
+    preview_with_identity(session_id, package, budget_projection, 2)
+}
+
+fn preview_with_identity(
+    session_id: &str,
+    package: SkillPackageDescriptor,
+    budget_projection: SkillAttachmentBudgetProjection,
+    identity_version: u32,
 ) -> Result<zen_agent_app::SkillPreviewSnapshot> {
     let request = PreviewSkillForSessionRequest {
         session_id: session_id.to_owned(),
@@ -308,7 +345,7 @@ fn preview_with_budget(
         &SkillAttachmentPolicy::default(),
     );
     Ok(build_skill_preview_snapshot(SkillPreviewBuildInput {
-        identity_version: 2,
+        identity_version,
         source_root_identity: sha256("source-root"),
         request,
         catalog_scope_fingerprint: sha256("scope"),

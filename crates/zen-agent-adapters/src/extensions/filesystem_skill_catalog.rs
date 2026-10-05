@@ -24,20 +24,22 @@ use zen_agent_ports::{
     SkillPackageCatalogSourceRevision, SkillPackageExportDescriptor, SkillPackageExportRequest,
 };
 
-use super::skill_catalog_io::{inspect_skill_file, read_skill_file, SkillIoError};
+use super::skill_catalog_io::{
+    inspect_skill_file, read_budgeted_skill_file, SkillBudgetExceeded, SkillIoError,
+    SkillScanBudget,
+};
 use crate::StaticExtensionCatalog;
 
 const MAX_SKILL_FILE_BYTES: u64 = 65_536;
 
-fn fingerprint_skill_root(root: &Path) -> Result<String> {
+fn fingerprint_skill_root(root: &Path, budget: &mut SkillScanBudget) -> Result<String> {
     let mut hasher = Sha256::new();
     if !root.exists() {
         hasher.update(b"missing");
         return Ok(format!("sha256:{:x}", hasher.finalize()));
     }
-
     let mut entries = Vec::new();
-    collect_skill_root_entries(root, root, &mut entries)?;
+    collect_skill_root_entries(root, root, None, budget, &mut entries)?;
     entries.sort();
     for (relative, entry_kind, len, modified_nanos, content_digest) in entries {
         hasher.update(relative.as_bytes());
@@ -52,42 +54,81 @@ fn fingerprint_skill_root(root: &Path) -> Result<String> {
 fn collect_skill_root_entries(
     root: &Path,
     current: &Path,
+    package_root: Option<&Path>,
+    budget: &mut SkillScanBudget,
     entries: &mut Vec<(String, u8, u64, u128, String)>,
 ) -> Result<()> {
+    let mut children = Vec::new();
     for entry in std::fs::read_dir(current)? {
         let entry = entry?;
         let path = entry.path();
-        let metadata = entry.metadata()?;
-        let relative = path
-            .strip_prefix(root)?
-            .to_string_lossy()
-            .replace('\\', "/");
+        let depth = path.strip_prefix(root)?.components().count();
+        budget.visit_entry(depth)?;
+        if let Some(package) = package_root {
+            let package_depth = path.strip_prefix(package)?.components().count();
+            // Request entries were already charged above.
+            if let Err(error) = budget.check_package_entry(package, package_depth) {
+                entries.push((
+                    FilesystemSkillCatalog::relative_path(root, current)?,
+                    3,
+                    0,
+                    0,
+                    error.to_string(),
+                ));
+                return Ok(());
+            }
+        }
+        children.push(entry);
+    }
+    children.sort_by_key(|entry| entry.file_name());
+    for entry in children {
+        let path = entry.path();
+        let metadata = std::fs::symlink_metadata(&path)?;
+        let relative = FilesystemSkillCatalog::relative_path(root, &path)?;
         let modified_nanos = metadata
             .modified()?
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        if metadata.is_dir() {
-            entries.push((relative, 0, 0, modified_nanos, String::new()));
-            collect_skill_root_entries(root, &path, entries)?;
-        } else if metadata.is_file() {
-            let mut file = std::fs::File::open(&path)?;
-            let mut content_hasher = Sha256::new();
-            let mut buffer = [0_u8; 8 * 1024];
-            loop {
-                let read = file.read(&mut buffer)?;
-                if read == 0 {
-                    break;
-                }
-                content_hasher.update(&buffer[..read]);
-            }
+        if metadata.file_type().is_symlink() {
             entries.push((
                 relative,
-                1,
+                3,
                 metadata.len(),
                 modified_nanos,
-                format!("sha256:{:x}", content_hasher.finalize()),
+                "sha256:unavailable".to_owned(),
             ));
+        } else if metadata.is_dir() {
+            entries.push((relative, 0, 0, modified_nanos, String::new()));
+            let starts_package =
+                current == root && std::fs::symlink_metadata(path.join("SKILL.md")).is_ok();
+            if current == root {
+                budget.start_package(&path)?;
+            }
+            collect_skill_root_entries(
+                root,
+                &path,
+                if starts_package {
+                    Some(&path)
+                } else {
+                    package_root
+                },
+                budget,
+                entries,
+            )?;
+        } else if metadata.is_file() {
+            let package = package_root.unwrap_or(&path);
+            if current == root && path.extension().and_then(|e| e.to_str()) == Some("json") {
+                budget.start_package(&path)?;
+            }
+            let digest =
+                match read_budgeted_skill_file(&path, package, MAX_SKILL_FILE_BYTES, budget) {
+                    Ok(bytes) => format!("sha256:{:x}", Sha256::digest(bytes)),
+                    Err(SkillIoError::Budget(error)) if error.request => return Err(error.into()),
+                    Err(SkillIoError::Budget(error)) => error.to_string(),
+                    Err(_) => "sha256:unavailable".to_owned(),
+                };
+            entries.push((relative, 1, metadata.len(), modified_nanos, digest));
         }
     }
     Ok(())
@@ -237,6 +278,27 @@ fn default_request_timeout_secs() -> u64 {
 }
 
 impl FilesystemSkillCatalog {
+    fn bounded_directory_entries(
+        path: &Path,
+        package: Option<&Path>,
+        budget: &mut SkillScanBudget,
+    ) -> Result<Vec<std::fs::DirEntry>> {
+        let mut entries = Vec::new();
+        for entry in std::fs::read_dir(path)? {
+            let entry = entry?;
+            if let Some(package) = package {
+                budget.visit_package_entry(
+                    package,
+                    entry.path().strip_prefix(package)?.components().count(),
+                )?;
+            } else {
+                budget.visit_entry(1)?;
+            }
+            entries.push(entry);
+        }
+        entries.sort_by_key(|entry| entry.file_name());
+        Ok(entries)
+    }
     pub fn new(profile_skills_dir: PathBuf, workspace_skills_dir: PathBuf) -> Self {
         Self {
             profile_skills_dir,
@@ -476,11 +538,12 @@ impl FilesystemSkillCatalog {
         package_dir: &Path,
         issues: &mut Vec<SkillAuthoringDiagnosticIssue>,
         read_body: bool,
+        budget: &mut SkillScanBudget,
     ) -> Result<()> {
         let manifest_path = package_dir.join("EXECUTABLES.json");
         let bytes = match inspect_skill_file(&manifest_path, MAX_SKILL_FILE_BYTES).and_then(|_| {
             if read_body {
-                read_skill_file(&manifest_path, MAX_SKILL_FILE_BYTES)
+                read_budgeted_skill_file(&manifest_path, package_dir, MAX_SKILL_FILE_BYTES, budget)
             } else {
                 Ok(Vec::new())
             }
@@ -489,10 +552,14 @@ impl FilesystemSkillCatalog {
             Err(SkillIoError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(())
             }
+            Err(SkillIoError::Budget(error)) if error.request => return Err(error.into()),
             Err(error) => {
                 let code = match error {
                     SkillIoError::TooLarge => SkillAuthoringDiagnosticReasonCode::FileTooLarge,
                     SkillIoError::NonRegular => SkillAuthoringDiagnosticReasonCode::NonRegularFile,
+                    SkillIoError::Budget(_) => {
+                        SkillAuthoringDiagnosticReasonCode::PackageBudgetExceeded
+                    }
                     _ => SkillAuthoringDiagnosticReasonCode::ExecutableManifestInvalid,
                 };
                 issues.push(Self::skill_authoring_issue(
@@ -653,6 +720,7 @@ impl FilesystemSkillCatalog {
     fn executable_source_for_package(
         &self,
         package: &SkillPackageDescriptor,
+        budget: &mut SkillScanBudget,
     ) -> Result<Option<LocalExecutableSourceSnapshot>> {
         if package.format != SkillPackageFormat::DirectorySkillPackage || !package.is_attachable {
             return Ok(None);
@@ -688,19 +756,27 @@ impl FilesystemSkillCatalog {
             }
         };
 
-        let declaration: SkillExecutableDeclarationFile =
-            match read_skill_file(&manifest_path, MAX_SKILL_FILE_BYTES)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            {
-                Some(declaration) => declaration,
-                None => {
-                    return Ok(Some(invalid_source(
-                        ExecutableSourceReasonCode::ManifestInvalidShape,
-                        "Fix EXECUTABLES.json shape before enabling skill executable tools.",
-                    )));
-                }
-            };
+        let manifest_bytes = match read_budgeted_skill_file(
+            &manifest_path,
+            &package_dir,
+            MAX_SKILL_FILE_BYTES,
+            budget,
+        ) {
+            Err(SkillIoError::Budget(error)) => return Err(error.into()),
+            result => result,
+        };
+        let declaration: SkillExecutableDeclarationFile = match manifest_bytes
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        {
+            Some(declaration) => declaration,
+            None => {
+                return Ok(Some(invalid_source(
+                    ExecutableSourceReasonCode::ManifestInvalidShape,
+                    "Fix EXECUTABLES.json shape before enabling skill executable tools.",
+                )));
+            }
+        };
         if declaration.tools.is_empty() {
             return Ok(Some(invalid_source(
                 ExecutableSourceReasonCode::ManifestMissingToolMetadata,
@@ -1040,6 +1116,7 @@ impl FilesystemSkillCatalog {
         package_dir: &Path,
         file_path: &Path,
         is_symlink: bool,
+        budget: &mut SkillScanBudget,
     ) -> Result<SkillLinkedFileDescriptor> {
         let relative_path = Self::relative_path(package_dir, file_path)?;
         let kind = Self::linked_file_kind(&relative_path);
@@ -1048,7 +1125,8 @@ impl FilesystemSkillCatalog {
         let mut scan_state = SkillLinkedFileScanState::Allow;
         let mut reasons = Vec::new();
         let bytes = if !is_symlink && metadata.is_file() && size_bytes <= MAX_SKILL_FILE_BYTES {
-            match read_skill_file(file_path, MAX_SKILL_FILE_BYTES) {
+            match read_budgeted_skill_file(file_path, package_dir, MAX_SKILL_FILE_BYTES, budget) {
+                Err(SkillIoError::Budget(error)) => return Err(error.into()),
                 Ok(bytes) => Some(bytes),
                 Err(_) => {
                     scan_state = SkillLinkedFileScanState::Block;
@@ -1105,6 +1183,7 @@ impl FilesystemSkillCatalog {
 
     fn collect_linked_files(
         package_dir: &Path,
+        budget: &mut SkillScanBudget,
     ) -> Result<(Vec<SkillLinkedFileDescriptor>, SkillPackageScanReport)> {
         let mut linked_files = Vec::new();
         let mut package_verdict = SkillPackageScanVerdict::Allow;
@@ -1112,9 +1191,7 @@ impl FilesystemSkillCatalog {
         let mut stack = vec![package_dir.to_path_buf()];
 
         while let Some(dir) = stack.pop() {
-            let mut entries =
-                std::fs::read_dir(&dir)?.collect::<std::result::Result<Vec<_>, _>>()?;
-            entries.sort_by_key(|entry| entry.file_name());
+            let entries = Self::bounded_directory_entries(&dir, Some(package_dir), budget)?;
             for entry in entries {
                 let path = entry.path();
                 let file_type = entry.file_type()?;
@@ -1124,7 +1201,7 @@ impl FilesystemSkillCatalog {
                 }
 
                 if file_type.is_symlink() {
-                    let descriptor = Self::scan_linked_file(package_dir, &path, true)?;
+                    let descriptor = Self::scan_linked_file(package_dir, &path, true, budget)?;
                     package_verdict =
                         Self::stronger_verdict(package_verdict, SkillPackageScanVerdict::Block);
                     package_reasons.extend(descriptor.reasons.clone());
@@ -1138,7 +1215,7 @@ impl FilesystemSkillCatalog {
                 }
 
                 if file_type.is_file() {
-                    let descriptor = Self::scan_linked_file(package_dir, &path, false)?;
+                    let descriptor = Self::scan_linked_file(package_dir, &path, false, budget)?;
                     let descriptor_verdict = match descriptor.scan_state {
                         SkillLinkedFileScanState::Allow => SkillPackageScanVerdict::Allow,
                         SkillLinkedFileScanState::Warn => SkillPackageScanVerdict::Warn,
@@ -1168,6 +1245,7 @@ impl FilesystemSkillCatalog {
         entry_name: &str,
         source_kind: SkillPackageSourceKind,
         root_label: &str,
+        budget: &mut SkillScanBudget,
     ) -> Result<SkillPackageDescriptor> {
         let relative_package_path = Self::relative_package_path(root_label, entry_name);
         let skill_md_path = entry_path.join("SKILL.md");
@@ -1191,7 +1269,13 @@ impl FilesystemSkillCatalog {
             return Ok(invalid_main("oversized skill file: SKILL.md"));
         }
         // Bound the read too: the file can grow after the metadata check.
-        let bytes = match read_skill_file(&skill_md_path, MAX_SKILL_FILE_BYTES) {
+        let bytes = match read_budgeted_skill_file(
+            &skill_md_path,
+            entry_path,
+            MAX_SKILL_FILE_BYTES,
+            budget,
+        ) {
+            Err(SkillIoError::Budget(error)) => return Err(error.into()),
             Ok(bytes) => bytes,
             Err(SkillIoError::TooLarge) => {
                 return Ok(invalid_main("oversized skill file: SKILL.md"))
@@ -1239,7 +1323,23 @@ impl FilesystemSkillCatalog {
         }
 
         let name = frontmatter.name.expect("validated name");
-        let (linked_files, mut scan) = Self::collect_linked_files(entry_path)?;
+        let (linked_files, mut scan) = match Self::collect_linked_files(entry_path, budget) {
+            Ok(value) => value,
+            Err(error)
+                if error
+                    .downcast_ref::<SkillBudgetExceeded>()
+                    .is_some_and(|e| !e.request) =>
+            {
+                (
+                    Vec::new(),
+                    SkillPackageScanReport {
+                        verdict: SkillPackageScanVerdict::Block,
+                        reasons: vec![error.to_string()],
+                    },
+                )
+            }
+            Err(error) => return Err(error),
+        };
         if main_blocked {
             scan.verdict = SkillPackageScanVerdict::Block;
             scan.reasons
@@ -1292,7 +1392,7 @@ impl FilesystemSkillCatalog {
                 required_environment_variables: frontmatter.required_environment_variables,
                 required_config_keys: frontmatter.required_config_keys,
             },
-            context_blocks: if main_blocked {
+            context_blocks: if !is_attachable {
                 vec![]
             } else {
                 vec![SkillContextBlock::new(name, body)]
@@ -1349,6 +1449,7 @@ impl FilesystemSkillCatalog {
         path: &Path,
         source_kind: SkillPackageSourceKind,
         root_label: &str,
+        budget: &mut SkillScanBudget,
     ) -> Result<Vec<SkillPackageDescriptor>> {
         if !path.exists() {
             return Ok(Vec::new());
@@ -1360,20 +1461,21 @@ impl FilesystemSkillCatalog {
             ));
         }
 
-        let mut entries = std::fs::read_dir(path)?.collect::<std::result::Result<Vec<_>, _>>()?;
-        entries.sort_by_key(|entry| entry.file_name());
+        let entries = Self::bounded_directory_entries(path, None, budget)?;
         let mut packages = Vec::new();
 
         for entry in entries {
             let entry_path = entry.path();
             let entry_name = entry.file_name().to_string_lossy().to_string();
             if entry.file_type()?.is_dir() {
+                budget.start_package(&entry_path)?;
                 if std::fs::symlink_metadata(entry_path.join("SKILL.md")).is_ok() {
                     packages.push(Self::load_directory_package(
                         &entry_path,
                         &entry_name,
                         source_kind.clone(),
                         root_label,
+                        budget,
                     )?);
                 }
                 continue;
@@ -1382,7 +1484,9 @@ impl FilesystemSkillCatalog {
                 continue;
             }
 
-            let bytes = read_skill_file(&entry_path, MAX_SKILL_FILE_BYTES)?;
+            budget.start_package(&entry_path)?;
+            let bytes =
+                read_budgeted_skill_file(&entry_path, &entry_path, MAX_SKILL_FILE_BYTES, budget)?;
             let skill: SkillDescriptor = serde_json::from_slice(&bytes)?;
             if skill.access_mode != ExtensionAccessMode::PromptContext {
                 return Err(anyhow!(
@@ -1414,13 +1518,21 @@ impl FilesystemSkillCatalog {
         source_kind: SkillPackageSourceKind,
         root_label: &str,
         merged: &mut BTreeMap<String, SkillPackageDescriptor>,
+        budget: &mut SkillScanBudget,
     ) -> Result<()> {
-        for package in Self::packages_from_dir(path, source_kind, root_label)? {
+        for package in Self::packages_from_dir(path, source_kind, root_label, budget)? {
             merged.insert(package.metadata.name.clone(), package);
         }
         Ok(())
     }
     fn merged_packages(&self) -> Result<Vec<SkillPackageDescriptor>> {
+        self.merged_packages_with_budget(&mut SkillScanBudget::default())
+    }
+
+    fn merged_packages_with_budget(
+        &self,
+        budget: &mut SkillScanBudget,
+    ) -> Result<Vec<SkillPackageDescriptor>> {
         let mut merged = BTreeMap::new();
         for package in self.static_catalog.skill_packages() {
             merged.insert(package.metadata.name.clone(), package);
@@ -1430,12 +1542,14 @@ impl FilesystemSkillCatalog {
             SkillPackageSourceKind::Profile,
             "profile",
             &mut merged,
+            budget,
         )?;
         Self::load_packages_from_dir(
             &self.workspace_skills_dir,
             SkillPackageSourceKind::Workspace,
             "workspace",
             &mut merged,
+            budget,
         )?;
         Ok(merged.into_values().collect())
     }
@@ -1571,6 +1685,7 @@ impl FilesystemSkillCatalog {
     fn build_skill_authoring_diagnostics(
         &self,
         package: &SkillPackageDescriptor,
+        budget: &mut SkillScanBudget,
     ) -> Result<SkillAuthoringDiagnostics> {
         let package_path = package
             .source
@@ -1602,7 +1717,15 @@ impl FilesystemSkillCatalog {
         }
 
         for reason in &package.scan.reasons {
-            if reason.contains("malformed frontmatter") {
+            if reason.starts_with("skill.io.package_budget_exceeded") {
+                issues.push(Self::skill_authoring_issue(
+                    SkillAuthoringDiagnosticSeverity::Error,
+                    SkillAuthoringDiagnosticReasonCode::PackageBudgetExceeded,
+                    None,
+                    "Skill package scan exceeded a resource budget.",
+                    "Reduce package entries, depth or total file content.",
+                ));
+            } else if reason.contains("malformed frontmatter") {
                 issues.push(Self::skill_authoring_issue(
                     SkillAuthoringDiagnosticSeverity::Error,
                     SkillAuthoringDiagnosticReasonCode::SkillMdFrontmatterInvalid,
@@ -1700,7 +1823,7 @@ impl FilesystemSkillCatalog {
         }
 
         if let Some(package_dir) = self.package_dir_for_view(package)? {
-            if let Some(source) = self.executable_source_for_package(package)? {
+            if let Some(source) = self.executable_source_for_package(package, budget)? {
                 if source.reason_code == ExecutableSourceReasonCode::ManifestInvalidShape {
                     issues.push(Self::skill_authoring_issue(
                         SkillAuthoringDiagnosticSeverity::Error,
@@ -1725,6 +1848,7 @@ impl FilesystemSkillCatalog {
                 &package_dir,
                 &mut issues,
                 package.scan.verdict != SkillPackageScanVerdict::Block,
+                budget,
             )?;
         }
 
@@ -1755,13 +1879,13 @@ impl FilesystemSkillCatalog {
         path: &Path,
         source_kind: SkillPackageSourceKind,
         root_label: &str,
+        budget: &mut SkillScanBudget,
     ) -> Result<Vec<SkillAuthoringDiagnostics>> {
         if !path.exists() {
             return Ok(Vec::new());
         }
         let mut diagnostics = Vec::new();
-        let mut entries = std::fs::read_dir(path)?.collect::<std::result::Result<Vec<_>, _>>()?;
-        entries.sort_by_key(|entry| entry.file_name());
+        let entries = Self::bounded_directory_entries(path, None, budget)?;
         for entry in entries {
             if !entry.file_type()?.is_dir() {
                 continue;
@@ -1795,35 +1919,83 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
     ) -> Result<zen_agent_ports::SkillPackageEvaluationSnapshot> {
         let catalog = self.clone();
         tokio::task::spawn_blocking(move || {
+            let budget = &mut SkillScanBudget::default();
             let mut candidates = catalog.static_catalog.skill_packages();
             candidates.extend(Self::packages_from_dir(
                 &catalog.profile_skills_dir,
                 SkillPackageSourceKind::Profile,
                 "profile",
+                budget,
             )?);
             candidates.extend(Self::packages_from_dir(
                 &catalog.workspace_skills_dir,
                 SkillPackageSourceKind::Workspace,
                 "workspace",
+                budget,
             )?);
             let mut winners = BTreeMap::new();
             for package in &candidates {
                 winners.insert(package.metadata.name.clone(), package.clone());
             }
-            let packages: Vec<_> = winners.into_values().collect();
-            let mut diagnostics = packages
-                .iter()
-                .map(|package| catalog.build_skill_authoring_diagnostics(package))
-                .collect::<Result<Vec<_>>>()?;
+            let mut packages: Vec<_> = winners.into_values().collect();
+            let mut diagnostics = Vec::new();
+            for package in &mut packages {
+                let diagnostic = match catalog.build_skill_authoring_diagnostics(package, budget) {
+                    Ok(value) => value,
+                    Err(error)
+                        if error
+                            .downcast_ref::<SkillBudgetExceeded>()
+                            .is_some_and(|e| !e.request) =>
+                    {
+                        SkillAuthoringDiagnostics::new(
+                            package.metadata.name.clone(),
+                            package
+                                .source
+                                .relative_package_path
+                                .clone()
+                                .unwrap_or_default(),
+                            vec![Self::skill_authoring_issue(
+                                SkillAuthoringDiagnosticSeverity::Error,
+                                SkillAuthoringDiagnosticReasonCode::PackageBudgetExceeded,
+                                None,
+                                "Skill package diagnostic reads exceeded the package budget.",
+                                "Reduce the total file content in the package.",
+                            )],
+                        )
+                    }
+                    Err(error) => return Err(error),
+                };
+                if diagnostic.issues.iter().any(|issue| {
+                    issue.reason_code == SkillAuthoringDiagnosticReasonCode::PackageBudgetExceeded
+                }) {
+                    package.is_attachable = false;
+                    package.context_blocks.clear();
+                    package.scan.verdict = SkillPackageScanVerdict::Block;
+                    package
+                        .scan
+                        .reasons
+                        .push("skill.io.package_budget_exceeded:read_bytes".to_owned());
+                    for candidate in &mut candidates {
+                        if candidate.metadata.name == package.metadata.name
+                            && candidate.source == package.source
+                        {
+                            *candidate = package.clone();
+                        }
+                    }
+                }
+                diagnostics.push(diagnostic);
+            }
             diagnostics.extend(Self::missing_skill_md_diagnostics_from_dir(
                 &catalog.profile_skills_dir,
                 SkillPackageSourceKind::Profile,
                 "profile",
+                budget,
             )?);
             diagnostics.extend(Self::missing_skill_md_diagnostics_from_dir(
                 &catalog.workspace_skills_dir,
                 SkillPackageSourceKind::Workspace,
                 "workspace",
+                budget,
             )?);
             diagnostics.sort_by(|left, right| left.skill_name.cmp(&right.skill_name));
             diagnostics.dedup_by(|left, right| left.skill_name == right.skill_name);
@@ -1920,8 +2092,9 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
 
     async fn list_local_executable_sources(&self) -> Result<Vec<LocalExecutableSourceSnapshot>> {
         let mut sources = self.static_catalog.list_local_executable_sources().await?;
-        for package in self.merged_packages()? {
-            if let Some(source) = self.executable_source_for_package(&package)? {
+        let budget = &mut SkillScanBudget::default();
+        for package in self.merged_packages_with_budget(budget)? {
+            if let Some(source) = self.executable_source_for_package(&package, budget)? {
                 sources.push(self.resolve_runtime_for_source(source).await?);
             }
         }
@@ -1958,16 +2131,19 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
     async fn list_skill_package_projection_candidates(
         &self,
     ) -> Result<Vec<SkillPackageDescriptor>> {
+        let budget = &mut SkillScanBudget::default();
         let mut packages = self.static_catalog.skill_packages();
         packages.extend(Self::packages_from_dir(
             &self.profile_skills_dir,
             SkillPackageSourceKind::Profile,
             "profile",
+            budget,
         )?);
         packages.extend(Self::packages_from_dir(
             &self.workspace_skills_dir,
             SkillPackageSourceKind::Workspace,
             "workspace",
+            budget,
         )?);
         Ok(packages)
     }
@@ -1977,10 +2153,14 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
     ) -> Result<Vec<SkillPackageCatalogSourceRevision>> {
         let workspace_dir = self.workspace_skills_dir.clone();
         let profile_dir = self.profile_skills_dir.clone();
-        let workspace_fingerprint =
-            tokio::task::spawn_blocking(move || fingerprint_skill_root(&workspace_dir)).await??;
-        let profile_fingerprint =
-            tokio::task::spawn_blocking(move || fingerprint_skill_root(&profile_dir)).await??;
+        let (workspace_fingerprint, profile_fingerprint) = tokio::task::spawn_blocking(move || {
+            let budget = &mut SkillScanBudget::default();
+            Ok::<_, anyhow::Error>((
+                fingerprint_skill_root(&workspace_dir, budget)?,
+                fingerprint_skill_root(&profile_dir, budget)?,
+            ))
+        })
+        .await??;
         let static_fingerprint = self
             .static_catalog
             .skill_package_catalog_source_revisions()
@@ -2017,23 +2197,7 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
     }
 
     async fn list_skill_authoring_diagnostics(&self) -> Result<Vec<SkillAuthoringDiagnostics>> {
-        let mut diagnostics = Vec::new();
-        for package in self.merged_packages()? {
-            diagnostics.push(self.build_skill_authoring_diagnostics(&package)?);
-        }
-        diagnostics.extend(Self::missing_skill_md_diagnostics_from_dir(
-            &self.profile_skills_dir,
-            SkillPackageSourceKind::Profile,
-            "profile",
-        )?);
-        diagnostics.extend(Self::missing_skill_md_diagnostics_from_dir(
-            &self.workspace_skills_dir,
-            SkillPackageSourceKind::Workspace,
-            "workspace",
-        )?);
-        diagnostics.sort_by(|left, right| left.skill_name.cmp(&right.skill_name));
-        diagnostics.dedup_by(|left, right| left.skill_name == right.skill_name);
-        Ok(diagnostics)
+        Ok(self.load_skill_evaluation_snapshot().await?.diagnostics)
     }
 
     async fn view_skill_package_file(
@@ -2096,5 +2260,64 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
             package_dir,
             overwritten,
         })
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    #[test]
+    fn scan_budget_fingerprint_stops_before_hashing_after_entry_limit() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        std::fs::write(temp.path().join("a"), b"one")?;
+        std::fs::write(temp.path().join("b"), b"two")?;
+        let mut budget = SkillScanBudget::for_test(1, 32, 100);
+        let error = fingerprint_skill_root(temp.path(), &mut budget).unwrap_err();
+        assert!(error
+            .to_string()
+            .starts_with("skill.io.catalog_budget_exceeded:entries"));
+        Ok(())
+    }
+
+    #[test]
+    fn scan_budget_fingerprint_uses_shared_source_read_quota() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let profile = temp.path().join("profile");
+        let workspace = temp.path().join("workspace");
+        std::fs::create_dir_all(&profile)?;
+        std::fs::create_dir_all(&workspace)?;
+        std::fs::write(profile.join("a"), b"1234")?;
+        std::fs::write(workspace.join("b"), b"5678")?;
+        let mut budget = SkillScanBudget::for_test(10, 32, 8);
+        assert!(fingerprint_skill_root(&profile, &mut budget).is_ok());
+        let error = fingerprint_skill_root(&workspace, &mut budget).unwrap_err();
+        assert!(error
+            .to_string()
+            .starts_with("skill.io.catalog_budget_exceeded:read_bytes"));
+        Ok(())
+    }
+
+    #[test]
+    fn scan_budget_preserves_healthy_fingerprint_encoding() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("file.txt");
+        std::fs::write(&path, b"healthy")?;
+        let metadata = std::fs::metadata(&path)?;
+        let modified = metadata
+            .modified()?
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let mut previous = Sha256::new();
+        previous.update(b"file.txt");
+        previous.update([1]);
+        previous.update(metadata.len().to_le_bytes());
+        previous.update(modified.to_le_bytes());
+        previous.update(format!("sha256:{:x}", Sha256::digest(b"healthy")).as_bytes());
+        assert_eq!(
+            fingerprint_skill_root(temp.path(), &mut SkillScanBudget::default())?,
+            format!("sha256:{:x}", previous.finalize())
+        );
+        Ok(())
     }
 }

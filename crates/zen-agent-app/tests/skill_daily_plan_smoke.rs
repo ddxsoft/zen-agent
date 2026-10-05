@@ -375,6 +375,60 @@ async fn runtime_with_catalog(catalog: CountingSkillCatalog) -> Result<zen_agent
         .await
 }
 
+#[tokio::test]
+async fn effective_turn_reuses_one_snapshot_for_one_and_eight_skills() -> Result<()> {
+    for count in [1, 8] {
+        let packages: Vec<_> = (0..count)
+            .map(|index| {
+                package(
+                    &format!("skill.counting.{index}"),
+                    "Small safe context",
+                    "test",
+                    vec![],
+                )
+            })
+            .collect();
+        let catalog = CountingSkillCatalog::with_packages(packages);
+        let app = runtime_with_catalog(catalog.clone()).await?;
+        let session = app.session().start_session().await?;
+        for index in 0..count {
+            app.attach_session_skill_direct_for_test(
+                zen_agent_app::AttachSessionSkillDirectRequest {
+                    session_id: session.session_id.clone(),
+                    skill_name: format!("skill.counting.{index}"),
+                    expected_revision: index as u64,
+                    operator_source: zen_agent_app::SessionSkillOperatorSource::Api,
+                },
+            )
+            .await?;
+        }
+        catalog
+            .inner
+            .projection_candidate_count
+            .store(0, Ordering::SeqCst);
+        app.session()
+            .submit_prompt(session.session_id.clone(), "Summarize briefly.".to_owned())
+            .await?;
+        assert_eq!(
+            catalog.projection_candidate_count(),
+            1,
+            "a turn with {count} skills loads one evaluation snapshot"
+        );
+        let events = app
+            .session_event_watch_runner()
+            .list_runtime_events_after_bounded(session.session_id, 0, 128)
+            .await?;
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event_kind == "SkillContextAttached")
+                .count(),
+            count
+        );
+    }
+    Ok(())
+}
+
 fn package(
     name: &str,
     description: &str,

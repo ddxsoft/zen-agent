@@ -818,6 +818,8 @@ impl SkillAuthoringDiagnosticStatus {
 pub enum SkillAuthoringDiagnosticReasonCode {
     FileTooLarge,
     NonRegularFile,
+    PackageBudgetExceeded,
+    CatalogBudgetExceeded,
     SkillMdMissing,
     SkillMdFrontmatterInvalid,
     SkillMetadataMissing,
@@ -845,6 +847,8 @@ impl SkillAuthoringDiagnosticReasonCode {
         match self {
             Self::FileTooLarge => "skill.io.file_too_large",
             Self::NonRegularFile => "skill.io.non_regular_file",
+            Self::PackageBudgetExceeded => "skill.io.package_budget_exceeded",
+            Self::CatalogBudgetExceeded => "skill.io.catalog_budget_exceeded",
             Self::SkillMdMissing => "skill.authoring.skill_md.missing",
             Self::SkillMdFrontmatterInvalid => "skill.authoring.skill_md.frontmatter_invalid",
             Self::SkillMetadataMissing => "skill.authoring.metadata.missing",
