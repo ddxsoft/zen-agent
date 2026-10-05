@@ -204,6 +204,37 @@ impl ToolService {
                 .ok_or_else(|| anyhow!("approval.execution_admission_denied"))?
                 .revalidate_plan(plan)?;
         }
+        let stdio_config = if plan.process().operation == ProcessOperationKind::McpStdioServer {
+            let context = trusted_mcp_process_session_context(
+                plan.tool_name(),
+                plan.workspace_id(),
+                plan.session_id(),
+            )?;
+            let (config, trust) = self
+                .stdio_config(plan.workspace_id(), &context.server_id)
+                .await?;
+            let session_id = zen_agent_domain::SessionId(Uuid::parse_str(plan.session_id())?);
+            let session = self
+                .deps
+                .sessions
+                .get_session(&session_id)
+                .await?
+                .ok_or_else(|| anyhow!("session.not_found"))?;
+            if session.workspace_id != plan.workspace_id() {
+                return Err(anyhow!("approval.execution_admission_denied"));
+            }
+            let current = crate::app::mcp_stdio_admission::descriptor(
+                &config,
+                &trust,
+                &session.authorization_root,
+            )?;
+            if &current.digest != plan.tool_descriptor_digest() {
+                return Err(anyhow!("mcp.stdio.binding_stale"));
+            }
+            Some(config)
+        } else {
+            None
+        };
         let expected_breaker_epoch = handoff.current_breaker_epoch().await?;
         let request = crate::sandbox_execution::CoordinateExecutionRequest {
             authority: continuation.authority().clone(),
@@ -276,13 +307,20 @@ impl ToolService {
                     plan.session_id(),
                 )?;
                 let binding = bridge
-                    .start_mcp_stdio_session(context, request)
+                    .start_mcp_stdio_session(context.clone(), request)
                     .await
                     .map_err(anyhow::Error::from)?;
+                bridge
+                    .initialize_mcp_stdio_session(
+                        &context,
+                        &binding,
+                        stdio_config.as_ref().unwrap(),
+                    )
+                    .await?;
                 Ok((
                     ToolExecutionResult::succeeded(
                         serde_json::json!({
-                            "contract_kind": "mcp_stdio_process_session_started",
+                            "contract_kind": "mcp_stdio_connection_ready",
                             "lease_expires_at": binding.lease_expires_at
                                 .format(&time::format_description::well_known::Rfc3339)
                                 .ok(),
@@ -294,6 +332,104 @@ impl ToolService {
             }
             _ => Err(anyhow!("approval.execution_admission_denied")),
         }
+    }
+
+    async fn stdio_config(
+        &self,
+        workspace: &str,
+        server_id: &str,
+    ) -> Result<(crate::mcp::operator::McpOperatorConfigInput, String)> {
+        self.deps
+            .mcp_catalog_registry
+            .as_ref()
+            .ok_or_else(|| anyhow!(MCP_STDIO_SESSION_CONTEXT_REQUIRED))?
+            .trusted_stdio_configs(&WorkspaceId(workspace.into()))
+            .await?
+            .into_iter()
+            .find(|(config, _)| config.server_id == server_id)
+            .ok_or_else(|| anyhow!("mcp.stdio.binding_stale"))
+    }
+
+    async fn admit_stdio_connection(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        task: &zen_agent_domain::TaskRecord,
+        tool_prompt: &ParsedToolPrompt,
+        completion_mode: &str,
+        sandbox_profile_name: &str,
+        estimated_tool_units: u32,
+    ) -> Result<crate::app::scoped_approval_handoff::ScopedApprovalAdmission> {
+        let context = trusted_mcp_process_session_context(
+            &tool_prompt.requested_tool_name,
+            &session.workspace_id,
+            &session.session_id.0.to_string(),
+        )?;
+        anyhow::ensure!(
+            serde_json::from_str::<serde_json::Value>(&tool_prompt.input_json)?
+                == serde_json::json!({}),
+            "mcp.stdio.connect_input_invalid"
+        );
+        let (config, trust) = self
+            .stdio_config(&session.workspace_id, &context.server_id)
+            .await?;
+        let descriptor = crate::app::mcp_stdio_admission::descriptor(
+            &config,
+            &trust,
+            &session.authorization_root,
+        )?;
+        let bridge = self
+            .deps
+            .sandbox_process_bridge
+            .as_ref()
+            .ok_or_else(|| anyhow!("sandbox.backend_unavailable"))?;
+        let handoff = self
+            .deps
+            .scoped_approval_handoff
+            .as_ref()
+            .ok_or_else(|| anyhow!("approval.scoped_authority_unavailable"))?;
+        let attestation = match bridge.backend_health().await {
+            zen_agent_domain::BackendHealth::Ready(attestation) => attestation,
+            _ => return Err(anyhow!("sandbox.backend_unavailable")),
+        };
+        let ingress = crate::session::api::TrustedIngressContext::from_session_restriction(
+            self.deps
+                .sessions
+                .session_authority_restriction(&session.session_id)
+                .await?,
+        );
+        let (plan, exec) = crate::app::mcp_stdio_admission::prepare(
+            &config,
+            descriptor,
+            session.workspace_id.clone(),
+            session.session_id.0.to_string(),
+            task.task_id.0.to_string(),
+            ingress
+                .origin()
+                .ok_or_else(|| anyhow!("approval.ingress.unclassified"))?,
+            attestation,
+        )?;
+        handoff
+            .admit(
+                crate::app::scoped_approval_handoff::ScopedApprovalHandoffInput {
+                    ingress,
+                    plan,
+                    exec,
+                    staging: None,
+                    turn_id: task.turn_id.clone(),
+                    tool_call_id: tool_prompt
+                        .provider_tool_call_id
+                        .clone()
+                        .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                    input_json: tool_prompt.input_json.clone(),
+                    completion_mode: completion_mode.into(),
+                    sandbox_profile_name: sandbox_profile_name.into(),
+                    estimated_tool_units,
+                    reusable_candidate: None,
+                    reusable_coverage: None,
+                    now: OffsetDateTime::now_utc(),
+                },
+            )
+            .await
     }
 
     async fn admit_constrained_process(
@@ -549,9 +685,65 @@ impl ToolService {
         ))
     }
 
-    async fn resolve_registered_tool(&self, tool_name: &str) -> Result<Option<ToolSpec>> {
+    async fn registered_tools_for_session(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+    ) -> Result<Vec<ToolSpec>> {
+        let mut tools = self.list_registry_tools_merged().await?;
+        if let Some(reader) = &self.deps.mcp_catalog_registry {
+            let configs = reader
+                .trusted_stdio_configs(&WorkspaceId(session.workspace_id.clone()))
+                .await?;
+            if let Some(bridge) = &self.deps.sandbox_process_bridge {
+                bridge
+                    .retain_application_mcp_servers(
+                        &session.session_id.0.to_string(),
+                        &configs
+                            .iter()
+                            .map(|(config, _)| config.server_id.clone())
+                            .collect::<Vec<_>>(),
+                    )
+                    .await?;
+            }
+            for (config, trust) in configs {
+                tools.push(crate::app::mcp_stdio_admission::connection_tool(
+                    &config, false,
+                ));
+                tools.push(crate::app::mcp_stdio_admission::connection_tool(
+                    &config, true,
+                ));
+                if let Some(bridge) = &self.deps.sandbox_process_bridge {
+                    let context = McpProcessSessionContext::new(
+                        &config.server_id,
+                        &session.workspace_id,
+                        session.session_id.0.to_string(),
+                    )?;
+                    if let Ok(descriptor) = crate::app::mcp_stdio_admission::descriptor(
+                        &config,
+                        &trust,
+                        &session.authorization_root,
+                    ) {
+                        tools.extend(
+                            bridge
+                                .ready_mcp_stdio_tools(&context, &descriptor.digest)
+                                .await?,
+                        );
+                    } else {
+                        bridge.close_mcp_server(&context).await?;
+                    }
+                }
+            }
+        }
+        Ok(tools)
+    }
+
+    async fn resolve_registered_tool(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        tool_name: &str,
+    ) -> Result<Option<ToolSpec>> {
         Ok(self
-            .list_registry_tools_merged()
+            .registered_tools_for_session(session)
             .await?
             .into_iter()
             .find(|tool| tool.name == tool_name))
@@ -581,6 +773,27 @@ impl ToolService {
         let registered_tools = self.list_registry_tools_merged().await?;
         Ok(resolve_visible_tools(
             registered_tools,
+            VisibleToolResolverContext {
+                prompt_mode: match mode {
+                    PromptExecutionMode::Normal => VisibleToolPromptMode::Normal,
+                    PromptExecutionMode::DraftOnlyNoTools => {
+                        VisibleToolPromptMode::DraftOnlyNoTools
+                    }
+                },
+                model_supports_tools: self.deps.model_supports_tools,
+                sandbox_capabilities: runtime_visible_tool_sandbox_capabilities(),
+                ..VisibleToolResolverContext::default()
+            },
+        ))
+    }
+
+    pub(crate) async fn resolve_visible_tools_for_session(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        mode: PromptExecutionMode,
+    ) -> Result<VisibleToolResolution> {
+        Ok(resolve_visible_tools(
+            self.registered_tools_for_session(session).await?,
             VisibleToolResolverContext {
                 prompt_mode: match mode {
                     PromptExecutionMode::Normal => VisibleToolPromptMode::Normal,
@@ -825,7 +1038,7 @@ impl ToolService {
         approval_source: zen_agent_domain::ApprovalSource,
     ) -> Result<ToolCallExecutionOutcome> {
         let registered_tool = self
-            .resolve_registered_tool(&tool_prompt.requested_tool_name)
+            .resolve_registered_tool(&session, &tool_prompt.requested_tool_name)
             .await?;
         if tool_prompt.requested_tool_name == "native.shell.run" {
             if let Ok((_, false)) = shell_command_and_repeat_intent(&tool_prompt.input_json) {
@@ -975,6 +1188,49 @@ impl ToolService {
                 vec![transition],
             )));
         };
+
+        if tool_prompt.requested_tool_name.ends_with(".__connect")
+            && registered_tool
+                .as_ref()
+                .is_some_and(|tool| tool.backend == ToolBackend::McpStdio)
+        {
+            let admission = self
+                .admit_stdio_connection(
+                    &session,
+                    &executing_task,
+                    &tool_prompt,
+                    &completion_mode,
+                    &policy_decision.sandbox_profile_name,
+                    policy_decision.estimated_tool_units,
+                )
+                .await?;
+            return match admission {
+                crate::app::scoped_approval_handoff::ScopedApprovalAdmission::Waiting(snapshot) => {
+                    let outcome = self
+                        .deps
+                        .approvals
+                        .request_scoped_process_approval(ScopedProcessApprovalRequest {
+                            session,
+                            task: executing_task,
+                            request_id: snapshot.request_id,
+                            tool_call_id: snapshot.tool_call_id,
+                            tool_name: tool_prompt.requested_tool_name,
+                            command: None,
+                            sequence_start: next_sequence_no,
+                        })
+                        .await?;
+                    match outcome {
+                        PolicyToolApprovalOutcome::WaitingApproval(approval) => {
+                            Ok(ToolCallExecutionOutcome::Completed(
+                                RegisteredToolCallAppOutcome::WaitingApproval(approval),
+                            ))
+                        }
+                        _ => Err(anyhow!("approval.scoped_remembered_authority_forbidden")),
+                    }
+                }
+                _ => Err(anyhow!("approval.mcp_connection_reuse_forbidden")),
+            };
+        }
 
         if self
             .deps
@@ -1352,7 +1608,7 @@ impl ToolService {
         }
 
         let Some(tool_spec) = self
-            .resolve_registered_tool(&tool_prompt.requested_tool_name)
+            .resolve_registered_tool(&session, &tool_prompt.requested_tool_name)
             .await?
         else {
             let transition = self.mark_tool_failed(
@@ -1521,18 +1777,53 @@ impl ToolService {
                 Vec::new(),
             )
         } else if tool_spec.backend == ToolBackend::McpStdio {
-            // M5 establishes the contextful registry and derives its key only from
-            // persisted runtime records. The typed execution-authority handoff is
-            // intentionally fail-closed until M6.
-            (
-                trusted_mcp_process_session_context(
+            let result = async {
+                let context = trusted_mcp_process_session_context(
                     &tool_call.tool_name,
                     &session.workspace_id,
                     &session.session_id.0.to_string(),
-                )
-                .and_then(|_| Err(anyhow!("approval.execution_admission_denied"))),
-                Vec::new(),
-            )
+                )?;
+                let bridge = self
+                    .deps
+                    .sandbox_process_bridge
+                    .as_ref()
+                    .ok_or_else(|| anyhow!("sandbox.backend_unavailable"))?;
+                if tool_call.tool_name.ends_with(".__disconnect") {
+                    bridge.close_mcp_server(&context).await?;
+                    return Ok(ToolExecutionResult::succeeded("{\"state\":\"closed\"}"));
+                }
+                let (config, trust) = self
+                    .stdio_config(&session.workspace_id, &context.server_id)
+                    .await?;
+                let descriptor = crate::app::mcp_stdio_admission::descriptor(
+                    &config,
+                    &trust,
+                    &session.authorization_root,
+                )?;
+                let raw_name = tool_call
+                    .tool_name
+                    .strip_prefix(&format!("mcp.{}.", context.server_id))
+                    .unwrap();
+                bridge
+                    .invoke_mcp_stdio_tool(
+                        &context,
+                        &descriptor.digest,
+                        raw_name,
+                        &tool_call.input_json,
+                        &config,
+                    )
+                    .await
+            };
+            let result = if let Some(turn) = &turn_context {
+                let cancellation = turn.cancellation_token();
+                tokio::select! { result = result => result, _ = cancellation.cancelled() => {
+                    if let Some(bridge) = &self.deps.sandbox_process_bridge { bridge.close_application_mcp_sessions(&session.session_id.0.to_string()).await?; }
+                    Err(anyhow!("turn.cancelled"))
+                } }
+            } else {
+                result.await
+            };
+            (result, Vec::new())
         } else if process_backend_requires_v0200_authority(&tool_spec.backend) {
             (
                 Err(anyhow!("approval.execution_admission_denied")),

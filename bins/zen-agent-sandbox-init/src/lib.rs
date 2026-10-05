@@ -586,6 +586,11 @@ where
                             write_frame(&mut output, &frame, limits)
                                 .await
                                 .map_err(|_| InitError::Io)?;
+                            // Return complete line data promptly. The caller retains
+                            // partial messages and correlates protocol responses.
+                            if is_stdout && stdout[..count].contains(&b'\n') {
+                                break;
+                            }
                         }
                         write_frame(
                             &mut output,

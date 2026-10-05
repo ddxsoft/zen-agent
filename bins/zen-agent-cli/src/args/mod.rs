@@ -199,6 +199,16 @@ pub enum ExternalSourceTrustCommand {
 #[derive(Debug, Subcommand)]
 pub enum McpCommand {
     List,
+    Connect {
+        server_id: String,
+        #[arg(long)]
+        session_id: String,
+    },
+    Disconnect {
+        server_id: String,
+        #[arg(long)]
+        session_id: String,
+    },
     Inspect {
         server_id: String,
     },

@@ -7,6 +7,8 @@ use super::{CommandContext, CommandOutcome, CommandPayload, CommandResult, Dispa
 pub(crate) fn route(command: &McpCommand) -> DispatchRoute {
     let action = match command {
         McpCommand::List => "list",
+        McpCommand::Connect { .. } => "connect",
+        McpCommand::Disconnect { .. } => "disconnect",
         McpCommand::Inspect { .. } => "inspect",
         McpCommand::Enable { .. } => "enable",
         McpCommand::Disable { .. } => "disable",
@@ -22,7 +24,34 @@ pub(crate) fn route(command: &McpCommand) -> DispatchRoute {
 }
 
 pub(crate) async fn dispatch_typed(context: &CommandContext, command: McpCommand) -> CommandResult {
+    let selected_route = route(&command);
     match command {
+        McpCommand::Connect {
+            server_id,
+            session_id,
+        }
+        | McpCommand::Disconnect {
+            server_id,
+            session_id,
+        } => {
+            let action = if selected_route.action == "disconnect" {
+                "__disconnect"
+            } else {
+                "__connect"
+            };
+            let snapshot = crate::client::submit_prompt(
+                context.client.endpoint().to_owned(),
+                session_id,
+                format!("tool:mcp.{server_id}.{action} {{}}"),
+            )
+            .await
+            .map_err(|error| crate::output::CliError::from_client(&error))?;
+            let data = serde_json::json!({"task_state": snapshot.task_lifecycle_state, "reply": snapshot.assistant_text});
+            Ok(CommandOutcome::success(CommandPayload::text(
+                data.clone(),
+                data.to_string(),
+            )))
+        }
         McpCommand::List => {
             let servers = crate::client::list_mcp_servers(context.client.endpoint().to_owned())
                 .await

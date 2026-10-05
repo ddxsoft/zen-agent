@@ -982,6 +982,23 @@ impl CrashSafeExecutionCoordinator {
             .map_err(runtime_error)
     }
 
+    pub(crate) async fn validate_process_session(
+        &self,
+        session: &CoordinatedProcessSession,
+    ) -> Result<(), CoordinatorError> {
+        self.require_local_admission()?;
+        self.check_persistent_admission(session.admission_epoch)
+            .await?;
+        if session.expires_at() <= OffsetDateTime::now_utc() {
+            return Err(runtime_error(
+                zen_agent_domain::SandboxRuntimeError::from_code(
+                    zen_agent_domain::SandboxErrorCode::SessionExpired,
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     #[allow(dead_code)]
     pub(crate) async fn terminate_process_session(
         &self,

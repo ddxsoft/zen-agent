@@ -21,6 +21,12 @@ pub struct ZenAgentApp {
 }
 
 impl ZenAgentApp {
+    pub async fn close_mcp_process_sessions(&self) -> anyhow::Result<()> {
+        if let Some(bridge) = &self.architecture.options().sandbox_process_bridge {
+            bridge.shutdown_mcp_sessions().await?;
+        }
+        Ok(())
+    }
     pub(crate) fn from_architecture(architecture: RuntimeArchitecture) -> Self {
         Self { architecture }
     }

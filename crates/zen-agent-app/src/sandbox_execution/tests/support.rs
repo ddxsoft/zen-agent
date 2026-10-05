@@ -294,6 +294,7 @@ pub(crate) struct ScriptedSandboxRuntime {
     terminate: Mutex<VecDeque<Result<SandboxTermination, SandboxRuntimeError>>>,
     reconcile: Mutex<VecDeque<Result<ReconcileOutcome, SandboxRuntimeError>>>,
     exchanges: Mutex<VecDeque<Result<BoundedStdioReply, SandboxRuntimeError>>>,
+    exchange_payloads: Mutex<Vec<Vec<u8>>>,
     startup_reconcile: Mutex<VecDeque<Result<SandboxStartupReconcileReport, SandboxRuntimeError>>>,
     startup_requests: Mutex<Vec<SandboxStartupReconcileRequest>>,
     allow_process_session: bool,
@@ -320,6 +321,7 @@ impl ScriptedSandboxRuntime {
             terminate: Mutex::new(terminate.into()),
             reconcile: Mutex::new(reconcile.into()),
             exchanges: Mutex::new(VecDeque::new()),
+            exchange_payloads: Mutex::new(Vec::new()),
             startup_reconcile: Mutex::new(VecDeque::new()),
             startup_requests: Mutex::new(Vec::new()),
             allow_process_session: false,
@@ -334,6 +336,9 @@ impl ScriptedSandboxRuntime {
 
     pub(crate) fn calls(&self) -> Vec<RuntimeCall> {
         self.calls.lock().unwrap().clone()
+    }
+    pub(crate) fn exchange_payloads(&self) -> Vec<Vec<u8>> {
+        self.exchange_payloads.lock().unwrap().clone()
     }
 
     pub(crate) fn startup_requests(&self) -> Vec<SandboxStartupReconcileRequest> {
@@ -469,9 +474,13 @@ impl SandboxRuntimePort for ScriptedSandboxRuntime {
     async fn exchange(
         &self,
         _: &ProcessSessionHandle,
-        _: BoundedStdioExchange,
+        request: BoundedStdioExchange,
     ) -> Result<BoundedStdioReply, SandboxRuntimeError> {
         self.calls.lock().unwrap().push(RuntimeCall::Exchange);
+        self.exchange_payloads
+            .lock()
+            .unwrap()
+            .push(request.payload().to_vec());
         runtime_pop(&self.exchanges)
     }
     async fn terminate(
@@ -579,7 +588,7 @@ fn fixture_with_execution_mode_and_operation(
         ProcessOperationKind::LocalPluginExecutable => {
             (ExecutionOrigin::LocalExecutable, "plugin.fixture.run")
         }
-        ProcessOperationKind::McpStdioServer => (ExecutionOrigin::McpStdio, "mcp.fixture.server"),
+        ProcessOperationKind::McpStdioServer => (ExecutionOrigin::McpStdio, "mcp.docs.__connect"),
         _ => (ExecutionOrigin::LocalInteractive, "native.shell.run"),
     };
     let attestation = SandboxAttestation::new(

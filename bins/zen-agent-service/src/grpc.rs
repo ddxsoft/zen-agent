@@ -7292,6 +7292,7 @@ where
     };
     let session_skill_cleanup_stop_for_shutdown = session_skill_cleanup_stop_tx.clone();
     let app_for_shutdown_release = grpc.app.clone();
+    let app_for_mcp_shutdown = grpc.app.clone();
 
     let server_result = Server::builder()
         .add_service(HealthControlServer::new(grpc.clone()))
@@ -7315,12 +7316,19 @@ where
         .add_service(SessionControlServer::new(grpc))
         .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async move {
             shutdown.await;
+            if let Err(error) = app_for_mcp_shutdown.close_mcp_process_sessions().await {
+                tracing::warn!(%error, "MCP session shutdown failed");
+            }
             scheduler_stop_for_shutdown.stop();
             let _ = approval_expiry_stop_for_shutdown.send(true);
             let _ = delivery_stop_for_shutdown.send(true);
             let _ = session_skill_cleanup_stop_for_shutdown.send(true);
         })
         .await;
+
+    app_for_shutdown_release
+        .close_mcp_process_sessions()
+        .await?;
 
     let _ = delivery_stop_tx.send(true);
     let _ = session_skill_cleanup_stop_tx.send(true);

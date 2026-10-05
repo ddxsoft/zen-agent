@@ -50,6 +50,9 @@ impl RuntimeArchitecture {
         session_id: String,
     ) -> anyhow::Result<InterruptSessionResult> {
         self.turn_cancellations.clear_session(&session_id);
+        if let Some(bridge) = &self.options().sandbox_process_bridge {
+            bridge.close_application_mcp_sessions(&session_id).await?;
+        }
         self.coordinator.interrupt_session(session_id).await
     }
 

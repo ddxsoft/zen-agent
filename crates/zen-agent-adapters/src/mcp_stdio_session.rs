@@ -67,8 +67,29 @@ impl McpStdioFraming {
         request: &McpStdioFramedRequest,
         payload: &[u8],
     ) -> Result<serde_json::Value> {
-        let response = decode_mcp_stdio_message(payload)
-            .map_err(|_| anyhow!("mcp.operator.transport.protocol_invalid"))?;
-        extract_mcp_response(response, request.request_id)
+        if payload.len() > crate::mcp_protocol::MAX_MCP_FRAME_BYTES || !payload.ends_with(b"\n") {
+            return Err(anyhow!("mcp.operator.transport.protocol_invalid"));
+        }
+        let mut result = None;
+        for line in payload.split_inclusive(|byte| *byte == b'\n') {
+            let response = decode_mcp_stdio_message(line)
+                .map_err(|_| anyhow!("mcp.operator.transport.protocol_invalid"))?;
+            if response.get("id").is_none()
+                && response
+                    .get("method")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some()
+                && response["jsonrpc"] == "2.0"
+                && response.get("result").is_none()
+                && response.get("error").is_none()
+            {
+                continue;
+            }
+            if result.is_some() {
+                return Err(anyhow!("mcp.operator.transport.protocol_invalid"));
+            }
+            result = Some(extract_mcp_response(response, request.request_id)?);
+        }
+        result.ok_or_else(|| anyhow!("mcp.operator.transport.protocol_invalid"))
     }
 }

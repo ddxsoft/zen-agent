@@ -1,0 +1,285 @@
+use crate::mcp::operator::{digest_mcp_config, McpOperatorConfigInput};
+use anyhow::{anyhow, ensure, Result};
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeSet, path::Path, sync::Arc};
+use zen_agent_domain::*;
+
+pub(crate) fn connection_tool(config: &McpOperatorConfigInput, close: bool) -> ToolSpec {
+    ToolSpec {
+        name: format!(
+            "mcp.{}.{}",
+            config.server_id,
+            if close { "__disconnect" } else { "__connect" }
+        ),
+        description: if close {
+            "Close this application's approved MCP connection"
+        } else {
+            "Request approval to connect this application's MCP server"
+        }
+        .into(),
+        execution_mode: ToolExecutionMode::Native,
+        backend: ToolBackend::McpStdio,
+        input_schema: ToolInputSchema::object(vec![]),
+        is_high_frequency: false,
+        category: ToolCategory::Integration,
+        scope: ToolScope::CliRpcOnly,
+        permission_level: ToolPermissionLevel::Read,
+        toolset: format!("mcp:{}", config.server_id),
+        required_sandbox_capabilities: vec!["local_process".into()],
+        requires_approval_hint: !close,
+        max_result_bytes: Some(config.max_response_bytes as usize),
+        default_compaction_rule: "bounded_mcp_result".into(),
+        concurrency_safe: false,
+        source: ToolSource::Mcp,
+        availability: ToolAvailability::Available,
+    }
+}
+
+pub(crate) struct StdioDescriptor {
+    pub digest: SecurityDigest,
+    root: ResourceBinding,
+    executable: ResourceBinding,
+    argv: Vec<String>,
+}
+
+pub(crate) fn descriptor(
+    config: &McpOperatorConfigInput,
+    trust_digest: &str,
+    workspace: &Path,
+) -> Result<StdioDescriptor> {
+    ensure!(
+        config.transport == "stdio" && config.read_only,
+        "mcp.stdio.config_invalid"
+    );
+    let workspace = std::fs::canonicalize(workspace)?;
+    let command = config
+        .command
+        .as_deref()
+        .ok_or_else(|| anyhow!("mcp.stdio.bundle_setup_needed"))?;
+    let executable = workspace.join(command);
+    let executable =
+        std::fs::canonicalize(executable).map_err(|_| anyhow!("mcp.stdio.bundle_setup_needed"))?;
+    ensure!(
+        executable.starts_with(&workspace),
+        "mcp.stdio.executable_out_of_scope"
+    );
+    let root = match &config.working_dir {
+        Some(path) => std::fs::canonicalize(workspace.join(path))?,
+        None => executable
+            .parent()
+            .ok_or_else(|| anyhow!("mcp.stdio.bundle_setup_needed"))?
+            .to_path_buf(),
+    };
+    ensure!(
+        root.starts_with(&workspace) && executable.starts_with(&root),
+        "mcp.stdio.executable_out_of_scope"
+    );
+    let metadata = std::fs::symlink_metadata(&executable)?;
+    ensure!(
+        metadata.is_file()
+            && !metadata.file_type().is_symlink()
+            && !super::sandbox_process_bootstrap::is_windows_reparse(&metadata),
+        "mcp.stdio.bundle_setup_needed"
+    );
+    let bundle = executable.parent().unwrap();
+    let manifest = zen_agent_sandbox_init::WorkloadBundleManifest::load_and_verify_linux_abi(
+        bundle,
+        "linux/amd64",
+    )
+    .map_err(|_| anyhow!("mcp.stdio.bundle_setup_needed"))?;
+    ensure!(
+        executable.file_name().and_then(|value| value.to_str()) == Some(manifest.entry.as_str()),
+        "mcp.stdio.bundle_setup_needed"
+    );
+    let (tree, bytes, _) = zen_agent_adapters::measure_snapshot_tree(&root)?;
+    ensure!(bytes <= 64 * 1024 * 1024, "mcp.stdio.snapshot_too_large");
+    let executable_digest = SecurityDigest::parse(format!(
+        "sha256:{:x}",
+        Sha256::digest(std::fs::read(&executable)?)
+    ))?;
+    let digest = SecurityDigest::parse(format!(
+        "sha256:{:x}",
+        Sha256::digest(format!(
+            "{}\0{}\0{}\0{}",
+            digest_mcp_config(config),
+            trust_digest,
+            tree.as_str(),
+            executable_digest.as_str()
+        ))
+    ))?;
+    let binding = |path: &Path, digest| {
+        ResourceBinding::new(
+            path.to_string_lossy()
+                .trim_start_matches(r"\\?\")
+                .replace('\\', "/"),
+            ResourceIdentity::snapshot(digest)?,
+        )
+    };
+    let mut argv = vec![format!("/.zen-bundle/{}", manifest.entry)];
+    argv.extend(config.args.clone());
+    Ok(StdioDescriptor {
+        digest,
+        root: binding(&root, tree)?,
+        executable: binding(&executable, executable_digest)?,
+        argv,
+    })
+}
+
+pub(crate) fn prepare(
+    config: &McpOperatorConfigInput,
+    descriptor: StdioDescriptor,
+    workspace_id: String,
+    session_id: String,
+    task_id: String,
+    origin: ExecutionOrigin,
+    attestation: SandboxAttestation,
+) -> Result<(Arc<SandboxExecutionPlan>, SandboxExecRequest)> {
+    ensure!(
+        attestation.backend() == BackendKind::Docker,
+        "mcp.stdio.docker_required"
+    );
+    let resources = ResourceLimits::new(
+        1000,
+        256 * 1024 * 1024,
+        32,
+        16 * 1024 * 1024,
+        16 * 1024 * 1024,
+        16 * 1024 * 1024,
+        16 * 1024 * 1024,
+        300_000,
+        1024 * 1024,
+        config.max_response_bytes.min(128 * 1024) as u64,
+    )?;
+    let exec = SandboxExecRequest::new(
+        descriptor.argv.clone(),
+        Vec::new(),
+        resources.max_output_bytes(),
+    )?;
+    let plan = Arc::new(SandboxExecutionPlan::new(SandboxExecutionPlanInput {
+        execution_id: ExecutionIdentity::new(),
+        schema_revision: 1,
+        policy_revision: "mcp-stdio-once-v1".into(),
+        workspace_id,
+        session_id,
+        task_id,
+        origin,
+        tool_name: connection_tool(config, false).name,
+        tool_descriptor_digest: descriptor.digest.clone(),
+        backend: BackendKind::Docker,
+        backend_version: attestation.backend_version().into(),
+        backend_attestation_digest: attestation.attestation_digest().clone(),
+        authorization_root: descriptor.root.clone(),
+        working_directory: descriptor.root.clone(),
+        executable: descriptor.executable,
+        inputs: vec![],
+        request_identity: SandboxRequestIdentity::from_normalized(
+            &descriptor.argv,
+            SecurityDigest::parse(format!("sha256:{:x}", Sha256::digest([])))?,
+            0,
+        )?,
+        mounts: vec![MountRule::new(
+            descriptor.root,
+            "/workspace",
+            MountAccess::ReadOnly,
+            None,
+            None,
+        )?],
+        network: NetworkMode::None,
+        environment: EnvironmentPolicy::new([], config.env_keys.clone())?,
+        resources,
+        process: ProcessPolicy {
+            operation: ProcessOperationKind::McpStdioServer,
+            mode: ExecutionMode::ProcessSession,
+            allow_children: true,
+            kill_process_tree: true,
+        },
+        process_session_ttl_seconds: Some(300),
+        normalized_action_digest: descriptor.digest,
+        risk: RiskAssessment::new(
+            [RiskClass::Read, RiskClass::ProcessExecute],
+            ["mcp.stdio.connect"],
+        )?,
+        approval_mode: ApprovalMode::ApproveOnce,
+        legal_approval_scopes: BTreeSet::from([ApprovalScope::Once]),
+        required_controls: attestation.supported_controls().clone(),
+    })?);
+    attestation.verify_plan(&plan)?;
+    Ok((plan, exec))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundle_descriptor_binds_configuration_trust_and_snapshot_and_rejects_host_fallback() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().join("bundle");
+        std::fs::create_dir(&root).unwrap();
+        let mut elf = vec![0_u8; 120];
+        elf[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        elf[16..18].copy_from_slice(&2_u16.to_le_bytes());
+        elf[18..20].copy_from_slice(&62_u16.to_le_bytes());
+        elf[20..24].copy_from_slice(&1_u32.to_le_bytes());
+        elf[24..32].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+        elf[32..40].copy_from_slice(&64_u64.to_le_bytes());
+        elf[52..54].copy_from_slice(&64_u16.to_le_bytes());
+        elf[54..56].copy_from_slice(&56_u16.to_le_bytes());
+        elf[56..58].copy_from_slice(&1_u16.to_le_bytes());
+        elf[64..68].copy_from_slice(&1_u32.to_le_bytes());
+        elf[68..72].copy_from_slice(&5_u32.to_le_bytes());
+        elf[80..88].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+        elf[88..96].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+        elf[96..104].copy_from_slice(&120_u64.to_le_bytes());
+        elf[104..112].copy_from_slice(&120_u64.to_le_bytes());
+        elf[112..120].copy_from_slice(&0x1000_u64.to_le_bytes());
+        std::fs::write(root.join("server"), &elf).unwrap();
+        std::fs::write(root.join("manifest.json"), serde_json::to_vec(&serde_json::json!({
+            "schema_revision":"v0.20.0-workload-bundle-v1", "platform":"linux", "entry":"server",
+            "entry_sha256":format!("sha256:{:x}", Sha256::digest(&elf)), "interpreter":null, "dependencies":[]
+        })).unwrap()).unwrap();
+        let mut config = crate::app::sandbox_process_bridge_tests::stdio_test_config();
+        config.command = Some("bundle/server".into());
+        config.args = vec!["--stdio".into()];
+        let original = descriptor(&config, "trust-1", workspace.path()).unwrap();
+        assert_eq!(original.argv, ["/.zen-bundle/server", "--stdio"]);
+        assert_ne!(
+            original.digest,
+            descriptor(&config, "trust-2", workspace.path())
+                .unwrap()
+                .digest
+        );
+        config.args.push("--other".into());
+        assert_ne!(
+            original.digest,
+            descriptor(&config, "trust-1", workspace.path())
+                .unwrap()
+                .digest
+        );
+        config.args.pop();
+        std::fs::write(root.join("settings.json"), b"{}").unwrap();
+        assert_ne!(
+            original.digest,
+            descriptor(&config, "trust-1", workspace.path())
+                .unwrap()
+                .digest
+        );
+        config.command = Some("node".into());
+        assert_eq!(
+            descriptor(&config, "trust-1", workspace.path())
+                .err()
+                .unwrap()
+                .to_string(),
+            "mcp.stdio.bundle_setup_needed"
+        );
+        config.command = Some(
+            workspace
+                .path()
+                .parent()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+        );
+        assert!(descriptor(&config, "trust-1", workspace.path()).is_err());
+    }
+}

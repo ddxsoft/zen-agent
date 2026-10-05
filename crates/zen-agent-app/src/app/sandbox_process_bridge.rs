@@ -79,6 +79,10 @@ struct McpProcessSessionEntry {
     approved_backend: BackendKind,
     session: CoordinatedProcessSession,
     closing: bool,
+    descriptor_digest: SecurityDigest,
+    framing: zen_agent_adapters::McpStdioFraming,
+    pending_bytes: Vec<u8>,
+    tools: Option<Vec<zen_agent_domain::ToolSpec>>,
 }
 
 impl McpProcessSessionEntry {
@@ -110,8 +114,10 @@ impl McpProcessSessionEntry {
 }
 
 pub(crate) struct SandboxProcessBridge {
-    coordinator: CrashSafeExecutionCoordinator,
-    mcp_sessions: Mutex<BTreeMap<McpProcessSessionContext, Arc<Mutex<McpProcessSessionEntry>>>>,
+    shutting_down: std::sync::atomic::AtomicBool,
+    coordinator: Arc<CrashSafeExecutionCoordinator>,
+    mcp_sessions:
+        Arc<Mutex<BTreeMap<McpProcessSessionContext, Arc<Mutex<McpProcessSessionEntry>>>>>,
 }
 
 impl SandboxProcessBridge {
@@ -121,8 +127,9 @@ impl SandboxProcessBridge {
         gate: Arc<EffectAdmissionGate>,
     ) -> Self {
         Self {
-            coordinator: CrashSafeExecutionCoordinator::new(authority, runtime, gate),
-            mcp_sessions: Mutex::new(BTreeMap::new()),
+            shutting_down: std::sync::atomic::AtomicBool::new(false),
+            coordinator: Arc::new(CrashSafeExecutionCoordinator::new(authority, runtime, gate)),
+            mcp_sessions: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
 
@@ -130,7 +137,12 @@ impl SandboxProcessBridge {
         mut self,
         output: Arc<dyn zen_agent_ports::WorkspaceOutputApplyPort>,
     ) -> Self {
-        self.coordinator = self.coordinator.with_output_broker(output);
+        self.coordinator = Arc::new(
+            Arc::try_unwrap(self.coordinator)
+                .ok()
+                .expect("bridge not yet shared")
+                .with_output_broker(output),
+        );
         self
     }
 
@@ -266,9 +278,18 @@ impl SandboxProcessBridge {
         context: McpProcessSessionContext,
         request: CoordinateExecutionRequest,
     ) -> Result<McpProcessSessionBinding, CoordinatorError> {
+        if self
+            .shutting_down
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(admission_denied());
+        }
         if request.plan.backend() != BackendKind::Docker
             || request.plan.process().mode != ExecutionMode::ProcessSession
             || request.plan.process().operation != ProcessOperationKind::McpStdioServer
+            || request.plan.workspace_id() != context.workspace_id
+            || request.plan.session_id() != context.application_session_id
+            || request.plan.tool_name() != format!("mcp.{}.__connect", context.server_id)
         {
             return Err(admission_denied());
         }
@@ -296,7 +317,18 @@ impl SandboxProcessBridge {
             return Err(admission_denied());
         }
 
-        let session = self.coordinator.start_process_session(request).await?;
+        let descriptor_digest = request.plan.tool_descriptor_digest().clone();
+        let cancellation = request.cancellation.clone();
+        let mut session = self.coordinator.start_process_session(request).await?;
+        if self
+            .shutting_down
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            self.coordinator
+                .terminate_process_session(&mut session, ProcessSessionDisposition::Aborted)
+                .await?;
+            return Err(admission_denied());
+        }
         let entry = McpProcessSessionEntry {
             context: context.clone(),
             execution_id: session.execution_id().clone(),
@@ -306,9 +338,47 @@ impl SandboxProcessBridge {
             approved_backend: BackendKind::Docker,
             session,
             closing: false,
+            descriptor_digest,
+            framing: zen_agent_adapters::McpStdioFraming::new(),
+            pending_bytes: Vec::new(),
+            tools: None,
         };
         let binding = entry.binding();
-        sessions.insert(context, Arc::new(Mutex::new(entry)));
+        let deadline = binding.lease_expires_at;
+        let context_key = context.clone();
+        let registered = Arc::new(Mutex::new(entry));
+        let watched = Arc::downgrade(&registered);
+        sessions.insert(context, registered);
+        let entries = Arc::downgrade(&self.mcp_sessions);
+        let coordinator = self.coordinator.clone();
+        tokio::spawn(async move {
+            let wait = (deadline - time::OffsetDateTime::now_utc())
+                .try_into()
+                .unwrap_or(std::time::Duration::ZERO);
+            tokio::select! { _ = tokio::time::sleep(wait) => {}, _ = cancellation.cancelled() => {} }
+            if let Some(entries) = entries.upgrade() {
+                let mut sessions = entries.lock().await;
+                let entry = watched.upgrade().filter(|entry| {
+                    sessions
+                        .get(&context_key)
+                        .is_some_and(|current| Arc::ptr_eq(current, entry))
+                });
+                if entry.is_some() {
+                    sessions.remove(&context_key);
+                }
+                drop(sessions);
+                if let Some(entry) = entry {
+                    let mut entry = entry.lock().await;
+                    entry.closing = true;
+                    let _ = coordinator
+                        .terminate_process_session(
+                            &mut entry.session,
+                            ProcessSessionDisposition::Aborted,
+                        )
+                        .await;
+                }
+            }
+        });
         Ok(binding)
     }
 
@@ -338,7 +408,6 @@ impl SandboxProcessBridge {
             .await
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn close_mcp_stdio_session(
         &self,
         context: &McpProcessSessionContext,
@@ -372,6 +441,358 @@ impl SandboxProcessBridge {
             sessions.remove(context);
         }
         result.map(|_| ())
+    }
+
+    async fn stdio_rpc(
+        &self,
+        entry: &mut McpProcessSessionEntry,
+        method: &str,
+        params: serde_json::Value,
+        prefix: Vec<u8>,
+        timeout_secs: u64,
+        max_bytes: u64,
+    ) -> anyhow::Result<serde_json::Value> {
+        let framed = entry.framing.request(method, params)?;
+        let mut payload = prefix;
+        payload.extend_from_slice(framed.payload());
+        let operation = async {
+            let mut collected = std::mem::take(&mut entry.pending_bytes);
+            loop {
+                let exchange = BoundedStdioExchange::new(
+                    std::mem::take(&mut payload),
+                    timeout_secs.max(1) * 1000,
+                    max_bytes.min(128 * 1024),
+                )?;
+                let reply = self
+                    .coordinator
+                    .exchange_process_session(&entry.session, exchange)
+                    .await?;
+                anyhow::ensure!(
+                    !reply.truncated()
+                        && collected.len().saturating_add(reply.payload().len())
+                            <= max_bytes.min(128 * 1024) as usize,
+                    "mcp.operator.transport.response_too_large"
+                );
+                collected.extend_from_slice(reply.payload());
+                let has_response = collected
+                    .split_inclusive(|byte| *byte == b'\n')
+                    .filter(|line| line.ends_with(b"\n"))
+                    .any(|line| {
+                        serde_json::from_slice::<serde_json::Value>(line)
+                            .is_ok_and(|value| value.get("id").is_some())
+                    });
+                if has_response {
+                    let end = collected
+                        .iter()
+                        .rposition(|byte| *byte == b'\n')
+                        .expect("response was observed in a complete line")
+                        + 1;
+                    entry.pending_bytes = collected.split_off(end);
+                    return entry.framing.decode_reply(&framed, &collected);
+                }
+                anyhow::ensure!(
+                    collected.len() < max_bytes.min(128 * 1024) as usize,
+                    "mcp.operator.transport.response_too_large"
+                );
+            }
+        };
+        tokio::time::timeout(
+            std::time::Duration::from_secs(timeout_secs.max(1)),
+            operation,
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("mcp.operator.transport.request_timeout"))?
+    }
+
+    pub(crate) async fn initialize_mcp_stdio_session(
+        &self,
+        context: &McpProcessSessionContext,
+        binding: &McpProcessSessionBinding,
+        config: &crate::mcp::operator::McpOperatorConfigInput,
+    ) -> anyhow::Result<()> {
+        let entry = self
+            .mcp_sessions
+            .lock()
+            .await
+            .get(context)
+            .cloned()
+            .ok_or_else(session_not_found)?;
+        let result = async {
+            let mut entry = entry.lock().await;
+            anyhow::ensure!(
+                entry.matches(context, binding) && !entry.closing,
+                "mcp.stdio.binding_mismatch"
+            );
+            let result = self
+                .stdio_rpc(
+                    &mut entry,
+                    "initialize",
+                    zen_agent_adapters::mcp_initialize_params("2024-11-05"),
+                    vec![],
+                    config.request_timeout_secs,
+                    config.max_response_bytes,
+                )
+                .await?;
+            let capabilities = zen_agent_adapters::negotiate_mcp_initialize(&result)?;
+            let initialized = entry.framing.initialized_notification()?;
+            self.stdio_rpc(
+                &mut entry,
+                "ping",
+                serde_json::json!({}),
+                initialized,
+                config.request_timeout_secs,
+                config.max_response_bytes,
+            )
+            .await?;
+            let mut descriptors = Vec::new();
+            if capabilities.tools {
+                let mut budget = zen_agent_adapters::CatalogPageBudget::default();
+                let mut cursor = None;
+                loop {
+                    let params = cursor.as_ref().map_or_else(
+                        || serde_json::json!({}),
+                        |cursor| serde_json::json!({"cursor":cursor}),
+                    );
+                    let result = self
+                        .stdio_rpc(
+                            &mut entry,
+                            "tools/list",
+                            params,
+                            vec![],
+                            config.request_timeout_secs,
+                            config.max_response_bytes,
+                        )
+                        .await?;
+                    let page =
+                        zen_agent_adapters::map_mcp_tools_list_result_for_test(result.clone())?;
+                    cursor = budget.observe(&result, page.len())?;
+                    descriptors.extend(page);
+                    if cursor.is_none() {
+                        break;
+                    }
+                }
+            }
+            descriptors.retain(|tool| {
+                config.allowed_tool_names.contains(&tool.name)
+                    && !matches!(tool.name.as_str(), "__connect" | "__disconnect")
+                    && (tool.read_only || (config.read_only && config.operator_attest_read_only))
+            });
+            for tool in &mut descriptors {
+                tool.read_only = true;
+            }
+            let catalog =
+                zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
+                    server_id: context.server_id.clone(),
+                    display_name: config.display_name.clone(),
+                    transport: "stdio".into(),
+                    enabled: true,
+                    connection_state: "ready".into(),
+                    trust_state: Some("trusted".into()),
+                    credential_refs: vec![],
+                    tools: descriptors,
+                    resources: vec![],
+                })?;
+            let mut tools = catalog.source.tools;
+            for tool in &mut tools {
+                tool.max_result_bytes = Some(config.max_response_bytes as usize);
+            }
+            entry.tools = Some(tools);
+            Ok(())
+        }
+        .await;
+        if result.is_err() {
+            self.close_mcp_stdio_session(context, binding, ProcessSessionDisposition::Failed)
+                .await?;
+        }
+        result
+    }
+
+    pub(crate) async fn ready_mcp_stdio_tools(
+        &self,
+        context: &McpProcessSessionContext,
+        digest: &SecurityDigest,
+    ) -> anyhow::Result<Vec<zen_agent_domain::ToolSpec>> {
+        let Some(entry) = self.mcp_sessions.lock().await.get(context).cloned() else {
+            return Ok(vec![]);
+        };
+        let entry = entry.lock().await;
+        let binding = entry.binding();
+        let valid = !entry.closing
+            && entry.descriptor_digest == *digest
+            && entry.lease_expires_at > time::OffsetDateTime::now_utc()
+            && self
+                .coordinator
+                .validate_process_session(&entry.session)
+                .await
+                .is_ok();
+        let tools = if valid {
+            entry.tools.clone().unwrap_or_default()
+        } else {
+            vec![]
+        };
+        drop(entry);
+        if !valid {
+            self.close_mcp_stdio_session(context, &binding, ProcessSessionDisposition::Aborted)
+                .await?;
+        }
+        Ok(tools)
+    }
+
+    pub(crate) async fn invoke_mcp_stdio_tool(
+        &self,
+        context: &McpProcessSessionContext,
+        digest: &SecurityDigest,
+        raw_name: &str,
+        input_json: &str,
+        config: &crate::mcp::operator::McpOperatorConfigInput,
+    ) -> anyhow::Result<ToolExecutionResult> {
+        let tools = self.ready_mcp_stdio_tools(context, digest).await?;
+        anyhow::ensure!(
+            tools
+                .iter()
+                .any(|tool| tool.name == format!("mcp.{}.{}", context.server_id, raw_name)),
+            "mcp.stdio.session_context_required"
+        );
+        let entry = self
+            .mcp_sessions
+            .lock()
+            .await
+            .get(context)
+            .cloned()
+            .ok_or_else(session_not_found)?;
+        let mut entry = entry.lock().await;
+        let binding = entry.binding();
+        let arguments: serde_json::Value = serde_json::from_str(input_json)?;
+        anyhow::ensure!(arguments.is_object(), "mcp.tool.input_invalid");
+        let result = self
+            .stdio_rpc(
+                &mut entry,
+                "tools/call",
+                serde_json::json!({"name":raw_name,"arguments":arguments}),
+                vec![],
+                config.tool_execution_timeout_secs,
+                config.max_response_bytes,
+            )
+            .await;
+        drop(entry);
+        match result {
+            Ok(result) => {
+                let output = zen_agent_adapters::map_mcp_tool_call_result_for_test(
+                    result,
+                    &zen_agent_ports::McpInvokeToolRequest {
+                        server_id: context.server_id.clone(),
+                        raw_tool_name: raw_name.into(),
+                        input_json: input_json.into(),
+                        max_result_bytes: config.max_response_bytes as usize,
+                    },
+                )?;
+                let final_json = serde_json::json!({
+                    "contract_kind": "mcp_tool_execution_result",
+                    "transport": "stdio",
+                    "server_id": context.server_id,
+                    "raw_tool_name": raw_name,
+                    "result": serde_json::from_str::<serde_json::Value>(&output.output_json)?,
+                })
+                .to_string();
+                let (final_json, _, _, _) = zen_agent_adapters::bound_mcp_json_output(
+                    final_json,
+                    config.max_response_bytes as usize,
+                )?;
+                if output.is_error {
+                    Ok(ToolExecutionResult::failed_with_evidence(
+                        "mcp.tool.remote_error",
+                        final_json,
+                    ))
+                } else {
+                    Ok(ToolExecutionResult::succeeded(final_json))
+                }
+            }
+            Err(error) => {
+                self.close_mcp_stdio_session(context, &binding, ProcessSessionDisposition::Failed)
+                    .await?;
+                Err(error)
+            }
+        }
+    }
+
+    pub(crate) async fn close_application_mcp_sessions(
+        &self,
+        application_session_id: &str,
+    ) -> anyhow::Result<()> {
+        let entries = self
+            .mcp_sessions
+            .lock()
+            .await
+            .iter()
+            .filter(|(context, _)| context.application_session_id == application_session_id)
+            .map(|(context, entry)| (context.clone(), entry.clone()))
+            .collect::<Vec<_>>();
+        for (context, entry) in entries {
+            let binding = entry.lock().await.binding();
+            self.close_mcp_stdio_session(&context, &binding, ProcessSessionDisposition::Aborted)
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn close_mcp_server(
+        &self,
+        context: &McpProcessSessionContext,
+    ) -> anyhow::Result<()> {
+        let entry = self.mcp_sessions.lock().await.get(context).cloned();
+        if let Some(entry) = entry {
+            let binding = entry.lock().await.binding();
+            self.close_mcp_stdio_session(context, &binding, ProcessSessionDisposition::Succeeded)
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn retain_application_mcp_servers(
+        &self,
+        session_id: &str,
+        allowed: &[String],
+    ) -> anyhow::Result<()> {
+        let contexts = self
+            .mcp_sessions
+            .lock()
+            .await
+            .keys()
+            .filter(|context| {
+                context.application_session_id == session_id
+                    && !allowed.contains(&context.server_id)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        for context in contexts {
+            let entry = self.mcp_sessions.lock().await.get(&context).cloned();
+            if let Some(entry) = entry {
+                let binding = entry.lock().await.binding();
+                self.close_mcp_stdio_session(
+                    &context,
+                    &binding,
+                    ProcessSessionDisposition::Aborted,
+                )
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn shutdown_mcp_sessions(&self) -> anyhow::Result<()> {
+        self.shutting_down
+            .store(true, std::sync::atomic::Ordering::Release);
+        let contexts = self
+            .mcp_sessions
+            .lock()
+            .await
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        for context in contexts {
+            self.close_mcp_server(&context).await?;
+        }
+        Ok(())
     }
 
     pub(crate) async fn recover_startup(

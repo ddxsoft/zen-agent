@@ -2,7 +2,7 @@ use anyhow::{anyhow, ensure, Result};
 use serde_json::Value;
 use std::collections::BTreeSet;
 #[derive(Default)]
-pub(crate) struct CatalogPageBudget {
+pub struct CatalogPageBudget {
     pages: usize,
     items: usize,
     bytes: usize,

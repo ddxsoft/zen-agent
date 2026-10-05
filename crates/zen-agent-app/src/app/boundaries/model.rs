@@ -642,8 +642,11 @@ impl ModelCallStartRuntimePort for RuntimeArchitecture {
     async fn resolve_model_call_visible_tools(
         &self,
         prompt_mode: crate::app::core_types::PromptExecutionMode,
+        session: &zen_agent_domain::SessionRecord,
     ) -> anyhow::Result<crate::task::workflow::visible_tools::VisibleToolResolution> {
-        self.resolve_visible_tools_for_prompt_mode(prompt_mode)
+        self.services
+            .tool
+            .resolve_visible_tools_for_session(session, prompt_mode)
             .await
     }
 

@@ -10,8 +10,8 @@
 | 4 | legacy SSE | 完成 | RED: 标准持续 GET 超时失败；GREEN: SSE 7、HTTP 6、HTTP interop 4、router 2；service cargo check 通过 |
 | 5 | OAuth 生命周期 | 完成 | RED: PKCE 长度、refresh 保留、真实过期、并发刷新、失上下文、撤销 pending；GREEN: app 授权 20、operator 36、OAuth HTTP 8、token 3、SQLite 10、expiry 1 |
 | 6 | OAuth 生产装配 | 完成 | RED: 默认授权头缺失 / SSE OAuth 被拒绝；GREEN: config 26、credential 6、token 3、原生 Windows keyring 1、service check |
-| 7 | stdio 会话闭环 | 进行中 | 本机 Docker daemon 未启动；live 验证不可用 |
-| 8 | 回归 / 操作指南 | 待执行 | 修复前 19 套件 155 项，仅作为基线 |
+| 7 | stdio 会话闭环 | 完成（代码及模拟验证） | RED: 通知残帧、伪造启动上下文失败；GREEN: bridge 22、stdio 10、init 16、app lib 243（2 ignored）、app 集成 104；service/CLI check 通过；Docker live 未验证 |
+| 8 | 回归 / 操作指南 | 进行中 | 修复前 19 套件 155 项，仅作为基线 |
 
 发行状态：release_ready=false。Windows 原生凭据库重建恢复已通过并清理测试条目；Docker daemon 不可连接，live 验证不可用。
 
@@ -26,3 +26,7 @@ Task 4 自审：每服务器独立 GET 接收任务，不等待 EOF；POST 只�
 Task 5 自审：32 字节 CSPRNG / S256；provider expiry 原样持久化，拒绝非正 / 溢出 lifetime；无新 refresh 保留旧值；绑定锁内复查实现并发合并，撤销与授权完成共用锁；撤销同时失效 pending，配置 / 信任变更在 token 写入前复查；失 token / pending 上下文不能伪装已授权；暂时失败保留 token，invalid_grant 删除并撤销；设备上下文有界并在终态删除。检查入口记录 blocked，工具 / 资源入口阻止发送。
 
 Task 6 自审：service 采用 production 系统凭据库，无内存回退；OAuth 默认独占 Authorization Bearer 绑定，显式冲突拒绝；HTTP/SSE 共享动态 pool，每次读取当前 metadata/config/信任/启用状态/授权/expiry，并在受保护 token 读取后复查授权。测试 pool 在授权前创建、授权后真实 HTTP 握手携带 Bearer、重建 pool 可解析、配置漂移和信任撤销拒绝、授权撤销后无新请求。原生 keyring 唯一测试条目跨实例恢复通过且已删除。
+
+Task 7 自审：CLI connect/disconnect 经现有会话 prompt 入口和一次性 scoped authority；配置、信任、bundle 快照与审批 digest 绑定，续执行复查。启动上下文逐项匹配已批准工作区 / 会话 / 服务器。完整 initialize → initialized/ping → list 后才发布本会话目录，真实 tools/call 返回执行结果；idless 通知和跨读取残帧有界保留。仅精确白名单及有效只读工具可见。取消、配置 / 信任漂移、显式断开、服务关闭及租期监督走 coordinator 终止，旧清理任务不能关闭新连接；持久目录本身不授予执行权。底层 init 完整行及时返回测试继续空输入读取，保留完整回复与 stderr，不重发命令。
+
+Task 7 范围限制：生产描述符仅接受工作区内、已有 manifest 和摘要校验的 linux/amd64 workload bundle；PATH 上的 node/python、只有 runtime_kind/script_entrypoint 的配置返回 `mcp.stdio.bundle_setup_needed`。本次没有自动打包运行时或 host fallback。Windows Docker daemon 缺失，真实 Docker MCP fixture 未运行，发行门禁保持 false。

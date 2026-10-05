@@ -1,4 +1,13 @@
 use anyhow::Result;
+
+#[test]
+fn stdio_reply_accepts_notifications_before_correlated_response() -> Result<()> {
+    let mut framing = zen_agent_adapters::McpStdioFraming::new();
+    let request = framing.request("initialize", serde_json::json!({}))?;
+    let payload = b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}\n";
+    assert_eq!(framing.decode_reply(&request, payload)?["ok"], true);
+    Ok(())
+}
 use zen_agent_adapters::{
     mcp_stdio_command_args_for_test, FakeMcpResourceContent, FakeMcpToolOutput, McpStdioClient,
     McpStdioFraming, McpStdioServerConfig,

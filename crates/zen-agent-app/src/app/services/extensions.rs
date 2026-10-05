@@ -4193,6 +4193,34 @@ impl McpCatalogRegistryReader for ExtensionService {
     async fn project_current_mcp_registry_tools(&self) -> Result<McpSnapshotRegistryProjection> {
         ExtensionService::project_current_mcp_registry_tools(self).await
     }
+
+    async fn trusted_stdio_configs(
+        &self,
+        workspace: &WorkspaceId,
+    ) -> Result<Vec<(McpOperatorConfigInput, String)>> {
+        let mut configs = Vec::new();
+        for config in &self.mcp_operator_config_catalog().configs {
+            if config.transport != "stdio"
+                || !self.mcp_server_effective_enabled(workspace, config).await?
+            {
+                continue;
+            }
+            if self.mcp_check_trust_block_reason(config).await?.is_some() {
+                continue;
+            }
+            if let Some(policy) = self.mcp_trust_policy_for_config(config).await? {
+                if !policy.allow_local_process
+                    || !policy
+                        .allowed_transports
+                        .contains(&zen_agent_domain::SourceTransport::Stdio)
+                {
+                    continue;
+                }
+                configs.push((config.clone(), serde_json::to_string(&policy)?));
+            }
+        }
+        Ok(configs)
+    }
 }
 
 fn mcp_operator_config_from_registry_draft(

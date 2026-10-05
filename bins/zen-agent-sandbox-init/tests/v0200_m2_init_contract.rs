@@ -754,29 +754,50 @@ async fn process_session_emits_bounded_separate_stdout_and_stderr_frames() {
     .await
     .unwrap();
 
-    let (stdout, stderr) = tokio::time::timeout(std::time::Duration::from_millis(400), async {
+    let (stdout, stderr) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
+        let mut current_id = 1;
         loop {
             match read_frame(&mut host_output, limits).await.unwrap() {
                 Frame::Stdout {
-                    exchange_id: Some(1),
+                    exchange_id: Some(id),
                     payload,
-                } => stdout.extend(payload),
+                } if id == current_id => stdout.extend(payload),
                 Frame::Stderr {
-                    exchange_id: Some(1),
+                    exchange_id: Some(id),
                     payload,
-                } => stderr.extend(payload),
+                } if id == current_id => stderr.extend(payload),
                 Frame::ReplyEnd {
-                    exchange_id: 1,
+                    exchange_id: id,
                     truncated: false,
-                } => break (stdout, stderr),
+                } if id == current_id => {
+                    if String::from_utf8_lossy(&stdout).contains("reply-token")
+                        && String::from_utf8_lossy(&stderr).contains("diagnostic-token")
+                    {
+                        break (stdout, stderr);
+                    }
+                    // Startup lines and diagnostics can arrive before the reply.
+                    // Continue reading without sending the command again.
+                    current_id += 1;
+                    write_frame(
+                        &mut host_input,
+                        &Frame::Exchange {
+                            exchange_id: current_id,
+                            timeout_ms: 200,
+                            payload: vec![],
+                        },
+                        limits,
+                    )
+                    .await
+                    .unwrap();
+                }
                 other => panic!("unexpected session frame: {other:?}"),
             }
         }
     })
     .await
-    .expect("bridge did not reserve host transport time after its response window");
+    .expect("bridge lost the reply or diagnostics across bounded exchanges");
     assert!(String::from_utf8_lossy(&stdout).contains("reply-token"));
     assert!(String::from_utf8_lossy(&stderr).contains("diagnostic-token"));
 

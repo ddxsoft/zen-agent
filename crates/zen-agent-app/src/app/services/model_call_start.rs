@@ -38,6 +38,7 @@ pub(crate) trait ModelCallStartRuntimePort: Sync {
     async fn resolve_model_call_visible_tools(
         &self,
         prompt_mode: PromptExecutionMode,
+        session: &SessionRecord,
     ) -> Result<VisibleToolResolution>;
 
     async fn transition_task_failed_with_runtime_effects(
@@ -67,7 +68,7 @@ impl ModelCallStartService {
         } = input;
         let (metadata, model_supports_tools) = runtime.model_call_capabilities();
         let visible_tool_resolution = runtime
-            .resolve_model_call_visible_tools(prompt_mode)
+            .resolve_model_call_visible_tools(prompt_mode, &session)
             .await?;
         if ModelCallStartOrchestrator::requires_tool_capability(
             &visible_tool_resolution,

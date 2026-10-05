@@ -127,15 +127,17 @@ pub use mcp_oauth_token_store::{
     InMemoryProtectedSecretBackend, KeyringProtectedSecretBackend, McpOAuthProtectedTokenStore,
     ProtectedSecretBackend,
 };
+pub use mcp_pagination::CatalogPageBudget;
 #[cfg(feature = "full")]
 pub use mcp_pkce_callback::{
     McpPkceCallback, McpPkceLoopbackCallbackListener, McpPkceLoopbackCallbackListenerFactory,
 };
 #[cfg(feature = "full")]
 pub use mcp_protocol::{
-    build_mcp_json_rpc_request as build_mcp_json_rpc_request_for_test, decode_mcp_stdio_message,
-    encode_mcp_stdio_message, extract_mcp_json_rpc_result as extract_mcp_json_rpc_result_for_test,
-    extract_mcp_response, map_mcp_resource_read_result as map_mcp_resource_read_result_for_test,
+    bound_mcp_json_output, build_mcp_json_rpc_request as build_mcp_json_rpc_request_for_test,
+    decode_mcp_stdio_message, encode_mcp_stdio_message,
+    extract_mcp_json_rpc_result as extract_mcp_json_rpc_result_for_test, extract_mcp_response,
+    map_mcp_resource_read_result as map_mcp_resource_read_result_for_test,
     map_mcp_resources_list_result as map_mcp_resources_list_result_for_test,
     map_mcp_tool_call_result as map_mcp_tool_call_result_for_test,
     map_mcp_tools_list_result as map_mcp_tools_list_result_for_test, mcp_initialize_params,

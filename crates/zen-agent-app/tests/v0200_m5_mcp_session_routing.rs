@@ -185,7 +185,8 @@ fn product_stdio_sources_contain_no_host_process_or_session_map() {
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/app/services/tool.rs"),
     )
     .unwrap();
-    assert!(tool.contains("start_mcp_stdio_session(context, request)"));
+    assert!(tool.contains("initialize_mcp_stdio_session"));
+    assert!(tool.contains("invoke_mcp_stdio_tool"));
 }
 
 fn operator_config(server_id: &str, transport: &str) -> McpOperatorConfigInput {

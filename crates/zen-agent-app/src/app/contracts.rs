@@ -861,6 +861,13 @@ pub(crate) trait McpCatalogRegistryReader: Send + Sync {
     async fn project_current_mcp_registry_tools(
         &self,
     ) -> Result<crate::mcp::catalog_projection::McpSnapshotRegistryProjection>;
+
+    async fn trusted_stdio_configs(
+        &self,
+        _workspace: &zen_agent_domain::WorkspaceId,
+    ) -> Result<Vec<(crate::mcp::operator::McpOperatorConfigInput, String)>> {
+        Ok(vec![])
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
