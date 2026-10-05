@@ -10,10 +10,12 @@
 | 4 | legacy SSE | 完成 | RED: 标准持续 GET 超时失败；GREEN: SSE 7、HTTP 6、HTTP interop 4、router 2；service cargo check 通过 |
 | 5 | OAuth 生命周期 | 完成 | RED: PKCE 长度、refresh 保留、真实过期、并发刷新、失上下文、撤销 pending；GREEN: app 授权 20、operator 36、OAuth HTTP 8、token 3、SQLite 10、expiry 1 |
 | 6 | OAuth 生产装配 | 完成 | RED: 默认授权头缺失 / SSE OAuth 被拒绝；GREEN: config 26、credential 6、token 3、原生 Windows keyring 1、service check |
-| 7 | stdio 会话闭环 | 完成（代码及模拟验证） | RED: 通知残帧、伪造启动上下文失败；GREEN: bridge 22、stdio 10、init 16、app lib 243（2 ignored）、app 集成 104；service/CLI check 通过；Docker live 未验证 |
-| 8 | 回归 / 操作指南 | 进行中 | 修复前 19 套件 155 项，仅作为基线 |
+| 7 | stdio 会话闭环 | 完成 | RED: 通知残帧、伪造启动上下文失败；GREEN: bridge 22、stdio 10、init 16；最终 app 350 通过；实际服务审批 → Docker MCP 握手/list/call/隔离/断开通过，容器残留 0 |
+| 8 | 回归 / 操作指南 | 完成 | adapters 165、app 350、模型 29、domain 42、CLI 9、原生 keyring 1、Docker 产品闭环 1 通过；service/CLI check、67 Rust 文件格式及脚本语法通过；自审修复及证据/操作指南已记录 |
 
-发行状态：release_ready=false。Windows 原生凭据库重建恢复已通过并清理测试条目；Docker daemon 不可连接，live 验证不可用。
+开发修复的 8 项任务已完成。发行状态：release_ready=false；未升级版本、打标签或发布。Windows 原生凭据库重建恢复已通过并清理测试条目；Docker Engine 28.0.4 的实际服务 MCP 产品闭环已通过。完整最终结果及限制见 [validation.md](validation.md)，使用流程见 [operator-guide.md](operator-guide.md)。
+
+最终代码收尾提交：`97b681d6`（可靠性边界补修及 Docker 产品回归）。前序阶段提交从 `f30bbb3f` 到 `19698558`；均直接在当前 master 主工作区完成。
 
 Task 1 自审：完整 Schema 通过三个模型入口；旧数据缺 raw_json_schema 仍反序列化；超限 / 无效 Schema 拒绝；持久目录按字节拒绝超限而不截断 JSON；精确白名单与信任门禁保留。`cargo fmt --all` 因 Windows os error 206 命令过长失败，已改逐文件 rustfmt 并通过 diff whitespace 检查。
 
@@ -29,4 +31,6 @@ Task 6 自审：service 采用 production 系统凭据库，无内存回退；OA
 
 Task 7 自审：CLI connect/disconnect 经现有会话 prompt 入口和一次性 scoped authority；配置、信任、bundle 快照与审批 digest 绑定，续执行复查。启动上下文逐项匹配已批准工作区 / 会话 / 服务器。完整 initialize → initialized/ping → list 后才发布本会话目录，真实 tools/call 返回执行结果；idless 通知和跨读取残帧有界保留。仅精确白名单及有效只读工具可见。取消、配置 / 信任漂移、显式断开、服务关闭及租期监督走 coordinator 终止，旧清理任务不能关闭新连接；持久目录本身不授予执行权。底层 init 完整行及时返回测试继续空输入读取，保留完整回复与 stderr，不重发命令。
 
-Task 7 范围限制：生产描述符仅接受工作区内、已有 manifest 和摘要校验的 linux/amd64 workload bundle；PATH 上的 node/python、只有 runtime_kind/script_entrypoint 的配置返回 `mcp.stdio.bundle_setup_needed`。本次没有自动打包运行时或 host fallback。Windows Docker daemon 缺失，真实 Docker MCP fixture 未运行，发行门禁保持 false。
+Task 7 范围限制：生产描述符仅接受工作区内、已有 manifest 和摘要校验的 linux/amd64 workload bundle；PATH 上的 node/python、只有 runtime_kind/script_entrypoint 的配置返回 `mcp.stdio.bundle_setup_needed`。本次没有自动打包运行时或 host fallback。早期 Docker 不可用，继续执行后已完成实际产品实测；发行门禁保持 false。
+
+Task 8 自审与收尾：修复外层 JSON 包装突破输出预算、OAuth 公共状态误报 setup_needed、目录必需字段默认补齐、旧配置 pending job 污染当前状态、stdio 工具后端误路由、非布尔 isError 被解释为成功。CLI 新命令参数和帮助快照通过；真实产品测试使用标准服务和 once 审批，无 scripted authority，检查精确策略拒绝及容器清理。原始日志保留在 target，开发实测摘要已归档。
