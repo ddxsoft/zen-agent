@@ -2,6 +2,65 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 mod support;
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn message_chat_process_respects_machine_and_quiet_output() -> anyhow::Result<()> {
+    let (endpoint, shutdown, server) = support::spawn_test_server().await?;
+    for mode in ["json", "jsonl", "quiet"] {
+        for event_mode in ["stream", "poll"] {
+            let endpoint = endpoint.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                Command::new(env!("CARGO_BIN_EXE_zen"))
+                    .args([
+                        "--endpoint",
+                        &endpoint,
+                        "--output",
+                        mode,
+                        "chat",
+                        "--event-mode",
+                        event_mode,
+                        "-m",
+                        "hello output",
+                    ])
+                    .stdin(Stdio::null())
+                    .output()
+                    .expect("chat process")
+            })
+            .await?;
+            assert!(result.status.success(), "{:?}", result);
+            assert!(
+                result.stderr.is_empty(),
+                "diagnostics bypassed output owner: {:?}",
+                result.stderr
+            );
+            if mode == "quiet" {
+                assert!(result.stdout.is_empty());
+            } else if mode == "json" {
+                let value: serde_json::Value =
+                    serde_json::from_slice(&result.stdout).expect("single JSON envelope");
+                assert_eq!(value["data"]["assistant_text"], "stub-echo: hello output");
+            } else {
+                let values: Vec<serde_json::Value> = String::from_utf8(result.stdout)?
+                    .lines()
+                    .map(|line| serde_json::from_str(line).expect("JSONL event"))
+                    .collect();
+                assert_eq!(
+                    values
+                        .iter()
+                        .filter(|v| v["type"] == "command.completed")
+                        .count(),
+                    1
+                );
+                assert_eq!(
+                    values.last().unwrap()["data"]["assistant_text"],
+                    "stub-echo: hello output"
+                );
+            }
+        }
+    }
+    support::shutdown_test_server(shutdown, server).await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn global_output_modes_preserve_domain_data_without_local_json_flags() -> anyhow::Result<()> {
     use clap::Parser;

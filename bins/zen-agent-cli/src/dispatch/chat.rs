@@ -20,6 +20,18 @@ pub(crate) async fn dispatch_chat(context: &CommandContext, args: ChatArgs) -> R
 }
 
 pub(crate) async fn dispatch_chat_typed(context: &CommandContext, args: ChatArgs) -> CommandResult {
+    if let Some(message) = args.message.as_ref().or(args.positional_message.as_ref()) {
+        let message = message.clone();
+        let session_id = ensure_session_id(context, args.session_id).await?;
+        let mut outcome =
+            submit_ask_once(context, session_id, message, args.skill_names, false, 16).await?;
+        let answer = outcome.payload.data["assistant_text"]
+            .as_str()
+            .unwrap_or_default();
+        outcome.payload.human = format!("{answer}\n");
+        outcome.payload.plain = outcome.payload.human.clone();
+        return Ok(outcome);
+    }
     crate::chat_repl::run_chat_command(
         context.client.endpoint().to_owned(),
         crate::chat_repl::ChatCommandArgs {
