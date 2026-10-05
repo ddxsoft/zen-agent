@@ -276,7 +276,7 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
     let oauth_registration = validate_oauth_registration(transport, raw.oauth)?;
     let credential_definitions =
         validate_credential_definitions(raw.credentials.unwrap_or_default())?;
-    let header_bindings = validate_header_bindings(raw.header_bindings.unwrap_or_default())?;
+    let mut header_bindings = validate_header_bindings(raw.header_bindings.unwrap_or_default())?;
     for binding in &header_bindings {
         if !credential_definitions
             .iter()
@@ -287,6 +287,22 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
                 binding.credential_ref
             ));
         }
+    }
+
+    if oauth_registration.is_some() {
+        if header_bindings
+            .iter()
+            .any(|binding| binding.name.eq_ignore_ascii_case("authorization"))
+        {
+            return Err(anyhow!(
+                "mcp oauth authorization header conflicts with explicit binding"
+            ));
+        }
+        header_bindings.push(McpHeaderBinding {
+            name: "Authorization".into(),
+            credential_ref: format!("mcp.oauth.{}", raw.server_id),
+            value_format: "bearer".into(),
+        });
     }
 
     Ok(McpServerConfig {
@@ -326,9 +342,9 @@ fn validate_oauth_registration(
     let Some(raw) = raw else {
         return Ok(None);
     };
-    if transport != McpTransport::Http {
+    if !matches!(transport, McpTransport::Http | McpTransport::Sse) {
         return Err(anyhow!(
-            "mcp oauth registration is only supported for http transport"
+            "mcp oauth registration is only supported for http or sse transport"
         ));
     }
     let issuer = raw.issuer.trim();

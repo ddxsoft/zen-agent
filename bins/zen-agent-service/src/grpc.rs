@@ -25,13 +25,13 @@ use tokio_stream::{
 use tonic::transport::Server;
 use zen_agent_adapters::{
     load_mcp_server_configs_from_dir, AnthropicCompatibleChatModel, CredentialDefinition,
-    FeishuCallbackVerifier, FileRemoteRegistryCatalog, FilesystemSkillCatalog,
-    InMemoryProtectedSecretBackend, LocalCredentialPool, LocalRuntimeBootstrapper,
-    LocalRuntimeCacheLifecycle, LocalRuntimeResolver, McpClientRouter, McpHttpClient,
-    McpHttpServerConfig, McpOAuthHttpClient, McpOAuthProtectedTokenStore,
-    McpPkceLoopbackCallbackListenerFactory, McpRoute, McpServerConfig, McpSseClient,
-    McpSseServerConfig, OpenAiCompatibleChatModel, SqliteRuntimeStateStore,
-    StaticCompatibilityCatalog, StaticFeishuCallbackSecretResolver, StubChatModel,
+    FeishuCallbackVerifier, FileRemoteRegistryCatalog, FilesystemSkillCatalog, LocalCredentialPool,
+    LocalRuntimeBootstrapper, LocalRuntimeCacheLifecycle, LocalRuntimeResolver, McpClientRouter,
+    McpHttpClient, McpHttpServerConfig, McpOAuthCredentialPool, McpOAuthCredentialSource,
+    McpOAuthHttpClient, McpOAuthProtectedTokenStore, McpPkceLoopbackCallbackListenerFactory,
+    McpRoute, McpServerConfig, McpSseClient, McpSseServerConfig, OpenAiCompatibleChatModel,
+    SqliteRuntimeStateStore, StaticCompatibilityCatalog, StaticFeishuCallbackSecretResolver,
+    StubChatModel,
 };
 use zen_agent_app::{
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
@@ -812,11 +812,41 @@ impl ControlPlaneGrpc {
         let mcp_authorization_store = Arc::new(provider_profiles.clone());
         let mcp_oauth_device_store = Arc::new(provider_profiles.clone());
         let mcp_oauth_pkce_store = Arc::new(provider_profiles.clone());
-        let mcp_oauth_token_store = Arc::new(McpOAuthProtectedTokenStore::new(
-            InMemoryProtectedSecretBackend::default(),
-        ));
+        let mcp_oauth_token_store = Arc::new(McpOAuthProtectedTokenStore::production());
         let mcp_oauth_workflow = Arc::new(McpOAuthHttpClient::new(5, 10, 65536)?);
-        let credential_pool = Arc::new(credential_pool_from_config(config, &mcp_report.configs)?);
+        let credential_pool = Arc::new(McpOAuthCredentialPool::new(
+            Arc::new(credential_pool_from_config(config, &mcp_report.configs)?),
+            mcp_operator_config_catalog
+                .configs
+                .iter()
+                .filter_map(|mcp| {
+                    mcp.oauth_registration.as_ref().map(|registration| {
+                        let digest = zen_agent_app::digest_mcp_config(mcp);
+                        Ok(McpOAuthCredentialSource {
+                            credential_ref: CredentialReference::new(format!(
+                                "mcp.oauth.{}",
+                                mcp.server_id
+                            ))?,
+                            workspace_id: zen_agent_app::build_bootstrap_workspace(),
+                            server_id: zen_agent_domain::McpServerId::new(mcp.server_id.clone())?,
+                            config_digest: digest.trim_start_matches("sha256:").to_owned(),
+                            transport: if mcp.transport == "sse" {
+                                zen_agent_domain::SourceTransport::Sse
+                            } else {
+                                zen_agent_domain::SourceTransport::Http
+                            },
+                            enabled: mcp.enabled,
+                            registration: registration.clone(),
+                        })
+                    })
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?,
+            mcp_oauth_device_store.clone(),
+            mcp_authorization_store.clone(),
+            mcp_oauth_token_store.clone(),
+            Arc::new(provider_profiles.clone()),
+            Arc::new(provider_profiles.clone()),
+        )?);
         let http_client = Arc::new(McpHttpClient::new(
             mcp_report
                 .configs

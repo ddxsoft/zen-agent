@@ -96,7 +96,7 @@ pub(crate) fn snapshot_for_invalid_mcp_config(
     }
 }
 
-pub(crate) fn digest_mcp_config(config: &McpOperatorConfigInput) -> String {
+pub fn digest_mcp_config(config: &McpOperatorConfigInput) -> String {
     let value = serde_json::json!({
         "server_id": config.server_id,
         "display_name": config.display_name,

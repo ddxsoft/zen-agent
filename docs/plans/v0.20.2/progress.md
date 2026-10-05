@@ -9,11 +9,11 @@
 | 3 | Streamable HTTP | 完成 | RED: 严格互通 3 失败、取消恢复 1 失败；GREEN: interop 4、HTTP 6、router 2、operator 36、resource 2、session routing 3；共用 parser/分页及 adapter lib 50 通过 |
 | 4 | legacy SSE | 完成 | RED: 标准持续 GET 超时失败；GREEN: SSE 7、HTTP 6、HTTP interop 4、router 2；service cargo check 通过 |
 | 5 | OAuth 生命周期 | 完成 | RED: PKCE 长度、refresh 保留、真实过期、并发刷新、失上下文、撤销 pending；GREEN: app 授权 20、operator 36、OAuth HTTP 8、token 3、SQLite 10、expiry 1 |
-| 6 | OAuth 生产装配 | 进行中 | 修复前 credential 5 项通过，未覆盖 service 装配 |
-| 7 | stdio 会话闭环 | 待执行 | 尚无生产 end-to-end 验收 |
+| 6 | OAuth 生产装配 | 完成 | RED: 默认授权头缺失 / SSE OAuth 被拒绝；GREEN: config 26、credential 6、token 3、原生 Windows keyring 1、service check |
+| 7 | stdio 会话闭环 | 进行中 | 本机 Docker daemon 未启动；live 验证不可用 |
 | 8 | 回归 / 操作指南 | 待执行 | 修复前 19 套件 155 项，仅作为基线 |
 
-发行状态：release_ready=false。OS 凭据库与 Docker live 验证尚未执行。
+发行状态：release_ready=false。Windows 原生凭据库重建恢复已通过并清理测试条目；Docker daemon 不可连接，live 验证不可用。
 
 Task 1 自审：完整 Schema 通过三个模型入口；旧数据缺 raw_json_schema 仍反序列化；超限 / 无效 Schema 拒绝；持久目录按字节拒绝超限而不截断 JSON；精确白名单与信任门禁保留。`cargo fmt --all` 因 Windows os error 206 命令过长失败，已改逐文件 rustfmt 并通过 diff whitespace 检查。
 
@@ -24,3 +24,5 @@ Task 3 自审：完整握手 / 通知 / session 与版本头；JSON 和 CRLF 分
 Task 4 自审：每服务器独立 GET 接收任务，不等待 EOF；POST 只发送并接受 202；握手、关联请求、通知、完整分页使用共用验证；分块 LF/CRLF 与 UTF-8 parser；待回复表有界、取消及超时清理、close 中止接收任务；同源 endpoint 且禁重定向；GET/POST 均取当前凭据。测试保持 GET 不断开，空闲超过 request_timeout 后仍成功；撤销环境凭据后未发送 POST；跨源 endpoint 不发送。生产 service SSE 接入精确 header_bindings 和 CredentialPool，后续 Task 6 继续接 OAuth 持久令牌。
 
 Task 5 自审：32 字节 CSPRNG / S256；provider expiry 原样持久化，拒绝非正 / 溢出 lifetime；无新 refresh 保留旧值；绑定锁内复查实现并发合并，撤销与授权完成共用锁；撤销同时失效 pending，配置 / 信任变更在 token 写入前复查；失 token / pending 上下文不能伪装已授权；暂时失败保留 token，invalid_grant 删除并撤销；设备上下文有界并在终态删除。检查入口记录 blocked，工具 / 资源入口阻止发送。
+
+Task 6 自审：service 采用 production 系统凭据库，无内存回退；OAuth 默认独占 Authorization Bearer 绑定，显式冲突拒绝；HTTP/SSE 共享动态 pool，每次读取当前 metadata/config/信任/启用状态/授权/expiry，并在受保护 token 读取后复查授权。测试 pool 在授权前创建、授权后真实 HTTP 握手携带 Bearer、重建 pool 可解析、配置漂移和信任撤销拒绝、授权撤销后无新请求。原生 keyring 唯一测试条目跨实例恢复通过且已删除。

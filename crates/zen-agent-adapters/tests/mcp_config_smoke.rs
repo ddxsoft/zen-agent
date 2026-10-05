@@ -229,6 +229,13 @@ grant_policy = "device_authorization"
     assert_eq!(oauth.client_id, "zen-agent-cli");
     assert_eq!(oauth.scopes, vec!["mcp.read".to_owned()]);
     assert_eq!(oauth.grant_policy, "device_authorization");
+    assert_eq!(report.configs[0].header_bindings.len(), 1);
+    assert_eq!(report.configs[0].header_bindings[0].name, "Authorization");
+    assert_eq!(report.configs[0].header_bindings[0].value_format, "bearer");
+    assert_eq!(
+        report.configs[0].header_bindings[0].credential_ref,
+        "mcp.oauth.docs_http"
+    );
     assert!(!format!("{oauth:?}").contains("CLIENT_SECRET_M2_SENTINEL"));
     Ok(())
 }
@@ -271,17 +278,38 @@ grant_policy = "authorization_code_pkce"
 }
 
 #[test]
+fn sse_oauth_gets_a_protected_bearer_binding() -> Result<()> {
+    let dir = tempdir()?;
+    fs::write(
+        dir.path().join("sse.toml"),
+        r#"
+server_id = "docs_sse"
+transport = "sse"
+endpoint_url = "https://mcp.example/events"
+read_only = true
+[oauth]
+issuer = "https://issuer.example"
+client_id = "zen-agent-cli"
+scopes = ["mcp.read"]
+grant_policy = "authorization_code_pkce"
+"#,
+    )?;
+    let report = load_mcp_server_configs_from_dir(dir.path())?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(
+        report.configs[0].header_bindings[0].credential_ref,
+        "mcp.oauth.docs_sse"
+    );
+    Ok(())
+}
+
+#[test]
 fn mcp_config_loader_rejects_oauth_registration_outside_http_or_with_secrets() -> Result<()> {
     let dir = tempdir()?;
     let mcp_dir = dir.path().join(".zen-agent").join("mcp");
     fs::create_dir_all(&mcp_dir)?;
     for (file_name, transport, extra) in [
         ("stdio-oauth.toml", "stdio", "command = \"node\"\n"),
-        (
-            "sse-oauth.toml",
-            "sse",
-            "endpoint_url = \"https://mcp.example.test/events\"\n",
-        ),
         (
             "client-secret.toml",
             "http",
@@ -305,7 +333,7 @@ fn mcp_config_loader_rejects_oauth_registration_outside_http_or_with_secrets() -
     let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
 
     assert!(report.configs.is_empty());
-    assert_eq!(report.errors.len(), 4);
+    assert_eq!(report.errors.len(), 3);
     let rendered_errors = format!("{:?}", report.errors);
     assert!(!rendered_errors.contains("CLIENT_SECRET_M2_SENTINEL"));
     Ok(())

@@ -22,6 +22,30 @@ const REPLACEMENT_ACCESS_SENTINEL: &str = "ACCESS_TOKEN_REPLACEMENT_SENTINEL";
 const REFRESH_SENTINEL: &str = "REFRESH_TOKEN_SENTINEL";
 
 #[tokio::test]
+#[ignore = "writes only a uniquely named test credential to the native OS keyring"]
+async fn native_keyring_survives_store_reconstruction() -> Result<()> {
+    let mut binding = sample_binding(CONFIG_DIGEST)?;
+    binding.server_id = McpServerId::new(format!("native_{}", uuid::Uuid::new_v4().simple()))?;
+    let first = McpOAuthProtectedTokenStore::production();
+    first
+        .store_tokens(
+            &binding,
+            McpOAuthTokenMaterial::new(
+                ACCESS_SENTINEL.into(),
+                Some(REFRESH_SENTINEL.into()),
+                None,
+            )?,
+        )
+        .await?;
+    let recovered = McpOAuthProtectedTokenStore::production()
+        .resolve_access_token(&binding)
+        .await;
+    first.delete_tokens(&binding).await?;
+    assert_eq!(recovered?.unwrap().expose_secret(), ACCESS_SENTINEL);
+    Ok(())
+}
+
+#[tokio::test]
 async fn protected_token_store_round_trips_exact_binding_replaces_and_deletes() -> Result<()> {
     let backend = InMemoryProtectedSecretBackend::default();
     let store = McpOAuthProtectedTokenStore::new(backend.clone());

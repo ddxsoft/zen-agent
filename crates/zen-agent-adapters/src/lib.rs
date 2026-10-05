@@ -27,6 +27,8 @@ mod mcp_config;
 #[cfg(feature = "full")]
 mod mcp_http;
 #[cfg(feature = "full")]
+mod mcp_oauth_credential_pool;
+#[cfg(feature = "full")]
 mod mcp_oauth_http;
 #[cfg(feature = "full")]
 mod mcp_oauth_token_store;
@@ -114,6 +116,8 @@ pub use mcp_config::{
 };
 #[cfg(feature = "full")]
 pub use mcp_http::{McpHttpClient, McpHttpServerConfig};
+#[cfg(feature = "full")]
+pub use mcp_oauth_credential_pool::{McpOAuthCredentialPool, McpOAuthCredentialSource};
 #[cfg(feature = "full")]
 pub use mcp_oauth_http::{
     McpOAuthDeviceCode, McpOAuthHttpClient, McpOAuthHttpDeviceAuthorizationStart,

@@ -527,7 +527,8 @@ pub use mcp::authorization::{
     McpAuthorizationStatusSnapshot, McpPkceAuthorizationStartOperatorResult, McpPkceCallbackInput,
 };
 pub use mcp::operator::{
-    McpOperatorConfigCatalogInput, McpOperatorConfigErrorInput, McpOperatorConfigInput,
+    digest_mcp_config, McpOperatorConfigCatalogInput, McpOperatorConfigErrorInput,
+    McpOperatorConfigInput,
 };
 pub use mcp::resource_read::{read_mcp_resource, ReadMcpResourceRequest};
 pub use mcp::snapshot::{
