@@ -26,6 +26,7 @@ fn availability_has_fixed_precedence_and_ordered_secondary_reasons() {
     let result = evaluate_skill_availability(SkillAvailabilityEvaluationInput {
         package_disabled: true,
         scan_blocked: true,
+        budget_blocked: true,
         setup_required: true,
         required_tool_missing: true,
         required_runtime_missing: true,

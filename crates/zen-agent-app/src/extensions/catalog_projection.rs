@@ -366,6 +366,10 @@ pub(crate) fn assemble_skill_catalog_projection_with_environment(
         let missing_requirement_kinds = admission.missing_kinds.clone();
         let setup_required =
             admission.posture == super::skill_admission::SkillAdmissionPosture::Setup;
+        let budget_blocked = admission
+            .reason_codes
+            .iter()
+            .any(|code| code == "budget_blocked");
         let mut readiness_input = readiness_summary(
             package_disabled,
             &package.scan.verdict,
@@ -373,6 +377,14 @@ pub(crate) fn assemble_skill_catalog_projection_with_environment(
             missing_requirement_kinds,
             missing_requirement_names,
         );
+        if admission.posture == super::skill_admission::SkillAdmissionPosture::Blocked {
+            readiness_input.posture = "blocked".to_owned();
+            if budget_blocked {
+                readiness_input
+                    .reason_codes
+                    .push(SkillReasonCode::BudgetBlocked);
+            }
+        }
         if matches!(
             admission.posture,
             super::skill_admission::SkillAdmissionPosture::Fallback
@@ -399,6 +411,11 @@ pub(crate) fn assemble_skill_catalog_projection_with_environment(
             format!("{} is disabled.", package.metadata.name)
         } else if package.scan.verdict == SkillPackageScanVerdict::Block {
             format!("{} is blocked by scan.", package.metadata.name)
+        } else if budget_blocked {
+            format!(
+                "{} exceeds its fixed context budget.",
+                package.metadata.name
+            )
         } else if setup_required {
             format!("{} requires setup.", package.metadata.name)
         } else if !super::skill_admission::model_candidate_allowed(&admission.decision) {
@@ -437,6 +454,7 @@ pub(crate) fn assemble_skill_catalog_projection_with_environment(
                 availability_input: SkillAvailabilityEvaluationInput {
                     package_disabled,
                     scan_blocked: package.scan.verdict == SkillPackageScanVerdict::Block,
+                    budget_blocked,
                     setup_required,
                     required_tool_missing: admission.reason_codes.iter().any(|code| {
                         code == "missing_required_tool" || code == "missing_required_toolset"

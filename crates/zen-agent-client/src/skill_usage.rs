@@ -516,6 +516,7 @@ fn known_reason(value: &str) -> bool {
     matches!(
         value,
         "blocked_scan"
+            | "budget_blocked"
             | "context_budget"
             | "disabled"
             | "fallback_tool_available"

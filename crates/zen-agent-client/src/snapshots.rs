@@ -2992,6 +2992,7 @@ skill_catalog_wire_enum!(SkillCatalogAvailability {
 skill_catalog_wire_enum!(SkillCatalogReasonCode {
     PackageDisabled => "skill.catalog.package_disabled",
     ScanBlocked => "skill.catalog.scan_blocked",
+    BudgetBlocked => "skill.catalog.budget_blocked",
     ScanWarning => "skill.catalog.scan_warning",
     SetupRequired => "skill.catalog.setup_required",
     RequiredToolMissing => "skill.catalog.required_tool_missing",

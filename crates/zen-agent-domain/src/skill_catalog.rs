@@ -21,6 +21,7 @@ macro_rules! string_code {
 string_code!(SkillReasonCode {
     PackageDisabled => "skill.catalog.package_disabled",
     ScanBlocked => "skill.catalog.scan_blocked",
+    BudgetBlocked => "skill.catalog.budget_blocked",
     ScanWarning => "skill.catalog.scan_warning",
     SetupRequired => "skill.catalog.setup_required",
     RequiredToolMissing => "skill.catalog.required_tool_missing",
@@ -189,6 +190,7 @@ fn source_precedence(kind: &SkillPackageSourceKind) -> u8 {
 pub struct SkillAvailabilityEvaluationInput {
     pub package_disabled: bool,
     pub scan_blocked: bool,
+    pub budget_blocked: bool,
     pub setup_required: bool,
     pub required_tool_missing: bool,
     pub required_runtime_missing: bool,
@@ -219,6 +221,12 @@ pub fn evaluate_skill_availability(
         )
     } else if input.scan_blocked {
         reason_codes.push(SkillReasonCode::ScanBlocked);
+        (
+            SkillAvailability::Blocked,
+            SkillActionReasonCode::InspectPackage,
+        )
+    } else if input.budget_blocked {
+        reason_codes.push(SkillReasonCode::BudgetBlocked);
         (
             SkillAvailability::Blocked,
             SkillActionReasonCode::InspectPackage,

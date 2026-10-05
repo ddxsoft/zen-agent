@@ -31,7 +31,22 @@ pub fn evaluate_skill_admission(
     env: &SkillRuntimeEnvironmentSnapshot,
     policy: &SkillAttachmentPolicy,
 ) -> SkillAdmissionSnapshot {
-    let decision = evaluate_skill_package_attachment(package.clone(), env, policy);
+    let mut decision = evaluate_skill_package_attachment(package.clone(), env, policy);
+    if let SkillAttachmentDecision::Attach(attachment) = &decision {
+        if super::skill_preview::project_skill_preview_budget(package).posture
+            == zen_agent_domain::SkillAttachmentBudgetPosture::Blocked
+        {
+            decision = SkillAttachmentDecision::Skip(
+                super::skill_attachment_evaluator::SkippedSkillAttachment {
+                    skill_name: attachment.skill_name.clone(),
+                    skill_version_id: attachment.skill_version_id.clone(),
+                    source: attachment.source.clone(),
+                    reason_code: "budget_blocked".to_owned(),
+                    reason: "skill package exceeds its fixed context budget".to_owned(),
+                },
+            );
+        }
+    }
     let (posture, reason_codes) = match &decision {
         SkillAttachmentDecision::Attach(_)
             if package.scan.verdict == SkillPackageScanVerdict::Warn =>
@@ -42,7 +57,7 @@ pub fn evaluate_skill_admission(
         SkillAttachmentDecision::Skip(skipped) => {
             let posture = match skipped.reason_code.as_str() {
                 "disabled" => SkillAdmissionPosture::Disabled,
-                "blocked_scan" => SkillAdmissionPosture::Blocked,
+                "blocked_scan" | "budget_blocked" => SkillAdmissionPosture::Blocked,
                 "missing_required_toolset" | "missing_required_tool" | "setup_needed" => {
                     SkillAdmissionPosture::Setup
                 }

@@ -224,6 +224,99 @@ async fn disabled_package_is_absent_from_actual_model_available_index() -> Resul
 }
 
 #[tokio::test]
+async fn daily_skill_fixed_package_budget_blocks_every_admission_entry() -> Result<()> {
+    use zen_agent_app::{
+        GetSessionSkillUsageRequest, PrepareSkillUseRequest, RuntimeBuilder,
+        SessionSkillOperatorSource, SkillUsageAction, SkillUsageAdmission, SkillUsageLastTurn,
+        SkillUseOutcome,
+    };
+    let temp = tempfile::tempdir()?;
+    let package = temp.path().join("skills/budget");
+    std::fs::create_dir_all(&package)?;
+    std::fs::write(package.join("SKILL.md"), format!("---\nname: skill.fixed-budget\ndescription: Budget fixture.\nversion: 1.0.0\ncategory: test\n---\n{}\n", "Safe guidance. ".repeat(1500)))?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(
+        temp.path().join("profile"),
+        temp.path().join("skills"),
+    );
+    let model = SkillIndexCaptureModel::default();
+    let app = RuntimeBuilder::sqlite_defaults()
+        .with_database_url("sqlite::memory:")
+        .with_workspace_root(temp.path().to_path_buf())
+        .with_skill_daily_use_ui_enabled(true)
+        .build_with_chat_model_and_extension_catalog(model.clone(), catalog)
+        .await?;
+    let session = app.session().start_session().await?;
+    let review = app
+        .extensions()
+        .prepare_skill_use(PrepareSkillUseRequest {
+            session_id: session.session_id.clone(),
+            skill_name: "skill.fixed-budget".into(),
+            operator_source: SessionSkillOperatorSource::Api,
+        })
+        .await?;
+    assert_eq!(review.outcome, SkillUseOutcome::Blocked);
+    assert!(review
+        .reason_codes
+        .iter()
+        .any(|code| code == "skill.preview.budget_blocked"));
+    assert!(review.proposal_id.is_none());
+    let request = GetSessionSkillUsageRequest {
+        session_id: session.session_id.clone(),
+        page_size: 100,
+        page_token: None,
+        refresh: true,
+    };
+    let usage = app
+        .extensions()
+        .get_session_skill_usage(request.clone())
+        .await?;
+    let item = usage
+        .items
+        .iter()
+        .find(|item| item.skill_name == "skill.fixed-budget")
+        .unwrap();
+    assert_eq!(item.admission, SkillUsageAdmission::Blocked);
+    assert_eq!(item.primary_action, SkillUsageAction::Inspect);
+    let catalog = app
+        .extensions()
+        .list_skill_catalog(ListSkillCatalogRequest { refresh: true })
+        .await?;
+    let entry = catalog
+        .entries()
+        .iter()
+        .find(|entry| entry.identity().stable_name() == "skill.fixed-budget")
+        .unwrap();
+    assert_eq!(entry.availability(), &SkillAvailability::Blocked);
+    assert_eq!(entry.readiness().posture(), "blocked");
+    assert!(entry
+        .reason_codes()
+        .iter()
+        .any(|code| code.as_str() == "skill.catalog.budget_blocked"));
+    app.session()
+        .submit_prompt_with_skills(
+            session.session_id.clone(),
+            "Summarize briefly.".into(),
+            vec!["skill.fixed-budget".into()],
+        )
+        .await?;
+    assert!(!model
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|message| message.content.contains("skill.fixed-budget")));
+    let usage = app.extensions().get_session_skill_usage(request).await?;
+    let item = usage
+        .items
+        .iter()
+        .find(|item| item.skill_name == "skill.fixed-budget")
+        .unwrap();
+    assert_eq!(item.last_turn, SkillUsageLastTurn::Skipped);
+    assert_eq!(item.last_turn_reason_codes, ["budget_blocked"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn lifecycle_active_body_is_checked_before_prompt_attachment() -> Result<()> {
     use zen_agent_ports::SkillRegistryStorePort;
     let temp = tempfile::tempdir()?;
