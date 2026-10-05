@@ -891,6 +891,9 @@ where
         }
         ChatSlashCommand::SkillUse(name) => {
             state.pending_skill_feedback = None;
+            if !check_skill_review_tool_approval(state, stderr).await? {
+                return Ok(false);
+            }
             match zen_agent_client::prepare_skill_use(
                 state.endpoint.clone(),
                 zen_agent_client::PrepareSkillUseRequest {
@@ -902,20 +905,19 @@ where
             .await
             {
                 Ok(review) => {
+                    // Recheck after prepare so an approval arriving during the request
+                    // cannot open a confirmable local review.
+                    if !check_skill_review_tool_approval(state, stderr).await? {
+                        return Ok(false);
+                    }
                     stderr
                         .write_all(
                             crate::commands::skill_usage::format_skill_use_review(&review)
                                 .as_bytes(),
                         )
                         .await?;
-                    if state.latest_approval_request_id.is_none()
-                        && load_pending_approval(&state.endpoint, &state.session_id)
-                            .await?
-                            .is_none()
-                    {
-                        state.pending_skill_review =
-                            crate::skill_review::PendingSkillReview::from_review(&review);
-                    }
+                    state.pending_skill_review =
+                        crate::skill_review::PendingSkillReview::from_review(&review);
                     if state.pending_skill_review.is_some() {
                         stderr.write_all(b"/skill confirm to use from the next turn; /cancel to close; /skill reject to reject.\n").await?;
                     }
@@ -1369,6 +1371,32 @@ async fn load_pending_approval(
             None
         }
     }))
+}
+
+async fn check_skill_review_tool_approval<E>(
+    state: &ChatRuntimeState,
+    stderr: &mut E,
+) -> Result<bool>
+where
+    E: AsyncWrite + Unpin,
+{
+    let pending = if state.latest_approval_request_id.is_some() {
+        Ok(true)
+    } else {
+        load_pending_approval(&state.endpoint, &state.session_id)
+            .await
+            .map(|approval| approval.is_some())
+    };
+    let message: &[u8] = match pending {
+        Ok(false) => return Ok(true),
+        Ok(true) => b"A tool approval is pending; resolve it before reviewing a skill.\n",
+        Err(_) => {
+            b"skill review unavailable: pending tool approvals could not be checked; try again.\n"
+        }
+    };
+    stderr.write_all(message).await?;
+    stderr.flush().await?;
+    Ok(false)
 }
 
 fn assistant_delta_text(event: &zen_agent_client::RuntimeEventSnapshot) -> Option<String> {

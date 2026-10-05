@@ -653,6 +653,7 @@ async fn daily_skill_chat_other_approval_prevents_skill_confirmation() -> anyhow
     assert!(!reply.approval_request_id.is_empty());
     let mut reader = VecChatLineReader::from_lines([
         "/skill use skill.safe-execution",
+        "/skill use skill.cli-second",
         "/skill confirm",
         "/quit",
     ]);
@@ -672,6 +673,10 @@ async fn daily_skill_chat_other_approval_prevents_skill_confirmation() -> anyhow
     let current =
         zen_agent_client::get_session_skill_state(endpoint.clone(), session.clone()).await?;
     assert!(current.active.is_empty());
+    assert!(
+        current.pending.is_empty(),
+        "pending tool approval must prevent creating skill proposals"
+    );
     assert_eq!(current.revision, 0);
     let diagnostics =
         zen_agent_client::get_session_diagnostics(endpoint.clone(), session, 0, 8).await?;
@@ -681,6 +686,10 @@ async fn daily_skill_chat_other_approval_prevents_skill_confirmation() -> anyhow
     assert_eq!(approval.approval_request_id, reply.approval_request_id);
     assert_eq!(approval.approval_state.to_lowercase(), "pending");
     assert!(String::from_utf8_lossy(&err).contains("no current skill review"));
+    let messages = String::from_utf8_lossy(&err);
+    assert!(messages.contains("A tool approval is pending"));
+    assert!(!messages.contains("confirmation_required"));
+    assert!(!messages.contains("/skill confirm to use from the next turn"));
     support::shutdown_test_server(tx, task).await?;
     Ok(())
 }
