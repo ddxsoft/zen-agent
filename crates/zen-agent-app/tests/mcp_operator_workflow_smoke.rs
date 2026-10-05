@@ -2950,3 +2950,110 @@ fn pilot_output(raw_tool_name: &str) -> FakeMcpToolOutput {
         .to_string(),
     }
 }
+
+#[tokio::test]
+async fn daily_skill_admission_tracks_current_mcp_tool_visibility() -> Result<()> {
+    use zen_agent_app::{PrepareSkillUseRequest, SessionSkillOperatorSource, SkillUseOutcome};
+    let temp = tempfile::tempdir()?;
+    let package = temp.path().join("skills/docs");
+    std::fs::create_dir_all(&package)?;
+    std::fs::write(package.join("SKILL.md"), "---\nname: skill.docs\ndescription: MCP dependency fixture\nversion: 1.0.0\ncategory: test\nrequires_tools: [mcp.docs_http.search_docs_0]\n---\nUse the current docs tool.\n")?;
+    let db = format!("sqlite://{}", temp.path().join("runtime.sqlite").display());
+    let store = Arc::new(SqliteRuntimeStateStore::connect(&db).await?);
+    store
+        .upsert_trust_policy(http_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000736",
+            "mcp.docs_http",
+        )?)
+        .await?;
+    let mcp = CountingMcpClient::ready("docs_http");
+    let mut config = oauth_http_operator_config("docs_http", "fixture");
+    config.oauth_registration = None;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(
+        temp.path().join("profile"),
+        temp.path().join("skills"),
+    );
+    let app = RuntimeBuilder::sqlite_defaults()
+        .with_database_url(db)
+        .with_workspace_root(temp.path().to_path_buf())
+        .with_skill_daily_use_ui_enabled(true)
+        .with_mcp_client(mcp.clone())
+        .with_mcp_operator_store(store.clone())
+        .with_external_source_trust_policy_store(store)
+        .with_mcp_operator_config_catalog(McpOperatorConfigCatalogInput {
+            configs: vec![config],
+            errors: vec![],
+        })
+        .build_with_chat_model_and_extension_catalog(zen_agent_adapters::StubChatModel, catalog)
+        .await?;
+    let session = app.session().start_session().await?;
+    let request = PrepareSkillUseRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "skill.docs".into(),
+        operator_source: SessionSkillOperatorSource::Api,
+    };
+    assert_eq!(
+        app.prepare_skill_use_for_test(request.clone())
+            .await?
+            .outcome,
+        SkillUseOutcome::SetupRequired
+    );
+    app.diagnostics()
+        .check_mcp_server_for_operator("docs_http")
+        .await?;
+    assert!(app
+        .list_visible_tools_for_model()
+        .await?
+        .iter()
+        .any(|tool| tool.name == "mcp.docs_http.search_docs_0"));
+    let checks = mcp.initialize_count();
+    let review = app.prepare_skill_use_for_test(request.clone()).await?;
+    assert_eq!(
+        review.outcome,
+        SkillUseOutcome::ConfirmationRequired,
+        "skill admission must see the same current tools as the model"
+    );
+    assert!(review.missing_requirement_names.is_empty());
+    assert_eq!(
+        mcp.initialize_count(),
+        checks,
+        "readiness must read the snapshot without reconnecting"
+    );
+    assert_eq!(
+        mcp.invoke_count(),
+        0,
+        "skill prepare must not execute MCP tools"
+    );
+    app.extensions()
+        .disable_mcp_server_for_operator("docs_http".into(), None)
+        .await?;
+    assert!(!app
+        .list_visible_tools_for_model()
+        .await?
+        .iter()
+        .any(|tool| tool.name == "mcp.docs_http.search_docs_0"));
+    assert_eq!(
+        app.prepare_skill_use_for_test(request).await?.outcome,
+        SkillUseOutcome::SetupRequired
+    );
+    let confirmation = app
+        .confirm_skill_use_for_test(zen_agent_app::ConfirmSkillUseRequest {
+            session_id: review.session_id.clone(),
+            skill_name: review.skill_name.clone(),
+            proposal_id: review.proposal_id.unwrap(),
+            expected_revision: review.expected_revision,
+            operator_source: SessionSkillOperatorSource::Api,
+        })
+        .await?;
+    assert!(!matches!(
+        confirmation.outcome,
+        SkillUseOutcome::Attached | SkillUseOutcome::AlreadyAttached
+    ));
+    assert_eq!(confirmation.state.revision(), 0);
+    assert!(
+        confirmation.state.active().is_empty(),
+        "old MCP readiness cannot authorize an attachment after disable"
+    );
+    assert_eq!(mcp.invoke_count(), 0);
+    Ok(())
+}

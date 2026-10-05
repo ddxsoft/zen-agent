@@ -400,8 +400,18 @@ impl ExtensionService {
             resolve_visible_tools, runtime_visible_tool_sandbox_capabilities,
             VisibleToolResolverContext,
         };
+        let mut tools = self.deps.tools.list_tools(ToolSpecQuery::all()).await?;
+        if self.mcp_catalog_projection_enabled() {
+            tools.retain(|tool| tool.source != zen_agent_domain::ToolSource::Mcp);
+            tools = super::tool::merge_registry_tools_with_snapshot(
+                tools,
+                self.deps.tools.list_conflicts().await?,
+                self.project_current_mcp_registry_tools().await?,
+            )
+            .0;
+        }
         Ok(resolve_visible_tools(
-            self.deps.tools.list_tools(ToolSpecQuery::all()).await?,
+            tools,
             VisibleToolResolverContext {
                 model_supports_tools: self.deps.model_supports_tools,
                 sandbox_capabilities: runtime_visible_tool_sandbox_capabilities(),

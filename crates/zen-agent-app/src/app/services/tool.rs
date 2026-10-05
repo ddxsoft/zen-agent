@@ -2671,7 +2671,7 @@ fn is_secret_like_key(key: &str) -> bool {
         .any(|needle| key.contains(needle))
 }
 
-fn merge_registry_tools_with_snapshot(
+pub(crate) fn merge_registry_tools_with_snapshot(
     mut registry_tools: Vec<ToolSpec>,
     mut conflicts: Vec<ToolRegistryConflict>,
     projection: crate::mcp::catalog_projection::McpSnapshotRegistryProjection,
