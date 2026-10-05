@@ -155,7 +155,10 @@ impl ScrollbackStore {
     }
 
     fn replace_tail(&mut self, block_index: usize, incoming: ConversationBlock) -> StoreChange {
-        if uses_rich_markdown(&incoming) && self.rich.by_block.contains_key(incoming.block_id()) {
+        if uses_rich_markdown(&incoming)
+            && !incoming.safe_text().is_empty()
+            && self.rich.by_block.contains_key(incoming.block_id())
+        {
             return self.replace_tail_rich(block_index, incoming);
         }
         self.rich.by_block.remove(incoming.block_id());
