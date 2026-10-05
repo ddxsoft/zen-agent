@@ -6,6 +6,40 @@ pub use event::*;
 pub use event_loop::*;
 pub use sequence::*;
 
+pub async fn run_supervised_runtime<D, R>(
+    mut driver: RuntimeDriver<D, R>,
+    mut terminal_task: tokio::task::JoinHandle<std::io::Result<()>>,
+    timer_task: tokio::task::JoinHandle<()>,
+    stopped: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> anyhow::Result<RuntimeStats>
+where
+    D: EffectDispatcher,
+    R: RuntimeRenderer,
+    R::Error: std::error::Error + Send + Sync + 'static,
+{
+    let mut terminal_joined = false;
+    let result = tokio::select! {
+        result = driver.run_until_exit() => result.map_err(anyhow::Error::new),
+        result = &mut terminal_task => {
+            terminal_joined = true;
+            match result {
+                Ok(Ok(())) => Ok(driver.stats()),
+                Ok(Err(error)) => Err(error.into()),
+                Err(error) => Err(error.into()),
+            }
+        }
+    };
+    stopped.store(true, std::sync::atomic::Ordering::Release);
+    // Closing bounded receivers releases a producer blocked in send before joining it.
+    drop(driver);
+    timer_task.abort();
+    let _ = timer_task.await;
+    if !terminal_joined {
+        let _ = terminal_task.await;
+    }
+    result
+}
+
 use tokio::sync::{mpsc, watch};
 
 use crate::app::{Action, TerminalAction};

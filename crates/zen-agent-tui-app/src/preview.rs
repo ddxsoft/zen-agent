@@ -191,11 +191,7 @@ async fn run_preview_runtime(
     let terminal_task =
         start_terminal_producer(ingress.clone(), &ACTION_REGISTRY, Arc::clone(&stopped));
     let timer_task = start_timer_producer(ingress, Arc::clone(&stopped));
-    let result = driver.run_until_exit().await.map_err(Into::into);
-    stopped.store(true, Ordering::Release);
-    let _ = terminal_task.await;
-    let _ = timer_task.await;
-    result
+    crate::runtime::run_supervised_runtime(driver, terminal_task, timer_task, stopped).await
 }
 
 fn start_terminal_producer(
