@@ -1,8 +1,54 @@
 use zen_agent_presentation::{
-    bound_tool_result_text, restricted_omitted_marker, truncate_utf8_prefix, truncate_utf8_suffix,
-    ProjectionWarning, RestrictedReasonCode, Sensitivity, TOOL_RESULT_HEAD_BYTES,
-    TOOL_RESULT_MAX_BYTES,
+    bound_tool_result_text, redact_conversation_text, redact_operator_text,
+    restricted_omitted_marker, truncate_utf8_prefix, truncate_utf8_suffix, ProjectionWarning,
+    RestrictedReasonCode, Sensitivity, TOOL_RESULT_HEAD_BYTES, TOOL_RESULT_MAX_BYTES,
 };
+
+#[test]
+fn conversation_policy_preserves_field_discussion_and_ordinary_urls() {
+    for text in [
+        "How should password reset work?",
+        "Configure api_key and secret fields.",
+        "https://localhost:8080/path",
+        "postgres://localhost:5432",
+        "Unicode 密码 😀",
+    ] {
+        assert_eq!(redact_conversation_text(text), (text.into(), false));
+    }
+    assert_eq!(
+        redact_operator_text("Explain password and api_key"),
+        ("REDACTED".into(), true)
+    );
+}
+
+#[test]
+fn conversation_policy_masks_credential_values_and_is_idempotent() {
+    for text in [
+        "API_KEY = real-value",
+        "password: 'real-value with spaces'",
+        "secret=real-value&scope=read",
+        r#"{"items":[{"Password":"real-value","note":"keep visible"}]}"#,
+        "Authorization: BEARER real-value",
+        "https://user:real-value@host/path",
+        "sk-real-value",
+        "ghp_real-value",
+    ] {
+        let (safe, changed) = redact_conversation_text(text);
+        assert!(changed, "{text}");
+        assert!(!safe.contains("real-value"), "{text}: {safe}");
+        assert_eq!(
+            redact_conversation_text(&safe),
+            (safe.clone(), false),
+            "{text}: {safe}"
+        );
+        if text.contains("keep visible") {
+            assert!(safe.contains("keep visible"));
+        }
+    }
+    let (safe, changed) = redact_conversation_text("ordinary\u{1b}[31m\u{7} text");
+    assert!(changed);
+    assert!(!safe.contains('\u{1b}') && !safe.contains('\u{7}'));
+}
 
 #[test]
 fn utf8_prefix_truncation_never_splits_codepoint() {

@@ -163,8 +163,8 @@ pub fn safe_skill_metadata(value: &str) -> String {
     crate::truncate_utf8_prefix(&clean, 1024).0.to_owned()
 }
 pub fn operator_safe_skill_review(
-    value: &zen_agent_client::SkillUseReviewSnapshot,
-) -> zen_agent_client::SkillUseReviewSnapshot {
+    value: &zen_agent_client::snapshots::SkillUseReviewSnapshot,
+) -> zen_agent_client::snapshots::SkillUseReviewSnapshot {
     let mut value = value.clone();
     value.purpose = safe_skill_metadata(&value.purpose);
     value.source = safe_skill_metadata(&value.source);
@@ -182,8 +182,8 @@ pub fn operator_safe_skill_review(
     value
 }
 pub fn operator_safe_skill_usage(
-    value: &zen_agent_client::SessionSkillUsageSnapshot,
-) -> zen_agent_client::SessionSkillUsageSnapshot {
+    value: &zen_agent_client::snapshots::SessionSkillUsageSnapshot,
+) -> zen_agent_client::snapshots::SessionSkillUsageSnapshot {
     let mut value = value.clone();
     for item in &mut value.items {
         item.display_name = safe_skill_metadata(&item.display_name);
@@ -206,7 +206,7 @@ pub fn operator_safe_skill_usage(
     value
 }
 pub fn project_skill_use_review(
-    review: &zen_agent_client::SkillUseReviewSnapshot,
+    review: &zen_agent_client::snapshots::SkillUseReviewSnapshot,
     session: &mut ProjectionSession,
 ) -> PresentationDocument {
     let review = operator_safe_skill_review(review);
@@ -253,10 +253,10 @@ pub fn project_skill_use_review(
     }
 }
 pub fn project_skill_usage(
-    usage: &zen_agent_client::SessionSkillUsageSnapshot,
+    usage: &zen_agent_client::snapshots::SessionSkillUsageSnapshot,
     session: &mut ProjectionSession,
 ) -> PresentationDocument {
-    use zen_agent_client::{
+    use zen_agent_client::snapshots::{
         SkillUsageLastTurn as Turn, SkillUsageSelection as Selection,
         SkillUsageSourceKind as Source, SkillUsageSourceScope as Scope,
     };

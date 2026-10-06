@@ -1,3 +1,9 @@
+// Presentation consumes these DTOs through the snapshot-only boundary.
+pub use crate::skill_usage::{
+    SessionSkillUsageSnapshot, SkillUsageLastTurn, SkillUsageSelection, SkillUsageSourceKind,
+    SkillUsageSourceScope, SkillUseReviewSnapshot,
+};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ControlPlaneStatusSnapshot {
     pub service_name: String,

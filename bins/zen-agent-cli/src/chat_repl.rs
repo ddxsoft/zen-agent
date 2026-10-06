@@ -488,6 +488,8 @@ where
 
     let mut wrote_output = false;
     let mut saw_delta = false;
+    let mut accumulated = String::new();
+    let mut visible = String::new();
     let mut highest_sequence_no = before.runtime_event_count;
 
     while reply
@@ -526,7 +528,16 @@ where
             highest_sequence_no = highest_sequence_no.max(event.sequence_no);
 
             if let Some(delta_text) = assistant_delta_text(&event) {
-                stdout.write_all(delta_text.as_bytes()).await?;
+                if let Some(full) = json_field(&event.payload_json, "accumulated_text") {
+                    accumulated = full;
+                } else {
+                    accumulated.push_str(&delta_text);
+                }
+                let safe = zen_agent_presentation::redact_conversation_stream_text(&accumulated).0;
+                stdout
+                    .write_all(safe.strip_prefix(&visible).unwrap_or(&safe).as_bytes())
+                    .await?;
+                visible = safe;
                 saw_delta = true;
                 wrote_output = true;
             }
@@ -538,7 +549,10 @@ where
             if let Some(terminal) = crate::model_terminal_output(&event) {
                 if !saw_delta {
                     if let Some(partial_text) = preserved_partial_text(&event) {
-                        stdout.write_all(partial_text.as_bytes()).await?;
+                        let safe =
+                            zen_agent_presentation::redact_conversation_stream_text(&partial_text)
+                                .0;
+                        stdout.write_all(safe.as_bytes()).await?;
                     }
                 }
                 stderr
@@ -563,12 +577,17 @@ where
                     .await?;
             }
 
-            if !saw_delta {
-                if let Some(assistant_text) = completed_assistant_text(&event) {
-                    if !assistant_text.is_empty() {
-                        stdout.write_all(assistant_text.as_bytes()).await?;
-                        wrote_output = true;
+            if let Some(assistant_text) = completed_assistant_text(&event) {
+                let safe = zen_agent_presentation::redact_conversation_text(&assistant_text).0;
+                if !safe.is_empty() {
+                    if !visible.is_empty() && !safe.starts_with(&visible) {
+                        stdout.write_all(b"\n").await?;
                     }
+                    stdout
+                        .write_all(safe.strip_prefix(&visible).unwrap_or(&safe).as_bytes())
+                        .await?;
+                    visible = safe;
+                    wrote_output = true;
                 }
             }
         }
@@ -578,7 +597,8 @@ where
     let reply = reply.expect("submit reply is required to leave the loop");
 
     if !wrote_output && !reply.assistant_text.is_empty() {
-        stdout.write_all(reply.assistant_text.as_bytes()).await?;
+        let safe = zen_agent_presentation::redact_conversation_text(&reply.assistant_text).0;
+        stdout.write_all(safe.as_bytes()).await?;
         wrote_output = true;
     }
 

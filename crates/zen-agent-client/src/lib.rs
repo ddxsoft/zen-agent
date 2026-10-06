@@ -8,6 +8,7 @@ pub mod config;
 pub mod connect;
 pub mod diagnostics;
 pub mod error;
+mod event_details;
 pub mod events;
 pub mod extension;
 pub mod health;

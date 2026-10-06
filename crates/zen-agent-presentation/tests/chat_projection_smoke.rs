@@ -15,6 +15,111 @@ fn event(sequence_no: u64, payload: ChatEventPayload) -> ChatEventInput {
 }
 
 #[test]
+fn conversation_field_name_discussion_remains_visible_in_transcript_and_deltas() {
+    for text in [
+        "How should password reset work?",
+        "Explain the api_key configuration field.",
+        "Discuss secret management best practices.",
+    ] {
+        let snapshot = SessionTranscriptSnapshot {
+            session_id: "s".into(),
+            items: vec![TranscriptItemSnapshot {
+                sequence_no: 1,
+                role: "user".into(),
+                text: text.into(),
+                source_event_type: "UserPromptSubmitted".into(),
+                recorded_at: "now".into(),
+            }],
+            runtime_event_count: 1,
+            last_event_type: "UserPromptSubmitted".into(),
+        };
+        let mut projection = ProjectionSession::new("s");
+        let transcript = project_chat_transcript(&snapshot, &mut projection);
+        assert!(
+            matches!(&transcript.blocks[0],PresentationBlock::UserMessage(block) if block.text==text)
+        );
+        let delta = project_chat_event(
+            &event(
+                2,
+                ChatEventPayload::AssistantDelta {
+                    stream_id: "turn".into(),
+                    accumulated_text: text.into(),
+                },
+            ),
+            &mut projection,
+        );
+        assert!(
+            matches!(&delta.blocks[0],PresentationBlock::AssistantMessage(block) if block.text==text)
+        );
+    }
+}
+
+#[test]
+fn conversation_actual_credentials_stay_hidden_in_accumulated_deltas() {
+    for text in [
+        "api_key=real-key-value",
+        r#"{"nested":{"password":"real-password-value"}}"#,
+        "Authorization: Bearer real-bearer-value",
+        "https://user:real-url-password@host/path",
+        "https://real-url-token@host/path",
+        r#"{"password": {"value": "real-nested-value"}}"#,
+    ] {
+        let mut projection = ProjectionSession::new("s");
+        for (index, end) in text
+            .char_indices()
+            .map(|(index, c)| index + c.len_utf8())
+            .enumerate()
+        {
+            let delta = project_chat_event(
+                &event(
+                    index as u64 + 1,
+                    ChatEventPayload::AssistantDelta {
+                        stream_id: "turn".into(),
+                        accumulated_text: text[..end].into(),
+                    },
+                ),
+                &mut projection,
+            );
+            let rendered = format!("{delta:?}");
+            assert!(
+                !rendered.contains("real-"),
+                "partial credential leaked: {text}: {rendered}"
+            );
+        }
+        let transcript = SessionTranscriptSnapshot {
+            session_id: "s".into(),
+            items: vec![TranscriptItemSnapshot {
+                sequence_no: 1,
+                role: "assistant".into(),
+                text: text.into(),
+                source_event_type: "AssistantTurnCompleted".into(),
+                recorded_at: "now".into(),
+            }],
+            runtime_event_count: 1,
+            last_event_type: "AssistantTurnCompleted".into(),
+        };
+        assert!(!format!(
+            "{:?}",
+            project_chat_transcript(&transcript, &mut projection)
+        )
+        .contains("real-"));
+        for payload in [
+            ChatEventPayload::UserPrompt { text: text.into() },
+            ChatEventPayload::TurnCompletedWithText {
+                text: text.into(),
+                stream_id: "completed".into(),
+            },
+        ] {
+            assert!(!format!(
+                "{:?}",
+                project_chat_event(&event(100, payload), &mut projection)
+            )
+            .contains("real-"));
+        }
+    }
+}
+
+#[test]
 fn transcript_projects_user_and_assistant_in_sequence_order() {
     let snapshot = SessionTranscriptSnapshot {
         session_id: "session-1".to_owned(),

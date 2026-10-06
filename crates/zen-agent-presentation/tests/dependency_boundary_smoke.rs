@@ -51,7 +51,16 @@ fn dependency_names(manifest: &str) -> BTreeSet<&str> {
 fn cargo_toml_allows_only_approved_direct_deps() {
     let manifest = read("Cargo.toml");
     let actual = dependency_names(&manifest);
-    let expected = BTreeSet::from(["serde", "serde_json", "sha2", "time", "zen-agent-client"]);
+    // Pure text processing only: regex handles credential syntax; unicode-width measures layout.
+    let expected = BTreeSet::from([
+        "regex",
+        "serde",
+        "serde_json",
+        "sha2",
+        "time",
+        "unicode-width",
+        "zen-agent-client",
+    ]);
     assert_eq!(actual, expected, "direct dependency allowlist changed");
 }
 

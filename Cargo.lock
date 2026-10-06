@@ -5542,6 +5542,7 @@ dependencies = [
 name = "zen-agent-presentation"
 version = "0.20.0-alpha.1"
 dependencies = [
+ "regex",
  "serde",
  "serde_json",
  "sha2",

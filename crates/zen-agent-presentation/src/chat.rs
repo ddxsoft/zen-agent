@@ -4,8 +4,9 @@ use zen_agent_client::snapshots::{
 
 use crate::{
     block_id_from_parts, project_malformed_payload, project_unknown_runtime_event,
-    redact_operator_text, semantic_digest_of_redacted_fields, stream_key_from_parts, ApprovalBlock,
-    BlockMeta, CollapsePosture, ErrorBlock, MessageBlock, NoticeBlock, PresentationBlock,
+    redact_conversation_stream_text, redact_conversation_text, redact_operator_text,
+    semantic_digest_of_redacted_fields, stream_key_from_parts, ApprovalBlock, BlockMeta,
+    CollapsePosture, ErrorBlock, MessageBlock, NoticeBlock, PresentationBlock,
     PresentationDocument, PresentationField, ProjectionSession, ProjectionWarning, Sensitivity,
     TaskStatusBlock, ToolCallBlock, UnknownBlock, PRESENTATION_SCHEMA_VERSION,
     UNKNOWN_PAYLOAD_OMITTED_MARKER,
@@ -123,7 +124,7 @@ pub fn project_chat_transcript(
     items.sort_by_key(|item| item.sequence_no);
     let mut document = empty_document();
     for item in items {
-        let (text, restricted) = redact_operator_text(&item.text);
+        let (text, restricted) = redact_conversation_text(&item.text);
         if restricted {
             document
                 .warnings
@@ -238,10 +239,10 @@ pub fn project_chat_event(
         ChatEventPayload::AssistantDelta {
             stream_id,
             accumulated_text,
-        } => project_delta(event, stream_id, accumulated_text, session),
+        } => project_delta(event, stream_id, accumulated_text, false, session),
         ChatEventPayload::TurnCompleted => single_notice(event, "assistant_turn_completed"),
         ChatEventPayload::TurnCompletedWithText { text, stream_id } => {
-            let mut document = project_delta(event, stream_id, text, session);
+            let mut document = project_delta(event, stream_id, text, true, session);
             document
                 .blocks
                 .extend(single_notice(event, "assistant_turn_completed").blocks);
@@ -305,7 +306,7 @@ fn project_user_prompt(
     text: &str,
     session: &mut ProjectionSession,
 ) -> PresentationDocument {
-    let (safe, restricted) = redact_operator_text(text);
+    let (safe, restricted) = redact_conversation_text(text);
     let block_id = block_id_from_parts(&[
         "chat-user",
         event.session_id.as_str(),
@@ -336,12 +337,17 @@ fn project_delta(
     event: &ChatEventInput,
     stream_id: &str,
     text: &str,
+    complete: bool,
     session: &mut ProjectionSession,
 ) -> PresentationDocument {
     let Some(stream_key) = stream_key_from_parts(&["chat", &event.session_id, stream_id]) else {
         return missing_document(event, "stream_id");
     };
-    let (safe, restricted) = redact_operator_text(text);
+    let (safe, restricted) = if complete {
+        redact_conversation_text(text)
+    } else {
+        redact_conversation_stream_text(text)
+    };
     let digest = semantic_digest_of_redacted_fields(&[safe.as_str()]);
     let update = session.observe_stream_delta(&stream_key, event.sequence_no, &digest);
     if !update.content_changed {

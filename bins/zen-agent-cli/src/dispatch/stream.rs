@@ -1,4 +1,4 @@
-use super::{chat::prompt_outcome, CommandContext, CommandEvent, CommandResult};
+use super::{chat::prompt_outcome, CommandContext, CommandResult};
 use crate::output::CliError;
 use zen_agent_client::{ChatEventLoopConfig, ChatEventMode, ChatSessionDriver};
 
@@ -76,7 +76,7 @@ pub(crate) async fn submit_streamed_prompt(
                     let is_delta = event.event_type == "AssistantDelta";
                     if let Some(terminal) = crate::model_terminal_output(&event) {
                         let partial = payload["partial_text"].as_str().filter(|_| payload["partial_output_preserved"] == true).unwrap_or_default();
-                        terminal_text = Some(if partial.is_empty() {terminal.message} else {zen_agent_presentation::redact_operator_text(partial).0});
+                        terminal_text = Some(if partial.is_empty() {terminal.message} else {zen_agent_presentation::redact_conversation_stream_text(partial).0});
                     } else if event.event_type == "AssistantTurnCompleted" {
                         terminal_text = payload["assistant_text"].as_str().map(str::to_owned);
                     }
@@ -84,21 +84,14 @@ pub(crate) async fn submit_streamed_prompt(
                     if is_delta {
                         if let Some(full) = payload["accumulated_text"].as_str() { accumulated = full.to_owned(); }
                         else if let Some(delta) = payload["delta_text"].as_str() { accumulated.push_str(delta); }
-                        let safe = zen_agent_presentation::redact_operator_text(&accumulated).0;
+                        let safe = zen_agent_presentation::redact_conversation_stream_text(&accumulated).0;
                         text = safe.strip_prefix(&visible).unwrap_or(&safe).to_owned();
                         visible = safe;
                     }
-                    let output = CommandEvent {
-                        event_type: if is_delta { "assistant.delta" } else { "chat.event" },
-                        session_id: Some(session_id.clone()),
-                        data: serde_json::json!({
-                            "sequence_no": event.sequence_no, "event_type": event.event_type,
-                            "terminal": crate::is_terminal_prompt_event(&event),
-                            "text": text, "accumulated_text": if is_delta {Some(&visible)} else {None},
-                            "rendered": crate::format_runtime_event_line(&event),
-                            "approval_request_id": payload.get("approval_request_id").and_then(|v|v.as_str()),
-                        }),
-                    };
+                    let output = crate::output::events::chat_stream_event(
+                        &event, text, is_delta.then_some(visible.as_str()),
+                        payload.get("approval_request_id").and_then(|v|v.as_str()),
+                    );
                     if let Some(sender) = &context.event_sender {
                         tokio::select! {
                             _ = context.cancellation.cancelled() => return Err(CliError::cancelled()),

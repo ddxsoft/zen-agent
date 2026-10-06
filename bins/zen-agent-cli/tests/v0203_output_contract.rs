@@ -3,6 +3,50 @@ use std::process::{Command, Stdio};
 mod support;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn conversation_policy_applies_to_real_chat_and_ask_processes() -> anyhow::Result<()> {
+    let (endpoint, shutdown, server) = support::spawn_test_server().await?;
+    for command in ["chat", "ask"] {
+        for mode in ["json", "jsonl", "plain"] {
+            for message in [
+                "How should password reset work?",
+                "api_key=real-key-value password=real-password-value",
+            ] {
+                let endpoint = endpoint.clone();
+                let result = tokio::task::spawn_blocking(move || {
+                    Command::new(env!("CARGO_BIN_EXE_zen"))
+                        .args([
+                            "--endpoint",
+                            &endpoint,
+                            "--output",
+                            mode,
+                            command,
+                            "-m",
+                            message,
+                        ])
+                        .stdin(Stdio::null())
+                        .output()
+                        .expect("conversation process")
+                })
+                .await?;
+                assert!(result.status.success(), "{:?}", result);
+                let text = String::from_utf8(result.stdout)?;
+                assert!(
+                    !text.contains("real-key-value") && !text.contains("real-password-value"),
+                    "{text}"
+                );
+                if message.contains("reset") {
+                    assert!(text.contains(message), "{command} {mode}: {text}");
+                } else {
+                    assert!(text.contains("REDACTED"), "{text}");
+                }
+            }
+        }
+    }
+    support::shutdown_test_server(shutdown, server).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn message_chat_process_respects_machine_and_quiet_output() -> anyhow::Result<()> {
     let (endpoint, shutdown, server) = support::spawn_test_server().await?;
     for mode in ["json", "jsonl", "quiet"] {

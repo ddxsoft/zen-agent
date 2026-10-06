@@ -100,3 +100,129 @@ pub fn redact_operator_text(value: &str) -> (String, bool) {
         (value.to_owned(), false)
     }
 }
+
+const CREDENTIAL_FIELDS: &str = "tenant_access_token|app_secret|client_secret|secret_access_key|secret_key|verification_token|encrypt_key|access_token|refresh_token|approval_token|api[_-]?key|password|secret|token";
+
+fn credential_field(key: &str) -> bool {
+    let normalized = key.to_ascii_lowercase().replace('-', "_");
+    matches!(
+        normalized.as_str(),
+        "tenant_access_token"
+            | "app_secret"
+            | "client_secret"
+            | "secret_access_key"
+            | "secret_key"
+            | "verification_token"
+            | "encrypt_key"
+            | "access_token"
+            | "refresh_token"
+            | "approval_token"
+            | "api_key"
+            | "apikey"
+            | "password"
+            | "secret"
+            | "token"
+    )
+}
+
+fn redact_json_credentials(value: &mut serde_json::Value) -> bool {
+    let mut changed = false;
+    match value {
+        serde_json::Value::Object(fields) => {
+            for (key, value) in fields {
+                if credential_field(key) {
+                    if value != "REDACTED" {
+                        *value = "REDACTED".into();
+                        changed = true;
+                    }
+                } else {
+                    changed |= redact_json_credentials(value);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                changed |= redact_json_credentials(item);
+            }
+        }
+        _ => {}
+    }
+    changed
+}
+
+/// Ordinary conversation preserves field-name discussion while masking credential values.
+pub fn redact_conversation_text(value: &str) -> (String, bool) {
+    use regex::{Captures, Regex};
+    use std::sync::OnceLock;
+    static ASSIGNMENT: OnceLock<Regex> = OnceLock::new();
+    static BEARER: OnceLock<Regex> = OnceLock::new();
+    static URL: OnceLock<Regex> = OnceLock::new();
+    static KEY: OnceLock<Regex> = OnceLock::new();
+    let mut text = value.to_owned();
+    if let Ok(mut json) = serde_json::from_str::<serde_json::Value>(value) {
+        if redact_json_credentials(&mut json) {
+            text = json.to_string();
+        }
+    }
+    let assignment = ASSIGNMENT.get_or_init(|| Regex::new(&format!(
+        r#"(?i)(\b(?:{CREDENTIAL_FIELDS})\b["'`]?\s*[:=]\s*)(\{{[\s\S]*|\[[\s\S]*|"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|[^\s,;&}}\]\)<>]*)"#
+    )).expect("constant credential assignment pattern"));
+    text = assignment
+        .replace_all(&text, |capture: &Captures<'_>| {
+            let quote = capture[2]
+                .chars()
+                .next()
+                .filter(|c| matches!(c, '\'' | '"'));
+            match quote {
+                Some(quote) => format!("{}{quote}REDACTED{quote}", &capture[1]),
+                None => format!("{}REDACTED", &capture[1]),
+            }
+        })
+        .into_owned();
+    text = BEARER
+        .get_or_init(|| Regex::new(r#"(?i)(\bbearer\s+)[^\s,;"\x27<>]+"#).expect("bearer pattern"))
+        .replace_all(&text, "${1}REDACTED")
+        .into_owned();
+    text = URL
+        .get_or_init(|| {
+            Regex::new(r"(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s@]+@").expect("credential URL pattern")
+        })
+        .replace_all(&text, "${1}REDACTED@")
+        .into_owned();
+    text = KEY
+        .get_or_init(|| {
+            Regex::new(r"\b(?:sk-|ghp_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]*")
+                .expect("credential key pattern")
+        })
+        .replace_all(&text, "REDACTED")
+        .into_owned();
+    if text.contains("PRIVATE KEY-----") {
+        text = "REDACTED".into();
+    }
+    text = text
+        .chars()
+        .map(|c| {
+            if c.is_control() && c != '\n' && c != '\t' {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let changed = text != value;
+    (text, changed)
+}
+
+/// An unfinished URL authority may still be userinfo, so defer showing it until it ends.
+pub fn redact_conversation_stream_text(value: &str) -> (String, bool) {
+    use std::sync::OnceLock;
+    static PENDING_URL: OnceLock<regex::Regex> = OnceLock::new();
+    let (text, changed) = redact_conversation_text(value);
+    let pending = PENDING_URL.get_or_init(|| {
+        regex::Regex::new(r"(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s]*$")
+            .expect("pending URL authority pattern")
+    });
+    let safe = pending.replace_all(&text, "${1}REDACTED").into_owned();
+    let restricted = changed || safe != text;
+    (safe, restricted)
+}

@@ -131,7 +131,9 @@ pub(super) async fn submit_ask_once(
     Ok(prompt_outcome(snapshot))
 }
 
-pub(super) fn prompt_outcome(snapshot: crate::client::SubmitPromptSnapshot) -> CommandOutcome {
+pub(super) fn prompt_outcome(mut snapshot: crate::client::SubmitPromptSnapshot) -> CommandOutcome {
+    snapshot.assistant_text =
+        zen_agent_presentation::redact_conversation_text(&snapshot.assistant_text).0;
     let rendered = format!(
         concat!(
             "session_id: {session_id}\n",

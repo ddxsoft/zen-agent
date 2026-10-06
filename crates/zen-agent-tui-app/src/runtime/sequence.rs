@@ -243,30 +243,18 @@ pub fn classify_safe_runtime_event(event: &RuntimeEventSnapshot) -> ChatEventInp
                 }
             }
         },
-        "AssistantTurnCompleted" => serde_json::from_str::<serde_json::Value>(&event.payload_json)
-            .ok()
-            .and_then(|payload| {
-                payload
-                    .get("assistant_text")
-                    .and_then(serde_json::Value::as_str)
-                    .filter(|text| !text.is_empty())
-                    .map(|text| ChatEventPayload::TurnCompletedWithText {
-                        text: text.to_owned(),
-                        stream_id: payload
-                            .get("turn_id")
-                            .and_then(serde_json::Value::as_str)
-                            .filter(|id| !id.is_empty())
-                            .or_else(|| payload.get("task_id").and_then(serde_json::Value::as_str))
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| format!("completed-{}", event.sequence_no)),
-                    })
+        "AssistantTurnCompleted" => event
+            .parse_assistant_completion()
+            .map(|completion| ChatEventPayload::TurnCompletedWithText {
+                text: completion.accumulated_text,
+                stream_id: completion.stream_id,
             })
             .unwrap_or(ChatEventPayload::TurnCompleted),
         "AssistantTurnInterrupted" => ChatEventPayload::TurnInterrupted,
         "AssistantTurnFailed" => ChatEventPayload::TurnFailed {
             category: "service_failure".to_owned(),
         },
-        "TaskStateChanged" => match task_transition(event) {
+        "TaskStateChanged" => match event.parse_task_transition() {
             Ok((task_id, from_state, to_state, reason)) => ChatEventPayload::TaskStateChanged {
                 task_id,
                 from_state,
@@ -285,7 +273,7 @@ pub fn classify_safe_runtime_event(event: &RuntimeEventSnapshot) -> ChatEventInp
                 }
             }
         },
-        "ToolCallRequested" | "ToolCallStarted" => match tool_identity(event) {
+        "ToolCallRequested" | "ToolCallStarted" => match event.parse_tool_identity() {
             Ok((tool_call_id, tool_name)) => ChatEventPayload::ToolCall {
                 tool_call_id,
                 tool_name,
@@ -316,7 +304,7 @@ pub fn classify_safe_runtime_event(event: &RuntimeEventSnapshot) -> ChatEventInp
                     tool_name: completion.tool_name,
                     state: completion.outcome,
                     outcome: if failed {
-                        tool_failure_reason(&event.payload_json)
+                        event.parse_tool_failure_reason()
                     } else {
                         String::new()
                     },
@@ -451,98 +439,6 @@ impl ProjectionFrame {
             approval_event: self.approval_event,
         }
     }
-}
-
-fn task_transition(
-    event: &RuntimeEventSnapshot,
-) -> Result<(String, String, String, String), zen_agent_client::RuntimeEventPayloadError> {
-    let payload = parse_payload_object(&event.payload_json)?;
-    Ok((
-        required_json_string(&payload, "task_id")?,
-        required_json_string(&payload, "from_state")?,
-        required_json_string(&payload, "to_state")?,
-        payload
-            .get("reason")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
-    ))
-}
-
-fn tool_identity(
-    event: &RuntimeEventSnapshot,
-) -> Result<(String, String), zen_agent_client::RuntimeEventPayloadError> {
-    let payload = parse_payload_object(&event.payload_json)?;
-    Ok((
-        required_json_string(&payload, "tool_call_id")?,
-        required_json_string(&payload, "tool_name")?,
-    ))
-}
-
-fn required_json_string(
-    payload: &serde_json::Value,
-    key: &'static str,
-) -> Result<String, zen_agent_client::RuntimeEventPayloadError> {
-    payload
-        .get(key)
-        .and_then(serde_json::Value::as_str)
-        .filter(|value| !value.trim().is_empty())
-        .map(str::to_owned)
-        .ok_or(zen_agent_client::RuntimeEventPayloadError::MissingField(
-            key,
-        ))
-}
-
-fn parse_payload_object(
-    json: &str,
-) -> Result<serde_json::Value, zen_agent_client::RuntimeEventPayloadError> {
-    let payload = serde_json::from_str::<serde_json::Value>(json)
-        .map_err(|_| zen_agent_client::RuntimeEventPayloadError::Malformed)?;
-    if !payload.is_object() {
-        return Err(zen_agent_client::RuntimeEventPayloadError::Malformed);
-    }
-    Ok(payload)
-}
-
-fn tool_failure_reason(payload_json: &str) -> String {
-    let safe_code = serde_json::from_str::<serde_json::Value>(payload_json)
-        .ok()
-        .and_then(|payload| {
-            payload
-                .get("output_projection_json")
-                .and_then(serde_json::Value::as_str)
-                .and_then(|projection| serde_json::from_str::<serde_json::Value>(projection).ok())
-        })
-        .and_then(|projection| {
-            ["error", "reason", "code"]
-                .into_iter()
-                .filter_map(|key| projection.get(key).and_then(serde_json::Value::as_str))
-                .find(|code| {
-                    matches!(
-                        *code,
-                        "sandbox.approval_expired"
-                            | "sandbox.audit_unavailable"
-                            | "sandbox.backend_unavailable"
-                            | "sandbox.capability_mismatch"
-                            | "sandbox.execution_plan_stale"
-                            | "sandbox.filesystem_escape"
-                            | "sandbox.image_stale"
-                            | "sandbox.image_unavailable"
-                            | "sandbox.lease_state_invalid"
-                            | "sandbox.network_denied"
-                            | "sandbox.output_apply_ambiguous"
-                            | "sandbox.output_apply_conflict"
-                            | "sandbox.output_limit_exceeded"
-                            | "sandbox.reconcile_failed"
-                            | "sandbox.resource_identity_changed"
-                            | "sandbox.session_expired"
-                            | "sandbox.start_ambiguous"
-                            | "sandbox.termination_failed"
-                    )
-                })
-                .map(str::to_owned)
-        });
-    safe_code.unwrap_or_else(|| "tool execution failed".to_owned())
 }
 
 fn projection_key(scope: &EffectScope) -> String {
