@@ -62,6 +62,9 @@ fn conversation_actual_credentials_stay_hidden_in_accumulated_deltas() {
         "Authorization: Bearer real-bearer-value",
         "https://user:real-url-password@host/path",
         "https://real-url-token@host/path",
+        "中文https://user:real-url-password@host/path",
+        "中文password=real-password-value",
+        "中文Bearer real-bearer-value",
         r#"{"password": {"value": "real-nested-value"}}"#,
     ] {
         let mut projection = ProjectionSession::new("s");

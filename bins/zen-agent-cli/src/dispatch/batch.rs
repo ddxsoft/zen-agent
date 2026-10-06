@@ -79,8 +79,9 @@ where
         }
         let result = tokio::select! {
             biased;
-            _ = cancellation.cancelled() => { aborted = true; break; },
+            // Retain an already completed item even when it also raised cancellation.
             result = execute(input_index, input) => result,
+            _ = cancellation.cancelled() => { aborted = true; break; },
         };
         match &result {
             Ok(_) => succeeded += 1,

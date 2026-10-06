@@ -13,6 +13,51 @@ const SECRET_SENTINELS: [&str; 4] = [
     "TENANT_SECRET",
 ];
 
+#[test]
+fn credential_values_are_hidden_in_all_output_paths_without_erasing_discussion() {
+    let discussion = "Discuss password, api_key and secret configuration.";
+    let text = format!("{discussion}\npassword=REAL_PASSWORD api_key=REAL_API_KEY");
+    let result = Ok(CommandOutcome::success(CommandPayload::text(
+        json!({"input_text":text,"nested":{"password":"REAL_PASSWORD","api_key":"REAL_API_KEY","access_token":null},"discussion":discussion}),
+        text,
+    )));
+    let error = Err(CliError::protocol(
+        "REMOTE_FAILURE",
+        "password=REAL_PASSWORD api_key=REAL_API_KEY",
+    ));
+    for mode in [
+        OutputMode::Human,
+        OutputMode::Plain,
+        OutputMode::Json,
+        OutputMode::Jsonl,
+        OutputMode::Quiet,
+    ] {
+        for result in [&result, &error] {
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            OutputSink::new(&mut stdout, &mut stderr, mode, ColorMode::Never, false)
+                .write_result(result)
+                .unwrap();
+            let all = format!(
+                "{}{}",
+                String::from_utf8_lossy(&stdout),
+                String::from_utf8_lossy(&stderr)
+            );
+            assert!(
+                !all.contains("REAL_PASSWORD") && !all.contains("REAL_API_KEY"),
+                "{mode:?}: {all}"
+            );
+            if result.is_ok() && mode != OutputMode::Quiet {
+                assert!(all.contains(discussion), "{all}");
+            }
+            if result.is_ok() && matches!(mode, OutputMode::Json | OutputMode::Jsonl) {
+                let value: Value = serde_json::from_slice(&stdout).unwrap();
+                assert!(value["data"]["nested"]["access_token"].is_null());
+            }
+        }
+    }
+}
+
 fn hostile_result() -> CommandResult {
     let text = concat!(
         "中文🙂\r\n\t\u{1b}[31m\0 ",

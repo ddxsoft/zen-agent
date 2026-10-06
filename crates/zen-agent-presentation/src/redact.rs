@@ -165,7 +165,7 @@ pub fn redact_conversation_text(value: &str) -> (String, bool) {
         }
     }
     let assignment = ASSIGNMENT.get_or_init(|| Regex::new(&format!(
-        r#"(?i)(\b(?:{CREDENTIAL_FIELDS})\b["'`]?\s*[:=]\s*)(\{{[\s\S]*|\[[\s\S]*|"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|[^\s,;&}}\]\)<>]*)"#
+        r#"(?i)((?-u:\b)(?:{CREDENTIAL_FIELDS})(?-u:\b)["'`]?\s*[:=]\s*)(\{{[\s\S]*|\[[\s\S]*|"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|[^\s,;&}}\]\)<>]*)"#
     )).expect("constant credential assignment pattern"));
     text = assignment
         .replace_all(&text, |capture: &Captures<'_>| {
@@ -180,18 +180,21 @@ pub fn redact_conversation_text(value: &str) -> (String, bool) {
         })
         .into_owned();
     text = BEARER
-        .get_or_init(|| Regex::new(r#"(?i)(\bbearer\s+)[^\s,;"\x27<>]+"#).expect("bearer pattern"))
+        .get_or_init(|| {
+            Regex::new(r#"(?i)((?-u:\b)bearer\s+)[^\s,;"\x27<>]+"#).expect("bearer pattern")
+        })
         .replace_all(&text, "${1}REDACTED")
         .into_owned();
     text = URL
         .get_or_init(|| {
-            Regex::new(r"(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s@]+@").expect("credential URL pattern")
+            Regex::new(r"(?i)((?-u:\b)[a-z][a-z0-9+.-]*://)[^/\s@]+@")
+                .expect("credential URL pattern")
         })
         .replace_all(&text, "${1}REDACTED@")
         .into_owned();
     text = KEY
         .get_or_init(|| {
-            Regex::new(r"\b(?:sk-|ghp_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]*")
+            Regex::new(r"(?-u:\b)(?:sk-|ghp_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]*")
                 .expect("credential key pattern")
         })
         .replace_all(&text, "REDACTED")
@@ -213,13 +216,39 @@ pub fn redact_conversation_text(value: &str) -> (String, bool) {
     (text, changed)
 }
 
+/// Protect credential fields and embedded conversation strings in a structured output payload.
+pub fn redact_conversation_json(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(fields) => serde_json::Value::Object(
+            fields
+                .iter()
+                .map(|(key, value)| {
+                    (
+                        key.clone(),
+                        if credential_field(key) && !value.is_null() {
+                            "REDACTED".into()
+                        } else {
+                            redact_conversation_json(value)
+                        },
+                    )
+                })
+                .collect(),
+        ),
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(redact_conversation_json).collect())
+        }
+        serde_json::Value::String(text) => redact_conversation_text(text).0.into(),
+        value => value.clone(),
+    }
+}
+
 /// An unfinished URL authority may still be userinfo, so defer showing it until it ends.
 pub fn redact_conversation_stream_text(value: &str) -> (String, bool) {
     use std::sync::OnceLock;
     static PENDING_URL: OnceLock<regex::Regex> = OnceLock::new();
     let (text, changed) = redact_conversation_text(value);
     let pending = PENDING_URL.get_or_init(|| {
-        regex::Regex::new(r"(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s]*$")
+        regex::Regex::new(r"(?i)((?-u:\b)[a-z][a-z0-9+.-]*://)[^/\s]*$")
             .expect("pending URL authority pattern")
     });
     let safe = pending.replace_all(&text, "${1}REDACTED").into_owned();

@@ -7,40 +7,58 @@ use std::{
 use tonic::transport::Channel;
 
 const CHANNEL_CACHE_CAPACITY: usize = 32;
-type CachedChannel = (tokio::runtime::Id, String, TransportPolicy, Channel);
+type CachedChannel = (tokio::runtime::Id, String, TransportPolicy, Channel, bool);
 static CHANNELS: OnceLock<Mutex<VecDeque<CachedChannel>>> = OnceLock::new();
 
-fn cached_channel(endpoint: &str, policy: TransportPolicy) -> Option<Channel> {
+fn cached_channel(
+    endpoint: &str,
+    policy: TransportPolicy,
+    connected_only: bool,
+) -> Option<Channel> {
     let runtime = tokio::runtime::Handle::current().id();
     let mut channels = CHANNELS
         .get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let index = channels
-        .iter()
-        .position(|(id, url, p, _)| *id == runtime && url == endpoint && *p == policy)?;
+    let index = channels.iter().position(|(id, url, p, _, connected)| {
+        *id == runtime && url == endpoint && *p == policy && (!connected_only || *connected)
+    })?;
     let entry = channels.remove(index)?;
     let channel = entry.3.clone();
     channels.push_back(entry);
     Some(channel)
 }
 
-fn cache_channel(endpoint: &str, policy: TransportPolicy, channel: Channel) -> Channel {
+fn cache_channel(
+    endpoint: &str,
+    policy: TransportPolicy,
+    channel: Channel,
+    connected: bool,
+) -> Channel {
     let runtime = tokio::runtime::Handle::current().id();
     let mut channels = CHANNELS
         .get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if let Some((_, _, _, existing)) = channels
+    if let Some(index) = channels
         .iter()
-        .find(|(id, url, p, _)| *id == runtime && url == endpoint && *p == policy)
+        .position(|(id, url, p, _, _)| *id == runtime && url == endpoint && *p == policy)
     {
-        return existing.clone();
+        if !connected || channels[index].4 {
+            return channels[index].3.clone();
+        }
+        channels.remove(index);
     }
     if channels.len() >= CHANNEL_CACHE_CAPACITY {
         channels.pop_front();
     }
-    channels.push_back((runtime, endpoint.to_owned(), policy, channel.clone()));
+    channels.push_back((
+        runtime,
+        endpoint.to_owned(),
+        policy,
+        channel.clone(),
+        connected,
+    ));
     channel
 }
 
@@ -78,7 +96,8 @@ pub async fn connect_channel_with_policy(
     policy: TransportPolicy,
 ) -> Result<Channel, ClientError> {
     let transport = transport_endpoint(endpoint, policy)?;
-    if let Some(channel) = cached_channel(endpoint, policy) {
+    // A cached lazy channel has not proved reachability. Eager callers preserve connect errors.
+    if let Some(channel) = cached_channel(endpoint, policy, true) {
         return Ok(channel);
     }
     let channel = tokio::time::timeout(policy.connect_timeout, transport.connect())
@@ -89,7 +108,7 @@ pub async fn connect_channel_with_policy(
         .map_err(|_| ClientError::Unreachable {
             endpoint: endpoint.to_owned(),
         })?;
-    Ok(cache_channel(endpoint, policy, channel))
+    Ok(cache_channel(endpoint, policy, channel, true))
 }
 
 pub async fn connect_channel(endpoint: &str) -> Result<Channel, ClientError> {
@@ -99,8 +118,8 @@ pub async fn connect_channel(endpoint: &str) -> Result<Channel, ClientError> {
 pub fn connect_channel_lazy(endpoint: &str) -> Result<Channel, ClientError> {
     let policy = TransportPolicy::default();
     let transport = transport_endpoint(endpoint, policy)?;
-    Ok(cached_channel(endpoint, policy)
-        .unwrap_or_else(|| cache_channel(endpoint, policy, transport.connect_lazy())))
+    Ok(cached_channel(endpoint, policy, false)
+        .unwrap_or_else(|| cache_channel(endpoint, policy, transport.connect_lazy(), false)))
 }
 
 pub async fn connect_stream_channel(endpoint: &str) -> Result<Channel, ClientError> {

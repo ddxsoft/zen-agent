@@ -296,7 +296,8 @@ where
                 effects,
             );
         }
-        if effective_mode == WatchMode::Stream
+        if effective_mode == self.state.session.requested_watch_mode
+            && !degraded
             && has_events
             && matches!(outcome, SequenceOutcome::Applied(_))
             && self.state.session.recovery == crate::app::RecoveryState::Watching
@@ -305,7 +306,7 @@ where
             self.apply_action(
                 Action::Service(ServiceAction::WatchModeChanged {
                     scope: self.state.effect_scope(),
-                    mode: WatchMode::Stream,
+                    mode: effective_mode,
                 }),
                 effects,
             );

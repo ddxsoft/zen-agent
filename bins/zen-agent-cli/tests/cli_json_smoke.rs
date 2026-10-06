@@ -297,6 +297,19 @@ async fn skills_binary_list_and_explain_reach_service_catalog() -> Result<()> {
 #[tokio::test]
 async fn skill_daily_recommend_binary_human_and_json_preserve_service_plan() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = support::spawn_test_server().await?;
+    // Compare against service-owned admission instead of freezing obsolete legacy policy defaults.
+    let expected = zen_agent_client::preview_skill_daily_plan(
+        endpoint.clone(),
+        zen_agent_client::PreviewSkillDailyPlanRequest {
+            workspace_id: "default".into(),
+            focus_skill_name: None,
+            prompt_preview: Some("review rust code".into()),
+            active_skill_names: vec!["skill.active".into()],
+            limit: 2,
+        },
+    )
+    .await?;
+    let item = &expected.items[0];
 
     let text_endpoint = endpoint.clone();
     let text = tokio::task::spawn_blocking(move || {
@@ -332,14 +345,26 @@ async fn skill_daily_recommend_binary_human_and_json_preserve_service_plan() -> 
     assert!(stdout.contains("unknown_active_skill: skill.active"));
     assert!(stdout.contains("score:"));
     assert!(stdout.contains("reason: skill.recommendation.description_matched"));
-    assert!(stdout.contains("availability: skill.catalog.review_needed"));
-    assert!(stdout.contains("recommendation_posture: skill.recommendation.blocked"));
     assert!(
-        stdout.contains("next_action: skill.catalog.review_lifecycle"),
+        stdout.contains(&format!("availability: {}", item.availability.as_str())),
+        "{stdout}"
+    );
+    assert!(stdout.contains(&format!(
+        "recommendation_posture: {}",
+        item.recommendation_posture.as_ref().unwrap().as_str()
+    )));
+    assert!(
+        stdout.contains(&format!("next_action: {}", item.next_action.as_str())),
         "unexpected recommend stdout:\n{stdout}"
     );
-    assert!(stdout.contains("command_hint: zen skill catalog explain skill.cli-e2e"));
-    assert!(stdout.contains("requires_confirmation: false"));
+    assert!(stdout.contains(&format!(
+        "command_hint: {}",
+        item.command_hint.as_deref().unwrap()
+    )));
+    assert!(stdout.contains(&format!(
+        "requires_confirmation: {}",
+        item.requires_confirmation
+    )));
 
     let json_endpoint = endpoint.clone();
     let json = tokio::task::spawn_blocking(move || {
@@ -379,17 +404,24 @@ async fn skill_daily_recommend_binary_human_and_json_preserve_service_plan() -> 
     assert_eq!(value["data"]["items"][1]["stable_name"], "skill.cli-second");
     assert_eq!(
         value["data"]["items"][0]["next_action"],
-        "skill.catalog.review_lifecycle"
+        item.next_action.as_str()
     );
     assert_eq!(
         value["data"]["items"][0]["command_hint"],
-        "zen skill catalog explain skill.cli-e2e"
+        item.command_hint.as_deref().unwrap()
     );
     assert_eq!(
         value["data"]["items"][0]["recommendation_posture"],
-        "skill.recommendation.blocked"
+        item.recommendation_posture.as_ref().unwrap().as_str()
     );
-    assert_eq!(value["data"]["items"][0]["requires_confirmation"], false);
+    assert_eq!(
+        value["data"]["items"][0]["requires_confirmation"],
+        item.requires_confirmation
+    );
+    assert_eq!(
+        value["data"]["items"][0]["availability"],
+        item.availability.as_str()
+    );
 
     support::shutdown_test_server(shutdown_tx, server_task).await?;
     Ok(())
@@ -398,6 +430,18 @@ async fn skill_daily_recommend_binary_human_and_json_preserve_service_plan() -> 
 #[tokio::test]
 async fn skill_daily_explain_binary_includes_focus_plan_without_dropping_entry() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = support::spawn_test_server().await?;
+    let expected = zen_agent_client::preview_skill_daily_plan(
+        endpoint.clone(),
+        zen_agent_client::PreviewSkillDailyPlanRequest {
+            workspace_id: "default".into(),
+            focus_skill_name: Some("skill.cli-e2e".into()),
+            prompt_preview: None,
+            active_skill_names: vec![],
+            limit: 1,
+        },
+    )
+    .await?;
+    let item = &expected.items[0];
 
     let text_endpoint = endpoint.clone();
     let text = tokio::task::spawn_blocking(move || {
@@ -417,10 +461,16 @@ async fn skill_daily_explain_binary_includes_focus_plan_without_dropping_entry()
     let stdout = String::from_utf8_lossy(&text.stdout);
     assert!(stdout.contains("skill: skill.cli-e2e"));
     assert!(stdout.contains("description: Review rust code with CLI catalog integration fixture."));
-    assert!(stdout.contains("availability: skill.catalog.review_needed"));
+    assert!(
+        stdout.contains(&format!("availability: {}", item.availability.as_str())),
+        "{stdout}"
+    );
     assert!(stdout.contains("daily_plan:"));
     assert!(stdout.contains("mode: skill.daily_plan.focus"));
-    assert!(stdout.contains("command_hint: zen skill catalog explain skill.cli-e2e"));
+    assert!(stdout.contains(&format!(
+        "command_hint: {}",
+        item.command_hint.as_deref().unwrap()
+    )));
 
     let json_endpoint = endpoint.clone();
     let explained = tokio::task::spawn_blocking(move || {
@@ -457,6 +507,14 @@ async fn skill_daily_explain_binary_includes_focus_plan_without_dropping_entry()
     assert_eq!(
         explained["data"]["daily_plan"]["items"][0]["stable_name"],
         "skill.cli-e2e"
+    );
+    assert_eq!(
+        explained["data"]["daily_plan"]["items"][0]["availability"],
+        item.availability.as_str()
+    );
+    assert_eq!(
+        explained["data"]["daily_plan"]["items"][0]["requires_confirmation"],
+        item.requires_confirmation
     );
 
     support::shutdown_test_server(shutdown_tx, server_task).await?;

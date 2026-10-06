@@ -90,14 +90,14 @@ fn run_help(path: &str) -> String {
 }
 
 #[test]
-fn root_and_domain_help_match_v0_18_4_snapshots() {
+fn root_and_domain_help_match_approved_snapshots() {
     let snapshots = [
         ("", include_str!("fixtures/cli_v0_18_4/root_help.stdout")),
         (
             "chat",
             include_str!("fixtures/cli_v0_18_4/chat_help.stdout"),
         ),
-        ("ask", include_str!("fixtures/cli_v0_18_4/ask_help.stdout")),
+        ("ask", include_str!("fixtures/cli_v0_20_3/ask_help.stdout")),
         (
             "session",
             include_str!("fixtures/cli_v0_18_4/session_help.stdout"),

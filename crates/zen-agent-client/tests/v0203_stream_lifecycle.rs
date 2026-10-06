@@ -95,6 +95,18 @@ async fn nonresponding_peer_has_bounded_request_timeout() {
     peer.abort();
 }
 
+#[tokio::test]
+async fn lazy_cached_transport_does_not_bypass_eager_reachability_check() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
+    let _lazy = zen_agent_client::connect_channel_lazy(&endpoint).unwrap();
+    assert!(matches!(
+        zen_agent_client::connect_channel(&endpoint).await,
+        Err(zen_agent_client::ClientError::Unreachable { .. })
+    ));
+}
+
 use tokio::net::TcpListener;
 use tokio_stream::{wrappers::TcpListenerStream, Stream};
 use tonic::{transport::Server, Request, Response, Status};

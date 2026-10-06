@@ -143,6 +143,20 @@ async fn spawn_skill_service_with_root(
         })
         .await
     });
+    // Wait on a read-only RPC before exercising mutations; socket binding is not service readiness.
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            if zen_agent_client::probe_service(&endpoint, std::time::Duration::from_millis(100))
+                .await
+                .is_ok()
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("test service readiness");
     (endpoint, shutdown_tx, task, workspace)
 }
 

@@ -293,6 +293,7 @@ fn reduce_watch_mode_changed(
     match mode {
         WatchMode::Poll => {
             if state.session.requested_watch_mode == WatchMode::Poll {
+                state.session.recovery_attempt = 0;
                 return Reduction::unchanged();
             }
             if state.session.watch_mode == WatchMode::Poll

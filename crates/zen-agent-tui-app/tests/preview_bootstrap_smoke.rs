@@ -120,7 +120,8 @@ fn bootstrap_and_optional_selection_are_reduced_in_order() {
     assert!(
         matches!(effects[3].kind, EffectKind::LoadSession { ref session_id } if session_id == "session-1")
     );
-    assert_eq!(driver.state().session.watch_mode, WatchMode::Stream);
+    assert_eq!(driver.state().session.watch_mode, WatchMode::Poll);
+    assert_eq!(driver.state().session.requested_watch_mode, WatchMode::Poll);
     assert_eq!(
         driver.state().composer.configured_skills,
         vec!["skill.safe-execution".to_owned()]

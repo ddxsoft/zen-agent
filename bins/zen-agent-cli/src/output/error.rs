@@ -142,7 +142,8 @@ impl CliError {
 }
 
 fn sanitize_message(message: &str) -> String {
-    message
+    let safe = zen_agent_presentation::redact_conversation_text(message).0;
+    zen_agent_client::redact_sensitive(&safe)
         .chars()
         .map(|character| {
             if character.is_control() {
@@ -155,7 +156,8 @@ fn sanitize_message(message: &str) -> String {
 }
 
 pub(crate) fn sanitize_output_text(message: &str) -> String {
-    zen_agent_client::redact_sensitive(message)
+    let safe = zen_agent_presentation::redact_conversation_text(message).0;
+    zen_agent_client::redact_sensitive(&safe)
         .chars()
         .map(|character| {
             if character.is_control() && character != '\n' && character != '\t' {
@@ -168,12 +170,16 @@ pub(crate) fn sanitize_output_text(message: &str) -> String {
 }
 
 pub(crate) fn sanitize_json_value(value: &serde_json::Value) -> serde_json::Value {
+    sanitize_redacted_json_value(&zen_agent_presentation::redact_conversation_json(value))
+}
+
+fn sanitize_redacted_json_value(value: &serde_json::Value) -> serde_json::Value {
     match value {
         serde_json::Value::String(text) => {
             serde_json::Value::String(sanitize_message(&zen_agent_client::redact_sensitive(text)))
         }
         serde_json::Value::Array(items) => {
-            serde_json::Value::Array(items.iter().map(sanitize_json_value).collect())
+            serde_json::Value::Array(items.iter().map(sanitize_redacted_json_value).collect())
         }
         serde_json::Value::Object(fields) => serde_json::Value::Object(
             fields
@@ -181,7 +187,7 @@ pub(crate) fn sanitize_json_value(value: &serde_json::Value) -> serde_json::Valu
                 .map(|(key, value)| {
                     (
                         sanitize_message(&zen_agent_client::redact_sensitive(key)),
-                        sanitize_json_value(value),
+                        sanitize_redacted_json_value(value),
                     )
                 })
                 .collect(),

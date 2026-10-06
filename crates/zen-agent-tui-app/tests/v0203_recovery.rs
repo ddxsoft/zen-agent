@@ -132,6 +132,23 @@ fn successful_resync_does_not_reset_repeated_stream_fallback_budget() {
 }
 
 #[test]
+fn confirmed_explicit_poll_resets_prior_recovery_budget() {
+    let (mut state, _) = loaded(WatchMode::Poll);
+    state.session.recovery_attempt = 3;
+    let scope = state.effect_scope();
+    let outcome = reduce(
+        &mut state,
+        Action::Service(ServiceAction::WatchModeChanged {
+            scope,
+            mode: WatchMode::Poll,
+        }),
+    );
+    assert!(outcome.effects.is_empty());
+    assert_eq!(state.session.watch_mode, WatchMode::Poll);
+    assert_eq!(state.session.recovery_attempt, 0);
+}
+
+#[test]
 fn resync_failure_advances_retry_budget_and_manual_reconnect_works() {
     let (mut state, watch) = loaded(WatchMode::Stream);
     let mut reconnect = complete(
