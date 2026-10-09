@@ -59,7 +59,7 @@ pub(crate) struct FsGlobInput {
     pub(crate) limit: Option<usize>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FsGrepInput {
     pub(crate) query: String,

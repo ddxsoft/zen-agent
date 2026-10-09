@@ -171,7 +171,10 @@ async fn native_fs_list_truncates_to_limit_deterministically() -> Result<()> {
         .await?;
 
     let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
-    assert_eq!(output["original_count"], 3);
+    // Scanning stops at the result limit; the count covers only the observed prefix.
+    assert_eq!(output["original_count"], 2);
+    assert_eq!(output["count_is_exact"], false);
+    assert_eq!(output["scan_complete"], false);
     assert_eq!(output["returned_count"], 2);
     assert_eq!(output["truncated"], true);
     let paths = output["entries"]
@@ -321,7 +324,10 @@ async fn native_fs_glob_truncates_to_limit_deterministically() -> Result<()> {
         .await?;
 
     let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
-    assert_eq!(output["original_count"], 3);
+    // Scanning stops at the result limit; the count covers only the observed prefix.
+    assert_eq!(output["original_count"], 2);
+    assert_eq!(output["count_is_exact"], false);
+    assert_eq!(output["scan_complete"], false);
     assert_eq!(output["returned_count"], 2);
     assert_eq!(output["truncated"], true);
     let paths = output["matches"]
@@ -583,7 +589,10 @@ async fn native_fs_grep_truncates_to_limit_deterministically() -> Result<()> {
     assert_eq!(first.output_json, second.output_json);
     let output: serde_json::Value = serde_json::from_str(&first.output_json)?;
     assert_bounded_output(&output, "filesystem_grep_summary");
-    assert_eq!(output["original_count"], 3);
+    // Scanning stops at the result limit; the count covers only the observed prefix.
+    assert_eq!(output["original_count"], 2);
+    assert_eq!(output["count_is_exact"], false);
+    assert_eq!(output["scan_complete"], false);
     assert_eq!(output["returned_count"], 2);
     assert_eq!(output["truncated"], true);
     assert_eq!(output["truncation_reason"], "limit");

@@ -1,4 +1,58 @@
 use super::filesystem_contract::FsReadResult;
+
+pub(crate) fn finish_scan_result(mut value: serde_json::Value, limit: usize) -> Result<String> {
+    let field = if value.get("entries").is_some() {
+        "entries"
+    } else {
+        "matches"
+    };
+    let original_bytes = serde_json::to_vec(&value)?.len();
+    value["original_bytes"] = serde_json::json!(original_bytes);
+    let mut trimmed = false;
+    loop {
+        value["returned_count"] = serde_json::json!(value[field].as_array().map_or(0, Vec::len));
+        let limit_limited = value["partial_reasons"]
+            .as_array()
+            .is_some_and(|reasons| reasons.iter().any(|reason| reason == "result_limit"));
+        let byte_limited = trimmed
+            || value["partial_reasons"]
+                .as_array()
+                .is_some_and(|reasons| reasons.iter().any(|reason| reason == "result_bytes"));
+        value["truncated"] = serde_json::json!(limit_limited || byte_limited);
+        value["truncation_reason"] = serde_json::json!(match (limit_limited, byte_limited) {
+            (false, false) => "none",
+            (true, false) => "limit",
+            (false, true) => "max_result_bytes",
+            (true, true) => "limit_and_max_result_bytes",
+        });
+        value["returned_bytes"] = serde_json::json!(0);
+        loop {
+            let bytes = serde_json::to_vec(&value)?.len();
+            if value["returned_bytes"].as_u64() == Some(bytes as u64) {
+                break;
+            }
+            value["returned_bytes"] = serde_json::json!(bytes);
+        }
+        let output = serde_json::to_string(&value)?;
+        if output.len() <= limit {
+            return Ok(output);
+        }
+        if value[field].as_array_mut().and_then(Vec::pop).is_none() {
+            return Err(anyhow!("fs.result_metadata_too_large"));
+        }
+        value["scan_complete"] = serde_json::json!(false);
+        value["count_is_exact"] = serde_json::json!(false);
+        if value["partial_reason"].is_null() {
+            value["partial_reason"] = serde_json::json!("result_bytes");
+        }
+        if let Some(reasons) = value["partial_reasons"].as_array_mut() {
+            if !reasons.iter().any(|reason| reason == "result_bytes") {
+                reasons.push(serde_json::json!("result_bytes"));
+            }
+        }
+        trimmed = true;
+    }
+}
 use anyhow::{anyhow, Result};
 
 pub(crate) fn prefix_at_boundary(text: &str, requested: usize) -> &str {

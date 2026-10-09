@@ -3,6 +3,7 @@ mod coder_patch;
 mod coder_paths;
 mod filesystem_contract;
 mod filesystem_result;
+mod filesystem_walk;
 mod legacy_tool_compatibility_executor;
 mod local_plugin_executable_tool_executor;
 mod local_skill_executable_tool_executor;
