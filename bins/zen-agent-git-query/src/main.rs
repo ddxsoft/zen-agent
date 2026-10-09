@@ -1,13 +1,24 @@
 fn main() {
-    // This candidate entry is only for M3-T1 synthetic fixture validation.
-    // M3-T4 replaces it with the bounded production protocol before registration.
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.len() != 1 || args[0] != "--feasibility-v1" {
+    if args.len() != 2
+        || args[0] != "--protocol"
+        || args[1] != zen_agent_domain::READONLY_GIT_QUERY_REVISION
+    {
         eprintln!("git.worker.invalid_arguments");
         std::process::exit(2);
     }
-    let result = zen_agent_git_query::probe_fixture_primitives(std::path::Path::new("/workspace"))
-        .and_then(|report| Ok(serde_json::to_vec(&report)?));
+    use std::io::Read;
+    let mut input = Vec::new();
+    let result = (|| -> anyhow::Result<Vec<u8>> {
+        std::io::stdin()
+            .lock()
+            .take(65_537)
+            .read_to_end(&mut input)?;
+        let query = zen_agent_domain::decode_readonly_git_query(&input)?;
+        let limit = query.max_output_bytes as usize;
+        let report = zen_agent_git_query::query_at(std::path::Path::new("/workspace"), query)?;
+        zen_agent_git_query::encode_reply(&report, limit)
+    })();
     match result {
         Ok(bytes) if bytes.len() <= 65_536 => {
             use std::io::Write;
@@ -16,7 +27,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("git.worker.probe_failed");
+            eprintln!("git.worker.query_failed");
             std::process::exit(1);
         }
     }

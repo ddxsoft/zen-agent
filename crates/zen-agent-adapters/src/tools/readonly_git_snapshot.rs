@@ -366,6 +366,7 @@ struct ScanState {
     bytes: u64,
     entries: u64,
     filtered: u32,
+    work_file_modes: BTreeMap<String, bool>,
 }
 impl ScanState {
     fn visit(&mut self, limits: ReadonlyGitSnapshotLimits) -> Result<()> {
@@ -391,6 +392,7 @@ fn scan_source(
         bytes: 0,
         entries: 0,
         filtered: 0,
+        work_file_modes: BTreeMap::new(),
     };
     let git = repository.join(".git");
     let held = workspace.open_directory_relative(git.strip_prefix(workspace.root())?)?;
@@ -431,6 +433,14 @@ fn scan_source(
         None,
     )?;
     let safe = safe_config_bytes(&parse_safe_repository_config(&config)?);
+    #[cfg(windows)]
+    ensure!(
+        !parse_safe_repository_config(&config)?
+            .iter()
+            .any(|entry| entry.key == "core.filemode"
+                && matches!(entry.value.as_str(), "true" | "yes" | "on" | "1")),
+        "git.repository.unsupported"
+    );
     if let Some(destination) = destination {
         write_new(&destination.join(".git/config"), &safe)?;
     }
@@ -483,6 +493,54 @@ fn scan_source(
             )?;
         }
     }
+    if top.contains("info") {
+        let info = repository.join(".git/info");
+        let held = workspace.open_directory_relative(info.strip_prefix(workspace.root())?)?;
+        let directory = &held.last().unwrap().0;
+        state.records.insert(
+            "d:.git/info".into(),
+            format!("{:?}", file_identity(directory)?).into_bytes(),
+        );
+        for entry in read_directory(directory, &info)? {
+            state.visit(limits)?;
+            let entry = entry?;
+            let name = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| anyhow!("git.repository.unsupported"))?;
+            // These are repository-local data, never inherited excludes or
+            // attributes. Nonempty attributes require unsupported semantics.
+            if name.eq_ignore_ascii_case("attributes") {
+                let bytes = read_file(
+                    workspace,
+                    repository,
+                    &Path::new(".git/info").join(&name),
+                    limits,
+                    MAX_CONFIG_BYTES,
+                    &mut state,
+                    None,
+                )?;
+                ensure!(bytes.is_empty(), "git.repository.unsupported");
+            } else if name == "exclude" {
+                if let Some(destination) = destination {
+                    snapshot::create_private_directory(&destination.join(".git/info"))?;
+                }
+                read_file(
+                    workspace,
+                    repository,
+                    Path::new(".git/info/exclude"),
+                    limits,
+                    MAX_CONFIG_BYTES,
+                    &mut state,
+                    destination,
+                )?;
+            }
+        }
+        ensure!(
+            file_identity(directory)? == file_identity(&open_directory(&info)?)?,
+            "git.snapshot.resource_changed"
+        );
+    }
     for directory in [".git/refs", ".git/objects"] {
         scan_tree(
             workspace,
@@ -503,6 +561,13 @@ fn scan_source(
         destination,
         false,
     )?;
+    if let Some(destination) = destination {
+        let modes = serde_json::to_vec(
+            &serde_json::json!({"schema_revision":"v0.22.0-git-filemodes-v1", "files":state.work_file_modes}),
+        )?;
+        ensure!(modes.len() <= 1024 * 1024, "git.snapshot.budget_exceeded");
+        write_new(&destination.join(".git/zen-agent-filemodes.json"), &modes)?;
+    }
     let mut hasher = Sha256::new();
     hasher.update(b"zen-agent-git-source-version-v1\0");
     for (name, value) in state.records {
@@ -645,6 +710,17 @@ fn read_file(
         .ok_or_else(|| anyhow!("git.snapshot.budget_exceeded"))?;
     let key = relative.to_string_lossy().replace('\\', "/");
     let mut record = opened.observation().version_token().into_bytes();
+    if !relative.starts_with(".git") {
+        #[cfg(unix)]
+        let executable = {
+            use std::os::unix::fs::PermissionsExt;
+            opened.file_mut().metadata()?.permissions().mode() & 0o111 != 0
+        };
+        #[cfg(windows)]
+        let executable = false;
+        record.push(u8::from(executable));
+        state.work_file_modes.insert(key.clone(), executable);
+    }
     record.extend_from_slice(&Sha256::digest(&data));
     state.records.insert(format!("f:{key}"), record);
     if let Some(destination) = destination {

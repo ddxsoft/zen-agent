@@ -13,6 +13,12 @@ zen-agent-domain = { path = "../../crates/zen-agent-domain" }
 zen-agent-ports = { path = "../../crates/zen-agent-ports" }
 gix = { version = "=0.88.0", default-features = false, features = ["sha1", "status", "revision", "blob-diff"] }
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
 [dev-dependencies]
 tempfile = "3"
 sha2.workspace = true

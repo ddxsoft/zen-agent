@@ -6618,10 +6618,12 @@ version = "0.20.0-alpha.1"
 dependencies = [
  "anyhow",
  "gix",
+ "libc",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
+ "windows-sys 0.61.2",
  "zen-agent-domain",
  "zen-agent-ports",
  "zen-agent-sandbox-init",

@@ -1,6 +1,10 @@
 use std::{io::Read, path::Path};
 
 use anyhow::{ensure, Result};
+mod query;
+mod result;
+pub use query::query_at;
+pub use result::encode_reply;
 
 #[derive(Debug, serde::Serialize)]
 pub struct PrimitiveProbe {

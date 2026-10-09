@@ -50,6 +50,10 @@ pub enum CoderMutationReasonCode {
     GitReadonly,
     GitOutputTruncated,
     GitCommandFailed,
+    GitUnsupported,
+    GitBudgetExceeded,
+    GitResourceChanged,
+    GitUnbornHead,
 }
 
 impl CoderMutationReasonCode {
@@ -78,6 +82,10 @@ impl CoderMutationReasonCode {
             Self::GitReadonly => "coder.git.readonly",
             Self::GitOutputTruncated => "coder.git.output.truncated",
             Self::GitCommandFailed => "coder.git.command_failed",
+            Self::GitUnsupported => "coder.git.unsupported",
+            Self::GitBudgetExceeded => "coder.git.budget_exceeded",
+            Self::GitResourceChanged => "coder.git.resource_changed",
+            Self::GitUnbornHead => "coder.git.unborn_head",
         }
     }
 }
@@ -168,6 +176,9 @@ pub enum ReadonlyGitOutputState {
     InvalidPathspec,
     Truncated,
     Failed,
+    Unsupported,
+    BudgetExceeded,
+    ResourceChanged,
 }
 
 impl ReadonlyGitOutputState {
@@ -179,6 +190,9 @@ impl ReadonlyGitOutputState {
             Self::InvalidPathspec => "invalid_pathspec",
             Self::Truncated => "truncated",
             Self::Failed => "failed",
+            Self::Unsupported => "unsupported",
+            Self::BudgetExceeded => "budget_exceeded",
+            Self::ResourceChanged => "resource_changed",
         }
     }
 }

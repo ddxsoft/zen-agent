@@ -124,6 +124,40 @@ fn v0220_git_snapshot_has_complete_objects_and_filtered_worktree() -> Result<()>
     assert!(!path.exists());
     Ok(())
 }
+
+#[test]
+fn v0220_git_snapshot_preserves_local_exclude_without_attributes() -> Result<()> {
+    let source = fixture()?;
+    let staging = tempfile::tempdir()?;
+    protect_fixture(staging.path());
+    std::fs::write(source.path().join(".git/info/exclude"), b"local.cache\n")?;
+    let prepared = prepare_readonly_git_snapshot(
+        source.path(),
+        source.path(),
+        staging.path(),
+        ReadonlyGitSnapshotLimits::default(),
+    )?;
+    assert_eq!(
+        std::fs::read(prepared.root.join(".git/info/exclude"))?,
+        b"local.cache\n"
+    );
+    std::fs::write(source.path().join(".git/info/exclude"), b"changed.cache\n")?;
+    assert!(prepared.revalidate().is_err());
+    prepared.discard()?;
+    std::fs::write(
+        source.path().join(".git/info/attributes"),
+        b"* filter=evil\n",
+    )?;
+    assert!(prepare_readonly_git_snapshot(
+        source.path(),
+        source.path(),
+        staging.path(),
+        ReadonlyGitSnapshotLimits::default()
+    )
+    .is_err());
+    assert_eq!(std::fs::read_dir(staging.path())?.count(), 0);
+    Ok(())
+}
 #[test]
 fn v0220_git_snapshot_budget_failure_is_explicit_and_cleans_staging() -> Result<()> {
     let source = fixture()?;

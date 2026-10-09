@@ -244,7 +244,7 @@ fn v0220_isolated_open_never_follows_includes_or_environment() -> Result<()> {
 
 #[test]
 #[ignore = "requires a built static candidate and explicitly verified local Docker inputs"]
-fn v0220_static_candidate_runs_four_primitives_inside_linux() -> Result<()> {
+fn v0220_static_worker_runs_bounded_queries_inside_linux() -> Result<()> {
     use sha2::{Digest, Sha256};
     use std::path::PathBuf;
     let required_path = |name| -> Result<PathBuf> {
@@ -333,70 +333,139 @@ fn v0220_static_candidate_runs_four_primitives_inside_linux() -> Result<()> {
         String::from_utf8(inspection.stdout)?.trim(),
         image.rsplit('@').next().unwrap()
     );
-    let result = docker_command()
-        .args([
-            "run",
-            "--rm",
-            "--name",
-            &container_name,
-            "--pull=never",
-            "--network=none",
-            "--read-only",
-            "--user",
-            "65532:65532",
-            "--memory",
-            "512m",
-            "--cpus",
-            "1",
-            "--pids-limit",
-            "32",
-            "--cap-drop",
-            "ALL",
-            "--security-opt",
-            "no-new-privileges",
-            "--mount",
-            &format!("type=bind,src={},dst=/probe,readonly", entry.display()),
-            "--mount",
-            &format!(
-                "type=bind,src={},dst=/workspace,readonly",
-                root.path().display()
-            ),
-            "--entrypoint",
-            "/probe",
-            &image,
-            "--feasibility-v1",
-        ])
-        .output()?;
-    // The named synthetic container is owned by this test, including failed runs.
-    let cleanup = docker_command()
-        .args(["rm", "--force", &container_name])
-        .output()?;
-    ensure!(
-        result.stdout.len() <= 65_536 && result.stderr.len() <= 4096,
-        "gate.output_budget"
-    );
-    ensure!(
-        result.status.success(),
-        "gate.linux_probe_failed: {}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let report: serde_json::Value = serde_json::from_slice(&result.stdout)?;
-    assert_eq!(report["head"], expected_head);
-    assert_eq!(report["log"], serde_json::json!([expected_head]));
-    assert_eq!(report["head_text"], "hello\n");
-    assert_eq!(
-        report["staged_diff"],
-        "@@ -1,1 +1,1 @@\n-hello\n+hello staged\n"
-    );
-    assert_eq!(
-        report["working_diff"],
-        "@@ -1,1 +1,1 @@\n-hello staged\n+hello working\n"
-    );
-    assert_eq!(report["staged_paths"], serde_json::json!(["notes.txt"]));
-    assert!(report["working_paths"]
-        .as_array()
-        .unwrap()
-        .contains(&serde_json::json!("untracked.txt")));
+    use zen_agent_domain::{
+        ReadonlyGitDiffScope, ReadonlyGitQueryKind, ReadonlyGitQueryWire,
+        READONLY_GIT_QUERY_REVISION,
+    };
+    let cases = [
+        (
+            ReadonlyGitQueryKind::Status,
+            ReadonlyGitDiffScope::WorkingTree,
+        ),
+        (ReadonlyGitQueryKind::Log, ReadonlyGitDiffScope::WorkingTree),
+        (
+            ReadonlyGitQueryKind::Diff,
+            ReadonlyGitDiffScope::WorkingTree,
+        ),
+        (ReadonlyGitQueryKind::Diff, ReadonlyGitDiffScope::Staged),
+        (
+            ReadonlyGitQueryKind::Show,
+            ReadonlyGitDiffScope::WorkingTree,
+        ),
+    ];
+    for (kind, scope) in cases {
+        let query = ReadonlyGitQueryWire {
+            schema_revision: READONLY_GIT_QUERY_REVISION.into(),
+            query_kind: kind,
+            ref_name: (kind == ReadonlyGitQueryKind::Show).then(|| "HEAD".into()),
+            pathspecs: if kind == ReadonlyGitQueryKind::Show {
+                vec!["notes.txt".into()]
+            } else {
+                vec![]
+            },
+            include_branch: true,
+            max_count: 20,
+            scope,
+            max_output_bytes: 65_536,
+        };
+        let mut child = docker_command()
+            .args([
+                "run",
+                "--rm",
+                "--name",
+                &container_name,
+                "--pull=never",
+                "--network=none",
+                "--read-only",
+                "--interactive",
+                "--user",
+                "65532:65532",
+                "--memory",
+                "512m",
+                "--cpus",
+                "1",
+                "--pids-limit",
+                "32",
+                "--cap-drop",
+                "ALL",
+                "--security-opt",
+                "no-new-privileges",
+                "--mount",
+                &format!("type=bind,src={},dst=/probe,readonly", entry.display()),
+                "--mount",
+                &format!(
+                    "type=bind,src={},dst=/workspace,readonly",
+                    root.path().display()
+                ),
+                "--entrypoint",
+                "/probe",
+                &image,
+                "--protocol",
+                READONLY_GIT_QUERY_REVISION,
+            ])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()?;
+        use std::io::Write;
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(&serde_json::to_vec(&query)?)?;
+        let result = child.wait_with_output()?;
+        // The named synthetic container is owned by this test, including failed runs.
+        let cleanup = docker_command()
+            .args(["rm", "--force", &container_name])
+            .output()?;
+        ensure!(
+            result.stdout.len() <= 65_536 && result.stderr.len() <= 4096,
+            "gate.output_budget"
+        );
+        ensure!(
+            result.status.success(),
+            "gate.linux_probe_failed: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let report: zen_agent_domain::ReadonlyGitQueryOutput =
+            serde_json::from_slice(&result.stdout)?;
+        assert_eq!(
+            report.summary.state,
+            zen_agent_domain::ReadonlyGitOutputState::Ready
+        );
+        match kind {
+            ReadonlyGitQueryKind::Status => {
+                assert!(
+                    report.output_text.contains("MM notes.txt")
+                        && report.output_text.contains("?? untracked.txt")
+                );
+            }
+            ReadonlyGitQueryKind::Log => {
+                assert!(
+                    report.output_text.contains(&expected_head)
+                        && report.output_text.contains("baseline")
+                );
+            }
+            ReadonlyGitQueryKind::Diff if scope == ReadonlyGitDiffScope::Staged => {
+                assert!(report.output_text.contains("-hello\n+hello staged\n"));
+            }
+            ReadonlyGitQueryKind::Diff => {
+                assert!(report
+                    .output_text
+                    .contains("-hello staged\n+hello working\n"));
+            }
+            ReadonlyGitQueryKind::Show => {
+                assert_eq!(report.output_text, "hello\n");
+            }
+        }
+        println!(
+            "linux_query={:?} scope={:?} bytes={} cleanup_exit={:?}",
+            kind,
+            scope,
+            result.stdout.len(),
+            cleanup.status.code()
+        );
+    }
     let remaining = docker_command()
         .args([
             "ps",
@@ -412,7 +481,7 @@ fn v0220_static_candidate_runs_four_primitives_inside_linux() -> Result<()> {
         "gate.container_cleanup_failed"
     );
     assert_eq!(hash_fixture(root.path())?, source_before);
-    println!("static_abi=PASS linux_primitives=PASS source_unchanged=PASS cleanup=PASS worker={} cleanup_exit={:?}", digest, cleanup.status.code());
+    println!("static_abi=PASS linux_queries=PASS query_count=5 source_unchanged=PASS cleanup=PASS worker={}", digest);
     Ok(())
 }
 
