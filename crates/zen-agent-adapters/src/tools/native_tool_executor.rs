@@ -240,6 +240,8 @@ fn validate_glob_pattern(pattern: &str) -> Result<()> {
     let trimmed = pattern.trim();
     let path = Path::new(trimmed);
     if trimmed.is_empty()
+        || pattern.len() > 1024
+        || pattern.split('/').count() > 64
         || path.is_absolute()
         || trimmed.contains('\\')
         || path.components().any(|component| {

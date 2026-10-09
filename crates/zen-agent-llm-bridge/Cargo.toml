@@ -20,3 +20,6 @@ taiyi-llm-reliable = { git = "https://github.com/ddxsoft/taiyi-llm.git", tag = "
 taiyi-llm-adapters = { git = "https://github.com/ddxsoft/taiyi-llm.git", tag = "v0.4.0" }
 taiyi-llm-catalog = { git = "https://github.com/ddxsoft/taiyi-llm.git", tag = "v0.4.0" }
 
+[dev-dependencies]
+zen-agent-adapters = { path = "../zen-agent-adapters" }
+

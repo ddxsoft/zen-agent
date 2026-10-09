@@ -9,6 +9,7 @@ mod local_plugin_executable_tool_executor;
 mod local_skill_executable_tool_executor;
 mod mcp_tool_executor;
 mod native_and_legacy_tool_executor;
+mod native_input_schema;
 mod native_tool_executor;
 mod output_compactor;
 mod readonly_git;
@@ -27,6 +28,7 @@ pub use local_plugin_executable_tool_executor::LocalPluginExecutableToolExecutor
 pub use local_skill_executable_tool_executor::LocalSkillExecutableToolExecutor;
 pub use mcp_tool_executor::{build_mcp_mutation_preview, McpMutationPreview, McpToolExecutor};
 pub use native_and_legacy_tool_executor::NativeAndLegacyToolExecutor;
+pub use native_input_schema::native_tool_input_schema;
 pub use native_tool_executor::{
     classify_glob_pattern, classify_shell_command, classify_workspace_path, NativeToolExecutor,
     PathSafetyClassification, ShellCommandClassification,
