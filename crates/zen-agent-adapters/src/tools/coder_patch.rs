@@ -1,6 +1,6 @@
+use crate::filesystem_access::bounded_io::read_capped_bytes;
 use crate::filesystem_access::handles::{FileObservation, PinnedWorkspace};
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Result};
@@ -151,6 +151,9 @@ pub(crate) fn preview_native_fs_patch_in_directory(
         })?;
         let before_hash = sha256_hash(&before_content);
         let after_content = apply_patch_to_content(&before_content, parsed_file)?;
+        if after_content.len() > MAX_PATCH_FILE_BYTES {
+            return Err(anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str()));
+        }
         let changed = CoderChangedFileSummary {
             before_hash: Some(before_hash.clone()),
             ..changed_file_summary(parsed_file)?
@@ -238,8 +241,10 @@ pub(crate) fn apply_native_fs_patch_in_directory(
             .map_err(mutation_access_error)?
             .open_existing(true)
             .map_err(mutation_access_error)?;
-        let mut current = String::new();
-        opened.file_mut().read_to_string(&mut current)?;
+        let current = String::from_utf8(read_capped_bytes(
+            opened.file_mut(),
+            MAX_PATCH_FILE_BYTES as u64,
+        )?)?;
         if file.file_observation.as_ref() != Some(opened.observation())
             || sha256_hash(&current) != file.before_hash
         {

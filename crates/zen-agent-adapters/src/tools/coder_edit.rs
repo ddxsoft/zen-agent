@@ -1,6 +1,6 @@
+use crate::filesystem_access::bounded_io::read_capped_bytes;
 use crate::filesystem_access::handles::{FileObservation, PinnedWorkspace};
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Result};
@@ -98,6 +98,9 @@ pub(crate) fn preview_native_fs_edit_in_directory(
     }
 
     let after_content = apply_exact_text_edit(&before_content, &input)?;
+    if after_content.len() > MAX_EDIT_FILE_BYTES {
+        return Err(anyhow!("edit target exceeds byte limit"));
+    }
     let changed = changed_summary(
         &input.path,
         &before_content,
@@ -166,8 +169,10 @@ pub(crate) fn apply_native_fs_edit_in_directory(
         .map_err(mutation_access_error)?;
     let mut opened = if let Some(expected) = preview.file_observation.as_ref() {
         let mut opened = parent.open_existing(true).map_err(mutation_access_error)?;
-        let mut current = String::new();
-        opened.file_mut().read_to_string(&mut current)?;
+        let current = String::from_utf8(read_capped_bytes(
+            opened.file_mut(),
+            MAX_EDIT_FILE_BYTES as u64,
+        )?)?;
         if opened.observation() != expected || sha256_hash(&current) != preview.before_hash {
             return Err(anyhow!(CoderMutationReasonCode::FsEditStaleContent.as_str()));
         }

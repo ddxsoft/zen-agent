@@ -10,6 +10,27 @@ pub(crate) fn decode_native_input<T: serde::de::DeserializeOwned>(
 #[serde(deny_unknown_fields)]
 pub(crate) struct FsReadInput {
     pub(crate) path: String,
+    #[serde(default)]
+    pub(crate) offset_bytes: u64,
+    #[serde(default = "default_read_bytes")]
+    pub(crate) max_bytes: usize,
+    pub(crate) expected_version: Option<String>,
+}
+
+fn default_read_bytes() -> usize {
+    65_536
+}
+
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct FsReadResult {
+    pub path: String,
+    pub content: String,
+    pub bytes: u64,
+    pub truncated: bool,
+    pub offset_bytes: u64,
+    pub returned_bytes: usize,
+    pub next_offset_bytes: Option<u64>,
+    pub file_version: String,
 }
 
 #[derive(Debug, Deserialize)]

@@ -1,3 +1,4 @@
+use crate::filesystem_access::bounded_io::utf8_prefix;
 use crate::filesystem_access::handles::{is_link_or_reparse, read_directory, PinnedWorkspace};
 use crate::filesystem_access::path_policy::{is_sensitive_path, validate_path_syntax};
 use anyhow::{anyhow, Result};
@@ -5,7 +6,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use zen_agent_domain::{CoderMutationReasonCode, SandboxCapability};
 use zen_agent_ports::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
@@ -20,7 +21,8 @@ use super::coder_patch::{
 };
 use super::coder_paths::resolve_authorized_path;
 use super::filesystem_contract::{
-    decode_native_input, FsGlobInput, FsGrepInput, FsListInput, FsReadInput, FsWriteInput,
+    decode_native_input, FsGlobInput, FsGrepInput, FsListInput, FsReadInput, FsReadResult,
+    FsWriteInput,
 };
 use super::readonly_git::{
     query_native_git_diff_in_directory, query_native_git_log_in_directory,
@@ -839,35 +841,59 @@ impl ToolExecutorPort for NativeToolExecutor {
                 }
                 let input: FsReadInput = decode_native_input(&request.input_json)?;
                 ensure_safe_workspace_path(&input.path)?;
-                let _path = resolve_workspace_path(
-                    &request.context.authorization_root,
-                    &request.context.working_directory,
-                    &input.path,
-                    false,
-                )?;
+                if !(4..=MAX_FILE_READ_BYTES).contains(&input.max_bytes) {
+                    return Err(anyhow!("fs.invalid_limit"));
+                }
                 let workspace = PinnedWorkspace::open(&request.context.authorization_root)?;
                 let mut opened = workspace
                     .open_regular(&request.context.working_directory, Path::new(&input.path))?;
-                let mut bytes = Vec::new();
-                opened.file_mut().read_to_end(&mut bytes)?;
+                let file_size = opened.observation().size;
+                let file_version = opened.observation().version_token();
+                if input
+                    .expected_version
+                    .as_ref()
+                    .is_some_and(|version| version != &file_version)
+                {
+                    return Err(anyhow!("fs.resource_changed"));
+                }
+                if input.offset_bytes > file_size {
+                    return Err(anyhow!("fs.invalid_offset"));
+                }
+                opened
+                    .file_mut()
+                    .seek(SeekFrom::Start(input.offset_bytes))?;
+                let mut buffer = Vec::new();
+                opened
+                    .file_mut()
+                    .take(input.max_bytes as u64 + 1)
+                    .read_to_end(&mut buffer)?;
                 opened.verify_unchanged()?;
-                let file_bytes = bytes.len();
-                let truncated = file_bytes > MAX_FILE_READ_BYTES;
-                let bounded = if truncated {
-                    &bytes[..MAX_FILE_READ_BYTES]
-                } else {
-                    &bytes[..]
+                if buffer
+                    .first()
+                    .is_some_and(|byte| (0x80..=0xbf).contains(byte))
+                {
+                    return Err(anyhow!("fs.invalid_offset"));
+                }
+                let at_eof = buffer.len() <= input.max_bytes;
+                let content =
+                    utf8_prefix(&buffer[..buffer.len().min(input.max_bytes)], at_eof)?.to_owned();
+                let returned_bytes = content.len();
+                let next = input
+                    .offset_bytes
+                    .checked_add(returned_bytes as u64)
+                    .ok_or_else(|| anyhow!("fs.offset_overflow"))?;
+                let result = FsReadResult {
+                    path: input.path,
+                    content,
+                    bytes: file_size,
+                    truncated: next < file_size,
+                    offset_bytes: input.offset_bytes,
+                    returned_bytes,
+                    next_offset_bytes: (next < file_size).then_some(next),
+                    file_version,
                 };
-                let content = String::from_utf8(bounded.to_vec())?;
-
                 Ok(ToolExecutionResult::succeeded(
-                    serde_json::json!({
-                        "path": input.path,
-                        "content": content,
-                        "bytes": file_bytes,
-                        "truncated": truncated,
-                    })
-                    .to_string(),
+                    super::filesystem_result::finish_read_result(result, MAX_FS_RESULT_BYTES)?,
                 ))
             }
             "native.fs.write" => {

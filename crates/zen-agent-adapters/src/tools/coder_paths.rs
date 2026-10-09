@@ -1,12 +1,12 @@
 use std::path::{Path, PathBuf};
 
+use crate::filesystem_access::bounded_io::read_capped_bytes;
 use crate::filesystem_access::path_policy::{is_sensitive_path, validate_path_syntax};
 use crate::filesystem_access::{
     handles::{FileObservation, PinnedWorkspace},
     FileAccessError,
 };
 use anyhow::{anyhow, Result};
-use std::io::Read;
 use zen_agent_domain::{
     CoderMutationReasonCode, WorkspacePathSafetyDecision, WorkspacePathSafetyState,
 };
@@ -109,6 +109,11 @@ pub(crate) fn read_mutation_target(
     let parent = workspace
         .pin_parent(cwd, path, allow_missing)
         .map_err(mutation_access_error)?;
+    if let Ok(metadata) = std::fs::symlink_metadata(parent.target()) {
+        if metadata.len() > max_bytes as u64 {
+            return Err(anyhow!("edit target exceeds byte limit"));
+        }
+    }
     let mut opened = match parent.open_existing(false) {
         Ok(opened) => opened,
         Err(FileAccessError::Io(error))
@@ -119,8 +124,7 @@ pub(crate) fn read_mutation_target(
         Err(error) => return Err(mutation_access_error(error)),
     };
     let observation = opened.observation().clone();
-    let mut bytes = Vec::new();
-    opened.file_mut().read_to_end(&mut bytes)?;
+    let bytes = read_capped_bytes(opened.file_mut(), max_bytes as u64)?;
     opened.verify_unchanged().map_err(mutation_access_error)?;
     if bytes.len() > max_bytes {
         return Err(anyhow!("edit target exceeds byte limit"));

@@ -512,7 +512,11 @@ async fn native_fs_read_truncates_large_file() -> Result<()> {
     let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
     assert_eq!(output["bytes"], 70_000);
     assert_eq!(output["truncated"], true);
-    assert_eq!(output["content"].as_str().expect("content").len(), 65_536);
+    // The JSON envelope shares the 64 KiB budget with content; resume at the actual prefix.
+    let returned = output["content"].as_str().expect("content").len();
+    assert!(returned > 0 && returned <= 65_536);
+    assert!(result.output_json.len() <= 65_536);
+    assert_eq!(output["next_offset_bytes"], returned as u64);
     Ok(())
 }
 

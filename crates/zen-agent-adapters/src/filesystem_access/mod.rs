@@ -1,3 +1,4 @@
+pub(crate) mod bounded_io;
 pub(crate) mod handles;
 pub(crate) mod path_policy;
 
