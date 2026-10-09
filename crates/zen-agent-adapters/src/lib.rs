@@ -9,6 +9,8 @@ mod dependency_preparation;
 #[cfg(feature = "full")]
 mod extensions;
 #[cfg(feature = "full")]
+mod filesystem_access;
+#[cfg(feature = "full")]
 mod filesystem_broker;
 #[cfg(feature = "full")]
 mod knowledge;

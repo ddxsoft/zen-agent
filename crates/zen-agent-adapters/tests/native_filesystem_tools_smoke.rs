@@ -4,6 +4,26 @@ use zen_agent_domain::{SandboxProfile, ToolBackend};
 use zen_agent_ports::{ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort};
 
 #[test]
+fn v0220_nested_environment_paths_are_sensitive() {
+    for path in [
+        "config/.env",
+        "config/.env.local",
+        "CONFIG/.ENV",
+        "config\\.env",
+        ".ssh",
+        "config/.env/data.txt",
+    ] {
+        let decision = zen_agent_adapters::classify_workspace_path_for_test(path);
+        assert_eq!(decision.state, "blocked", "{path}");
+        assert_eq!(decision.reason_code, "readiness.path.sensitive_path");
+    }
+    assert_eq!(
+        zen_agent_adapters::classify_workspace_path_for_test("config/.editorconfig").state,
+        "ready"
+    );
+}
+
+#[test]
 fn native_path_classifier_blocks_sensitive_paths() {
     let classified = zen_agent_adapters::classify_workspace_path_for_test(".env");
     assert_eq!(classified.state, "blocked");

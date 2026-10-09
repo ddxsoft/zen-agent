@@ -7,6 +7,28 @@ use zen_agent_adapters::{
 use zen_agent_domain::{CoderMutationReasonCode, CoderMutationStatus};
 
 #[test]
+fn v0220_nested_sensitive_edit_preview_is_rejected() -> Result<()> {
+    let workspace = unique_workspace("nested-env-preview")?;
+    std::fs::create_dir_all(workspace.join("config"))?;
+    std::fs::write(workspace.join("config/.env"), "SYNTHETIC=old")?;
+    let error = preview_native_fs_edit(
+        &workspace,
+        NativeFsEditInput {
+            path: "config/.env".into(),
+            old_text: "old".into(),
+            new_text: "new".into(),
+            expected_hash: None,
+            create_if_missing: false,
+        },
+    )
+    .expect_err("nested environment file must be protected");
+    assert!(error
+        .to_string()
+        .contains(CoderMutationReasonCode::FsPathSensitive.as_str()));
+    Ok(())
+}
+
+#[test]
 fn native_fs_edit_preview_is_side_effect_free() -> Result<()> {
     let workspace = unique_workspace("edit-preview")?;
     let file = workspace.join("note.txt");

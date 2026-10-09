@@ -1,3 +1,4 @@
+use crate::filesystem_access::path_policy::{is_sensitive_path, validate_path_syntax};
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -160,7 +161,7 @@ pub fn classify_workspace_path(path: &str) -> PathSafetyClassification {
         return path_classification("blocked", "readiness.path.workspace_boundary", &normalized);
     }
 
-    if is_sensitive_workspace_path(&normalized) {
+    if is_sensitive_path(Path::new(&normalized)) || validate_path_syntax(path).is_err() {
         return path_classification("blocked", "readiness.path.sensitive_path", &normalized);
     }
 
@@ -183,7 +184,7 @@ fn ensure_safe_workspace_path(path: &str) -> Result<()> {
     if trimmed.is_empty() {
         return Err(anyhow!("readiness.path.empty"));
     }
-    if is_sensitive_workspace_path(&trimmed.replace('\\', "/")) {
+    if is_sensitive_path(Path::new(trimmed)) || validate_path_syntax(Path::new(trimmed)).is_err() {
         return Err(anyhow!(
             "sensitive path blocked (readiness.path.sensitive_path)"
         ));
@@ -215,20 +216,6 @@ fn path_classification(
         reason_code: reason_code.to_owned(),
         normalized_path_hint: normalized_path_hint.to_owned(),
     }
-}
-
-fn is_sensitive_workspace_path(normalized_path: &str) -> bool {
-    let lower = normalized_path.to_ascii_lowercase();
-    let file_name = lower.rsplit('/').next().unwrap_or(lower.as_str());
-    lower == ".env"
-        || lower.starts_with(".env.")
-        || lower.starts_with(".ssh/")
-        || lower.contains("/.ssh/")
-        || matches!(
-            file_name,
-            "id_rsa" | "id_ed25519" | "credentials" | "credentials.json" | "token"
-        )
-        || file_name.starts_with("secrets.")
 }
 
 fn contains_any_token(command: &str, tokens: &[&str]) -> bool {

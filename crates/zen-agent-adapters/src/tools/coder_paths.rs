@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use crate::filesystem_access::path_policy::{is_sensitive_path, validate_path_syntax};
 use anyhow::{anyhow, Result};
 use zen_agent_domain::{
     CoderMutationReasonCode, WorkspacePathSafetyDecision, WorkspacePathSafetyState,
@@ -14,7 +15,9 @@ pub(crate) fn classify_workspace_mutation_path(
         Some(CoderMutationReasonCode::FsEditInvalidRequest)
     } else if Path::new(path).is_absolute() || normalized.split('/').any(|part| part == "..") {
         Some(CoderMutationReasonCode::FsPathOutsideWorkspace)
-    } else if is_sensitive_workspace_path(&normalized) {
+    } else if is_sensitive_path(Path::new(&normalized))
+        || validate_path_syntax(Path::new(path)).is_err()
+    {
         Some(CoderMutationReasonCode::FsPathSensitive)
     } else {
         None
@@ -119,18 +122,4 @@ fn nearest_existing_parent(path: &Path) -> Result<PathBuf> {
         current = candidate.parent().map(Path::to_path_buf);
     }
     Err(anyhow!("workspace boundary violation"))
-}
-
-fn is_sensitive_workspace_path(normalized_path: &str) -> bool {
-    let lower = normalized_path.to_ascii_lowercase();
-    let file_name = lower.rsplit('/').next().unwrap_or(lower.as_str());
-    lower == ".env"
-        || lower.starts_with(".env.")
-        || lower.starts_with(".ssh/")
-        || lower.contains("/.ssh/")
-        || matches!(
-            file_name,
-            "id_rsa" | "id_ed25519" | "credentials" | "credentials.json" | "token"
-        )
-        || file_name.starts_with("secrets.")
 }
