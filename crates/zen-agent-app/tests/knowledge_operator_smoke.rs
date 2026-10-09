@@ -7,7 +7,11 @@ use std::{
 use anyhow::Result;
 use async_trait::async_trait;
 use time::{Duration, OffsetDateTime};
-use zen_agent_adapters::{KnowledgeBackendRegistration, StaticKnowledgeBackendRegistry};
+use zen_agent_adapters::{
+    filesystem_knowledge_capabilities, filesystem_knowledge_registration,
+    FilesystemKnowledgeBackendChecker, KnowledgeBackendRegistration,
+    StaticKnowledgeBackendRegistry,
+};
 use zen_agent_app::{
     KnowledgeCoordinator, KnowledgeHitPolicy, KnowledgeHitPolicyDecision,
     KnowledgeOperatorCatalogInput, KnowledgeOperatorSearchRequest, KnowledgeOperatorSourceInput,
@@ -20,7 +24,7 @@ use zen_agent_domain::{
     KnowledgeBackendPolicy, KnowledgeBackendSourceScope, KnowledgeDocument, KnowledgeMetadata,
     KnowledgePromptRetrievalPolicy, KnowledgeQuery, KnowledgeReasonCode, KnowledgeReference,
     KnowledgeRequestOrigin, KnowledgeRequestScope, KnowledgeSearchDiagnostics,
-    KnowledgeSearchResult, KnowledgeSearchState, KnowledgeTitle, WorkspaceId,
+    KnowledgeSearchResult, KnowledgeSearchState, KnowledgeSourceId, KnowledgeTitle, WorkspaceId,
 };
 use zen_agent_ports::{
     KnowledgeBackendCheckPort, KnowledgeCheckEvidence, KnowledgeCheckLatencyBucket,
@@ -297,6 +301,230 @@ async fn app_with_operator_deps(
         .with_knowledge_deps(deps)
         .build_app()
         .await
+}
+
+async fn filesystem_app(
+    backend_root: PathBuf,
+    authorization_root: PathBuf,
+    operator_root: PathBuf,
+    enabled: bool,
+) -> Result<zen_agent_app::ZenAgentApp> {
+    let mut descriptor = descriptor(
+        backend_root,
+        "docs",
+        enabled,
+        KnowledgePromptRetrievalPolicy::Disabled,
+    );
+    descriptor.capabilities = filesystem_knowledge_capabilities();
+    let checker = Arc::new(FilesystemKnowledgeBackendChecker::new(
+        descriptor.clone(),
+        authorization_root.clone(),
+    )?);
+    let registration = filesystem_knowledge_registration(descriptor, authorization_root)
+        .expect("real filesystem registration");
+    let registry = Arc::new(StaticKnowledgeBackendRegistry::new(
+        vec![registration],
+        Vec::new(),
+    ));
+    let coordinator = Arc::new(KnowledgeCoordinator::new(
+        registry.clone(),
+        Arc::new(AllowHits),
+    ));
+    let mut source = source("docs", true);
+    source.enabled = Some(enabled);
+    let deps = RuntimeKnowledgeDeps::new(registry, coordinator, [backend_id("docs")])?
+        .with_operator_deps(RuntimeKnowledgeOperatorDeps {
+            checker,
+            check_store: Arc::new(RecordingCheckStore::default()),
+            catalog: Arc::new(KnowledgeOperatorCatalogInput {
+                sources: vec![source],
+                validation_errors: Vec::new(),
+            }),
+            workspace_id: WorkspaceId("operator-workspace".to_owned()),
+            authorization_root: operator_root,
+        })?;
+    RuntimeTestBuilder::sqlite()
+        .with_knowledge_deps(deps)
+        .build_app()
+        .await
+}
+
+fn chinese_search_request() -> KnowledgeOperatorSearchRequest {
+    KnowledgeOperatorSearchRequest {
+        query_text: "知识库".to_owned(),
+        backend_ids: vec![backend_id("docs")],
+        source_ids: Vec::new(),
+        metadata_filter: KnowledgeMetadata::empty(),
+        top_k: 4,
+        token_budget: 4_096,
+        deadline: OffsetDateTime::now_utc() + Duration::seconds(30),
+    }
+}
+
+#[tokio::test]
+async fn v0220_operator_queries_real_filesystem_through_runtime_and_coordinator() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let docs = temp.path().join("docs");
+    std::fs::create_dir(&docs)?;
+    std::fs::write(docs.join("a.md"), "# 指南\n知识库支持文档写作。")?;
+    std::fs::write(docs.join("b.md"), "# 指南\nRust知识库支持日常编程。")?;
+    let app = filesystem_app(
+        docs,
+        temp.path().to_path_buf(),
+        temp.path().to_path_buf(),
+        true,
+    )
+    .await?;
+    assert!(app.runtime_options_for_test().knowledge_configured);
+    assert_eq!(
+        app.check_knowledge_backend_for_operator("docs")
+            .await?
+            .evidence
+            .state,
+        KnowledgeCheckState::Ready
+    );
+    let all = app
+        .search_knowledge_for_operator(chinese_search_request())
+        .await?;
+    assert_eq!(all.hits.len(), 2);
+    assert_eq!(all.diagnostics.state, KnowledgeSearchState::Ready);
+    assert_eq!(all.diagnostics.ready_backend_count, 1);
+    assert_eq!(all.diagnostics.candidate_count, 2);
+    assert_eq!(all.diagnostics.citation_count, 2);
+    for hit in &all.hits {
+        assert_eq!(hit.citation.reference.backend_id, backend_id("docs"));
+        assert!(hit.citation.reference.content_digest.is_some());
+        assert!(hit.citation.reference.chunk_id.is_some());
+        assert!(hit.excerpt.as_str().contains("知识库支持"));
+        let mut request = chinese_search_request();
+        request.source_ids = vec![hit.citation.reference.source_id.clone()];
+        let selected = app.search_knowledge_for_operator(request).await?;
+        assert_eq!(selected.hits.len(), 1);
+        assert_eq!(selected.hits[0].citation, hit.citation);
+        assert_eq!(selected.diagnostics.candidate_count, 1);
+    }
+    let mut unknown = chinese_search_request();
+    unknown.source_ids = vec![KnowledgeSourceId::new("fs-unknown")?];
+    let unknown = app.search_knowledge_for_operator(unknown).await?;
+    assert!(unknown.hits.is_empty());
+    assert_eq!(unknown.diagnostics.state, KnowledgeSearchState::ZeroMatch);
+    assert_eq!(unknown.diagnostics.zero_match_backend_count, 1);
+    let mut mixed = chinese_search_request();
+    mixed.query_text = "RUST知识库".to_owned();
+    let mixed = app.search_knowledge_for_operator(mixed).await?;
+    assert_eq!(mixed.hits.len(), 2);
+    assert_eq!(mixed.hits[0].metadata.as_map()["relative_path"], "b.md");
+    let rendered = format!("{all:?}");
+    assert!(!rendered.contains(temp.path().to_string_lossy().as_ref()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0220_operator_preserves_real_filesystem_degraded_and_timeout_diagnostics() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let docs = temp.path().join("docs");
+    std::fs::create_dir(&docs)?;
+    std::fs::write(docs.join("guide.md"), "# 指南\n知识库支持检索。")?;
+    std::fs::write(docs.join("invalid.txt"), [0xff, 0xfe])?;
+    let app = filesystem_app(
+        docs,
+        temp.path().to_path_buf(),
+        temp.path().to_path_buf(),
+        true,
+    )
+    .await?;
+    let degraded = app
+        .search_knowledge_for_operator(chinese_search_request())
+        .await?;
+    assert_eq!(degraded.hits.len(), 1);
+    assert_eq!(degraded.diagnostics.state, KnowledgeSearchState::Degraded);
+    assert_eq!(
+        degraded.diagnostics.reason_code,
+        KnowledgeReasonCode::SearchDegraded
+    );
+    assert_eq!(degraded.diagnostics.degraded_backend_count, 1);
+    assert_eq!(degraded.diagnostics.zero_match_backend_count, 0);
+    assert_eq!(degraded.diagnostics.citation_count, 1);
+    assert_eq!(
+        degraded.diagnostics.backend_diagnostics[0].state,
+        KnowledgeSearchState::Degraded
+    );
+    let mut expired = chinese_search_request();
+    expired.deadline = OffsetDateTime::now_utc() - Duration::seconds(1);
+    let timed_out = app.search_knowledge_for_operator(expired).await?;
+    assert!(timed_out.hits.is_empty());
+    assert_eq!(timed_out.diagnostics.state, KnowledgeSearchState::Degraded);
+    assert_eq!(timed_out.diagnostics.timeout_backend_count, 1);
+    assert_eq!(timed_out.diagnostics.zero_match_backend_count, 0);
+    assert_eq!(
+        timed_out.diagnostics.backend_diagnostics[0].state,
+        KnowledgeSearchState::Timeout
+    );
+    assert_eq!(
+        timed_out.diagnostics.backend_diagnostics[0].reason_code,
+        KnowledgeReasonCode::BackendTimeout
+    );
+    let rendered = format!("{degraded:?} {timed_out:?}");
+    assert!(!rendered.contains("invalid.txt"));
+    assert!(!rendered.contains(temp.path().to_string_lossy().as_ref()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0220_operator_cannot_expand_real_filesystem_authorization_root() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let outside = tempfile::tempdir()?;
+    let docs = temp.path().join("docs");
+    std::fs::create_dir(&docs)?;
+    std::fs::write(docs.join("guide.md"), "# 指南\n知识库根内秘密不应泄露。")?;
+    let app = filesystem_app(
+        docs,
+        temp.path().to_path_buf(),
+        outside.path().to_path_buf(),
+        true,
+    )
+    .await?;
+    let denied = app
+        .search_knowledge_for_operator(chinese_search_request())
+        .await?;
+    assert!(denied.hits.is_empty());
+    assert_eq!(denied.diagnostics.state, KnowledgeSearchState::Degraded);
+    assert_eq!(denied.diagnostics.degraded_backend_count, 1);
+    assert_eq!(denied.diagnostics.zero_match_backend_count, 0);
+    assert_eq!(
+        denied.diagnostics.backend_diagnostics[0].reason_code,
+        KnowledgeReasonCode::BackendFailed
+    );
+    let rendered = format!("{denied:?}");
+    assert!(!rendered.contains("根内秘密"));
+    assert!(!rendered.contains(temp.path().to_string_lossy().as_ref()));
+    assert!(!rendered.contains(outside.path().to_string_lossy().as_ref()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0220_operator_rejects_disabled_real_filesystem_backend() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let docs = temp.path().join("docs");
+    std::fs::create_dir(&docs)?;
+    std::fs::write(docs.join("guide.md"), "# 指南\n知识库支持检索。")?;
+    let app = filesystem_app(
+        docs,
+        temp.path().to_path_buf(),
+        temp.path().to_path_buf(),
+        false,
+    )
+    .await?;
+    let error = app
+        .search_knowledge_for_operator(chinese_search_request())
+        .await
+        .expect_err("disabled filesystem backend cannot be queried");
+    assert_eq!(error.kind, KnowledgeServiceErrorKind::InvalidArgument);
+    assert_eq!(error.reason_code, KnowledgeReasonCode::BackendDisabled);
+    assert!(!error
+        .to_string()
+        .contains(temp.path().to_string_lossy().as_ref()));
+    Ok(())
 }
 
 #[tokio::test]
