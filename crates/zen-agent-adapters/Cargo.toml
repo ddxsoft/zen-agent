@@ -34,9 +34,17 @@ full = [
   "dep:toml",
   "dep:zen-agent-core",
   "dep:zen-agent-sandbox-init",
+  "dep:gix-config",
+  "dep:gix-index",
+  "dep:gix-hash",
+  "dep:filetime",
 ]
 
 [dependencies]
+gix-config = { version = "=0.61.0", default-features = false, optional = true }
+gix-index = { version = "=0.56.0", default-features = false, optional = true }
+gix-hash = { version = "=0.27.0", default-features = false, features = ["sha1"], optional = true }
+filetime = { version = "=0.2.29", optional = true }
 aes = { workspace = true, optional = true }
 anyhow = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }

@@ -897,7 +897,7 @@ fn verify_tree_authority(
     Ok(())
 }
 
-fn capture_authority_manifest(
+pub(crate) fn capture_authority_manifest(
     root: &Path,
     policy: &DockerServiceRootPolicy,
     max_entries: u64,
@@ -1307,7 +1307,16 @@ pub(crate) fn digest_tree(
     root: &Path,
     max_entries: u64,
 ) -> Result<(SecurityDigest, u64, u64), SandboxRuntimeError> {
-    let stats = copy_directory_digest_only(root, max_entries)?;
+    let stats = copy_directory_digest_only(root, max_entries, u64::MAX)?;
+    Ok((digest_records(&stats.0)?, stats.1, stats.2))
+}
+
+pub(crate) fn digest_tree_bounded(
+    root: &Path,
+    max_entries: u64,
+    max_bytes: u64,
+) -> Result<(SecurityDigest, u64, u64), SandboxRuntimeError> {
+    let stats = copy_directory_digest_only(root, max_entries, max_bytes)?;
     Ok((digest_records(&stats.0)?, stats.1, stats.2))
 }
 
@@ -1315,7 +1324,7 @@ pub(crate) fn preview_tree_files(
     root: &Path,
     max_entries: u64,
 ) -> Result<Vec<(String, SecurityDigest, u64)>, SandboxRuntimeError> {
-    let (records, _, _) = copy_directory_digest_only(root, max_entries)?;
+    let (records, _, _) = copy_directory_digest_only(root, max_entries, u64::MAX)?;
     records
         .into_iter()
         .filter_map(|record| match record {
@@ -1332,6 +1341,7 @@ pub(crate) fn preview_tree_files(
 fn copy_directory_digest_only(
     root: &Path,
     max_entries: u64,
+    max_bytes: u64,
 ) -> Result<(Vec<TreeRecord>, u64, u64), SandboxRuntimeError> {
     let mut pending = vec![(root.to_path_buf(), PathBuf::new())];
     let mut records = Vec::new();
@@ -1356,7 +1366,8 @@ fn copy_directory_digest_only(
                 records.push(TreeRecord::Directory(relative.clone()));
                 pending.push((child.path(), relative));
             } else if metadata.is_file() {
-                let (digest, size) = digest_file(&child.path(), u64::MAX)?;
+                let remaining = max_bytes.checked_sub(bytes).ok_or_else(resource_changed)?;
+                let (digest, size) = digest_file(&child.path(), remaining)?;
                 bytes = bytes.checked_add(size).ok_or_else(resource_changed)?;
                 records.push(TreeRecord::File(relative, size, digest));
             } else {
@@ -1383,7 +1394,12 @@ fn digest_file(path: &Path, max_bytes: u64) -> Result<(SecurityDigest, u64), San
         if read == 0 {
             break;
         }
-        bytes += read as u64;
+        bytes = bytes
+            .checked_add(read as u64)
+            .ok_or_else(resource_changed)?;
+        if bytes > max_bytes {
+            return Err(resource_changed());
+        }
         hasher.update(&buffer[..read]);
     }
     Ok((security_digest_bytes(hasher.finalize().as_slice())?, bytes))
@@ -1622,7 +1638,7 @@ fn create_output_bind_directory(path: &Path) -> Result<(), SandboxRuntimeError> 
     Ok(())
 }
 
-fn create_private_directory(path: &Path) -> Result<(), SandboxRuntimeError> {
+pub(crate) fn create_private_directory(path: &Path) -> Result<(), SandboxRuntimeError> {
     if path.exists() {
         let metadata = std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
         if !metadata.is_dir() || is_link_or_reparse(&metadata) {
@@ -1644,7 +1660,7 @@ fn create_private_directory(path: &Path) -> Result<(), SandboxRuntimeError> {
     }
 }
 
-fn create_new_private_directory(path: &Path) -> Result<(), SandboxRuntimeError> {
+pub(crate) fn create_new_private_directory(path: &Path) -> Result<(), SandboxRuntimeError> {
     #[cfg(unix)]
     let result = {
         use std::os::unix::fs::DirBuilderExt;
@@ -1752,7 +1768,7 @@ fn is_link_or_reparse(metadata: &std::fs::Metadata) -> bool {
     }
 }
 
-fn create_private_file(path: &Path) -> Result<File, SandboxRuntimeError> {
+pub(crate) fn create_private_file(path: &Path) -> Result<File, SandboxRuntimeError> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -1874,7 +1890,7 @@ fn reject_hardlinks(metadata: &std::fs::Metadata, file: &File) -> Result<(), San
     Ok(())
 }
 
-fn discard_directory(path: &Path, expected_parent: &Path) {
+pub(crate) fn discard_directory(path: &Path, expected_parent: &Path) {
     if path.is_absolute()
         && path.parent() == Some(expected_parent)
         && make_tree_removable(path).is_ok()
