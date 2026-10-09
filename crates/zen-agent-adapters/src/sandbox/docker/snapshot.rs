@@ -1276,133 +1276,31 @@ fn open_snapshot_relative_file(
     Err(filesystem_escape())
 }
 
-#[cfg(unix)]
 fn open_snapshot_directory(path: &Path) -> Result<File, SandboxRuntimeError> {
-    use std::os::unix::{ffi::OsStrExt, io::FromRawFd};
-    let name =
-        std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| filesystem_escape())?;
-    let fd = unsafe {
-        libc::open(
-            name.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-        )
-    };
-    if fd < 0 {
-        return Err(resource_changed());
-    }
-    Ok(unsafe { File::from_raw_fd(fd) })
+    crate::filesystem_access::handles::open_directory(path).map_err(|_| resource_changed())
 }
-
-#[cfg(unix)]
 fn open_snapshot_child_directory(
     parent: &File,
-    _path: &Path,
+    path: &Path,
     name: &std::ffi::OsStr,
 ) -> Result<File, SandboxRuntimeError> {
-    open_snapshot_child_unix(
-        parent,
-        name,
-        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-    )
+    crate::filesystem_access::handles::open_child_directory(parent, path, name)
+        .map_err(|_| resource_changed())
 }
-
-#[cfg(unix)]
 fn open_snapshot_child_file(
     parent: &File,
-    _path: &Path,
+    path: &Path,
     name: &std::ffi::OsStr,
 ) -> Result<File, SandboxRuntimeError> {
-    let file = open_snapshot_child_unix(
-        parent,
-        name,
-        libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
-    )?;
-    if !file.metadata().map_err(|_| resource_changed())?.is_file() {
-        return Err(resource_changed());
-    }
-    Ok(file)
+    crate::filesystem_access::handles::open_child_file(parent, path, name)
+        .map_err(|_| resource_changed())
 }
-
-#[cfg(unix)]
-fn open_snapshot_child_unix(
-    parent: &File,
-    name: &std::ffi::OsStr,
-    flags: i32,
-) -> Result<File, SandboxRuntimeError> {
-    use std::os::unix::{
-        ffi::OsStrExt,
-        io::{AsRawFd, FromRawFd},
-    };
-    let name = std::ffi::CString::new(name.as_bytes()).map_err(|_| filesystem_escape())?;
-    let fd = unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) };
-    if fd < 0 {
-        return Err(resource_changed());
-    }
-    Ok(unsafe { File::from_raw_fd(fd) })
-}
-
-#[cfg(unix)]
 fn read_snapshot_directory(
     directory: &File,
-    _path: &Path,
-) -> Result<std::fs::ReadDir, SandboxRuntimeError> {
-    use std::os::unix::io::AsRawFd;
-    #[cfg(target_os = "linux")]
-    let fd_path = format!("/proc/self/fd/{}", directory.as_raw_fd());
-    #[cfg(not(target_os = "linux"))]
-    let fd_path = format!("/dev/fd/{}", directory.as_raw_fd());
-    std::fs::read_dir(fd_path).map_err(|_| resource_changed())
-}
-
-#[cfg(windows)]
-fn open_snapshot_directory(path: &Path) -> Result<File, SandboxRuntimeError> {
-    use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
-    };
-    let mut options = OpenOptions::new();
-    let file = options
-        .read(true)
-        .share_mode(FILE_SHARE_READ)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)
-        .map_err(|_| resource_changed())?;
-    let metadata = file.metadata().map_err(|_| resource_changed())?;
-    if !metadata.is_dir() || is_link_or_reparse(&metadata) {
-        return Err(resource_changed());
-    }
-    Ok(file)
-}
-
-#[cfg(windows)]
-fn open_snapshot_child_directory(
-    _parent: &File,
-    path: &Path,
-    _name: &std::ffi::OsStr,
-) -> Result<File, SandboxRuntimeError> {
-    open_snapshot_directory(path)
-}
-
-#[cfg(windows)]
-fn open_snapshot_child_file(
-    _parent: &File,
-    path: &Path,
-    _name: &std::ffi::OsStr,
-) -> Result<File, SandboxRuntimeError> {
-    let file = open_regular_file_no_follow(path).map_err(|_| resource_changed())?;
-    let metadata = file.metadata().map_err(|_| resource_changed())?;
-    if !metadata.is_file() || is_link_or_reparse(&metadata) {
-        return Err(resource_changed());
-    }
-    Ok(file)
-}
-
-#[cfg(windows)]
-fn read_snapshot_directory(
-    _directory: &File,
     path: &Path,
 ) -> Result<std::fs::ReadDir, SandboxRuntimeError> {
-    std::fs::read_dir(path).map_err(|_| resource_changed())
+    crate::filesystem_access::handles::read_directory(directory, path)
+        .map_err(|_| resource_changed())
 }
 
 pub(crate) fn digest_tree(
@@ -1944,30 +1842,9 @@ fn same_identity(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
 struct OpenedFileIdentity(u64, u64);
 
 fn opened_file_identity(file: &File) -> Result<OpenedFileIdentity, SandboxRuntimeError> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let metadata = file.metadata().map_err(|_| resource_changed())?;
-        Ok(OpenedFileIdentity(metadata.dev(), metadata.ino()))
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Foundation::HANDLE;
-        use windows_sys::Win32::Storage::FileSystem::{
-            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
-        };
-        let mut information = BY_HANDLE_FILE_INFORMATION::default();
-        if unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut information) }
-            == 0
-        {
-            return Err(resource_changed());
-        }
-        Ok(OpenedFileIdentity(
-            u64::from(information.dwVolumeSerialNumber),
-            (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow),
-        ))
-    }
+    let (volume, file_id) =
+        crate::filesystem_access::handles::file_identity(file).map_err(|_| resource_changed())?;
+    Ok(OpenedFileIdentity(volume, file_id))
 }
 
 fn reject_hardlinks(metadata: &std::fs::Metadata, file: &File) -> Result<(), SandboxRuntimeError> {

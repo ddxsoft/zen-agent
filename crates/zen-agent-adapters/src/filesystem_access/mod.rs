@@ -1,3 +1,4 @@
+pub(crate) mod handles;
 pub(crate) mod path_policy;
 
 #[derive(Debug)]
