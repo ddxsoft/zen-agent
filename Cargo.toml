@@ -19,6 +19,7 @@ members = [
   "crates/zen-agent-presentation",
   "crates/zen-agent-proto",
   "bins/zen-agent-sandbox-init",
+  "bins/zen-agent-git-query",
 ]
 
 [workspace.package]
