@@ -735,6 +735,31 @@ mod tests {
         assert_eq!(io.budget.stats.searched_file_count, 1);
         assert_eq!(io.budget.stats.bytes_read, 4);
         assert!(io.budget.reasons.contains(&FsPartialReason::ReadBudget));
+        let mut limits = FsScanLimits::default();
+        limits.max_entries = 2;
+        let mut entries = make_scan(limits);
+        entries.directory(&workspace, workspace.root(), 0)?;
+        assert_eq!(entries.budget.stats.scanned_entries, 2);
+        assert_eq!(entries.budget.stats.searched_file_count, 2);
+        assert!(entries
+            .budget
+            .reasons
+            .contains(&FsPartialReason::EntryBudget));
+        let mut limits = FsScanLimits::default();
+        limits.deadline = Instant::now();
+        let mut expired = make_scan(limits);
+        expired.directory(&workspace, workspace.root(), 0)?;
+        assert_eq!(expired.budget.stats.scanned_entries, 0);
+        assert_eq!(expired.budget.stats.bytes_read, 0);
+        assert_eq!(expired.budget.reasons, vec![FsPartialReason::Deadline]);
+        std::fs::create_dir(root.path().join("sub"))?;
+        std::fs::write(root.path().join("sub/deeper.txt"), "abcd")?;
+        let mut depth = make_scan(FsScanLimits::default());
+        depth.depth = 1;
+        depth.directory(&workspace, workspace.root(), 0)?;
+        assert_eq!(depth.budget.stats.searched_file_count, 3);
+        assert_eq!(depth.budget.stats.bytes_read, 12);
+        assert!(depth.budget.reasons.contains(&FsPartialReason::DepthBudget));
         Ok(())
     }
 }

@@ -62,6 +62,14 @@ pub fn reduce_tool_output_projection(
         "native.fs.read" | "native.fs.list" | "native.fs.glob" | "native.fs.grep"
     ) {
         if let Some(output) = filesystem_projection(original_output_json, budget)? {
+            if output == original_output_json {
+                return Ok((
+                    ToolOutputReductionTier::InlineBudget,
+                    ToolOutputCompactionRule::None,
+                    output,
+                    None,
+                ));
+            }
             return Ok((
                 ToolOutputReductionTier::RuleCompaction,
                 ToolOutputCompactionRule::JsonFieldPrune,
@@ -641,6 +649,9 @@ fn filesystem_projection(original: &str, budget: usize) -> Result<Option<String>
         let result =
             serde_json::from_value(parsed).map_err(|_| anyhow::anyhow!("fs.invalid_result"))?;
         return super::filesystem_result::finish_read_result(result, budget).map(Some);
+    }
+    if original.len() <= budget {
+        return Ok(Some(original.to_owned()));
     }
     let field = if parsed.get("entries").is_some() {
         "entries"

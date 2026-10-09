@@ -1,6 +1,58 @@
 #[path = "support/v0220_native_tool.rs"]
 mod fixture;
 
+#[cfg(windows)]
+#[tokio::test]
+async fn v0220_windows_junction_is_never_followed() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let outside = tempfile::tempdir()?;
+    std::fs::write(
+        outside.path().join("secret.txt"),
+        "V0220_SYNTHETIC_SECRET=needle",
+    )?;
+    let junction = root.path().join("alias");
+    assert!(junction.starts_with(root.path()));
+    let created = std::process::Command::new("cmd.exe")
+        .args(["/C", "mklink", "/J"])
+        .arg(&junction)
+        .arg(outside.path())
+        .output()?;
+    anyhow::ensure!(
+        created.status.success(),
+        "junction fixture could not be created"
+    );
+    for (tool, input) in [
+        (
+            "native.fs.read",
+            serde_json::json!({"path":"alias/secret.txt"}),
+        ),
+        (
+            "native.fs.write",
+            serde_json::json!({"path":"alias/secret.txt","content":"changed"}),
+        ),
+        ("native.fs.list", serde_json::json!({"path":"alias"})),
+        (
+            "native.fs.glob",
+            serde_json::json!({"path":"alias","pattern":"**/*"}),
+        ),
+    ] {
+        assert!(fixture::call(root.path(), tool, input).await.is_err());
+    }
+    let result = fixture::call(
+        root.path(),
+        "native.fs.grep",
+        serde_json::json!({"query":"needle"}),
+    )
+    .await?;
+    assert_eq!(result["skipped_link_count"], 1);
+    assert!(!result.to_string().contains("V0220_SYNTHETIC_SECRET"));
+    assert_eq!(
+        std::fs::read_to_string(outside.path().join("secret.txt"))?,
+        "V0220_SYNTHETIC_SECRET=needle"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn v0220_links_are_rejected_by_direct_and_recursive_access() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
@@ -148,6 +200,10 @@ async fn v0220_hardlink_alias_cannot_read_or_modify_credentials() -> anyhow::Res
     )
     .await
     .is_err());
+    let edit=fixture::call(root.path(),"native.fs.edit",serde_json::json!({"path":"public.txt","old_text":"V0220_SYNTHETIC_SECRET","new_text":"changed"})).await?;
+    assert_eq!(edit["status"], "failed");
+    let patch=fixture::call(root.path(),"native.fs.patch",serde_json::json!({"patch":"*** Begin Patch\n*** Update File: public.txt\n@@\n-V0220_SYNTHETIC_SECRET\n+changed\n*** End Patch"})).await?;
+    assert_eq!(patch["status"], "failed");
     assert_eq!(
         std::fs::read_to_string(root.path().join(".env"))?,
         "V0220_SYNTHETIC_SECRET"

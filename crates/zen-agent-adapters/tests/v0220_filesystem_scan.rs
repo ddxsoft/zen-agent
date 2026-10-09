@@ -64,6 +64,37 @@ async fn v0220_compaction_keeps_incomplete_scan_reasons_and_io_stats() -> anyhow
 }
 
 #[tokio::test]
+async fn v0220_real_compactor_accepts_small_scan_without_growing_its_evidence() -> anyhow::Result<()>
+{
+    use zen_agent_adapters::BuiltinToolOutputCompactor;
+    use zen_agent_ports::{ToolOutputCompactionRequest, ToolOutputCompactorPort};
+    let root = tempfile::tempdir()?;
+    let output = fixture::call(
+        root.path(),
+        "native.fs.grep",
+        serde_json::json!({"query":"absent"}),
+    )
+    .await?
+    .to_string();
+    let result = BuiltinToolOutputCompactor
+        .compact_tool_output(ToolOutputCompactionRequest {
+            workspace_id: "default".into(),
+            session_id: "session".into(),
+            task_id: "task".into(),
+            tool_call_id: "call".into(),
+            tool_name: "native.fs.grep".into(),
+            original_output_json: output.clone(),
+            reduction_policy: Default::default(),
+        })
+        .await?;
+    assert!(result.compacted_output_json.len() <= output.len());
+    let value: serde_json::Value = serde_json::from_str(&result.compacted_output_json)?;
+    assert_eq!(value["scan_complete"], true);
+    assert_eq!(value["count_is_exact"], true);
+    Ok(())
+}
+
+#[tokio::test]
 async fn v0220_zero_match_scan_stops_at_the_directory_budget() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
     for index in 0..4_100 {

@@ -2,6 +2,21 @@
 mod fixture;
 
 #[tokio::test]
+async fn v0220_patch_cannot_grow_a_file_past_the_complete_content_budget() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let content = format!("a\n{}", "x\n".repeat(131071));
+    assert_eq!(content.len(), 262144);
+    std::fs::write(root.path().join("note.txt"), &content)?;
+    let result=fixture::call(root.path(),"native.fs.patch",serde_json::json!({"patch":"*** Begin Patch\n*** Update File: note.txt\n@@\n-a\n+b\n+z\n*** End Patch"})).await?;
+    assert_eq!(result["status"], "failed");
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("note.txt"))?,
+        content
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn v0220_compacted_read_keeps_a_cursor_for_the_returned_utf8_prefix() -> anyhow::Result<()> {
     use zen_agent_adapters::{
         bounded_sanitized_tool_output_projection, reduce_tool_output_projection,
