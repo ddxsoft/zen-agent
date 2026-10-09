@@ -1,7 +1,12 @@
 use std::path::{Path, PathBuf};
 
 use crate::filesystem_access::path_policy::{is_sensitive_path, validate_path_syntax};
+use crate::filesystem_access::{
+    handles::{FileObservation, PinnedWorkspace},
+    FileAccessError,
+};
 use anyhow::{anyhow, Result};
+use std::io::Read;
 use zen_agent_domain::{
     CoderMutationReasonCode, WorkspacePathSafetyDecision, WorkspacePathSafetyState,
 };
@@ -46,9 +51,7 @@ pub(crate) fn classify_workspace_mutation_path(
 }
 
 pub(crate) fn canonical_workspace_root(workspace_root: &Path) -> Result<PathBuf> {
-    workspace_root
-        .canonicalize()
-        .map_err(|error| anyhow!("workspace root unavailable: {error}"))
+    Ok(PinnedWorkspace::open(workspace_root)?.root().to_path_buf())
 }
 
 pub(crate) fn resolve_authorized_path(
@@ -57,39 +60,72 @@ pub(crate) fn resolve_authorized_path(
     input: &Path,
     allow_missing_leaf: bool,
 ) -> Result<PathBuf> {
-    let authorization_root = canonical_workspace_root(authorization_root)?;
-    let working_directory = working_directory
-        .canonicalize()
-        .map_err(|error| anyhow!("working directory unavailable: {error}"))?;
-    if !working_directory.starts_with(&authorization_root) {
-        return Err(anyhow!("workspace boundary violation"));
-    }
-    let target = if input.is_absolute() {
-        input.to_path_buf()
-    } else {
-        working_directory.join(input)
-    };
-
-    if target.exists() {
-        let canonical = target.canonicalize()?;
-        if !canonical.starts_with(&authorization_root) {
-            return Err(anyhow!("workspace boundary violation"));
+    let workspace = PinnedWorkspace::open(authorization_root)?;
+    let target = workspace.resolve(working_directory, input)?;
+    if target != workspace.root() {
+        let parent = workspace.pin_parent(working_directory, input, allow_missing_leaf)?;
+        parent.verify_location()?;
+        if !allow_missing_leaf {
+            let metadata = std::fs::symlink_metadata(&target)?;
+            if crate::filesystem_access::handles::is_link_or_reparse(&metadata) {
+                return Err(FileAccessError::LinkOrReparse.into());
+            }
+            if metadata.is_dir() {
+                let _guard =
+                    workspace.open_directory_relative(target.strip_prefix(workspace.root())?)?;
+            } else {
+                workspace
+                    .open_regular(working_directory, input)?
+                    .verify_unchanged()?;
+            }
         }
-        return Ok(canonical);
     }
+    Ok(target)
+}
 
-    let existing_parent = nearest_existing_parent(&target)?;
-    let canonical_parent = existing_parent.canonicalize()?;
-    if !canonical_parent.starts_with(&authorization_root) {
-        return Err(anyhow!("workspace boundary violation"));
+pub(crate) fn mutation_access_error(error: FileAccessError) -> anyhow::Error {
+    match error {
+        FileAccessError::SensitivePath => {
+            anyhow!(CoderMutationReasonCode::FsPathSensitive.as_str())
+        }
+        FileAccessError::OutsideRoot => {
+            anyhow!(CoderMutationReasonCode::FsPathOutsideWorkspace.as_str())
+        }
+        FileAccessError::LinkOrReparse => {
+            anyhow!(CoderMutationReasonCode::FsPathSymlinkEscape.as_str())
+        }
+        error => anyhow::Error::new(error),
     }
-    if !allow_missing_leaf {
-        return target.canonicalize().map_err(Into::into);
+}
+
+pub(crate) fn read_mutation_target(
+    root: &Path,
+    cwd: &Path,
+    path: &Path,
+    allow_missing: bool,
+    max_bytes: usize,
+) -> Result<(String, Option<FileObservation>)> {
+    let workspace = PinnedWorkspace::open(root).map_err(mutation_access_error)?;
+    let parent = workspace
+        .pin_parent(cwd, path, allow_missing)
+        .map_err(mutation_access_error)?;
+    let mut opened = match parent.open_existing(false) {
+        Ok(opened) => opened,
+        Err(FileAccessError::Io(error))
+            if allow_missing && error.kind() == std::io::ErrorKind::NotFound =>
+        {
+            return Ok((String::new(), None))
+        }
+        Err(error) => return Err(mutation_access_error(error)),
+    };
+    let observation = opened.observation().clone();
+    let mut bytes = Vec::new();
+    opened.file_mut().read_to_end(&mut bytes)?;
+    opened.verify_unchanged().map_err(mutation_access_error)?;
+    if bytes.len() > max_bytes {
+        return Err(anyhow!("edit target exceeds byte limit"));
     }
-    let missing_suffix = target
-        .strip_prefix(&existing_parent)
-        .map_err(|_| anyhow!("workspace boundary violation"))?;
-    Ok(canonical_parent.join(missing_suffix))
+    Ok((String::from_utf8(bytes)?, Some(observation)))
 }
 
 pub(crate) fn normalize_relative_path(path: &str) -> Result<PathBuf> {
@@ -111,15 +147,4 @@ pub(crate) fn normalize_relative_path(path: &str) -> Result<PathBuf> {
         ));
     }
     Ok(path.to_path_buf())
-}
-
-fn nearest_existing_parent(path: &Path) -> Result<PathBuf> {
-    let mut current = Some(path.to_path_buf());
-    while let Some(candidate) = current {
-        if candidate.exists() {
-            return Ok(candidate);
-        }
-        current = candidate.parent().map(Path::to_path_buf);
-    }
-    Err(anyhow!("workspace boundary violation"))
 }

@@ -1,9 +1,11 @@
+use crate::filesystem_access::handles::{is_link_or_reparse, read_directory, PinnedWorkspace};
 use crate::filesystem_access::path_policy::{is_sensitive_path, validate_path_syntax};
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use zen_agent_domain::{CoderMutationReasonCode, SandboxCapability};
 use zen_agent_ports::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
@@ -371,8 +373,7 @@ fn ensure_filesystem_read(request: &ToolExecutionRequest) -> Result<()> {
 }
 
 fn workspace_root_canonical(root: &Path) -> Result<PathBuf> {
-    root.canonicalize()
-        .map_err(|error| anyhow!("workspace root unavailable: {error}"))
+    Ok(PinnedWorkspace::open(root)?.root().to_path_buf())
 }
 
 fn resolve_existing_workspace_path(
@@ -579,10 +580,27 @@ fn collect_list_entries_from_dir(
         return Ok(());
     }
 
-    for entry in fs::read_dir(dir)? {
+    let workspace = PinnedWorkspace::open(root)?;
+    let held = workspace.open_directory_relative(dir.strip_prefix(workspace.root())?)?;
+    let (directory, directory_path) = held.last().ok_or_else(|| anyhow!("fs.resource_changed"))?;
+    for entry in read_directory(directory, directory_path)? {
         let entry = entry?;
         let path = entry.path();
-        let file_type = entry.file_type()?;
+        if is_sensitive_path(path.strip_prefix(root)?) {
+            continue;
+        }
+        let metadata = fs::symlink_metadata(&path)?;
+        if is_link_or_reparse(&metadata) {
+            continue;
+        }
+        let file_type = metadata.file_type();
+        if file_type.is_file()
+            && workspace
+                .open_regular(root, path.strip_prefix(root)?)
+                .is_err()
+        {
+            continue;
+        }
         let name = entry.file_name().to_string_lossy().to_string();
         if file_type.is_dir() && is_ignored_dir_name(&name) {
             ignored.insert(workspace_relative_path(root, &path)?);
@@ -648,10 +666,27 @@ fn collect_all_non_ignored_entries_from_dir(
     ignored: &mut BTreeSet<String>,
     entries: &mut Vec<FsEntryJson>,
 ) -> Result<()> {
-    for entry in fs::read_dir(dir)? {
+    let workspace = PinnedWorkspace::open(root)?;
+    let held = workspace.open_directory_relative(dir.strip_prefix(workspace.root())?)?;
+    let (directory, directory_path) = held.last().ok_or_else(|| anyhow!("fs.resource_changed"))?;
+    for entry in read_directory(directory, directory_path)? {
         let entry = entry?;
         let path = entry.path();
-        let file_type = entry.file_type()?;
+        if is_sensitive_path(path.strip_prefix(root)?) {
+            continue;
+        }
+        let metadata = fs::symlink_metadata(&path)?;
+        if is_link_or_reparse(&metadata) {
+            continue;
+        }
+        let file_type = metadata.file_type();
+        if file_type.is_file()
+            && workspace
+                .open_regular(root, path.strip_prefix(root)?)
+                .is_err()
+        {
+            continue;
+        }
         let name = entry.file_name().to_string_lossy().to_string();
         if file_type.is_dir() && is_ignored_dir_name(&name) {
             ignored.insert(workspace_relative_path(root, &path)?);
@@ -690,20 +725,22 @@ fn collect_grep_candidate_files(
 }
 
 fn grep_file(
-    file_path: &Path,
+    root: &Path,
     relative_path: &str,
     input: &FsGrepInput,
     context_lines: usize,
     max_file_bytes: usize,
     stats: &mut FsGrepStats,
 ) -> Result<Vec<FsGrepMatchJson>> {
-    let metadata = fs::metadata(file_path)?;
-    if metadata.len() as usize > max_file_bytes {
+    let workspace = PinnedWorkspace::open(root)?;
+    let mut opened = workspace.open_regular(root, Path::new(relative_path))?;
+    if opened.observation().size > max_file_bytes as u64 {
         stats.skipped_large_file_count += 1;
         return Ok(Vec::new());
     }
-
-    let bytes = fs::read(file_path)?;
+    let mut bytes = Vec::new();
+    opened.file_mut().read_to_end(&mut bytes)?;
+    opened.verify_unchanged()?;
     let content = match String::from_utf8(bytes) {
         Ok(content) => content,
         Err(_) => {
@@ -853,18 +890,18 @@ impl ToolExecutorPort for NativeToolExecutor {
                 }
                 let input: FsReadInput = serde_json::from_str(&request.input_json)?;
                 ensure_safe_workspace_path(&input.path)?;
-                let path = resolve_workspace_path(
+                let _path = resolve_workspace_path(
                     &request.context.authorization_root,
                     &request.context.working_directory,
                     &input.path,
                     false,
                 )?;
-                let metadata = fs::metadata(&path)?;
-                if metadata.is_dir() {
-                    return Err(anyhow!("path is a directory"));
-                }
-
-                let bytes = fs::read(&path)?;
+                let workspace = PinnedWorkspace::open(&request.context.authorization_root)?;
+                let mut opened = workspace
+                    .open_regular(&request.context.working_directory, Path::new(&input.path))?;
+                let mut bytes = Vec::new();
+                opened.file_mut().read_to_end(&mut bytes)?;
+                opened.verify_unchanged()?;
                 let file_bytes = bytes.len();
                 let truncated = file_bytes > MAX_FILE_READ_BYTES;
                 let bounded = if truncated {
@@ -904,19 +941,18 @@ impl ToolExecutorPort for NativeToolExecutor {
                     &input.path,
                     true,
                 )?;
-                if path.exists() && fs::metadata(&path)?.is_dir() {
-                    return Err(anyhow!("path is a directory"));
-                }
-                if let Some(parent) = path.parent() {
-                    if !parent.exists() {
-                        if input.create_dirs {
-                            fs::create_dir_all(parent)?;
-                        } else {
-                            return Err(anyhow!("parent directory does not exist"));
-                        }
-                    }
-                }
-                fs::write(&path, input.content.as_bytes())?;
+                let workspace = PinnedWorkspace::open(&request.context.authorization_root)?;
+                let parent = workspace.pin_parent(
+                    &request.context.working_directory,
+                    Path::new(&input.path),
+                    input.create_dirs,
+                )?;
+                let mut opened = if path.exists() {
+                    parent.open_existing(true)?
+                } else {
+                    parent.create_regular(input.create_dirs)?
+                };
+                opened.replace_content(input.content.as_bytes())?;
 
                 Ok(ToolExecutionResult::succeeded(
                     serde_json::json!({
@@ -1232,9 +1268,8 @@ impl ToolExecutorPort for NativeToolExecutor {
                 let mut stats = FsGrepStats::default();
                 let mut matches = Vec::new();
                 for entry in candidate_files {
-                    let file_path = root.join(&entry.path);
                     matches.extend(grep_file(
-                        &file_path,
+                        &root,
                         &entry.path,
                         &input,
                         context_lines,

@@ -1,5 +1,6 @@
+use crate::filesystem_access::handles::{FileObservation, PinnedWorkspace};
 use std::collections::BTreeMap;
-use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Result};
@@ -12,7 +13,8 @@ use zen_agent_domain::{
 };
 
 use super::coder_paths::{
-    canonical_workspace_root, classify_workspace_mutation_path, resolve_authorized_path,
+    canonical_workspace_root, classify_workspace_mutation_path, mutation_access_error,
+    read_mutation_target, resolve_authorized_path,
 };
 
 const MAX_PATCH_BYTES: usize = 64 * 1024;
@@ -50,6 +52,7 @@ pub struct NativeFsPatchPreviewFile {
     pub before_content: String,
     pub after_content: String,
     pub before_hash: String,
+    pub(crate) file_observation: Option<FileObservation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,19 +134,20 @@ pub(crate) fn preview_native_fs_patch_in_directory(
             Path::new(&parsed_file.path),
             false,
         )?;
-        if !target_path.exists() {
-            return Err(anyhow!(
-                CoderMutationReasonCode::FsPatchContextMismatch.as_str()
-            ));
-        }
-        if target_path.is_dir() {
-            return Err(anyhow!("path is a directory"));
-        }
-        let bytes = fs::read(&target_path)?;
-        if bytes.len() > MAX_PATCH_FILE_BYTES {
-            return Err(anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str()));
-        }
-        let before_content = String::from_utf8(bytes)?;
+        let (before_content, file_observation) = read_mutation_target(
+            &root,
+            working_directory,
+            Path::new(&parsed_file.path),
+            false,
+            MAX_PATCH_FILE_BYTES,
+        )
+        .map_err(|error| {
+            if error.to_string().contains("byte limit") {
+                anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str())
+            } else {
+                error
+            }
+        })?;
         let before_hash = sha256_hash(&before_content);
         let after_content = apply_patch_to_content(&before_content, parsed_file)?;
         let changed = CoderChangedFileSummary {
@@ -162,6 +166,7 @@ pub(crate) fn preview_native_fs_patch_in_directory(
             before_content,
             after_content,
             before_hash,
+            file_observation,
         });
     }
 
@@ -223,19 +228,31 @@ pub(crate) fn apply_native_fs_patch_in_directory(
 ) -> Result<CoderMutationOutcome> {
     let preview =
         preview_native_fs_patch_in_directory(authorization_root, working_directory, context.input)?;
+    let workspace = PinnedWorkspace::open(authorization_root).map_err(mutation_access_error)?;
+    let mut opened_files = Vec::new();
     let mut changed_files = Vec::new();
-
     for file in &preview.files {
-        let current = fs::read_to_string(&file.target_path)?;
-        if sha256_hash(&current) != file.before_hash {
+        let mut opened = workspace
+            .pin_parent(working_directory, Path::new(&file.path), false)
+            .map_err(mutation_access_error)?
+            .open_existing(true)
+            .map_err(mutation_access_error)?;
+        let mut current = String::new();
+        opened.file_mut().read_to_string(&mut current)?;
+        if file.file_observation.as_ref() != Some(opened.observation())
+            || sha256_hash(&current) != file.before_hash
+        {
             return Err(anyhow!(
                 CoderMutationReasonCode::FsPatchContextMismatch.as_str()
             ));
         }
+        opened.verify_unchanged().map_err(mutation_access_error)?;
+        opened_files.push(opened);
     }
-
-    for file in &preview.files {
-        fs::write(&file.target_path, file.after_content.as_bytes())?;
+    for (file, opened) in preview.files.iter().zip(opened_files.iter_mut()) {
+        opened
+            .replace_content(file.after_content.as_bytes())
+            .map_err(mutation_access_error)?;
         let after_hash = sha256_hash(&file.after_content);
         let changed = preview
             .preview
