@@ -2,6 +2,7 @@ mod config;
 mod filesystem;
 mod filesystem_rank;
 mod filesystem_scan;
+mod filesystem_terms;
 mod registry;
 
 pub use config::{

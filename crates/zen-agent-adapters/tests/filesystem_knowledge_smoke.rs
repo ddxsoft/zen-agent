@@ -547,6 +547,99 @@ async fn filesystem_keyword_ranking_is_deterministic() -> Result<()> {
 }
 
 #[tokio::test]
+async fn v0220_chinese_query_matches_inside_continuous_body() -> Result<()> {
+    let authorization = TempDir::new()?;
+    let docs = authorization.path().join("docs");
+    std::fs::create_dir(&docs)?;
+    std::fs::write(
+        docs.join("guide.md"),
+        "# 功能说明\n知识库支持文档检索与引用追踪。\n",
+    )?;
+    let retriever = FilesystemKnowledgeRetriever::new(
+        filesystem_descriptor("docs", docs)?,
+        authorization.path().to_path_buf(),
+    )?;
+    let result = retriever
+        .search(trusted_query(
+            authorization.path().to_path_buf(),
+            "docs",
+            "知识库",
+            OffsetDateTime::now_utc() + Duration::minutes(1),
+        )?)
+        .await?;
+    assert_eq!(result.hits.len(), 1);
+    assert!(result.hits[0].excerpt.as_str().contains("知识库支持"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0220_mixed_query_matches_ascii_word_boundaries() -> Result<()> {
+    let authorization = TempDir::new()?;
+    let docs = authorization.path().join("docs");
+    std::fs::create_dir(&docs)?;
+    std::fs::write(docs.join("guide.md"), "# 说明\nRust知识库支持检索。")?;
+    let retriever = FilesystemKnowledgeRetriever::new(
+        filesystem_descriptor("docs", docs)?,
+        authorization.path().to_path_buf(),
+    )?;
+    for text in ["Rust知识库", "Rust 知识库", "RUST，知识库！"] {
+        let result = retriever
+            .search(trusted_query(
+                authorization.path().to_path_buf(),
+                "docs",
+                text,
+                OffsetDateTime::now_utc() + Duration::minutes(1),
+            )?)
+            .await?;
+        assert_eq!(result.hits.len(), 1, "query: {text}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0220_chinese_ranking_preserves_exact_counts_path_and_chunk_order() -> Result<()> {
+    let authorization = TempDir::new()?;
+    let docs = authorization.path().join("docs");
+    std::fs::create_dir(&docs)?;
+    for (file, content) in [
+        ("title.md", "# 知识库 检索 引用\n知识库支持查询。"),
+        ("body.md", "# 说明\n知识库 检索 引用"),
+        ("multi.md", "# 说明\n知识库支持检索。"),
+        ("repeated.md", "# 说明\n知识库与知识库及知识库。"),
+        ("a.md", "# 说明\n知识库支持写作。\n\n知识库支持编程。"),
+        ("b.md", "# 说明\n知识库支持查询。"),
+        ("separated.md", "# 说明\n知识……库支持查询。"),
+    ] {
+        std::fs::write(docs.join(file), content)?;
+    }
+    let retriever = FilesystemKnowledgeRetriever::new(
+        filesystem_descriptor("docs", docs)?,
+        authorization.path().to_path_buf(),
+    )?;
+    let result = retriever
+        .search(trusted_query(
+            authorization.path().to_path_buf(),
+            "docs",
+            "知识库 检索 引用",
+            OffsetDateTime::now_utc() + Duration::minutes(1),
+        )?)
+        .await?;
+    assert_eq!(
+        hit_identities(&result),
+        vec![
+            ("title.md".to_owned(), "chunk-0001".to_owned()),
+            ("body.md".to_owned(), "chunk-0001".to_owned()),
+            ("multi.md".to_owned(), "chunk-0001".to_owned()),
+            ("repeated.md".to_owned(), "chunk-0001".to_owned()),
+            ("a.md".to_owned(), "chunk-0001".to_owned()),
+            ("a.md".to_owned(), "chunk-0002".to_owned()),
+            ("b.md".to_owned(), "chunk-0001".to_owned()),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn filesystem_source_filter_top_k_and_zero_match_are_bounded() -> Result<()> {
     let authorization = TempDir::new()?;
     let backend_root = authorization.path().join("docs");

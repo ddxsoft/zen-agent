@@ -3,7 +3,7 @@ use zen_agent_domain::{
     KnowledgeMetadata, KnowledgeQuery, KnowledgeReference, KnowledgeRelevance,
 };
 
-use super::filesystem_scan::FilesystemChunk;
+use super::{filesystem_scan::FilesystemChunk, filesystem_terms::QueryTerms};
 
 struct FilesystemRankKey {
     title_exact: bool,
@@ -26,38 +26,17 @@ pub(super) fn rank_filesystem_chunks(
     query: &KnowledgeQuery,
 ) -> FilesystemRankedSearch {
     let query_text = query.text.as_str().trim().to_lowercase();
-    let mut terms = query_text
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    terms.sort();
-    terms.dedup();
+    let terms = QueryTerms::parse(&query_text);
     let mut candidates = chunks
         .drain(..)
         .filter(|chunk| query.source_ids.is_empty() || query.source_ids.contains(&chunk.source_id))
         .filter_map(|chunk| {
             let title = chunk.title.as_str().trim().to_lowercase();
             let body = chunk.excerpt.as_str().trim().to_lowercase();
-            let searchable_tokens = title
-                .split_whitespace()
-                .chain(body.split_whitespace())
-                .collect::<Vec<_>>();
-            let distinct_terms = terms
-                .iter()
-                .filter(|term| searchable_tokens.iter().any(|token| token == term))
-                .count();
+            let (distinct_terms, total_occurrences) = terms.counts(&title, &body);
             if distinct_terms == 0 {
                 return None;
             }
-            let total_occurrences = terms
-                .iter()
-                .map(|term| {
-                    searchable_tokens
-                        .iter()
-                        .filter(|token| **token == term)
-                        .count()
-                })
-                .sum();
             let key = FilesystemRankKey {
                 title_exact: title == query_text,
                 body_exact: body == query_text,
