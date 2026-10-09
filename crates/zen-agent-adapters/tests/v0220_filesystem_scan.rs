@@ -2,6 +2,68 @@
 mod fixture;
 
 #[tokio::test]
+async fn v0220_long_lines_match_before_utf8_display_truncation() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let line = format!("{}needle", "中".repeat(25_000));
+    std::fs::write(
+        root.path().join("long.txt"),
+        format!("{line}\n{line}\n{line}"),
+    )?;
+    let result = fixture::call(
+        root.path(),
+        "native.fs.grep",
+        serde_json::json!({"query":"needle","max_file_bytes":262144,"context_lines":3}),
+    )
+    .await?;
+    assert_eq!(result["returned_count"], 3);
+    for item in result["matches"].as_array().unwrap() {
+        assert_eq!(item["line_truncated"], true);
+        assert!(item["line"].as_str().unwrap().len() <= 2048);
+    }
+    assert!(result.to_string().len() <= 65536);
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0220_compaction_keeps_incomplete_scan_reasons_and_io_stats() -> anyhow::Result<()> {
+    use zen_agent_adapters::{
+        bounded_sanitized_tool_output_projection, reduce_tool_output_projection,
+    };
+    let root = tempfile::tempdir()?;
+    std::fs::write(root.path().join("large.txt"), "x".repeat(65537))?;
+    let result = fixture::call(
+        root.path(),
+        "native.fs.grep",
+        serde_json::json!({"query":"absent"}),
+    )
+    .await?;
+    let compacted = reduce_tool_output_projection(
+        "native.fs.grep",
+        &result.to_string(),
+        &zen_agent_domain::ContextReductionPolicy::default(),
+    )?
+    .2;
+    for text in [
+        compacted,
+        bounded_sanitized_tool_output_projection(&result.to_string(), 2048),
+    ] {
+        let value: serde_json::Value = serde_json::from_str(&text)?;
+        for key in [
+            "scan_complete",
+            "partial_reason",
+            "partial_reasons",
+            "count_is_exact",
+            "scanned_entries",
+            "bytes_read",
+            "skipped_large_file_count",
+        ] {
+            assert_eq!(value[key], result[key], "{key}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn v0220_zero_match_scan_stops_at_the_directory_budget() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
     for index in 0..4_100 {

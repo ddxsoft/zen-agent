@@ -2,6 +2,47 @@
 mod fixture;
 
 #[tokio::test]
+async fn v0220_compacted_read_keeps_a_cursor_for_the_returned_utf8_prefix() -> anyhow::Result<()> {
+    use zen_agent_adapters::{
+        bounded_sanitized_tool_output_projection, reduce_tool_output_projection,
+    };
+    let root = tempfile::tempdir()?;
+    let original = "中😀\"\\\n".repeat(4000);
+    std::fs::write(root.path().join("notes.txt"), &original)?;
+    let result = fixture::call(
+        root.path(),
+        "native.fs.read",
+        serde_json::json!({"path":"notes.txt"}),
+    )
+    .await?;
+    let policy = zen_agent_domain::ContextReductionPolicy {
+        new_reduction_stages_enabled: true,
+        tool_result_budget_bytes: 2048,
+        deterministic_tool_rules_enabled: false,
+        prefer_markdown_tool_output: true,
+        ..Default::default()
+    };
+    let compacted =
+        reduce_tool_output_projection("native.fs.read", &result.to_string(), &policy)?.2;
+    for text in [
+        compacted,
+        bounded_sanitized_tool_output_projection(&result.to_string(), 2048),
+    ] {
+        assert!(text.len() <= 2048);
+        let value: serde_json::Value = serde_json::from_str(&text)?;
+        let prefix = value["content"].as_str().expect("read content");
+        assert!(!prefix.is_empty());
+        assert!(original.starts_with(prefix));
+        assert_eq!(value["returned_bytes"], prefix.len());
+        assert_eq!(value["next_offset_bytes"], prefix.len());
+        assert_eq!(value["file_version"], result["file_version"]);
+        let remainder=fixture::call(root.path(),"native.fs.read",serde_json::json!({"path":"notes.txt","offset_bytes":prefix.len(),"expected_version":value["file_version"]})).await?;
+        assert!(original[prefix.len()..].starts_with(remainder["content"].as_str().unwrap()));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn v0220_pages_validate_limits_offsets_eof_and_changed_versions() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
     std::fs::write(root.path().join("notes.txt"), "a中😀z")?;

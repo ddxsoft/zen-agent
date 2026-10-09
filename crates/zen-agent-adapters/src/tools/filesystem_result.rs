@@ -109,3 +109,35 @@ pub(crate) fn finish_read_result(mut result: FsReadResult, limit: usize) -> Resu
     }
     Ok(output)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn filesystem_result_preserves_first_partial_reason_and_measures_final_json() -> Result<()> {
+        let input = serde_json::json!({"matches":[{"line":"中".repeat(2000)}],"scan_complete":false,"count_is_exact":false,"partial_reason":"directory_budget","partial_reasons":["directory_budget"],"original_count":1});
+        let output = finish_scan_result(input, 512)?;
+        let parsed: serde_json::Value = serde_json::from_str(&output)?;
+        assert!(output.len() <= 512);
+        assert_eq!(parsed["returned_bytes"], output.len());
+        assert_eq!(parsed["partial_reason"], "directory_budget");
+        assert_eq!(
+            parsed["partial_reasons"],
+            serde_json::json!(["directory_budget", "result_bytes"])
+        );
+        assert_eq!(parsed["returned_count"], 0);
+        assert_eq!(parsed["count_is_exact"], false);
+        Ok(())
+    }
+    #[test]
+    fn filesystem_result_refuses_metadata_that_cannot_fit() {
+        assert!(finish_scan_result(
+            serde_json::json!({"matches":[],"path":"x".repeat(2048)}),
+            512
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("fs.result_metadata_too_large"));
+        assert_eq!(prefix_at_boundary("中😀", 5), "中");
+    }
+}

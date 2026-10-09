@@ -485,12 +485,28 @@ impl Scan {
                 Some(input.query.to_lowercase())
             };
             for (index, line) in content.lines().enumerate() {
+                let display = super::filesystem_result::prefix_at_boundary(line, 2048);
                 for (item, end) in &pending {
                     if index <= *end {
-                        self.items[*item]["after"]
-                            .as_array_mut()
-                            .unwrap()
-                            .push(json!(line));
+                        let added = serde_json::to_vec(&display)?.len() + 1;
+                        if self
+                            .item_bytes
+                            .checked_add(added)
+                            .is_none_or(|bytes| bytes > 56 * 1024)
+                        {
+                            self.items[*item]["context_truncated"] = json!(true);
+                            self.budget.mark(FsPartialReason::ResultBytes);
+                            self.stopped = true;
+                        } else {
+                            self.item_bytes += added;
+                            self.items[*item]["after"]
+                                .as_array_mut()
+                                .unwrap()
+                                .push(json!(display));
+                            if display.len() < line.len() {
+                                self.items[*item]["context_truncated"] = json!(true);
+                            }
+                        }
                     }
                 }
                 pending.retain(|(_, end)| index < *end);
@@ -502,13 +518,15 @@ impl Scan {
                     })
                 {
                     let count = self.items.len();
-                    self.push(json!({"path":relative,"line_number":index+1,"line":line,"before":previous,"after":[],"line_truncated":false}))?;
+                    let before: Vec<_> = previous.iter().map(|(text, _)| text).collect();
+                    let context_truncated = previous.iter().any(|(_, truncated)| *truncated);
+                    self.push(json!({"path":relative,"line_number":index+1,"line":display,"before":before,"after":[],"line_truncated":display.len()<line.len(),"context_truncated":context_truncated}))?;
                     if self.items.len() > count && self.context_lines > 0 {
                         pending.push((count, index + self.context_lines));
                     }
                 }
                 if self.context_lines > 0 {
-                    previous.push_back(line.to_owned());
+                    previous.push_back((display.to_owned(), display.len() < line.len()));
                     if previous.len() > self.context_lines {
                         previous.pop_front();
                     }

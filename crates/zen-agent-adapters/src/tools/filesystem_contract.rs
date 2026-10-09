@@ -21,7 +21,7 @@ fn default_read_bytes() -> usize {
     65_536
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, serde::Serialize, Deserialize)]
 pub(crate) struct FsReadResult {
     pub path: String,
     pub content: String,

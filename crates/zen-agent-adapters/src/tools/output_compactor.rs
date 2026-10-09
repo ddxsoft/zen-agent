@@ -52,6 +52,24 @@ pub fn reduce_tool_output_projection(
     String,
     Option<String>,
 )> {
+    let budget = if policy.new_reduction_stages_enabled && policy.tool_result_budget_bytes > 0 {
+        policy.tool_result_budget_bytes
+    } else {
+        8192
+    };
+    if matches!(
+        tool_name,
+        "native.fs.read" | "native.fs.list" | "native.fs.glob" | "native.fs.grep"
+    ) {
+        if let Some(output) = filesystem_projection(original_output_json, budget)? {
+            return Ok((
+                ToolOutputReductionTier::RuleCompaction,
+                ToolOutputCompactionRule::JsonFieldPrune,
+                output,
+                None,
+            ));
+        }
+    }
     if !policy.new_reduction_stages_enabled || policy.tool_result_budget_bytes == 0 {
         let (rule, compacted) = compact_output(tool_name, original_output_json)?;
         let tier = if matches!(rule, ToolOutputCompactionRule::None) {
@@ -207,6 +225,13 @@ pub fn bounded_sanitized_tool_output_projection(
     const EMPTY_PROJECTION: &str = r#"{"summary_kind":"tool_event_output_projection"}"#;
 
     let max_bytes = max_bytes.max(MIN_PROJECTION_BYTES);
+    match filesystem_projection(original_output_json, max_bytes) {
+        Ok(Some(output)) => return output,
+        Err(error) => {
+            return json!({"status":"failed","reason_code":error.to_string()}).to_string()
+        }
+        Ok(None) => {}
+    }
     let normalized = original_output_json.replace('\0', " ");
     let sanitized = sanitize_tool_output_preview(&normalized);
     let mut prefix = truncate_utf8_bytes(&sanitized, max_bytes.saturating_sub(128));
@@ -596,10 +621,67 @@ fn compact_skill_discovery_output(
     ))
 }
 
+// File pagination and scan state must survive every generic reduction stage.
+fn filesystem_projection(original: &str, budget: usize) -> Result<Option<String>> {
+    let mut parsed: serde_json::Value = match serde_json::from_str(original) {
+        Ok(value) => value,
+        Err(_) => return Ok(None),
+    };
+    let is_read = parsed.get("file_version").is_some() && parsed.get("offset_bytes").is_some();
+    let is_scan = parsed.get("scan_complete").is_some()
+        && (parsed.get("entries").is_some() || parsed.get("matches").is_some());
+    if !is_read && !is_scan {
+        return Ok(None);
+    }
+    // Redaction changes byte positions. Reject that projection rather than inventing a cursor.
+    if contains_secret_like_value(original) {
+        return Err(anyhow::anyhow!("fs.projection_redacted"));
+    }
+    if is_read {
+        let result =
+            serde_json::from_value(parsed).map_err(|_| anyhow::anyhow!("fs.invalid_result"))?;
+        return super::filesystem_result::finish_read_result(result, budget).map(Some);
+    }
+    let field = if parsed.get("entries").is_some() {
+        "entries"
+    } else {
+        "matches"
+    };
+    let sample = if field == "entries" {
+        "sample_entries"
+    } else {
+        "sample_matches"
+    };
+    let mut items = parsed
+        .as_object_mut()
+        .unwrap()
+        .remove(field)
+        .unwrap_or(json!([]));
+    items
+        .as_array_mut()
+        .ok_or_else(|| anyhow::anyhow!("fs.invalid_result"))?
+        .truncate(5);
+    parsed["summary_kind"] = parsed["summary_rule"].clone();
+    parsed["sampled"] = json!(true);
+    parsed[sample] = items;
+    loop {
+        let output = parsed.to_string();
+        if output.len() <= budget {
+            return Ok(Some(output));
+        }
+        if parsed[sample].as_array_mut().and_then(Vec::pop).is_none() {
+            return Err(anyhow::anyhow!("fs.result_metadata_too_large"));
+        }
+    }
+}
+
 fn compact_filesystem_json_output(
     tool_name: &str,
     original_output_json: &str,
 ) -> Result<(ToolOutputCompactionRule, String)> {
+    if let Some(output) = filesystem_projection(original_output_json, 8192)? {
+        return Ok((ToolOutputCompactionRule::JsonFieldPrune, output));
+    }
     let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;
     let summary_kind = parsed
         .get("summary_rule")
