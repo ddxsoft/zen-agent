@@ -38,6 +38,7 @@ mod profile;
 mod provider_error;
 mod provider_profile;
 mod readiness;
+mod readonly_git_protocol;
 mod runtime_event;
 mod sandbox;
 mod sandbox_plan;
@@ -393,6 +394,11 @@ pub use provider_profile::{
     ProviderProfileReasonCode,
 };
 pub use readiness::{ReadinessCheckCategory, ReadinessSideEffectMode, ReadinessState};
+pub use readonly_git_protocol::{
+    decode_readonly_git_query, is_sensitive_workspace_path, validate_readonly_git_path,
+    validate_readonly_git_ref, ReadonlyGitDiffScope, ReadonlyGitQueryOutput, ReadonlyGitQueryWire,
+    READONLY_GIT_QUERY_REVISION, READONLY_GIT_WIRE_LIMIT,
+};
 pub use runtime_event::{
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantDeltaPayload,

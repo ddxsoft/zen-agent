@@ -2,11 +2,14 @@ use anyhow::{anyhow, Result};
 use serde_json::json;
 use zen_agent_domain::ToolInputSchema;
 
-/// The registered schema sent to model providers for native filesystem tools.
+/// The registered schema sent to model providers for native filesystem and Git tools.
 pub fn native_tool_input_schema(name: &str) -> Result<ToolInputSchema> {
     let path = json!({"type":"string","minLength":1,"description":"Path relative to the working directory, within authorization_root. Sensitive files and links are blocked."});
     let limit = json!({"type":"integer","minimum":1,"maximum":1000,"default":200,"description":"Returned item limit; legacy calls are clamped to 1..1000. Reaching the limit marks the scan incomplete."});
     let pattern = json!({"type":"string","minLength":1,"maxLength":1024,"description":"Relative glob with * / ? / **, at most 1024 UTF-8 bytes and 64 segments. No absolute path, backslash or parent traversal."});
+    let git_ref = json!({"type":"string","minLength":1,"maxLength":1024,"description":"HEAD, full 40-character SHA-1 commit ID, or an unambiguous literal branch/tag name; no revision operators, whitespace, controls or leading dash. At most 1024 UTF-8 bytes."});
+    let git_path = json!({"type":"string","minLength":1,"maxLength":4096,"description":"Literal repository-relative path, at most 4096 UTF-8 bytes; no traversal, pathspec magic, glob, backslash, absolute path or sensitive file."});
+    let git_output = json!({"type":"integer","minimum":1,"maximum":65536,"default":65536,"description":"Maximum final JSON reply bytes, including metadata. Too-small budgets fail explicitly."});
     let (required, properties) = match name {
         "native.fs.read" => (
             json!(["path"]),
@@ -54,6 +57,26 @@ pub fn native_tool_input_schema(name: &str) -> Result<ToolInputSchema> {
         "native.fs.patch" => (
             json!(["patch"]),
             json!({"patch":{"type":"string","description":"Strict structured patch, at most 65536 UTF-8 bytes, 16 files and 128 hunks. Each resulting file is capped at 256 KiB."},"expected_files":{"type":"array","items":{"type":"string"},"default":[],"description":"Optional allowlist of workspace paths the patch may modify."},"apply_mode":{"type":"string","enum":["strict"],"default":"strict","description":"Strict context matching; legacy empty values are treated as strict."}}),
+        ),
+        "native.git.status" => (
+            json!([]),
+            json!({"include_branch":{"type":"boolean","default":true},"max_output_bytes":git_output}),
+        ),
+        "native.git.log" => {
+            let mut git_ref = git_ref;
+            git_ref["default"] = json!("HEAD");
+            (
+                json!([]),
+                json!({"max_count":{"type":"integer","minimum":1,"maximum":100,"default":20},"ref_name":git_ref,"max_output_bytes":git_output}),
+            )
+        }
+        "native.git.diff" => (
+            json!([]),
+            json!({"scope":{"type":"string","enum":["working_tree","staged"],"default":"working_tree"},"pathspecs":{"type":"array","items":git_path,"maxItems":128,"default":[]},"max_output_bytes":git_output}),
+        ),
+        "native.git.show" => (
+            json!(["ref_name"]),
+            json!({"ref_name":git_ref,"path":git_path,"max_output_bytes":git_output}),
         ),
         _ => return Err(anyhow!("unsupported native input schema")),
     };

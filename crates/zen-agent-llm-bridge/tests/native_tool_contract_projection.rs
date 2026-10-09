@@ -14,6 +14,10 @@ async fn registered_native_schemas_survive_real_llm_request_projection() -> anyh
         "native.fs.grep",
         "native.fs.edit",
         "native.fs.patch",
+        "native.git.status",
+        "native.git.log",
+        "native.git.diff",
+        "native.git.show",
     ] {
         let spec = registry
             .get_tool(name)
@@ -57,6 +61,17 @@ async fn registered_native_schemas_survive_real_llm_request_projection() -> anyh
                 properties["apply_mode"]["enum"],
                 serde_json::json!(["strict"])
             );
+        }
+        if name == "native.git.show" {
+            assert_eq!(
+                projected.tools[0].parameters.schema["required"],
+                serde_json::json!(["ref_name"])
+            );
+            assert!(properties.get("ref").is_none());
+            assert!(properties.get("ref_name").is_some());
+        }
+        if name.starts_with("native.git.") {
+            assert_eq!(properties["max_output_bytes"]["maximum"], 65536);
         }
     }
     assert!(native_tool_input_schema("unknown").is_err());

@@ -1,8 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    CoderDiffPreview, CoderMutationOutcome, CoderMutationPreview, ReadonlyGitOutputSummary,
-    ReadonlyGitQueryKind,
+    CoderDiffPreview, CoderMutationOutcome, CoderMutationPreview, ReadonlyGitDiffScope,
+    ReadonlyGitOutputSummary, ReadonlyGitQueryKind, ReadonlyGitQueryOutput,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,10 +39,14 @@ pub struct ParsePatchRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadonlyGitRequest {
     pub workspace_root: String,
+    pub working_directory: String,
     pub query_kind: ReadonlyGitQueryKind,
     pub ref_name: Option<String>,
     pub pathspecs: Vec<String>,
     pub max_output_bytes: u64,
+    pub include_branch: bool,
+    pub max_count: u32,
+    pub scope: ReadonlyGitDiffScope,
 }
 
 #[async_trait]
@@ -65,4 +69,7 @@ pub trait PatchParserPort: Send + Sync {
 #[async_trait]
 pub trait ReadonlyGitPort: Send + Sync {
     async fn query(&self, request: ReadonlyGitRequest) -> Result<ReadonlyGitOutputSummary>;
+    async fn query_output(&self, _request: ReadonlyGitRequest) -> Result<ReadonlyGitQueryOutput> {
+        anyhow::bail!("sandbox.backend_unavailable")
+    }
 }

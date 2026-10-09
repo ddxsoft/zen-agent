@@ -2,26 +2,7 @@ use super::FileAccessError;
 use std::path::{Component, Path};
 
 pub(crate) fn is_sensitive_path(path: &Path) -> bool {
-    let normalized = path
-        .to_string_lossy()
-        .replace('\\', "/")
-        .to_ascii_lowercase();
-    let parts: Vec<_> = normalized
-        .split('/')
-        .filter(|part| !part.is_empty() && *part != ".")
-        .collect();
-    if parts
-        .iter()
-        .any(|part| *part == ".ssh" || *part == ".env" || part.starts_with(".env."))
-    {
-        return true;
-    }
-    parts.last().is_some_and(|name| {
-        matches!(
-            *name,
-            "id_rsa" | "id_ed25519" | "credentials" | "credentials.json" | "token"
-        ) || name.starts_with("secrets.")
-    })
+    zen_agent_domain::is_sensitive_workspace_path(&path.to_string_lossy())
 }
 
 pub(crate) fn validate_path_syntax(path: &Path) -> Result<(), FileAccessError> {

@@ -187,6 +187,10 @@ async fn coder_tool_ports_are_object_safe_and_async_callable() -> Result<()> {
         let summary = tools
             .query(ReadonlyGitRequest {
                 workspace_root: "E:/workspace".to_owned(),
+                working_directory: "E:/workspace".to_owned(),
+                include_branch: true,
+                max_count: 20,
+                scope: zen_agent_domain::ReadonlyGitDiffScope::WorkingTree,
                 query_kind,
                 ref_name: Some("HEAD".to_owned()),
                 pathspecs: vec!["src/lib.rs".to_owned()],
@@ -219,6 +223,10 @@ fn patch_and_readonly_git_requests_preserve_m3_inputs() {
 
     let readonly_git = ReadonlyGitRequest {
         workspace_root: "E:/workspace".to_owned(),
+        working_directory: "E:/workspace".to_owned(),
+        include_branch: true,
+        max_count: 20,
+        scope: zen_agent_domain::ReadonlyGitDiffScope::WorkingTree,
         query_kind: ReadonlyGitQueryKind::Diff,
         ref_name: Some("HEAD".to_owned()),
         pathspecs: vec!["src/lib.rs".to_owned()],
@@ -228,4 +236,31 @@ fn patch_and_readonly_git_requests_preserve_m3_inputs() {
     assert_eq!(readonly_git.ref_name.as_deref(), Some("HEAD"));
     assert_eq!(readonly_git.pathspecs, vec!["src/lib.rs"]);
     assert_eq!(readonly_git.max_output_bytes, 8192);
+    assert_eq!(readonly_git.working_directory, "E:/workspace");
+    assert!(readonly_git.include_branch);
+    assert_eq!(readonly_git.max_count, 20);
+    assert_eq!(
+        readonly_git.scope,
+        zen_agent_domain::ReadonlyGitDiffScope::WorkingTree
+    );
+}
+
+#[tokio::test]
+async fn new_readonly_git_output_port_stays_unavailable_without_implementation() {
+    let tools: &dyn ReadonlyGitPort = &FakeCoderTools;
+    let request = ReadonlyGitRequest {
+        workspace_root: "E:/workspace".into(),
+        working_directory: "E:/workspace".into(),
+        query_kind: ReadonlyGitQueryKind::Status,
+        ref_name: None,
+        pathspecs: vec![],
+        max_output_bytes: 65_536,
+        include_branch: true,
+        max_count: 20,
+        scope: zen_agent_domain::ReadonlyGitDiffScope::WorkingTree,
+    };
+    assert_eq!(
+        tools.query_output(request).await.unwrap_err().to_string(),
+        "sandbox.backend_unavailable"
+    );
 }

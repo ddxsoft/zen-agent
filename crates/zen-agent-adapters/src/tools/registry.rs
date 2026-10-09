@@ -173,7 +173,8 @@ impl StaticNativeToolRegistry {
             ToolSpec::native(
                 CoderToolKind::GitStatus.as_str(),
                 "Read workspace Git status through a bounded readonly Git query.",
-                ToolInputSchema::object(Vec::new()),
+                super::native_input_schema::native_tool_input_schema("native.git.status")
+                    .expect("static native Git schema"),
             )
             .with_category(ToolCategory::Filesystem)
             .with_permission_level(ToolPermissionLevel::Read)
@@ -185,7 +186,8 @@ impl StaticNativeToolRegistry {
             ToolSpec::native(
                 CoderToolKind::GitLog.as_str(),
                 "Read bounded workspace Git log entries through a readonly Git query.",
-                ToolInputSchema::object(vec![("max_count".to_owned(), "integer".to_owned())]),
+                super::native_input_schema::native_tool_input_schema("native.git.log")
+                    .expect("static native Git schema"),
             )
             .with_category(ToolCategory::Filesystem)
             .with_permission_level(ToolPermissionLevel::Read)
@@ -197,7 +199,8 @@ impl StaticNativeToolRegistry {
             ToolSpec::native(
                 CoderToolKind::GitDiff.as_str(),
                 "Read bounded workspace Git diff output through a readonly Git query.",
-                ToolInputSchema::object(vec![("scope".to_owned(), "string".to_owned())]),
+                super::native_input_schema::native_tool_input_schema("native.git.diff")
+                    .expect("static native Git schema"),
             )
             .with_category(ToolCategory::Filesystem)
             .with_permission_level(ToolPermissionLevel::Read)
@@ -209,7 +212,8 @@ impl StaticNativeToolRegistry {
             ToolSpec::native(
                 CoderToolKind::GitShow.as_str(),
                 "Read a bounded Git object or path at a safe ref through a readonly Git query.",
-                ToolInputSchema::object(vec![("ref".to_owned(), "string".to_owned())]),
+                super::native_input_schema::native_tool_input_schema("native.git.show")
+                    .expect("static native Git schema"),
             )
             .with_category(ToolCategory::Filesystem)
             .with_permission_level(ToolPermissionLevel::Read)

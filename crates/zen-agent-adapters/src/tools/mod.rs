@@ -38,9 +38,9 @@ pub use output_compactor::{
     sanitized_tool_output_failure_projection, BuiltinToolOutputCompactor,
 };
 pub use readonly_git::{
-    query_native_git_diff, query_native_git_log, query_native_git_show, query_native_git_status,
-    NativeGitDiffInput, NativeGitLogInput, NativeGitShowInput, NativeGitStatusInput,
-    ReadonlyGitQueryRecord,
+    parse_native_git_input, query_native_git_diff, query_native_git_log, query_native_git_show,
+    query_native_git_status, NativeGitDiffInput, NativeGitLogInput, NativeGitShowInput,
+    NativeGitStatusInput, ReadonlyGitQueryRecord,
 };
 pub use registry::{
     local_plugin_executable_registry_source_from_snapshot,
