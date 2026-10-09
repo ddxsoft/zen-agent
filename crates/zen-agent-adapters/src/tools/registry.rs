@@ -145,11 +145,23 @@ impl StaticNativeToolRegistry {
             ToolSpec::native(
                 CoderToolKind::FsEdit.as_str(),
                 "Preview and apply a structured single-file workspace edit after approval.",
-                ToolInputSchema::object(vec![
-                    ("path".to_owned(), "string".to_owned()),
-                    ("old_text".to_owned(), "string".to_owned()),
-                    ("new_text".to_owned(), "string".to_owned()),
-                ]),
+                ToolInputSchema::object_with_optional(
+                    vec![
+                        ("path", "string"),
+                        ("old_text", "string"),
+                        ("new_text", "string"),
+                    ]
+                    .into_iter()
+                    .map(|(name, ty)| (name.to_owned(), ty.to_owned()))
+                    .collect(),
+                    vec![
+                        ("expected_hash", "string"),
+                        ("create_if_missing", "boolean"),
+                    ]
+                    .into_iter()
+                    .map(|(name, ty)| (name.to_owned(), ty.to_owned()))
+                    .collect(),
+                ),
             )
             .with_category(ToolCategory::Filesystem)
             .with_permission_level(ToolPermissionLevel::Write)
@@ -162,7 +174,16 @@ impl StaticNativeToolRegistry {
             ToolSpec::native(
                 CoderToolKind::FsPatch.as_str(),
                 "Preview and apply a structured workspace patch after approval.",
-                ToolInputSchema::object(vec![("patch".to_owned(), "string".to_owned())]),
+                ToolInputSchema::object_with_optional(
+                    vec![("patch", "string")]
+                        .into_iter()
+                        .map(|(name, ty)| (name.to_owned(), ty.to_owned()))
+                        .collect(),
+                    vec![("expected_files", "array"), ("apply_mode", "string")]
+                        .into_iter()
+                        .map(|(name, ty)| (name.to_owned(), ty.to_owned()))
+                        .collect(),
+                ),
             )
             .with_category(ToolCategory::Filesystem)
             .with_permission_level(ToolPermissionLevel::Write)
@@ -234,7 +255,7 @@ impl StaticNativeToolRegistry {
                 ToolSpec::native(
                     "native.fs.read",
                     "Read a UTF-8 workspace file through the native Rust filesystem path.",
-                    ToolInputSchema::object(vec![("path".to_owned(), "string".to_owned())]),
+                    ToolInputSchema::object_with_optional(vec![("path", "string")].into_iter().map(|(name, ty)| (name.to_owned(), ty.to_owned())).collect(), Vec::new()),
                 )
                 .with_category(ToolCategory::Filesystem)
                 .with_permission_level(ToolPermissionLevel::Read)
@@ -245,10 +266,7 @@ impl StaticNativeToolRegistry {
                 ToolSpec::native(
                     "native.fs.write",
                     "Write UTF-8 content to a workspace file through the native Rust filesystem path.",
-                    ToolInputSchema::object(vec![
-                        ("path".to_owned(), "string".to_owned()),
-                        ("content".to_owned(), "string".to_owned()),
-                    ]),
+                    ToolInputSchema::object_with_optional(vec![("path", "string"), ("content", "string")].into_iter().map(|(name, ty)| (name.to_owned(), ty.to_owned())).collect(), vec![("create_dirs", "boolean")].into_iter().map(|(name, ty)| (name.to_owned(), ty.to_owned())).collect()),
                 )
                 .with_category(ToolCategory::Filesystem)
                 .with_permission_level(ToolPermissionLevel::Write)
@@ -260,7 +278,7 @@ impl StaticNativeToolRegistry {
                 ToolSpec::native(
                     "native.fs.list",
                     "List workspace directory entries through the native Rust filesystem path.",
-                    ToolInputSchema::object(vec![("path".to_owned(), "string".to_owned())]),
+                    ToolInputSchema::object_with_optional(vec![("path", "string")].into_iter().map(|(name, ty)| (name.to_owned(), ty.to_owned())).collect(), vec![("max_depth", "integer"), ("limit", "integer")].into_iter().map(|(name, ty)| (name.to_owned(), ty.to_owned())).collect()),
                 )
                 .with_category(ToolCategory::Filesystem)
                 .with_permission_level(ToolPermissionLevel::Read)
@@ -271,7 +289,7 @@ impl StaticNativeToolRegistry {
                 ToolSpec::native(
                     "native.fs.glob",
                     "Find workspace paths matching a bounded glob pattern through the native Rust filesystem path.",
-                    ToolInputSchema::object(vec![("pattern".to_owned(), "string".to_owned())]),
+                    ToolInputSchema::object_with_optional(vec![("pattern", "string")].into_iter().map(|(name, ty)| (name.to_owned(), ty.to_owned())).collect(), vec![("path", "string"), ("limit", "integer")].into_iter().map(|(name, ty)| (name.to_owned(), ty.to_owned())).collect()),
                 )
                 .with_category(ToolCategory::Filesystem)
                 .with_permission_level(ToolPermissionLevel::Read)
@@ -282,7 +300,7 @@ impl StaticNativeToolRegistry {
                 ToolSpec::native(
                     "native.fs.grep",
                     "Search workspace text files for literal matches through the native Rust filesystem path.",
-                    ToolInputSchema::object(vec![("query".to_owned(), "string".to_owned())]),
+                    ToolInputSchema::object_with_optional(vec![("query", "string")].into_iter().map(|(name, ty)| (name.to_owned(), ty.to_owned())).collect(), vec![("path", "string"), ("include", "string"), ("case_sensitive", "boolean"), ("context_lines", "integer"), ("limit", "integer"), ("max_file_bytes", "integer")].into_iter().map(|(name, ty)| (name.to_owned(), ty.to_owned())).collect()),
                 )
                 .with_category(ToolCategory::Filesystem)
                 .with_permission_level(ToolPermissionLevel::Read)

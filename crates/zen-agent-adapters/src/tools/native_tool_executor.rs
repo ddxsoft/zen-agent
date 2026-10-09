@@ -19,6 +19,9 @@ use super::coder_patch::{
     NativeFsPatchInput,
 };
 use super::coder_paths::resolve_authorized_path;
+use super::filesystem_contract::{
+    decode_native_input, FsGlobInput, FsGrepInput, FsListInput, FsReadInput, FsWriteInput,
+};
 use super::readonly_git::{
     query_native_git_diff_in_directory, query_native_git_log_in_directory,
     query_native_git_show_in_directory, query_native_git_status_in_directory, NativeGitDiffInput,
@@ -239,48 +242,6 @@ struct EchoInput {
     text: String,
 }
 
-#[derive(Debug, Deserialize)]
-struct FsReadInput {
-    path: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct FsWriteInput {
-    path: String,
-    content: String,
-    #[serde(default)]
-    create_dirs: bool,
-}
-
-#[derive(Debug, Deserialize)]
-struct FsListInput {
-    path: String,
-    max_depth: Option<usize>,
-    limit: Option<usize>,
-}
-
-#[derive(Debug, Deserialize)]
-struct FsGlobInput {
-    pattern: String,
-    #[serde(default = "default_glob_path")]
-    path: String,
-    limit: Option<usize>,
-}
-
-#[derive(Debug, Deserialize)]
-struct FsGrepInput {
-    query: String,
-    #[serde(default = "default_glob_path")]
-    path: String,
-    #[serde(default = "default_grep_include")]
-    include: String,
-    #[serde(default = "default_case_sensitive")]
-    case_sensitive: bool,
-    context_lines: Option<usize>,
-    limit: Option<usize>,
-    max_file_bytes: Option<usize>,
-}
-
 #[derive(Debug, Clone, Serialize)]
 struct FsEntryJson {
     path: String,
@@ -329,18 +290,6 @@ impl FsTruncationReason {
             Self::LimitAndMaxResultBytes => "limit_and_max_result_bytes",
         }
     }
-}
-
-fn default_glob_path() -> String {
-    ".".to_owned()
-}
-
-fn default_grep_include() -> String {
-    "**/*".to_owned()
-}
-
-fn default_case_sensitive() -> bool {
-    true
 }
 
 fn resolve_workspace_path(
@@ -888,7 +837,7 @@ impl ToolExecutorPort for NativeToolExecutor {
                 {
                     return Err(anyhow!("sandbox missing FilesystemRead"));
                 }
-                let input: FsReadInput = serde_json::from_str(&request.input_json)?;
+                let input: FsReadInput = decode_native_input(&request.input_json)?;
                 ensure_safe_workspace_path(&input.path)?;
                 let _path = resolve_workspace_path(
                     &request.context.authorization_root,
@@ -929,7 +878,7 @@ impl ToolExecutorPort for NativeToolExecutor {
                 {
                     return Err(anyhow!("sandbox missing FilesystemWrite"));
                 }
-                let input: FsWriteInput = serde_json::from_str(&request.input_json)?;
+                let input: FsWriteInput = decode_native_input(&request.input_json)?;
                 ensure_safe_workspace_path(&input.path)?;
                 if input.content.len() > MAX_FILE_WRITE_BYTES {
                     return Err(anyhow!("write exceeds byte limit"));
@@ -970,7 +919,7 @@ impl ToolExecutorPort for NativeToolExecutor {
                 {
                     return Err(anyhow!("sandbox missing FilesystemWrite"));
                 }
-                let input: NativeFsEditInput = serde_json::from_str(&request.input_json)?;
+                let input: NativeFsEditInput = decode_native_input(&request.input_json)?;
                 let outcome = match apply_native_fs_edit_in_directory(
                     &request.context.authorization_root,
                     &request.context.working_directory,
@@ -1008,7 +957,7 @@ impl ToolExecutorPort for NativeToolExecutor {
                 {
                     return Err(anyhow!("sandbox missing FilesystemWrite"));
                 }
-                let input: NativeFsPatchInput = serde_json::from_str(&request.input_json)?;
+                let input: NativeFsPatchInput = decode_native_input(&request.input_json)?;
                 let outcome = match apply_native_fs_patch_in_directory(
                     &request.context.authorization_root,
                     &request.context.working_directory,
@@ -1144,7 +1093,7 @@ impl ToolExecutorPort for NativeToolExecutor {
             }
             "native.fs.list" => {
                 ensure_filesystem_read(&request)?;
-                let input: FsListInput = serde_json::from_str(&request.input_json)?;
+                let input: FsListInput = decode_native_input(&request.input_json)?;
                 ensure_safe_workspace_path(&input.path)?;
                 let root = workspace_root_canonical(&request.context.authorization_root)?;
                 let path = resolve_existing_workspace_path(
@@ -1195,7 +1144,7 @@ impl ToolExecutorPort for NativeToolExecutor {
             }
             "native.fs.glob" => {
                 ensure_filesystem_read(&request)?;
-                let input: FsGlobInput = serde_json::from_str(&request.input_json)?;
+                let input: FsGlobInput = decode_native_input(&request.input_json)?;
                 ensure_safe_workspace_path(&input.path)?;
                 ensure_safe_glob_pattern(&input.pattern)?;
                 let root = workspace_root_canonical(&request.context.authorization_root)?;
@@ -1249,7 +1198,7 @@ impl ToolExecutorPort for NativeToolExecutor {
             }
             "native.fs.grep" => {
                 ensure_filesystem_read(&request)?;
-                let input: FsGrepInput = serde_json::from_str(&request.input_json)?;
+                let input: FsGrepInput = decode_native_input(&request.input_json)?;
                 validate_grep_query(&input.query)?;
                 ensure_safe_workspace_path(&input.path)?;
                 ensure_safe_glob_pattern(&input.include)?;

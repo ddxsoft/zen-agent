@@ -1,6 +1,7 @@
 mod coder_edit;
 mod coder_patch;
 mod coder_paths;
+mod filesystem_contract;
 mod legacy_tool_compatibility_executor;
 mod local_plugin_executable_tool_executor;
 mod local_skill_executable_tool_executor;

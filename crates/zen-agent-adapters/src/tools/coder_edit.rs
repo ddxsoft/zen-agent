@@ -21,6 +21,7 @@ const MAX_EDIT_FILE_BYTES: usize = 256 * 1024;
 const MAX_EDIT_PREVIEW_BYTES: u64 = 16 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NativeFsEditInput {
     pub path: String,
     pub old_text: String,

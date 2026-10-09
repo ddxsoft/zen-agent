@@ -24,6 +24,7 @@ const MAX_PATCH_HUNKS: usize = 128;
 const MAX_CHANGED_LINES: u32 = 2048;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NativeFsPatchInput {
     pub patch: String,
     #[serde(default)]
