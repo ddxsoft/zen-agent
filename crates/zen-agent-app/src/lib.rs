@@ -281,6 +281,7 @@ pub use app::core_types::{
     ProviderCostEstimate as ProviderCostEstimateForTest,
     ProviderCostEstimator as ProviderCostEstimatorForTest,
 };
+pub use app::readonly_git_runtime::ReadonlyGitWorkloadRegistration;
 pub use app::recall_rollout::{
     resolve_recall_runtime_decision, RecallProductionPath, RecallRuntimeDecision,
     RecallRuntimeDecisionReason, RECALL_PROMOTION_CORPUS_DIGEST, RECALL_PROMOTION_POLICY_DIGEST,

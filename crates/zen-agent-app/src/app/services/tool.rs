@@ -100,6 +100,7 @@ use crate::{
 
 #[derive(Clone)]
 pub(crate) struct ToolServiceDeps {
+    pub readonly_git_runtime: Option<Arc<crate::app::readonly_git_runtime::ReadonlyGitRuntime>>,
     pub registry: Arc<dyn ToolRegistryPort>,
     pub executor: Arc<dyn ToolExecutorPort>,
     pub memory_recall: Arc<dyn MemoryRecallToolRuntime>,
@@ -165,8 +166,28 @@ impl ToolService {
             &self.deps.sandbox_process_bridge,
             &self.deps.scoped_approval_handoff,
             &self.deps.constrained_process_descriptor,
+            &self.deps.readonly_git_runtime,
         );
-        22
+        23
+    }
+
+    async fn execute_scoped_process_continuation_with_cleanup(
+        &self,
+        tool_spec: &ToolSpec,
+        continuation: PreparedSandboxContinuation,
+        turn_context: Option<&TurnExecutionContext>,
+    ) -> Result<(
+        ToolExecutionResult,
+        Option<zen_agent_domain::BrokeredOutputCandidateEvidence>,
+    )> {
+        let prepared = continuation.readonly_git().cloned();
+        let result = self
+            .execute_scoped_process_continuation(tool_spec, continuation, turn_context)
+            .await;
+        if let Some(prepared) = prepared {
+            prepared.cleanup()?;
+        }
+        result
     }
 
     async fn execute_scoped_process_continuation(
@@ -197,6 +218,19 @@ impl ToolService {
             return Err(anyhow!("approval.execution_admission_denied"));
         }
         let reusable_coverage = continuation.reusable_coverage().cloned();
+        if plan.process().operation == ProcessOperationKind::ReadonlyGitQuery {
+            continuation
+                .readonly_git()
+                .ok_or_else(|| anyhow!("git.prepared_view.missing"))?
+                .revalidate(
+                    self.deps
+                        .readonly_git_runtime
+                        .as_ref()
+                        .ok_or_else(|| anyhow!("sandbox.backend_unavailable"))?,
+                    plan,
+                    continuation.exec(),
+                )?;
+        }
         if plan.process().operation == ProcessOperationKind::ConstrainedSnapshotTest {
             self.deps
                 .constrained_process_descriptor
@@ -253,6 +287,41 @@ impl ToolService {
                 .unwrap_or_default(),
         };
         match (plan.process().operation, plan.process().mode) {
+            (ProcessOperationKind::ReadonlyGitQuery, ExecutionMode::OneShot) => {
+                let prepared = continuation
+                    .readonly_git()
+                    .ok_or_else(|| anyhow!("git.prepared_view.missing"))?;
+                let coordinated = bridge
+                    .execute_readonly_git_one_shot(request)
+                    .await
+                    .map_err(anyhow::Error::from)?;
+                let raw = coordinated.output.stdout();
+                if coordinated.output.exit_code() != 0
+                    || coordinated.output.truncated()
+                    || !coordinated.output.stderr().is_empty()
+                    || raw.len() > prepared.query.max_output_bytes as usize
+                {
+                    return Err(anyhow!("git.worker.invalid_reply"));
+                }
+                let reply: zen_agent_domain::ReadonlyGitQueryOutput =
+                    serde_json::from_slice(raw).map_err(|_| anyhow!("git.worker.invalid_reply"))?;
+                if reply.summary.query_kind != prepared.query.query_kind
+                    || reply.summary.workspace_root != "/workspace"
+                    || reply.summary.repo_root.as_deref() != Some("/workspace")
+                    || reply.summary.ref_name != prepared.query.ref_name
+                    || reply.summary.pathspecs != prepared.query.pathspecs
+                    || reply.summary.output_bytes != reply.output_text.len() as u64
+                {
+                    return Err(anyhow!("git.worker.invalid_reply"));
+                }
+                Ok((
+                    ToolExecutionResult::succeeded(
+                        String::from_utf8(raw.to_vec())
+                            .map_err(|_| anyhow!("git.worker.invalid_reply"))?,
+                    ),
+                    None,
+                ))
+            }
             (ProcessOperationKind::OpaqueShell, ExecutionMode::OneShot) => bridge
                 .execute_shell_one_shot(request)
                 .await
@@ -415,6 +484,7 @@ impl ToolService {
                     plan,
                     exec,
                     staging: None,
+                    readonly_git: None,
                     turn_id: task.turn_id.clone(),
                     tool_call_id: tool_prompt
                         .provider_tool_call_id
@@ -502,6 +572,7 @@ impl ToolService {
                     plan: prepared.plan,
                     exec: prepared.exec,
                     staging: None,
+                    readonly_git: None,
                     turn_id: task.turn_id.clone(),
                     tool_call_id: tool_prompt
                         .provider_tool_call_id
@@ -513,6 +584,94 @@ impl ToolService {
                     estimated_tool_units,
                     reusable_candidate,
                     reusable_coverage,
+                    now: OffsetDateTime::now_utc(),
+                },
+            )
+            .await
+    }
+
+    async fn admit_readonly_git(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        task: &zen_agent_domain::TaskRecord,
+        tool_prompt: &ParsedToolPrompt,
+        completion_mode: &str,
+        sandbox_profile_name: &str,
+        estimated_tool_units: u32,
+    ) -> Result<crate::app::scoped_approval_handoff::ScopedApprovalAdmission> {
+        use crate::app::readonly_git_admission::{prepare_readonly_git, ReadonlyGitBuildContext};
+        let runtime = self
+            .deps
+            .readonly_git_runtime
+            .as_ref()
+            .ok_or_else(|| anyhow!("sandbox.backend_unavailable"))?;
+        let handoff = self
+            .deps
+            .scoped_approval_handoff
+            .as_ref()
+            .ok_or_else(|| anyhow!("approval.scoped_authority_unavailable"))?;
+        let attestation = match runtime.bridge.backend_health().await {
+            zen_agent_domain::BackendHealth::Ready(attestation) => attestation,
+            _ => return Err(anyhow!("sandbox.backend_unavailable")),
+        };
+        let ingress = crate::session::api::TrustedIngressContext::from_session_restriction(
+            self.deps
+                .sessions
+                .session_authority_restriction(&session.session_id)
+                .await?,
+        );
+        let origin = ingress
+            .origin()
+            .ok_or_else(|| anyhow!("approval.ingress.unclassified"))?;
+        let query = zen_agent_adapters::parse_native_git_input(
+            &tool_prompt.requested_tool_name,
+            &tool_prompt.input_json,
+        )?;
+        let prepared = prepare_readonly_git(
+            &zen_agent_ports::ReadonlyGitRequest {
+                workspace_root: session.authorization_root.to_string_lossy().into_owned(),
+                working_directory: session.working_directory.to_string_lossy().into_owned(),
+                query_kind: query.query_kind,
+                ref_name: query.ref_name,
+                pathspecs: query.pathspecs,
+                include_branch: query.include_branch,
+                max_count: query.max_count,
+                scope: query.scope,
+                max_output_bytes: query.max_output_bytes,
+            },
+            runtime,
+            ReadonlyGitBuildContext {
+                workspace_id: session.workspace_id.clone(),
+                session_id: session.session_id.0.to_string(),
+                task_id: task.task_id.0.to_string(),
+                authorization_root: session.authorization_root.clone(),
+                working_directory: session.working_directory.clone(),
+                origin,
+                attestation,
+                ttl_policy: handoff.ttl_policy().clone(),
+                now: OffsetDateTime::now_utc(),
+            },
+        )?;
+        let reusable = ingress.allows_reusable();
+        handoff
+            .admit(
+                crate::app::scoped_approval_handoff::ScopedApprovalHandoffInput {
+                    ingress,
+                    plan: prepared.plan.clone(),
+                    exec: prepared.exec.clone(),
+                    staging: None,
+                    readonly_git: Some(prepared.clone()),
+                    turn_id: task.turn_id.clone(),
+                    tool_call_id: tool_prompt
+                        .provider_tool_call_id
+                        .clone()
+                        .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                    input_json: tool_prompt.input_json.clone(),
+                    completion_mode: completion_mode.into(),
+                    sandbox_profile_name: sandbox_profile_name.into(),
+                    estimated_tool_units,
+                    reusable_candidate: reusable.then(|| prepared.reusable_candidate.clone()),
+                    reusable_coverage: reusable.then(|| prepared.reusable_coverage.clone()),
                     now: OffsetDateTime::now_utc(),
                 },
             )
@@ -575,6 +734,7 @@ impl ToolService {
                     plan: prepared.plan,
                     exec: prepared.exec,
                     staging: Some(prepared.staging),
+                    readonly_git: None,
                     turn_id: task.turn_id.clone(),
                     tool_call_id: tool_prompt
                         .provider_tool_call_id
@@ -667,7 +827,26 @@ impl ToolService {
     async fn merged_registry_tools_and_conflicts(
         &self,
     ) -> Result<(Vec<ToolSpec>, Vec<ToolRegistryConflict>)> {
-        let registry_tools = self.deps.registry.list_tools(ToolSpecQuery::all()).await?;
+        let mut registry_tools = self.deps.registry.list_tools(ToolSpecQuery::all()).await?;
+        let git_ready = if let (Some(runtime), Some(handoff)) = (
+            &self.deps.readonly_git_runtime,
+            &self.deps.scoped_approval_handoff,
+        ) {
+            runtime.ready().await && handoff.effect_gate_ready().await.unwrap_or(false)
+        } else {
+            false
+        };
+        for tool in registry_tools
+            .iter_mut()
+            .filter(|tool| crate::app::readonly_git_admission::is_git_tool(&tool.name))
+        {
+            tool.availability = if git_ready {
+                zen_agent_domain::ToolAvailability::Available
+            } else {
+                zen_agent_domain::ToolAvailability::SetupNeeded
+            };
+            tool.requires_approval_hint = true;
+        }
         let conflicts = self.deps.registry.list_conflicts().await?;
         let Some(reader) = self.deps.mcp_catalog_registry.as_ref() else {
             return Ok((registry_tools, conflicts));
@@ -1232,14 +1411,18 @@ impl ToolService {
             };
         }
 
-        if self
-            .deps
-            .constrained_process_descriptor
-            .as_ref()
-            .is_some_and(|descriptor| descriptor.tool_name() == tool_prompt.requested_tool_name)
+        if (crate::app::readonly_git_admission::is_git_tool(&tool_prompt.requested_tool_name)
+            && self.deps.readonly_git_runtime.is_some())
+            || self
+                .deps
+                .constrained_process_descriptor
+                .as_ref()
+                .is_some_and(|descriptor| descriptor.tool_name() == tool_prompt.requested_tool_name)
         {
-            let admission = self
-                .admit_constrained_process(
+            let admission = if crate::app::readonly_git_admission::is_git_tool(
+                &tool_prompt.requested_tool_name,
+            ) {
+                self.admit_readonly_git(
                     &session,
                     &executing_task,
                     &tool_prompt,
@@ -1247,7 +1430,18 @@ impl ToolService {
                     &policy_decision.sandbox_profile_name,
                     policy_decision.estimated_tool_units,
                 )
-                .await?;
+                .await?
+            } else {
+                self.admit_constrained_process(
+                    &session,
+                    &executing_task,
+                    &tool_prompt,
+                    &completion_mode,
+                    &policy_decision.sandbox_profile_name,
+                    policy_decision.estimated_tool_units,
+                )
+                .await?
+            };
             return match admission {
                 crate::app::scoped_approval_handoff::ScopedApprovalAdmission::Reusable(
                     continuation,
@@ -1757,7 +1951,7 @@ impl ToolService {
             (Ok(result), evidence)
         } else if let Some(continuation) = scoped_process_continuation {
             (
-                self.execute_scoped_process_continuation(
+                self.execute_scoped_process_continuation_with_cleanup(
                     &tool_spec,
                     continuation,
                     turn_context.as_ref(),

@@ -73,6 +73,7 @@ pub(crate) struct ScopedApprovalHandoffInput {
     pub plan: Arc<SandboxExecutionPlan>,
     pub exec: SandboxExecRequest,
     pub staging: Option<Arc<TempDir>>,
+    pub readonly_git: Option<Arc<super::readonly_git_admission::PreparedReadonlyGit>>,
     pub turn_id: String,
     pub tool_call_id: String,
     pub input_json: String,
@@ -113,6 +114,7 @@ pub(crate) struct PreparedSandboxContinuation {
     plan: Arc<SandboxExecutionPlan>,
     exec: SandboxExecRequest,
     _staging: Option<Arc<TempDir>>,
+    readonly_git: Option<Arc<super::readonly_git_admission::PreparedReadonlyGit>>,
     authority: ExecutionAuthority,
     reusable_coverage: Option<GrantCoverageRequest>,
     input_json: String,
@@ -137,6 +139,11 @@ impl fmt::Debug for PreparedSandboxContinuation {
 }
 
 impl PreparedSandboxContinuation {
+    pub(crate) fn readonly_git(
+        &self,
+    ) -> Option<&Arc<super::readonly_git_admission::PreparedReadonlyGit>> {
+        self.readonly_git.as_ref()
+    }
     pub(crate) fn plan(&self) -> &Arc<SandboxExecutionPlan> {
         &self.plan
     }
@@ -204,8 +211,31 @@ impl ScopedApprovalHandoff {
     pub(crate) async fn current_breaker_epoch(&self) -> Result<u64> {
         Ok(self.authority.load_effect_admission().await?.epoch)
     }
+    pub(crate) async fn effect_gate_ready(&self) -> Result<bool> {
+        let state = self.authority.load_effect_admission().await?;
+        Ok(state.health == zen_agent_domain::AuditBreakerHealth::Closed
+            && state.unresolved_incidents == 0)
+    }
 
     pub(crate) async fn admit(
+        &self,
+        input: ScopedApprovalHandoffInput,
+    ) -> Result<ScopedApprovalAdmission> {
+        let request_id = deterministic_request_id(&input).to_string();
+        let result = self.admit_inner(input).await;
+        match &result {
+            Ok(ScopedApprovalAdmission::Reusable(_)) => {
+                // Ownership transfers to the continuation; do not destroy its
+                // view while removing the registry's extra reference.
+                self.remove_registered(&request_id)?;
+            }
+            Err(_) => self.discard_registered(&request_id)?,
+            Ok(ScopedApprovalAdmission::Waiting(_)) => {}
+        }
+        result
+    }
+
+    async fn admit_inner(
         &self,
         input: ScopedApprovalHandoffInput,
     ) -> Result<ScopedApprovalAdmission> {
@@ -242,6 +272,7 @@ impl ScopedApprovalHandoff {
                             plan: input.plan.clone(),
                             exec: input.exec.clone(),
                             _staging: input.staging.clone(),
+                            readonly_git: input.readonly_git.clone(),
                             authority: ExecutionAuthority::Reusable {
                                 request_id: grant.source_request_id,
                                 grant_id: grant.grant_id,
@@ -603,10 +634,92 @@ impl ScopedApprovalHandoff {
     }
 
     pub(crate) fn discard_registered(&self, request_id: &str) -> Result<()> {
-        self.pending
+        if let Some(input) = self.remove_registered(request_id)? {
+            if let Some(prepared) = input.readonly_git {
+                prepared.cleanup()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn remove_registered(&self, request_id: &str) -> Result<Option<ScopedApprovalHandoffInput>> {
+        Ok(self
+            .pending
             .lock()
             .map_err(|_| anyhow!("approval.continuation_registry_unavailable"))?
-            .remove(request_id);
+            .remove(request_id))
+    }
+
+    pub(crate) fn discard_turn(&self, session_id: &SessionId, turn_id: &str) -> Result<()> {
+        let ids: Vec<_> = self
+            .pending
+            .lock()
+            .map_err(|_| anyhow!("approval.continuation_registry_unavailable"))?
+            .iter()
+            .filter(|(_, input)| {
+                input.plan.session_id() == session_id.0.to_string() && input.turn_id == turn_id
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            self.discard_registered(&id)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn expire_readonly_git_views(
+        &self,
+        now: OffsetDateTime,
+        limit: usize,
+    ) -> Result<()> {
+        let ids: Vec<_> = self
+            .pending
+            .lock()
+            .map_err(|_| anyhow!("approval.continuation_registry_unavailable"))?
+            .iter()
+            .filter(|(_, input)| input.readonly_git.is_some())
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut cleaned = 0;
+        for id in ids {
+            if cleaned == limit {
+                break;
+            }
+            let record = self
+                .get_scoped_request(&id)
+                .await?
+                .ok_or_else(|| anyhow!("approval.continuation_orphaned"))?;
+            if record.state == ApprovalRequestLifecycle::Pending && record.expires_at <= now {
+                match self
+                    .authority
+                    .transition_scoped_request(TransitionScopedRequestCommand {
+                        request_id: record.request_id,
+                        expected_state: record.state,
+                        expected_updated_at: record.updated_at,
+                        next_state: ApprovalRequestLifecycle::Expired,
+                        reason_code: "approval_expired_fail_closed".into(),
+                        now,
+                    })
+                    .await?
+                {
+                    TransitionScopedRequestOutcome::Transitioned(_)
+                    | TransitionScopedRequestOutcome::AlreadyApplied(_) => {}
+                    _ => bail!("approval.expiry.transition_conflict"),
+                }
+                self.discard_registered(&id)?;
+                cleaned += 1;
+            } else if matches!(
+                record.state,
+                ApprovalRequestLifecycle::Denied
+                    | ApprovalRequestLifecycle::Expired
+                    | ApprovalRequestLifecycle::Stale
+                    | ApprovalRequestLifecycle::Orphaned
+                    | ApprovalRequestLifecycle::Consumed
+            ) {
+                self.discard_registered(&id)?;
+                cleaned += 1;
+            }
+        }
         Ok(())
     }
 
@@ -626,6 +739,7 @@ impl ScopedApprovalHandoff {
                             plan: input.plan.clone(),
                             exec: input.exec.clone(),
                             _staging: input.staging.clone(),
+                            readonly_git: input.readonly_git.clone(),
                             authority: ExecutionAuthority::Once {
                                 request_id: record.request_id,
                             },
@@ -658,6 +772,7 @@ impl ScopedApprovalHandoff {
                             plan: input.plan.clone(),
                             exec: input.exec.clone(),
                             _staging: input.staging.clone(),
+                            readonly_git: input.readonly_git.clone(),
                             authority: ExecutionAuthority::Reusable {
                                 request_id: record.request_id,
                                 grant_id: grant.grant_id,
@@ -1465,6 +1580,7 @@ mod tests {
             plan,
             exec,
             staging: None,
+            readonly_git: None,
             turn_id: "turn-1".to_owned(),
             tool_call_id: "call-1".to_owned(),
             input_json: "{}".to_owned(),

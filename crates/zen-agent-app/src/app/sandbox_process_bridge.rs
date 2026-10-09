@@ -265,6 +265,19 @@ impl SandboxProcessBridge {
         self.coordinator.execute_one_shot(request).await
     }
 
+    pub(crate) async fn execute_readonly_git_one_shot(
+        &self,
+        request: CoordinateExecutionRequest,
+    ) -> Result<CoordinatedOneShotResult, CoordinatorError> {
+        if request.plan.backend() != BackendKind::Docker
+            || request.plan.process().mode != ExecutionMode::OneShot
+            || request.plan.process().operation != ProcessOperationKind::ReadonlyGitQuery
+        {
+            return Err(admission_denied());
+        }
+        self.coordinator.execute_one_shot(request).await
+    }
+
     #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn start_process_session(
         &self,

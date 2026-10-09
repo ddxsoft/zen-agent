@@ -298,6 +298,7 @@ pub(crate) struct ScriptedSandboxRuntime {
     startup_reconcile: Mutex<VecDeque<Result<SandboxStartupReconcileReport, SandboxRuntimeError>>>,
     startup_requests: Mutex<Vec<SandboxStartupReconcileRequest>>,
     allow_process_session: bool,
+    health: BackendHealth,
     pub(crate) prepare_started: Notify,
     pub(crate) release_prepare: Notify,
     pub(crate) block_prepare: bool,
@@ -325,6 +326,9 @@ impl ScriptedSandboxRuntime {
             startup_reconcile: Mutex::new(VecDeque::new()),
             startup_requests: Mutex::new(Vec::new()),
             allow_process_session: false,
+            health: BackendHealth::Unavailable(SandboxRuntimeError::from_code(
+                SandboxErrorCode::BackendUnavailable,
+            )),
             prepare_started: Notify::new(),
             release_prepare: Notify::new(),
             block_prepare: false,
@@ -336,6 +340,10 @@ impl ScriptedSandboxRuntime {
 
     pub(crate) fn calls(&self) -> Vec<RuntimeCall> {
         self.calls.lock().unwrap().clone()
+    }
+    pub(crate) fn with_health(mut self: Arc<Self>, health: BackendHealth) -> Arc<Self> {
+        Arc::get_mut(&mut self).unwrap().health = health;
+        self
     }
     pub(crate) fn exchange_payloads(&self) -> Vec<Vec<u8>> {
         self.exchange_payloads.lock().unwrap().clone()
@@ -515,9 +523,7 @@ impl SandboxRuntimePort for ScriptedSandboxRuntime {
         runtime_pop(&self.startup_reconcile)
     }
     async fn health(&self) -> BackendHealth {
-        BackendHealth::Unavailable(SandboxRuntimeError::from_code(
-            SandboxErrorCode::BackendUnavailable,
-        ))
+        self.health.clone()
     }
 }
 

@@ -61,6 +61,12 @@ impl PinnedWorkspace {
     pub(crate) fn root(&self) -> &Path {
         &self.root
     }
+    pub(crate) fn verify_root(&self) -> Result<()> {
+        if file_identity(&self.handle)? != file_identity(&open_directory(&self.root)?)? {
+            return Err(FileAccessError::ResourceChanged);
+        }
+        Ok(())
+    }
     pub(crate) fn resolve(&self, cwd: &Path, input: &Path) -> Result<PathBuf> {
         validate_path_syntax(input)?;
         let cwd = plain_absolute(cwd);

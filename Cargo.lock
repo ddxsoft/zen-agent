@@ -6491,6 +6491,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
+ "windows-sys 0.61.2",
  "zen-agent-adapters",
  "zen-agent-channel-composition",
  "zen-agent-core",

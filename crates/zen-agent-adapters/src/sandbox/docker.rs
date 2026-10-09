@@ -660,7 +660,12 @@ where
             plan.execution_id(),
             plan.authorization_root(),
             &approved,
-            plan.resources().max_input_bytes(),
+            if plan.process().operation == zen_agent_domain::ProcessOperationKind::ReadonlyGitQuery
+            {
+                crate::tools::READONLY_GIT_EXECUTION_VIEW_BYTES
+            } else {
+                plan.resources().max_input_bytes()
+            },
             &self.service_instance,
             self.generation,
         )?;

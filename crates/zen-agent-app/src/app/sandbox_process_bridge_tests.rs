@@ -582,6 +582,121 @@ async fn constrained_snapshot_test_reaches_exactly_one_activation() {
 }
 
 #[tokio::test]
+async fn readonly_git_bridge_reaches_one_activation_and_terminal_audit() {
+    let fixture = one_shot_fixture_for_operation(
+        zen_agent_domain::ProcessOperationKind::ReadonlyGitQuery,
+        CancellationToken::new(),
+    );
+    let output =
+        SandboxExecResult::new(0, b"sanitized git reply".to_vec(), Vec::new(), false, 1024)
+            .unwrap();
+    let store = RecordingApprovalAuthorityStore::new(
+        vec![Script::Value(admitted()), Script::Value(admitted())],
+        vec![Script::Value(BeginExecutionIntentOutcome::Created(
+            fixture.intent.clone(),
+        ))],
+        vec![
+            fixture.prepared.clone(),
+            fixture.starting.clone(),
+            fixture.running.clone(),
+            fixture.succeeded.clone(),
+        ]
+        .into_iter()
+        .map(|record| Script::Value(AdvanceExecutionOutcome::Advanced(record)))
+        .collect(),
+        vec![],
+    );
+    let runtime = ScriptedSandboxRuntime::new(
+        vec![Ok(fixture.lease)],
+        vec![Ok(output.clone())],
+        vec![Ok(SandboxTermination::Terminated)],
+        vec![],
+    );
+    let gate = Arc::new(EffectAdmissionGate::new());
+    gate.mark_startup_complete_after_empty_recovery();
+    let bridge = SandboxProcessBridge::new(store, runtime.clone(), gate);
+    assert_eq!(
+        bridge
+            .execute_readonly_git_one_shot(fixture.request)
+            .await
+            .unwrap()
+            .output,
+        output
+    );
+    assert_eq!(
+        runtime.calls(),
+        [
+            RuntimeCall::Prepare,
+            RuntimeCall::Activate,
+            RuntimeCall::CollectOutput,
+            RuntimeCall::Terminate
+        ]
+    );
+}
+
+#[tokio::test]
+async fn readonly_git_bridge_rejects_shell_session_and_closed_gate_without_activation() {
+    for request in [
+        fixture(CancellationToken::new()).request,
+        process_fixture(CancellationToken::new()).request,
+        one_shot_fixture_for_operation(
+            zen_agent_domain::ProcessOperationKind::ReadonlyGitQuery,
+            CancellationToken::new(),
+        )
+        .request,
+    ] {
+        let store = RecordingApprovalAuthorityStore::new(vec![], vec![], vec![], vec![]);
+        let runtime = ScriptedSandboxRuntime::new(vec![], vec![], vec![], vec![]);
+        let bridge =
+            SandboxProcessBridge::new(store, runtime.clone(), Arc::new(EffectAdmissionGate::new()));
+        assert!(bridge.execute_readonly_git_one_shot(request).await.is_err());
+        assert!(runtime.calls().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn readonly_git_authority_and_preexecution_audit_failure_never_activate() {
+    for failure in ["authority", "intent", "prepared_audit"] {
+        let fixture = one_shot_fixture_for_operation(
+            zen_agent_domain::ProcessOperationKind::ReadonlyGitQuery,
+            CancellationToken::new(),
+        );
+        let store = RecordingApprovalAuthorityStore::new(
+            if failure == "authority" {
+                vec![Script::Fail("test.authority_denied")]
+            } else {
+                vec![Script::Value(admitted())]
+            },
+            if failure == "intent" {
+                vec![Script::Fail("test.audit_intent_failed")]
+            } else {
+                vec![Script::Value(BeginExecutionIntentOutcome::Created(
+                    fixture.intent.clone(),
+                ))]
+            },
+            vec![Script::Fail("test.preexecution_audit_failed")],
+            vec![Script::Value(BreakerMutationOutcome::AlreadyApplied(
+                snapshot(AuditBreakerHealth::Open, 1),
+            ))],
+        );
+        let runtime = ScriptedSandboxRuntime::new(
+            vec![Ok(fixture.lease)],
+            vec![],
+            vec![Ok(SandboxTermination::Terminated)],
+            vec![],
+        );
+        let gate = Arc::new(EffectAdmissionGate::new());
+        gate.mark_startup_complete_after_empty_recovery();
+        let bridge = SandboxProcessBridge::new(store, runtime.clone(), gate);
+        assert!(bridge
+            .execute_readonly_git_one_shot(fixture.request)
+            .await
+            .is_err());
+        assert!(!runtime.calls().contains(&RuntimeCall::Activate));
+    }
+}
+
+#[tokio::test]
 async fn extension_bridge_rejects_shell_before_any_port_call() {
     let fixture = fixture(CancellationToken::new());
     let store =

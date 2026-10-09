@@ -194,7 +194,7 @@ pub use tools::{
     build_mcp_mutation_preview, classify_glob_pattern as classify_glob_pattern_for_test,
     classify_shell_command, classify_shell_command as classify_shell_command_for_test,
     classify_workspace_path, classify_workspace_path as classify_workspace_path_for_test,
-    local_plugin_executable_registry_source_from_snapshot,
+    copy_readonly_git_workload, local_plugin_executable_registry_source_from_snapshot,
     local_skill_executable_registry_source_from_snapshot, native_tool_input_schema,
     parse_native_fs_patch, parse_native_git_input, parse_safe_repository_config,
     prepare_readonly_git_snapshot, preview_native_fs_edit, preview_native_fs_patch,
@@ -206,9 +206,10 @@ pub use tools::{
     NativeAndLegacyToolExecutor, NativeFsEditApplyContext, NativeFsEditInput,
     NativeFsPatchApplyContext, NativeFsPatchInput, NativeGitDiffInput, NativeGitLogInput,
     NativeGitShowInput, NativeGitStatusInput, NativeToolExecutor, ParsedNativeFsPatch,
-    PathSafetyClassification, PreparedReadonlyGitSnapshot, ReadonlyGitQueryRecord,
-    ReadonlyGitSnapshotLimits, SafeConfigEntry, ShellCommandClassification,
+    PathSafetyClassification, PreparedReadonlyGitSnapshot, ReadonlyGitPrivateDirectory,
+    ReadonlyGitQueryRecord, ReadonlyGitSnapshotLimits, SafeConfigEntry, ShellCommandClassification,
     StaticNativeToolRegistry, StaticToolRegistry, StubToolExecutor, ToolRegistrySource,
+    READONLY_GIT_EXECUTION_VIEW_BYTES, READONLY_GIT_WORKLOAD_BYTES,
 };
 
 #[cfg(feature = "full")]

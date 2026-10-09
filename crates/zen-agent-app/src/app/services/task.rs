@@ -739,8 +739,11 @@ impl TaskService {
                 );
                 (record, false)
             }
-            DecideScopedApprovalOutcome::Expired(_)
-            | DecideScopedApprovalOutcome::AlreadyResolved(_)
+            DecideScopedApprovalOutcome::Expired(record) => {
+                scoped.discard_registered(&record.request_id.to_string())?;
+                bail!("approval.request.conflict")
+            }
+            DecideScopedApprovalOutcome::AlreadyResolved(_)
             | DecideScopedApprovalOutcome::ScopeUnavailable
             | DecideScopedApprovalOutcome::Conflict => bail!("approval.request.conflict"),
         };
@@ -904,6 +907,11 @@ impl TaskService {
         input: ExpirePendingApprovalsInput,
     ) -> Result<ApprovalExpirySweepResult> {
         validate_approval_expiry_limit(input.limit)?;
+        if let Some(scoped) = &self.deps.scoped_approvals {
+            scoped
+                .expire_readonly_git_views(input.now, input.limit)
+                .await?;
+        }
         let due = self
             .deps
             .approvals
@@ -2044,6 +2052,9 @@ impl TaskService {
         }
 
         if task.lifecycle_state == TaskLifecycleState::WaitingApproval {
+            if let Some(scoped) = &self.deps.scoped_approvals {
+                scoped.discard_turn(&task.session_id, &task.turn_id)?;
+            }
             if let Some(mut approval) = self
                 .deps
                 .approvals
@@ -2124,6 +2135,9 @@ impl TaskService {
             + 1;
 
         if task.lifecycle_state == TaskLifecycleState::WaitingApproval {
+            if let Some(scoped) = &self.deps.scoped_approvals {
+                scoped.discard_turn(session_id, turn_id)?;
+            }
             if let Some(approval) = self
                 .deps
                 .approvals

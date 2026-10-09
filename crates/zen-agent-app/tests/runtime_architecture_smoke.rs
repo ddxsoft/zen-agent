@@ -5843,7 +5843,7 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
             ("session_skill_state".to_owned(), 3),
             ("turn".to_owned(), 14),
             ("task".to_owned(), 13),
-            ("tool".to_owned(), 22),
+            ("tool".to_owned(), 23),
             ("prompt_execution".to_owned(), 0),
             ("memory".to_owned(), 10),
             ("knowledge".to_owned(), 6),

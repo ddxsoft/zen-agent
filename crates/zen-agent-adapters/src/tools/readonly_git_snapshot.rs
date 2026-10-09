@@ -51,7 +51,20 @@ pub struct PreparedReadonlyGitSnapshot {
     limits: ReadonlyGitSnapshotLimits,
 }
 impl PreparedReadonlyGitSnapshot {
+    /// Private resource record. Never project these host paths into a tool
+    /// reply or an approval presentation.
+    pub fn source_binding_record(&self) -> serde_json::Value {
+        serde_json::json!({
+            "schema_revision":"v0.22.0-git-source-binding-v1",
+            "authorization_root":self.authorization.root(),
+            "repository":self.repository,
+            "source_repository_identity":self.source_repository_identity,
+            "source_version":self.source_version,
+            "snapshot_digest":self.digest,
+        })
+    }
     pub fn revalidate(&self) -> Result<()> {
+        self.authorization.verify_root()?;
         ensure!(
             file_identity(&self.repository_guard)?
                 == file_identity(&open_directory(&self.repository)?)?,

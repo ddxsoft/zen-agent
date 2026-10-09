@@ -14,6 +14,7 @@ mod native_tool_executor;
 mod output_compactor;
 mod readonly_git;
 mod readonly_git_snapshot;
+mod readonly_git_staging;
 mod registry;
 mod stub_tool_executor;
 
@@ -46,6 +47,10 @@ pub use readonly_git::{
 pub use readonly_git_snapshot::{
     parse_safe_repository_config, prepare_readonly_git_snapshot, PreparedReadonlyGitSnapshot,
     ReadonlyGitSnapshotLimits, SafeConfigEntry,
+};
+pub use readonly_git_staging::{
+    copy_readonly_git_workload, ReadonlyGitPrivateDirectory, READONLY_GIT_EXECUTION_VIEW_BYTES,
+    READONLY_GIT_WORKLOAD_BYTES,
 };
 pub use registry::{
     local_plugin_executable_registry_source_from_snapshot,

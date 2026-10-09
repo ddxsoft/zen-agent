@@ -15,6 +15,26 @@ use zen_agent_ports::McpToolDescriptor;
 use zen_agent_ports::ToolSpecQuery;
 
 #[tokio::test]
+async fn readonly_git_is_hidden_without_verified_process_runtime() -> Result<()> {
+    let app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_readonly_git_workload(zen_agent_app::ReadonlyGitWorkloadRegistration {
+            bundle_root: std::path::PathBuf::from("missing-bundle"),
+            expected_worker_sha256: zen_agent_domain::SecurityDigest::parse(format!(
+                "sha256:{}",
+                "a".repeat(64)
+            ))?,
+        })
+        .build()
+        .await?;
+    assert!(!app
+        .list_visible_tools_for_model()
+        .await?
+        .iter()
+        .any(|tool| tool.name.starts_with("native.git.")));
+    Ok(())
+}
+
+#[tokio::test]
 async fn skill_discovery_tools_are_hidden_by_default_and_visible_only_with_test_gate() -> Result<()>
 {
     let default_app = zen_agent_app::RuntimeBuilder::sqlite_defaults()

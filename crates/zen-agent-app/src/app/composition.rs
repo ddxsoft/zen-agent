@@ -204,6 +204,7 @@ pub(crate) type McpPkceCallbackSessionStore =
 
 #[derive(Clone, Default)]
 pub(crate) struct RuntimeOptions {
+    pub readonly_git_runtime: Option<Arc<super::readonly_git_runtime::ReadonlyGitRuntime>>,
     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
     pub sandbox_readiness_provider: Arc<crate::readiness::snapshot::SandboxReadinessProvider>,
     pub scoped_approval_handoff: Option<Arc<ScopedApprovalHandoff>>,
@@ -785,6 +786,7 @@ impl RuntimeServices {
             hook_lifecycle_observer: options.hook_lifecycle_observer.clone(),
         }));
         let tool = Arc::new(ToolService::new(ToolServiceDeps {
+            readonly_git_runtime: options.readonly_git_runtime.clone(),
             registry: handles.tool_registry.clone(),
             executor: handles.tool_executor.clone(),
             memory_recall: memory.clone(),
