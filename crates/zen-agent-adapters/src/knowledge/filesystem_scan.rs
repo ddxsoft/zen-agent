@@ -396,7 +396,7 @@ fn atx_heading(line: &str) -> Option<&str> {
         .filter(|title| !title.is_empty())
 }
 
-fn split_document_chunks(relative_path: &str, content: &str) -> Vec<String> {
+pub(super) fn split_document_chunks(relative_path: &str, content: &str) -> Vec<String> {
     let markdown = Path::new(relative_path)
         .extension()
         .and_then(|extension| extension.to_str())

@@ -22,7 +22,8 @@ use super::{
     filesystem_scan::{
         allowed_extension, discover_files, document_title, excluded_relative_path, extract_chunks,
         metadata_is_reparse_point, normalize_content, percent_encode_relative_path, sha256_hex,
-        FilesystemContentReader, TokioFilesystemContentReader, MAX_FILESYSTEM_FILE_BYTES,
+        split_document_chunks, FilesystemContentReader, TokioFilesystemContentReader,
+        MAX_FILESYSTEM_CHUNKS_PER_FILE, MAX_FILESYSTEM_FILE_BYTES,
     },
 };
 
@@ -143,6 +144,14 @@ impl FilesystemKnowledgeRetriever {
             || reference.document_id != document_id
             || reference.content_digest.as_ref() != Some(&digest)
             || uri.as_str() != expected_uri
+        {
+            return None;
+        }
+        if !split_document_chunks(&relative, &content)
+            .iter()
+            .take(MAX_FILESYSTEM_CHUNKS_PER_FILE)
+            .enumerate()
+            .any(|(index, _)| chunk_id.as_str() == format!("chunk-{:04}", index + 1))
         {
             return None;
         }

@@ -15,8 +15,8 @@ use zen_agent_domain::{
     KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeBackendLocation,
     KnowledgeBackendPolicy, KnowledgeBackendSourceScope, KnowledgeMetadata,
     KnowledgePromptRetrievalPolicy, KnowledgeQuery, KnowledgeQueryText, KnowledgeReasonCode,
-    KnowledgeRequestOrigin, KnowledgeRequestScope, KnowledgeSearchState, KnowledgeSourceId,
-    KnowledgeTitle, KnowledgeUri, WorkspaceId,
+    KnowledgeReference, KnowledgeRequestOrigin, KnowledgeRequestScope, KnowledgeSearchState,
+    KnowledgeSourceId, KnowledgeTitle, KnowledgeUri, WorkspaceId,
 };
 use zen_agent_ports::{
     KnowledgeBackendRegistryPort, KnowledgeRetrieverLookup, KnowledgeRetrieverPort,
@@ -215,6 +215,7 @@ async fn filesystem_rejects_root_scope_and_symlink_escape() -> Result<()> {
             && (error.kind() == std::io::ErrorKind::PermissionDenied
                 || error.raw_os_error() == Some(1314))
         {
+            eprintln!("SKIP filesystem symlink escape assertions: {error}");
             return Ok(());
         }
         return Err(error.into());
@@ -826,7 +827,24 @@ async fn filesystem_fetch_rejects_forged_foreign_and_stale_references() -> Resul
         )?)
         .await?;
     let issued = search.hits[0].citation.reference.clone();
+    assert_forged_references_are_rejected(&retriever, &issued).await?;
 
+    std::fs::write(
+        backend_root.join("README.md"),
+        "# Workspace Knowledge\n\ncontent changed after citation",
+    )?;
+    assert!(retriever.fetch(issued).await?.is_none());
+    let rendered = format!("{search:?}");
+    assert!(!rendered.contains(authorization.path().to_string_lossy().as_ref()));
+    assert!(!rendered.contains("content changed after citation"));
+
+    Ok(())
+}
+
+async fn assert_forged_references_are_rejected(
+    retriever: &FilesystemKnowledgeRetriever,
+    issued: &KnowledgeReference,
+) -> Result<()> {
     let mut forged = Vec::new();
     let mut foreign_backend = issued.clone();
     foreign_backend.backend_id = KnowledgeBackendId::new("foreign")?;
@@ -843,9 +861,10 @@ async fn filesystem_fetch_rejects_forged_foreign_and_stale_references() -> Resul
     )?);
     forged.push(prefix);
     let mut traversal = issued.clone();
-    traversal.uri = Some(KnowledgeUri::new(
-        "knowledge://docs/../outside.md#chunk-0001",
-    )?);
+    traversal.uri = Some(KnowledgeUri::new(format!(
+        "knowledge://{}/../outside.md#chunk-0001",
+        issued.backend_id
+    ))?);
     forged.push(traversal);
     let mut digest = issued.clone();
     digest.content_digest = Some(zen_agent_domain::KnowledgeContentDigest::new(
@@ -853,19 +872,238 @@ async fn filesystem_fetch_rejects_forged_foreign_and_stale_references() -> Resul
     )?);
     forged.push(digest);
 
+    let mut chunk = issued.clone();
+    chunk.chunk_id = Some(zen_agent_domain::KnowledgeChunkId::new("chunk-9999")?);
+    let (uri_path, _) = issued
+        .uri
+        .as_ref()
+        .expect("issued URI")
+        .as_str()
+        .rsplit_once('#')
+        .expect("issued chunk fragment");
+    chunk.uri = Some(KnowledgeUri::new(format!("{uri_path}#chunk-9999"))?);
+    forged.push(chunk);
+    let mut missing_digest = issued.clone();
+    missing_digest.content_digest = None;
+    forged.push(missing_digest);
+
     for reference in forged {
-        assert!(retriever.fetch(reference).await?.is_none());
+        assert!(
+            retriever.fetch(reference.clone()).await?.is_none(),
+            "forged reference accepted: {reference:?}"
+        );
     }
+    Ok(())
+}
 
-    std::fs::write(
-        backend_root.join("README.md"),
-        "# Workspace Knowledge\n\ncontent changed after citation",
+#[tokio::test]
+async fn v0220_chinese_hit_keeps_stable_and_fresh_citation() -> Result<()> {
+    let authorization = TempDir::new()?;
+    let docs = authorization.path().join("docs");
+    std::fs::create_dir(&docs)?;
+    let path = docs.join("guide.md");
+    std::fs::write(&path, "# 指南\n知识库支持文档检索。\n")?;
+    let retriever = FilesystemKnowledgeRetriever::new(
+        filesystem_descriptor("docs", docs)?,
+        authorization.path().to_path_buf(),
     )?;
-    assert!(retriever.fetch(issued).await?.is_none());
-    let rendered = format!("{search:?}");
-    assert!(!rendered.contains(authorization.path().to_string_lossy().as_ref()));
-    assert!(!rendered.contains("content changed after citation"));
+    let query = |text| {
+        trusted_query(
+            authorization.path().to_path_buf(),
+            "docs",
+            text,
+            OffsetDateTime::now_utc() + Duration::minutes(1),
+        )
+    };
+    let first = retriever.search(query("知识库")?).await?;
+    let hit = first.hits.first().expect("Chinese hit");
+    let reference = hit.citation.reference.clone();
+    assert_eq!(reference.backend_id, KnowledgeBackendId::new("docs")?);
+    assert!(reference.chunk_id.is_some());
+    assert!(reference.content_digest.is_some());
+    assert!(hit.freshness.updated_at.is_some());
+    assert_eq!(
+        reference.uri.as_ref().map(KnowledgeUri::as_str),
+        Some("knowledge://docs/guide.md#chunk-0001")
+    );
+    let second = retriever.search(query("知识库支持")?).await?;
+    assert_eq!(reference, second.hits[0].citation.reference);
+    assert_eq!(hit.freshness, second.hits[0].freshness);
+    let document = retriever
+        .fetch(reference.clone())
+        .await?
+        .expect("fresh issued Chinese reference");
+    assert_eq!(document.citation.reference, reference);
+    assert_eq!(document.freshness, hit.freshness);
+    assert!(document.content.as_str().contains("知识库支持文档检索。"));
+    assert_forged_references_are_rejected(&retriever, &reference).await?;
 
+    std::fs::write(&path, "# 指南\n知识库内容已变化，原引用不再匹配。\n")?;
+    assert!(retriever.fetch(reference.clone()).await?.is_none());
+    let changed = retriever.search(query("知识库")?).await?;
+    let changed_reference = &changed.hits[0].citation.reference;
+    assert_eq!(reference.source_id, changed_reference.source_id);
+    assert_eq!(reference.document_id, changed_reference.document_id);
+    assert_eq!(reference.chunk_id, changed_reference.chunk_id);
+    assert_eq!(reference.uri, changed_reference.uri);
+    assert_ne!(reference.content_digest, changed_reference.content_digest);
+    assert!(retriever.fetch(changed_reference.clone()).await?.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0220_fetch_checks_chunk_existence_and_scanner_limit() -> Result<()> {
+    let authorization = TempDir::new()?;
+    let docs = authorization.path().join("docs");
+    std::fs::create_dir(&docs)?;
+    let paragraphs = (1..=65)
+        .map(|ordinal| {
+            if ordinal == 64 {
+                "第六十四知识库支持检索。".to_owned()
+            } else {
+                format!("知识库分块{ordinal}。")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    std::fs::write(docs.join("guide.md"), format!("# 说明\n{paragraphs}"))?;
+    let retriever = FilesystemKnowledgeRetriever::new(
+        filesystem_descriptor("docs", docs)?,
+        authorization.path().to_path_buf(),
+    )?;
+    let result = retriever
+        .search(trusted_query(
+            authorization.path().to_path_buf(),
+            "docs",
+            "第六十四知识库",
+            OffsetDateTime::now_utc() + Duration::minutes(1),
+        )?)
+        .await?;
+    assert_eq!(result.hits.len(), 1);
+    let issued = result.hits[0].citation.reference.clone();
+    assert_eq!(
+        issued.chunk_id.as_ref().map(|id| id.as_str()),
+        Some("chunk-0064")
+    );
+    assert!(retriever.fetch(issued.clone()).await?.is_some());
+    for chunk in [
+        "chunk-0000",
+        "chunk-0065",
+        "chunk-9999",
+        "chunk-64",
+        "forged",
+    ] {
+        let mut forged = issued.clone();
+        forged.chunk_id = Some(zen_agent_domain::KnowledgeChunkId::new(chunk)?);
+        forged.uri = Some(KnowledgeUri::new(format!(
+            "knowledge://docs/guide.md#{chunk}"
+        ))?);
+        assert!(
+            retriever.fetch(forged).await?.is_none(),
+            "unissued or malformed chunk: {chunk}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0220_chinese_source_filter_and_top_k_preserve_candidate_counts() -> Result<()> {
+    let authorization = TempDir::new()?;
+    let docs = authorization.path().join("docs");
+    std::fs::create_dir(&docs)?;
+    std::fs::write(docs.join("a.md"), "# 说明\n知识库支持文档写作。")?;
+    std::fs::write(docs.join("b.md"), "# 说明\n知识库支持日常编程。")?;
+    let retriever = FilesystemKnowledgeRetriever::new(
+        filesystem_descriptor("docs", docs)?,
+        authorization.path().to_path_buf(),
+    )?;
+    let query = trusted_query(
+        authorization.path().to_path_buf(),
+        "docs",
+        "知识库",
+        OffsetDateTime::now_utc() + Duration::minutes(1),
+    )?;
+    let all = retriever.search(query.clone()).await?;
+    assert_eq!(all.hits.len(), 2);
+    assert_eq!(all.diagnostics.candidate_count, 2);
+    assert!(!all.diagnostics.truncated);
+    assert_eq!(all.hits[0].metadata.as_map()["relative_path"], "a.md");
+    for hit in &all.hits {
+        let mut filtered = query.clone();
+        filtered.source_ids = vec![hit.citation.reference.source_id.clone()];
+        let selected = retriever.search(filtered).await?;
+        assert_eq!(selected.hits.len(), 1);
+        assert_eq!(selected.hits[0].citation, hit.citation);
+        assert_eq!(selected.hits[0].excerpt, hit.excerpt);
+        assert_eq!(selected.hits[0].metadata, hit.metadata);
+        assert_eq!(selected.hits[0].relevance.backend_rank, 1);
+        assert_eq!(selected.diagnostics.candidate_count, 1);
+        assert!(!selected.diagnostics.truncated);
+    }
+    let mut unknown = query.clone();
+    unknown.source_ids = vec![KnowledgeSourceId::new("fs-unknown")?];
+    let unknown = retriever.search(unknown).await?;
+    assert!(unknown.hits.is_empty());
+    assert_eq!(unknown.diagnostics.state, KnowledgeSearchState::ZeroMatch);
+    assert_eq!(unknown.diagnostics.candidate_count, 0);
+
+    let mut top_one = query;
+    top_one.top_k = 1;
+    let limited = retriever.search(top_one).await?;
+    assert_eq!(limited.hits, vec![all.hits[0].clone()]);
+    assert_eq!(limited.diagnostics.candidate_count, 2);
+    assert_eq!(limited.diagnostics.returned_count, 1);
+    assert!(limited.diagnostics.truncated);
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0220_chinese_search_preserves_scope_timeout_and_degraded_states() -> Result<()> {
+    let authorization = TempDir::new()?;
+    let outside = TempDir::new()?;
+    let docs = authorization.path().join("docs");
+    std::fs::create_dir(&docs)?;
+    std::fs::write(docs.join("guide.md"), "# 指南\n知识库支持检索。")?;
+    let retriever = FilesystemKnowledgeRetriever::new(
+        filesystem_descriptor("docs", docs.clone())?,
+        authorization.path().to_path_buf(),
+    )?;
+    let query = trusted_query(
+        authorization.path().to_path_buf(),
+        "docs",
+        "知识库",
+        OffsetDateTime::now_utc() + Duration::minutes(1),
+    )?;
+    let mut expired = query.clone();
+    expired.deadline = OffsetDateTime::now_utc() - Duration::seconds(1);
+    let timeout = retriever.search(expired).await?;
+    assert!(timeout.hits.is_empty());
+    assert_eq!(timeout.diagnostics.state, KnowledgeSearchState::Timeout);
+    assert_eq!(
+        timeout.diagnostics.reason_code,
+        KnowledgeReasonCode::BackendTimeout
+    );
+    let error = retriever
+        .search(trusted_query(
+            outside.path().to_path_buf(),
+            "docs",
+            "知识库",
+            query.deadline,
+        )?)
+        .await
+        .expect_err("Chinese query cannot expand the trusted root");
+    assert_eq!(error.to_string(), "filesystem knowledge scope rejected");
+    std::fs::write(docs.join("invalid.txt"), [0xff, 0xfe])?;
+    let degraded = retriever.search(query).await?;
+    assert_eq!(degraded.hits.len(), 1);
+    assert_eq!(degraded.diagnostics.state, KnowledgeSearchState::Degraded);
+    assert_eq!(
+        degraded.diagnostics.reason_code,
+        KnowledgeReasonCode::SearchDegraded
+    );
+    let rendered = format!("{degraded:?}");
+    assert!(!rendered.contains("invalid.txt"));
+    assert!(!rendered.contains(authorization.path().to_string_lossy().as_ref()));
     Ok(())
 }
 
