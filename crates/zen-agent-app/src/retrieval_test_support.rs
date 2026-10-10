@@ -2,6 +2,7 @@
 pub use crate::retrieval::budget::{
     WebConcurrency, WebConcurrencyLease, WebCreditBudget, WebCreditReservation, WebCreditUsage,
 };
+pub use crate::retrieval::guard::RetrievalContentGuard;
 pub use crate::retrieval::knowledge_projection::{
     project_knowledge_fetch, project_knowledge_search, PreparedKnowledgeProjection,
 };
@@ -19,6 +20,76 @@ use zen_agent_domain::RetrievalError;
 use zen_agent_ports::{CredentialPoolPort, ToolExecutionContext};
 pub struct KnowledgeToolHarness(crate::retrieval::runtime::RetrievalRuntime);
 impl KnowledgeToolHarness {
+    pub fn with_guard(
+        app: &crate::ZenAgentApp,
+        guard: Arc<dyn zen_agent_ports::PromptGuardPort>,
+    ) -> Self {
+        Self(crate::retrieval::runtime::RetrievalRuntime::new(
+            app.architecture().retrieval_knowledge_service(),
+            guard,
+        ))
+    }
+    pub fn snapshots(&self) -> WebSnapshotStore {
+        self.0.snapshots.clone()
+    }
+    pub async fn search_projected(
+        &self,
+        c: &ToolExecutionContext,
+        input: &str,
+        deadline: time::OffsetDateTime,
+        cancel: &tokio_util::sync::CancellationToken,
+        now: time::OffsetDateTime,
+    ) -> Result<serde_json::Value, RetrievalError> {
+        self.0
+            .search_projected(
+                c,
+                serde_json::from_str(input).map_err(|_| zen_agent_domain::invalid_argument())?,
+                deadline,
+                cancel,
+                now,
+            )
+            .await
+    }
+    pub async fn web_extract(
+        &self,
+        c: &ToolExecutionContext,
+        r: zen_agent_domain::WebExtractResult,
+        budget: usize,
+        charged: u32,
+        deadline: time::OffsetDateTime,
+        cancel: &tokio_util::sync::CancellationToken,
+        now: time::OffsetDateTime,
+    ) -> Result<serde_json::Value, RetrievalError> {
+        self.0
+            .web_extract(c, r, budget, charged, deadline, cancel, now)
+            .await
+    }
+    pub async fn web_search(
+        &self,
+        c: &ToolExecutionContext,
+        input: zen_agent_domain::WebSearchInput,
+        r: zen_agent_domain::WebSearchResult,
+        charged: u32,
+        deadline: time::OffsetDateTime,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<serde_json::Value, RetrievalError> {
+        self.0
+            .web_search(c, input, r, charged, deadline, cancel)
+            .await
+    }
+    pub async fn web_continue(
+        &self,
+        c: &ToolExecutionContext,
+        token: &str,
+        budget: usize,
+        deadline: time::OffsetDateTime,
+        cancel: &tokio_util::sync::CancellationToken,
+        now: time::OffsetDateTime,
+    ) -> Result<serde_json::Value, RetrievalError> {
+        self.0
+            .web_continue(c, token, budget, deadline, cancel, now)
+            .await
+    }
     pub fn references(&self) -> KnowledgeReferenceStore {
         self.0.references.clone()
     }
@@ -41,6 +112,7 @@ impl KnowledgeToolHarness {
     pub fn new(app: &crate::ZenAgentApp) -> Self {
         Self(crate::retrieval::runtime::RetrievalRuntime::new(
             app.architecture().retrieval_knowledge_service(),
+            app.architecture().retrieval_prompt_guard(),
         ))
     }
     pub async fn search(

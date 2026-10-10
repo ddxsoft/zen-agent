@@ -353,7 +353,7 @@ impl WebSnapshotStore {
         }
     }
 }
-fn validate_result(result: &WebExtractResult) -> Result<(), RetrievalError> {
+pub(crate) fn validate_result(result: &WebExtractResult) -> Result<(), RetrievalError> {
     if result.pages.len() + result.failures.len() > 5
         || result.pages.is_empty() && result.failures.is_empty()
         || result

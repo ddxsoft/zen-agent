@@ -7,12 +7,19 @@ use zen_agent_domain::RetrievalError;
 use zen_agent_ports::ToolExecutionContext;
 
 pub(crate) struct RetrievalRuntime {
+    pub(crate) prompt_guard: Arc<dyn zen_agent_ports::PromptGuardPort>,
+    pub(crate) snapshots: super::snapshots::WebSnapshotStore,
     pub(crate) knowledge: Arc<KnowledgeService>,
     pub(crate) references: super::knowledge_references::KnowledgeReferenceStore,
 }
 impl RetrievalRuntime {
-    pub(crate) fn new(knowledge: Arc<KnowledgeService>) -> Self {
+    pub(crate) fn new(
+        knowledge: Arc<KnowledgeService>,
+        prompt_guard: Arc<dyn zen_agent_ports::PromptGuardPort>,
+    ) -> Self {
         Self {
+            prompt_guard,
+            snapshots: Default::default(),
             knowledge,
             references: Default::default(),
         }
@@ -35,17 +42,13 @@ impl RetrievalRuntime {
         deadline: OffsetDateTime,
         now: OffsetDateTime,
     ) -> Result<serde_json::Value, RetrievalError> {
-        input.validate()?;
-        let scope = super::snapshots::RetrievalScope::from_context(context)?;
-        let reference = self.references.resolve(&scope, &input.reference_id, now)?;
-        let doc = self
-            .knowledge
-            .fetch_for_tool(context, reference, deadline)
-            .await?;
-        super::knowledge_projection::project_knowledge_fetch(
-            &doc,
-            input.max_bytes,
-            input.max_output_bytes,
+        self.fetch_guarded(
+            context,
+            input,
+            deadline,
+            &tokio_util::sync::CancellationToken::new(),
+            now,
         )
+        .await
     }
 }

@@ -8,12 +8,13 @@ use std::sync::{
 use time::{Duration, OffsetDateTime};
 use zen_agent_adapters::{
     filesystem_knowledge_capabilities, FilesystemKnowledgeRetriever, KnowledgeBackendRegistration,
-    StaticKnowledgeBackendRegistry,
+    SqliteRuntimeStateStore, StaticKnowledgeBackendChecker, StaticKnowledgeBackendRegistry,
 };
 use zen_agent_app::retrieval_test_support::KnowledgeToolHarness;
 use zen_agent_app::{
-    KnowledgeCoordinator, KnowledgeHitPolicy, KnowledgeHitPolicyDecision, KnowledgeTrustTier,
-    RuntimeKnowledgeDeps, RuntimeTestBuilder, ZenAgentApp,
+    KnowledgeCoordinator, KnowledgeHitPolicy, KnowledgeHitPolicyDecision,
+    KnowledgeOperatorCatalogInput, KnowledgeTrustTier, RuntimeKnowledgeDeps,
+    RuntimeKnowledgeOperatorDeps, RuntimeTestBuilder, ZenAgentApp,
 };
 use zen_agent_domain::*;
 use zen_agent_ports::*;
@@ -175,16 +176,25 @@ impl RetrievalFixture {
             registry.clone(),
             Arc::new(AllowHits(trust_allowed.clone())),
         ));
+        let deps = RuntimeKnowledgeDeps::new(
+            registry.clone(),
+            coordinator,
+            [
+                KnowledgeBackendId::new("docs")?,
+                KnowledgeBackendId::new("remote")?,
+            ],
+        )?
+        .with_operator_deps(RuntimeKnowledgeOperatorDeps {
+            checker: Arc::new(StaticKnowledgeBackendChecker::empty()),
+            check_store: Arc::new(SqliteRuntimeStateStore::connect("sqlite::memory:").await?),
+            catalog: Arc::new(KnowledgeOperatorCatalogInput::default()),
+            workspace_id: WorkspaceId("operator-workspace".into()),
+            authorization_root: root.parent().unwrap().to_path_buf(),
+        })?;
+        assert!(deps.operator_configured());
         let app = RuntimeTestBuilder::sqlite()
             .with_workspace_root(root.clone())
-            .with_knowledge_deps(RuntimeKnowledgeDeps::new(
-                registry.clone(),
-                coordinator,
-                [
-                    KnowledgeBackendId::new("docs")?,
-                    KnowledgeBackendId::new("remote")?,
-                ],
-            )?)
+            .with_knowledge_deps(deps)
             .build_app()
             .await?;
         let mut contexts = vec![];

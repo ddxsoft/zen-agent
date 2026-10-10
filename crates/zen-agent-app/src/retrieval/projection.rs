@@ -15,18 +15,38 @@ fn size(value: &Value) -> Result<usize, RetrievalError> {
 fn usage(provider: &ProviderUsage, charged: u32) -> Value {
     json!({"budget_charged_credits":charged,"provider_reported_credits":provider.provider_reported_credits,"accounting":"conservative"})
 }
-fn search_value(result: &WebSearchResult, count: usize, charged: u32) -> Value {
+fn search_value(
+    result: &WebSearchResult,
+    count: usize,
+    charged: u32,
+    blocked: usize,
+    reasons: &[String],
+) -> Value {
     let limited = count < result.items.len();
-    let truncated = limited || result.truncated;
-    json!({"provider":"tavily","state":if result.items.is_empty(){"zero_match"}else if truncated{"degraded"}else{"ready"},
+    let truncated = limited || result.truncated || blocked > 0;
+    let mut value = json!({"provider":"tavily","state":if result.items.is_empty(){if blocked>0 {"failed"}else{"zero_match"}}else if truncated{"degraded"}else{"ready"},
         "results":&result.items[..count],"returned_count":count,"filtered_count":result.filtered_count,"truncated":truncated,
-        "partial_reason":if result.truncated{Some("source_limit")}else if limited{Some("output_limit")}else{None},
-        "usage":usage(&result.usage,charged),"provider_request_id":result.usage.provider_request_id})
+        "partial_reason":if result.truncated{Some("source_limit")}else if blocked>0 {Some("content_blocked")}else if limited{Some("output_limit")}else{None},
+        "usage":usage(&result.usage,charged),"provider_request_id":result.usage.provider_request_id});
+    if blocked > 0 {
+        value["guard_blocked_count"] = json!(blocked);
+        value["guard_reason_codes"] = json!(reasons);
+    }
+    value
 }
 pub fn project_web_search(
     input: &WebSearchInput,
     result: &WebSearchResult,
     charged: u32,
+) -> Result<Value, RetrievalError> {
+    project_web_search_with_guard(input, result, charged, 0, &[])
+}
+pub(crate) fn project_web_search_with_guard(
+    input: &WebSearchInput,
+    result: &WebSearchResult,
+    charged: u32,
+    blocked: usize,
+    reasons: &[String],
 ) -> Result<Value, RetrievalError> {
     input.validate()?;
     if result.items.len() > 10 {
@@ -34,7 +54,7 @@ pub fn project_web_search(
     }
     let mut count = 0;
     for next in 1..=result.items.len() {
-        if size(&search_value(result, next, charged))? > input.max_output_bytes {
+        if size(&search_value(result, next, charged, blocked, reasons))? > input.max_output_bytes {
             break;
         }
         count = next;
@@ -42,8 +62,25 @@ pub fn project_web_search(
     if count == 0 && !result.items.is_empty() {
         return Err(too_small());
     }
-    let value = search_value(result, count, charged);
+    let value = search_value(result, count, charged, blocked, reasons);
     if size(&value)? > input.max_output_bytes {
+        return Err(too_small());
+    }
+    Ok(value)
+}
+pub(crate) fn project_web_failed(
+    result: &WebExtractResult,
+    charged: u32,
+    budget: usize,
+) -> Result<Value, RetrievalError> {
+    validate_output_bytes(budget)?;
+    let blocked = result
+        .failures
+        .iter()
+        .filter(|f| f.reason_code.starts_with("retrieval."))
+        .count();
+    let value = json!({"provider":"tavily","state":"failed","snapshot_id":null,"pages":[],"failures":result.failures,"failure_count":result.failures.len(),"guard_blocked_count":blocked,"returned_bytes":0,"truncated":false,"partial_reason":if blocked>0 {"content_blocked"}else{"extract_failed"},"next_cursor":null,"expires_at":null,"usage":usage(&result.usage,charged),"provider_request_id":result.usage.provider_request_id});
+    if size(&value)? > budget {
         return Err(too_small());
     }
     Ok(value)

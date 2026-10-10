@@ -98,28 +98,44 @@ pub(crate) fn validate_hits(r: &KnowledgeSearchResponse) -> Result<(), Retrieval
     }
     Ok(())
 }
-fn search_value(r: &KnowledgeSearchResponse, count: usize) -> Result<Value, RetrievalError> {
+fn search_value(
+    r: &KnowledgeSearchResponse,
+    count: usize,
+    blocked: usize,
+    reasons: &[String],
+) -> Result<Value, RetrievalError> {
     let mut hits = serde_json::to_value(&r.hits[..count]).map_err(|_| response_limit())?;
     for h in hits.as_array_mut().ok_or_else(response_limit)? {
         h["reference_id"] = json!(PLACEHOLDER);
     }
     let output = count < r.hits.len();
-    let truncated = output || r.diagnostics.truncated;
-    let state = match r.diagnostics.state {
-        KnowledgeSearchState::Ready if !truncated => "ready",
-        KnowledgeSearchState::ZeroMatch => "zero_match",
-        KnowledgeSearchState::Blocked | KnowledgeSearchState::Timeout => "failed",
-        _ => {
-            if count == 0 {
-                "failed"
-            } else {
-                "degraded"
+    let truncated = output || r.diagnostics.truncated || blocked > 0;
+    let state = if blocked > 0 {
+        if count == 0 {
+            "failed"
+        } else {
+            "degraded"
+        }
+    } else {
+        match r.diagnostics.state {
+            KnowledgeSearchState::Ready if !truncated && count > 0 => "ready",
+            KnowledgeSearchState::ZeroMatch => "zero_match",
+            KnowledgeSearchState::Blocked | KnowledgeSearchState::Timeout => "failed",
+            _ => {
+                if count == 0 {
+                    "failed"
+                } else {
+                    "degraded"
+                }
             }
         }
     };
-    Ok(
-        json!({"hits":hits,"state":state,"diagnostics":r.diagnostics,"truncated":truncated,"partial_reason":if output {Some("output_limit")}else if truncated {Some("source_limit")}else{None}}),
-    )
+    let mut value = json!({"hits":hits,"state":state,"diagnostics":r.diagnostics,"truncated":truncated,"partial_reason":if output {Some("output_limit")}else if blocked>0 {Some("content_blocked")}else if truncated {Some("source_limit")}else{None}});
+    if blocked > 0 {
+        value["guard_blocked_count"] = json!(blocked);
+        value["guard_reason_codes"] = json!(reasons);
+    }
+    Ok(value)
 }
 pub fn project_knowledge_search(
     store: &KnowledgeReferenceStore,
@@ -128,11 +144,22 @@ pub fn project_knowledge_search(
     budget: usize,
     now: OffsetDateTime,
 ) -> Result<PreparedKnowledgeProjection, RetrievalError> {
+    project_knowledge_search_with_guard(store, scope, result, budget, now, 0, &[])
+}
+pub(crate) fn project_knowledge_search_with_guard(
+    store: &KnowledgeReferenceStore,
+    scope: &RetrievalScope,
+    result: &KnowledgeSearchResponse,
+    budget: usize,
+    now: OffsetDateTime,
+    blocked: usize,
+    reasons: &[String],
+) -> Result<PreparedKnowledgeProjection, RetrievalError> {
     validate_output_bytes(budget)?;
     validate_hits(result)?;
     let mut count = 0;
     for n in 1..=result.hits.len() {
-        if size(&search_value(result, n)?)? > budget {
+        if size(&search_value(result, n, blocked, reasons)?)? > budget {
             break;
         }
         count = n;
@@ -140,7 +167,7 @@ pub fn project_knowledge_search(
     if count == 0 && !result.hits.is_empty() {
         return Err(small());
     }
-    let mut value = search_value(result, count)?;
+    let mut value = search_value(result, count, blocked, reasons)?;
     if size(&value)? > budget {
         return Err(small());
     }

@@ -994,6 +994,9 @@ impl RuntimeArchitecture {
     pub(crate) fn retrieval_knowledge_service(&self) -> Arc<KnowledgeService> {
         self.services.knowledge.clone()
     }
+    pub(crate) fn retrieval_prompt_guard(&self) -> Arc<dyn PromptGuardPort> {
+        self.handles.prompt_guard.clone()
+    }
 
     pub(crate) fn new(
         handles: RuntimeDependencyHandles,

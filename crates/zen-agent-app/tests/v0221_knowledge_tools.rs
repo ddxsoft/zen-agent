@@ -571,20 +571,24 @@ async fn real_filesystem_tool_query_preserves_chinese_english_and_source_filters
     assert!(r.hits.is_empty());
     assert_eq!(r.diagnostics.state, KnowledgeSearchState::ZeroMatch);
     let queries = f.retriever.queries.lock().unwrap();
+    assert_eq!(f.a.authorization_root, f.temp.path().canonicalize()?);
     assert!(queries
         .iter()
         .all(|q| q.scope.origin() == KnowledgeRequestOrigin::Prompt
-            && q.scope.session_id().unwrap().0.to_string() == f.a.session_id));
+            && q.scope.session_id().unwrap().0.to_string() == f.a.session_id
+            && q.scope.workspace_id().0 == f.a.workspace_id
+            && q.scope.authorization_root() == f.a.authorization_root));
     Ok(())
 }
 #[tokio::test]
 async fn forged_workspace_root_or_unknown_session_cannot_use_real_retriever() -> Result<()> {
     let f = Fixture::filesystem().await?;
-    for n in 0..3 {
+    for n in 0..4 {
         let mut c = f.a.clone();
         match n {
             0 => c.workspace_id = "operator-workspace".into(),
             1 => c.authorization_root = f.temp.path().join("docs"),
+            2 => c.authorization_root = f.temp.path().parent().unwrap().to_path_buf(),
             _ => c.session_id = uuid::Uuid::new_v4().to_string(),
         };
         let e = f

@@ -3,6 +3,8 @@
 pub(crate) mod admission;
 pub(crate) mod budget;
 pub(crate) mod contract;
+pub(crate) mod guard;
+pub(crate) mod guard_actions;
 pub(crate) mod knowledge_projection;
 pub(crate) mod knowledge_references;
 pub(crate) mod projection;
