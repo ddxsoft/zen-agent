@@ -71,6 +71,8 @@ T4 的最终 worker 验收将 `ZEN_AGENT_TEST_STATIC_GIT` 指向上述原生 Lin
 
 既有 Docker profile 必须提供可信本地 endpoint、CLI 身份、不可变镜像和身份 manifest，当前 authority、readiness 与 breaker 均须允许准入。Docker profile 的资源上限须覆盖 Git plan：512 MiB 内存、1 CPU、32 个 PID 名额、10 秒墙钟、64 KiB stdin 与 512 KiB 外层捕获。最终回复 JSON 单独限制为请求预算且不超过 64 KiB；捕获上限不是对模型回复上限的放宽。PID 名额包括 init 的线程，固定 Git 仍为 `allow_children=false`，没有任意子进程能力。原始仓库快照限 256 MiB，程序包限 32 MiB，封存执行视图合计限 288 MiB。
 
+`sandbox.docker.snapshot_max_entries` 同时约束封存视图条目数，须覆盖实际仓库及程序包；较窄上限保持预算拒绝。本轮合成仓库的可信 profile 使用 10,000 条目上限，具体配置由服务验收夹具建立，不要求为其他进程开放任意能力。
+
 四工具为 `native.git.status`、`native.git.log`、`native.git.diff`、`native.git.show`。实际执行经过 scoped approval、authority、coordinator 与 Docker sandbox-init，静态 worker 只读取 `/workspace` 下已经封存的仓库。程序包单独挂载，授权仍绑定原工作区及内容版本。缺少注册或身份/readiness 不满足时保持 SetupNeeded 或阻断准入；默认不对模型暴露可用工具，没有宿主 Git 查询回退。
 
 仅支持已验证的普通 SHA1 仓库和封闭参数语法。gitdir 文件、外部 worktree、alternates、promisor/partial clone、需要属性转换或外部 helper 的仓库明确拒绝；ref 表达式、越根路径和 pathspec magic 不接受。`ref_name` 为正式字段，旧 `ref` 兼容别名保持，两者同时出现拒绝。敏感工作文件不复制，敏感历史在 worker 输出前过滤。
@@ -98,4 +100,4 @@ runner 验证 endpoint owner/写入主体及 server、私有 CLI 副本 hash、�
 
 成功须精确发现并执行 1 个入口、完成 21 个独有场景，并核对四查询、审批拒绝零激活、预算、原源/视图变化、工作区隔离、敏感历史、取消/超时、宿主内容不变和资源清理。默认 ignored 不计通过；缺条件打印具体 BLOCKED，失败或诊断运行不计资格。每次建立新 evidence 目录，不删除共享 target，不覆盖历史证据，不自动构建、拉取或发布镜像。
 
-2026-10-10 原始不可变镜像及 T4 worker 的正式运行结果为 **DEV_PASS**，21 个场景、10 次实际 Docker start event，四个服务根的 Starting/Running intents、临时视图、所属容器和 runner 私有 CLI 进程均为 0。内存 lease registry 未直接读取，清理判断结合终态审计与所属资源证据。证据在 `target/v0220-m3-live-20261010-111555/`；源码候选为 `6b132205` 加当时 T6 工作树，精确摘要、诊断排除与平台限制见[版本验证记录](../../../docs/plans/v0.22.0/2026-10-09-zen-agent-v0.22.0-validation-notes.md)。本门是 Windows 主机/Docker Desktop Linux VM 开发验证，`release_ready=false`，M4 未开始。
+2026-10-10 原始不可变镜像及 T4 worker 的正式运行结果为 **DEV_PASS**，21 个场景、10 次实际 Docker start event，四个服务根的 Starting/Running intents、临时视图、所属容器和 runner 私有 CLI 进程均为 0。内存 lease registry 未直接读取，清理判断结合终态审计与所属资源证据。证据在 `target/v0220-m3-live-20261010-111555/`；源码候选为 `6b132205` 加当时 T6 工作树，精确摘要、诊断排除与平台限制见[版本验证记录](../../../docs/plans/v0.22.0/2026-10-09-zen-agent-v0.22.0-validation-notes.md)。该 T6 门是 Windows 主机/Docker Desktop Linux VM 开发验证，`release_ready=false`；当时 M4 未开始。M4 后续在干净已提交候选 `3ea309ee` 再运行真实链，21 个场景、10 次启动、所属资源零残留通过，最新资格及限制见版本验证记录。
