@@ -1,6 +1,7 @@
-// Components are intentionally not registered with the tool runtime until M4.
+// Retrieval runtime components share bounded stores with explicit test observers.
 #![allow(dead_code)]
 pub(crate) mod admission;
+pub(crate) mod audit;
 pub(crate) mod budget;
 pub(crate) mod contract;
 pub(crate) mod guard;

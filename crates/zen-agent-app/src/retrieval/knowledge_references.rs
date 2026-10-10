@@ -241,6 +241,22 @@ impl KnowledgeReferenceStore {
             state.entries.retain(|_, e| e.scope != *scope);
         }
     }
+    pub(crate) fn revoke_issued(
+        &self,
+        scope: &RetrievalScope,
+        ids: impl IntoIterator<Item = String>,
+    ) {
+        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        for id in ids {
+            if state
+                .entries
+                .get(&id)
+                .is_some_and(|entry| entry.scope == *scope)
+            {
+                state.entries.remove(&id);
+            }
+        }
+    }
     pub fn usage(&self) -> ReferenceUsage {
         let s = self.0.lock().expect("reference store lock");
         ReferenceUsage {

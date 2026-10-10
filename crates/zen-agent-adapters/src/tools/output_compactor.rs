@@ -52,6 +52,23 @@ pub fn reduce_tool_output_projection(
     String,
     Option<String>,
 )> {
+    if matches!(
+        tool_name,
+        "native.web.search" | "native.web.fetch" | "knowledge.search" | "knowledge.fetch"
+    ) {
+        if original_output_json.len() > 65536
+            || !serde_json::from_str::<serde_json::Value>(original_output_json)
+                .is_ok_and(|v| v.is_object())
+        {
+            anyhow::bail!("retrieval.result_invalid");
+        }
+        return Ok((
+            ToolOutputReductionTier::InlineBudget,
+            ToolOutputCompactionRule::None,
+            original_output_json.to_owned(),
+            None,
+        ));
+    }
     let budget = if policy.new_reduction_stages_enabled && policy.tool_result_budget_bytes > 0 {
         policy.tool_result_budget_bytes
     } else {

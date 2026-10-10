@@ -33,8 +33,23 @@ impl Default for RetrievalState {
     }
 }
 impl RetrievalState {
-    pub(crate) fn web_usage(&self, workspace: &str, session: &str) -> (super::budget::WebCreditUsage, (usize, usize)) {
-        (self.credits.usage(workspace, session), self.concurrency.available_slots())
+    pub(crate) fn retained_usage(
+        &self,
+    ) -> (
+        super::snapshots::SnapshotUsage,
+        super::knowledge_references::ReferenceUsage,
+    ) {
+        (self.snapshots.usage(), self.references.usage())
+    }
+    pub(crate) fn web_usage(
+        &self,
+        workspace: &str,
+        session: &str,
+    ) -> (super::budget::WebCreditUsage, (usize, usize)) {
+        (
+            self.credits.usage(workspace, session),
+            self.concurrency.available_slots(),
+        )
     }
 }
 impl RetrievalRuntime {
@@ -100,6 +115,13 @@ impl RetrievalRuntime {
 
 #[async_trait::async_trait]
 pub(crate) trait RetrievalToolRuntime: Send + Sync {
+    fn rollback_result(
+        &self,
+        context: &ToolExecutionContext,
+        name: &str,
+        input: &str,
+        output: &str,
+    );
     async fn availability(
         &self,
         root: &std::path::Path,
@@ -131,6 +153,39 @@ fn safe_error(error: anyhow::Error) -> RetrievalError {
 
 #[async_trait::async_trait]
 impl RetrievalToolRuntime for RetrievalRuntime {
+    fn rollback_result(
+        &self,
+        context: &ToolExecutionContext,
+        name: &str,
+        input: &str,
+        output: &str,
+    ) {
+        let Ok(scope) = super::snapshots::RetrievalScope::from_context(context) else {
+            return;
+        };
+        let Ok(output) = serde_json::from_str::<serde_json::Value>(output) else {
+            return;
+        };
+        match super::contract::parse_retrieval_input(name, input) {
+            Ok(super::contract::RetrievalToolInput::WebFetch(
+                zen_agent_domain::WebFetchInput::Initial { .. },
+            )) => {
+                if let Some(id) = output["snapshot_id"].as_str() {
+                    self.snapshots.revoke_issued(&scope, id);
+                }
+            }
+            Ok(super::contract::RetrievalToolInput::KnowledgeSearch(_)) => {
+                let ids = output["hits"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|h| h["reference_id"].as_str().map(str::to_owned))
+                    .collect::<Vec<_>>();
+                self.references.revoke_issued(&scope, ids);
+            }
+            _ => {}
+        }
+    }
     async fn availability(
         &self,
         root: &std::path::Path,
@@ -224,10 +279,24 @@ impl RetrievalToolRuntime for RetrievalRuntime {
                 .map_err(|_| RetrievalError::new("retrieval.scope_denied"))?;
             match input {
                 RetrievalToolInput::KnowledgeSearch(input) => {
+                    if !request
+                        .context
+                        .sandbox_profile
+                        .allows(SandboxCapability::FilesystemRead)
+                    {
+                        return Err(RetrievalError::new("knowledge.scope_denied"));
+                    }
                     self.search_projected(&request.context, input, deadline, &cancel, now)
                         .await
                 }
                 RetrievalToolInput::KnowledgeFetch(input) => {
+                    if !request
+                        .context
+                        .sandbox_profile
+                        .allows(SandboxCapability::FilesystemRead)
+                    {
+                        return Err(RetrievalError::new("knowledge.scope_denied"));
+                    }
                     self.fetch_guarded(&request.context, input, deadline, &cancel, now)
                         .await
                 }

@@ -25,7 +25,7 @@ fn search_value(
     let limited = count < result.items.len();
     let truncated = limited || result.truncated || blocked > 0;
     let mut value = json!({"provider":"tavily","state":if result.items.is_empty(){if blocked>0 {"failed"}else{"zero_match"}}else if truncated{"degraded"}else{"ready"},
-        "results":&result.items[..count],"returned_count":count,"filtered_count":result.filtered_count,"truncated":truncated,
+        "dispatched":true,"reason_code":if result.items.is_empty() && blocked>0 {Some("retrieval.content_blocked")} else {None},"results":&result.items[..count],"returned_count":count,"filtered_count":result.filtered_count,"truncated":truncated,
         "partial_reason":if result.truncated{Some("source_limit")}else if blocked>0 {Some("content_blocked")}else if limited{Some("output_limit")}else{None},
         "usage":usage(&result.usage,charged),"provider_request_id":result.usage.provider_request_id});
     if blocked > 0 {
@@ -79,7 +79,7 @@ pub(crate) fn project_web_failed(
         .iter()
         .filter(|f| f.reason_code.starts_with("retrieval."))
         .count();
-    let value = json!({"provider":"tavily","state":"failed","snapshot_id":null,"pages":[],"failures":result.failures,"failure_count":result.failures.len(),"guard_blocked_count":blocked,"returned_bytes":0,"truncated":false,"partial_reason":if blocked>0 {"content_blocked"}else{"extract_failed"},"next_cursor":null,"expires_at":null,"usage":usage(&result.usage,charged),"provider_request_id":result.usage.provider_request_id});
+    let value = json!({"provider":"tavily","state":"failed","reason_code":if blocked>0 {"retrieval.content_blocked"}else{"web.extract_failed"},"dispatched":true,"snapshot_id":null,"pages":[],"failures":result.failures,"failure_count":result.failures.len(),"guard_blocked_count":blocked,"returned_bytes":0,"truncated":false,"partial_reason":if blocked>0 {"content_blocked"}else{"extract_failed"},"next_cursor":null,"expires_at":null,"usage":usage(&result.usage,charged),"provider_request_id":result.usage.provider_request_id});
     if size(&value)? > budget {
         return Err(too_small());
     }
@@ -185,7 +185,7 @@ fn fetch_value(
         None
     };
     Ok(
-        json!({"provider":"tavily","snapshot_id":view.snapshot_id(),"state":state,"pages":pages,
+        json!({"provider":"tavily","snapshot_id":view.snapshot_id(),"state":state,"dispatched":initial,"pages":pages,
         "failures":if initial{result.failures.as_slice()}else{&[]},"failure_count":result.failures.len(),
         "returned_bytes":take,"truncated":truncated,"partial_reason":partial_reason,
         "next_cursor":next.map(|_|CURSOR_PLACEHOLDER),"expires_at":view.expires_at.format(&Rfc3339).map_err(|_|too_small())?,

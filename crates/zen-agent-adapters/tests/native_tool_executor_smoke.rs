@@ -7,6 +7,63 @@ use zen_agent_ports::{
 };
 
 #[tokio::test]
+async fn retrieval_compaction_preserves_complete_bounded_json_even_with_small_context_budget(
+) -> Result<()> {
+    for tool_name in [
+        "native.web.search",
+        "native.web.fetch",
+        "knowledge.search",
+        "knowledge.fetch",
+    ] {
+        let original = serde_json::json!({"state":"partial","content":"中文正文".repeat(2000),"citation":{"reference":{"content_digest":"original-full-source"}},"reference_id":"issued-reference","next_cursor":"issued-cursor","returned_bytes":24000,"truncated":true,"expires_at":"2026-10-10T10:00:00Z","usage":{"budget_charged_credits":0,"provider_reported_credits":null},"diagnostics":{"reason_code":"output_limit"}}).to_string();
+        let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+        policy.new_reduction_stages_enabled = true;
+        policy.tool_result_budget_bytes = 1024;
+        let result = BuiltinToolOutputCompactor
+            .compact_tool_output(ToolOutputCompactionRequest {
+                workspace_id: "fixture".into(),
+                session_id: "fixture".into(),
+                task_id: "fixture".into(),
+                tool_call_id: "fixture".into(),
+                tool_name: tool_name.into(),
+                original_output_json: original.clone(),
+                reduction_policy: policy,
+            })
+            .await?;
+        assert_eq!(
+            result.compacted_output_json, original,
+            "preserve body/cursor/usage together for {tool_name}"
+        );
+        assert_eq!(result.evidence.rule, ToolOutputCompactionRule::None);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn retrieval_compaction_rejects_invalid_or_unbounded_json() {
+    for original in [
+        "not JSON".into(),
+        serde_json::json!({"content":"x".repeat(65536)}).to_string(),
+    ] {
+        let result = BuiltinToolOutputCompactor
+            .compact_tool_output(ToolOutputCompactionRequest {
+                workspace_id: "fixture".into(),
+                session_id: "fixture".into(),
+                task_id: "fixture".into(),
+                tool_call_id: "fixture".into(),
+                tool_name: "native.web.fetch".into(),
+                original_output_json: original,
+                reduction_policy: Default::default(),
+            })
+            .await;
+        assert!(
+            result.is_err(),
+            "invalid result must never enter the model context"
+        );
+    }
+}
+
+#[tokio::test]
 async fn retrieval_tools_require_session_runtime_instead_of_native_fallback() -> Result<()> {
     for name in [
         "native.web.search",

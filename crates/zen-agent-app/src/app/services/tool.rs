@@ -1622,16 +1622,36 @@ impl ToolService {
                     working_directory: session.working_directory.clone(),
                     sandbox_profile: zen_agent_domain::SandboxProfile::web_retrieval(),
                 };
-                Some(
-                    self.deps
-                        .retrieval
-                        .approval_binding(
-                            &context,
-                            &tool_prompt.requested_tool_name,
-                            &approval_input_json,
-                        )
-                        .await?,
-                )
+                match self
+                    .deps
+                    .retrieval
+                    .approval_binding(
+                        &context,
+                        &tool_prompt.requested_tool_name,
+                        &approval_input_json,
+                    )
+                    .await
+                {
+                    Ok(binding) => Some(binding),
+                    Err(_) => {
+                        // Preserve a typed failure and the original lifecycle. A missing
+                        // approval binding cannot dispatch, even if readiness changes here.
+                        let outcome = self
+                            .execute_allowed_tool_request(
+                                turn_context,
+                                session,
+                                executing_task,
+                                tool_prompt,
+                                policy_decision,
+                                next_sequence_no,
+                                None,
+                                None,
+                                None,
+                            )
+                            .await?;
+                        return Ok(self.tool_execution_result_to_call_outcome(outcome));
+                    }
+                }
             } else {
                 None
             };
@@ -1972,20 +1992,47 @@ impl ToolService {
         tool_call.lifecycle_state = ToolCallLifecycleState::Running;
         tool_call.updated_at = OffsetDateTime::now_utc();
         tool_call = self.deps.tool_calls.update_tool_call(tool_call).await?;
-        self.deps
+        let start_recorded = self
+            .deps
             .journal
             .append(
                 &session.session_id,
                 &mut next_sequence_no,
                 RuntimeEventKind::ToolCallStarted,
-                serde_json::to_string(&ToolCallStartedPayload {
-                    tool_call_id: tool_call.tool_call_id.0.to_string(),
-                    task_id: waiting_task.task_id.0.to_string(),
-                    turn_id: waiting_task.turn_id.clone(),
-                    tool_name: tool_call.tool_name.clone(),
-                })?,
+                crate::retrieval::audit::event_payload(
+                    &tool_call,
+                    serde_json::to_string(&ToolCallStartedPayload {
+                        tool_call_id: tool_call.tool_call_id.0.to_string(),
+                        task_id: waiting_task.task_id.0.to_string(),
+                        turn_id: waiting_task.turn_id.clone(),
+                        tool_name: tool_call.tool_name.clone(),
+                    })?,
+                    None,
+                )?,
+            )
+            .await;
+        if let Err(error) = start_recorded {
+            if !crate::retrieval::audit::is_retrieval(&tool_call.tool_name) {
+                return Err(error);
+            }
+            self.complete_failed_tool_call(
+                &session.session_id,
+                &waiting_task,
+                tool_call,
+                crate::retrieval::audit::audit_failure(None),
+                &mut next_sequence_no,
             )
             .await?;
+            pending_task_transitions.push(self.mark_tool_failed(
+                &session.session_id,
+                waiting_task,
+                "retrieval.audit_unavailable".into(),
+                &mut next_sequence_no,
+            ));
+            return Ok(RegisteredToolExecutionResult::Failed(
+                self.tool_failure_outcome("retrieval.audit_unavailable", pending_task_transitions),
+            ));
+        }
 
         let mcp_mutation_audit_base = if is_mcp_mutation_tool(&tool_spec) {
             mcp_mutation_audit
@@ -2156,11 +2203,18 @@ impl ToolService {
                 .err()
                 .map(ToString::to_string)
                 .unwrap_or_else(|| "turn.cancelled".to_owned());
+            if let Ok(result) = &execution_result {
+                self.rollback_retrieval_result(&session, &tool_call, &result.output_json);
+            }
             self.complete_cancelled_tool_call(
                 &session.session_id,
                 &waiting_task,
                 tool_call,
                 &reason,
+                execution_result
+                    .as_ref()
+                    .ok()
+                    .map(|r| r.output_json.as_str()),
                 &mut next_sequence_no,
             )
             .await?;
@@ -2352,25 +2406,82 @@ impl ToolService {
         tool_call.lifecycle_state = ToolCallLifecycleState::Succeeded;
         tool_call.output_json = Some(execution.output_json.clone());
         tool_call.updated_at = OffsetDateTime::now_utc();
-        let tool_call = self.deps.tool_calls.update_tool_call(tool_call).await?;
+        let tool_call = match self
+            .deps
+            .tool_calls
+            .update_tool_call(tool_call.clone())
+            .await
+        {
+            Ok(stored) => stored,
+            Err(error) if crate::retrieval::audit::is_retrieval(&tool_call.tool_name) => {
+                self.rollback_retrieval_result(&session, &tool_call, &execution.output_json);
+                tool_call.lifecycle_state = ToolCallLifecycleState::Failed;
+                tool_call.output_json = Some(tool_failed_output_json_with_evidence(
+                    "retrieval.persistence_unavailable",
+                    &execution.output_json,
+                ));
+                self.deps.tool_calls.update_tool_call(tool_call).await?;
+                pending_task_transitions.push(self.mark_tool_failed(
+                    &session.session_id,
+                    waiting_task,
+                    "retrieval.persistence_unavailable".into(),
+                    &mut next_sequence_no,
+                ));
+                let _ = error;
+                return Ok(RegisteredToolExecutionResult::Failed(
+                    self.tool_failure_outcome(
+                        "retrieval.persistence_unavailable",
+                        pending_task_transitions,
+                    ),
+                ));
+            }
+            Err(error) => return Err(error),
+        };
         let output_json = execution.output_json.clone();
-        self.deps
+        let completed_recorded = self
+            .deps
             .journal
             .append(
                 &session.session_id,
                 &mut next_sequence_no,
                 RuntimeEventKind::ToolCallCompleted,
-                serde_json::to_string(&ToolCallCompletedPayload {
-                    tool_call_id: tool_call.tool_call_id.0.to_string(),
-                    task_id: waiting_task.task_id.0.to_string(),
-                    turn_id: waiting_task.turn_id.clone(),
-                    tool_name: tool_call.tool_name.clone(),
-                    outcome: tool_call.lifecycle_state.as_str().to_owned(),
-                    output_projection_json: Some(tool_event_output_projection(&output_json)),
-                    output_json,
-                })?,
+                crate::retrieval::audit::event_payload(
+                    &tool_call,
+                    serde_json::to_string(&ToolCallCompletedPayload {
+                        tool_call_id: tool_call.tool_call_id.0.to_string(),
+                        task_id: waiting_task.task_id.0.to_string(),
+                        turn_id: waiting_task.turn_id.clone(),
+                        tool_name: tool_call.tool_name.clone(),
+                        outcome: tool_call.lifecycle_state.as_str().to_owned(),
+                        output_projection_json: Some(tool_event_output_projection(&output_json)),
+                        output_json,
+                    })?,
+                    Some(&execution.output_json),
+                )?,
             )
-            .await?;
+            .await;
+        if let Err(error) = completed_recorded {
+            if !crate::retrieval::audit::is_retrieval(&tool_call.tool_name) {
+                return Err(error);
+            }
+            self.rollback_retrieval_result(&session, &tool_call, &execution.output_json);
+            let mut failed = tool_call;
+            failed.lifecycle_state = ToolCallLifecycleState::Failed;
+            failed.output_json = Some(crate::retrieval::audit::audit_failure(Some(
+                &execution.output_json,
+            )));
+            failed.updated_at = OffsetDateTime::now_utc();
+            self.deps.tool_calls.update_tool_call(failed).await?;
+            pending_task_transitions.push(self.mark_tool_failed(
+                &session.session_id,
+                waiting_task,
+                "retrieval.audit_unavailable".into(),
+                &mut next_sequence_no,
+            ));
+            return Ok(RegisteredToolExecutionResult::Failed(
+                self.tool_failure_outcome("retrieval.audit_unavailable", pending_task_transitions),
+            ));
+        }
         if let Some(side_effects) = &self.deps.side_effects {
             side_effects.on_post_tool_use().await;
         }
@@ -2610,7 +2721,7 @@ impl ToolService {
             .tool_calls
             .update_tool_call(stored_tool_call)
             .await?;
-        let output_json = failed_tool_call.output_json.unwrap_or_default();
+        let output_json = failed_tool_call.output_json.clone().unwrap_or_default();
         let output_projection_json = Some(tool_event_output_projection(&output_json));
         self.deps
             .journal
@@ -2618,15 +2729,19 @@ impl ToolService {
                 &input.session.session_id,
                 &mut next_sequence_no,
                 RuntimeEventKind::ToolCallCompleted,
-                serde_json::to_string(&ToolCallCompletedPayload {
-                    tool_call_id: failed_tool_call.tool_call_id.0.to_string(),
-                    task_id: waiting_task.task_id.0.to_string(),
-                    turn_id: waiting_task.turn_id.clone(),
-                    tool_name: failed_tool_call.tool_name.clone(),
-                    outcome: ToolRuntimeOutcome::Failed.as_str().to_owned(),
-                    output_json,
-                    output_projection_json,
-                })?,
+                crate::retrieval::audit::event_payload(
+                    &failed_tool_call,
+                    serde_json::to_string(&ToolCallCompletedPayload {
+                        tool_call_id: failed_tool_call.tool_call_id.0.to_string(),
+                        task_id: waiting_task.task_id.0.to_string(),
+                        turn_id: waiting_task.turn_id.clone(),
+                        tool_name: failed_tool_call.tool_name.clone(),
+                        outcome: ToolRuntimeOutcome::Failed.as_str().to_owned(),
+                        output_json: output_json.clone(),
+                        output_projection_json,
+                    })?,
+                    Some(&output_json),
+                )?,
             )
             .await?;
         pending_task_transitions.push(self.mark_tool_failed(
@@ -2796,6 +2911,27 @@ impl ToolService {
         Ok(())
     }
 
+    fn rollback_retrieval_result(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        tool_call: &ToolCallRecord,
+        output: &str,
+    ) {
+        self.deps.retrieval.rollback_result(
+            &ToolExecutionContext {
+                workspace_id: session.workspace_id.clone(),
+                session_id: session.session_id.0.to_string(),
+                task_id: tool_call.task_id.0.to_string(),
+                authorization_root: session.authorization_root.clone(),
+                working_directory: session.working_directory.clone(),
+                sandbox_profile: zen_agent_domain::SandboxProfile::web_retrieval(),
+            },
+            &tool_call.tool_name,
+            &tool_call.input_json,
+            output,
+        );
+    }
+
     async fn complete_failed_tool_call(
         &self,
         session_id: &zen_agent_domain::SessionId,
@@ -2808,7 +2944,7 @@ impl ToolService {
         tool_call.output_json = Some(output_json);
         tool_call.updated_at = OffsetDateTime::now_utc();
         let failed_tool_call = self.deps.tool_calls.update_tool_call(tool_call).await?;
-        let output_json = failed_tool_call.output_json.unwrap_or_default();
+        let output_json = failed_tool_call.output_json.clone().unwrap_or_default();
         let output_projection_json = Some(tool_event_output_projection(&output_json));
         self.deps
             .journal
@@ -2816,15 +2952,19 @@ impl ToolService {
                 session_id,
                 next_sequence_no,
                 RuntimeEventKind::ToolCallCompleted,
-                serde_json::to_string(&ToolCallCompletedPayload {
-                    tool_call_id: failed_tool_call.tool_call_id.0.to_string(),
-                    task_id: task.task_id.0.to_string(),
-                    turn_id: task.turn_id.clone(),
-                    tool_name: failed_tool_call.tool_name.clone(),
-                    outcome: ToolRuntimeOutcome::Failed.as_str().to_owned(),
-                    output_json,
-                    output_projection_json,
-                })?,
+                crate::retrieval::audit::event_payload(
+                    &failed_tool_call,
+                    serde_json::to_string(&ToolCallCompletedPayload {
+                        tool_call_id: failed_tool_call.tool_call_id.0.to_string(),
+                        task_id: task.task_id.0.to_string(),
+                        turn_id: task.turn_id.clone(),
+                        tool_name: failed_tool_call.tool_name.clone(),
+                        outcome: ToolRuntimeOutcome::Failed.as_str().to_owned(),
+                        output_json: output_json.clone(),
+                        output_projection_json,
+                    })?,
+                    Some(&output_json),
+                )?,
             )
             .await?;
         if let Some(side_effects) = &self.deps.side_effects {
@@ -2839,28 +2979,36 @@ impl ToolService {
         task: &zen_agent_domain::TaskRecord,
         mut tool_call: ToolCallRecord,
         reason: &str,
+        evidence_output: Option<&str>,
         next_sequence_no: &mut i64,
     ) -> Result<()> {
         tool_call.lifecycle_state = ToolCallLifecycleState::Failed;
-        tool_call.output_json = Some(tool_failed_output_json(reason.to_owned()));
+        tool_call.output_json = Some(evidence_output.map_or_else(
+            || tool_failed_output_json(reason.to_owned()),
+            |output| tool_failed_output_json_with_evidence(reason.to_owned(), output),
+        ));
         tool_call.updated_at = OffsetDateTime::now_utc();
         let failed_tool_call = self.deps.tool_calls.update_tool_call(tool_call).await?;
-        let output_json = failed_tool_call.output_json.unwrap_or_default();
+        let output_json = failed_tool_call.output_json.clone().unwrap_or_default();
         self.deps
             .journal
             .append(
                 session_id,
                 next_sequence_no,
                 RuntimeEventKind::ToolCallFailed,
-                serde_json::to_string(&ToolCallCompletedPayload {
-                    tool_call_id: failed_tool_call.tool_call_id.0.to_string(),
-                    task_id: task.task_id.0.to_string(),
-                    turn_id: task.turn_id.clone(),
-                    tool_name: failed_tool_call.tool_name,
-                    outcome: ToolRuntimeOutcome::Failed.as_str().to_owned(),
-                    output_json,
-                    output_projection_json: None,
-                })?,
+                crate::retrieval::audit::event_payload(
+                    &failed_tool_call,
+                    serde_json::to_string(&ToolCallCompletedPayload {
+                        tool_call_id: failed_tool_call.tool_call_id.0.to_string(),
+                        task_id: task.task_id.0.to_string(),
+                        turn_id: task.turn_id.clone(),
+                        tool_name: failed_tool_call.tool_name.clone(),
+                        outcome: ToolRuntimeOutcome::Failed.as_str().to_owned(),
+                        output_json: output_json.clone(),
+                        output_projection_json: None,
+                    })?,
+                    Some(&output_json),
+                )?,
             )
             .await?;
         if let Some(side_effects) = &self.deps.side_effects {

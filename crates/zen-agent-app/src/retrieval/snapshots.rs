@@ -204,6 +204,16 @@ impl Drop for PreparedSnapshot {
     }
 }
 impl WebSnapshotStore {
+    pub(crate) fn revoke_issued(&self, scope: &RetrievalScope, id: &str) {
+        let mut state = self.lock();
+        if state
+            .entries
+            .get(id)
+            .is_some_and(|entry| entry.scope == *scope)
+        {
+            state.remove(id);
+        }
+    }
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
