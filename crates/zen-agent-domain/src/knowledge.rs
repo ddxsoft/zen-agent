@@ -73,6 +73,21 @@ knowledge_identifier!(KnowledgeSourceId, "knowledge source id");
 knowledge_identifier!(KnowledgeDocumentId, "knowledge document id");
 knowledge_identifier!(KnowledgeChunkId, "knowledge chunk id");
 knowledge_identifier!(KnowledgeContentDigest, "knowledge content digest");
+impl KnowledgeContentDigest {
+    /// Construct the explicitly tagged SHA-256 format used by web citations.
+    pub fn from_sha256_hex(hex: &str) -> Result<Self> {
+        if hex.len() != 64
+            || !hex
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(anyhow!(
+                "web content digest must be exactly 64 lowercase hexadecimal characters"
+            ));
+        }
+        Ok(Self(format!("sha256:{hex}")))
+    }
+}
 knowledge_identifier!(KnowledgeAdapterKind, "knowledge adapter kind");
 
 macro_rules! knowledge_bounded_text {

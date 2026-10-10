@@ -1,7 +1,13 @@
 use super::{transport::Transport, ValidatedWebConfig};
 use anyhow::Result;
 use async_trait::async_trait;
-use std::sync::Arc;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeSet, sync::Arc};
+use time::{
+    format_description::well_known::{Rfc2822, Rfc3339},
+    Date, OffsetDateTime,
+};
 use zen_agent_domain::*;
 use zen_agent_ports::{CredentialPoolPort, WebRetrievalPort};
 
@@ -31,29 +37,225 @@ impl TavilyWebRetrieval {
 #[async_trait]
 impl WebRetrievalPort for TavilyWebRetrieval {
     async fn search(&self, request: WebSearchRequest) -> Result<WebSearchResult> {
+        let input = request.input.normalized()?;
+        if input.search_depth == SearchDepth::Advanced
+            && !self.transport.config.profile().allow_advanced
+        {
+            return Err(invalid_argument().into());
+        }
         let response = self
             .transport
-            .post_bounded(
-                "/search",
-                serde_json::to_value(&request.input)?,
-                request.deadline,
-            )
+            .post_bounded("/search", search_body(&input), request.deadline)
             .await?;
-        if !response
-            .get("results")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(Vec::is_empty)
-        {
-            return Err(super::transport::failure("web.provider_response_invalid").into());
-        }
-        Ok(WebSearchResult {
-            items: vec![],
-            filtered_count: 0,
-            truncated: false,
-            usage: ProviderUsage::default(),
-        })
+        normalize_search_response(&input, response, OffsetDateTime::now_utc())
     }
     async fn extract(&self, _: WebExtractRequest) -> Result<WebExtractResult> {
         Err(RetrievalError::new("retrieval.runtime_required").into())
     }
+}
+
+fn search_body(input: &WebSearchInput) -> Value {
+    let mut body = json!({"query":input.query,"max_results":input.max_results,"search_depth":input.search_depth,"topic":input.topic,
+        "include_domains":input.include_domains,"exclude_domains":input.exclude_domains,"include_domains_mode":"restrict",
+        "auto_parameters":false,"include_answer":false,"include_raw_content":false,"include_images":false,"include_usage":true});
+    if let Some(value) = input.time_range {
+        body["time_range"] = json!(value);
+    }
+    if let Some(value) = &input.start_date {
+        body["start_date"] = json!(value);
+    }
+    if let Some(value) = &input.end_date {
+        body["end_date"] = json!(value);
+    }
+    if input.time_range.is_some() || input.start_date.is_some() || input.end_date.is_some() {
+        body["include_published_date"] = json!(true);
+        body["filter_by_published_date"] = json!(true);
+    }
+    body
+}
+fn invalid_response() -> RetrievalError {
+    super::transport::failure("web.provider_response_invalid")
+}
+fn required_text<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| invalid_response().into())
+}
+fn utf8_prefix(text: &str, max: usize, truncated: &mut bool) -> String {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    *truncated |= end < text.len();
+    text[..end].to_owned()
+}
+fn optional_text(
+    value: Option<&Value>,
+    max: usize,
+    truncated: &mut bool,
+) -> Result<Option<String>> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if !s.chars().any(char::is_control) => {
+            Ok(Some(utf8_prefix(s, max, truncated)))
+        }
+        _ => Err(invalid_response().into()),
+    }
+}
+fn parse_provider_date(raw: &str) -> Option<Date> {
+    parse_provider_timestamp(raw)
+        .map(|stamp| stamp.to_offset(time::UtcOffset::UTC).date())
+        .or_else(|| {
+            Date::parse(
+                raw,
+                time::macros::format_description!("[year]-[month]-[day]"),
+            )
+            .ok()
+        })
+}
+fn parse_provider_timestamp(raw: &str) -> Option<OffsetDateTime> {
+    OffsetDateTime::parse(raw, &Rfc3339)
+        .ok()
+        .or_else(|| OffsetDateTime::parse(raw, &Rfc2822).ok())
+}
+fn outside_date_window(input: &WebSearchInput, raw: &str, received_at: OffsetDateTime) -> bool {
+    let Some(date) = parse_provider_date(raw) else {
+        return false;
+    };
+    if input
+        .start_date
+        .as_deref()
+        .and_then(parse_provider_date)
+        .is_some_and(|start| date < start)
+        || input
+            .end_date
+            .as_deref()
+            .and_then(parse_provider_date)
+            .is_some_and(|end| date > end)
+    {
+        return true;
+    }
+    if let Some(range) = input.time_range {
+        let days = match range {
+            TimeRange::Day => 1,
+            TimeRange::Week => 7,
+            TimeRange::Month => 30,
+            TimeRange::Year => 365,
+        };
+        let oldest = received_at - time::Duration::days(days);
+        return if let Some(stamp) = parse_provider_timestamp(raw) {
+            stamp < oldest || stamp > received_at
+        } else {
+            date < oldest.date() || date > received_at.date()
+        };
+    }
+    false
+}
+fn normalize_search_response(
+    input: &WebSearchInput,
+    response: Value,
+    received_at: OffsetDateTime,
+) -> Result<WebSearchResult> {
+    let candidates = response
+        .get("results")
+        .and_then(Value::as_array)
+        .ok_or_else(invalid_response)?;
+    let mut truncated = false;
+    let request_id = optional_text(response.get("request_id"), 128, &mut truncated)?;
+    let usage = ProviderUsage {
+        provider_reported_credits: response
+            .get("usage")
+            .and_then(|v| v.get("credits"))
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok()),
+        provider_request_id: request_id,
+    };
+    let mut items = Vec::new();
+    let mut filtered_count = 0;
+    let mut seen = BTreeSet::new();
+    for (index, candidate) in candidates.iter().enumerate() {
+        let raw_url = required_text(candidate, "url")?;
+        let raw_title = required_text(candidate, "title")?;
+        let raw_excerpt = required_text(candidate, "content")?;
+        if raw_title.chars().any(char::is_control) {
+            return Err(invalid_response().into());
+        }
+        let mut item_truncated = false;
+        let title = utf8_prefix(raw_title, 512, &mut item_truncated);
+        let excerpt = utf8_prefix(raw_excerpt, 8192, &mut item_truncated);
+        let published_at =
+            optional_text(candidate.get("published_date"), 128, &mut item_truncated)?;
+        let Ok(url) = super::normalize_web_url(raw_url) else {
+            filtered_count += 1;
+            continue;
+        };
+        let host = url::Url::parse(&url)
+            .map_err(|_| invalid_response())?
+            .host_str()
+            .ok_or_else(invalid_response)?
+            .to_owned();
+        if (!input.include_domains.is_empty()
+            && !input
+                .include_domains
+                .iter()
+                .any(|domain| domain_matches(&host, domain)))
+            || input
+                .exclude_domains
+                .iter()
+                .any(|domain| domain_matches(&host, domain))
+            || published_at
+                .as_deref()
+                .is_some_and(|date| outside_date_window(input, date, received_at))
+            || !seen.insert(url.clone())
+        {
+            filtered_count += 1;
+            continue;
+        }
+        if items.len() == input.max_results {
+            truncated = true;
+            continue;
+        }
+        truncated |= item_truncated;
+        let url_hash = format!("{:x}", Sha256::digest(url.as_bytes()));
+        let text_hash = format!("{:x}", Sha256::digest(excerpt.as_bytes()));
+        let citation = WebCitation {
+            reference: KnowledgeReference {
+                backend_id: KnowledgeBackendId::new("web.tavily")
+                    .map_err(|_| invalid_response())?,
+                source_id: KnowledgeSourceId::new(format!("web.{url_hash}"))
+                    .map_err(|_| invalid_response())?,
+                document_id: KnowledgeDocumentId::new(format!("url.{url_hash}"))
+                    .map_err(|_| invalid_response())?,
+                chunk_id: Some(
+                    KnowledgeChunkId::new(format!("excerpt.{text_hash}"))
+                        .map_err(|_| invalid_response())?,
+                ),
+                uri: Some(KnowledgeUri::new(&url).map_err(|_| invalid_response())?),
+                content_digest: Some(
+                    KnowledgeContentDigest::from_sha256_hex(&text_hash)
+                        .map_err(|_| invalid_response())?,
+                ),
+            },
+            title: KnowledgeTitle::new(&title).map_err(|_| invalid_response())?,
+            kind: WebCitationKind::SearchExcerpt,
+            fetched_at: received_at,
+            provider: "tavily".into(),
+        };
+        items.push(WebSearchItem {
+            rank: u32::try_from(index + 1).map_err(|_| invalid_response())?,
+            title,
+            url,
+            excerpt,
+            published_at,
+            citation,
+        });
+    }
+    Ok(WebSearchResult {
+        items,
+        filtered_count,
+        truncated,
+        usage,
+    })
 }

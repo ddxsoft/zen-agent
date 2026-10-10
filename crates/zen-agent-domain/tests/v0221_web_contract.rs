@@ -109,3 +109,24 @@ fn schema_has_all_fields_and_bounds() {
         assert_eq!(schema["properties"]["max_output_bytes"]["maximum"], 65536);
     }
 }
+#[test]
+fn web_citation_digest_accepts_only_exact_lowercase_sha256_without_changing_legacy_ids() {
+    use zen_agent_domain::KnowledgeContentDigest;
+    let hex = "a".repeat(64);
+    let digest = KnowledgeContentDigest::from_sha256_hex(&hex).expect("valid web digest");
+    assert_eq!(digest.as_str(), format!("sha256:{hex}"));
+    assert!(KnowledgeContentDigest::new("legacy.digest-id").is_ok());
+    for invalid in [
+        "a".repeat(63),
+        "a".repeat(65),
+        "A".repeat(64),
+        "z".repeat(64),
+        "../".repeat(22),
+    ] {
+        assert!(KnowledgeContentDigest::from_sha256_hex(&invalid).is_err());
+    }
+    assert_eq!(
+        serde_json::to_value(digest).unwrap(),
+        serde_json::json!(format!("sha256:{hex}"))
+    );
+}
