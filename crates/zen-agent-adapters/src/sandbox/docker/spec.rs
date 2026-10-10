@@ -108,6 +108,7 @@ pub struct DockerPreparedSpecInput {
     generation: u64,
     service_instance: String,
     snapshot_root: PathBuf,
+    workspace_root: PathBuf,
     bundle_root: PathBuf,
     control_root: PathBuf,
     allow_children: bool,
@@ -164,12 +165,44 @@ impl DockerPreparedSpecInput {
             generation,
             service_instance,
             snapshot_root: snapshot_root.to_path_buf(),
+            workspace_root: snapshot_root.to_path_buf(),
             bundle_root: bundle_root.to_path_buf(),
             control_root: control_root.to_path_buf(),
             allow_children,
             resource_limits: None,
             output_bind: None,
         })
+    }
+
+    pub(crate) fn with_readonly_git_repository(
+        mut self,
+        repository: &Path,
+    ) -> Result<Self, SandboxRuntimeError> {
+        let canonical = std::fs::canonicalize(repository).map_err(|_| capability_mismatch())?;
+        let root = std::fs::canonicalize(&self.snapshot_root).map_err(|_| capability_mismatch())?;
+        let bundle = std::fs::canonicalize(&self.bundle_root).map_err(|_| capability_mismatch())?;
+        if canonical == root
+            || !canonical.starts_with(&root)
+            || canonical.starts_with(&bundle)
+            || bundle.starts_with(&canonical)
+            || !safe_mount_root(&canonical)
+        {
+            return Err(capability_mismatch());
+        }
+        let metadata =
+            std::fs::symlink_metadata(canonical.join(".git")).map_err(|_| capability_mismatch())?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(capability_mismatch());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if metadata.file_attributes() & 0x400 != 0 {
+                return Err(capability_mismatch());
+            }
+        }
+        self.workspace_root = canonical;
+        Ok(self)
     }
 
     /// Docker 28 `docker cp` reads the container rootfs and misses files written
@@ -236,8 +269,8 @@ impl DockerPreparedSpecInput {
         DockerCreateRecoveryIdentity::prepared(self)
     }
 
-    pub(crate) fn snapshot_root(&self) -> &Path {
-        &self.snapshot_root
+    pub(crate) fn workspace_root(&self) -> &Path {
+        &self.workspace_root
     }
     pub(crate) fn control_root(&self) -> &Path {
         &self.control_root
@@ -329,7 +362,7 @@ pub fn build_docker_create_invocation(
             config.inode_limits.scratch
         ),
         output_mount,
-        bind_mount(&input.snapshot_root, "/workspace")?,
+        bind_mount(&input.workspace_root, "/workspace")?,
         bind_mount(&input.bundle_root, "/.zen-bundle")?,
         bind_mount(&input.control_root.join("hosts"), "/etc/hosts")?,
         bind_mount(&input.control_root.join("hostname"), "/etc/hostname")?,

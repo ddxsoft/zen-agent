@@ -126,7 +126,7 @@ pub fn verify_docker_prepared_inspect(
     let mut expected_mounts = BTreeMap::from([
         (
             "/workspace".to_owned(),
-            docker_bind_source(input.snapshot_root()).map_err(|_| capability_mismatch())?,
+            docker_bind_source(input.workspace_root()).map_err(|_| capability_mismatch())?,
         ),
         (
             "/.zen-bundle".to_owned(),

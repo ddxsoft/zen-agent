@@ -182,6 +182,20 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
             project_workspace_path(plan, plan.working_directory().display_path())?;
         let authorization_root = std::fs::canonicalize(plan.authorization_root().display_path())
             .map_err(|_| capability_mismatch())?;
+        let repository_projection = if plan.process().operation
+            == zen_agent_domain::ProcessOperationKind::ReadonlyGitQuery
+        {
+            let repository = readonly_git_repository(plan)?;
+            Some(
+                snapshot.root().join(
+                    repository
+                        .strip_prefix(&authorization_root)
+                        .map_err(|_| capability_mismatch())?,
+                ),
+            )
+        } else {
+            None
+        };
         let executable = std::fs::canonicalize(plan.executable().display_path())
             .map_err(|_| capability_mismatch())?;
         let bundle_source = executable.parent().ok_or_else(capability_mismatch)?;
@@ -238,6 +252,9 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
             plan.process().allow_children,
         )?
         .with_resource_limits(plan.resources().clone())?;
+        if let Some(repository) = repository_projection {
+            input = input.with_readonly_git_repository(&repository)?;
+        }
         if output_requested {
             input = input.with_output_bind(snapshot.prepare_output_bind()?)?;
         }
@@ -387,6 +404,13 @@ fn project_workspace_path(
     plan: &SandboxExecutionPlan,
     source: &str,
 ) -> Result<String, SandboxRuntimeError> {
+    if plan.process().operation == zen_agent_domain::ProcessOperationKind::ReadonlyGitQuery {
+        let repository = readonly_git_repository(plan)?;
+        if std::fs::canonicalize(source).map_err(|_| capability_mismatch())? != repository {
+            return Err(capability_mismatch());
+        }
+        return Ok("/workspace".into());
+    }
     let authorization_root = std::fs::canonicalize(plan.authorization_root().display_path())
         .map_err(|_| capability_mismatch())?;
     let source = std::fs::canonicalize(source).map_err(|_| capability_mismatch())?;
@@ -404,6 +428,9 @@ fn project_workspace_path(
 }
 
 fn validate_workspace_projection(plan: &SandboxExecutionPlan) -> Result<(), SandboxRuntimeError> {
+    if plan.process().operation == zen_agent_domain::ProcessOperationKind::ReadonlyGitQuery {
+        return readonly_git_repository(plan).map(|_| ());
+    }
     let authorization_root = std::fs::canonicalize(plan.authorization_root().display_path())
         .map_err(|_| capability_mismatch())?;
     let mut exposes_authorization_root = false;
@@ -442,6 +469,66 @@ fn validate_workspace_projection(plan: &SandboxExecutionPlan) -> Result<(), Sand
         return Err(capability_mismatch());
     }
     Ok(())
+}
+
+// Only the closed Git one-shot contract may project a repository subtree.
+// The sealed authorization tree still owns the bundle and source binding;
+// these siblings never become contents of the container's /workspace.
+fn readonly_git_repository(
+    plan: &SandboxExecutionPlan,
+) -> Result<std::path::PathBuf, SandboxRuntimeError> {
+    use zen_agent_domain::{
+        BackendKind, EnvironmentPolicy, ExecutionMode, NetworkMode, ProcessOperationKind,
+    };
+    if plan.backend() != BackendKind::Docker
+        || plan.process().operation != ProcessOperationKind::ReadonlyGitQuery
+        || plan.process().mode != ExecutionMode::OneShot
+        || plan.process().allow_children
+        || !plan.process().kill_process_tree
+        || plan.network() != NetworkMode::None
+        || plan.environment() != &EnvironmentPolicy::empty()
+        || !matches!(
+            plan.tool_name(),
+            "native.git.status" | "native.git.log" | "native.git.diff" | "native.git.show"
+        )
+        || plan.mounts().len() != 1
+    {
+        return Err(capability_mismatch());
+    }
+    let mount = &plan.mounts()[0];
+    if mount.source() != plan.working_directory()
+        || mount.target() != "/workspace"
+        || mount.access() != MountAccess::ReadOnly
+    {
+        return Err(capability_mismatch());
+    }
+    let authorization = std::fs::canonicalize(plan.authorization_root().display_path())
+        .map_err(|_| capability_mismatch())?;
+    let repository = std::fs::canonicalize(plan.working_directory().display_path())
+        .map_err(|_| capability_mismatch())?;
+    let executable = std::fs::canonicalize(plan.executable().display_path())
+        .map_err(|_| capability_mismatch())?;
+    if repository == authorization
+        || !repository.starts_with(&authorization)
+        || !executable.starts_with(&authorization)
+        || executable.starts_with(&repository)
+        || executable.file_name().and_then(|name| name.to_str()) != Some("zen-agent-git-query")
+    {
+        return Err(capability_mismatch());
+    }
+    let git =
+        std::fs::symlink_metadata(repository.join(".git")).map_err(|_| capability_mismatch())?;
+    if !git.is_dir() || git.file_type().is_symlink() {
+        return Err(capability_mismatch());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if git.file_attributes() & 0x400 != 0 {
+            return Err(capability_mismatch());
+        }
+    }
+    Ok(repository)
 }
 
 fn exact_control_root(snapshot: &DockerSealedSnapshot) -> Result<&Path, SandboxRuntimeError> {
@@ -670,10 +757,17 @@ pub(super) mod test_support {
     }
 
     fn plan(root: &std::path::Path, attestation: &SandboxAttestation) -> SandboxExecutionPlan {
+        SandboxExecutionPlan::new(plan_input(root, attestation)).unwrap()
+    }
+
+    fn plan_input(
+        root: &std::path::Path,
+        attestation: &SandboxAttestation,
+    ) -> SandboxExecutionPlanInput {
         let root_binding = binding(root, directory_digest(root));
         let working = binding(&root.join("src"), directory_digest(&root.join("src")));
         let executable = binding(&root.join("src/tool"), digest_bytes(&elf()));
-        SandboxExecutionPlan::new(SandboxExecutionPlanInput {
+        SandboxExecutionPlanInput {
             execution_id: ExecutionIdentity::parse("00000000-0000-4000-8000-000000000001").unwrap(),
             schema_revision: 1,
             policy_revision: "policy-v1".to_owned(),
@@ -719,8 +813,134 @@ pub(super) mod test_support {
             approval_mode: ApprovalMode::ApproveOnce,
             legal_approval_scopes: BTreeSet::from([ApprovalScope::Once]),
             required_controls: attestation.supported_controls().clone(),
-        })
-        .unwrap()
+        }
+    }
+
+    #[test]
+    fn readonly_git_projection_mounts_only_the_bound_repository() {
+        let root = tempfile::tempdir().unwrap();
+        write_bundle(&root.path().join("src"));
+        std::fs::write(root.path().join("src/zen-agent-git-query"), elf()).unwrap();
+        std::fs::create_dir_all(root.path().join("repository/.git")).unwrap();
+        let repository = binding(
+            &root.path().join("repository"),
+            directory_digest(&root.path().join("repository")),
+        );
+        let mut input = plan_input(root.path(), &attestation());
+        input.tool_name = "native.git.status".into();
+        input.working_directory = repository.clone();
+        input.executable = binding(
+            &root.path().join("src/zen-agent-git-query"),
+            digest_bytes(&elf()),
+        );
+        input.mounts =
+            vec![
+                MountRule::new(repository, "/workspace", MountAccess::ReadOnly, None, None)
+                    .unwrap(),
+            ];
+        input.process.operation = ProcessOperationKind::ReadonlyGitQuery;
+        input.process.mode = ExecutionMode::OneShot;
+        input.process.allow_children = false;
+        input.process_session_ttl_seconds = None;
+        let git = SandboxExecutionPlan::new(input.clone()).unwrap();
+        super::validate_workspace_projection(&git).unwrap();
+        assert_eq!(
+            super::project_workspace_path(&git, git.working_directory().display_path()).unwrap(),
+            "/workspace"
+        );
+        let mut broad = input.clone();
+        broad.mounts = vec![MountRule::new(
+            broad.authorization_root.clone(),
+            "/workspace",
+            MountAccess::ReadOnly,
+            None,
+            None,
+        )
+        .unwrap()];
+        assert!(
+            super::validate_workspace_projection(&SandboxExecutionPlan::new(broad).unwrap())
+                .is_err()
+        );
+        let mut wrong_program = input.clone();
+        wrong_program.executable = binding(&root.path().join("src/tool"), digest_bytes(&elf()));
+        assert!(super::validate_workspace_projection(
+            &SandboxExecutionPlan::new(wrong_program).unwrap()
+        )
+        .is_err());
+        input.mounts.push(
+            MountRule::new(
+                input.authorization_root.clone(),
+                "/workspace/private",
+                MountAccess::ReadOnly,
+                None,
+                None,
+            )
+            .unwrap(),
+        );
+        assert!(
+            super::validate_workspace_projection(&SandboxExecutionPlan::new(input).unwrap())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn readonly_git_projection_does_not_enable_nested_shell_mounts() {
+        let root = tempfile::tempdir().unwrap();
+        write_bundle(&root.path().join("src"));
+        let mut input = plan_input(root.path(), &attestation());
+        input.mounts = vec![MountRule::new(
+            input.working_directory.clone(),
+            "/workspace",
+            MountAccess::ReadOnly,
+            None,
+            None,
+        )
+        .unwrap()];
+        let shell = SandboxExecutionPlan::new(input).unwrap();
+        assert!(super::validate_workspace_projection(&shell).is_err());
+        assert_eq!(
+            super::project_workspace_path(&shell, shell.working_directory().display_path())
+                .unwrap(),
+            "/workspace/src"
+        );
+    }
+
+    #[test]
+    fn readonly_git_projection_spec_keeps_bundle_private_and_rejects_escape() {
+        let fixture = prepared_process_session_fixture();
+        let repository = fixture.snapshot_root.join("repository");
+        std::fs::create_dir_all(repository.join(".git")).unwrap();
+        let input = fixture
+            .prepared
+            .spec_input
+            .clone()
+            .with_readonly_git_repository(&repository)
+            .unwrap();
+        assert_eq!(
+            input.workspace_root(),
+            std::fs::canonicalize(&repository).unwrap()
+        );
+        assert!(!input.bundle_root().starts_with(input.workspace_root()));
+        assert!(fixture
+            .prepared
+            .spec_input
+            .clone()
+            .with_readonly_git_repository(&fixture.snapshot_root)
+            .is_err());
+        assert!(fixture
+            .prepared
+            .spec_input
+            .clone()
+            .with_readonly_git_repository(input.bundle_root())
+            .is_err());
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir(outside.path().join(".git")).unwrap();
+        assert!(fixture
+            .prepared
+            .spec_input
+            .clone()
+            .with_readonly_git_repository(outside.path())
+            .is_err());
     }
 
     fn limits() -> ResourceLimits {
