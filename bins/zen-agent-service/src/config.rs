@@ -73,27 +73,41 @@ pub struct ResolvedServiceConfig {
 struct ValidatedFilesystemKnowledgeHitPolicy;
 
 impl KnowledgeHitPolicy for ValidatedFilesystemKnowledgeHitPolicy {
+    fn authorize_reference(
+        &self,
+        descriptor: &KnowledgeBackendDescriptor,
+        _reference: &zen_agent_domain::KnowledgeReference,
+    ) -> KnowledgeHitPolicyDecision {
+        validated_filesystem_hit_decision(descriptor)
+    }
+
     fn evaluate(
         &self,
         descriptor: &KnowledgeBackendDescriptor,
         _hit: &KnowledgeHit,
     ) -> KnowledgeHitPolicyDecision {
-        let filesystem = KnowledgeAdapterKind::new("filesystem").expect("valid adapter kind");
-        if descriptor.adapter_kind == filesystem
-            && matches!(
-                descriptor.location,
-                KnowledgeBackendLocation::FilesystemRoot(_)
-            )
-            && !descriptor.access_policy.allow_network
-            && !descriptor.access_policy.allow_local_process
-        {
-            KnowledgeHitPolicyDecision::Allow {
-                trust_tier: KnowledgeTrustTier::Reviewed,
-            }
-        } else {
-            KnowledgeHitPolicyDecision::Block {
-                reason_code: KnowledgeReasonCode::BackendTrustBlocked,
-            }
+        validated_filesystem_hit_decision(descriptor)
+    }
+}
+
+fn validated_filesystem_hit_decision(
+    descriptor: &KnowledgeBackendDescriptor,
+) -> KnowledgeHitPolicyDecision {
+    let filesystem = KnowledgeAdapterKind::new("filesystem").expect("valid adapter kind");
+    if descriptor.adapter_kind == filesystem
+        && matches!(
+            descriptor.location,
+            KnowledgeBackendLocation::FilesystemRoot(_)
+        )
+        && !descriptor.access_policy.allow_network
+        && !descriptor.access_policy.allow_local_process
+    {
+        KnowledgeHitPolicyDecision::Allow {
+            trust_tier: KnowledgeTrustTier::Reviewed,
+        }
+    } else {
+        KnowledgeHitPolicyDecision::Block {
+            reason_code: KnowledgeReasonCode::BackendTrustBlocked,
         }
     }
 }

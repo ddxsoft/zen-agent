@@ -308,6 +308,60 @@ impl KnowledgeService {
         .map_err(|_| tool_error("knowledge.timeout"))?
     }
 
+    pub(crate) async fn fetch_for_tool(
+        &self,
+        context: &zen_agent_ports::ToolExecutionContext,
+        reference: zen_agent_domain::KnowledgeReference,
+        deadline: OffsetDateTime,
+    ) -> Result<zen_agent_domain::KnowledgeDocument, zen_agent_domain::RetrievalError> {
+        let deadline = deadline.min(OffsetDateTime::now_utc() + time::Duration::seconds(5));
+        tokio::time::timeout(tool_remaining(deadline)?, async {
+            let scope = self.tool_scope(context).await?;
+            let d = self.tool_descriptor(&scope, &reference.backend_id).await?;
+            if !tool_backend_supported(&d) {
+                return Err(tool_error("knowledge.backend_unsupported"));
+            }
+            if !d.policy.enabled
+                || !self
+                    .deps
+                    .coordinator
+                    .authorizes_tool_reference(&d, &reference)
+            {
+                return Err(tool_error("knowledge.scope_denied"));
+            }
+            let retriever = match self
+                .deps
+                .registry
+                .resolve_retriever(&scope, &reference.backend_id)
+                .await
+                .map_err(|_| tool_error("knowledge.backend_unavailable"))?
+            {
+                zen_agent_ports::KnowledgeRetrieverLookup::Found(r) => r,
+                _ => return Err(tool_error("knowledge.backend_unavailable")),
+            };
+            let document = retriever
+                .fetch(reference.clone())
+                .await
+                .map_err(|e| {
+                    if e.downcast_ref::<zen_agent_domain::KnowledgeFetchError>()
+                        == Some(&zen_agent_domain::KnowledgeFetchError::ResourceChanged)
+                    {
+                        tool_error("knowledge.resource_changed")
+                    } else {
+                        tool_error("knowledge.backend_unavailable")
+                    }
+                })?
+                .ok_or_else(|| tool_error("knowledge.reference_unavailable"))?;
+            if document.citation.reference != reference {
+                return Err(tool_error("knowledge.resource_changed"));
+            }
+            crate::retrieval::knowledge_projection::validate_document(&document)?;
+            Ok(document)
+        })
+        .await
+        .map_err(|_| tool_error("knowledge.timeout"))?
+    }
+
     async fn tool_scope(
         &self,
         context: &zen_agent_ports::ToolExecutionContext,

@@ -20,6 +20,17 @@ pub enum KnowledgeHitPolicyDecision {
 }
 
 pub trait KnowledgeHitPolicy: Send + Sync {
+    /// Fetch has no search excerpt. Implementations must explicitly authorize references.
+    fn authorize_reference(
+        &self,
+        _descriptor: &KnowledgeBackendDescriptor,
+        _reference: &zen_agent_domain::KnowledgeReference,
+    ) -> KnowledgeHitPolicyDecision {
+        KnowledgeHitPolicyDecision::Block {
+            reason_code: KnowledgeReasonCode::BackendTrustBlocked,
+        }
+    }
+
     fn evaluate(
         &self,
         descriptor: &KnowledgeBackendDescriptor,

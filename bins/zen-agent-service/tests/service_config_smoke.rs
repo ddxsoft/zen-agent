@@ -208,7 +208,10 @@ async fn knowledge_config_builds_runtime_and_operator_dependencies_without_activ
         let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
         std::fs::create_dir_all(layout.profile_dir.join("knowledge"))?;
         std::fs::create_dir_all(temp.path().join("docs"))?;
-        std::fs::write(temp.path().join("docs").join("README.md"), "# Docs")?;
+        std::fs::write(
+            temp.path().join("docs").join("README.md"),
+            "# Docs\nKnowledge reference evidence.\n",
+        )?;
         std::fs::write(
             layout.profile_dir.join("knowledge").join("docs.toml"),
             r#"
@@ -250,6 +253,49 @@ prompt_retrieval = "automatic"
     );
     assert!(knowledge.operator_configured());
     assert_eq!(knowledge.operator_source_count(), 1);
+    // Exercise the production filesystem trust policy through unregistered components.
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(temp.path().to_path_buf())
+        .with_knowledge_deps(knowledge)
+        .build_app()
+        .await?;
+    let session = app.session().start_session().await?;
+    let context = zen_agent_ports::ToolExecutionContext {
+        workspace_id: session.workspace_id,
+        session_id: session.session_id,
+        task_id: uuid::Uuid::new_v4().to_string(),
+        authorization_root: session.authorization_root,
+        working_directory: session.working_directory,
+        sandbox_profile: zen_agent_domain::SandboxProfile::filesystem_read(),
+    };
+    let harness = zen_agent_app::retrieval_test_support::KnowledgeToolHarness::new(&app);
+    let now = time::OffsetDateTime::now_utc();
+    let deadline = now + time::Duration::seconds(5);
+    let result = harness
+        .search(&context, r#"{"query":"Knowledge"}"#, deadline)
+        .await?;
+    assert_eq!(result.hits.len(), 1);
+    let scope = zen_agent_app::retrieval_test_support::RetrievalScope::from_context(&context)?;
+    let prepared = zen_agent_app::retrieval_test_support::project_knowledge_search(
+        &harness.references(),
+        &scope,
+        &result,
+        65536,
+        now,
+    )?;
+    let projected = prepared.commit(now)?;
+    let document = harness
+        .fetch(
+            &context,
+            &serde_json::json!({"reference_id":projected["hits"][0]["reference_id"]}).to_string(),
+            deadline,
+            now,
+        )
+        .await?;
+    assert!(document["content"]
+        .as_str()
+        .unwrap()
+        .contains("Knowledge reference evidence"));
     Ok(())
 }
 

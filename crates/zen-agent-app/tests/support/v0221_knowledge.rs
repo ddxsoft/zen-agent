@@ -2,7 +2,7 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc, Mutex,
 };
 use time::{Duration, OffsetDateTime};
@@ -80,8 +80,23 @@ impl KnowledgeBackendRegistryPort for MutableRegistry {
         r.static_validation_errors(s).await
     }
 }
-struct AllowHits;
+struct AllowHits(Arc<AtomicBool>);
 impl KnowledgeHitPolicy for AllowHits {
+    fn authorize_reference(
+        &self,
+        d: &KnowledgeBackendDescriptor,
+        _: &KnowledgeReference,
+    ) -> KnowledgeHitPolicyDecision {
+        if !self.0.load(Ordering::SeqCst) || d.trust_policy_id.is_some() {
+            KnowledgeHitPolicyDecision::Block {
+                reason_code: KnowledgeReasonCode::BackendTrustBlocked,
+            }
+        } else {
+            KnowledgeHitPolicyDecision::Allow {
+                trust_tier: KnowledgeTrustTier::Reviewed,
+            }
+        }
+    }
     fn evaluate(
         &self,
         d: &KnowledgeBackendDescriptor,
@@ -99,6 +114,7 @@ impl KnowledgeHitPolicy for AllowHits {
     }
 }
 pub struct RetrievalFixture {
+    pub trust_allowed: Arc<AtomicBool>,
     pub temp: tempfile::TempDir,
     pub app: ZenAgentApp,
     pub harness: KnowledgeToolHarness,
@@ -154,9 +170,10 @@ impl RetrievalFixture {
                 vec![],
             ),
         ))));
+        let trust_allowed = Arc::new(AtomicBool::new(true));
         let coordinator = Arc::new(KnowledgeCoordinator::new(
             registry.clone(),
-            Arc::new(AllowHits),
+            Arc::new(AllowHits(trust_allowed.clone())),
         ));
         let app = RuntimeTestBuilder::sqlite()
             .with_workspace_root(root.clone())
@@ -184,6 +201,7 @@ impl RetrievalFixture {
         }
         let harness = KnowledgeToolHarness::new(&app);
         Ok(Self {
+            trust_allowed,
             temp,
             app,
             harness,

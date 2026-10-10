@@ -468,6 +468,18 @@ pub struct KnowledgeDocument {
     pub metadata: KnowledgeMetadata,
 }
 
+/// Optional typed fetch failure evidence; `None` retains its unavailable meaning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KnowledgeFetchError {
+    ResourceChanged,
+}
+impl fmt::Display for KnowledgeFetchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("knowledge.resource_changed")
+    }
+}
+impl std::error::Error for KnowledgeFetchError {}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KnowledgeSearchState {
     Ready,

@@ -80,6 +80,17 @@ struct BackendOutcome {
 }
 
 impl KnowledgeCoordinator {
+    pub(crate) fn authorizes_tool_reference(
+        &self,
+        descriptor: &KnowledgeBackendDescriptor,
+        reference: &zen_agent_domain::KnowledgeReference,
+    ) -> bool {
+        matches!(
+            self.hit_policy.authorize_reference(descriptor, reference),
+            super::KnowledgeHitPolicyDecision::Allow { .. }
+        )
+    }
+
     pub fn new(
         registry: Arc<dyn KnowledgeBackendRegistryPort>,
         hit_policy: Arc<dyn KnowledgeHitPolicy>,

@@ -2,6 +2,10 @@
 pub use crate::retrieval::budget::{
     WebConcurrency, WebConcurrencyLease, WebCreditBudget, WebCreditReservation, WebCreditUsage,
 };
+pub use crate::retrieval::knowledge_projection::{
+    project_knowledge_fetch, project_knowledge_search, PreparedKnowledgeProjection,
+};
+pub use crate::retrieval::knowledge_references::{KnowledgeReferenceStore, ReferenceUsage};
 pub use crate::retrieval::projection::{
     project_initial_web_fetch, project_web_fetch, project_web_search,
 };
@@ -15,6 +19,25 @@ use zen_agent_domain::RetrievalError;
 use zen_agent_ports::{CredentialPoolPort, ToolExecutionContext};
 pub struct KnowledgeToolHarness(crate::retrieval::runtime::RetrievalRuntime);
 impl KnowledgeToolHarness {
+    pub fn references(&self) -> KnowledgeReferenceStore {
+        self.0.references.clone()
+    }
+    pub async fn fetch(
+        &self,
+        context: &ToolExecutionContext,
+        input: &str,
+        deadline: time::OffsetDateTime,
+        now: time::OffsetDateTime,
+    ) -> Result<serde_json::Value, RetrievalError> {
+        self.0
+            .fetch_knowledge(
+                context,
+                serde_json::from_str(input).map_err(|_| zen_agent_domain::invalid_argument())?,
+                deadline,
+                now,
+            )
+            .await
+    }
     pub fn new(app: &crate::ZenAgentApp) -> Self {
         Self(crate::retrieval::runtime::RetrievalRuntime::new(
             app.architecture().retrieval_knowledge_service(),
