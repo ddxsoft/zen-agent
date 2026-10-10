@@ -991,6 +991,10 @@ pub(crate) struct RuntimeArchitecture {
 
 #[allow(dead_code)]
 impl RuntimeArchitecture {
+    pub(crate) fn retrieval_knowledge_service(&self) -> Arc<KnowledgeService> {
+        self.services.knowledge.clone()
+    }
+
     pub(crate) fn new(
         handles: RuntimeDependencyHandles,
         options: RuntimeOptions,

@@ -236,6 +236,118 @@ impl KnowledgePromptOutcome {
 }
 
 impl KnowledgeService {
+    pub(crate) async fn search_for_tool(
+        &self,
+        context: &zen_agent_ports::ToolExecutionContext,
+        input: crate::retrieval::contract::KnowledgeToolSearchInput,
+        deadline: OffsetDateTime,
+    ) -> Result<KnowledgeSearchResponse, zen_agent_domain::RetrievalError> {
+        input.validate()?;
+        let deadline = deadline.min(OffsetDateTime::now_utc() + time::Duration::seconds(5));
+        let remaining = tool_remaining(deadline)?;
+        tokio::time::timeout(remaining, async {
+            let scope = self.tool_scope(context).await?;
+            let mut selected = Vec::new();
+            if input.backend_ids.is_empty() {
+                let descriptors = self
+                    .deps
+                    .registry
+                    .list_descriptors(&scope)
+                    .await
+                    .map_err(|_| tool_error("knowledge.backend_unavailable"))?;
+                for descriptor in descriptors {
+                    if scope.allowed_backend_ids().contains(&descriptor.backend_id)
+                        && tool_backend_supported(&descriptor)
+                    {
+                        selected.push(descriptor.backend_id);
+                    }
+                }
+                selected.sort();
+                selected.dedup();
+            } else {
+                for raw in &input.backend_ids {
+                    let id = KnowledgeBackendId::new(raw.clone())
+                        .map_err(|_| zen_agent_domain::invalid_argument())?;
+                    let descriptor = self.tool_descriptor(&scope, &id).await?;
+                    if !tool_backend_supported(&descriptor) {
+                        return Err(tool_error("knowledge.backend_unsupported"));
+                    }
+                    selected.push(id);
+                }
+            }
+            // Empty selection must not let the coordinator reselect unsupported backends.
+            let scope = KnowledgeRequestScope::from_trusted_context(
+                scope.workspace_id().clone(),
+                scope.authorization_root().to_path_buf(),
+                scope.session_id().cloned(),
+                KnowledgeRequestOrigin::Prompt,
+                selected.clone(),
+            )
+            .map_err(|_| tool_error("knowledge.scope_denied"))?;
+            self.search_in_scope(
+                scope,
+                KnowledgeOperatorSearchRequest {
+                    query_text: input.query,
+                    backend_ids: selected,
+                    source_ids: input
+                        .source_ids
+                        .into_iter()
+                        .map(KnowledgeSourceId::new)
+                        .collect::<anyhow::Result<_>>()
+                        .map_err(|_| zen_agent_domain::invalid_argument())?,
+                    metadata_filter: KnowledgeMetadata::empty(),
+                    top_k: input.top_k,
+                    token_budget: input.token_budget,
+                    deadline,
+                },
+            )
+            .await
+            .map_err(|_| tool_error("knowledge.backend_unavailable"))
+        })
+        .await
+        .map_err(|_| tool_error("knowledge.timeout"))?
+    }
+
+    async fn tool_scope(
+        &self,
+        context: &zen_agent_ports::ToolExecutionContext,
+    ) -> Result<KnowledgeRequestScope, zen_agent_domain::RetrievalError> {
+        let id = SessionId(
+            uuid::Uuid::parse_str(&context.session_id)
+                .map_err(|_| tool_error("knowledge.scope_denied"))?,
+        );
+        let scope = self
+            .resolve_scope(&id, KnowledgeRequestOrigin::Prompt)
+            .await
+            .map_err(|_| tool_error("knowledge.scope_denied"))?;
+        if scope.workspace_id().0 != context.workspace_id
+            || scope.authorization_root() != context.authorization_root
+        {
+            return Err(tool_error("knowledge.scope_denied"));
+        }
+        Ok(scope)
+    }
+    async fn tool_descriptor(
+        &self,
+        scope: &KnowledgeRequestScope,
+        id: &KnowledgeBackendId,
+    ) -> Result<zen_agent_domain::KnowledgeBackendDescriptor, zen_agent_domain::RetrievalError>
+    {
+        if !scope.allowed_backend_ids().contains(id) {
+            return Err(tool_error("knowledge.scope_denied"));
+        }
+        match self
+            .deps
+            .registry
+            .inspect_descriptor(scope, id)
+            .await
+            .map_err(|_| tool_error("knowledge.backend_unavailable"))?
+        {
+            KnowledgeDescriptorLookup::Found(d) if d.backend_id == *id => Ok(d),
+            _ => Err(tool_error("knowledge.scope_denied")),
+        }
+    }
+
     pub(crate) fn new(deps: KnowledgeServiceDeps) -> Self {
         Self { deps }
     }
@@ -819,6 +931,29 @@ impl KnowledgeService {
         )
         .map_err(|_| service_error(KnowledgeServiceErrorKind::InvalidArgument))
     }
+}
+
+fn tool_error(reason: &'static str) -> zen_agent_domain::RetrievalError {
+    zen_agent_domain::RetrievalError::new(reason)
+}
+fn tool_remaining(
+    deadline: OffsetDateTime,
+) -> Result<std::time::Duration, zen_agent_domain::RetrievalError> {
+    let left = deadline - OffsetDateTime::now_utc();
+    if left <= time::Duration::ZERO {
+        return Err(tool_error("knowledge.timeout"));
+    }
+    left.try_into().map_err(|_| tool_error("knowledge.timeout"))
+}
+fn tool_backend_supported(d: &zen_agent_domain::KnowledgeBackendDescriptor) -> bool {
+    matches!(d.location, KnowledgeBackendLocation::FilesystemRoot(_))
+        && d.adapter_kind.as_str() == "filesystem"
+        && !d.access_policy.allow_network
+        && !d.access_policy.allow_local_process
+        && d.credential_refs.is_empty()
+        && d.capabilities.keyword
+        && d.capabilities.fetch
+        && d.capabilities.citations
 }
 
 fn parse_backend_id(raw: String) -> Result<KnowledgeBackendId, KnowledgeServiceError> {

@@ -13,6 +13,24 @@ use std::sync::Arc;
 use zen_agent_core::WebRetrievalProfileConfig;
 use zen_agent_domain::RetrievalError;
 use zen_agent_ports::{CredentialPoolPort, ToolExecutionContext};
+pub struct KnowledgeToolHarness(crate::retrieval::runtime::RetrievalRuntime);
+impl KnowledgeToolHarness {
+    pub fn new(app: &crate::ZenAgentApp) -> Self {
+        Self(crate::retrieval::runtime::RetrievalRuntime::new(
+            app.architecture().retrieval_knowledge_service(),
+        ))
+    }
+    pub async fn search(
+        &self,
+        context: &ToolExecutionContext,
+        input: &str,
+        deadline: time::OffsetDateTime,
+    ) -> Result<crate::KnowledgeSearchResponse, RetrievalError> {
+        let input =
+            serde_json::from_str(input).map_err(|_| zen_agent_domain::invalid_argument())?;
+        self.0.search_knowledge(context, input, deadline).await
+    }
+}
 pub fn issue_snapshot_cursor(
     store: &WebSnapshotStore,
     scope: &RetrievalScope,
