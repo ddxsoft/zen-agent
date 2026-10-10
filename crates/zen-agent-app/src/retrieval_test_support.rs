@@ -2,10 +2,32 @@
 pub use crate::retrieval::budget::{
     WebConcurrency, WebConcurrencyLease, WebCreditBudget, WebCreditReservation, WebCreditUsage,
 };
+pub use crate::retrieval::snapshots::{
+    PagePosition, PreparedSnapshot, RetrievalScope, SnapshotId, SnapshotUsage, SnapshotView,
+    WebSnapshotStore,
+};
 use std::sync::Arc;
 use zen_agent_core::WebRetrievalProfileConfig;
 use zen_agent_domain::RetrievalError;
 use zen_agent_ports::{CredentialPoolPort, ToolExecutionContext};
+pub fn issue_snapshot_cursor(
+    store: &WebSnapshotStore,
+    scope: &RetrievalScope,
+    id: &str,
+    page: usize,
+    offset: usize,
+    now: time::OffsetDateTime,
+) -> Result<String, RetrievalError> {
+    store.issue_cursor(
+        scope,
+        id,
+        PagePosition {
+            page_index: page,
+            offset_bytes: offset,
+        },
+        now,
+    )
+}
 
 pub async fn check_web_admission(
     profile: Option<WebRetrievalProfileConfig>,
