@@ -16,6 +16,12 @@ pub struct SandboxProfile {
 }
 
 impl SandboxProfile {
+    pub fn web_retrieval() -> Self {
+        Self {
+            name: "WEB_RETRIEVAL".to_owned(),
+            capabilities: vec![SandboxCapability::Network],
+        }
+    }
     pub fn no_external_access() -> Self {
         Self {
             name: "NO_EXTERNAL_ACCESS".to_owned(),

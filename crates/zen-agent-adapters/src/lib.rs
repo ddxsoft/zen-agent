@@ -54,6 +54,10 @@ mod policy;
 mod sandbox;
 #[cfg(feature = "full")]
 mod tools;
+#[cfg(feature = "full")]
+mod web;
+#[cfg(feature = "full")]
+pub use web::{normalize_web_url, ValidatedWebConfig};
 
 #[cfg(feature = "full")]
 use zen_agent_domain::WorkspaceId;

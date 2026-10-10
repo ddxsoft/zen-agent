@@ -6457,6 +6457,7 @@ dependencies = [
  "time",
  "tokio",
  "toml",
+ "url",
  "uuid",
  "windows-sys 0.61.2",
  "zen-agent-core",

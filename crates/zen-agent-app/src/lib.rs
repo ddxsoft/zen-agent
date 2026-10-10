@@ -1,4 +1,6 @@
 mod retrieval;
+#[doc(hidden)]
+pub mod retrieval_test_support;
 mod app;
 mod autonomy;
 mod channel;

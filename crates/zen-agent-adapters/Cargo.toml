@@ -22,6 +22,7 @@ channels = [
   "dep:zen-agent-ports",
 ]
 full = [
+  "dep:url",
   "channels",
   "dep:ed25519-dalek",
   "dep:keyring",
@@ -41,6 +42,7 @@ full = [
 ]
 
 [dependencies]
+url = { workspace = true, optional = true }
 gix-config = { version = "=0.61.0", default-features = false, optional = true }
 gix-index = { version = "=0.56.0", default-features = false, optional = true }
 gix-hash = { version = "=0.27.0", default-features = false, features = ["sha1"], optional = true }

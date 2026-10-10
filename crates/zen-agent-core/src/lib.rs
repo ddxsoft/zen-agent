@@ -1,6 +1,7 @@
 mod compression;
 mod deployment_ingress;
 mod local_profile;
+pub use local_profile::WebRetrievalProfileConfig;
 
 pub use compression::{
     compress_transcript_for_context, ContextCompressionDecision, ContextCompressionPolicy,

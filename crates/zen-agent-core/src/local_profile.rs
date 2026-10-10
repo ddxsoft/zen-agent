@@ -84,6 +84,8 @@ pub struct LocalProfileLayout {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceProfileConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_retrieval: Option<WebRetrievalProfileConfig>,
     pub bind_address: String,
     pub database_url: Option<String>,
     pub workspace_root: Option<String>,
@@ -192,6 +194,53 @@ pub struct SandboxProfileConfig {
     pub host_elevation: Option<HostElevationProfileConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub readonly_git: Option<ReadonlyGitWorkloadProfileConfig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WebRetrievalProfileConfig {
+    pub enabled: bool,
+    pub provider: String,
+    pub credential_ref: String,
+    pub allow_advanced: bool,
+    pub session_credit_limit: u32,
+    pub runtime_credit_limit: u32,
+    pub request_timeout_secs: u64,
+    pub connect_timeout_secs: u64,
+    pub max_response_bytes: u64,
+}
+impl Default for WebRetrievalProfileConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            provider: "tavily".to_owned(),
+            credential_ref: String::new(),
+            allow_advanced: false,
+            session_credit_limit: 20,
+            runtime_credit_limit: 200,
+            request_timeout_secs: 30,
+            connect_timeout_secs: 5,
+            max_response_bytes: 2097152,
+        }
+    }
+}
+impl WebRetrievalProfileConfig {
+    pub fn validate(&self) -> Result<()> {
+        if self.provider != "tavily"
+            || !(1..=20).contains(&self.session_credit_limit)
+            || !(1..=200).contains(&self.runtime_credit_limit)
+            || !(1..=30).contains(&self.request_timeout_secs)
+            || !(1..=5).contains(&self.connect_timeout_secs)
+            || !(1..=2097152).contains(&self.max_response_bytes)
+        {
+            anyhow::bail!("web.configuration_invalid");
+        }
+        if self.enabled || !self.credential_ref.is_empty() {
+            zen_agent_domain::CredentialReference::new(self.credential_ref.clone())
+                .map_err(|_| anyhow::anyhow!("web.configuration_invalid"))?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -371,6 +420,9 @@ pub enum ResolvedApprovalEnablement {
 
 impl ServiceProfileConfig {
     pub fn validate_security(&self) -> Result<()> {
+        if let Some(web) = &self.web_retrieval {
+            web.validate()?;
+        }
         if let Some(sandbox) = &self.sandbox {
             validate_sandbox_profile(sandbox)?;
         }
@@ -1100,6 +1152,7 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
     write_json_if_missing(
         &layout.service_config_path,
         &ServiceProfileConfig {
+            web_retrieval: None,
             bind_address: DEFAULT_BIND_ADDRESS.to_owned(),
             database_url: None,
             workspace_root: None,
