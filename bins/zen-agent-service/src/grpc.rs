@@ -901,6 +901,10 @@ impl ControlPlaneGrpc {
             }
         }
         let mcp_client = Arc::new(McpClientRouter::new(routes)?);
+        let web_retrieval = crate::web_retrieval::runtime_deps(
+            config.web_retrieval.as_ref(),
+            credential_pool.clone(),
+        )?;
         let mut app_builder = RuntimeBuilder::sqlite_defaults()
             .with_database_url(&config.database_url)
             .with_sqlite_runtime_state_store(provider_profiles.clone())
@@ -925,7 +929,7 @@ impl ControlPlaneGrpc {
                 ),
                 batch_limit: config.session_skill_cleanup_batch_limit,
             })
-            .with_credential_pool(credential_pool)
+            .with_credential_pool(credential_pool.clone())
             .with_mcp_client(mcp_client)
             .with_mcp_operator_store(Arc::new(provider_profiles.clone()))
             .with_mcp_operator_config_catalog(mcp_operator_config_catalog)
@@ -948,6 +952,9 @@ impl ControlPlaneGrpc {
                     sandbox: sandbox.clone(),
                     approval: approval.clone(),
                 });
+        }
+        if let Some(deps) = web_retrieval {
+            app_builder = app_builder.with_web_retrieval_deps(deps);
         }
         if let Some(registration) = constrained_descriptor {
             app_builder = app_builder.with_constrained_process_descriptor_for_test(registration);

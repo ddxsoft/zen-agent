@@ -492,6 +492,7 @@ impl TaskService {
                     sandbox_profile_name: action.sandbox_profile_name,
                     completion_mode: action.completion_mode,
                     provider_tool_call_id: action.provider_tool_call_id,
+                    web_approval_binding: action.web_approval_binding,
                     mcp_approval_binding_digest: action.mcp_approval_binding_digest,
                 });
             if approval.approval_state == ApprovalRequestState::Approved
@@ -574,7 +575,15 @@ impl TaskService {
             }
         };
 
-        if approval.approval_state == ApprovalRequestState::Approved && input.remember_for_profile {
+        if approval.approval_state == ApprovalRequestState::Approved
+            && input.remember_for_profile
+            && !parse_policy_tool_approval_action(&approval.requested_action)?.is_some_and(|a| {
+                matches!(
+                    a.tool_name.as_str(),
+                    "native.web.search" | "native.web.fetch"
+                )
+            })
+        {
             if let Some(pattern_key) = approval.approval_pattern_key.clone() {
                 self.deps
                     .approvals
@@ -608,6 +617,7 @@ impl TaskService {
                 sandbox_profile_name: action.sandbox_profile_name,
                 completion_mode: action.completion_mode,
                 provider_tool_call_id: action.provider_tool_call_id,
+                web_approval_binding: action.web_approval_binding,
                 mcp_approval_binding_digest: action.mcp_approval_binding_digest,
             });
 
@@ -848,6 +858,7 @@ impl TaskService {
                 sandbox_profile_name: action.sandbox_profile_name,
                 completion_mode: action.completion_mode,
                 provider_tool_call_id: action.provider_tool_call_id,
+                web_approval_binding: action.web_approval_binding,
                 mcp_approval_binding_digest: action.mcp_approval_binding_digest,
             });
         Ok(ApprovalResponseResolution {
@@ -3408,7 +3419,11 @@ impl ApprovalCommands for TaskService {
             &input.input_json,
         );
         let is_mcp_mutation = input.mcp_approval_binding_digest.is_some();
-        let remembered = if is_mcp_mutation {
+        let remembered = if is_mcp_mutation
+            || matches!(
+                input.tool_name.as_str(),
+                "native.web.search" | "native.web.fetch"
+            ) {
             Vec::new()
         } else {
             self.deps
@@ -3462,6 +3477,7 @@ impl ApprovalCommands for TaskService {
 
         let now = OffsetDateTime::now_utc();
         let mut requested_action = serde_json::json!({
+            "web_approval_binding": input.web_approval_binding,
             "kind": "policy_tool_approval",
             "tool_name": input.tool_name,
             "input_json": input.input_json,

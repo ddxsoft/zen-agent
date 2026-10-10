@@ -100,6 +100,7 @@ use crate::{
 
 #[derive(Clone)]
 pub(crate) struct ToolServiceDeps {
+    pub retrieval: Arc<dyn crate::retrieval::runtime::RetrievalToolRuntime>,
     pub readonly_git_runtime: Option<Arc<crate::app::readonly_git_runtime::ReadonlyGitRuntime>>,
     pub registry: Arc<dyn ToolRegistryPort>,
     pub executor: Arc<dyn ToolExecutorPort>,
@@ -139,6 +140,21 @@ impl ToolService {
 
     pub(crate) const fn service_name(&self) -> &'static str {
         "tool"
+    }
+
+    async fn retrieval_visible_capabilities(&self) -> Vec<String> {
+        let mut capabilities = runtime_visible_tool_sandbox_capabilities();
+        if self
+            .deps
+            .retrieval
+            .availability(&self.deps.workspace_root, None)
+            .await
+            .0
+            == zen_agent_domain::ToolAvailability::Available
+        {
+            capabilities.push("network".into());
+        }
+        capabilities
     }
 
     pub(crate) fn dependency_count(&self) -> usize {
@@ -828,6 +844,18 @@ impl ToolService {
         &self,
     ) -> Result<(Vec<ToolSpec>, Vec<ToolRegistryConflict>)> {
         let mut registry_tools = self.deps.registry.list_tools(ToolSpecQuery::all()).await?;
+        let (web, knowledge) = self
+            .deps
+            .retrieval
+            .availability(&self.deps.workspace_root, None)
+            .await;
+        for tool in &mut registry_tools {
+            match tool.name.as_str() {
+                "native.web.search" | "native.web.fetch" => tool.availability = web.clone(),
+                "knowledge.search" | "knowledge.fetch" => tool.availability = knowledge.clone(),
+                _ => {}
+            }
+        }
         let git_ready = if let (Some(runtime), Some(handoff)) = (
             &self.deps.readonly_git_runtime,
             &self.deps.scoped_approval_handoff,
@@ -869,6 +897,26 @@ impl ToolService {
         session: &zen_agent_domain::SessionRecord,
     ) -> Result<Vec<ToolSpec>> {
         let mut tools = self.list_registry_tools_merged().await?;
+        let context = ToolExecutionContext {
+            workspace_id: session.workspace_id.clone(),
+            session_id: session.session_id.0.to_string(),
+            task_id: "readiness".into(),
+            authorization_root: session.authorization_root.clone(),
+            working_directory: session.working_directory.clone(),
+            sandbox_profile: zen_agent_domain::SandboxProfile::filesystem_read(),
+        };
+        let (web, knowledge) = self
+            .deps
+            .retrieval
+            .availability(&session.authorization_root, Some(&context))
+            .await;
+        for tool in &mut tools {
+            match tool.name.as_str() {
+                "native.web.search" | "native.web.fetch" => tool.availability = web.clone(),
+                "knowledge.search" | "knowledge.fetch" => tool.availability = knowledge.clone(),
+                _ => {}
+            }
+        }
         if let Some(reader) = &self.deps.mcp_catalog_registry {
             let configs = reader
                 .trusted_stdio_configs(&WorkspaceId(session.workspace_id.clone()))
@@ -960,7 +1008,7 @@ impl ToolService {
                     }
                 },
                 model_supports_tools: self.deps.model_supports_tools,
-                sandbox_capabilities: runtime_visible_tool_sandbox_capabilities(),
+                sandbox_capabilities: self.retrieval_visible_capabilities().await,
                 ..VisibleToolResolverContext::default()
             },
         ))
@@ -981,7 +1029,7 @@ impl ToolService {
                     }
                 },
                 model_supports_tools: self.deps.model_supports_tools,
-                sandbox_capabilities: runtime_visible_tool_sandbox_capabilities(),
+                sandbox_capabilities: self.retrieval_visible_capabilities().await,
                 ..VisibleToolResolverContext::default()
             },
         ))
@@ -1459,6 +1507,7 @@ impl ToolService {
                             next_sequence_no,
                             None,
                             Some(continuation),
+                            None,
                         )
                         .await?;
                     Ok(self.tool_execution_result_to_call_outcome(outcome))
@@ -1561,10 +1610,36 @@ impl ToolService {
                 mcp_input_digest = Some(metadata.input_digest);
                 mcp_approval_expires_at = Some(metadata.expires_at);
             }
+            let web_approval_binding = if matches!(
+                tool_prompt.requested_tool_name.as_str(),
+                "native.web.search" | "native.web.fetch"
+            ) {
+                let context = ToolExecutionContext {
+                    workspace_id: session.workspace_id.clone(),
+                    session_id: session.session_id.0.to_string(),
+                    task_id: executing_task.task_id.0.to_string(),
+                    authorization_root: session.authorization_root.clone(),
+                    working_directory: session.working_directory.clone(),
+                    sandbox_profile: zen_agent_domain::SandboxProfile::web_retrieval(),
+                };
+                Some(
+                    self.deps
+                        .retrieval
+                        .approval_binding(
+                            &context,
+                            &tool_prompt.requested_tool_name,
+                            &approval_input_json,
+                        )
+                        .await?,
+                )
+            } else {
+                None
+            };
             return match self
                 .deps
                 .approvals
                 .request_policy_tool_approval(PolicyToolApprovalRequest {
+                    web_approval_binding,
                     session: session.clone(),
                     task: executing_task.clone(),
                     tool_name: tool_prompt.requested_tool_name.clone(),
@@ -1598,6 +1673,7 @@ impl ToolService {
                             next_sequence_no,
                             None,
                             None,
+                            None,
                         )
                         .await?;
                     Ok(self.tool_execution_result_to_call_outcome(outcome))
@@ -1618,6 +1694,7 @@ impl ToolService {
                 tool_prompt,
                 policy_decision,
                 next_sequence_no,
+                None,
                 None,
                 None,
             )
@@ -1772,6 +1849,7 @@ impl ToolService {
         sequence_start: i64,
         mcp_mutation_audit: Option<McpMutationExecutionAuditContext>,
         scoped_process_continuation: Option<PreparedSandboxContinuation>,
+        web_approval_binding: Option<crate::retrieval::admission::WebApprovalBinding>,
     ) -> Result<RegisteredToolExecutionResult> {
         let _tool_phase = match &turn_context {
             Some(context) => Some(context.enter_phase(TurnPhase::Tool)?),
@@ -2037,14 +2115,36 @@ impl ToolService {
                 },
                 backend: Some(tool_spec.backend.clone()),
             };
-            let safety = self.deps.executor.cancellation_safety(&request);
-            match &turn_context {
-                Some(context) => (
-                    await_tool_execution(context, safety, self.deps.executor.execute_tool(request))
+            if matches!(
+                request.tool_name.as_str(),
+                "native.web.search" | "native.web.fetch" | "knowledge.search" | "knowledge.fetch"
+            ) {
+                (
+                    self.deps
+                        .retrieval
+                        .execute_retrieval_tool(
+                            request,
+                            &tool_call.tool_call_id.0.to_string(),
+                            web_approval_binding.as_ref(),
+                            turn_context.as_ref(),
+                        )
                         .await,
                     Vec::new(),
-                ),
-                None => (self.deps.executor.execute_tool(request).await, Vec::new()),
+                )
+            } else {
+                let safety = self.deps.executor.cancellation_safety(&request);
+                match &turn_context {
+                    Some(context) => (
+                        await_tool_execution(
+                            context,
+                            safety,
+                            self.deps.executor.execute_tool(request),
+                        )
+                        .await,
+                        Vec::new(),
+                    ),
+                    None => (self.deps.executor.execute_tool(request).await, Vec::new()),
+                }
             }
         };
         if turn_context
@@ -3581,6 +3681,7 @@ impl ToolRuntime for ToolService {
             input.sequence_start,
             mcp_mutation_audit,
             input.scoped_process_continuation,
+            input.web_approval_binding,
         )
         .await
     }

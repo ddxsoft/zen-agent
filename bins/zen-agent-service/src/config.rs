@@ -33,6 +33,7 @@ use zen_agent_ports::KnowledgeCheckStorePort;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedServiceConfig {
+    pub web_retrieval: Option<zen_agent_core::WebRetrievalProfileConfig>,
     pub bind_address: SocketAddr,
     pub database_url: String,
     pub profile_dir: PathBuf,
@@ -831,6 +832,7 @@ pub fn resolve_service_config(
     )?)?;
 
     Ok(ResolvedServiceConfig {
+        web_retrieval: profile.as_ref().and_then(|p| p.web_retrieval.clone()),
         bind_address,
         database_url,
         profile_dir,

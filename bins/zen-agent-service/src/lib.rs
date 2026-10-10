@@ -7,6 +7,7 @@ pub mod integration_test;
 #[doc(hidden)]
 pub mod m6_approval_count;
 pub mod scheduler;
+mod web_retrieval;
 
 use anyhow::Result;
 use std::future::pending;
@@ -21,6 +22,7 @@ use crate::config::ResolvedServiceConfig;
 
 pub async fn run(addr: SocketAddr) -> Result<()> {
     run_with_config(ResolvedServiceConfig {
+        web_retrieval: None,
         bind_address: addr,
         database_url: config::default_database_url(),
         profile_dir: config::default_profile_dir(),
@@ -100,6 +102,7 @@ where
     run_with_listener_config_shutdown(
         listener,
         ResolvedServiceConfig {
+            web_retrieval: None,
             bind_address: "127.0.0.1:0".parse().expect("valid addr"),
             database_url: config::default_database_url(),
             profile_dir: config::default_profile_dir(),
@@ -177,6 +180,7 @@ where
     grpc::serve_with_listener_shutdown_and_config(
         listener,
         ResolvedServiceConfig {
+            web_retrieval: None,
             bind_address: "127.0.0.1:0".parse().expect("valid addr"),
             database_url,
             profile_dir: config::default_profile_dir(),

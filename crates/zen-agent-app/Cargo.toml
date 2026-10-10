@@ -44,6 +44,7 @@ zen-agent-ports = { path = "../zen-agent-ports" }
 zen-agent-sandbox-init = { path = "../../bins/zen-agent-sandbox-init" }
 
 [dev-dependencies]
+zen-agent-adapters = { path = "../zen-agent-adapters", features = ["web-test-fixture"] }
 sqlx.workspace = true
 anyhow.workspace = true
 base64.workspace = true

@@ -530,6 +530,10 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
             "native.fs.glob",
             "native.fs.grep",
             "native.shell.run",
+            "native.web.search",
+            "native.web.fetch",
+            "knowledge.search",
+            "knowledge.fetch",
             "native.fs.edit",
             "native.fs.patch",
             "native.git.status",
@@ -559,6 +563,10 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
             "native.fs.glob",
             "native.fs.grep",
             "native.shell.run",
+            "native.web.search",
+            "native.web.fetch",
+            "knowledge.search",
+            "knowledge.fetch",
             "native.fs.edit",
             "native.fs.patch",
             "native.git.status",
@@ -613,7 +621,7 @@ async fn runtime_registry_uses_composite_registry_without_normal_conflicts() -> 
     assert!(conflicts.is_empty());
 
     let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
-    assert_eq!(tools.len(), 17);
+    assert_eq!(tools.len(), 21);
     assert!(tools
         .iter()
         .any(|tool| tool.source.as_str() == "static_builtin"));
@@ -691,7 +699,7 @@ async fn runtime_exposes_tool_diagnostics_with_visibility_and_metadata() -> Resu
 
     let diagnostics = service.diagnostics().inspect_tool_diagnostics().await?;
 
-    assert_eq!(diagnostics.registered_tool_count, 17);
+    assert_eq!(diagnostics.registered_tool_count, 21);
     assert_eq!(diagnostics.visible_tool_count, 11);
     assert_eq!(diagnostics.conflict_count, 0);
     assert_eq!(
@@ -700,10 +708,12 @@ async fn runtime_exposes_tool_diagnostics_with_visibility_and_metadata() -> Resu
             "core",
             "filesystem",
             "git",
+            "knowledge",
             "legacy",
             "memory",
             "shell",
             "skill.discovery",
+            "web",
         ]
     );
     let fs_read = diagnostics
@@ -775,7 +785,7 @@ async fn runtime_can_resolve_visible_mcp_tools_from_composite_registry() -> Resu
 
     let diagnostics = service.diagnostics().inspect_tool_diagnostics().await?;
 
-    assert_eq!(diagnostics.registered_tool_count, 9);
+    assert_eq!(diagnostics.registered_tool_count, 13);
     let mcp = diagnostics
         .tools
         .iter()

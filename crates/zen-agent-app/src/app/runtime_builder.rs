@@ -94,6 +94,26 @@ pub struct RuntimeKnowledgeDeps {
 }
 
 #[derive(Clone)]
+pub struct RuntimeWebRetrievalDeps {
+    pub(crate) config: zen_agent_adapters::ValidatedWebConfig,
+    pub(crate) port: Arc<dyn zen_agent_ports::WebRetrievalPort>,
+    pub(crate) credentials: Arc<dyn CredentialPoolPort>,
+}
+impl RuntimeWebRetrievalDeps {
+    pub fn new(
+        config: zen_agent_adapters::ValidatedWebConfig,
+        port: Arc<dyn zen_agent_ports::WebRetrievalPort>,
+        credentials: Arc<dyn CredentialPoolPort>,
+    ) -> Self {
+        Self {
+            config,
+            port,
+            credentials,
+        }
+    }
+}
+
+#[derive(Clone)]
 pub struct RuntimeSessionSkillDeps {
     pub proposal_store: Arc<dyn SkillAttachmentProposalStorePort>,
     pub state_store: Arc<dyn SessionSkillStateStorePort>,
@@ -270,6 +290,7 @@ pub struct RuntimeDependencyConfig {
     session_skill_prompt_inheritance_enabled: Option<bool>,
     session_skill_maintenance_policy: Option<crate::SessionSkillMaintenancePolicy>,
     knowledge: Option<RuntimeKnowledgeDeps>,
+    web_retrieval: Option<RuntimeWebRetrievalDeps>,
     session_skills: Option<RuntimeSessionSkillDeps>,
     sqlite_runtime_state_store: Option<SqliteRuntimeStateStore>,
     sandbox_runtime_bootstrap: Option<SandboxRuntimeBootstrapConfig>,
@@ -397,6 +418,11 @@ impl RuntimeBuilder {
 
     pub fn with_knowledge_deps(mut self, deps: RuntimeKnowledgeDeps) -> Self {
         self.config.knowledge = Some(deps);
+        self
+    }
+
+    pub fn with_web_retrieval_deps(mut self, deps: RuntimeWebRetrievalDeps) -> Self {
+        self.config.web_retrieval = Some(deps);
         self
     }
 
@@ -1123,6 +1149,7 @@ impl RuntimeBuilder {
                 .session_skill_maintenance_policy
                 .unwrap_or_default(),
             knowledge: self.config.knowledge,
+            web_retrieval: self.config.web_retrieval,
             session_skill_deps: self.config.session_skills,
             sqlite_runtime_state_store: self.config.sqlite_runtime_state_store,
             ..RuntimeOptions::default()

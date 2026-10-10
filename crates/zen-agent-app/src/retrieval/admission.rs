@@ -9,6 +9,14 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{CredentialLookupRequest, CredentialPoolPort, ToolExecutionContext};
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WebApprovalBinding {
+    pub config_digest: String,
+    pub input_digest: String,
+    pub expires_at: time::OffsetDateTime,
+}
+
 pub(crate) struct WebAdmission {
     profile: Option<WebRetrievalProfileConfig>,
     credentials: Arc<dyn CredentialPoolPort>,
@@ -116,7 +124,15 @@ impl WebAdmission {
             return Err(RetrievalError::new("web.credential_missing"));
         }
         Ok(AdmittedWebInput {
-            config_digest: digest(config.profile())?,
+            config_digest: digest(&(
+                config.profile(),
+                metadata.credential_ref,
+                metadata.kind,
+                metadata.scope,
+                metadata.source,
+                metadata.state,
+                metadata.rotation_hint,
+            ))?,
             input_digest: digest(&input)?,
             estimated_credits,
             context: context.clone(),
@@ -129,6 +145,31 @@ fn digest(value: &impl serde::Serialize) -> Result<String, RetrievalError> {
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 impl AdmittedWebInput {
+    pub(crate) fn binding(&self, now: time::OffsetDateTime) -> WebApprovalBinding {
+        WebApprovalBinding {
+            config_digest: self.config_digest.clone(),
+            input_digest: self.input_digest.clone(),
+            expires_at: now + time::Duration::minutes(15),
+        }
+    }
+    pub(crate) fn verify_binding(
+        &self,
+        binding: Option<&WebApprovalBinding>,
+        now: time::OffsetDateTime,
+    ) -> Result<(), RetrievalError> {
+        let binding = binding.ok_or_else(|| RetrievalError::new("web.approval_required"))?;
+        if binding.expires_at <= now || binding.expires_at > now + time::Duration::minutes(15) {
+            return Err(RetrievalError::new("web.approval_expired"));
+        }
+        if binding.config_digest != self.config_digest || binding.input_digest != self.input_digest
+        {
+            return Err(RetrievalError::new("web.approval_changed"));
+        }
+        Ok(())
+    }
+    pub(crate) fn input(&self) -> &RetrievalToolInput {
+        &self.input
+    }
     pub(crate) fn reserve_credits(
         &self,
         budget: &super::budget::WebCreditBudget,

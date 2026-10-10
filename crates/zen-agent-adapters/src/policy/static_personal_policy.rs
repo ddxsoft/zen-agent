@@ -16,6 +16,8 @@ impl StaticPersonalPolicyEvaluator {
 impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
     async fn evaluate_tool_request(&self, request: ToolPolicyRequest) -> Result<PolicyDecision> {
         let decision = match request.tool_name.as_str() {
+            "native.web.search" | "native.web.fetch" => PolicyDecision::require_approval_with_sandbox(&request.tool_name, "external retrieval with provider usage", "WEB_RETRIEVAL"),
+            "knowledge.search" | "knowledge.fetch" => PolicyDecision::allow_with_sandbox(&request.tool_name, "session-scoped filesystem knowledge", "WORKSPACE_READ"),
             "native.echo" => {
                 PolicyDecision::allow(&request.tool_name, "native high-frequency tool")
             }

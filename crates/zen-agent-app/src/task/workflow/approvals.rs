@@ -6,6 +6,7 @@ use crate::task::snapshot::ApprovalRequestSnapshot;
 
 #[derive(Debug, Clone)]
 pub(crate) struct PolicyToolApprovalAction {
+    pub(crate) web_approval_binding: Option<crate::retrieval::admission::WebApprovalBinding>,
     pub(crate) tool_name: String,
     pub(crate) input_json: String,
     pub(crate) estimated_tool_units: u32,
@@ -73,6 +74,11 @@ pub(crate) fn parse_policy_tool_approval_action(
         .map(ToOwned::to_owned);
 
     Ok(Some(PolicyToolApprovalAction {
+        web_approval_binding: value
+            .get("web_approval_binding")
+            .filter(|v| !v.is_null())
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()?,
         tool_name: tool_name.to_owned(),
         input_json: input_json.to_owned(),
         estimated_tool_units: estimated_tool_units as u32,

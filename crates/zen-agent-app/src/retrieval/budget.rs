@@ -34,6 +34,13 @@ pub struct WebCreditUsage {
     pub blocked: bool,
 }
 impl WebCreditBudget {
+    pub(crate) fn with_limits(&self, session_limit: u32, runtime_limit: u32) -> Self {
+        Self {
+            session_limit,
+            runtime_limit,
+            state: self.state.clone(),
+        }
+    }
     pub fn new(session_limit: u32, runtime_limit: u32) -> Self {
         Self {
             session_limit,

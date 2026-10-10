@@ -412,6 +412,7 @@ pub(crate) struct ExecuteToolCallInput {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ApprovedToolContinuationInput {
+    pub web_approval_binding: Option<crate::retrieval::admission::WebApprovalBinding>,
     pub turn_context: crate::session::cancellation::TurnExecutionContext,
     pub approval_request_id: Option<String>,
     pub session: SessionRecord,
@@ -429,6 +430,7 @@ pub(crate) struct ApprovedToolContinuationInput {
 
 #[derive(Debug, Clone)]
 pub(crate) struct PolicyToolApprovalRequest {
+    pub web_approval_binding: Option<crate::retrieval::admission::WebApprovalBinding>,
     pub session: SessionRecord,
     pub task: TaskRecord,
     pub tool_name: String,
@@ -500,6 +502,7 @@ pub(crate) struct ApprovalResponseResolution {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ApprovalPolicyToolAction {
+    pub web_approval_binding: Option<crate::retrieval::admission::WebApprovalBinding>,
     pub tool_name: String,
     pub input_json: String,
     pub estimated_tool_units: u32,

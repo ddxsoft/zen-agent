@@ -13,6 +13,25 @@ fn env_lock() -> MutexGuard<'static, ()> {
         .expect("env lock")
 }
 
+#[test]
+fn v0221_web_profile_is_validated_and_preserved_by_service_resolution() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    let mut profile = zen_agent_core::load_service_profile_config(&layout.service_config_path)?.unwrap();
+    assert!(zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir.clone()))?.web_retrieval.is_none());
+    profile.web_retrieval = Some(zen_agent_core::WebRetrievalProfileConfig { enabled: true, credential_ref: "tavily-main".into(), session_credit_limit: 4, ..Default::default() });
+    std::fs::write(&layout.service_config_path, serde_json::to_string_pretty(&profile)?)?;
+    let resolved = zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir.clone()))?;
+    assert_eq!(resolved.web_retrieval, profile.web_retrieval);
+    profile.web_retrieval.as_mut().unwrap().runtime_credit_limit = 201;
+    std::fs::write(&layout.service_config_path, serde_json::to_string_pretty(&profile)?)?;
+    assert!(zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir)).is_err());
+    clear_service_env();
+    Ok(())
+}
+
 fn clear_service_env() {
     for key in [
         "ZEN_AGENT_BIND_ADDRESS",

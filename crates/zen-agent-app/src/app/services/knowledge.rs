@@ -362,7 +362,7 @@ impl KnowledgeService {
         .map_err(|_| tool_error("knowledge.timeout"))?
     }
 
-    async fn tool_scope(
+    pub(crate) async fn tool_scope(
         &self,
         context: &zen_agent_ports::ToolExecutionContext,
     ) -> Result<KnowledgeRequestScope, zen_agent_domain::RetrievalError> {
@@ -404,6 +404,47 @@ impl KnowledgeService {
 
     pub(crate) fn new(deps: KnowledgeServiceDeps) -> Self {
         Self { deps }
+    }
+
+    pub(crate) async fn tool_available(
+        &self,
+        root: &std::path::Path,
+        context: Option<&zen_agent_ports::ToolExecutionContext>,
+    ) -> bool {
+        let scope = match context {
+            Some(c) => self.tool_scope(c).await.ok(),
+            None => KnowledgeRequestScope::from_trusted_context(
+                WorkspaceId("local".to_owned()),
+                root.to_path_buf(),
+                None,
+                KnowledgeRequestOrigin::Prompt,
+                self.deps.allowed_backend_ids.iter().cloned(),
+            )
+            .ok(),
+        };
+        let Some(scope) = scope else {
+            return false;
+        };
+        let Ok(descriptors) = self.deps.registry.list_descriptors(&scope).await else {
+            return false;
+        };
+        for d in descriptors {
+            if d.policy.enabled
+                && scope.allowed_backend_ids().contains(&d.backend_id)
+                && tool_backend_supported(&d)
+                && matches!(&d.location, KnowledgeBackendLocation::FilesystemRoot(path) if std::fs::canonicalize(path).ok().zip(std::fs::canonicalize(scope.authorization_root()).ok()).is_some_and(|(path, root)| path.starts_with(root)))
+                && matches!(
+                    self.deps
+                        .registry
+                        .resolve_retriever(&scope, &d.backend_id)
+                        .await,
+                    Ok(zen_agent_ports::KnowledgeRetrieverLookup::Found(_))
+                )
+            {
+                return true;
+            }
+        }
+        false
     }
 
     pub(crate) fn service_name(&self) -> &'static str {

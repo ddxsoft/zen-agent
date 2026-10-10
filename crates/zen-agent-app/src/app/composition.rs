@@ -259,6 +259,8 @@ pub(crate) struct RuntimeOptions {
     pub session_skill_prompt_inheritance_enabled: bool,
     pub session_skill_maintenance_policy: crate::SessionSkillMaintenancePolicy,
     pub knowledge: Option<crate::RuntimeKnowledgeDeps>,
+    pub web_retrieval: Option<crate::RuntimeWebRetrievalDeps>,
+    pub retrieval_state: Option<crate::retrieval::runtime::RetrievalState>,
     pub session_skill_deps: Option<crate::RuntimeSessionSkillDeps>,
     /// Optional pre-opened runtime state store (shared pool). Prefer this in
     /// service wiring so provider / MCP / session stores do not open independent
@@ -786,6 +788,14 @@ impl RuntimeServices {
             hook_lifecycle_observer: options.hook_lifecycle_observer.clone(),
         }));
         let tool = Arc::new(ToolService::new(ToolServiceDeps {
+            retrieval: Arc::new(
+                crate::retrieval::runtime::RetrievalRuntime::new(
+                    knowledge.clone(),
+                    handles.prompt_guard.clone(),
+                )
+                .with_state(options.retrieval_state.clone().unwrap_or_default())
+                .with_web_deps(options.web_retrieval.clone()),
+            ),
             readonly_git_runtime: options.readonly_git_runtime.clone(),
             registry: handles.tool_registry.clone(),
             executor: handles.tool_executor.clone(),
@@ -991,6 +1001,9 @@ pub(crate) struct RuntimeArchitecture {
 
 #[allow(dead_code)]
 impl RuntimeArchitecture {
+    pub(crate) fn retrieval_state(&self) -> crate::retrieval::runtime::RetrievalState {
+        self.options.retrieval_state.clone().unwrap_or_default()
+    }
     pub(crate) fn retrieval_knowledge_service(&self) -> Arc<KnowledgeService> {
         self.services.knowledge.clone()
     }
@@ -1000,11 +1013,12 @@ impl RuntimeArchitecture {
 
     pub(crate) fn new(
         handles: RuntimeDependencyHandles,
-        options: RuntimeOptions,
+        mut options: RuntimeOptions,
         skill_attachment_policy_source: SkillAttachmentPolicySource,
         workspace_root: PathBuf,
         session_tool_budget_limit: PersonalBudgetLimit,
     ) -> Self {
+        options.retrieval_state = Some(options.retrieval_state.unwrap_or_default());
         let services = Arc::new(RuntimeServices::build(
             &handles,
             &options,
@@ -4281,7 +4295,8 @@ impl RuntimeArchitecture {
         }
     }
 
-    pub(crate) fn rebuild_with_options(&mut self, options: RuntimeOptions) {
+    pub(crate) fn rebuild_with_options(&mut self, mut options: RuntimeOptions) {
+        options.retrieval_state = self.options.retrieval_state.clone();
         let services = Arc::new(RuntimeServices::build(
             &self.handles,
             &options,

@@ -18,6 +18,9 @@ use std::sync::Arc;
 use zen_agent_core::WebRetrievalProfileConfig;
 use zen_agent_domain::RetrievalError;
 use zen_agent_ports::{CredentialPoolPort, ToolExecutionContext};
+pub fn runtime_web_usage(app: &crate::ZenAgentApp, workspace: &str, session: &str) -> (WebCreditUsage, (usize, usize)) {
+    app.architecture().retrieval_state().web_usage(workspace, session)
+}
 pub struct KnowledgeToolHarness(crate::retrieval::runtime::RetrievalRuntime);
 impl KnowledgeToolHarness {
     pub fn with_guard(
