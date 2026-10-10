@@ -13,6 +13,7 @@ v0.19.2 已实现：Chat-first Next TUI、13 根规范 CLI、全局上下文规�
 
 | 类型 | 文档 | 说明 |
 | --- | --- | --- |
+| v0.22.1 网络/知识工具 | [web and knowledge guide](2026-10-10-zen-agent-v0.22.1-web-and-knowledge-guide.md) | 四工具配置/审批/预算/停用；离线核心及产品夹具通过，Tavily live BLOCKED，开发未结项 |
 | **当前操作手册** | [v0.19.2 operator guide](2026-09-06-zen-agent-v0.19.2-operator-guide.md) | 按已实现代码整理的完整操作说明 |
 | 快速上手 | [local-self-host-quickstart](2026-05-05-zen-agent-local-self-host-quickstart.md) | 最短安装启动；命令面以 v0.19.2 指南为准 |
 | 安装与配置原理 | [install-configuration-and-usage-guide](2026-05-05-zen-agent-install-configuration-and-usage-guide.md) | Profile、`service.json`、优先级 |
@@ -31,6 +32,7 @@ v0.19.2 已实现：Chat-first Next TUI、13 根规范 CLI、全局上下文规�
 
 | 版本 | 主题 | 文档 |
 | --- | --- | --- |
+| v0.22.1 | 网络检索与知识调用，M5 已实施，公网资格 BLOCKED | [使用指南](2026-10-10-zen-agent-v0.22.1-web-and-knowledge-guide.md) / [进度与验证](../plans/v0.22.1/README.md) |
 | **v0.19.2** | 召回合并、校准、Evidence V2、semantic fold canary、操作手册 | [operator guide](2026-09-06-zen-agent-v0.19.2-operator-guide.md) / [semantic fold canary](2026-09-03-zen-agent-v0.19.2-semantic-fold-canary-guide.md) / [context evidence v2](2026-09-02-zen-agent-v0.19.2-context-evidence-v2-reference.md) / [M6 evidence](../plans/v0.19.2/2026-09-04-zen-agent-v0.19.2-m6-implementation-evidence.md) / [milestones](../architecture/v0.19/v0.19.2/2026-08-30-zen-agent-v0.19.2-development-milestones.md) |
 | v0.19.1 | 确定性有界 frontier（开发默认 bounded） | [operator guide](2026-08-29-zen-agent-v0.19.1-frontier-operator-guide.md) / [known limitations](2026-08-29-zen-agent-v0.19.1-known-limitations.md) / [rollback](2026-08-29-zen-agent-v0.19.1-rollback-boundary.md) |
 | v0.19.0 | 全局上下文规划（Planned 开发默认） | [operator guide](2026-08-25-zen-agent-v0.19.0-context-planning-operator-guide.md) / [known limitations](2026-08-25-zen-agent-v0.19.0-known-limitations.md) / [rollback](2026-08-25-zen-agent-v0.19.0-rollback-boundary.md) |
