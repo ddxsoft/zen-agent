@@ -12,18 +12,34 @@ async fn expired_or_changed_original_binding_never_dispatches() -> Result<()> {
     for expired in [true, false] {
         let f = RuntimeFixture::start(vec![]).await?;
         let waiting = f.search(r#"{"query":"original"}"#).await?;
-        let id = zen_agent_domain::ApprovalRequestId(uuid::Uuid::parse_str(waiting.approval_request_id.as_ref().unwrap())?);
+        let id = zen_agent_domain::ApprovalRequestId(uuid::Uuid::parse_str(
+            waiting.approval_request_id.as_ref().unwrap(),
+        )?);
         let mut record = f.store.get_approval_request(&id).await?.unwrap();
         let mut action: serde_json::Value = serde_json::from_str(&record.requested_action)?;
         if expired {
-            action["web_approval_binding"]["expires_at"] = serde_json::to_value(time::OffsetDateTime::now_utc()-time::Duration::seconds(1))?;
+            action["web_approval_binding"]["expires_at"] =
+                serde_json::to_value(time::OffsetDateTime::now_utc() - time::Duration::seconds(1))?;
         } else {
             action["input_json"] = serde_json::json!(r#"{"query":"changed"}"#);
         }
         record.requested_action = action.to_string();
         f.store.update_approval_request(record).await?;
-        let error = f.app.task().respond_approval(waiting.approval_request_id.unwrap(), "approve".into(), "original".into()).await.expect_err("invalid binding fails");
-        assert!(error.to_string().contains(if expired {"web.approval_expired"} else {"web.approval_changed"}));
+        let error = f
+            .app
+            .task()
+            .respond_approval(
+                waiting.approval_request_id.unwrap(),
+                "approve".into(),
+                "original".into(),
+            )
+            .await
+            .expect_err("invalid binding fails");
+        assert!(error.to_string().contains(if expired {
+            "web.approval_expired"
+        } else {
+            "web.approval_changed"
+        }));
         let calls = f.app.task().list_task_tool_calls(waiting.task_id).await?;
         assert_eq!(calls[0].lifecycle_state, "FAILED");
         assert_eq!(f.http.request_count(), 0);

@@ -97,7 +97,14 @@ impl RuntimeFixture {
             &http.endpoint(),
         )?);
         let temp = tempfile::TempDir::new()?;
-        let store = SqliteRuntimeStateStore::connect(&format!("sqlite://{}", temp.path().join("runtime.sqlite3").to_string_lossy().replace('\\', "/"))).await?;
+        let store = SqliteRuntimeStateStore::connect(&format!(
+            "sqlite://{}",
+            temp.path()
+                .join("runtime.sqlite3")
+                .to_string_lossy()
+                .replace('\\', "/")
+        ))
+        .await?;
         let app = RuntimeBuilder::sqlite_defaults()
             .with_workspace_root(temp.path().to_path_buf())
             .with_sqlite_runtime_state_store(store.clone())

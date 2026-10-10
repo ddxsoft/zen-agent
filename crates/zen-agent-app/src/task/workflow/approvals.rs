@@ -19,7 +19,7 @@ pub(crate) struct PolicyToolApprovalAction {
 pub(crate) fn build_approval_request_snapshot(
     approval: &ApprovalRequestRecord,
 ) -> ApprovalRequestSnapshot {
-    ApprovalRequestSnapshot {
+    let mut snapshot = ApprovalRequestSnapshot {
         approval_request_id: approval.approval_request_id.0.to_string(),
         task_id: approval.task_id.0.to_string(),
         approval_state: approval.approval_state.as_str().to_owned(),
@@ -31,7 +31,61 @@ pub(crate) fn build_approval_request_snapshot(
         operator_explanation: Some("Legacy approval; raw details are storage-only.".to_owned()),
         remembered_decision_state: "NONE".to_owned(),
         sandbox_approval: None,
+    };
+    if let Ok(Some(action)) = parse_policy_tool_approval_action(&approval.requested_action) {
+        if action.web_approval_binding.is_some() {
+            use crate::retrieval::contract::{parse_retrieval_input, RetrievalToolInput};
+            use zen_agent_domain::{ExtractDepth, SearchDepth, WebFetchInput};
+            let summary = match parse_retrieval_input(&action.tool_name, &action.input_json) {
+                Ok(RetrievalToolInput::WebSearch(input)) => Some(format!(
+                    "Tavily 搜索：{}；包含域名：{}；排除域名：{}；预计费用上限：{} credits",
+                    input.query,
+                    input.include_domains.join(", "),
+                    input.exclude_domains.join(", "),
+                    if input.search_depth == SearchDepth::Advanced {
+                        2
+                    } else {
+                        1
+                    },
+                )),
+                Ok(RetrievalToolInput::WebFetch(WebFetchInput::Initial { extract, .. })) => {
+                    let domains = extract
+                        .urls
+                        .iter()
+                        .filter_map(|url| {
+                            zen_agent_adapters::normalize_web_url(url)
+                                .ok()
+                                .and_then(|url| url.split('/').nth(2).map(str::to_owned))
+                        })
+                        .collect::<std::collections::BTreeSet<_>>();
+                    Some(format!(
+                        "Tavily 正文提取；目标域名：{}；提取 URL 数：{}；预计费用上限：{} credits",
+                        domains.into_iter().collect::<Vec<_>>().join(", "),
+                        extract.urls.len(),
+                        if extract.extract_depth == ExtractDepth::Advanced {
+                            2
+                        } else {
+                            1
+                        }
+                    ))
+                }
+                Ok(RetrievalToolInput::WebFetch(WebFetchInput::Continue { .. })) => {
+                    Some("Tavily 快照续读；提取 URL 数：0；预计费用上限：0 credits".to_owned())
+                }
+                _ => None,
+            };
+            if let Some(summary) = summary {
+                snapshot.requested_action = summary;
+                snapshot.reason =
+                    "批准当前准确输入的网络检索调用；首轮请求会向 Tavily 外发查询或 URL。".into();
+                snapshot.operator_explanation = Some(
+                    "审批仅适用于本次输入，有效期 15 分钟；每次调用单独审批，续读使用本会话快照。"
+                        .into(),
+                );
+            }
+        }
     }
+    snapshot
 }
 
 pub(crate) fn parse_policy_tool_approval_action(

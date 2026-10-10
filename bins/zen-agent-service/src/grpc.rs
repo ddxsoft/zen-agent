@@ -640,6 +640,36 @@ pub struct ControlPlaneGrpc {
     scheduler_operations: Option<SchedulerOperationsService>,
 }
 
+#[derive(Clone)]
+struct RetrievalFixtureChatModel(Arc<dyn ChatModelPort>);
+#[tonic::async_trait]
+impl ChatModelPort for RetrievalFixtureChatModel {
+    async fn complete(
+        &self,
+        request: ChatCompletionRequest,
+    ) -> Result<zen_agent_domain::ChatCompletionResult> {
+        self.0.complete(request).await
+    }
+    fn supports_tools(&self) -> bool {
+        self.0.supports_tools()
+    }
+    fn provider_label(&self) -> String {
+        self.0.provider_label()
+    }
+    fn model_label(&self) -> String {
+        self.0.model_label()
+    }
+    fn max_context_units(&self) -> Option<u32> {
+        self.0.max_context_units()
+    }
+    fn capability_metadata(&self) -> zen_agent_ports::ChatModelCapabilityMetadata {
+        self.0.capability_metadata()
+    }
+    fn cancellation_safety(&self) -> zen_agent_ports::ExecutionCancellationSafety {
+        self.0.cancellation_safety()
+    }
+}
+
 #[derive(Debug, Clone)]
 struct AnthropicProviderCheckRunner;
 
@@ -703,14 +733,32 @@ impl ProviderCheckRunner for AnthropicProviderCheckRunner {
 }
 
 impl ControlPlaneGrpc {
+    #[doc(hidden)]
+    pub fn retrieval_app_for_test(&self) -> ZenAgentApp {
+        self.app.clone()
+    }
+
     pub async fn new(config: &ResolvedServiceConfig) -> Result<Self> {
-        Self::new_with_test_overrides(config, None, None).await
+        Self::new_with_test_overrides(config, None, None, None).await
+    }
+
+    #[doc(hidden)]
+    pub async fn new_with_retrieval_for_test(
+        config: &ResolvedServiceConfig,
+        web: Option<zen_agent_app::RuntimeWebRetrievalDeps>,
+        model: Arc<dyn ChatModelPort>,
+    ) -> Result<Self> {
+        Self::new_with_test_overrides(config, None, None, Some((web, model))).await
     }
 
     async fn new_with_test_overrides(
         config: &ResolvedServiceConfig,
         feishu_transport_override: Option<Arc<dyn FeishuOutboundTransportPort + Send + Sync>>,
         constrained_descriptor: Option<ConstrainedProcessDescriptorRegistrationForTest>,
+        retrieval_fixture: Option<(
+            Option<zen_agent_app::RuntimeWebRetrievalDeps>,
+            Arc<dyn ChatModelPort>,
+        )>,
     ) -> Result<Self> {
         let initial_status = config.chat_model.provider_status();
         let provider_profiles = match (&config.sandbox, &config.approval) {
@@ -956,6 +1004,9 @@ impl ControlPlaneGrpc {
         if let Some(deps) = web_retrieval {
             app_builder = app_builder.with_web_retrieval_deps(deps);
         }
+        if let Some((Some(deps), _)) = &retrieval_fixture {
+            app_builder = app_builder.with_web_retrieval_deps(deps.clone());
+        }
         if let Some(registration) = constrained_descriptor {
             app_builder = app_builder.with_constrained_process_descriptor_for_test(registration);
         }
@@ -970,15 +1021,25 @@ impl ControlPlaneGrpc {
                 .with_feishu_outbound_for_test(transport);
             app_builder = app_builder.with_channel_transport_registry(Arc::new(registry));
         }
-        let app = app_builder
-            .build_with_chat_model_and_extension_catalog(
-                provider_state.clone(),
-                FilesystemSkillCatalog::new(
-                    config.profile_dir.join("skills"),
-                    config.workspace_root.join("skills"),
-                ),
-            )
-            .await?;
+        let catalog = FilesystemSkillCatalog::new(
+            config.profile_dir.join("skills"),
+            config.workspace_root.join("skills"),
+        );
+        let app = match retrieval_fixture {
+            Some((_, model)) => {
+                app_builder
+                    .build_with_chat_model_and_extension_catalog(
+                        RetrievalFixtureChatModel(model),
+                        catalog,
+                    )
+                    .await?
+            }
+            None => {
+                app_builder
+                    .build_with_chat_model_and_extension_catalog(provider_state.clone(), catalog)
+                    .await?
+            }
+        };
 
         Ok(Self {
             shell: ServiceShellAppService::for_phase4_ready(),
@@ -7229,6 +7290,7 @@ where
         &config,
         feishu_transport_override,
         constrained_descriptor,
+        None,
     )
     .await?;
     grpc.control_plane_listener = listener.local_addr()?;

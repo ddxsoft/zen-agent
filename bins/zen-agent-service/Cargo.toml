@@ -26,6 +26,7 @@ zen-agent-ports = { path = "../../crates/zen-agent-ports" }
 zen-agent-proto = { path = "../../crates/zen-agent-proto" }
 
 [dev-dependencies]
+zen-agent-adapters = { path = "../../crates/zen-agent-adapters", features = ["web-test-fixture"] }
 async-trait.workspace = true
 axum.workspace = true
 base64.workspace = true
