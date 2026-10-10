@@ -838,20 +838,33 @@ async fn receive_one_shot_terminal_barrier(
     timeout: Duration,
     expected_executable_identity: Option<&str>,
 ) -> Result<SandboxExecResult, SandboxRuntimeError> {
+    fn failure(stage: &'static str) -> SandboxRuntimeError {
+        SandboxRuntimeError::new(SandboxErrorCode::StartAmbiguous, stage)
+            .unwrap_or_else(|error| error)
+    }
     let operation = async {
         attached
             .write_frame(&activation, limits)
             .await
-            .map_err(|_| start_ambiguous())?;
+            .map_err(|_| failure("docker.one_shot.activation_delivery"))?;
         let mut protocol = DockerOneShotProtocol::new_with_expected_identity(
             max_output_bytes,
             expected_executable_identity,
         )?;
         loop {
-            let frame = attached
-                .read_frame(limits)
-                .await
-                .map_err(|_| start_ambiguous())?;
+            let frame = attached.read_frame(limits).await.map_err(|error| {
+                failure(if !protocol.ready {
+                    if error == DockerTransportError::ProtocolTruncated {
+                        "docker.one_shot.eof_before_ready"
+                    } else {
+                        "docker.one_shot.reply_before_ready"
+                    }
+                } else if protocol.stdout.is_empty() && protocol.stderr.is_empty() {
+                    "docker.one_shot.reply_after_ready"
+                } else {
+                    "docker.one_shot.reply_after_output"
+                })
+            })?;
             if let Some(result) = protocol.accept(frame)? {
                 return Ok(result);
             }
@@ -865,7 +878,7 @@ async fn receive_one_shot_terminal_barrier(
         }
         Err(_) => {
             bounded_kill(attached).await;
-            Err(start_ambiguous())
+            Err(failure("docker.one_shot.terminal_deadline"))
         }
     }
 }

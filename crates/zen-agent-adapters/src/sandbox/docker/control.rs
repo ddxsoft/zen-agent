@@ -1582,7 +1582,12 @@ impl DockerAttachedProcess for ProcessDockerAttachedProcess {
     ) -> Result<zen_agent_sandbox_protocol::Frame, DockerTransportError> {
         zen_agent_sandbox_protocol::read_frame(&mut self.stdout, limits)
             .await
-            .map_err(|_| DockerTransportError::ProtocolFailure)
+            .map_err(|error| match error {
+                zen_agent_sandbox_protocol::ProtocolViolation::Truncated => {
+                    DockerTransportError::ProtocolTruncated
+                }
+                _ => DockerTransportError::ProtocolFailure,
+            })
     }
 
     async fn wait(&mut self) -> Result<i32, DockerTransportError> {

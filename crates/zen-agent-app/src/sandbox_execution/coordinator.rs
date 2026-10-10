@@ -1256,6 +1256,20 @@ fn validate_process_session_binding(
 }
 
 fn runtime_error(error: SandboxRuntimeError) -> CoordinatorError {
+    let stage = match error.detail() {
+        "docker.one_shot.activation_delivery" => "activation_delivery",
+        "docker.one_shot.reply_before_ready" => "reply_before_ready",
+        "docker.one_shot.eof_before_ready" => "eof_before_ready",
+        "docker.one_shot.reply_after_ready" => "reply_after_ready",
+        "docker.one_shot.reply_after_output" => "reply_after_output",
+        "docker.one_shot.terminal_deadline" => "terminal_deadline",
+        _ => "unspecified",
+    };
+    tracing::warn!(
+        sandbox_code = error.code().as_str(),
+        stage,
+        "sandbox execution failed"
+    );
     coordinator_error(
         CoordinatorErrorCode::Runtime(error.code()),
         REASON_RUNTIME_FAILED,

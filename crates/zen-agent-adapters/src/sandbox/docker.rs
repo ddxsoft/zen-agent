@@ -195,6 +195,7 @@ pub enum DockerTransportError {
     TimedOut,
     OutputLimitExceeded,
     ProtocolFailure,
+    ProtocolTruncated,
 }
 
 impl fmt::Display for DockerTransportError {
@@ -206,6 +207,7 @@ impl fmt::Display for DockerTransportError {
             Self::TimedOut => "Docker control operation timed out",
             Self::OutputLimitExceeded => "Docker control output exceeded its limit",
             Self::ProtocolFailure => "Docker control protocol failed",
+            Self::ProtocolTruncated => "Docker control protocol ended before a complete frame",
         })
     }
 }
@@ -1150,7 +1152,7 @@ where
         };
         {
             let prepared = prepared_entry.lock().await;
-            verify_public_lease(lease, prepared.lease())?;
+            verify_lease_identity(lease, prepared.lease())?;
         }
 
         let candidates = self
@@ -1565,7 +1567,7 @@ where
             .and_then(Clone::clone);
         if let Some(entry) = &authenticated_entry {
             let prepared = entry.lock().await;
-            verify_public_lease(lease, prepared.lease())?;
+            verify_lease_identity(lease, prepared.lease())?;
         }
         let candidates = self
             .sessions
@@ -1679,9 +1681,24 @@ fn verify_public_lease(
     public: &SandboxLease,
     internal: &SandboxLease,
 ) -> Result<(), SandboxRuntimeError> {
+    verify_lease_identity(public, internal)?;
+    if public.state() != internal.state() {
+        return Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::LeaseStateInvalid,
+        ));
+    }
+    Ok(())
+}
+
+// A cancelled activation can advance the internal lease before its caller copy
+// is synchronized. Disposal still requires the complete authenticated identity;
+// activation and output collection additionally require matching live state.
+fn verify_lease_identity(
+    public: &SandboxLease,
+    internal: &SandboxLease,
+) -> Result<(), SandboxRuntimeError> {
     if public.lease_id() != internal.lease_id()
         || public.backend() != internal.backend()
-        || public.state() != internal.state()
         || public.prepared_evidence() != internal.prepared_evidence()
     {
         return Err(SandboxRuntimeError::from_code(
@@ -2689,6 +2706,107 @@ mod tests {
                 .unwrap(),
             SandboxTermination::AlreadyTerminated
         );
+    }
+
+    #[tokio::test]
+    async fn lease_termination_cleans_unsynchronized_activation_states() {
+        for running in [false, true] {
+            let harness = finalizer_harness().await;
+            harness.runtime.sessions.lock().await.clear();
+            let mut fixture = prepare::test_support::prepared_process_session_fixture();
+            let mut public =
+                SandboxLease::prepared(fixture.prepared.lease().prepared_evidence().clone());
+            fixture
+                .prepared
+                .lease_mut()
+                .authorize_activation(
+                    zen_agent_domain::ExecutionMode::ProcessSession,
+                    &fixture.request,
+                )
+                .unwrap();
+            if running {
+                fixture.prepared.lease_mut().mark_running().unwrap();
+            }
+            // Dropping an activation future skips synchronization back to the caller.
+            assert_eq!(public.state(), SandboxLeaseState::Prepared);
+            assert_eq!(
+                verify_public_lease(&public, fixture.prepared.lease())
+                    .unwrap_err()
+                    .code(),
+                SandboxErrorCode::LeaseStateInvalid
+            );
+            let entry = Arc::new(tokio::sync::Mutex::new(fixture.prepared));
+            harness
+                .runtime
+                .prepared
+                .lock()
+                .await
+                .insert(public.lease_id().to_string(), Some(Arc::clone(&entry)));
+            let control = FinalizerControl {
+                events: std::sync::Mutex::new(Vec::new()),
+                absent: AtomicBool::new(false),
+                fail_remove: false,
+                fail_absence: false,
+            };
+
+            let outcome = harness
+                .runtime
+                .terminate_lease_with_control(&mut public, &control)
+                .await
+                .expect("authenticated cleanup must accept a stale activation state");
+
+            assert_eq!(outcome, SandboxTermination::Terminated);
+            assert_eq!(public.state(), SandboxLeaseState::Terminated);
+            assert_eq!(
+                entry.lock().await.lease().state(),
+                SandboxLeaseState::Terminated
+            );
+            assert_eq!(
+                *control.events.lock().unwrap(),
+                ["verify-absent", "remove", "verify-absent"]
+            );
+            assert!(!fixture.snapshot_root.exists());
+            assert!(harness.runtime.prepared.lock().await.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn lease_termination_rejects_mismatched_evidence_before_cleanup() {
+        let mut harness = finalizer_harness().await;
+        harness.runtime.sessions.lock().await.clear();
+        let fixture = prepare::test_support::prepared_process_session_fixture();
+        assert_eq!(
+            harness.public_lease.lease_id(),
+            fixture.prepared.lease().lease_id()
+        );
+        assert_ne!(
+            harness.public_lease.prepared_evidence(),
+            fixture.prepared.lease().prepared_evidence()
+        );
+        let entry = Arc::new(tokio::sync::Mutex::new(fixture.prepared));
+        harness
+            .runtime
+            .prepared
+            .lock()
+            .await
+            .insert(harness.public_lease.lease_id().to_string(), Some(entry));
+        let control = FinalizerControl {
+            events: std::sync::Mutex::new(Vec::new()),
+            absent: AtomicBool::new(false),
+            fail_remove: false,
+            fail_absence: false,
+        };
+
+        let error = harness
+            .runtime
+            .terminate_lease_with_control(&mut harness.public_lease, &control)
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.code(), SandboxErrorCode::LeaseStateInvalid);
+        assert!(control.events.lock().unwrap().is_empty());
+        assert!(fixture.snapshot_root.exists());
+        assert_eq!(harness.runtime.prepared.lock().await.len(), 1);
     }
 
     #[tokio::test]
