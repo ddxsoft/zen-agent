@@ -1,4 +1,6 @@
 #![allow(dead_code)]
+#[path = "v0221_product_server.rs"]
+pub mod product_server;
 #[path = "../../../../crates/zen-agent-app/tests/support/v0221_runtime.rs"]
 pub mod runtime;
 use anyhow::Result;
@@ -8,15 +10,63 @@ use std::sync::{Arc, Mutex};
 use zen_agent_app::{RuntimeWebRetrievalDeps, ZenAgentApp};
 use zen_agent_domain::*;
 use zen_agent_ports::*;
-use zen_agent_proto::control::{
-    approval_control_server::ApprovalControlServer,
-    diagnostics_control_server::DiagnosticsControlServer,
-    session_control_server::SessionControlServer, task_control_server::TaskControlServer,
-};
+
+// Used by both the loopback product regression and the paid product gate.
+pub fn verify_single_web_snapshot(seen: &[Value]) -> Result<usize> {
+    use sha2::{Digest, Sha256};
+    let pages: Vec<_> = seen
+        .iter()
+        .filter(|v| v["snapshot_id"].is_string())
+        .collect();
+    let first = pages
+        .first()
+        .ok_or_else(|| anyhow::anyhow!("live_body_missing"))?;
+    let identity = &first["pages"][0];
+    let mut body = String::new();
+    for value in &pages {
+        anyhow::ensure!(
+            value.to_string().len() <= 65536 && value["snapshot_id"] == first["snapshot_id"],
+            "live_snapshot_identity_or_json_limit"
+        );
+        let parts = value["pages"]
+            .as_array()
+            .ok_or_else(|| anyhow::anyhow!("live_page_missing"))?;
+        anyhow::ensure!(parts.len() == 1, "live_single_source_required");
+        let part = &parts[0];
+        let text = part["content"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("live_body_missing"))?;
+        anyhow::ensure!(
+            part["url"] == identity["url"]
+                && part["citation"] == identity["citation"]
+                && part["content_digest"] == identity["content_digest"]
+                && part["offset_bytes"].as_u64() == Some(body.len() as u64)
+                && part["returned_bytes"].as_u64() == Some(text.len() as u64),
+            "live_page_identity_or_offset"
+        );
+        body.push_str(text);
+        anyhow::ensure!(
+            part["next_offset_bytes"].as_u64() == Some(body.len() as u64),
+            "live_page_next_offset"
+        );
+    }
+    anyhow::ensure!(
+        !body.is_empty() && pages.last().unwrap()["next_cursor"].is_null(),
+        "live_body_incomplete"
+    );
+    let digest = format!("sha256:{:x}", Sha256::digest(body.as_bytes()));
+    anyhow::ensure!(
+        identity["content_digest"].as_str() == Some(digest.as_str())
+            && identity["citation"].is_object(),
+        "live_body_digest"
+    );
+    Ok(body.len())
+}
 
 #[derive(Clone)]
 pub enum Script {
     Web,
+    TavilyLive,
     Knowledge,
     Once {
         name: String,
@@ -73,6 +123,11 @@ impl ChatModelPort for ScriptModel {
                     json!({"query":"Rust 中文文档","include_domains":["docs.rs"],"max_results":2}),
                     true,
                 ),
+                Script::TavilyLive => (
+                    "native.web.search",
+                    json!({"query":"Tavily search API documentation","include_domains":["docs.tavily.com"],"max_results":2,"search_depth":"basic"}),
+                    true,
+                ),
                 Script::Knowledge => (
                     "knowledge.search",
                     json!({"query":"知识库","backend_ids":["docs"],"top_k":2}),
@@ -94,23 +149,39 @@ impl ChatModelPort for ScriptModel {
             Some((name.to_owned(), input))
         } else {
             match &s.script {
-                Script::Web => {
+                Script::Web | Script::TavilyLive => {
                     let value = output.as_ref().expect("actual tool-role JSON");
+                    let live = matches!(s.script, Script::TavilyLive);
+                    if live {
+                        anyhow::ensure!(
+                            matches!(value["state"].as_str(), Some("ready" | "partial")),
+                            "live_source_failed"
+                        );
+                    }
                     if s.phase == 1 {
-                        let urls: Vec<_> = value["results"]
+                        let mut urls: Vec<_> = value["results"]
                             .as_array()
                             .expect("actual search results")
                             .iter()
                             .map(|r| r["url"].as_str().unwrap())
                             .collect();
+                        if live {
+                            urls.retain(|url| url.starts_with("https://docs.tavily.com/"));
+                            urls.truncate(1);
+                            anyhow::ensure!(urls.len() == 1, "live_search_has_no_official_url");
+                        }
                         Some((
                             "native.web.fetch".into(),
-                            json!({"urls":urls,"max_output_bytes":4096}),
+                            if live {
+                                json!({"urls":urls,"max_output_bytes":4096,"extract_depth":"basic","format":"markdown"})
+                            } else {
+                                json!({"urls":urls,"max_output_bytes":4096})
+                            },
                         ))
                     } else if let Some(cursor) = value["next_cursor"].as_str() {
                         Some((
                             "native.web.fetch".into(),
-                            json!({"cursor":cursor,"max_output_bytes":4096}),
+                            json!({"cursor":cursor,"max_output_bytes":if live {65536} else {4096}}),
                         ))
                     } else {
                         None
@@ -218,45 +289,26 @@ impl RetrievalProductFixture {
             &http.endpoint(),
         )?);
         let model = ScriptModel::new(script);
-        let grpc = zen_agent_service::grpc::ControlPlaneGrpc::new_with_retrieval_for_test(
+        let mut service = product_server::OwnedProductService::start(
             &config,
+            listener,
             web.then(|| RuntimeWebRetrievalDeps::new(validated, port, pool.clone())),
             Arc::new(model.clone()),
         )
         .await?;
-        let app = grpc.retrieval_app_for_test();
-        let store =
-            zen_agent_adapters::SqliteRuntimeStateStore::connect(&config.database_url).await?;
-        let endpoint = format!("http://{}", config.bind_address);
-        let (shutdown, stop) = tokio::sync::oneshot::channel();
-        let server = tokio::spawn(
-            tonic::transport::Server::builder()
-                .add_service(SessionControlServer::new(grpc.clone()))
-                .add_service(ApprovalControlServer::new(grpc.clone()))
-                .add_service(TaskControlServer::new(grpc.clone()))
-                .add_service(DiagnosticsControlServer::new(grpc))
-                .serve_with_incoming_shutdown(
-                    tokio_stream::wrappers::TcpListenerStream::new(listener),
-                    async {
-                        let _ = stop.await;
-                    },
-                ),
-        );
-        let started = zen_agent_client::start_session(endpoint.clone()).await?;
-        let session = started.session_id;
         Ok(Self {
-            app,
-            endpoint,
+            app: service.app.clone(),
+            endpoint: service.endpoint.clone(),
             http,
             pool,
             temp,
             database_url: config.database_url,
-            store,
+            store: service.store.clone(),
             model,
-            session,
-            workspace: started.workspace_id,
-            shutdown: Some(shutdown),
-            server: Some(server),
+            session: service.session.clone(),
+            workspace: service.workspace.clone(),
+            shutdown: service.shutdown.take(),
+            server: service.server.take(),
         })
     }
     pub async fn submit(&self) -> Result<zen_agent_client::SubmitPromptSnapshot> {

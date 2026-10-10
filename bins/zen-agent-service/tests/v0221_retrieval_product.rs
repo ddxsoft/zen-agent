@@ -4,6 +4,77 @@ use anyhow::Result;
 use fixture::*;
 
 #[tokio::test]
+async fn tavily_live_script_uses_exact_official_query_and_one_actual_result_url() -> Result<()> {
+    let search_response = http::FixtureResponse::json(serde_json::json!({
+        "results":[
+            {"title":"Docs","url":"https://docs.tavily.com/guide","content":"官方文档"},
+            {"title":"Other","url":"https://docs.tavily.com/other","content":"另一个来源"}
+        ],"usage":{"credits":1}
+    }));
+    let extract_response = http::FixtureResponse::json(serde_json::json!({
+        "results":[{"url":"https://docs.tavily.com/guide","title":"Docs","raw_content":"真实官方正文。".repeat(1800)}],
+        "failed_results":[],"usage":{"credits":1}
+    }));
+    let f = RetrievalProductFixture::start(
+        Script::TavilyLive,
+        vec![search_response, extract_response],
+        true,
+        4,
+        5,
+    )
+    .await?;
+    let started = f.submit().await?;
+    assert_eq!(f.http.request_count(), 0);
+    let resumed = f.approve(&started.approval_request_id).await;
+    let requests = f.http.requests();
+    assert_eq!(
+        requests[0].body["query"], "Tavily search API documentation",
+        "live query must be the fixed approved official query"
+    );
+    assert_eq!(
+        requests[0].body["include_domains"],
+        serde_json::json!(["docs.tavily.com"])
+    );
+    assert_eq!(requests[0].body["max_results"], 2);
+    assert_eq!(requests[0].body["search_depth"], "basic");
+    resumed?;
+    f.approve_all(&started.task_id).await?;
+    let requests = f.http.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        requests[1].body["urls"],
+        serde_json::json!(["https://docs.tavily.com/guide"])
+    );
+    assert_eq!(requests[1].body["extract_depth"], "basic");
+    assert_eq!(requests[1].body["format"], "markdown");
+    f.assert_usage(2);
+    let seen = f.model.0.lock().unwrap().seen.clone();
+    assert!(seen.iter().any(|value| value["next_cursor"].is_string()));
+    let reconstructed = seen
+        .iter()
+        .filter(|value| value["snapshot_id"].is_string())
+        .map(|value| value["pages"][0]["content"].as_str().unwrap())
+        .collect::<String>();
+    assert_eq!(reconstructed, "真实官方正文。".repeat(1800));
+    assert_eq!(verify_single_web_snapshot(&seen)?, reconstructed.len());
+    let mut broken = seen.clone();
+    let part = broken
+        .iter_mut()
+        .find(|v| v["snapshot_id"].is_string())
+        .unwrap();
+    part["pages"][0]["offset_bytes"] = serde_json::json!(1);
+    assert!(verify_single_web_snapshot(&broken).is_err());
+    let mut broken = seen.clone();
+    let part = broken
+        .iter_mut()
+        .find(|v| v["snapshot_id"].is_string())
+        .unwrap();
+    part["pages"][0]["content_digest"] = serde_json::json!("sha256:invalid");
+    assert!(verify_single_web_snapshot(&broken).is_err());
+    f.shutdown().await
+}
+
+#[tokio::test]
 async fn failed_source_with_failed_receipt_still_has_a_terminal_audit_failure() -> Result<()> {
     let response = http::FixtureResponse::json(
         serde_json::json!({"results":[],"failed_results":[{"url":"https://docs.rs/guide","error":"not found"}],"usage":{"credits":1}}),

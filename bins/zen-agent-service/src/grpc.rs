@@ -12122,6 +12122,10 @@ pub fn map_local_ecosystem_snapshot_for_test(
     map_local_ecosystem_snapshot(snapshot)
 }
 
+#[cfg(test)]
+#[path = "web_credential_tests.rs"]
+mod v0221_web_credentials;
+
 fn credential_pool_from_config(
     config: &ResolvedServiceConfig,
     mcp_configs: &[McpServerConfig],
@@ -12158,6 +12162,25 @@ fn credential_pool_from_config(
             CredentialScope::Mcp,
             CredentialKind::ApiKey,
             env_key,
+        ));
+    }
+    if let Some(web) = config.web_retrieval.as_ref().filter(|web| web.enabled) {
+        let reference = CredentialReference::new(web.credential_ref.clone())?;
+        if definitions
+            .iter()
+            .any(|definition| definition.credential_ref == reference)
+            || mcp_configs.iter().any(|mcp| {
+                mcp.oauth_registration.is_some()
+                    && reference.as_str() == format!("mcp.oauth.{}", mcp.server_id)
+            })
+        {
+            anyhow::bail!("web.credential_reference_conflict");
+        }
+        definitions.push(CredentialDefinition::env(
+            reference,
+            CredentialScope::Provider,
+            CredentialKind::ApiKey,
+            "TAVILY_API_KEY",
         ));
     }
     Ok(LocalCredentialPool::new(definitions))

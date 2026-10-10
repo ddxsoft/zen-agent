@@ -1,0 +1,94 @@
+use anyhow::Result;
+use std::sync::Arc;
+use zen_agent_app::{RuntimeWebRetrievalDeps, ZenAgentApp};
+use zen_agent_ports::ChatModelPort;
+use zen_agent_proto::control::{
+    approval_control_server::ApprovalControlServer,
+    diagnostics_control_server::DiagnosticsControlServer,
+    session_control_server::SessionControlServer, task_control_server::TaskControlServer,
+};
+
+pub struct OwnedProductService {
+    pub app: ZenAgentApp,
+    pub endpoint: String,
+    pub store: zen_agent_adapters::SqliteRuntimeStateStore,
+    pub session: String,
+    pub workspace: String,
+    pub shutdown: Option<tokio::sync::oneshot::Sender<()>>,
+    pub server: Option<tokio::task::JoinHandle<Result<(), tonic::transport::Error>>>,
+}
+
+impl OwnedProductService {
+    pub async fn start(
+        config: &zen_agent_service::config::ResolvedServiceConfig,
+        listener: tokio::net::TcpListener,
+        web: Option<RuntimeWebRetrievalDeps>,
+        model: Arc<dyn ChatModelPort>,
+    ) -> Result<Self> {
+        let grpc = zen_agent_service::grpc::ControlPlaneGrpc::new_with_retrieval_for_test(
+            config, web, model,
+        )
+        .await?;
+        let app = grpc.retrieval_app_for_test();
+        let store =
+            zen_agent_adapters::SqliteRuntimeStateStore::connect(&config.database_url).await?;
+        let endpoint = format!("http://{}", listener.local_addr()?);
+        let (shutdown, stop) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(SessionControlServer::new(grpc.clone()))
+                .add_service(ApprovalControlServer::new(grpc.clone()))
+                .add_service(TaskControlServer::new(grpc.clone()))
+                .add_service(DiagnosticsControlServer::new(grpc))
+                .serve_with_incoming_shutdown(
+                    tokio_stream::wrappers::TcpListenerStream::new(listener),
+                    async {
+                        let _ = stop.await;
+                    },
+                ),
+        );
+        let mut owned = Self {
+            app,
+            endpoint,
+            store,
+            session: String::new(),
+            workspace: String::new(),
+            shutdown: Some(shutdown),
+            server: Some(server),
+        };
+        let started = zen_agent_client::start_session(owned.endpoint.clone()).await?;
+        owned.session = started.session_id;
+        owned.workspace = started.workspace_id;
+        Ok(owned)
+    }
+
+    pub async fn stop(mut self) -> Result<()> {
+        if let Some(stop) = self.shutdown.take() {
+            let _ = stop.send(());
+        }
+        if let Some(mut server) = self.server.take() {
+            match tokio::time::timeout(std::time::Duration::from_secs(5), &mut server).await {
+                Ok(result) => {
+                    result??;
+                }
+                Err(_) => {
+                    server.abort();
+                    let _ = server.await;
+                    anyhow::bail!("owned_product_shutdown_timeout");
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for OwnedProductService {
+    fn drop(&mut self) {
+        if let Some(stop) = self.shutdown.take() {
+            let _ = stop.send(());
+        }
+        if let Some(server) = self.server.take() {
+            server.abort();
+        }
+    }
+}
