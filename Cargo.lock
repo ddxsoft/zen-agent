@@ -6736,6 +6736,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "windows-sys 0.61.2",
  "zen-agent-adapters",
  "zen-agent-app",
  "zen-agent-channel-composition",

@@ -40,3 +40,6 @@ uuid.workspace = true
 zen-agent-channeld = { path = "../zen-agent-channeld" }
 zen-agent-client = { path = "../../crates/zen-agent-client" }
 zen-agent-cli = { path = "../zen-agent-cli" }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization"] }
