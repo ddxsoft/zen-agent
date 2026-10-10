@@ -1,4 +1,7 @@
 //! Narrow component harnesses. These do not dispatch tools or replace runtime approval.
+pub use crate::retrieval::budget::{
+    WebConcurrency, WebConcurrencyLease, WebCreditBudget, WebCreditReservation, WebCreditUsage,
+};
 use std::sync::Arc;
 use zen_agent_core::WebRetrievalProfileConfig;
 use zen_agent_domain::RetrievalError;

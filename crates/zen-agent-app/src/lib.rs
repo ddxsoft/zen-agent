@@ -1,6 +1,3 @@
-mod retrieval;
-#[doc(hidden)]
-pub mod retrieval_test_support;
 mod app;
 mod autonomy;
 mod channel;
@@ -16,6 +13,9 @@ mod memory;
 mod provider_check;
 mod provider_profile;
 pub mod readiness;
+mod retrieval;
+#[doc(hidden)]
+pub mod retrieval_test_support;
 pub mod sandbox_execution;
 mod scheduler;
 mod service_shell;

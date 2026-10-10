@@ -129,11 +129,70 @@ fn digest(value: &impl serde::Serialize) -> Result<String, RetrievalError> {
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 impl AdmittedWebInput {
+    pub(crate) fn reserve_credits(
+        &self,
+        budget: &super::budget::WebCreditBudget,
+    ) -> Result<Option<super::budget::WebCreditReservation>, RetrievalError> {
+        if self.estimated_credits == 0 {
+            return Ok(None);
+        }
+        budget
+            .try_reserve(
+                &self.context.workspace_id,
+                &self.context.session_id,
+                self.estimated_credits,
+            )
+            .map(Some)
+    }
     pub(crate) fn evidence(&self) -> (String, String, u32) {
         (
             self.config_digest.clone(),
             self.input_digest.clone(),
             self.estimated_credits,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::budget::WebCreditBudget;
+    use super::super::contract::parse_retrieval_input;
+    use super::*;
+    fn admitted(name: &str, json: &str, credits: u32) -> AdmittedWebInput {
+        AdmittedWebInput {
+            config_digest: String::new(),
+            input_digest: String::new(),
+            estimated_credits: credits,
+            context: ToolExecutionContext::test_default(),
+            input: parse_retrieval_input(name, json).unwrap(),
+        }
+    }
+    #[test]
+    fn retrieval_budget_admission_reserves_trusted_identity_and_estimate() {
+        let budget = WebCreditBudget::new(20, 200);
+        let input = admitted(
+            "native.web.search",
+            r#"{"query":"Rust","search_depth":"advanced"}"#,
+            2,
+        );
+        let mut reservation = input.reserve_credits(&budget).unwrap().unwrap();
+        reservation.mark_dispatched();
+        drop(reservation);
+        assert_eq!(
+            budget
+                .usage(&input.context.workspace_id, &input.context.session_id)
+                .session_used,
+            2
+        );
+        assert_eq!(budget.usage("wrong", "wrong").session_used, 0);
+    }
+    #[test]
+    fn retrieval_budget_admission_cursor_does_not_create_credit_entry() {
+        let budget = WebCreditBudget::new(20, 200);
+        assert!(admitted("native.web.fetch", r#"{"cursor":"issued"}"#, 0)
+            .reserve_credits(&budget)
+            .unwrap()
+            .is_none());
+        assert_eq!(budget.usage("default", "session").session_count, 0);
     }
 }
