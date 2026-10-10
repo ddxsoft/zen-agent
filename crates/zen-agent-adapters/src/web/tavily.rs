@@ -49,8 +49,40 @@ impl WebRetrievalPort for TavilyWebRetrieval {
             .await?;
         normalize_search_response(&input, response, OffsetDateTime::now_utc())
     }
-    async fn extract(&self, _: WebExtractRequest) -> Result<WebExtractResult> {
-        Err(RetrievalError::new("retrieval.runtime_required").into())
+    async fn extract(&self, request: WebExtractRequest) -> Result<WebExtractResult> {
+        let mut input = request.input;
+        input.validate()?;
+        if input.extract_depth == ExtractDepth::Advanced
+            && !self.transport.config.profile().allow_advanced
+        {
+            return Err(invalid_argument().into());
+        }
+        input.urls = input
+            .urls
+            .iter()
+            .map(|url| super::normalize_web_url(url))
+            .collect::<Result<Vec<_>, _>>()?;
+        if input.urls.iter().collect::<BTreeSet<_>>().len() != input.urls.len() {
+            return Err(invalid_argument().into());
+        }
+        let remaining = (request.deadline - OffsetDateTime::now_utc())
+            .as_seconds_f64()
+            .min(self.transport.config.profile().request_timeout_secs as f64);
+        // Tavily requires timeout >= 1 second; do not raise it beyond our deadline.
+        if remaining < 1.0 {
+            return Err(super::transport::failure("web.timeout").into());
+        }
+        let timeout = remaining.min(match input.extract_depth {
+            ExtractDepth::Basic => 10.0,
+            ExtractDepth::Advanced => 20.0,
+        });
+        let body = json!({"urls":input.urls,"extract_depth":input.extract_depth,"format":input.format,
+            "include_images":false,"include_usage":true,"timeout":timeout});
+        let response = self
+            .transport
+            .post_bounded("/extract", body, request.deadline)
+            .await?;
+        normalize_extract_response(&input, response, OffsetDateTime::now_utc())
     }
 }
 
@@ -268,4 +300,107 @@ fn reported_credits(response: &Value) -> Result<Option<u32>> {
         },
         _ => Err(invalid_response().into()),
     }
+}
+
+fn normalize_extract_response(
+    input: &WebExtractInput,
+    response: Value,
+    received_at: OffsetDateTime,
+) -> Result<WebExtractResult> {
+    let results = response
+        .get("results")
+        .and_then(Value::as_array)
+        .ok_or_else(invalid_response)?;
+    let failed = response
+        .get("failed_results")
+        .and_then(Value::as_array)
+        .ok_or_else(invalid_response)?;
+    let requested: BTreeSet<_> = input.urls.iter().cloned().collect();
+    let mut entries = std::collections::BTreeMap::new();
+    for (items, success) in [(results, true), (failed, false)] {
+        for item in items {
+            let url = super::normalize_web_url(required_text(item, "url")?)
+                .map_err(|_| invalid_response())?;
+            if !requested.contains(&url) || entries.insert(url, (item, success)).is_some() {
+                return Err(invalid_response().into());
+            }
+        }
+    }
+    let mut truncated = false;
+    let usage = ProviderUsage {
+        provider_reported_credits: reported_credits(&response)?,
+        provider_request_id: optional_text(response.get("request_id"), 128, &mut truncated)?,
+    };
+    let mut result = WebExtractResult {
+        pages: Vec::new(),
+        failures: Vec::new(),
+        usage,
+    };
+    let mut batch_remaining = 1048576usize;
+    for url in &input.urls {
+        let code = match entries.get(url) {
+            Some((_, false)) => Some("web.extract_failed"),
+            None => Some("web.provider_response_invalid"),
+            Some((item, true)) if required_text(item, "raw_content").is_err() => {
+                Some("web.provider_response_invalid")
+            }
+            Some(_) if batch_remaining == 0 => Some("web.source_limit"),
+            _ => None,
+        };
+        if let Some(code) = code {
+            result.failures.push(WebFailure {
+                url: url.clone(),
+                reason_code: code.into(),
+                retryable: false,
+            });
+            continue;
+        }
+        let (item, _) = entries.get(url).ok_or_else(invalid_response)?;
+        let raw = required_text(item, "raw_content")?;
+        let mut source_truncated = false;
+        let content = utf8_prefix(raw, 262144.min(batch_remaining), &mut source_truncated);
+        if content.is_empty() {
+            result.failures.push(WebFailure {
+                url: url.clone(),
+                reason_code: "web.source_limit".into(),
+                retryable: false,
+            });
+            continue;
+        }
+        batch_remaining -= content.len();
+        let url_hash = format!("{:x}", Sha256::digest(url.as_bytes()));
+        let text_hash = format!("{:x}", Sha256::digest(content.as_bytes()));
+        let title = utf8_prefix(url, 512, &mut truncated);
+        let citation = WebCitation {
+            reference: KnowledgeReference {
+                backend_id: KnowledgeBackendId::new("web.tavily")
+                    .map_err(|_| invalid_response())?,
+                source_id: KnowledgeSourceId::new(format!("web.{url_hash}"))
+                    .map_err(|_| invalid_response())?,
+                document_id: KnowledgeDocumentId::new(format!("url.{url_hash}"))
+                    .map_err(|_| invalid_response())?,
+                chunk_id: Some(
+                    KnowledgeChunkId::new(format!("extract.{text_hash}"))
+                        .map_err(|_| invalid_response())?,
+                ),
+                uri: Some(KnowledgeUri::new(url).map_err(|_| invalid_response())?),
+                content_digest: Some(
+                    KnowledgeContentDigest::from_sha256_hex(&text_hash)
+                        .map_err(|_| invalid_response())?,
+                ),
+            },
+            title: KnowledgeTitle::new(title).map_err(|_| invalid_response())?,
+            kind: WebCitationKind::ExtractedPage,
+            fetched_at: received_at,
+            provider: "tavily".into(),
+        };
+        result.pages.push(WebPageSource {
+            url: url.clone(),
+            content,
+            format: input.format,
+            citation,
+            source_truncated,
+        });
+    }
+    Ok(result)
 }
