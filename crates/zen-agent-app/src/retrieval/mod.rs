@@ -3,4 +3,5 @@
 pub(crate) mod admission;
 pub(crate) mod budget;
 pub(crate) mod contract;
+pub(crate) mod projection;
 pub(crate) mod snapshots;

@@ -168,6 +168,13 @@ impl State {
     }
 }
 impl PreparedSnapshot {
+    pub(crate) fn view_for(
+        &self,
+        scope: &RetrievalScope,
+        now: OffsetDateTime,
+    ) -> Result<SnapshotView, RetrievalError> {
+        self.store.get(scope, self.id(), now, true)
+    }
     pub fn id(&self) -> &str {
         self.id.as_str()
     }

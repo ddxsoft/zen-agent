@@ -2,6 +2,9 @@
 pub use crate::retrieval::budget::{
     WebConcurrency, WebConcurrencyLease, WebCreditBudget, WebCreditReservation, WebCreditUsage,
 };
+pub use crate::retrieval::projection::{
+    project_initial_web_fetch, project_web_fetch, project_web_search,
+};
 pub use crate::retrieval::snapshots::{
     PagePosition, PreparedSnapshot, RetrievalScope, SnapshotId, SnapshotUsage, SnapshotView,
     WebSnapshotStore,
