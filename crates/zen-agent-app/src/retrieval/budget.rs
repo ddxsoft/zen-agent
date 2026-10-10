@@ -95,6 +95,15 @@ impl WebCreditBudget {
     }
 }
 impl WebCreditReservation {
+    pub fn settle_search_result(
+        &mut self,
+        result: anyhow::Result<zen_agent_domain::WebSearchResult>,
+    ) -> anyhow::Result<zen_agent_domain::WebSearchResult> {
+        // Preserve provider failure evidence; only a validated result can report usage.
+        let result = result?;
+        self.settle_reported(result.usage.provider_reported_credits)?;
+        Ok(result)
+    }
     /// Set immediately before entering the provider port. It does not assert that
     /// a remote request executed. All subsequent errors/cancellation retain credits.
     pub fn mark_dispatched(&mut self) {
@@ -106,7 +115,9 @@ impl WebCreditReservation {
         }
         if credits.is_some_and(|reported| reported > self.credits) {
             self.state.lock().unwrap_or_else(|p| p.into_inner()).blocked = true;
-            return Err(RetrievalError::new("web.usage_contract_changed").with_dispatched(true));
+            return Err(RetrievalError::new("web.usage_contract_changed")
+                .with_dispatched(true)
+                .with_credit_evidence(self.credits, credits.expect("checked Some")));
         }
         // Missing, zero and lower reported usage never reduce conservative charges.
         // Settlement is idempotent and has no second debit or refund.

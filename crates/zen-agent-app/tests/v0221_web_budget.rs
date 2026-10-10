@@ -86,6 +86,7 @@ fn excess_reported_usage_blocks_runtime_without_refunding() {
     r.mark_dispatched();
     let err = r.settle_reported(Some(3)).unwrap_err();
     assert_eq!(err.reason_code(), "web.usage_contract_changed");
+    assert_eq!(err.credit_evidence(), Some((2, 3)));
     assert!(err.dispatched());
     assert!(r.settle_reported(Some(3)).is_err());
     drop(r);
@@ -309,4 +310,191 @@ async fn racing_slot_acquisitions_never_exceed_two_or_eight() {
     }
     assert!(peak.load(Ordering::SeqCst) > 1);
     assert_eq!(slots.available_slots(), (8, 0));
+}
+#[cfg(feature = "web-test-fixture")]
+#[path = "../../zen-agent-adapters/tests/support/v0221_tavily.rs"]
+mod tavily_support;
+
+#[cfg(feature = "web-test-fixture")]
+#[tokio::test]
+async fn actual_http_usage_settlement_blocks_excess_before_second_provider_call() {
+    use tavily_support::*;
+    use zen_agent_ports::WebRetrievalPort;
+    let fixture = TavilyFixture::start(vec![
+        FixtureResponse::json(serde_json::json!({"results":[],"usage":{"credits":2}})),
+        FixtureResponse::json(serde_json::json!({"results":[]})),
+    ])
+    .unwrap();
+    let budget = WebCreditBudget::new(20, 200);
+    let mut reservation = budget.try_reserve("w", "s", 1).unwrap();
+    reservation.mark_dispatched();
+    let err = reservation
+        .settle_search_result(adapter(&fixture).search(request(input())).await)
+        .err()
+        .expect("excess usage became ready");
+    let typed = err
+        .downcast_ref::<zen_agent_domain::RetrievalError>()
+        .unwrap();
+    assert_eq!(typed.reason_code(), "web.usage_contract_changed");
+    assert_eq!(typed.credit_evidence(), Some((1, 2)));
+    assert!(typed.dispatched());
+    drop(reservation);
+    assert!(budget.usage("w", "s").blocked);
+    assert_eq!(budget.usage("w", "s").runtime_used, 1);
+    if let Ok(mut second) = budget.try_reserve("w", "other", 1) {
+        second.mark_dispatched();
+        let _ = adapter(&fixture).search(request(input())).await;
+    }
+    assert_eq!(fixture.request_count(), 1);
+}
+#[cfg(feature = "web-test-fixture")]
+#[tokio::test]
+async fn actual_http_missing_zero_usage_and_provider_failure_preserve_charge() {
+    use tavily_support::*;
+    use zen_agent_ports::WebRetrievalPort;
+    let budget = WebCreditBudget::new(20, 200);
+    for (body, expected) in [
+        (serde_json::json!({"results":[]}), None),
+        (
+            serde_json::json!({"results":[],"usage":{"credits":0}}),
+            Some(0),
+        ),
+        (
+            serde_json::json!({"results":[],"usage":{"credits":2}}),
+            Some(2),
+        ),
+    ] {
+        let fixture = TavilyFixture::start(vec![FixtureResponse::json(body)]).unwrap();
+        let mut reservation = budget.try_reserve("w", "s", 2).unwrap();
+        reservation.mark_dispatched();
+        let result = reservation
+            .settle_search_result(adapter(&fixture).search(request(input())).await)
+            .unwrap();
+        assert_eq!(result.usage.provider_reported_credits, expected);
+        drop(reservation);
+    }
+    let mut response = FixtureResponse::json(serde_json::json!({"detail":SECRET}));
+    response.status = 401;
+    let fixture = TavilyFixture::start(vec![response]).unwrap();
+    let mut reservation = budget.try_reserve("w", "s", 2).unwrap();
+    reservation.mark_dispatched();
+    let err = reservation
+        .settle_search_result(adapter(&fixture).search(request(input())).await)
+        .unwrap_err();
+    assert_eq!(code(&err), "web.credential_rejected");
+    assert!(err
+        .downcast_ref::<zen_agent_domain::RetrievalError>()
+        .unwrap()
+        .dispatched());
+    drop(reservation);
+    assert_eq!(budget.usage("w", "s").runtime_used, 8);
+    assert!(!budget.usage("w", "s").blocked);
+}
+#[cfg(feature = "web-test-fixture")]
+#[tokio::test]
+async fn cancelled_and_aborted_real_http_release_slots_and_keep_dispatched_credits() {
+    use tavily_support::*;
+    use zen_agent_ports::WebRetrievalPort;
+    for abort in [false, true] {
+        let mut response = FixtureResponse::json(serde_json::json!({"results":[]}));
+        response.delay_millis = 200;
+        response.chunk_bytes = 1;
+        let fixture = TavilyFixture::start(vec![
+            response,
+            FixtureResponse::json(serde_json::json!({"results":[]})),
+        ])
+        .unwrap();
+        let active = fixture.active_counter();
+        let client = adapter(&fixture);
+        let budget = WebCreditBudget::new(20, 200);
+        let reservation = budget.try_reserve("w", "s", 2).unwrap();
+        let slots = WebConcurrency::new();
+        let token = CancellationToken::new();
+        let task_token = token.clone();
+        let task_slots = slots.clone();
+        let task = tokio::spawn(async move {
+            let mut reservation = reservation;
+            let _lease = task_slots
+                .acquire("s", deadline(), &task_token)
+                .await
+                .unwrap();
+            reservation.mark_dispatched();
+            let result = tokio::select! { biased; _=task_token.cancelled()=>Err(zen_agent_domain::RetrievalError::new("retrieval.cancelled").with_dispatched(true).into()), result=client.search(request(input()))=>result };
+            reservation.settle_search_result(result)
+        });
+        for _ in 0..500 {
+            if fixture.request_count() == 1 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+        assert_eq!(fixture.request_count(), 1);
+        if abort {
+            task.abort();
+            assert!(task.await.unwrap_err().is_cancelled());
+        } else {
+            token.cancel();
+            let err = task.await.unwrap().unwrap_err();
+            assert_eq!(code(&err), "retrieval.cancelled");
+        }
+        assert_eq!(slots.available_slots(), (8, 0));
+        assert_eq!(budget.usage("w", "s").runtime_used, 2);
+        assert_eq!(fixture.request_count(), 1);
+        drop(fixture);
+        assert_eq!(active.load(Ordering::SeqCst), 0);
+    }
+}
+#[cfg(feature = "web-test-fixture")]
+#[tokio::test]
+async fn actual_http_timeout_and_secret_failure_are_charged_after_port_entry() {
+    use tavily_support::*;
+    use zen_agent_ports::WebRetrievalPort;
+    for secret_failure in [false, true] {
+        let mut response = FixtureResponse::json(serde_json::json!({"results":[]}));
+        response.delay_millis = 200;
+        let fixture = TavilyFixture::start(vec![
+            response,
+            FixtureResponse::json(serde_json::json!({"results":[]})),
+        ])
+        .unwrap();
+        let pool = Arc::new(FixturePool {
+            fail: secret_failure,
+            delay_millis: 0,
+            calls: AtomicUsize::new(0),
+        });
+        let client = zen_agent_adapters::TavilyWebRetrieval::new_for_fixture(
+            config(2097152),
+            pool,
+            &fixture.endpoint(),
+        )
+        .unwrap();
+        let budget = WebCreditBudget::new(20, 200);
+        let mut reservation = budget.try_reserve("w", "s", 1).unwrap();
+        let slots = WebConcurrency::new();
+        let cancel = CancellationToken::new();
+        let _lease = slots.acquire("s", deadline(), &cancel).await.unwrap();
+        reservation.mark_dispatched();
+        let mut request = request(input());
+        request.deadline = time::OffsetDateTime::now_utc() + time::Duration::milliseconds(40);
+        let err = reservation
+            .settle_search_result(client.search(request).await)
+            .unwrap_err();
+        assert_eq!(
+            code(&err),
+            if secret_failure {
+                "web.credential_rejected"
+            } else {
+                "web.timeout"
+            }
+        );
+        assert!(err
+            .downcast_ref::<zen_agent_domain::RetrievalError>()
+            .unwrap()
+            .dispatched());
+        drop(reservation);
+        drop(_lease);
+        assert_eq!(slots.available_slots(), (8, 0));
+        assert_eq!(budget.usage("w", "s").runtime_used, 1);
+        assert_eq!(fixture.request_count(), usize::from(!secret_failure));
+    }
 }

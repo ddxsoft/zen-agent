@@ -204,13 +204,32 @@ pub struct RetrievalError {
     reason_code: String,
     retryable: bool,
     dispatched: bool,
+    retry_after_secs: Option<u32>,
+    credit_evidence: Option<(u32, u32)>,
 }
 impl RetrievalError {
+    pub fn retry_after_secs(&self) -> Option<u32> {
+        self.retry_after_secs
+    }
+    /// Reserved and provider-reported credits, without upstream text or secrets.
+    pub fn credit_evidence(&self) -> Option<(u32, u32)> {
+        self.credit_evidence
+    }
+    pub fn with_retry_after_secs(mut self, value: Option<u32>) -> Self {
+        self.retry_after_secs = value.filter(|seconds| *seconds <= 3600);
+        self
+    }
+    pub fn with_credit_evidence(mut self, reserved: u32, reported: u32) -> Self {
+        self.credit_evidence = Some((reserved, reported));
+        self
+    }
     pub fn new(code: &str) -> Self {
         Self {
             reason_code: code.to_owned(),
             retryable: false,
             dispatched: false,
+            retry_after_secs: None,
+            credit_evidence: None,
         }
     }
     pub fn reason_code(&self) -> &str {

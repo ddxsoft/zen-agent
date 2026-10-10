@@ -109,12 +109,24 @@ impl Transport {
             .map_err(transport_failure)?;
         // Never read upstream error bodies, including oversized or secret-bearing bodies.
         if !response.status().is_success() {
-            let code = if matches!(response.status().as_u16(), 401 | 403) {
-                "web.credential_rejected"
-            } else {
-                "web.provider_request_rejected"
+            let code = match response.status().as_u16() {
+                400 | 422 => "web.provider_request_rejected",
+                401 | 403 => "web.credential_rejected",
+                429 => "web.rate_limited",
+                432 | 433 => "web.provider_quota_exhausted",
+                500..=599 => "web.provider_unavailable",
+                _ => "web.provider_request_rejected",
             };
-            return Err(failure(code).into());
+            let retry_after = if response.status().as_u16() == 429 {
+                response
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.parse::<u32>().ok())
+            } else {
+                None
+            };
+            return Err(failure(code).with_retry_after_secs(retry_after).into());
         }
         let cap = self.config.profile().max_response_bytes as usize;
         if response
@@ -136,7 +148,12 @@ impl Transport {
     }
 }
 pub(super) fn failure(code: &str) -> RetrievalError {
-    RetrievalError::new(code).with_dispatched(true)
+    RetrievalError::new(code)
+        .with_dispatched(true)
+        .with_retryable(matches!(
+            code,
+            "web.timeout" | "web.rate_limited" | "web.provider_unavailable"
+        ))
 }
 fn transport_failure(error: reqwest::Error) -> RetrievalError {
     failure(if error.is_timeout() {

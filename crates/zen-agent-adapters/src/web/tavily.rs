@@ -165,11 +165,7 @@ fn normalize_search_response(
     let mut truncated = false;
     let request_id = optional_text(response.get("request_id"), 128, &mut truncated)?;
     let usage = ProviderUsage {
-        provider_reported_credits: response
-            .get("usage")
-            .and_then(|v| v.get("credits"))
-            .and_then(Value::as_u64)
-            .and_then(|n| u32::try_from(n).ok()),
+        provider_reported_credits: reported_credits(&response)?,
         provider_request_id: request_id,
     };
     let mut items = Vec::new();
@@ -258,4 +254,18 @@ fn normalize_search_response(
         truncated,
         usage,
     })
+}
+fn reported_credits(response: &Value) -> Result<Option<u32>> {
+    match response.get("usage") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Object(usage)) => match usage.get("credits") {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => value
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .map(Some)
+                .ok_or_else(|| invalid_response().into()),
+        },
+        _ => Err(invalid_response().into()),
+    }
 }

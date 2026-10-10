@@ -211,3 +211,94 @@ async fn fixture_constructor_accepts_only_literal_loopback_and_fixed_paths() {
         .is_err());
     assert_eq!(fixture.request_count(), 0);
 }
+#[tokio::test]
+async fn status_mapping_is_typed_sanitized_and_never_retries_paid_posts() {
+    for (status, reason, retryable) in [
+        (400, "web.provider_request_rejected", false),
+        (422, "web.provider_request_rejected", false),
+        (401, "web.credential_rejected", false),
+        (403, "web.credential_rejected", false),
+        (429, "web.rate_limited", true),
+        (432, "web.provider_quota_exhausted", false),
+        (433, "web.provider_quota_exhausted", false),
+        (500, "web.provider_unavailable", true),
+        (503, "web.provider_unavailable", true),
+    ] {
+        let mut response =
+            FixtureResponse::bytes(format!("raw-body-error Authorization {SECRET}").into_bytes());
+        response.status = status;
+        let fixture =
+            TavilyFixture::start(vec![response, FixtureResponse::json(json!({"results":[]}))])
+                .unwrap();
+        let err = probe(&fixture, 2097152)
+            .post("/search", json!({}), deadline())
+            .await
+            .err()
+            .expect("error became success");
+        let typed = err.downcast_ref::<RetrievalError>().unwrap();
+        assert_eq!(typed.reason_code(), reason);
+        assert_eq!(typed.retryable(), retryable);
+        assert!(typed.dispatched());
+        assert!(!format!("{err:?}").contains(SECRET));
+        assert!(!format!("{err:?}").contains("raw-body-error"));
+        assert!(!format!("{err:?}").contains("Authorization"));
+        assert_eq!(fixture.request_count(), 1);
+    }
+}
+#[tokio::test]
+async fn retry_after_is_bounded_diagnostic_without_sleep_or_retry() {
+    for (header, expected) in [
+        (None, None),
+        (Some("12"), Some(12)),
+        (Some("0"), Some(0)),
+        (Some("999999"), None),
+        (Some("-1"), None),
+        (Some("1.5"), None),
+        (Some(SECRET), None),
+    ] {
+        let mut response = FixtureResponse::json(json!({}));
+        response.status = 429;
+        response.retry_after = header.map(str::to_owned);
+        let fixture =
+            TavilyFixture::start(vec![response, FixtureResponse::json(json!({}))]).unwrap();
+        let started = std::time::Instant::now();
+        let err = probe(&fixture, 2097152)
+            .post("/search", json!({}), deadline())
+            .await
+            .unwrap_err();
+        let typed = err.downcast_ref::<RetrievalError>().unwrap();
+        assert_eq!(typed.retry_after_secs(), expected);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(fixture.request_count(), 1);
+        assert!(!format!("{err:?}").contains(SECRET));
+    }
+}
+#[tokio::test]
+async fn connection_disconnect_and_timeout_do_not_consume_second_response() {
+    for disconnect in [true, false] {
+        let mut response = FixtureResponse::json(json!({"results":[]}));
+        response.disconnect = disconnect;
+        response.delay_millis = 200;
+        let fixture =
+            TavilyFixture::start(vec![response, FixtureResponse::json(json!({"results":[]}))])
+                .unwrap();
+        let err = probe(&fixture, 2097152)
+            .post(
+                "/search",
+                json!({}),
+                time::OffsetDateTime::now_utc() + time::Duration::milliseconds(40),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            code(&err),
+            if disconnect {
+                "web.provider_unavailable"
+            } else {
+                "web.timeout"
+            }
+        );
+        assert!(err.downcast_ref::<RetrievalError>().unwrap().retryable());
+        assert_eq!(fixture.request_count(), 1);
+    }
+}

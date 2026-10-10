@@ -234,3 +234,55 @@ async fn invalid_input_and_disallowed_advanced_never_dispatch() {
     assert!(adapter(&fixture).search(request(input)).await.is_err());
     assert_eq!(fixture.request_count(), 0);
 }
+#[tokio::test]
+async fn usage_accepts_missing_null_zero_and_integer_without_inventing_values() {
+    for (body, expected) in [
+        (json!({"results":[]}), None),
+        (json!({"results":[],"usage":null,"request_id":null}), None),
+        (json!({"results":[],"usage":{}}), None),
+        (json!({"results":[],"usage":{"credits":0}}), Some(0)),
+        (
+            json!({"results":[],"usage":{"credits":2},"request_id":"request-2"}),
+            Some(2),
+        ),
+    ] {
+        let fixture = TavilyFixture::start(vec![
+            FixtureResponse::json(body),
+            FixtureResponse::json(json!({"results":[]})),
+        ])
+        .unwrap();
+        let result = adapter(&fixture).search(request(input())).await.unwrap();
+        assert_eq!(result.usage.provider_reported_credits, expected);
+        assert_eq!(fixture.request_count(), 1);
+    }
+}
+#[tokio::test]
+async fn malformed_usage_is_failure_without_retries_or_raw_response_echo() {
+    for usage in [
+        json!({"credits":-1}),
+        json!({"credits":1.5}),
+        json!({"credits":2.0}),
+        json!({"credits":4294967296u64}),
+        json!({"credits":"2"}),
+        json!({"credits":true}),
+        json!([]),
+        json!("bad"),
+    ] {
+        let fixture = TavilyFixture::start(vec![
+            FixtureResponse::json(
+                json!({"results":[],"usage":usage,"detail":format!("raw-body-error {SECRET}")}),
+            ),
+            FixtureResponse::json(json!({"results":[]})),
+        ])
+        .unwrap();
+        let err = adapter(&fixture)
+            .search(request(input()))
+            .await
+            .err()
+            .expect("invalid usage accepted");
+        assert_eq!(code(&err), "web.provider_response_invalid");
+        assert!(err.downcast_ref::<RetrievalError>().unwrap().dispatched());
+        assert!(!format!("{err:?}").contains(SECRET));
+        assert_eq!(fixture.request_count(), 1);
+    }
+}

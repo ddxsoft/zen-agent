@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+web-test-fixture = ["zen-agent-adapters/web-test-fixture"]
+
 [lints.clippy]
 # Runtime orchestration keeps explicit capability/state parameters and inline outcome payloads.
 # Refactoring these stable internal contracts solely for lint shape is outside maintenance scope.
