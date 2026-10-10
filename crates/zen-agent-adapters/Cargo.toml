@@ -6,6 +6,7 @@ license.workspace = true
 
 [features]
 default = ["full"]
+web-test-fixture = ["full"]
 channels = [
   "dep:aes",
   "dep:anyhow",

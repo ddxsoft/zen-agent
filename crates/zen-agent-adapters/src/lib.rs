@@ -57,7 +57,9 @@ mod tools;
 #[cfg(feature = "full")]
 mod web;
 #[cfg(feature = "full")]
-pub use web::{normalize_web_url, ValidatedWebConfig};
+pub use web::{normalize_web_url, TavilyWebRetrieval, ValidatedWebConfig};
+#[cfg(feature = "web-test-fixture")]
+pub use web::test_support as web_test_support;
 
 #[cfg(feature = "full")]
 use zen_agent_domain::WorkspaceId;
