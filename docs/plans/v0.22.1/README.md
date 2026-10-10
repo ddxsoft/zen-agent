@@ -1,6 +1,6 @@
 # v0.22.1 网络检索与知识调用开发任务索引
 
-日期：2026-10-10。状态：M0—M3 十二项完成，12/18；M4—M5 待实施。设计基线 `ba19dcdacb69095ef74ebbe2271c5f4358b8498b`，文档起点 `02a5d931`，M3 源码候选 `5c7157f6`。功能版本 **v0.22.1 — 网络检索与知识调用（Tavily）**；源码仍为 `0.20.0-alpha.1`，`release_ready=false`。
+日期：2026-10-10。状态：M0—M4 十六项完成，16/18；M5 待实施。设计基线 `ba19dcdacb69095ef74ebbe2271c5f4358b8498b`，文档起点 `02a5d931`，M4 源码候选 `2fa9a1f4`。功能版本 **v0.22.1 — 网络检索与知识调用（Tavily）**；源码仍为 `0.20.0-alpha.1`，`release_ready=false`。
 
 ## 文档入口与分类
 
@@ -47,10 +47,10 @@
 | M3-T1 | scoped knowledge.search | M2出口 | 完成，`4062ef86` |
 | M3-T2 | 引用签发与scoped fetch | M3-T1 | 完成，`7b0d7d2d` |
 | M3-T3 | 四工具逐来源guard | M3-T2 | 完成，`5c7157f6` |
-| M4-T1 | 注册、readiness与LLM schema | M3出口 | 待实施 |
-| M4-T2 | 配置、审批、runtime接线 | M4-T1 | 待实施 |
-| M4-T3 | 审计与安全结果压缩 | M4-T2 | 待实施 |
-| M4-T4 | service/gRPC模型产品夹具 | M4-T3 | 待实施 |
+| M4-T1 | 注册、readiness与LLM schema | M3出口 | 完成，`c26b2f54` |
+| M4-T2 | 配置、审批、runtime接线 | M4-T1 | 完成，`8565637f` |
+| M4-T3 | 审计与安全结果压缩 | M4-T2 | 完成，`81d5aadc` |
+| M4-T4 | service/gRPC模型产品夹具 | M4-T3 | 完成，`581caadf` |
 | M5-T1 | 同候选核心与真实Tavily资格 | M4出口 | 待实施 |
 | M5-T2 | 指南、覆盖矩阵与开发收尾 | M5-T1 | 待实施 |
 
@@ -60,15 +60,19 @@
 - [x] M1：真实 loopback HTTP 搜索正向、过滤/状态/限体/密钥回显反例通过；HTTP 11、search 12、费用 16 个入口 GREEN，实际记录见进度/验证文档。
 - [x] M2：真实 extract 9、快照 13、分页 12 个入口 GREEN；部分 URL 失败、隔离/TTL/LRU、65,536 游标、UTF-8/JSON 重组和输出错误边界通过。
 - [x] M3：知识工具 19、guard 9 个入口 GREEN；真实 filesystem 查询/引用读取、范围/禁用/变更、全文检查和引用回滚反例通过。
-- [ ] M4：原审批和真实adapter/retriever经service/gRPC/model工具循环接通，PRODUCT_FIXTURE_PASS。
+- [x] M4：注册、配置、原审批和审计/压缩接通；真实 adapter/retriever 经 service/gRPC/client/model 工具循环验证，PRODUCT_FIXTURE_PASS（11/11，含完整正文重组和引用回收）。
 - [ ] M5：OFFLINE_CORE_PASS、PRODUCT_FIXTURE_PASS、TAVILY_LIVE_PASS同候选证据齐全，指南和18项记录闭合，维持不发布。
 
 ## 验证和执行边界
 
-文档编制阶段未执行产品代码或付费请求。随后按用户指令在主工作区 master 单代理完成 M0—M3，不另建 worktree；逐任务 RED/GREEN、明确文件提交和记录已完成。有界 HTTP/search/extract、快照/分页、session 知识查询/引用读取及四路径 guard 组件已验证；四工具尚未注册或经产品 runtime 接线，注册/审批/审计、service 产品链和付费资格仍待 M4—M5。
+文档编制阶段未执行产品代码或付费请求。随后按用户指令在主工作区 master 单代理完成 M0—M4，不另建 worktree；逐任务 RED/GREEN、明确文件提交和记录已完成。有界 HTTP/search/extract、快照/分页、session 知识查询/引用读取及四路径 guard 组件已验证；四工具已注册并经原 runtime/审批/审计和 service 产品链验证；M5 公网付费资格和完整验证仍待实施。
 
 核心及产品夹具默认不联网公网。真实Tavily验证显式启用，已有凭据引用、默认basic、一次search+一次extract、最多4 credits保守预算；缺环境时记BLOCKED/NOT_RUN，不能以fixture替代。额度/游标/引用句柄为进程内，重启清零/失效是明确限制，数据库不迁移。
 
 ## 后续版本
 
-v0.22.0基础修复已开发结项 → **v0.22.1网络检索与知识调用（本版 M0—M3 完成，12/18）** → v0.22.2文档写作 → v0.22.3日常编程代理。功能版本与实际源码/发行版本分开，后续独立设计与计划。
+v0.22.0基础修复已开发结项 → **v0.22.1网络检索与知识调用（本版 M0—M4 完成，16/18）** → v0.22.2文档写作 → v0.22.3日常编程代理。功能版本与实际源码/发行版本分开，后续独立设计与计划。
+
+## M4 本批实施出口
+
+主工作区 master、无子代理/新 worktree；起点 `0e4cad10314cd3f0806b8167e60b1e2a5ba25f50`，源码候选 `2fa9a1f43739c1bbca344cdc87d3c5b112b3579c`。M4-T1 `c26b2f54`、T2 `8565637f`、T3 `81d5aadc`、T4 `581caadf`，复合审计故障自审补强 `2fa9a1f4`。同候选实际发现/执行 376/376，failed/ignored 为 0；产品夹具 11/11。详细命令、日志摘要/哈希及内部跳过边界见版本验证记录。M5 核心全集与公网 Tavily 资格未运行，`release_ready=false`，源码仍 `0.20.0-alpha.1`；未发布、push、tag、迁移数据库。
