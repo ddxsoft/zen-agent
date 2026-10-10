@@ -32,9 +32,7 @@ impl Transport {
         if endpoint != "https://api.tavily.com" {
             builder = builder.no_proxy();
         }
-        let client = builder
-            .build()
-            .map_err(|_| failure("web.provider_unavailable"))?;
+        let client = builder.build().map_err(client_build_failure)?;
         Ok(Self {
             client,
             config,
@@ -162,4 +160,24 @@ fn transport_failure(error: reqwest::Error) -> RetrievalError {
         "web.provider_unavailable"
     })
     .with_retryable(true)
+}
+fn client_build_failure(_: reqwest::Error) -> RetrievalError {
+    RetrievalError::new("web.provider_unavailable").with_retryable(true)
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn web_client_build_failure_is_not_dispatched_or_secret_bearing() {
+        let error = reqwest::Client::builder()
+            .user_agent("fixture-tavily-secret\n")
+            .build()
+            .unwrap_err();
+        let mapped = super::client_build_failure(error);
+        assert_eq!(mapped.reason_code(), "web.provider_unavailable");
+        assert!(
+            !mapped.dispatched(),
+            "construction precedes entering the provider port"
+        );
+        assert!(!format!("{mapped:?}").contains("fixture-tavily-secret"));
+    }
 }
