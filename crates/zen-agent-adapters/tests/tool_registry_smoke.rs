@@ -258,11 +258,15 @@ async fn static_registry_lists_canonical_p4_m3_tools() -> Result<()> {
             "native.fs.glob",
             "native.fs.grep",
             "native.shell.run",
+            "native.web.search",
+            "native.web.fetch",
+            "knowledge.search",
+            "knowledge.fetch",
             "legacy.echo",
         ]
     );
     assert_eq!(tools[0].execution_mode.as_str(), "NATIVE");
-    assert_eq!(tools[7].execution_mode.as_str(), "LEGACY_COMPAT");
+    assert_eq!(tools[11].execution_mode.as_str(), "LEGACY_COMPAT");
 
     let fs_read = registry.get_tool("native.fs.read").await?.expect("fs read");
     assert!(fs_read.input_schema.requires_field("path"));
@@ -571,7 +575,7 @@ async fn static_registry_filters_by_metadata_query_fields() -> Result<()> {
     let visible = registry
         .list_tools(ToolSpecQuery::all().with_scope(ToolScope::ModelVisible))
         .await?;
-    assert_eq!(visible.len(), 8);
+    assert_eq!(visible.len(), 12);
 
     let available = registry
         .list_tools(ToolSpecQuery::all().with_availability(ToolAvailability::Available))
@@ -594,6 +598,10 @@ async fn static_registry_filters_by_metadata_query_fields() -> Result<()> {
             "native.fs.glob",
             "native.fs.grep",
             "native.shell.run",
+            "native.web.search",
+            "native.web.fetch",
+            "knowledge.search",
+            "knowledge.fetch",
         ]
     );
     Ok(())
@@ -619,6 +627,10 @@ async fn high_frequency_query_behavior_is_unchanged() -> Result<()> {
             "native.fs.glob",
             "native.fs.grep",
             "native.shell.run",
+            "native.web.search",
+            "native.web.fetch",
+            "knowledge.search",
+            "knowledge.fetch",
         ]
     );
     Ok(())
@@ -645,6 +657,10 @@ async fn static_native_and_legacy_sources_are_separate_queryable_registries() ->
             "native.fs.glob",
             "native.fs.grep",
             "native.shell.run",
+            "native.web.search",
+            "native.web.fetch",
+            "knowledge.search",
+            "knowledge.fetch",
         ]
     );
 
@@ -682,6 +698,10 @@ async fn composite_registry_merges_static_native_and_legacy_sources() -> Result<
             "native.fs.glob",
             "native.fs.grep",
             "native.shell.run",
+            "native.web.search",
+            "native.web.fetch",
+            "knowledge.search",
+            "knowledge.fetch",
             "legacy.echo",
         ]
     );
@@ -729,6 +749,10 @@ async fn composite_registry_preserves_metadata_query_behavior() -> Result<()> {
             "native.fs.glob",
             "native.fs.grep",
             "native.shell.run",
+            "native.web.search",
+            "native.web.fetch",
+            "knowledge.search",
+            "knowledge.fetch",
         ]
     );
     Ok(())
@@ -828,7 +852,7 @@ async fn composite_registry_merges_mcp_source_with_static_sources() -> Result<()
 
     let tools = registry.list_tools(ToolSpecQuery::all()).await?;
 
-    assert_eq!(tools.len(), 9);
+    assert_eq!(tools.len(), 13);
     assert!(tools.iter().any(|tool| tool.name == "mcp.docs.search_docs"));
     assert!(registry.list_conflicts().await?.is_empty());
     Ok(())

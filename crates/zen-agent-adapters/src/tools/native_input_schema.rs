@@ -4,6 +4,12 @@ use zen_agent_domain::ToolInputSchema;
 
 /// The registered schema sent to model providers for native filesystem and Git tools.
 pub fn native_tool_input_schema(name: &str) -> Result<ToolInputSchema> {
+    if matches!(
+        name,
+        "native.web.search" | "native.web.fetch" | "knowledge.search" | "knowledge.fetch"
+    ) {
+        return Ok(zen_agent_domain::retrieval_input_schema(name)?);
+    }
     let path = json!({"type":"string","minLength":1,"description":"Path relative to the working directory, within authorization_root. Sensitive files and links are blocked."});
     let limit = json!({"type":"integer","minimum":1,"maximum":1000,"default":200,"description":"Returned item limit; legacy calls are clamped to 1..1000. Reaching the limit marks the scan incomplete."});
     let pattern = json!({"type":"string","minLength":1,"maxLength":1024,"description":"Relative glob with * / ? / **, at most 1024 UTF-8 bytes and 64 segments. No absolute path, backslash or parent traversal."});

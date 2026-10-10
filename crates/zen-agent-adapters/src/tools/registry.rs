@@ -136,6 +136,40 @@ pub struct StaticNativeToolRegistry {
 }
 
 impl StaticNativeToolRegistry {
+    pub fn with_retrieval_availability(
+        mut self,
+        web: ToolAvailability,
+        knowledge: ToolAvailability,
+    ) -> Self {
+        for tool in &mut self.tools {
+            match tool.name.as_str() {
+                "native.web.search" | "native.web.fetch" => tool.availability = web.clone(),
+                "knowledge.search" | "knowledge.fetch" => tool.availability = knowledge.clone(),
+                _ => {}
+            }
+        }
+        self
+    }
+
+    fn retrieval_tools() -> Vec<ToolSpec> {
+        [
+            ("native.web.search", "Search public web sources through the approved retrieval runtime."),
+            ("native.web.fetch", "Fetch public source content or continue an issued snapshot through the approved retrieval runtime."),
+            ("knowledge.search", "Search authorized filesystem knowledge in the current session."),
+            ("knowledge.fetch", "Read a knowledge reference issued to the current session."),
+        ].into_iter().map(|(name, description)| {
+            let web = name.starts_with("native.web.");
+            ToolSpec::native(name, description, zen_agent_domain::retrieval_input_schema(name).expect("static retrieval schema"))
+                .with_category(ToolCategory::Integration)
+                .with_permission_level(ToolPermissionLevel::Read)
+                .with_toolset(if web { "web" } else { "knowledge" })
+                .with_required_sandbox_capabilities(vec![if web { "network" } else { "filesystem_read" }.to_owned()])
+                .with_requires_approval_hint(web)
+                .with_max_result_bytes(Some(65536))
+                .with_default_compaction_rule("retrieval_bounded_passthrough")
+                .with_availability(ToolAvailability::SetupNeeded)
+        }).collect()
+    }
     fn coder_tool_placeholders(
         fs_edit_availability: ToolAvailability,
         fs_patch_availability: ToolAvailability,
@@ -226,7 +260,7 @@ impl StaticNativeToolRegistry {
     }
 
     pub fn for_v0_5_5_m2() -> Self {
-        Self {
+        let mut registry = Self {
             tools: vec![
                 ToolSpec::native(
                     "native.echo",
@@ -308,7 +342,9 @@ impl StaticNativeToolRegistry {
                 .with_max_result_bytes(Some(64 * 1024))
                 .with_default_compaction_rule("shell_output_summary"),
             ],
-        }
+        };
+        registry.tools.extend(Self::retrieval_tools());
+        registry
     }
 
     pub fn for_v0_6_7_m1_with_coder_placeholders() -> Self {

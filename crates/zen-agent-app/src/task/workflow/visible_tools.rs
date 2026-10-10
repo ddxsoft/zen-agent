@@ -56,6 +56,7 @@ pub(crate) struct VisibleToolResolution {
 pub(crate) fn runtime_visible_tool_sandbox_capabilities() -> Vec<String> {
     vec![
         "workspace_read".to_owned(),
+        "filesystem_read".to_owned(),
         "workspace_write".to_owned(),
         "shell_command".to_owned(),
         "mcp_stdio".to_owned(),
@@ -200,6 +201,66 @@ fn pre_model_filter_reason(
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn v0221_retrieval_readiness_and_model_gates_use_actual_registry() {
+        use zen_agent_ports::{ToolRegistryPort, ToolSpecQuery};
+        let registry =
+            zen_agent_adapters::StaticNativeToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(
+            );
+        let retrieval = |tools: Vec<ToolSpec>| {
+            tools
+                .into_iter()
+                .filter(|t| {
+                    matches!(
+                        t.name.as_str(),
+                        "native.web.search"
+                            | "native.web.fetch"
+                            | "knowledge.search"
+                            | "knowledge.fetch"
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let context = VisibleToolResolverContext {
+            sandbox_capabilities: super::runtime_visible_tool_sandbox_capabilities(),
+            ..Default::default()
+        };
+        assert!(resolve_visible_tools(
+            retrieval(registry.list_tools(ToolSpecQuery::all()).await.unwrap()),
+            context.clone()
+        )
+        .visible_tools
+        .is_empty());
+        let ready = registry
+            .with_retrieval_availability(ToolAvailability::Available, ToolAvailability::Available);
+        let tools = retrieval(ready.list_tools(ToolSpecQuery::all()).await.unwrap());
+        let result = resolve_visible_tools(tools.clone(), context.clone());
+        assert_eq!(
+            result
+                .visible_tools
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["knowledge.search", "knowledge.fetch"]
+        );
+        assert!(result
+            .decisions
+            .iter()
+            .filter(|d| d.tool_name.starts_with("native.web."))
+            .all(|d| d.reason_code == FILTERED_SANDBOX));
+        for no_tools in [true, false] {
+            let mut denied = context.clone();
+            denied.sandbox_capabilities.push("network".into());
+            if no_tools {
+                denied.prompt_mode = VisibleToolPromptMode::DraftOnlyNoTools;
+            } else {
+                denied.model_supports_tools = false;
+            }
+            assert!(resolve_visible_tools(tools.clone(), denied)
+                .visible_tools
+                .is_empty());
+        }
+    }
     use zen_agent_domain::{
         ToolAvailability, ToolBackend, ToolCategory, ToolInputSchema, ToolPermissionLevel,
         ToolScope, ToolSpec,

@@ -306,6 +306,12 @@ impl ToolExecutorPort for NativeToolExecutor {
 
     async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
         match request.tool_name.as_str() {
+            "native.web.search" | "native.web.fetch" | "knowledge.search" | "knowledge.fetch" => {
+                Ok(ToolExecutionResult::failed_with_evidence(
+                    "retrieval.runtime_required".to_owned(),
+                    serde_json::json!({"state":"failed","reason_code":"retrieval.runtime_required","dispatched":false}).to_string(),
+                ))
+            }
             "native.echo" => {
                 let input: EchoInput = serde_json::from_str(&request.input_json)?;
                 Ok(ToolExecutionResult::succeeded(

@@ -6,6 +6,31 @@ use zen_agent_ports::{
     ToolOutputCompactorPort,
 };
 
+#[tokio::test]
+async fn retrieval_tools_require_session_runtime_instead_of_native_fallback() -> Result<()> {
+    for name in [
+        "native.web.search",
+        "native.web.fetch",
+        "knowledge.search",
+        "knowledge.fetch",
+    ] {
+        let result = NativeToolExecutor::for_p4_m3()
+            .execute_tool(ToolExecutionRequest {
+                tool_name: name.into(),
+                input_json: "{}".into(),
+                context: ToolExecutionContext::test_default(),
+                backend: Some(ToolBackend::NativeBuiltin),
+            })
+            .await
+            .expect("typed failed result");
+        assert!(result.is_failed());
+        let v: serde_json::Value = serde_json::from_str(&result.output_json)?;
+        assert_eq!(v["reason_code"], "retrieval.runtime_required");
+        assert_eq!(v["dispatched"], false);
+    }
+    Ok(())
+}
+
 #[test]
 fn native_shell_classifier_detects_interactive_and_long_running_commands() {
     assert_eq!(
