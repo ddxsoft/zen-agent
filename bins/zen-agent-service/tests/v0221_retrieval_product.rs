@@ -4,6 +4,49 @@ use anyhow::Result;
 use fixture::*;
 
 #[tokio::test]
+async fn failed_source_with_failed_receipt_still_has_a_terminal_audit_failure() -> Result<()> {
+    let response = http::FixtureResponse::json(
+        serde_json::json!({"results":[],"failed_results":[{"url":"https://docs.rs/guide","error":"not found"}],"usage":{"credits":1}}),
+    );
+    let f = RetrievalProductFixture::start(
+        once(
+            "native.web.fetch",
+            serde_json::json!({"urls":["https://docs.rs/guide"],"max_output_bytes":4096}),
+            true,
+        ),
+        vec![response],
+        true,
+        20,
+        5,
+    )
+    .await?;
+    let started = f.submit().await?;
+    let pool = sqlx::SqlitePool::connect(&f.database_url).await?;
+    sqlx::query("CREATE TRIGGER owned_failed_receipt_fault BEFORE INSERT ON runtime_events WHEN NEW.event_kind='ToolCallCompleted' BEGIN SELECT RAISE(ABORT,'fixture.receipt_failed'); END").execute(&pool).await?;
+    let error = f
+        .approve(&started.approval_request_id)
+        .await
+        .expect_err("failed source and receipt");
+    let d = f.diagnostics(&started.task_id).await?;
+    assert!(
+        d.task.lifecycle_state == "FAILED"
+            && error.to_string().contains("retrieval.audit_unavailable"),
+        "terminal task={} and stable error={error}",
+        d.task.lifecycle_state
+    );
+    assert_failed(&f, &started.task_id, "retrieval.audit_unavailable", 1, 1).await?;
+    let (snapshots, refs) = zen_agent_app::retrieval_test_support::runtime_retained_usage(&f.app);
+    assert_eq!(snapshots.snapshots, 0);
+    assert_eq!(snapshots.cursors, 0);
+    assert_eq!(refs.handles, 0);
+    sqlx::query("DROP TRIGGER owned_failed_receipt_fault")
+        .execute(&pool)
+        .await?;
+    pool.close().await;
+    f.shutdown().await
+}
+
+#[tokio::test]
 async fn actual_grpc_model_web_chain_uses_result_urls_and_snapshot_cursors() -> Result<()> {
     let f =
         RetrievalProductFixture::start(Script::Web, vec![search(), extract()], true, 20, 5).await?;

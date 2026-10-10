@@ -2309,7 +2309,7 @@ impl ToolService {
                 project_mcp_mutation_success_output(&execution.output_json, base.clone())?;
         }
 
-        if let Some(error_message) =
+        if let Some(mut error_message) =
             tool_execution_failure_message(&tool_call.tool_name, &execution)
         {
             let failure_output = match &mcp_mutation_audit_base {
@@ -2323,18 +2323,37 @@ impl ToolService {
                     &execution.output_json,
                 ),
             };
-            self.complete_failed_tool_call(
-                &session.session_id,
-                &waiting_task,
-                tool_call,
-                failure_output,
-                &mut next_sequence_no,
-            )
-            .await?;
+            let failed_receipt = self
+                .complete_failed_tool_call(
+                    &session.session_id,
+                    &waiting_task,
+                    tool_call.clone(),
+                    failure_output,
+                    &mut next_sequence_no,
+                )
+                .await;
+            let failure_reason = if let Err(error) = failed_receipt {
+                if !crate::retrieval::audit::is_retrieval(&tool_call.tool_name) {
+                    return Err(error);
+                }
+                self.rollback_retrieval_result(&session, &tool_call, &execution.output_json);
+                let mut failed = tool_call;
+                failed.lifecycle_state = ToolCallLifecycleState::Failed;
+                error_message = "retrieval.audit_unavailable".into();
+                failed.output_json = Some(tool_failed_output_json_with_evidence(
+                    error_message.clone(),
+                    &crate::retrieval::audit::audit_failure(Some(&execution.output_json)),
+                ));
+                failed.updated_at = OffsetDateTime::now_utc();
+                self.deps.tool_calls.update_tool_call(failed).await?;
+                error_message.clone()
+            } else {
+                "tool execution failed".to_owned()
+            };
             pending_task_transitions.push(self.mark_tool_failed(
                 &session.session_id,
                 waiting_task,
-                "tool execution failed".to_owned(),
+                failure_reason,
                 &mut next_sequence_no,
             ));
             return Ok(RegisteredToolExecutionResult::Failed(
