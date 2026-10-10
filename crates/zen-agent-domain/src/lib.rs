@@ -1,3 +1,5 @@
+mod web_retrieval;
+pub use web_retrieval::*;
 mod approval;
 mod approval_authority;
 mod approval_lifecycle;

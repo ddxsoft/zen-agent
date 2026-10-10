@@ -1,3 +1,4 @@
+mod retrieval;
 mod app;
 mod autonomy;
 mod channel;

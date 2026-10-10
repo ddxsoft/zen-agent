@@ -1,3 +1,5 @@
+mod web_retrieval;
+pub use web_retrieval::WebRetrievalPort;
 mod approval_authority_store;
 mod approval_request_store;
 mod autonomy_store;
