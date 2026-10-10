@@ -39,8 +39,9 @@ pub fn normalize_web_url(raw: &str) -> Result<String, RetrievalError> {
         return Err(invalid());
     }
     // Empty userinfo can disappear during URL normalization; reject it as supplied.
-    if raw.split_once("://").is_some_and(|(_, rest)| {
-        rest.split(['/', '?', '#', '\\'])
+    if raw.split_once(':').is_some_and(|(_, rest)| {
+        rest.trim_start_matches(['/', '\\'])
+            .split(['/', '?', '#', '\\'])
             .next()
             .is_some_and(|authority| authority.contains('@'))
     }) {
@@ -98,6 +99,21 @@ fn public_v6(ip: std::net::Ipv6Addr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn web_url_rejects_empty_userinfo_before_parser_erases_it() {
+        for raw in [
+            "https://@example.com/",
+            "https:////@example.com/",
+            "https:@example.com/",
+        ] {
+            let parsed = url::Url::parse(raw).unwrap();
+            assert_eq!(parsed.username(), "");
+            assert!(
+                normalize_web_url(raw).is_err(),
+                "empty userinfo was erased into {parsed}"
+            );
+        }
+    }
     #[test]
     fn web_url_rejects_local_reserved_and_ambiguous_inputs() {
         for url in [
