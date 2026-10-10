@@ -112,6 +112,7 @@ pub struct DockerPreparedSpecInput {
     bundle_root: PathBuf,
     control_root: PathBuf,
     allow_children: bool,
+    readonly_git: bool,
     resource_limits: Option<ResourceLimits>,
     output_bind: Option<PathBuf>,
 }
@@ -169,6 +170,7 @@ impl DockerPreparedSpecInput {
             bundle_root: bundle_root.to_path_buf(),
             control_root: control_root.to_path_buf(),
             allow_children,
+            readonly_git: false,
             resource_limits: None,
             output_bind: None,
         })
@@ -202,6 +204,7 @@ impl DockerPreparedSpecInput {
             }
         }
         self.workspace_root = canonical;
+        self.readonly_git = true;
         Ok(self)
     }
 
@@ -278,8 +281,20 @@ impl DockerPreparedSpecInput {
     pub(crate) fn bundle_root(&self) -> &Path {
         &self.bundle_root
     }
+    #[cfg(test)]
     pub(crate) const fn allow_children(&self) -> bool {
         self.allow_children
+    }
+
+    /// The fixed Git worker never forks. Its approved task budget also covers
+    /// the init's blocking I/O threads, which count against the pids cgroup.
+    /// Keep the legacy closed-process cap for other workload contracts.
+    pub(crate) fn container_pids_limit(&self, limits: &ResourceLimits) -> u32 {
+        if self.allow_children || self.readonly_git {
+            limits.pids()
+        } else {
+            CLOSED_PROCESS_PIDS_LIMIT
+        }
     }
 
     pub(crate) fn resource_limits(&self) -> Option<&ResourceLimits> {
@@ -314,11 +329,7 @@ pub fn build_docker_create_invocation(
     if !within_profile {
         return Err(DockerTransportError::InvalidInvocation);
     }
-    let pids = if input.allow_children {
-        limits.pids()
-    } else {
-        CLOSED_PROCESS_PIDS_LIMIT
-    };
+    let pids = input.container_pids_limit(limits);
     let output_mount = if let Some(path) = input.output_bind() {
         bind_mount_writable(path, "/output")?
     } else {

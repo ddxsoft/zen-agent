@@ -1831,6 +1831,79 @@ mod tests {
     use super::*;
 
     #[test]
+    fn readonly_git_create_preserves_approved_pid_budget_without_allowing_children() {
+        let fixture = prepare::test_support::prepared_process_session_fixture();
+        let original = fixture.prepared.spec_input();
+        let labels = original.labels();
+        let closed = DockerPreparedSpecInput::new(
+            labels["io.zen-agent.execution"].clone(),
+            labels["io.zen-agent.lease"].clone(),
+            SecurityDigest::parse(labels["io.zen-agent.owner"].clone()).unwrap(),
+            SecurityDigest::parse(labels["io.zen-agent.nonce"].clone()).unwrap(),
+            SecurityDigest::parse(labels["io.zen-agent.plan"].clone()).unwrap(),
+            labels["io.zen-agent.generation"].parse().unwrap(),
+            labels["io.zen-agent.service"].clone(),
+            &fixture.snapshot_root,
+            original.bundle_root(),
+            original.control_root(),
+            false,
+        )
+        .unwrap()
+        .with_resource_limits(original.resource_limits().unwrap().clone())
+        .unwrap();
+        let profile = finalizer_profile(fixture._service.path().join("identity.json"));
+        let config_root = fixture._service.path().join("docker-control-config");
+        let ordinary = build_docker_create_invocation(&profile, &config_root, &closed).unwrap();
+        assert!(ordinary.argv().contains(&"--pids-limit=3".to_owned()));
+        let repository = fixture.snapshot_root.join("repository");
+        std::fs::create_dir_all(repository.join(".git")).unwrap();
+        let git = closed.with_readonly_git_repository(&repository).unwrap();
+        assert!(!git.allow_children());
+        assert_eq!(git.resource_limits().unwrap().pids(), 32);
+        let create = build_docker_create_invocation(&profile, &config_root, &git).unwrap();
+        assert_eq!(
+            create
+                .argv()
+                .iter()
+                .find(|arg| arg.starts_with("--pids-limit=")),
+            Some(&"--pids-limit=32".to_owned()),
+            "fixed Git queries must use the approved budget for init threads and the worker"
+        );
+        let mut wire: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/v0200-m2-docker-container-inspect-prepared.json"
+        ))
+        .unwrap();
+        wire["Config"]["Labels"] = serde_json::to_value(git.labels()).unwrap();
+        wire["HostConfig"]["PidsLimit"] = serde_json::json!(32);
+        for mount in wire["Mounts"].as_array_mut().unwrap() {
+            let path = match mount["Destination"].as_str().unwrap() {
+                "/workspace" => git.workspace_root().to_path_buf(),
+                "/.zen-bundle" => git.bundle_root().to_path_buf(),
+                destination => git
+                    .control_root()
+                    .join(destination.rsplit('/').next().unwrap()),
+            };
+            mount["Source"] = serde_json::json!(spec::docker_bind_source(&path).unwrap());
+        }
+        let id = "e".repeat(64);
+        verify_docker_prepared_inspect(&serde_json::to_vec(&wire).unwrap(), &id, &profile, &git)
+            .unwrap();
+        for wrong_limit in [3, 33] {
+            wire["HostConfig"]["PidsLimit"] = serde_json::json!(wrong_limit);
+            assert!(
+                verify_docker_prepared_inspect(
+                    &serde_json::to_vec(&wire).unwrap(),
+                    &id,
+                    &profile,
+                    &git
+                )
+                .is_err(),
+                "inspect must reject a PID budget different from the approved contract"
+            );
+        }
+    }
+
+    #[test]
     fn process_session_finalizer_binds_the_prepared_entry() {
         let bind =
             |handle: ProcessSessionHandle,

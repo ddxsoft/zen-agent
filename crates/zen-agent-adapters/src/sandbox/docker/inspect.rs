@@ -100,11 +100,7 @@ pub fn verify_docker_prepared_inspect(
     }
     let wire: PreparedWire = serde_json::from_slice(bytes).map_err(|_| capability_mismatch())?;
     let limits = input.resource_limits().ok_or_else(capability_mismatch)?;
-    let expected_pids = if input.allow_children() {
-        i64::from(limits.pids())
-    } else {
-        i64::from(super::spec::CLOSED_PROCESS_PIDS_LIMIT)
-    };
+    let expected_pids = i64::from(input.container_pids_limit(limits));
     let mut expected_tmpfs = BTreeMap::from([
         (
             "/tmp".to_owned(),
