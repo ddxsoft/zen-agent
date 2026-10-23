@@ -33,6 +33,7 @@ use super::RuntimeTestContext;
 /// Construction configuration for test-owned `RuntimeTestContext` fixtures.
 #[derive(Default)]
 pub struct RuntimeTestBuilder {
+    pub(crate) result_admission: Option<crate::mobile_access::dispatch::ResultAdmissionConfig>,
     pub(crate) database_url: Option<String>,
     pub(crate) workspace_root: Option<PathBuf>,
     pub(crate) session_tool_budget: Option<u32>,
@@ -120,6 +121,18 @@ impl MemoryAwareZenAgentApp {
 }
 
 impl RuntimeTestBuilder {
+    pub fn with_result_admission(
+        mut self,
+        bindings: Arc<dyn zen_agent_ports::mobile_access::BindingRegistryPort>,
+        admission: Arc<dyn zen_agent_ports::mobile_access::ResultAdmissionPort>,
+    ) -> Self {
+        self.result_admission = Some(crate::mobile_access::dispatch::ResultAdmissionConfig {
+            bindings,
+            admission,
+        });
+        self
+    }
+
     pub fn sqlite() -> Self {
         Self::default()
     }
@@ -1243,6 +1256,7 @@ Use this fixture only for runtime setup-needed smoke tests.
         X: zen_agent_ports::ToolExecutorPort + Clone + 'static,
         M: ChatModelPort + Clone + 'static,
     {
+        let result_admission = self.result_admission.clone();
         let (database_url, workspace_root) = self.fixture_locations();
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
         let architecture = build_sqlite_runtime_architecture_with_tooling(
@@ -1253,7 +1267,10 @@ Use this fixture only for runtime setup-needed smoke tests.
             chat_model,
             zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
             zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
-            RuntimeOptions::default(),
+            RuntimeOptions {
+                result_admission,
+                ..RuntimeOptions::default()
+            },
         )
         .await?;
         Ok(ZenAgentApp::from_architecture(architecture))

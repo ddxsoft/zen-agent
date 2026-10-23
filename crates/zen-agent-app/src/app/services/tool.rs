@@ -138,6 +138,15 @@ impl ToolService {
         Self { deps }
     }
 
+    pub(crate) fn readonly_tools(&self) -> crate::mobile_access::dispatch::ReadonlyDispatcher {
+        crate::mobile_access::dispatch::ReadonlyDispatcher::new(
+            Arc::new(SharedRegisteredToolRegistry(self.clone())),
+            self.deps.policy.clone(),
+            self.deps.executor.clone(),
+            self.deps.workspace_root.clone(),
+        )
+    }
+
     pub(crate) const fn service_name(&self) -> &'static str {
         "tool"
     }
@@ -1337,11 +1346,21 @@ impl ToolService {
                 reason
             };
         }
-        let policy_decision = self
-            .deps
-            .policy
-            .evaluate_tool_request(policy_request)
-            .await?;
+        let policy_decision = if let Some(tool) = registered_tool.as_ref().filter(|t| {
+            t.source == ToolSource::Mcp && t.permission_level == ToolPermissionLevel::Read
+        }) {
+            crate::mobile_access::dispatch::readonly_policy_decision(
+                self.deps.policy.as_ref(),
+                tool,
+                policy_request,
+            )
+            .await?
+        } else {
+            self.deps
+                .policy
+                .evaluate_tool_request(policy_request)
+                .await?
+        };
         let mut next_sequence_no = sequence_start;
         self.deps
             .journal
@@ -4088,5 +4107,23 @@ mod pending_output_tool_call_tests {
         assert_eq!(persisted.lifecycle_state, ToolCallLifecycleState::Running);
         assert_eq!(persisted.output_json.as_deref(), Some("{\"exit_code\":0}"));
         Ok(())
+    }
+}
+
+// Use the same current catalog/trust/conflict projection as Agent execution.
+#[derive(Clone)]
+struct SharedRegisteredToolRegistry(ToolService);
+#[async_trait::async_trait]
+impl ToolRegistryPort for SharedRegisteredToolRegistry {
+    async fn list_tools(&self, query: ToolSpecQuery) -> anyhow::Result<Vec<ToolSpec>> {
+        self.0.list_registered_tools(query).await
+    }
+    async fn get_tool(&self, name: &str) -> anyhow::Result<Option<ToolSpec>> {
+        Ok(self
+            .0
+            .list_registered_tools(ToolSpecQuery::all())
+            .await?
+            .into_iter()
+            .find(|t| t.name == name))
     }
 }

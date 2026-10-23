@@ -244,6 +244,7 @@ impl RuntimeKnowledgeDeps {
 /// via `build_runtime_architecture`; later milestones can fold `.with_*()` state here.
 #[derive(Clone, Default)]
 pub struct RuntimeDependencyConfig {
+    result_admission: Option<crate::mobile_access::dispatch::ResultAdmissionConfig>,
     database_url: Option<String>,
     workspace_root: Option<PathBuf>,
     session_tool_budget: Option<u32>,
@@ -433,6 +434,19 @@ impl RuntimeBuilder {
 
     pub fn with_credential_pool(mut self, credential_pool: Arc<dyn CredentialPoolPort>) -> Self {
         self.config.credential_pool = Some(credential_pool);
+        self
+    }
+
+    pub fn with_result_admission(
+        mut self,
+        bindings: Arc<dyn zen_agent_ports::mobile_access::BindingRegistryPort>,
+        admission: Arc<dyn zen_agent_ports::mobile_access::ResultAdmissionPort>,
+    ) -> Self {
+        self.config.result_admission =
+            Some(crate::mobile_access::dispatch::ResultAdmissionConfig {
+                bindings,
+                admission,
+            });
         self
     }
 
@@ -1079,6 +1093,7 @@ impl RuntimeBuilder {
 
     fn runtime_options(self) -> RuntimeOptions {
         RuntimeOptions {
+            result_admission: self.config.result_admission,
             credential_pool: self.config.credential_pool,
             mcp_client: self.config.mcp_client,
             mcp_operator_store: self.config.mcp_operator_store,
@@ -1387,6 +1402,18 @@ where
             operations_store: Arc::new(store.clone()),
         });
     }
+    let tool_executor = crate::mobile_access::dispatch::SharedToolExecutor(
+        match runtime_options.result_admission.clone() {
+            Some(config) => Arc::new(
+                zen_agent_adapters::mobile_access::admission::AdmittingMcpExecutor::new(
+                    Arc::new(tool_executor),
+                    config.bindings,
+                    config.admission,
+                )?,
+            ),
+            None => Arc::new(tool_executor),
+        },
+    );
     Ok(build_runtime_architecture(
         &store,
         &store,

@@ -204,6 +204,7 @@ pub(crate) type McpPkceCallbackSessionStore =
 
 #[derive(Clone, Default)]
 pub(crate) struct RuntimeOptions {
+    pub result_admission: Option<crate::mobile_access::dispatch::ResultAdmissionConfig>,
     pub readonly_git_runtime: Option<Arc<super::readonly_git_runtime::ReadonlyGitRuntime>>,
     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
     pub sandbox_readiness_provider: Arc<crate::readiness::snapshot::SandboxReadinessProvider>,
@@ -6109,3 +6110,9 @@ include!("runtime_architecture_session_delegates.rs");
 
 #[path = "boundaries/mod.rs"]
 pub(crate) mod boundaries;
+
+impl crate::app::composition::RuntimeArchitecture {
+    pub(crate) fn readonly_tools(&self) -> crate::mobile_access::dispatch::ReadonlyDispatcher {
+        self.services.tool.readonly_tools()
+    }
+}

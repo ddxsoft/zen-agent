@@ -39,6 +39,10 @@ impl ZenAgentApp {
         &mut self.architecture
     }
 
+    pub fn readonly_tools(&self) -> crate::mobile_access::dispatch::ReadonlyDispatcher {
+        self.architecture.readonly_tools()
+    }
+
     pub fn session(&self) -> SessionAppService<'_, dyn ChatModelPort + '_> {
         SessionAppService::new(
             self.architecture(),

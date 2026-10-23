@@ -10,37 +10,62 @@ pub type AccessResult<T> = Result<T, AccessError>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessError {
-    pub code: &'static str,
+    pub code: String,
     pub status: u16,
     pub retryable: bool,
 }
 impl AccessError {
-    pub const fn new(code: &'static str, status: u16, retryable: bool) -> Self {
+    pub fn new(code: impl Into<String>, status: u16, retryable: bool) -> Self {
         Self {
-            code,
+            code: code.into(),
             status,
             retryable,
         }
     }
-    pub const fn invalid_input() -> Self {
+    pub fn invalid_input() -> Self {
         Self::new("invalid_input", 422, false)
     }
-    pub const fn unavailable() -> Self {
+    pub fn invalid_result() -> Self {
+        Self::new("invalid_result", 502, false)
+    }
+    pub fn unavailable() -> Self {
         Self::new("service_unavailable", 503, true)
     }
-    pub const fn not_found() -> Self {
+    pub fn not_found() -> Self {
         Self::new("not_found", 404, false)
     }
-    pub const fn conflict() -> Self {
+    pub fn conflict() -> Self {
         Self::new("conflict", 409, false)
+    }
+    pub fn remote(code: &str, retryable: bool) -> AccessResult<Self> {
+        if code.is_empty()
+            || code.len() > 64
+            || !code.as_bytes()[0].is_ascii_lowercase()
+            || !code
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        {
+            return Err(Self::invalid_result());
+        }
+        let status = if code == "result_too_large" {
+            413
+        } else if retryable {
+            503
+        } else {
+            422
+        };
+        Ok(Self::new(code, status, retryable))
     }
 }
 impl fmt::Display for AccessError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.code)
+        f.write_str(&self.code)
     }
 }
 impl std::error::Error for AccessError {}
+
+pub mod json;
+pub use json::parse_json_strict;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -86,26 +111,26 @@ pub struct AuthenticatedPrincipal {
     pub valid_until: OffsetDateTime,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SchemaDocument {
     pub path: String,
     pub pointer: String,
     pub sha256: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ExpectedValue {
     Literal { value: Value },
     ArgumentPointer { pointer: String },
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct VersionAssertion {
     pub output_pointer: String,
     pub expected: ExpectedValue,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ToolBinding {
     pub id: String,
