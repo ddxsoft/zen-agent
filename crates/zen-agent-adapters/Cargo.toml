@@ -23,6 +23,8 @@ channels = [
   "dep:zen-agent-ports",
 ]
 full = [
+  "dep:jsonwebtoken",
+  "dep:jsonschema",
   "dep:url",
   "channels",
   "dep:ed25519-dalek",
@@ -43,6 +45,8 @@ full = [
 ]
 
 [dependencies]
+jsonwebtoken = { workspace = true, optional = true }
+jsonschema = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 gix-config = { version = "=0.61.0", default-features = false, optional = true }
 gix-index = { version = "=0.56.0", default-features = false, optional = true }

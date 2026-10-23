@@ -532,3 +532,5 @@ pub use transcript::{TranscriptItem, TranscriptItemRole};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorkspaceId(pub String);
+
+pub mod mobile_access;

@@ -307,3 +307,5 @@ pub use workspace_reduction_policy_store::{
 pub trait WorkspacePort {
     fn current_workspace(&self) -> WorkspaceId;
 }
+
+pub mod mobile_access;
