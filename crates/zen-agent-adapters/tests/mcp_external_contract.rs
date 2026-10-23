@@ -128,7 +128,12 @@ async fn live_external_contract() -> Result<()> {
     let report = load_mcp_server_configs_from_dir(Path::new(&config_dir))?;
     ensure!(
         report.errors.is_empty(),
-        "external MCP configuration rejected"
+        "external MCP configuration rejected: {:?}",
+        report
+            .errors
+            .iter()
+            .map(|e| e.reason_code.as_str())
+            .collect::<Vec<_>>()
     );
     let enabled: Vec<_> = report.configs.into_iter().filter(|c| c.enabled).collect();
     ensure!(

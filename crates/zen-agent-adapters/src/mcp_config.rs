@@ -29,6 +29,8 @@ pub struct McpServerConfig {
     pub tool_execution_timeout_secs: u64,
     pub max_response_bytes: u64,
     pub allow_localhost: bool,
+    /// Explicit operator opt-in for plaintext HTTP on a trusted private network.
+    pub allow_insecure_http: bool,
     pub startup_policy: String,
     pub allowed_tool_name_prefixes: Vec<String>,
     pub allowed_tool_names: Vec<String>,
@@ -97,6 +99,7 @@ struct RawMcpServerConfig {
     tool_execution_timeout_secs: Option<u64>,
     max_response_bytes: Option<u64>,
     allow_localhost: Option<bool>,
+    allow_insecure_http: Option<bool>,
     startup_policy: Option<String>,
     allowed_tool_name_prefixes: Option<Vec<String>>,
     allowed_tool_names: Option<Vec<String>>,
@@ -262,6 +265,7 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
                 transport.as_str(),
                 raw.endpoint_url.as_deref(),
                 raw.allow_localhost.unwrap_or(false),
+                raw.allow_insecure_http.unwrap_or(false),
             )?);
             if raw
                 .env_keys
@@ -325,6 +329,7 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
         tool_execution_timeout_secs,
         max_response_bytes,
         allow_localhost: raw.allow_localhost.unwrap_or(false),
+        allow_insecure_http: raw.allow_insecure_http.unwrap_or(false),
         startup_policy: raw.startup_policy.unwrap_or_else(|| "manual".to_owned()),
         allowed_tool_name_prefixes: raw.allowed_tool_name_prefixes.unwrap_or_default(),
         allowed_tool_names,
@@ -539,6 +544,7 @@ fn validate_remote_endpoint(
     transport: &str,
     endpoint_url: Option<&str>,
     allow_localhost: bool,
+    allow_insecure_http: bool,
 ) -> Result<String> {
     let endpoint_url = endpoint_url
         .map(str::trim)
@@ -569,7 +575,7 @@ fn validate_remote_endpoint(
             "mcp {transport} endpoint_url localhost is denied unless allow_localhost is true"
         ));
     }
-    if scheme == "http" && !localhost {
+    if scheme == "http" && !localhost && !allow_insecure_http {
         return Err(anyhow!("mcp {transport} endpoint_url requires TLS"));
     }
     Ok(endpoint_url.to_owned())

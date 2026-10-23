@@ -888,3 +888,24 @@ value_format = "bearer"
         .any(|error| error.message.contains("between 1 and 120")));
     Ok(())
 }
+
+#[test]
+fn mcp_config_loader_requires_explicit_opt_in_for_private_http() -> Result<()> {
+    for opt_in in [None, Some(false), Some(true)] {
+        let dir = tempdir()?;
+        let flag = opt_in
+            .map(|v| format!("allow_insecure_http = {v}\n"))
+            .unwrap_or_default();
+        fs::write(dir.path().join("internal.toml"), format!(
+            "server_id = \"internal\"\ntransport = \"http\"\nendpoint_url = \"http://internal-mcp:8088/mcp\"\nread_only = true\nallowed_tool_names = [\"read\"]\n{flag}"))?;
+        let report = load_mcp_server_configs_from_dir(dir.path())?;
+        if opt_in == Some(true) {
+            assert_eq!(report.configs.len(), 1);
+            assert!(report.errors.is_empty());
+        } else {
+            assert!(report.configs.is_empty());
+            assert_eq!(report.errors[0].reason_code, "mcp.transport.tls_required");
+        }
+    }
+    Ok(())
+}
