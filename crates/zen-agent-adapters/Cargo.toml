@@ -23,6 +23,7 @@ channels = [
   "dep:zen-agent-ports",
 ]
 full = [
+  "dep:hmac",
   "dep:jsonwebtoken",
   "dep:jsonschema",
   "dep:url",
@@ -45,6 +46,7 @@ full = [
 ]
 
 [dependencies]
+hmac = { workspace = true, optional = true }
 jsonwebtoken = { workspace = true, optional = true }
 jsonschema = { workspace = true, optional = true }
 url = { workspace = true, optional = true }

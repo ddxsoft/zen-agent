@@ -6781,6 +6781,7 @@ dependencies = [
  "gix-config",
  "gix-hash",
  "gix-index",
+ "hmac",
  "jsonschema",
  "jsonwebtoken",
  "keyring",
