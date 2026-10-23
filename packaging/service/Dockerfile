@@ -1,11 +1,18 @@
 # Base references must be supplied as repository@sha256 from the deployment lock.
 ARG RUST_IMAGE=rust:1.98.0-bookworm@sha256:82150a52ec202c1b14d7817e14516c392bb7f5cfebd88f1ed531cb37ebd39922
+ARG CARGO_SOURCE=online
 ARG RUNTIME_IMAGE=debian:bookworm-slim@sha256:7ff6ba31527b9e336162fa061746c366c4b2032f4d2cff2078bea43f78efe3f8
-FROM ${RUST_IMAGE} AS builder
+FROM ${RUST_IMAGE} AS build-base
 RUN apt-get update && apt-get install -y --no-install-recommends python3 pkg-config && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
 ENV CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2 CARGO_NET_GIT_FETCH_WITH_CLI=true
+FROM build-base AS deps-online
+FROM build-base AS deps-vendored
+COPY --from=cargo-vendor / /opt/cargo-vendor/
+RUN cat /opt/cargo-vendor/.cargo-config.toml >> /src/.cargo/config.toml
+ENV CARGO_NET_OFFLINE=true
+FROM deps-${CARGO_SOURCE} AS builder
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
