@@ -135,6 +135,7 @@ pub use mcp_oauth_token_store::{
     InMemoryProtectedSecretBackend, KeyringProtectedSecretBackend, McpOAuthProtectedTokenStore,
     ProtectedSecretBackend,
 };
+#[cfg(feature = "full")]
 pub use mcp_pagination::CatalogPageBudget;
 #[cfg(feature = "full")]
 pub use mcp_pkce_callback::{
@@ -158,6 +159,7 @@ pub use mcp_stdio::{
     mcp_stdio_command_args_for_test, FakeMcpResourceContent, FakeMcpToolOutput, McpStdioClient,
     McpStdioServerConfig,
 };
+#[cfg(feature = "full")]
 pub use mcp_stdio_session::{McpStdioFramedRequest, McpStdioFraming};
 #[cfg(feature = "full")]
 pub use policy::{
@@ -224,3 +226,6 @@ impl WorkspacePort for InMemoryWorkspacePort {
         WorkspaceId("default".to_owned())
     }
 }
+
+#[cfg(feature = "full")]
+pub mod mobile_access;

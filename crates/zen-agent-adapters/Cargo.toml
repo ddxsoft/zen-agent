@@ -78,6 +78,9 @@ zen-agent-sandbox-protocol = { path = "../zen-agent-sandbox-protocol" }
 zen-agent-sandbox-init = { path = "../../bins/zen-agent-sandbox-init", optional = true }
 
 [dev-dependencies]
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 syn = { version = "2", features = ["full", "visit"] }
 tempfile = "3"
 
@@ -94,5 +97,6 @@ windows-sys = { version = "0.61.2", features = [
 
 [[bin]]
 name = "mcp_stdio_fixture"
+required-features = ["full"]
 path = "src/bin/mcp_stdio_fixture.rs"
 test = false

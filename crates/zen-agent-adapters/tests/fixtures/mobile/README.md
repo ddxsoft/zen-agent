@@ -1,0 +1,1 @@
+Publicly known synthetic test-only keys and local test CA. Never use for credentials, production signing or real identity. They do not enter the service runtime image. Generated with OpenSSL solely for TLS/JWT boundary tests; no real identity provider or account is represented.

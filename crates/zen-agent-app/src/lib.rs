@@ -935,3 +935,5 @@ pub use extensions::skill_usage::{
     SkillUsageItemSnapshot, SkillUsageLastTurn, SkillUsageSelection, SkillUsageSourceKind,
     SkillUsageSourceScope, SkillUsageSourceSnapshot,
 };
+
+pub mod mobile_access;
