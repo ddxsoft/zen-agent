@@ -16,7 +16,7 @@ FROM deps-${CARGO_SOURCE} AS builder
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
-    cargo build --locked -p zen-agent-service && \
+    rustc --version && cargo --version && cargo build --locked -p zen-agent-service && \
     mkdir -p /out && cp target/debug/zen-agent-service /out/zen-agent-service && strip /out/zen-agent-service
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
