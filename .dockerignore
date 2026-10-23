@@ -1,0 +1,20 @@
+# Allow only the locked workspace inputs; no home profile or unrelated user file.
+*
+!Cargo.toml
+!Cargo.lock
+!.cargo/
+!.cargo/config.toml
+!bins/
+!bins/**
+!crates/
+!crates/**
+!packaging/
+!packaging/service/
+!packaging/service/Dockerfile
+**/target
+**/.env
+**/.env.*
+**/.secrets
+**/.zen-agent
+**/logs
+**/__pycache__
