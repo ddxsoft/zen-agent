@@ -15,7 +15,8 @@ use tokio::{
 };
 use zen_agent_adapters::{LocalCredentialPool, McpHttpClient, McpHttpServerConfig};
 use zen_agent_ports::{
-    McpClientPort, McpInitializeRequest, McpListResourcesRequest, McpListToolsRequest,
+    McpClientPort, McpInitializeRequest, McpInvokeToolRequest, McpListResourcesRequest,
+    McpListToolsRequest,
 };
 
 #[derive(Clone, Copy)]
@@ -27,6 +28,8 @@ enum Mode {
     InvalidVersion,
     Slow,
     Oversized,
+    FloatPayload,
+    LegacyVersion,
     SlowNotification,
 }
 struct Fixture {
@@ -72,7 +75,11 @@ impl Fixture {
                             && body["params"]["clientInfo"]["name"] == "zen-agent";
                     } else {
                         valid &= lower.contains("mcp-session-id: fixture-session")
-                            && lower.contains("mcp-protocol-version: 2025-06-18");
+                            && lower.contains(if matches!(mode, Mode::LegacyVersion) {
+                                "mcp-protocol-version: 2024-11-05"
+                            } else {
+                                "mcp-protocol-version: 2025-06-18"
+                            });
                     }
                     if method == "notifications/initialized" {
                         if matches!(mode, Mode::SlowNotification) {
@@ -104,7 +111,7 @@ impl Fixture {
                         return;
                     }
                     let result = if method == "initialize" {
-                        json!({"protocolVersion":if matches!(mode,Mode::InvalidVersion){"2099-01-01"}else{"2025-06-18"},"serverInfo":{"name":"fixture","version":"1"},"capabilities":{"tools":{}}})
+                        json!({"protocolVersion":if matches!(mode,Mode::InvalidVersion){"2099-01-01"}else if matches!(mode,Mode::LegacyVersion){"2024-11-05"}else{"2025-06-18"},"serverInfo":{"name":"fixture","version":"1"},"capabilities":{"tools":{}}})
                     } else if method == "tools/list" {
                         let second = body["params"].get("cursor").is_some();
                         let tool = json!({"name":if second{"second"}else{"first"},"inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}});
@@ -113,6 +120,9 @@ impl Fixture {
                         } else {
                             json!({"tools":[tool]})
                         }
+                    } else if method == "tools/call" && matches!(mode, Mode::FloatPayload) {
+                        json!({"structuredContent":{"value":0.9741978540146911_f64},
+                            "content":[{"type":"text","text":"{\"value\":0.9741978540146911}"}],"isError":false})
                     } else {
                         json!({})
                     };
@@ -323,5 +333,56 @@ async fn server_timeouts_are_independent_and_body_limit_precedes_eof() -> Result
     assert!(result
         .expect("must reject a chunk over the limit before EOF")
         .is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn structured_float_survives_http_forwarding_without_changing_text_copy() -> Result<()> {
+    let fixture = Fixture::spawn(Mode::FloatPayload).await?;
+    let client = fixture.client()?;
+    client
+        .initialize(McpInitializeRequest {
+            server_id: "docs".into(),
+        })
+        .await?;
+    let result = client
+        .invoke_tool(McpInvokeToolRequest {
+            server_id: "docs".into(),
+            raw_tool_name: "first".into(),
+            input_json: "{}".into(),
+            max_result_bytes: 65536,
+        })
+        .await?;
+    let forwarded: Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(
+        forwarded["structuredContent"]["value"]
+            .as_f64()
+            .unwrap()
+            .to_bits(),
+        0.9741978540146911_f64.to_bits()
+    );
+    let text: Value = serde_json::from_str(forwarded["content"][0]["text"].as_str().unwrap())?;
+    assert_eq!(forwarded["structuredContent"], text);
+    Ok(())
+}
+
+#[tokio::test]
+async fn connection_status_reports_selected_protocol_including_legacy_negotiation() -> Result<()> {
+    for (mode, selected) in [
+        (Mode::Json, "2025-06-18"),
+        (Mode::LegacyVersion, "2024-11-05"),
+    ] {
+        let fixture = Fixture::spawn(mode).await?;
+        let client = fixture.client()?;
+        let status = client
+            .initialize(McpInitializeRequest {
+                server_id: "docs".into(),
+            })
+            .await?;
+        assert!(
+            status.message.contains(selected),
+            "selected protocol missing from connection diagnostics"
+        );
+    }
     Ok(())
 }

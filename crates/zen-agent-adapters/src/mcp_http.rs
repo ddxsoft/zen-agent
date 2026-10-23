@@ -305,27 +305,28 @@ impl McpClientPort for McpHttpClient {
             return self.configured_status(id);
         }
         self.sessions.lock().expect("mcp sessions").remove(id);
-        let result = async {
+        let result: Result<String> = async {
             let result = self
                 .send_json_rpc(id, "initialize", mcp_initialize_params("2025-06-18"))
                 .await?;
             let caps = negotiate_mcp_initialize(&result)?;
+            let selected_protocol = caps.protocol_version.clone();
             self.sessions
                 .lock()
                 .expect("mcp sessions")
                 .entry(id.clone())
                 .or_default()
                 .capabilities = Some(caps);
-            self.initialized_notification(id).await
+            self.initialized_notification(id).await?;
+            Ok(selected_protocol)
         }
         .await;
         let status = McpConnectionStatus {
             server_id: id.clone(),
             state: if result.is_ok() { "ready" } else { "degraded" }.into(),
-            message: if result.is_ok() {
-                "MCP HTTP server initialized".into()
-            } else {
-                normalize_http_mcp_error(result.as_ref().unwrap_err()).to_string()
+            message: match &result {
+                Ok(selected) => format!("MCP HTTP server initialized; protocol_version={selected}"),
+                Err(error) => normalize_http_mcp_error(error).to_string(),
             },
         };
         self.set_status(status.clone());

@@ -208,6 +208,11 @@ async fn live_external_contract() -> Result<()> {
         })
         .await?;
     ensure!(init.state == "ready", "initialize not ready");
+    ensure!(
+        init.message
+            .ends_with(&format!("protocol_version={}", cases.protocol_version)),
+        "unexpected selected protocol"
+    );
     let descriptors = client
         .list_tools(McpListToolsRequest {
             server_id: config.server_id.clone(),
@@ -349,7 +354,7 @@ async fn live_external_contract() -> Result<()> {
             .is_err(),
         "HTTP mutation context accepted"
     );
-    let output = json!({"requested_protocol_version":cases.protocol_version,"initialize_state":init.state,
+    let output = json!({"requested_protocol_version":cases.protocol_version,"initialize_state":init.state,"initialize_message":init.message,
         "missing_credential_rejected":true,"unauthorized_http_rejected":true,"http_write_context_rejected":true,
         "normalized_tools":normalized.source.tools.iter().map(|t|t.name.clone()).collect::<Vec<_>>(),"cases":evidence});
     if let Ok(path) = std::env::var("ZEN_MCP_EXTERNAL_OUTPUT") {
