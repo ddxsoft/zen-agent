@@ -899,9 +899,10 @@ async fn grpc_mcp_authorization_controls_are_redacted_and_local_first() -> Resul
         .into_inner()
         .authorization
         .expect("authorization status");
-    assert_eq!(status.state, "device_pending");
+    // A persisted pending record has no live device workflow after restart.
+    assert_eq!(status.state, "authorization_required");
     assert_eq!(status.job_state, "pending");
-    assert_eq!(status.next_action, "mcp authorization-status docs_http");
+    assert_eq!(status.next_action, "mcp authorize docs_http");
     assert_eq!(status.redaction_marker, "REDACTED");
 
     let revoked = extensions
@@ -7764,7 +7765,7 @@ async fn grpc_session_diagnostics_returns_tool_catalog_metadata() -> Result<()> 
     let tools = reply.tool_diagnostics.expect("tool diagnostics");
     let names: Vec<_> = tools.tools.iter().map(|tool| tool.name.clone()).collect();
     assert_eq!(
-        tools.registered_tool_count, 17,
+        tools.registered_tool_count, 21,
         "registered tools={names:?}"
     );
     assert_eq!(

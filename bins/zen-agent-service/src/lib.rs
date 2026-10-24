@@ -6,11 +6,11 @@ pub mod http;
 pub mod integration_test;
 #[doc(hidden)]
 pub mod m6_approval_count;
+pub mod mobile;
 pub mod scheduler;
 mod web_retrieval;
 
 use anyhow::Result;
-use std::future::pending;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -22,6 +22,7 @@ use crate::config::ResolvedServiceConfig;
 
 pub async fn run(addr: SocketAddr) -> Result<()> {
     run_with_config(ResolvedServiceConfig {
+        mobile_http: None,
         web_retrieval: None,
         bind_address: addr,
         database_url: config::default_database_url(),
@@ -70,7 +71,7 @@ pub async fn run(addr: SocketAddr) -> Result<()> {
 
 pub async fn run_with_config(config: ResolvedServiceConfig) -> Result<()> {
     let listener = TcpListener::bind(config.bind_address).await?;
-    run_with_listener_config_shutdown(listener, config, pending()).await
+    run_with_listener_config_shutdown(listener, config, mobile::shutdown_signal()).await
 }
 
 pub async fn run_with_listener_config_shutdown<F>(
@@ -102,6 +103,7 @@ where
     run_with_listener_config_shutdown(
         listener,
         ResolvedServiceConfig {
+            mobile_http: None,
             web_retrieval: None,
             bind_address: "127.0.0.1:0".parse().expect("valid addr"),
             database_url: config::default_database_url(),
@@ -180,6 +182,7 @@ where
     grpc::serve_with_listener_shutdown_and_config(
         listener,
         ResolvedServiceConfig {
+            mobile_http: None,
             web_retrieval: None,
             bind_address: "127.0.0.1:0".parse().expect("valid addr"),
             database_url,

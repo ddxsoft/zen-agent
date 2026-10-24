@@ -1,0 +1,314 @@
+//! One process owner and one runtime for gRPC and optional mobile HTTP.
+use crate::{config::ResolvedServiceConfig, grpc::ControlPlaneGrpc};
+use anyhow::{Context, Result};
+use std::{
+    fs::File,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+use tokio_util::sync::CancellationToken;
+use zen_agent_adapters::mobile_access::{
+    admission::McpResultAdmission,
+    bindings::{load_bindings, TrustedBindingRegistry},
+    oidc::{OidcConfig, OidcVerifier},
+    sqlite::SqliteAccessStore,
+};
+use zen_agent_app::{
+    mobile_access::{
+        identity::AccessIdentity,
+        service::{MobileAccessConfig, MobileAccessService},
+    },
+    CancelTurnInput,
+};
+use zen_agent_domain::mobile_access::OwnerKey;
+use zen_agent_http::HttpState;
+use zen_agent_ports::mobile_access::{AccessStorePort, BindingRegistryPort, OwnerStatusPort};
+
+/// Kernel-held lock, including after SIGKILL: the OS releases it when the owner exits.
+pub struct ProfileOwner {
+    _file: File,
+}
+impl ProfileOwner {
+    pub fn acquire(profile: &Path) -> Result<Self> {
+        std::fs::create_dir_all(profile)?;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(profile.join("service-owner.lock"))?;
+        file.try_lock()
+            .map_err(|_| anyhow::anyhow!("profile_in_use"))?;
+        Ok(Self { _file: file })
+    }
+}
+pub(crate) struct PreparedMobile {
+    pub bindings: Arc<TrustedBindingRegistry>,
+    pub admission: Arc<McpResultAdmission>,
+    identity: Arc<AccessIdentity>,
+    owner: OwnerKey,
+}
+fn identity_config(path: &Path) -> Result<OidcConfig> {
+    anyhow::ensure!(
+        std::fs::metadata(path)?.len() <= 65536,
+        "identity_config_too_large"
+    );
+    let mut c: OidcConfig = serde_json::from_slice(&std::fs::read(path)?)?;
+    let root = path.parent().context("identity file has no parent")?;
+    if c.member_file.is_relative() {
+        c.member_file = root.join(c.member_file);
+    }
+    if let Some(p) = &mut c.ca_file {
+        if p.is_relative() {
+            *p = root.join(&*p);
+        }
+    }
+    Ok(c)
+}
+impl PreparedMobile {
+    pub(crate) fn load(config: &ResolvedServiceConfig) -> Result<Option<Self>> {
+        let Some(c) = &config.mobile_http else {
+            return Ok(None);
+        };
+        let oidc = identity_config(&c.identity_file)?;
+        let owner = OwnerKey::new(&oidc.issuer, &oidc.subject, &oidc.instance_id)?;
+        let verifier = Arc::new(OidcVerifier::new(oidc)?);
+        let bindings = Arc::new(load_bindings(&c.bindings_file, &c.bindings_root)?);
+        let admission = Arc::new(McpResultAdmission::new(bindings.clone()));
+        Ok(Some(Self {
+            bindings,
+            admission,
+            identity: Arc::new(AccessIdentity::new(verifier.clone(), verifier)),
+            owner,
+        }))
+    }
+}
+pub struct ServiceComposition {
+    grpc: ControlPlaneGrpc,
+    mobile: Option<Arc<MobileAccessService>>,
+    state: Option<HttpState>,
+    store: Option<Arc<SqliteAccessStore>>,
+    owner: Option<OwnerKey>,
+    grace: Duration,
+    cleanup_stop: CancellationToken,
+    cleanup: Option<tokio::task::JoinHandle<()>>,
+    _profile_owner: ProfileOwner,
+}
+impl ServiceComposition {
+    pub async fn new(config: ResolvedServiceConfig) -> Result<Self> {
+        let owner = ProfileOwner::acquire(&config.profile_dir)?;
+        let grpc = ControlPlaneGrpc::new(&config).await?;
+        Self::from_grpc(&config, grpc, owner).await
+    }
+    pub(crate) async fn from_grpc(
+        config: &ResolvedServiceConfig,
+        grpc: ControlPlaneGrpc,
+        profile_owner: ProfileOwner,
+    ) -> Result<Self> {
+        let stop = CancellationToken::new();
+        let mut result = Self {
+            grpc,
+            mobile: None,
+            state: None,
+            store: None,
+            owner: None,
+            grace: Duration::from_secs(30),
+            cleanup_stop: stop.clone(),
+            cleanup: None,
+            _profile_owner: profile_owner,
+        };
+        if let Some(c) = &config.mobile_http {
+            let setup = result
+                .grpc
+                .mobile_setup
+                .as_ref()
+                .context("missing mobile dependencies")?;
+            // Approval/core migrations have already completed under the process lock.
+            // The same runtime performs initialization and catalog checks; HTTP never builds another client.
+            for server in setup
+                .bindings
+                .list()?
+                .into_iter()
+                .map(|b| b.server_id)
+                .collect::<std::collections::BTreeSet<_>>()
+            {
+                let evidence = result
+                    .grpc
+                    .shared_app()
+                    .diagnostics()
+                    .check_mcp_server_for_operator(&server)
+                    .await?;
+                anyhow::ensure!(
+                    evidence.runtime_state == "ready",
+                    "mobile_mcp_startup_failed: {}",
+                    evidence.reason_code
+                );
+                let snapshot = result
+                    .grpc
+                    .shared_app()
+                    .extensions()
+                    .current_mcp_catalog_snapshot_for_operator(server.clone())
+                    .await?
+                    .context("missing MCP catalog")?;
+                let tools = snapshot
+                    .tools
+                    .into_iter()
+                    .map(|t| zen_agent_ports::McpToolDescriptor {
+                        name: t.name,
+                        description: t.description,
+                        input_schema_json: t.input_schema_json,
+                        read_only: t.read_only,
+                    })
+                    .collect::<Vec<_>>();
+                setup.bindings.validate_catalog(&server, &tools)?;
+            }
+            // Fail closed on invalid/disabled membership before publishing readiness.
+            let oidc = OidcVerifier::new(identity_config(&c.identity_file)?)?;
+            anyhow::ensure!(oidc.is_enabled(&setup.owner).await?, "member_disabled");
+            if let Some(parent) = c.access_database_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let store = Arc::new(SqliteAccessStore::connect(&c.access_database_path).await?);
+            store.recover_previous_epochs(&setup.owner).await?;
+            let mobile = Arc::new(MobileAccessService::new(
+                MobileAccessConfig {
+                    workspace_id: setup.owner.instance_id().into(),
+                    workspace_root: config.workspace_root.clone(),
+                    public_base_url: c.public_base_url.clone(),
+                },
+                setup.identity.clone(),
+                setup.bindings.clone(),
+                setup.admission.clone(),
+                store.clone(),
+                result.grpc.shared_app(),
+            )?);
+            let state = HttpState::new(mobile.clone());
+            state.set_ready(false);
+            let cleanup_store = store.clone();
+            let cleanup_owner = setup.owner.clone();
+            result.cleanup = Some(tokio::spawn(async move {
+                let mut ticks = tokio::time::interval(Duration::from_secs(60));
+                ticks.tick().await;
+                loop {
+                    tokio::select! { biased; _=stop.cancelled()=>break, _=ticks.tick()=>{
+                        if let Err(error)=cleanup_store.cleanup_expired(&cleanup_owner,time::OffsetDateTime::now_utc(),100).await { tracing::warn!(code=%error.code,"access receipt cleanup failed"); }
+                    } }
+                }
+            }));
+            result.mobile = Some(mobile);
+            result.state = Some(state);
+            result.store = Some(store);
+            result.owner = Some(setup.owner.clone());
+            result.grace = Duration::from_secs(c.shutdown_grace_seconds);
+        }
+        Ok(result)
+    }
+    pub fn grpc(&self) -> &ControlPlaneGrpc {
+        &self.grpc
+    }
+    pub fn mobile(&self) -> Option<&Arc<MobileAccessService>> {
+        self.mobile.as_ref()
+    }
+    pub(crate) fn state(&self) -> Option<HttpState> {
+        self.state.clone()
+    }
+    pub(crate) fn ready(&self) {
+        if let Some(s) = &self.state {
+            s.set_ready(true);
+        }
+    }
+    pub(crate) fn stop_ingress(&self) {
+        if let Some(gate) = self.grpc.shared_app().tool_execution_gate() {
+            gate.close();
+        }
+        if let Some(s) = &self.state {
+            s.set_ready(false);
+        }
+        if let Some(m) = &self.mobile {
+            m.remote_sessions().supervisor().close();
+            m.events().close();
+        }
+        self.cleanup_stop.cancel();
+    }
+    pub(crate) fn grace(&self) -> Duration {
+        self.grace
+    }
+    pub(crate) async fn drain_mobile(&self) -> Result<()> {
+        self.stop_ingress();
+        let (Some(m), Some(store), Some(owner)) = (&self.mobile, &self.store, &self.owner) else {
+            return Ok(());
+        };
+        // Request actual core cancellation, then keep supervising until completion or the deadline.
+        let mut cancels = tokio::task::JoinSet::new();
+        for r in store.blocked_admissions(owner).await? {
+            if r.status.is_active() {
+                let app = self.grpc.shared_app();
+                cancels.spawn(async move {
+                    app.session()
+                        .cancel_turn(CancelTurnInput {
+                            session_id: r.session_id,
+                            turn_id: r.turn_id,
+                            reason: "service shutdown".into(),
+                            request_id: uuid::Uuid::new_v4().to_string(),
+                        })
+                        .await
+                });
+            }
+        }
+        let _ = tokio::time::timeout(self.grace, async {
+            m.events().drain().await;
+            m.remote_sessions().supervisor().drain().await;
+            while cancels.join_next().await.is_some() {}
+            if let Some(gate) = self.grpc.shared_app().tool_execution_gate() {
+                gate.drain().await;
+            }
+        })
+        .await;
+        // Ending local supervision is not evidence that a remote operation stopped.
+        // CAS fences the still-running coordinator so a late completion cannot overwrite uncertainty.
+        store.interrupt_current_epoch(owner).await?;
+        Ok(())
+    }
+    pub(crate) async fn finish(&mut self) -> Result<()> {
+        self.cleanup_stop.cancel();
+        if let Some(task) = self.cleanup.take() {
+            tokio::time::timeout(Duration::from_secs(6), task).await??;
+        }
+        if let Some(store) = &self.store {
+            tokio::time::timeout(Duration::from_secs(6), store.close()).await?;
+        }
+        Ok(())
+    }
+    pub async fn shutdown(mut self) -> Result<()> {
+        self.drain_mobile().await?;
+        self.grpc.shared_app().close_mcp_process_sessions().await?;
+        self.finish().await
+    }
+}
+
+/// This is an operator declaration, not an automatic proof of external quiescence.
+/// No runtime, model, tool, network verification, or HTTP capability is created.
+pub async fn confirm_remote_stop(profile_dir: PathBuf, turn: &str, reason: &str) -> Result<()> {
+    let _owner = ProfileOwner::acquire(&profile_dir)?;
+    let config = crate::config::resolve_service_config(None, None, Some(profile_dir))?;
+    let c = config.mobile_http.context("mobile HTTP is disabled")?;
+    let identity = identity_config(&c.identity_file)?;
+    let owner = OwnerKey::new(identity.issuer, identity.subject, identity.instance_id)?;
+    let store = SqliteAccessStore::connect(&c.access_database_path).await?;
+    store.confirm_stopped(&owner, turn, reason).await?;
+    store.close().await;
+    Ok(())
+}
+pub async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("install SIGTERM handler");
+        tokio::select! {_=tokio::signal::ctrl_c()=>{},_=term.recv()=>{}}
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}

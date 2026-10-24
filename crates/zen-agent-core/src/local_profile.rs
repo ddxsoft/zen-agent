@@ -85,6 +85,8 @@ pub struct LocalProfileLayout {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceProfileConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mobile_http: Option<MobileHttpProfileConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_retrieval: Option<WebRetrievalProfileConfig>,
     pub bind_address: String,
     pub database_url: Option<String>,
@@ -122,6 +124,24 @@ pub struct ServiceProfileConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<ApprovalProfileConfig>,
     pub chat_model: ChatModelProfileConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MobileHttpProfileConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    pub listen_address: String,
+    pub public_base_url: String,
+    pub identity_file: PathBuf,
+    pub bindings_file: PathBuf,
+    pub bindings_root: PathBuf,
+    pub access_database_path: PathBuf,
+    #[serde(default = "mobile_shutdown_grace")]
+    pub shutdown_grace_seconds: u64,
+}
+fn mobile_shutdown_grace() -> u64 {
+    30
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1152,6 +1172,7 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
     write_json_if_missing(
         &layout.service_config_path,
         &ServiceProfileConfig {
+            mobile_http: None,
             web_retrieval: None,
             bind_address: DEFAULT_BIND_ADDRESS.to_owned(),
             database_url: None,

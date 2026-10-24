@@ -89,8 +89,7 @@ impl SqliteAccessStore {
             .map_err(db_error)?;
         match version {
             0 => {
-                sqlx::raw_sql(include_str!("migrations/0001_access.sql"))
-                    .execute(&mut *tx)
+                sqlx::Executor::execute(&mut *tx, include_str!("migrations/0001_access.sql"))
                     .await
                     .map_err(db_error)?;
             }
@@ -122,6 +121,32 @@ impl SqliteAccessStore {
             epoch: Uuid::new_v4(),
             cursor_key: Arc::new(key),
         })
+    }
+    /// Process lifecycle only: includes retained uncertainty, never dispatches work.
+    pub async fn blocked_admissions(
+        &self,
+        owner: &OwnerKey,
+    ) -> AccessResult<Vec<MessageAdmission>> {
+        let rows=sqlx::query("SELECT body FROM message_admissions WHERE owner=? AND execution_blocked=1 ORDER BY seq")
+            .bind(owner_key(owner)).fetch_all(&self.pool).await.map_err(db_error)?;
+        rows.iter().map(|r| decode(r.get("body"))).collect()
+    }
+    pub async fn recover_previous_epochs(&self, owner: &OwnerKey) -> AccessResult<usize> {
+        let epochs: std::collections::HashSet<_> = self
+            .blocked_admissions(owner)
+            .await?
+            .into_iter()
+            .map(|r| r.owner_epoch)
+            .filter(|e| *e != self.epoch())
+            .collect();
+        let mut recovered = 0;
+        for epoch in epochs {
+            recovered += self.recover_unfinished(owner, epoch, self.now()).await?;
+        }
+        Ok(recovered)
+    }
+    pub async fn interrupt_current_epoch(&self, owner: &OwnerKey) -> AccessResult<usize> {
+        admissions::interrupt_current(self, owner).await
     }
     pub fn epoch(&self) -> Uuid {
         self.epoch

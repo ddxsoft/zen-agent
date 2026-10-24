@@ -56,12 +56,16 @@ pub(crate) async fn authorize(
     mut r: Request,
     next: Next,
 ) -> Response {
-    let mut response = match principal(&state, r.headers(), r.uri()).await {
-        Ok(p) => {
-            r.extensions_mut().insert(p);
-            next.run(r).await
+    let mut response = if !state.is_ready() {
+        ApiError::new(AccessError::unavailable()).into_response()
+    } else {
+        match principal(&state, r.headers(), r.uri()).await {
+            Ok(p) => {
+                r.extensions_mut().insert(p);
+                next.run(r).await
+            }
+            Err(e) => e.into_response(),
         }
-        Err(e) => e.into_response(),
     };
     if response.status().is_client_error() || response.status().is_server_error() {
         if !response

@@ -45,5 +45,26 @@ pub fn router(state: HttpState) -> Router {
             state.clone(),
             auth::authorize,
         ))
-        .with_state(state)
+        .with_state(state.clone())
+        .route(
+            "/health/live",
+            get(|| async { axum::Json(serde_json::json!({"live":true})) }),
+        )
+        .route(
+            "/health/ready",
+            get(move || {
+                let state = state.clone();
+                async move {
+                    let ready = state.is_ready();
+                    (
+                        if ready {
+                            axum::http::StatusCode::OK
+                        } else {
+                            axum::http::StatusCode::SERVICE_UNAVAILABLE
+                        },
+                        axum::Json(serde_json::json!({"ready":ready})),
+                    )
+                }
+            }),
+        )
 }

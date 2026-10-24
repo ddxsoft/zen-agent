@@ -19,6 +19,14 @@ enum Command {
         #[arg(long)]
         profile_dir: Option<PathBuf>,
     },
+    ConfirmRemoteStop {
+        #[arg(long)]
+        profile_dir: PathBuf,
+        #[arg(long)]
+        turn_id: String,
+        #[arg(long)]
+        reason: String,
+    },
     InitProfile {
         #[arg(long)]
         root_dir: Option<PathBuf>,
@@ -52,6 +60,11 @@ async fn service_main() -> Result<()> {
             )?;
             zen_agent_service::run_with_config(config).await
         }
+        Command::ConfirmRemoteStop {
+            profile_dir,
+            turn_id,
+            reason,
+        } => zen_agent_service::mobile::confirm_remote_stop(profile_dir, &turn_id, &reason).await,
         Command::InitProfile { root_dir } => {
             let layout = zen_agent_service::initialize_profile(root_dir.as_deref())?;
             println!("profile_dir: {}", layout.profile_dir.display());

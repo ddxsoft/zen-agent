@@ -288,6 +288,30 @@ pub(super) async fn recover(
     tx.commit().await.map_err(db_error)?;
     Ok(count)
 }
+/// Service shutdown fence: one transaction preserves terminal records and all retained blocks.
+pub(super) async fn interrupt_current(s: &SqliteAccessStore, o: &OwnerKey) -> AccessResult<usize> {
+    let mut tx = s.transaction().await?;
+    let rows=sqlx::query("SELECT body FROM message_admissions WHERE owner=? AND owner_epoch=? AND execution_blocked=1")
+        .bind(owner_key(o)).bind(s.epoch().to_string()).fetch_all(&mut *tx).await.map_err(db_error)?;
+    let mut count = 0;
+    for row in rows {
+        let mut r: MessageAdmission = decode(row.get("body"))?;
+        if !r.status.is_active() {
+            continue;
+        }
+        let old = r.revision;
+        r.revision += 1;
+        r.status = PublicTurnStatus::Interrupted;
+        r.execution_blocked = true;
+        r.final_message_id = None;
+        r.reason_code = Some("shutdown_unconfirmed".into());
+        r.updated_at = s.now();
+        write(&mut tx, &r, old).await?;
+        count += 1;
+    }
+    tx.commit().await.map_err(db_error)?;
+    Ok(count)
+}
 pub(super) async fn confirm(
     s: &SqliteAccessStore,
     o: &OwnerKey,

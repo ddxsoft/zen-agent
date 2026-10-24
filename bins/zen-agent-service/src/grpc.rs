@@ -626,6 +626,7 @@ impl ChatModelPort for SwitchableChatModel {
 
 #[derive(Clone)]
 pub struct ControlPlaneGrpc {
+    pub(crate) mobile_setup: Option<Arc<crate::mobile::PreparedMobile>>,
     control_plane_listener: std::net::SocketAddr,
     shell: ServiceShellAppService,
     app: ZenAgentApp,
@@ -733,6 +734,9 @@ impl ProviderCheckRunner for AnthropicProviderCheckRunner {
 }
 
 impl ControlPlaneGrpc {
+    pub fn shared_app(&self) -> ZenAgentApp {
+        self.app.clone()
+    }
     #[doc(hidden)]
     pub fn retrieval_app_for_test(&self) -> ZenAgentApp {
         self.app.clone()
@@ -751,7 +755,7 @@ impl ControlPlaneGrpc {
         Self::new_with_test_overrides(config, None, None, Some((web, model))).await
     }
 
-    async fn new_with_test_overrides(
+    pub(crate) async fn new_with_test_overrides(
         config: &ResolvedServiceConfig,
         feishu_transport_override: Option<Arc<dyn FeishuOutboundTransportPort + Send + Sync>>,
         constrained_descriptor: Option<ConstrainedProcessDescriptorRegistrationForTest>,
@@ -760,6 +764,7 @@ impl ControlPlaneGrpc {
             Arc<dyn ChatModelPort>,
         )>,
     ) -> Result<Self> {
+        let mobile_setup = crate::mobile::PreparedMobile::load(config)?.map(Arc::new);
         let initial_status = config.chat_model.provider_status();
         let provider_profiles = match (&config.sandbox, &config.approval) {
             (Some(_), Some(approval)) => {
@@ -993,6 +998,10 @@ impl ControlPlaneGrpc {
             .with_remote_registry_catalog(Arc::new(FileRemoteRegistryCatalog))
             .with_remote_registry_evidence_store(Arc::new(provider_profiles.clone()))
             .with_remote_registry_review_store(Arc::new(provider_profiles.clone()));
+        if let Some(mobile) = &mobile_setup {
+            app_builder = app_builder
+                .with_result_admission(mobile.bindings.clone(), mobile.admission.clone());
+        }
         if let (Some(sandbox), Some(approval)) = (&config.sandbox, &config.approval) {
             app_builder =
                 app_builder.with_sandbox_runtime_bootstrap(SandboxRuntimeBootstrapConfig {
@@ -1042,6 +1051,7 @@ impl ControlPlaneGrpc {
         };
 
         Ok(Self {
+            mobile_setup,
             shell: ServiceShellAppService::for_phase4_ready(),
             control_plane_listener: config.bind_address,
             app,
@@ -7286,6 +7296,7 @@ async fn serve_with_listener_shutdown_config_and_test_overrides<F>(
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
+    let profile_owner = crate::mobile::ProfileOwner::acquire(&config.profile_dir)?;
     let mut grpc = ControlPlaneGrpc::new_with_test_overrides(
         &config,
         feishu_transport_override,
@@ -7294,9 +7305,16 @@ where
     )
     .await?;
     grpc.control_plane_listener = listener.local_addr()?;
+    let mut composition =
+        crate::mobile::ServiceComposition::from_grpc(&config, grpc.clone(), profile_owner).await?;
     let approval_expiry = ApprovalExpirySupervisor::start(grpc.app.clone()).await?;
     let approval_expiry_stop_for_shutdown = approval_expiry.stop_signal();
-    let scheduler_runtime = SchedulerRuntimeConfig::try_from(&config.scheduler)?;
+    let mut scheduler_runtime = SchedulerRuntimeConfig::try_from(&config.scheduler)?;
+    if config.mobile_http.is_some() {
+        scheduler_runtime.shutdown_grace = scheduler_runtime
+            .shutdown_grace
+            .min(StdDuration::from_secs(5));
+    }
     let scheduler = SchedulerSupervisor::start(grpc.app.clone(), scheduler_runtime.clone())?;
     let scheduler_operations = SchedulerOperationsService::new(
         scheduler_runtime,
@@ -7361,9 +7379,22 @@ where
     };
     let session_skill_cleanup_stop_for_shutdown = session_skill_cleanup_stop_tx.clone();
     let app_for_shutdown_release = grpc.app.clone();
-    let app_for_mcp_shutdown = grpc.app.clone();
+    let stopping = tokio_util::sync::CancellationToken::new();
+    let mut http_task = if let (Some(c), Some(state)) = (&config.mobile_http, composition.state()) {
+        let http_listener = TcpListener::bind(c.listen_address).await?;
+        let stop = stopping.clone();
+        Some(tokio::spawn(async move {
+            axum::serve(http_listener, zen_agent_http::router(state))
+                .with_graceful_shutdown(stop.cancelled_owned())
+                .await
+        }))
+    } else {
+        None
+    };
+    composition.ready();
+    let grpc_stopping = stopping.clone();
 
-    let server_result = Server::builder()
+    let server = Server::builder()
         .add_service(HealthControlServer::new(grpc.clone()))
         .add_service(RuntimeControlServer::new(grpc.clone()))
         .add_service(ExtensionControlServer::new(grpc.clone()))
@@ -7383,38 +7414,93 @@ where
         .add_service(DiagnosticsControlServer::new(grpc.clone()))
         .add_service(SchedulerControlServer::new(grpc.clone()))
         .add_service(SessionControlServer::new(grpc))
-        .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async move {
-            shutdown.await;
-            if let Err(error) = app_for_mcp_shutdown.close_mcp_process_sessions().await {
-                tracing::warn!(%error, "MCP session shutdown failed");
-            }
-            scheduler_stop_for_shutdown.stop();
-            let _ = approval_expiry_stop_for_shutdown.send(true);
-            let _ = delivery_stop_for_shutdown.send(true);
-            let _ = session_skill_cleanup_stop_for_shutdown.send(true);
-        })
-        .await;
-
-    app_for_shutdown_release
-        .close_mcp_process_sessions()
-        .await?;
+        .serve_with_incoming_shutdown(
+            TcpListenerStream::new(listener),
+            grpc_stopping.cancelled_owned(),
+        );
+    tokio::pin!(server);
+    tokio::pin!(shutdown);
+    let (server_result, drain_result) = tokio::select! {
+        result=&mut server => {
+            composition.stop_ingress(); stopping.cancel();
+            (result, composition.drain_mobile().await)
+        }
+        _=&mut shutdown => {
+            composition.stop_ingress(); stopping.cancel();
+            let deadline=tokio::time::Instant::now()+composition.grace();
+            let (drain, result)=tokio::join!(composition.drain_mobile(),tokio::time::timeout_at(deadline,&mut server));
+            (match result {Ok(r)=>r,Err(_)=>Ok(())},drain)
+        }
+    };
+    scheduler_stop_for_shutdown.stop();
+    let _ = approval_expiry_stop_for_shutdown.send(true);
+    let _ = delivery_stop_for_shutdown.send(true);
+    let _ = session_skill_cleanup_stop_for_shutdown.send(true);
+    if let Some(mut task) = http_task.take() {
+        if tokio::time::timeout(std::time::Duration::from_secs(1), &mut task)
+            .await
+            .is_err()
+        {
+            task.abort();
+            let _ = task.await;
+        }
+    }
 
     let _ = delivery_stop_tx.send(true);
     let _ = session_skill_cleanup_stop_tx.send(true);
-    let scheduler_result = scheduler.shutdown().await;
-    approval_expiry.shutdown().await;
-    if let Some(delivery_ticker_task) = delivery_ticker_task {
-        let _ = delivery_ticker_task.await;
+    // Workers receive stop together. Mobile deployments reserve at most five seconds
+    // per phase after the remote drain, leaving room below Compose's 60-second limit.
+    let join_worker = |task: Option<tokio::task::JoinHandle<()>>| async move {
+        if let Some(mut task) = task {
+            if tokio::time::timeout(StdDuration::from_secs(5), &mut task)
+                .await
+                .is_err()
+            {
+                task.abort();
+                let _ = task.await;
+                return false;
+            }
+        }
+        true
+    };
+    let cleanup_worker = async {
+        if let Some(mut task) = session_skill_cleanup_task {
+            match tokio::time::timeout(StdDuration::from_secs(5), &mut task).await {
+                Ok(result) => {
+                    result??;
+                }
+                Err(_) => {
+                    task.abort();
+                    let _ = task.await;
+                }
+            }
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    let (scheduler_result, _, delivery_drained, cleanup_result) = tokio::join!(
+        scheduler.shutdown(),
+        approval_expiry.shutdown(),
+        join_worker(delivery_ticker_task),
+        cleanup_worker
+    );
+    cleanup_result?;
+    match tokio::time::timeout(
+        StdDuration::from_secs(5),
+        app_for_shutdown_release.close_mcp_process_sessions(),
+    )
+    .await
+    {
+        Ok(result) => result?,
+        Err(_) => tracing::warn!(reason_code = "mcp.shutdown.timeout"),
     }
-    if let Some(session_skill_cleanup_task) = session_skill_cleanup_task {
-        session_skill_cleanup_task.await??;
-    }
-    if config.channel_delivery_worker_lease_enabled {
+    if config.channel_delivery_worker_lease_enabled && delivery_drained {
         let _ = app_for_shutdown_release
             .channel()
             .release_channel_delivery_worker_lease(config.channel_delivery_worker_holder_id.clone())
             .await;
     }
+    composition.finish().await?;
+    drain_result?;
     if let Err(error) = server_result {
         return Err(error.into());
     }

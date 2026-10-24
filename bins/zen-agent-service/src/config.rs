@@ -33,6 +33,7 @@ use zen_agent_ports::KnowledgeCheckStorePort;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedServiceConfig {
+    pub mobile_http: Option<ResolvedMobileHttpConfig>,
     pub web_retrieval: Option<zen_agent_core::WebRetrievalProfileConfig>,
     pub bind_address: SocketAddr,
     pub database_url: String,
@@ -69,6 +70,48 @@ pub struct ResolvedServiceConfig {
     pub calibration_rollout_policy: Option<CalibrationRolloutPolicy>,
     pub semantic_fold_runtime_config: SemanticFoldRuntimeConfig,
     pub chat_model: ResolvedChatModelConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedMobileHttpConfig {
+    pub listen_address: SocketAddr,
+    pub public_base_url: String,
+    pub identity_file: PathBuf,
+    pub bindings_file: PathBuf,
+    pub bindings_root: PathBuf,
+    pub access_database_path: PathBuf,
+    pub shutdown_grace_seconds: u64,
+}
+fn resolve_mobile_http(
+    profile: Option<&zen_agent_core::MobileHttpProfileConfig>,
+    root: &std::path::Path,
+) -> Result<Option<ResolvedMobileHttpConfig>> {
+    let Some(p) = profile.filter(|p| p.enabled) else {
+        return Ok(None);
+    };
+    anyhow::ensure!(
+        (1..=30).contains(&p.shutdown_grace_seconds),
+        "invalid mobile shutdown grace"
+    );
+    let path = |p: &PathBuf| {
+        if p.is_absolute() {
+            p.clone()
+        } else {
+            root.join(p)
+        }
+    };
+    Ok(Some(ResolvedMobileHttpConfig {
+        listen_address: p
+            .listen_address
+            .parse()
+            .context("invalid mobile listen_address")?,
+        public_base_url: p.public_base_url.clone(),
+        identity_file: path(&p.identity_file),
+        bindings_file: path(&p.bindings_file),
+        bindings_root: path(&p.bindings_root),
+        access_database_path: path(&p.access_database_path),
+        shutdown_grace_seconds: p.shutdown_grace_seconds,
+    }))
 }
 
 struct ValidatedFilesystemKnowledgeHitPolicy;
@@ -832,6 +875,10 @@ pub fn resolve_service_config(
     )?)?;
 
     Ok(ResolvedServiceConfig {
+        mobile_http: resolve_mobile_http(
+            profile.as_ref().and_then(|p| p.mobile_http.as_ref()),
+            &profile_dir,
+        )?,
         web_retrieval: profile.as_ref().and_then(|p| p.web_retrieval.clone()),
         bind_address,
         database_url,

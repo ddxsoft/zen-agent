@@ -121,6 +121,7 @@ fn workspace_local_profile_bootstrap_creates_skills_dir() -> Result<()> {
 #[test]
 fn service_profile_config_round_trips_llm_compaction_block() -> Result<()> {
     let config = zen_agent_core::ServiceProfileConfig {
+        mobile_http: None,
         web_retrieval: None,
         bind_address: "127.0.0.1:50051".to_owned(),
         database_url: None,
@@ -197,6 +198,7 @@ fn service_profile_config_round_trips_llm_compaction_block() -> Result<()> {
 #[test]
 fn service_profile_config_round_trips_chat_model_block() -> Result<()> {
     let config = zen_agent_core::ServiceProfileConfig {
+        mobile_http: None,
         web_retrieval: None,
         bind_address: "127.0.0.1:50061".to_owned(),
         database_url: Some("sqlite:///tmp/zen-agent.sqlite3".to_owned()),
@@ -241,6 +243,7 @@ fn service_profile_config_round_trips_chat_model_block() -> Result<()> {
 #[test]
 fn service_profile_round_trips_chat_model_capabilities_and_model_entries() -> Result<()> {
     let config = zen_agent_core::ServiceProfileConfig {
+        mobile_http: None,
         web_retrieval: None,
         bind_address: "127.0.0.1:50051".to_owned(),
         database_url: None,
@@ -320,6 +323,7 @@ fn service_profile_round_trips_chat_model_capabilities_and_model_entries() -> Re
 #[test]
 fn service_profile_round_trips_model_level_capability_reasons() -> Result<()> {
     let config = zen_agent_core::ServiceProfileConfig {
+        mobile_http: None,
         web_retrieval: None,
         bind_address: "127.0.0.1:50051".to_owned(),
         database_url: None,
@@ -381,6 +385,7 @@ fn service_profile_round_trips_model_level_capability_reasons() -> Result<()> {
 #[test]
 fn service_profile_round_trips_unified_scheduler_block() -> Result<()> {
     let config = zen_agent_core::ServiceProfileConfig {
+        mobile_http: None,
         web_retrieval: None,
         bind_address: "127.0.0.1:50051".to_owned(),
         database_url: None,

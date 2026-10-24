@@ -21,7 +21,7 @@ pub use local_profile::{
     FallbackProfileConfig, FallbackRouteProfileConfig, HostElevationProfileConfig,
     LinuxNativeSandboxProfileConfig, LlmCompactionBreakerProfileConfig, LlmCompactionProfileConfig,
     LocalProfileLayout, MemoryArchivistThresholdProfileConfig, MemoryDepositionProfileConfig,
-    ModelProfileEntry, NetworkProfile, ProviderCapabilityProfileConfig,
+    MobileHttpProfileConfig, ModelProfileEntry, NetworkProfile, ProviderCapabilityProfileConfig,
     ReadonlyGitWorkloadProfileConfig, ResolvedApprovalEnablement, ResolvedSandboxEnablement,
     SandboxFallbackProfile, SandboxProfileConfig, SandboxRouteProfile, SandboxRoutingProfileConfig,
     SchedulerProfileConfig, SchedulerRetryProfileConfig, SchedulerWorkerProfileConfig,
