@@ -108,6 +108,7 @@ impl ResultAdmissionPort for McpResultAdmission {
 }
 #[derive(Clone)]
 pub struct AdmittingMcpExecutor {
+    gate: Arc<super::execution::ToolExecutionGate>,
     inner: Arc<dyn ToolExecutorPort>,
     bindings: Arc<BTreeMap<String, ToolBinding>>,
     admission: Arc<dyn ResultAdmissionPort>,
@@ -125,10 +126,36 @@ impl AdmittingMcpExecutor {
             }
         }
         Ok(Self {
+            gate: Arc::new(super::execution::ToolExecutionGate::default()),
             inner,
             bindings: Arc::new(bindings),
             admission,
         })
+    }
+    pub fn with_execution_gate(mut self, gate: Arc<super::execution::ToolExecutionGate>) -> Self {
+        self.gate = gate;
+        self
+    }
+    async fn execute_admitted(
+        &self,
+        r: ToolExecutionRequest,
+    ) -> anyhow::Result<ToolExecutionResult> {
+        let Some(binding) = self.bindings.get(&r.tool_name) else {
+            return self.inner.execute_tool(r).await;
+        };
+        let args = match parse_json_strict(&r.input_json) {
+            Ok(v) => v,
+            Err(e) => return Ok(Self::failure(e)),
+        };
+        if let Err(e) = self.admission.validate_input(binding, &args) {
+            return Ok(Self::failure(e));
+        }
+        let result = self.inner.execute_tool(r).await?;
+        match self.admission.admit(binding, &args, &result) {
+            Ok(_) => Ok(result),
+            Err(e) if result.is_failed() && e.status != 502 => Ok(result),
+            Err(e) => Ok(Self::failure(e)),
+        }
     }
     fn failure(error: AccessError) -> ToolExecutionResult {
         ToolExecutionResult::failed_with_evidence("authoritative tool result rejected",json!({"contract_kind":"mcp_admission_failure","error":{"code":error.code,"retryable":error.retryable}}).to_string())
@@ -140,23 +167,12 @@ impl ToolExecutorPort for AdmittingMcpExecutor {
         self.inner.cancellation_safety(r)
     }
     async fn execute_tool(&self, r: ToolExecutionRequest) -> anyhow::Result<ToolExecutionResult> {
-        let Some(binding) = self.bindings.get(&r.tool_name) else {
+        if !self.bindings.contains_key(&r.tool_name) {
             return self.inner.execute_tool(r).await;
-        };
-        let args = match parse_json_strict(&r.input_json) {
-            Ok(v) => v,
-            Err(error) => return Ok(Self::failure(error)),
-        };
-        if let Err(error) = self.admission.validate_input(binding, &args) {
-            return Ok(Self::failure(error));
         }
-        let result = self.inner.execute_tool(r).await?;
-        match self.admission.admit(binding, &args, &result) {
-            Ok(_) => Ok(result),
-            // Admission has validated every error layer; keep its failed envelope
-            // for the direct caller to project the bounded domain error identity.
-            Err(error) if result.is_failed() && error.status != 502 => Ok(result),
-            Err(error) => Ok(Self::failure(error)),
-        }
+        let this = self.clone();
+        self.gate
+            .run(async move { this.execute_admitted(r).await })
+            .await
     }
 }

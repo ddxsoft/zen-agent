@@ -165,6 +165,8 @@ pub struct Receipt {
     pub id: String,
     pub owner: OwnerKey,
     pub binding_id: String,
+    #[serde(default)]
+    pub kind: String,
     pub request_id: String,
     pub input_digest: String,
     pub result: VerifiedToolResult,

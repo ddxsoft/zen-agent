@@ -1,7 +1,13 @@
 [build]
+# Bound simultaneous compiler/linker jobs on development machines.
+jobs = 1
 # Keep Cargo artifacts in this checkout on every platform.
 target-dir = "target"
 
 [alias]
 xtest = "test --workspace"
 xcheck = "check --workspace"
+
+[env]
+# Run test cases sequentially unless the caller explicitly selects otherwise.
+RUST_TEST_THREADS = "1"

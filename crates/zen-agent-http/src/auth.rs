@@ -1,0 +1,89 @@
+use crate::{error::ApiError, state::HttpState};
+use axum::{
+    extract::{Request, State},
+    http::header,
+    middleware::Next,
+    response::{IntoResponse, Response},
+};
+use zen_agent_domain::mobile_access::{AccessError, AuthenticatedPrincipal};
+async fn principal(
+    state: &HttpState,
+    headers: &axum::http::HeaderMap,
+    uri: &axum::http::Uri,
+) -> Result<AuthenticatedPrincipal, ApiError> {
+    let denied = || ApiError::new(AccessError::new("request_not_permitted", 403, false));
+    let hosts = headers.get_all(header::HOST).iter().collect::<Vec<_>>();
+    if hosts.len() != 1
+        || hosts[0]
+            .to_str()
+            .map(|h| h.to_ascii_lowercase() != state.access.expected_authority())
+            .unwrap_or(true)
+    {
+        return Err(denied());
+    }
+    let origins = headers.get_all(header::ORIGIN).iter().collect::<Vec<_>>();
+    if origins.len() > 1
+        || origins.first().is_some_and(|v| {
+            v.to_str()
+                .map(|o| o != state.access.public_origin())
+                .unwrap_or(true)
+        })
+    {
+        return Err(denied());
+    }
+    if uri.query().is_some_and(|q| {
+        url::form_urlencoded::parse(q.as_bytes()).any(|(k, _)| {
+            matches!(
+                k.to_ascii_lowercase().as_str(),
+                "access_token" | "token" | "bearer"
+            )
+        })
+    }) {
+        return Err(AccessError::invalid_input().into());
+    }
+    let values = headers
+        .get_all(header::AUTHORIZATION)
+        .iter()
+        .map(|v| {
+            v.to_str()
+                .map_err(|_| ApiError::new(AccessError::new("invalid_token", 401, false)))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(state.access.authenticate(&values).await?)
+}
+pub(crate) async fn authorize(
+    State(state): State<HttpState>,
+    mut r: Request,
+    next: Next,
+) -> Response {
+    let mut response = match principal(&state, r.headers(), r.uri()).await {
+        Ok(p) => {
+            r.extensions_mut().insert(p);
+            next.run(r).await
+        }
+        Err(e) => e.into_response(),
+    };
+    if response.status().is_client_error() || response.status().is_server_error() {
+        if !response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .is_some_and(|v| v == "application/json")
+        {
+            let status = response.status().as_u16();
+            response = ApiError::new(AccessError::new(
+                if status == 404 {
+                    "not_found"
+                } else {
+                    "invalid_input"
+                },
+                status,
+                false,
+            ))
+            .into_response();
+        }
+    }
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    response
+}

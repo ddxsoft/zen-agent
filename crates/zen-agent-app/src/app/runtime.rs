@@ -39,6 +39,17 @@ impl ZenAgentApp {
         &mut self.architecture
     }
 
+    pub fn tool_execution_gate(
+        &self,
+    ) -> Option<std::sync::Arc<zen_agent_adapters::mobile_access::execution::ToolExecutionGate>>
+    {
+        self.architecture
+            .options()
+            .result_admission
+            .as_ref()
+            .map(|c| c.execution_gate.clone())
+    }
+
     pub fn readonly_tools(&self) -> crate::mobile_access::dispatch::ReadonlyDispatcher {
         self.architecture.readonly_tools()
     }

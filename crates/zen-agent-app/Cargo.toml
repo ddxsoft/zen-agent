@@ -17,6 +17,7 @@ enum_variant_names = "allow"
 field_reassign_with_default = "allow"
 
 [dependencies]
+url.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 base64.workspace = true

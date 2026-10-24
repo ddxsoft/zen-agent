@@ -6798,6 +6798,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-rustls",
+ "tokio-util",
  "toml",
  "tracing",
  "tracing-subscriber",
@@ -6835,6 +6836,7 @@ dependencies = [
  "tokio-stream",
  "tokio-util",
  "tracing",
+ "url",
  "uuid",
  "windows-sys 0.61.2",
  "zen-agent-adapters",
@@ -6973,6 +6975,33 @@ dependencies = [
  "zen-agent-domain",
  "zen-agent-ports",
  "zen-agent-sandbox-init",
+]
+
+[[package]]
+name = "zen-agent-http"
+version = "0.20.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "futures",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tower 0.5.3",
+ "tracing",
+ "url",
+ "uuid",
+ "zen-agent-adapters",
+ "zen-agent-app",
+ "zen-agent-domain",
+ "zen-agent-ports",
 ]
 
 [[package]]

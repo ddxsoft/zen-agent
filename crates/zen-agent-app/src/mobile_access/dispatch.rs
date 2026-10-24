@@ -75,7 +75,12 @@ impl ReadonlyToolDispatchPort for ReadonlyDispatcher {
             .await
             .map_err(|_| AccessError::new("tool_unavailable", 503, true))?
             .ok_or_else(denied)?;
-        if tool.name != name {
+        if tool.name != name
+            || !tool
+                .required_sandbox_capabilities
+                .iter()
+                .any(|c| c == "mcp_http")
+        {
             return Err(denied());
         }
         let request = ToolPolicyRequest::for_tool(
@@ -108,13 +113,19 @@ impl ReadonlyToolDispatchPort for ReadonlyDispatcher {
                 },
             })
             .await
-            .map_err(|_| AccessError::new("tool_unavailable", 503, true))
+            .map_err(|error| {
+                error
+                    .downcast_ref::<AccessError>()
+                    .cloned()
+                    .unwrap_or_else(|| AccessError::new("tool_unavailable", 503, true))
+            })
     }
 }
 
 /// Optional, trusted authority configuration shared by Agent and direct calls.
 #[derive(Clone)]
 pub struct ResultAdmissionConfig {
+    pub execution_gate: Arc<zen_agent_adapters::mobile_access::execution::ToolExecutionGate>,
     pub bindings: Arc<dyn zen_agent_ports::mobile_access::BindingRegistryPort>,
     pub admission: Arc<dyn zen_agent_ports::mobile_access::ResultAdmissionPort>,
 }

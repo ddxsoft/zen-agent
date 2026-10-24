@@ -444,6 +444,9 @@ impl RuntimeBuilder {
     ) -> Self {
         self.config.result_admission =
             Some(crate::mobile_access::dispatch::ResultAdmissionConfig {
+                execution_gate: Arc::new(
+                    zen_agent_adapters::mobile_access::execution::ToolExecutionGate::default(),
+                ),
                 bindings,
                 admission,
             });
@@ -1409,7 +1412,8 @@ where
                     Arc::new(tool_executor),
                     config.bindings,
                     config.admission,
-                )?,
+                )?
+                .with_execution_gate(config.execution_gate),
             ),
             None => Arc::new(tool_executor),
         },

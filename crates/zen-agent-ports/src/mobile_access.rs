@@ -15,6 +15,7 @@ pub trait OwnerStatusPort: Send + Sync {
     async fn is_enabled(&self, owner: &OwnerKey) -> AccessResult<bool>;
 }
 pub trait BindingRegistryPort: Send + Sync {
+    fn schemas(&self, id: &str) -> AccessResult<(Value, Value)>;
     fn get(&self, id: &str) -> AccessResult<Option<ToolBinding>>;
     fn list(&self) -> AccessResult<Vec<ToolBinding>>;
 }

@@ -1,0 +1,33 @@
+//! Generic authenticated HTTP access over the existing Zen runtime.
+mod artifacts;
+mod auth;
+mod discovery;
+mod error;
+mod json;
+mod state;
+mod tools;
+use axum::{
+    middleware,
+    routing::{get, post},
+    Router,
+};
+pub use state::HttpState;
+pub fn router(state: HttpState) -> Router {
+    Router::new()
+        .route("/api/v1/me", get(discovery::me))
+        .route("/api/v1/capabilities", get(discovery::capabilities))
+        .route("/api/v1/tool-bindings", get(discovery::bindings))
+        .route("/api/v1/tool-calls", post(tools::call))
+        .route("/api/v1/tool-results/:id", get(tools::result))
+        .route(
+            "/api/v1/artifacts",
+            post(artifacts::save).get(artifacts::list),
+        )
+        .route("/api/v1/artifacts/:id", get(artifacts::get))
+        .fallback(error::not_found)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::authorize,
+        ))
+        .with_state(state)
+}

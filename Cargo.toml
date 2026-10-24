@@ -13,6 +13,7 @@ members = [
   "crates/zen-agent-channel-composition",
   "crates/zen-agent-llm-bridge",
   "crates/zen-agent-app",
+  "crates/zen-agent-http",
   "crates/zen-agent-client",
   "crates/zen-agent-sandbox-protocol",
   "crates/zen-agent-tui-app",

@@ -127,6 +127,9 @@ impl RuntimeTestBuilder {
         admission: Arc<dyn zen_agent_ports::mobile_access::ResultAdmissionPort>,
     ) -> Self {
         self.result_admission = Some(crate::mobile_access::dispatch::ResultAdmissionConfig {
+            execution_gate: Arc::new(
+                zen_agent_adapters::mobile_access::execution::ToolExecutionGate::default(),
+            ),
             bindings,
             admission,
         });

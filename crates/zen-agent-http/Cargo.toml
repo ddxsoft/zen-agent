@@ -1,0 +1,31 @@
+[package]
+name = "zen-agent-http"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+futures.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+zen-agent-app = { path = "../zen-agent-app" }
+zen-agent-domain = { path = "../zen-agent-domain" }
+zen-agent-ports = { path = "../zen-agent-ports" }
+
+[dev-dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+futures.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+tempfile = "3"
+tower.workspace = true
+zen-agent-adapters = { path = "../zen-agent-adapters" }

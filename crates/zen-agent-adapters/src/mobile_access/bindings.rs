@@ -222,6 +222,13 @@ pub fn load_bindings(path: &Path, contract_root: &Path) -> AccessResult<TrustedB
     })
 }
 impl BindingRegistryPort for TrustedBindingRegistry {
+    fn schemas(&self, id: &str) -> AccessResult<(Value, Value)> {
+        Ok((
+            self.input_schema(id)?.clone(),
+            self.output_schema(id)?.clone(),
+        ))
+    }
+
     fn get(&self, id: &str) -> AccessResult<Option<ToolBinding>> {
         Ok(self.bindings.get(id).map(|b| b.binding.clone()))
     }

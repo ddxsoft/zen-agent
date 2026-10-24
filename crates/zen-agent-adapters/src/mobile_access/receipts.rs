@@ -14,7 +14,9 @@ fn visible(row: sqlx::sqlite::SqliteRow, now: OffsetDateTime) -> AccessResult<Op
         return Err(expired());
     }
     let body = row.get::<Option<String>, _>("body").ok_or_else(expired)?;
-    decode(&body).map(Some)
+    let mut receipt: Receipt = decode(&body)?;
+    receipt.kind = row.get("kind");
+    Ok(Some(receipt))
 }
 pub(super) async fn commit(
     s: &SqliteAccessStore,
@@ -65,6 +67,7 @@ pub(super) async fn commit(
         id: Uuid::new_v4().to_string(),
         owner: o.clone(),
         binding_id: b.id.clone(),
+        kind: b.content_kind.clone(),
         request_id: r.into(),
         input_digest: d.into(),
         result: v.clone(),

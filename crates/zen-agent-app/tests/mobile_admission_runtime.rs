@@ -8,6 +8,10 @@ use zen_agent_ports::{mobile_access::*, *};
 #[derive(Clone)]
 struct Registry(ToolBinding);
 impl BindingRegistryPort for Registry {
+    fn schemas(&self, _: &str) -> AccessResult<(Value, Value)> {
+        Err(AccessError::unavailable())
+    }
+
     fn get(&self, id: &str) -> AccessResult<Option<ToolBinding>> {
         Ok((id == self.0.id).then(|| self.0.clone()))
     }
