@@ -45,7 +45,7 @@ pub struct McpHttpClient {
     clients: Arc<BTreeMap<String, reqwest::Client>>,
     statuses: Arc<Mutex<BTreeMap<String, McpConnectionStatus>>>,
     sessions: Arc<Mutex<BTreeMap<String, HttpSession>>>,
-    gates: Arc<BTreeMap<String, tokio::sync::Mutex<()>>>,
+    gates: Arc<BTreeMap<String, tokio::sync::RwLock<()>>>,
     next_id: Arc<AtomicU64>,
     credential_pool: Arc<dyn CredentialPoolPort>,
 }
@@ -70,7 +70,7 @@ impl McpHttpClient {
                 .timeout(Duration::from_secs(config.request_timeout_secs))
                 .build()?;
             clients.insert(config.server_id.clone(), client);
-            gates.insert(config.server_id.clone(), tokio::sync::Mutex::new(()));
+            gates.insert(config.server_id.clone(), tokio::sync::RwLock::new(()));
             ensure!(
                 indexed.insert(config.server_id.clone(), config).is_none(),
                 "mcp.config.duplicate_server"
@@ -91,7 +91,7 @@ impl McpHttpClient {
             .get(id)
             .ok_or_else(|| anyhow!("unknown MCP server: {id}"))
     }
-    fn gate(&self, id: &str) -> Result<&tokio::sync::Mutex<()>> {
+    fn gate(&self, id: &str) -> Result<&tokio::sync::RwLock<()>> {
         self.gates
             .get(id)
             .ok_or_else(|| anyhow!("unknown MCP server: {id}"))
@@ -300,7 +300,7 @@ impl McpHttpClient {
 impl McpClientPort for McpHttpClient {
     async fn initialize(&self, request: McpInitializeRequest) -> Result<McpConnectionStatus> {
         let id = &request.server_id;
-        let _guard = self.gate(id)?.lock().await;
+        let _guard = self.gate(id)?.write().await;
         if self.capabilities(id).is_ok() {
             return self.configured_status(id);
         }
@@ -338,7 +338,7 @@ impl McpClientPort for McpHttpClient {
     }
     async fn list_tools(&self, request: McpListToolsRequest) -> Result<Vec<McpToolDescriptor>> {
         let id = &request.server_id;
-        let _guard = self.gate(id)?.lock().await;
+        let _guard = self.gate(id)?.write().await;
         if !self.capabilities(id)?.tools {
             return Ok(vec![]);
         }
@@ -349,7 +349,7 @@ impl McpClientPort for McpHttpClient {
         request: McpListResourcesRequest,
     ) -> Result<Vec<McpResourceDescriptor>> {
         let id = &request.server_id;
-        let _guard = self.gate(id)?.lock().await;
+        let _guard = self.gate(id)?.write().await;
         if !self.capabilities(id)?.resources {
             return Ok(vec![]);
         }
@@ -362,7 +362,7 @@ impl McpClientPort for McpHttpClient {
         request: McpReadResourceRequest,
     ) -> Result<McpReadResourceResult> {
         let id = &request.server_id;
-        let _guard = self.gate(id)?.lock().await;
+        let _guard = self.gate(id)?.write().await;
         ensure!(
             self.capabilities(id)?.resources,
             "mcp.capability_not_supported"
@@ -375,7 +375,9 @@ impl McpClientPort for McpHttpClient {
     }
     async fn invoke_tool(&self, request: McpInvokeToolRequest) -> Result<McpInvokeToolResult> {
         let id = &request.server_id;
-        let _guard = self.gate(id)?.lock().await;
+        // Tool requests share the initialized session and use unique atomic RPC IDs.
+        // Initialization, catalogs and close retain exclusive access.
+        let _guard = self.gate(id)?.read().await;
         ensure!(self.capabilities(id)?.tools, "mcp.capability_not_supported");
         let arguments: Value = serde_json::from_str(&request.input_json)?;
         map_mcp_tool_call_result(
@@ -392,7 +394,7 @@ impl McpClientPort for McpHttpClient {
         self.configured_status(id)
     }
     async fn close(&self, id: &str) -> Result<()> {
-        let _guard = self.gate(id)?.lock().await;
+        let _guard = self.gate(id)?.write().await;
         let session = self.sessions.lock().expect("mcp sessions").get(id).cloned();
         let result = async {
             if session.is_some_and(|session| session.session_id.is_some()) {
