@@ -47,3 +47,36 @@ impl<T: DeserializeOwned + Send> FromRequest<HttpState> for StrictJson<T> {
         ))
     }
 }
+
+pub(crate) async fn empty_cancel_body(r: Request) -> Result<(), ApiError> {
+    let media = r
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|h| h.to_str().ok())
+        .map(str::to_owned);
+    let mut stream = r.into_body().into_data_stream();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| AccessError::invalid_input())?;
+        if bytes.len() + chunk.len() > 65536 {
+            return Err(AccessError::new("request_too_large", 413, false).into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    if !media.as_deref().is_some_and(|h| {
+        h.split(';')
+            .next()
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("application/json"))
+    }) {
+        return Err(AccessError::new("unsupported_media_type", 415, false).into());
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| AccessError::invalid_input())?;
+    let value = parse_json_strict(text)?;
+    if !value.as_object().is_some_and(|o| o.is_empty()) {
+        return Err(AccessError::invalid_input().into());
+    }
+    Ok(())
+}

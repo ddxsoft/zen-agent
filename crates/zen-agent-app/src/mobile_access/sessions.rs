@@ -53,9 +53,9 @@ impl RemoteTurnSupervisor {
 #[derive(Clone)]
 pub struct RemoteSessionService {
     config: MobileAccessConfig,
-    identity: Arc<AccessIdentity>,
-    store: Arc<dyn AccessStorePort>,
-    app: ZenAgentApp,
+    pub(crate) identity: Arc<AccessIdentity>,
+    pub(crate) store: Arc<dyn AccessStorePort>,
+    pub(crate) app: ZenAgentApp,
     supervisor: Arc<RemoteTurnSupervisor>,
 }
 impl RemoteSessionService {
@@ -298,6 +298,7 @@ impl RemoteSessionService {
         if let Some(s) = sender.take() {
             let _ = s.send(Ok(running.clone()));
         }
+        let witness = handle.witness();
         let task_id = handle.task_id().to_owned();
         let execution = handle.run();
         tokio::pin!(execution);
@@ -311,10 +312,14 @@ impl RemoteSessionService {
                 _=recheck.tick(),if !revoked=>{
                     if self.identity.check(p).await.is_err(){
                         revoked=true;
-                        let _=self.update(&running,PublicTurnStatus::Cancelling,true,None,Some("authorization_expired")).await;
-                        // Poll execution and cancellation together so quiescence can progress.
-                        let cancel=async { self.app.session().cancel_turn(CancelTurnInput{session_id:id.into(),turn_id:running.turn_id.clone(),reason:"remote authorization ended".into(),request_id:Uuid::new_v4().to_string()}).await };
-                        let (result,cancelled)=tokio::join!(&mut execution,cancel);
+                        let session=self.app.session();
+                        let cancel=session.cancel_turn(CancelTurnInput{session_id:id.into(),turn_id:running.turn_id.clone(),reason:"remote authorization ended".into(),request_id:Uuid::new_v4().to_string()});
+                        tokio::pin!(cancel);
+                        // Revocation must signal the core before an access write can stall.
+                        let ready=match futures::poll!(&mut cancel){std::task::Poll::Ready(r)=>Some(r),std::task::Poll::Pending=>None};
+                        let finish_cancel=async {match ready{Some(r)=>r,None=>cancel.await}};
+                        let persist=self.update(&running,PublicTurnStatus::Cancelling,true,None,Some("authorization_expired"));
+                        let (result,cancelled,_persisted)=tokio::join!(&mut execution,finish_cancel,persist);
                         cancellation_confirmed=cancelled.as_ref().ok().and_then(|r|r.terminal_state.as_deref())==Some("CANCELLED");
                         break result;
                     }
@@ -339,6 +344,26 @@ impl RemoteSessionService {
                 !cancellation_confirmed,
                 None,
                 Some("authorization_ended"),
+            )
+            .await?;
+            *reserved = None;
+            return Ok(());
+        }
+        if witness.is_cancelled() {
+            let confirmed = tokio::time::timeout(Duration::from_secs(30), witness.wait_terminal())
+                .await
+                .is_ok()
+                && witness.confirmed_cancelled();
+            self.update(
+                &running,
+                if confirmed {
+                    PublicTurnStatus::Cancelled
+                } else {
+                    PublicTurnStatus::Interrupted
+                },
+                !confirmed,
+                None,
+                Some("cancellation_requested"),
             )
             .await?;
             *reserved = None;
@@ -380,29 +405,188 @@ impl RemoteSessionService {
         *reserved = None;
         Ok(())
     }
-    async fn final_message_id(&self, id: &str, turn: &str) -> AccessResult<String> {
+    pub(crate) async fn final_message(
+        &self,
+        id: &str,
+        turn: &str,
+    ) -> AccessResult<zen_agent_domain::RuntimeEventRecord> {
         let mut after = 0;
         loop {
             let events = self
                 .app
-                .session()
-                .list_runtime_events_after_bounded(id.into(), after, 100)
+                .architecture()
+                .remote_event_page(id, after)
                 .await
                 .map_err(|_| AccessError::unavailable())?;
             if events.is_empty() {
                 return Err(AccessError::unavailable());
             }
             for event in &events {
-                if event.event_kind == "AssistantTurnCompleted" {
+                if event.event_kind == zen_agent_domain::RuntimeEventKind::AssistantTurnCompleted {
                     let payload: zen_agent_domain::AssistantTurnCompletedPayload =
                         serde_json::from_str(&event.payload_json)
                             .map_err(|_| AccessError::invalid_result())?;
                     if payload.turn_id == turn {
-                        return Ok(format!("{turn}:assistant:{}", event.sequence_no));
+                        return Ok(event.clone());
                     }
                 }
             }
             after = events.last().unwrap().sequence_no;
         }
+    }
+    async fn final_message_id(&self, id: &str, turn: &str) -> AccessResult<String> {
+        Ok(self.final_message(id, turn).await?.event_id.0.to_string())
+    }
+    pub async fn history(
+        &self,
+        p: &AuthenticatedPrincipal,
+        id: &str,
+        q: &PageQuery,
+    ) -> AccessResult<Page<PublicMessage>> {
+        self.get_session(p, id).await?;
+        let records = self.store.list_history_records(&p.owner, id, q).await?;
+        let mut items = Vec::new();
+        for record in records.items {
+            let r = record.admission;
+            if record.assistant {
+                let event = self.final_message(id, &r.turn_id).await?;
+                let payload: zen_agent_domain::AssistantTurnCompletedPayload =
+                    serde_json::from_str(&event.payload_json)
+                        .map_err(|_| AccessError::invalid_result())?;
+                items.push(PublicMessage {
+                    message_id: event.event_id.0.to_string(),
+                    turn_id: r.turn_id,
+                    role: "assistant".into(),
+                    text: payload.assistant_text,
+                    status: "final".into(),
+                    created_at: event.recorded_at,
+                });
+            } else {
+                // Stable UUID derived from the owned turn; original text excludes assembled snapshots.
+                use sha2::{Digest, Sha256};
+                let digest =
+                    Sha256::digest(format!("remote-user-message:{}", r.turn_id).as_bytes());
+                let mut bytes = [0u8; 16];
+                bytes.copy_from_slice(&digest[..16]);
+                bytes[6] = (bytes[6] & 15) | 128;
+                bytes[8] = (bytes[8] & 63) | 128;
+                items.push(PublicMessage {
+                    message_id: Uuid::from_bytes(bytes).to_string(),
+                    turn_id: r.turn_id,
+                    role: "user".into(),
+                    text: record.command.text,
+                    status: if r.status == PublicTurnStatus::Queued {
+                        "pending"
+                    } else if r.status == PublicTurnStatus::Interrupted {
+                        "interrupted"
+                    } else {
+                        "final"
+                    }
+                    .into(),
+                    created_at: r.created_at,
+                });
+            }
+        }
+        Ok(Page {
+            items,
+            next_cursor: records.next_cursor,
+        })
+    }
+    pub async fn cancel_turn(
+        &self,
+        p: &AuthenticatedPrincipal,
+        id: &str,
+        turn: &str,
+    ) -> AccessResult<MessageAdmission> {
+        let current = self.get_turn(p, id, turn).await?;
+        if !current.status.is_active() || current.status == PublicTurnStatus::Cancelling {
+            return Ok(current);
+        }
+        let (sender, receiver) = oneshot::channel();
+        let service = self.clone();
+        let p = p.clone();
+        self.supervisor.own(async move {
+            let mut sender = Some(sender);
+            let job = async {
+                service.identity.check(&p).await?;
+                let cancelling = loop {
+                    let latest = service
+                        .get_turn(&p, &current.session_id, &current.turn_id)
+                        .await?;
+                    if !latest.status.is_active() || latest.status == PublicTurnStatus::Cancelling {
+                        if let Some(s) = sender.take() {
+                            let _ = s.send(Ok(latest));
+                        }
+                        return Ok::<(), AccessError>(());
+                    }
+                    match service
+                        .update(
+                            &latest,
+                            PublicTurnStatus::Cancelling,
+                            true,
+                            None,
+                            Some("cancellation_requested"),
+                        )
+                        .await
+                    {
+                        Ok(r) => break r,
+                        Err(e) if e.status == 409 => continue,
+                        Err(e) => return Err(e),
+                    }
+                };
+                let session = service.app.session();
+                let cancel = session.cancel_turn(CancelTurnInput {
+                    session_id: cancelling.session_id.clone(),
+                    turn_id: cancelling.turn_id.clone(),
+                    reason: "remote user requested cancellation".into(),
+                    request_id: Uuid::new_v4().to_string(),
+                });
+                tokio::pin!(cancel);
+                // The first poll registers the core cancellation token synchronously.
+                // Keep this same future supervised while acknowledging the request.
+                let completed = match futures::poll!(&mut cancel) {
+                    std::task::Poll::Ready(result) => Some(result),
+                    std::task::Poll::Pending => None,
+                };
+                if let Some(s) = sender.take() {
+                    let _ = s.send(Ok(cancelling.clone()));
+                }
+                let cancel = match completed {
+                    Some(result) => result,
+                    None => cancel.await,
+                };
+                if cancel.is_err() {
+                    let _ = service
+                        .update(
+                            &cancelling,
+                            PublicTurnStatus::Interrupted,
+                            true,
+                            None,
+                            Some("stop_unconfirmed"),
+                        )
+                        .await;
+                }
+                Ok(())
+            };
+            let result = AssertUnwindSafe(job)
+                .catch_unwind()
+                .await
+                .unwrap_or_else(|_| Err(AccessError::unavailable()));
+            if let Err(e) = result {
+                if let Some(s) = sender.take() {
+                    let _ = s.send(Err(e));
+                }
+                let _ = service
+                    .update(
+                        &current,
+                        PublicTurnStatus::Interrupted,
+                        true,
+                        None,
+                        Some("cancel_coordination_interrupted"),
+                    )
+                    .await;
+            }
+        })?;
+        receiver.await.map_err(|_| AccessError::unavailable())?
     }
 }

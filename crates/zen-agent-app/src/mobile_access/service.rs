@@ -42,6 +42,7 @@ pub struct MobileAccessService {
     authority: String,
     origin: String,
     remote_sessions: super::sessions::RemoteSessionService,
+    events: super::events::RemoteEventHub,
 }
 impl MobileAccessService {
     pub fn new(
@@ -82,7 +83,9 @@ impl MobileAccessService {
             store.clone(),
             app.clone(),
         );
+        let events = super::events::RemoteEventHub::new(remote_sessions.clone(), bindings.clone());
         Ok(Self {
+            events,
             config,
             identity,
             bindings,
@@ -95,6 +98,9 @@ impl MobileAccessService {
             origin,
             remote_sessions,
         })
+    }
+    pub fn events(&self) -> &super::events::RemoteEventHub {
+        &self.events
     }
     pub fn remote_sessions(&self) -> &super::sessions::RemoteSessionService {
         &self.remote_sessions

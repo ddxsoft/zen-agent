@@ -21,6 +21,13 @@ impl RemotePromptAdmission {
     pub fn turn_id(&self) -> &str {
         &self.ack.turn_id
     }
+    pub(crate) fn witness(&self) -> crate::session::cancellation::TurnExecutionContext {
+        self.prepared
+            .as_ref()
+            .expect("unconsumed admission")
+            .turn_context
+            .clone()
+    }
     pub(crate) fn task_id(&self) -> &str {
         &self.ack.task_id
     }

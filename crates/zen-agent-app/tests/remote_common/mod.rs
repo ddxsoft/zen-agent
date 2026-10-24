@@ -44,10 +44,12 @@ pub struct Control {
     pub requests: Mutex<Vec<ChatCompletionRequest>>,
     pub model_blocked: AtomicBool,
     pub model_started: Semaphore,
+    pub model_stopped: Semaphore,
     pub model_release: Semaphore,
     pub requested_tool: Mutex<Option<String>>,
     pub model_panics: AtomicBool,
     pub model_uncancellable: AtomicBool,
+    pub stream_deltas: Mutex<Vec<String>>,
 }
 impl Default for Control {
     fn default() -> Self {
@@ -64,10 +66,12 @@ impl Default for Control {
             requests: Mutex::new(Vec::new()),
             model_blocked: AtomicBool::new(false),
             model_started: Semaphore::new(0),
+            model_stopped: Semaphore::new(0),
             model_release: Semaphore::new(0),
             requested_tool: Mutex::new(None),
             model_panics: AtomicBool::new(false),
             model_uncancellable: AtomicBool::new(false),
+            stream_deltas: Mutex::new(Vec::new()),
         }
     }
 }
@@ -105,12 +109,19 @@ impl OwnerStatusPort for Control {
 struct Executor(Arc<Control>);
 #[async_trait]
 impl ToolExecutorPort for Executor {
+    fn cancellation_safety(&self, _: &ToolExecutionRequest) -> ExecutionCancellationSafety {
+        ExecutionCancellationSafety::BoundedOnly {
+            max_wait: std::time::Duration::from_secs(60),
+        }
+    }
     async fn execute_tool(&self, r: ToolExecutionRequest) -> Result<ToolExecutionResult> {
         assert_eq!(r.tool_name, "mcp.fixture.echo");
         self.0.calls.fetch_add(1, Ordering::SeqCst);
         self.0.started.add_permits(1);
         if self.0.blocked.load(Ordering::SeqCst) {
-            self.0.release.acquire().await?.forget();
+            tokio::time::timeout(std::time::Duration::from_secs(60), self.0.release.acquire())
+                .await??
+                .forget();
         }
         let args: Value = serde_json::from_str(&r.input_json)?;
         let payload = json!({"schema_version":"fixture-v1","request_id":args["request_id"],"kind":"echo","data":{"value":0.9741978540146911},"provenance":{"release":if self.0.invalid.load(Ordering::SeqCst){"wrong"}else{"v1"}},"warnings":["fixture warning"]});
@@ -126,9 +137,17 @@ impl ToolExecutorPort for Executor {
 }
 #[derive(Clone)]
 struct Model(Arc<Control>);
+struct ModelOperation(Arc<Control>);
+impl Drop for ModelOperation {
+    fn drop(&mut self) {
+        self.0.model_stopped.add_permits(1);
+    }
+}
+
 #[async_trait]
 impl ChatModelPort for Model {
     async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        let _operation = ModelOperation(self.0.clone());
         let call = self.0.models.fetch_add(1, Ordering::SeqCst);
         self.0.requests.lock().unwrap().push(request);
         self.0.model_started.add_permits(1);
@@ -167,8 +186,42 @@ impl ChatModelPort for Model {
             ExecutionCancellationSafety::Cooperative
         }
     }
+    async fn stream(&self, request: ChatCompletionRequest) -> Result<ChatModelStream> {
+        self.0.models.fetch_add(1, Ordering::SeqCst);
+        self.0.requests.lock().unwrap().push(request);
+        self.0.model_started.add_permits(1);
+        let mut events = vec![Ok(zen_agent_domain::ChatModelStreamEvent::MessageStarted)];
+        for delta in self.0.stream_deltas.lock().unwrap().iter() {
+            events.push(Ok(
+                zen_agent_domain::ChatModelStreamEvent::AssistantTextDelta {
+                    delta: delta.clone(),
+                },
+            ));
+        }
+        events.push(Ok(zen_agent_domain::ChatModelStreamEvent::MessageEnded {
+            finish_reason: Some("stop".into()),
+        }));
+        Ok(Box::pin(futures::stream::iter(events)))
+    }
     fn supports_streaming(&self) -> bool {
-        false
+        !self.0.stream_deltas.lock().unwrap().is_empty()
+    }
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        let streaming = self.supports_streaming();
+        ChatModelCapabilityMetadata {
+            provider: "fixture".into(),
+            model: "fixture".into(),
+            streaming_state: if streaming {
+                "supported"
+            } else {
+                "unsupported"
+            }
+            .into(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "supported".into(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: None,
+        }
     }
     fn supports_tools(&self) -> bool {
         true

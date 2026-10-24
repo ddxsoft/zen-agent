@@ -207,6 +207,15 @@ impl SqliteAccessStore {
 }
 #[async_trait]
 impl AccessStorePort for SqliteAccessStore {
+    async fn list_history_records(
+        &self,
+        o: &OwnerKey,
+        id: &str,
+        q: &PageQuery,
+    ) -> AccessResult<Page<StoredMessageRecord>> {
+        admissions::history(self, o, id, q).await
+    }
+
     async fn commit_receipt(
         &self,
         o: &OwnerKey,

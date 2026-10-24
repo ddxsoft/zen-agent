@@ -39,6 +39,13 @@ pub trait ReadonlyToolDispatchPort: Send + Sync {
 }
 #[async_trait]
 pub trait AccessStorePort: Send + Sync {
+    async fn list_history_records(
+        &self,
+        owner: &OwnerKey,
+        session_id: &str,
+        query: &PageQuery,
+    ) -> AccessResult<Page<StoredMessageRecord>>;
+
     async fn commit_receipt(
         &self,
         owner: &OwnerKey,

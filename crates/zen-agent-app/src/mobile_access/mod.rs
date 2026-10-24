@@ -5,3 +5,5 @@ pub mod storage;
 
 pub mod remote_prompt;
 pub mod sessions;
+
+pub mod events;

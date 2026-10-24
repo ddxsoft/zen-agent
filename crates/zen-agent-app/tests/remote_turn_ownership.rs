@@ -258,6 +258,11 @@ async fn uncancellable_model_keeps_session_blocked_until_actual_completion() -> 
                 .await
                 .unwrap()
                 .unwrap();
+            assert!(
+                current.status.is_active(),
+                "reached terminal before model release: {current:?}; calls={}",
+                f.control.models.load(Ordering::SeqCst)
+            );
             if current.status == PublicTurnStatus::Cancelling {
                 assert!(current.execution_blocked);
                 assert!(current.final_message_id.is_none());

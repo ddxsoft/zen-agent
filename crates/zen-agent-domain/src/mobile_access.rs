@@ -344,6 +344,12 @@ pub struct MessageCommand {
     pub text: String,
     pub context_refs: Vec<ArtifactRef>,
 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoredMessageRecord {
+    pub admission: MessageAdmission,
+    pub command: MessageCommand,
+    pub assistant: bool,
+}
 #[derive(Debug, Clone, Serialize)]
 pub struct PublicMessage {
     pub message_id: String,

@@ -1,4 +1,28 @@
 impl RuntimeArchitecture {
+    pub(crate) async fn remote_event_head(&self, id: &str) -> anyhow::Result<i64> {
+        Ok(self
+            .handles
+            .runtime_events
+            .summarize_session_events(&zen_agent_domain::SessionId(uuid::Uuid::parse_str(id)?))
+            .await?
+            .last_sequence_no
+            .unwrap_or(0))
+    }
+    pub(crate) async fn remote_event_page(
+        &self,
+        id: &str,
+        after: i64,
+    ) -> anyhow::Result<Vec<zen_agent_domain::RuntimeEventRecord>> {
+        self.handles
+            .runtime_events
+            .list_session_events_after_bounded(
+                &zen_agent_domain::SessionId(uuid::Uuid::parse_str(id)?),
+                after,
+                100,
+            )
+            .await
+    }
+
     pub(crate) async fn bind_remote_session(&self, id: &str) -> anyhow::Result<()> {
         self.services
             .session

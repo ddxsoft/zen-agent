@@ -328,3 +328,22 @@ pub(super) async fn confirm(
     tx.commit().await.map_err(db_error)?;
     Ok(r)
 }
+
+pub(super) async fn history(
+    s: &SqliteAccessStore,
+    o: &OwnerKey,
+    id: &str,
+    q: &PageQuery,
+) -> AccessResult<Page<StoredMessageRecord>> {
+    if session(s, o, id).await?.is_none() {
+        return Err(AccessError::not_found());
+    }
+    if q.kind.is_some() {
+        return Err(AccessError::invalid_input());
+    }
+    let scope = format!("history:{id}");
+    let after = s.after(o, &scope, q)?;
+    let rows=sqlx::query("SELECT seq,body FROM (SELECT seq*2 AS seq,json_object('admission',json(body),'command',json(command_json),'assistant',json('false')) AS body FROM message_admissions WHERE owner=? AND session_id=? UNION ALL SELECT seq*2+1 AS seq,json_object('admission',json(body),'command',json(command_json),'assistant',json('true')) AS body FROM message_admissions WHERE owner=? AND session_id=? AND status='succeeded' AND json_extract(body,'$.final_message_id') IS NOT NULL) WHERE seq<? ORDER BY seq DESC LIMIT ?")
+        .bind(owner_key(o)).bind(id).bind(owner_key(o)).bind(id).bind(after).bind((q.limit+1)as i64).fetch_all(&s.pool).await.map_err(db_error)?;
+    s.page(o, &scope, q, rows)
+}

@@ -30,8 +30,16 @@ pub fn router(state: HttpState) -> Router {
             post(sessions::create).get(sessions::list),
         )
         .route("/api/v1/sessions/:id", get(sessions::get))
-        .route("/api/v1/sessions/:id/messages", post(sessions::message))
+        .route(
+            "/api/v1/sessions/:id/messages",
+            post(sessions::message).get(sessions::history),
+        )
         .route("/api/v1/sessions/:id/turns/:turn", get(sessions::turn))
+        .route("/api/v1/sessions/:id/events", get(sessions::events))
+        .route(
+            "/api/v1/sessions/:id/turns/:turn/cancel",
+            post(sessions::cancel),
+        )
         .fallback(error::not_found)
         .layer(middleware::from_fn_with_state(
             state.clone(),

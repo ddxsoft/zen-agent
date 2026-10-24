@@ -137,6 +137,11 @@ impl TurnExecutionContext {
     pub(crate) fn task_id(&self) -> &str {
         &self.entry.task_id
     }
+    pub(crate) fn confirmed_cancelled(&self) -> bool {
+        self.entry.terminal_persisted.load(Ordering::Acquire)
+            && TurnTerminalOutcome::from_code(self.entry.terminal_winner.load(Ordering::Acquire))
+                == Some(TurnTerminalOutcome::Cancelled)
+    }
     pub(crate) fn is_cancelled(&self) -> bool {
         self.entry.token.is_cancelled()
     }

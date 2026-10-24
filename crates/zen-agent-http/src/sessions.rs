@@ -87,3 +87,64 @@ pub(crate) async fn turn(
     let r = s.access.remote_sessions().get_turn(&p, &id, &turn).await?;
     Ok(Json(admission_view(&r)))
 }
+
+pub(crate) async fn history(
+    State(s): State<HttpState>,
+    Extension(p): Extension<AuthenticatedPrincipal>,
+    Path(id): Path<String>,
+    q: Result<Query<ListQuery>, axum::extract::rejection::QueryRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let Query(q) = q.map_err(|_| AccessError::invalid_input())?;
+    let page = s
+        .access
+        .remote_sessions()
+        .history(
+            &p,
+            &id,
+            &PageQuery::new(q.limit.unwrap_or(20), q.cursor, None)?,
+        )
+        .await?;
+    Ok(Json(
+        json!({"schema_version":"mobile-api-v1","items":page.items,"next_cursor":page.next_cursor}),
+    ))
+}
+pub(crate) async fn cancel(
+    State(s): State<HttpState>,
+    Extension(p): Extension<AuthenticatedPrincipal>,
+    Path((id, turn)): Path<(String, String)>,
+    request: axum::extract::Request,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    crate::json::empty_cancel_body(request).await?;
+    let r = s
+        .access
+        .remote_sessions()
+        .cancel_turn(&p, &id, &turn)
+        .await?;
+    Ok((
+        if r.status.is_active() {
+            StatusCode::ACCEPTED
+        } else {
+            StatusCode::OK
+        },
+        Json(admission_view(&r)),
+    ))
+}
+pub(crate) async fn events(
+    State(s): State<HttpState>,
+    Extension(p): Extension<AuthenticatedPrincipal>,
+    Path(id): Path<String>,
+) -> Result<impl axum::response::IntoResponse, ApiError> {
+    let subscription = s.access.events().subscribe(&p, &id).await?;
+    let stream = futures::stream::unfold(subscription, |mut sub| async move {
+        let value = sub.next_event().await?;
+        let kind = value["type"].as_str().unwrap_or("event").to_owned();
+        let event = axum::response::sse::Event::default()
+            .event(kind)
+            .json_data(value)
+            .ok()?;
+        Some((Ok::<_, std::convert::Infallible>(event), sub))
+    });
+    Ok(axum::response::Sse::new(stream).keep_alive(
+        axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(15)),
+    ))
+}
