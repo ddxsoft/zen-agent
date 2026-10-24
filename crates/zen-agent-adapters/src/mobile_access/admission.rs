@@ -172,7 +172,9 @@ impl ToolExecutorPort for AdmittingMcpExecutor {
         }
         let this = self.clone();
         self.gate
-            .run(async move { this.execute_admitted(r).await })
+            .run_for_task(r.context.task_id.clone(), async move {
+                this.execute_admitted(r).await
+            })
             .await
     }
 }

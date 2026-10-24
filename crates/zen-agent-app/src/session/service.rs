@@ -67,6 +67,12 @@ pub(crate) trait SessionAppRuntimeBoundary: Send + Sync {
         ingress: crate::session::api::TrustedIngressContext,
     ) -> Result<SubmitPromptResult>;
 
+    async fn admit_remote_prompt(
+        &self,
+        input: SubmitPromptInput,
+        ingress: crate::session::api::TrustedIngressContext,
+    ) -> Result<crate::mobile_access::remote_prompt::RemotePromptAdmission>;
+
     async fn interrupt_session(&self, session_id: String) -> Result<InterruptSessionResult>;
 
     async fn cancel_turn(&self, input: CancelTurnInput) -> Result<CancelTurnResult>;
@@ -263,6 +269,14 @@ impl<'a, C: ?Sized> SessionAppService<'a, C> {
         self.runtime
             .submit_prompt_from_ingress(self.executor, input, ingress)
             .await
+    }
+
+    pub async fn admit_remote_prompt(
+        &self,
+        input: SubmitPromptInput,
+        ingress: crate::session::api::TrustedIngressContext,
+    ) -> Result<crate::mobile_access::remote_prompt::RemotePromptAdmission> {
+        self.runtime.admit_remote_prompt(input, ingress).await
     }
 
     pub async fn interrupt_session(&self, session_id: String) -> Result<InterruptSessionResult> {

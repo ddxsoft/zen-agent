@@ -41,6 +41,7 @@ pub struct MobileAccessService {
     calls: Arc<Mutex<HashSet<CallKey>>>,
     authority: String,
     origin: String,
+    remote_sessions: super::sessions::RemoteSessionService,
 }
 impl MobileAccessService {
     pub fn new(
@@ -75,6 +76,12 @@ impl MobileAccessService {
             url[url::Position::BeforeHost..url::Position::AfterPort].to_ascii_lowercase();
         let origin = url.origin().ascii_serialization();
         let dispatch = Arc::new(app.readonly_tools());
+        let remote_sessions = super::sessions::RemoteSessionService::new(
+            config.clone(),
+            identity.clone(),
+            store.clone(),
+            app.clone(),
+        );
         Ok(Self {
             config,
             identity,
@@ -86,7 +93,11 @@ impl MobileAccessService {
             calls: Arc::new(Mutex::new(HashSet::new())),
             authority,
             origin,
+            remote_sessions,
         })
+    }
+    pub fn remote_sessions(&self) -> &super::sessions::RemoteSessionService {
+        &self.remote_sessions
     }
     pub fn runtime(&self) -> &ZenAgentApp {
         &self.app
@@ -283,7 +294,7 @@ fn schema_object(schema: Value) -> Value {
         schema
     }
 }
-pub(crate) fn timestamp(time: OffsetDateTime) -> AccessResult<String> {
+pub fn timestamp(time: OffsetDateTime) -> AccessResult<String> {
     time.to_offset(time::UtcOffset::UTC)
         .format(&time::format_description::well_known::Rfc3339)
         .map_err(|_| AccessError::invalid_result())

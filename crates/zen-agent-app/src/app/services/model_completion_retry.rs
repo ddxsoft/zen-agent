@@ -1205,7 +1205,10 @@ where
         ExecutionCancellationSafety::Unbounded => tokio::select! {
             result = &mut future => result,
             _ = context.cancelled() => {
-                std::future::pending::<Result<ChatCompletionResult>>().await
+                // Keep polling the already started operation until it actually ends.
+                // Its result cannot authorize a retry, tool, or final completion.
+                let _ = (&mut future).await;
+                Err(anyhow!("turn.cancelled"))
             }
         },
     }

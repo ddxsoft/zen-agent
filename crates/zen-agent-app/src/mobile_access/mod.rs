@@ -2,3 +2,6 @@ pub mod dispatch;
 pub mod identity;
 pub mod service;
 pub mod storage;
+
+pub mod remote_prompt;
+pub mod sessions;

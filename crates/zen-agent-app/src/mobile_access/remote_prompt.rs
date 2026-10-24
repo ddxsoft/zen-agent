@@ -1,0 +1,62 @@
+use crate::{
+    app::{
+        composition::RuntimeArchitecture, contracts::PromptSubmitExecutor,
+        core_types::PreparedPromptSubmit,
+    },
+    session::api::{SubmitPromptResult, TrustedIngressContext},
+};
+use anyhow::{anyhow, Result};
+use futures::FutureExt;
+use std::panic::AssertUnwindSafe;
+use zen_agent_domain::ExecutionOrigin;
+
+/// Server-created, non-deserializable handle. Admission does not start execution.
+pub struct RemotePromptAdmission {
+    pub(crate) host: RuntimeArchitecture,
+    pub(crate) prepared: Option<PreparedPromptSubmit>,
+    pub(crate) ack: SubmitPromptResult,
+    pub(crate) ingress: TrustedIngressContext,
+}
+impl RemotePromptAdmission {
+    pub fn turn_id(&self) -> &str {
+        &self.ack.turn_id
+    }
+    pub(crate) fn task_id(&self) -> &str {
+        &self.ack.task_id
+    }
+    pub fn origin(&self) -> ExecutionOrigin {
+        self.ingress.origin().expect("validated remote origin")
+    }
+    pub async fn run(mut self) -> Result<SubmitPromptResult> {
+        let prepared = self
+            .prepared
+            .take()
+            .ok_or_else(|| anyhow!("remote.prompt.already_consumed"))?;
+        let recovery = prepared.clone();
+        let result = AssertUnwindSafe(self.host.execute_remote_prepared(prepared))
+            .catch_unwind()
+            .await;
+        let result = result.unwrap_or_else(|_| Err(anyhow!("remote.prompt.execution_panicked")));
+        if result.is_err() && !recovery.turn_context.is_cancelled() {
+            self.host
+                .fail_prompt_continuation(recovery, "remote continuation failed")
+                .await?;
+        }
+        result
+    }
+    pub(crate) async fn discard(mut self) -> Result<()> {
+        if let Some(prepared) = self.prepared.take() {
+            self.host
+                .fail_prompt_continuation(prepared, "remote admission not committed")
+                .await?;
+        }
+        Ok(())
+    }
+}
+impl Drop for RemotePromptAdmission {
+    fn drop(&mut self) {
+        if let Some(prepared) = self.prepared.as_ref() {
+            prepared.turn_context.quarantine();
+        }
+    }
+}

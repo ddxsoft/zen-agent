@@ -183,6 +183,7 @@ pub(crate) struct PreparedSubmitSessionOutcome {
 
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedSubmitPromptContextInput {
+    pub allow_llm_compaction: bool,
     pub session: SessionRecord,
 }
 

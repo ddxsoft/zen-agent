@@ -1017,7 +1017,10 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         &self,
         input: PreparedSubmitPromptContextInput,
     ) -> anyhow::Result<PreparedSubmitPromptContextOutcome> {
-        let PreparedSubmitPromptContextInput { session } = input;
+        let PreparedSubmitPromptContextInput {
+            session,
+            allow_llm_compaction,
+        } = input;
         let resolved_frontier = crate::app::frontier_rollout::resolve_frontier_runtime_policy(
             &self.options,
             self.frontier_runtime_policy_store(),
@@ -1034,8 +1037,10 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
                 &ContextCompressionPolicy::for_p4_m2(),
             )
             .await?;
-        self.apply_optional_llm_compaction_to_prompt_context(&session, &mut prompt_context)
-            .await?;
+        if allow_llm_compaction {
+            self.apply_optional_llm_compaction_to_prompt_context(&session, &mut prompt_context)
+                .await?;
+        }
         Ok(PreparedSubmitPromptContextOutcome { prompt_context })
     }
 

@@ -4,6 +4,7 @@ mod auth;
 mod discovery;
 mod error;
 mod json;
+mod sessions;
 mod state;
 mod tools;
 use axum::{
@@ -24,6 +25,13 @@ pub fn router(state: HttpState) -> Router {
             post(artifacts::save).get(artifacts::list),
         )
         .route("/api/v1/artifacts/:id", get(artifacts::get))
+        .route(
+            "/api/v1/sessions",
+            post(sessions::create).get(sessions::list),
+        )
+        .route("/api/v1/sessions/:id", get(sessions::get))
+        .route("/api/v1/sessions/:id/messages", post(sessions::message))
+        .route("/api/v1/sessions/:id/turns/:turn", get(sessions::turn))
         .fallback(error::not_found)
         .layer(middleware::from_fn_with_state(
             state.clone(),

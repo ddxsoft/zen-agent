@@ -1,4 +1,25 @@
 impl RuntimeArchitecture {
+    pub(crate) async fn bind_remote_session(&self, id: &str) -> anyhow::Result<()> {
+        self.services
+            .session
+            .bind_ingress(
+                &zen_agent_domain::SessionId(uuid::Uuid::parse_str(id)?),
+                crate::TrustedIngressContext::remote_http(),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn execute_remote_prepared(
+        &self,
+        prepared: crate::app::core_types::PreparedPromptSubmit,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        self.services
+            .prompt_execution
+            .execute_prepared_task_submit_for_scheduler(self, prepared)
+            .await
+    }
+
     pub(crate) async fn submit_prompt_with_input(
         &self,
         _executor: &dyn PromptSubmitExecutor,

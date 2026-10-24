@@ -100,6 +100,7 @@ use crate::{
 
 #[derive(Clone)]
 pub(crate) struct ToolServiceDeps {
+    pub remote_bindings: Option<Arc<dyn zen_agent_ports::mobile_access::BindingRegistryPort>>,
     pub retrieval: Arc<dyn crate::retrieval::runtime::RetrievalToolRuntime>,
     pub readonly_git_runtime: Option<Arc<crate::app::readonly_git_runtime::ReadonlyGitRuntime>>,
     pub registry: Arc<dyn ToolRegistryPort>,
@@ -901,11 +902,50 @@ impl ToolService {
         ))
     }
 
+    async fn is_mobile_session(&self, session: &zen_agent_domain::SessionRecord) -> Result<bool> {
+        let restriction = self
+            .deps
+            .sessions
+            .session_authority_restriction(&session.session_id)
+            .await?;
+        Ok(matches!(
+            restriction,
+            zen_agent_domain::SessionAuthorityRestriction::Restricted(
+                zen_agent_domain::ExecutionOrigin::RemoteHttp
+                    | zen_agent_domain::ExecutionOrigin::RemoteSse
+            )
+        ))
+    }
+    fn mobile_tool_allowed(&self, tool: &ToolSpec) -> Result<bool> {
+        let bindings = match &self.deps.remote_bindings {
+            Some(b) => b.list()?,
+            None => return Ok(false),
+        };
+        Ok(tool.source == ToolSource::Mcp
+            && tool.permission_level == ToolPermissionLevel::Read
+            && tool
+                .required_sandbox_capabilities
+                .iter()
+                .any(|c| c == "mcp_http")
+            && bindings
+                .iter()
+                .any(|b| b.normalized_tool_name() == tool.name))
+    }
+
     async fn registered_tools_for_session(
         &self,
         session: &zen_agent_domain::SessionRecord,
     ) -> Result<Vec<ToolSpec>> {
         let mut tools = self.list_registry_tools_merged().await?;
+        if self.is_mobile_session(session).await? {
+            let mut allowed = Vec::new();
+            for tool in tools {
+                if self.mobile_tool_allowed(&tool)? {
+                    allowed.push(tool);
+                }
+            }
+            return Ok(allowed);
+        }
         let context = ToolExecutionContext {
             workspace_id: session.workspace_id.clone(),
             session_id: session.session_id.0.to_string(),
@@ -1208,6 +1248,19 @@ impl ToolService {
         input: ExecuteToolCallInput,
     ) -> Result<ToolCallExecutionOutcome> {
         input.turn_context.checkpoint()?;
+        if self.is_mobile_session(&input.session).await? {
+            let registered = self
+                .resolve_registered_tool(&input.session, &input.tool_call.tool_name)
+                .await?;
+            if !registered
+                .as_ref()
+                .map(|t| self.mobile_tool_allowed(t))
+                .transpose()?
+                .unwrap_or(false)
+            {
+                return Err(anyhow::anyhow!("remote.tool.not_allowed"));
+            }
+        }
         if input.tool_call.tool_name.trim().is_empty() {
             let transitions = self
                 .persist_invalid_model_tool_call(
@@ -1276,6 +1329,15 @@ impl ToolService {
         let registered_tool = self
             .resolve_registered_tool(&session, &tool_prompt.requested_tool_name)
             .await?;
+        if self.is_mobile_session(&session).await?
+            && !registered_tool
+                .as_ref()
+                .map(|tool| self.mobile_tool_allowed(tool))
+                .transpose()?
+                .unwrap_or(false)
+        {
+            return Err(anyhow::anyhow!("remote.tool.not_allowed"));
+        }
         if tool_prompt.requested_tool_name == "native.shell.run" {
             if let Ok((_, false)) = shell_command_and_repeat_intent(&tool_prompt.input_json) {
                 let previous_calls = self

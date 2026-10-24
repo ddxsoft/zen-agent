@@ -168,6 +168,45 @@ impl PromptExecutionEngine {
         input: crate::session::api::SubmitPromptInput,
         ingress: crate::session::api::TrustedIngressContext,
     ) -> Result<AdmitSubmitOutcome> {
+        self.admit_submit_from_ingress_mode(executor, input, ingress, false)
+            .await
+    }
+
+    pub(crate) async fn admit_remote_submit(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: crate::session::api::SubmitPromptInput,
+        ingress: crate::session::api::TrustedIngressContext,
+    ) -> Result<AdmittedForegroundPrompt> {
+        if !matches!(
+            ingress.origin(),
+            Some(
+                zen_agent_domain::ExecutionOrigin::RemoteHttp
+                    | zen_agent_domain::ExecutionOrigin::RemoteSse
+            )
+        ) || !input.skill_names.is_empty()
+            || input.turn_id.is_none()
+        {
+            return Err(anyhow!("remote.prompt.invalid_authority"));
+        }
+        match self
+            .admit_submit_from_ingress_mode(executor, input, ingress, true)
+            .await?
+        {
+            AdmitSubmitOutcome::Foreground(value) => Ok(value),
+            AdmitSubmitOutcome::Background(_) => {
+                Err(anyhow!("remote.prompt.background_not_allowed"))
+            }
+        }
+    }
+
+    async fn admit_submit_from_ingress_mode(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: crate::session::api::SubmitPromptInput,
+        ingress: crate::session::api::TrustedIngressContext,
+        remote: bool,
+    ) -> Result<AdmitSubmitOutcome> {
         let crate::session::api::SubmitPromptInput {
             session_id,
             turn_id,
@@ -191,7 +230,11 @@ impl PromptExecutionEngine {
             crate::memory::workflow::archivist_source::MemoryArchivistAuthority::Unknown
         };
         let session = prepared_session.session;
-        let branch = self.resolve_prepared_submit_branch(&prompt_text, PromptExecutionMode::Normal);
+        let branch = if remote {
+            PreparedTaskSubmitBranch::Model
+        } else {
+            self.resolve_prepared_submit_branch(&prompt_text, PromptExecutionMode::Normal)
+        };
         let reserved_foreground = if matches!(branch, PreparedTaskSubmitBranch::Background { .. }) {
             None
         } else {
@@ -204,11 +247,16 @@ impl PromptExecutionEngine {
             .as_ref()
             .map(|(_, context)| context.clone());
         let result = async {
-            let skill_resolution = executor
-                .resolve_submit_skill_attachments(&session, &skill_names)
-                .await?;
+            let skill_resolution = if remote {
+                crate::session::workflow::skill_attachment::SkillAttachmentResolution::default()
+            } else {
+                executor
+                    .resolve_submit_skill_attachments(&session, &skill_names)
+                    .await?
+            };
             let prompt_context = executor
                 .load_submit_prompt_context(PreparedSubmitPromptContextInput {
+                    allow_llm_compaction: !remote,
                     session: session.clone(),
                 })
                 .await?;
@@ -338,6 +386,7 @@ impl PromptExecutionEngine {
         } = input;
         let prompt_context = executor
             .load_submit_prompt_context(PreparedSubmitPromptContextInput {
+                allow_llm_compaction: true,
                 session: session.clone(),
             })
             .await?;

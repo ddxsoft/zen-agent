@@ -91,6 +91,24 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
         RuntimeArchitecture::submit_prompt_from_ingress(self, executor, input, ingress).await
     }
 
+    async fn admit_remote_prompt(
+        &self,
+        input: SubmitPromptInput,
+        ingress: crate::session::api::TrustedIngressContext,
+    ) -> anyhow::Result<crate::mobile_access::remote_prompt::RemotePromptAdmission> {
+        let admitted = self
+            .services
+            .prompt_execution
+            .admit_remote_submit(self, input, ingress.clone())
+            .await?;
+        Ok(crate::mobile_access::remote_prompt::RemotePromptAdmission {
+            host: self.clone(),
+            prepared: Some(admitted.prepared),
+            ack: admitted.ack,
+            ingress,
+        })
+    }
+
     async fn interrupt_session(
         &self,
         session_id: String,

@@ -789,6 +789,10 @@ impl RuntimeServices {
             hook_lifecycle_observer: options.hook_lifecycle_observer.clone(),
         }));
         let tool = Arc::new(ToolService::new(ToolServiceDeps {
+            remote_bindings: options
+                .result_admission
+                .as_ref()
+                .map(|c| c.bindings.clone()),
             retrieval: Arc::new(
                 crate::retrieval::runtime::RetrievalRuntime::new(
                     knowledge.clone(),
