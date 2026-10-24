@@ -312,3 +312,74 @@ pub async fn shutdown_signal() {
         let _ = tokio::signal::ctrl_c().await;
     }
 }
+
+/// Explicit local operator approval of one configured, bound read-only HTTP source.
+/// Holds the process lock, invokes no model/remote endpoint, and uses the existing trust store.
+pub async fn approve_readonly_http_mcp(profile_dir: PathBuf, server_id: &str) -> Result<()> {
+    use zen_agent_domain::{
+        ApprovalTtlPolicy, CredentialScope, ExternalSourceId, ExternalSourceKind,
+        ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId, ExternalSourceTrustReadinessState,
+        SecretInjectionMode, SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
+    };
+    use zen_agent_ports::ExternalSourceTrustPolicyStorePort;
+    let _owner = ProfileOwner::acquire(&profile_dir)?;
+    let config = crate::config::resolve_service_config(None, None, Some(profile_dir))?;
+    let mobile = config
+        .mobile_http
+        .as_ref()
+        .context("mobile HTTP is disabled")?;
+    let bindings = load_bindings(&mobile.bindings_file, &mobile.bindings_root)?;
+    anyhow::ensure!(
+        bindings.list()?.iter().any(|b| b.server_id == server_id),
+        "mcp_source_not_bound"
+    );
+    let report = zen_agent_adapters::load_mcp_server_configs_from_dir(
+        &config.workspace_root.join(".zen-agent/mcp"),
+    )?;
+    anyhow::ensure!(report.errors.is_empty(), "invalid_mcp_configuration");
+    let source = report
+        .configs
+        .iter()
+        .find(|c| c.server_id == server_id)
+        .context("mcp_source_not_configured")?;
+    anyhow::ensure!(
+        source.enabled && source.transport == "http" && source.read_only,
+        "mcp_source_not_readonly_http"
+    );
+    let store = match (&config.sandbox, &config.approval) {
+        (None, None) => {
+            zen_agent_adapters::SqliteRuntimeStateStore::connect(&config.database_url).await?
+        }
+        (Some(_), Some(a)) => {
+            zen_agent_adapters::SqliteRuntimeStateStore::connect_v0200_fenced(
+                &crate::grpc::sqlite_database_path(&config.database_url)?,
+                ApprovalTtlPolicy::new(
+                    a.request_ttl_seconds,
+                    a.session_grant_ttl_seconds,
+                    a.exact_rule_grant_ttl_seconds,
+                )?,
+            )
+            .await?
+        }
+        _ => anyhow::bail!("sandbox and approval profiles must be configured together"),
+    };
+    store
+        .upsert_trust_policy(ExternalSourceTrustPolicy::new(
+            ExternalSourceTrustPolicyId(uuid::Uuid::new_v4()),
+            ExternalSourceKind::Mcp,
+            ExternalSourceId::new(format!("mcp.{server_id}"))?,
+            vec![CredentialScope::Mcp],
+            vec![ToolPermissionLevel::Read],
+            vec![SourceTransport::Http],
+            true,
+            false,
+            SecretInjectionMode::EnvReferenceOnly,
+            SourceDiagnosticsVisibility::RedactedSummary,
+            None,
+            Some("default-redaction".into()),
+            ExternalSourceTrustReadinessState::Trusted,
+        )?)
+        .await?;
+    println!("explicit read-only HTTP MCP approval saved");
+    Ok(())
+}

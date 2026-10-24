@@ -323,7 +323,7 @@ use zen_agent_proto::control::{
     SchedulerWorkerStateValue as ProtoSchedulerWorkerStateValue,
 };
 
-fn sqlite_database_path(database_url: &str) -> Result<PathBuf> {
+pub(crate) fn sqlite_database_path(database_url: &str) -> Result<PathBuf> {
     let path = database_url
         .strip_prefix("sqlite://")
         .ok_or_else(|| anyhow::anyhow!("M5 sandbox bootstrap requires a sqlite:// database URL"))?;

@@ -19,6 +19,12 @@ enum Command {
         #[arg(long)]
         profile_dir: Option<PathBuf>,
     },
+    ApproveReadonlyHttpMcp {
+        #[arg(long)]
+        profile_dir: PathBuf,
+        #[arg(long)]
+        server_id: String,
+    },
     ConfirmRemoteStop {
         #[arg(long)]
         profile_dir: PathBuf,
@@ -60,6 +66,10 @@ async fn service_main() -> Result<()> {
             )?;
             zen_agent_service::run_with_config(config).await
         }
+        Command::ApproveReadonlyHttpMcp {
+            profile_dir,
+            server_id,
+        } => zen_agent_service::mobile::approve_readonly_http_mcp(profile_dir, &server_id).await,
         Command::ConfirmRemoteStop {
             profile_dir,
             turn_id,

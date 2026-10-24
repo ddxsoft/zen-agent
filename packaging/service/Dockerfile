@@ -6,7 +6,7 @@ FROM ${RUST_IMAGE} AS build-base
 RUN apt-get update && apt-get install -y --no-install-recommends python3 pkg-config && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
-ENV CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2 CARGO_NET_GIT_FETCH_WITH_CLI=true
+ENV CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=1 CARGO_NET_GIT_FETCH_WITH_CLI=true
 FROM build-base AS deps-online
 FROM build-base AS deps-vendored
 COPY --from=cargo-vendor / /opt/cargo-vendor/
@@ -18,6 +18,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     rustc --version && cargo --version && cargo build --locked -p zen-agent-service && \
     mkdir -p /out && cp target/debug/zen-agent-service /out/zen-agent-service && strip /out/zen-agent-service
+FROM builder AS probe-builder
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
@@ -32,4 +33,4 @@ USER 10001:10001
 WORKDIR /data/zen
 ENTRYPOINT ["/usr/local/bin/zen-agent-service"]
 FROM runtime AS interop
-COPY --from=builder /out/zen-mcp-contract-probe /usr/local/libexec/zen-mcp-contract-probe
+COPY --from=probe-builder /out/zen-mcp-contract-probe /usr/local/libexec/zen-mcp-contract-probe
