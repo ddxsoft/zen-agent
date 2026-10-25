@@ -13,7 +13,7 @@ impl ApiError {
     pub fn new(error: AccessError) -> Self {
         Self {
             error,
-            request_id: None,
+            request_id: Some(uuid::Uuid::new_v4().to_string()),
         }
     }
     pub fn with_request(mut self, id: &str) -> Self {
@@ -49,4 +49,23 @@ impl IntoResponse for ApiError {
 }
 pub(crate) async fn not_found() -> ApiError {
     AccessError::not_found().into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn api_errors_always_have_a_request_id() {
+        let response =
+            ApiError::new(AccessError::new("request_not_permitted", 403, false)).into_response();
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let request_id = value["error"]["request_id"]
+            .as_str()
+            .expect("error contract requires a string request id");
+        assert!(uuid::Uuid::parse_str(request_id).is_ok());
+    }
 }
