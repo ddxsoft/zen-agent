@@ -193,6 +193,48 @@ async fn jwt_requires_signature_issuer_audience_and_access_type() {
         .unwrap_err();
     assert!(!format!("{error:?}").contains("TEST_BEARER"));
 }
+
+#[tokio::test]
+async fn keycloak_access_token_is_accepted_and_id_token_is_rejected() {
+    let f = fixture().await;
+    let mut keycloak_config = config(&f);
+    keycloak_config.audience = "yunqi-mobile-api".into();
+    let keycloak = OidcVerifier::new(keycloak_config).unwrap();
+
+    let mut access_claims = claims();
+    access_claims["aud"] = json!("yunqi-mobile-api");
+    access_claims["typ"] = json!("Bearer");
+    let access = token(access_claims.clone(), "JWT", "fixture");
+    assert!(keycloak.verify_bearer(&access).await.is_ok());
+
+    let mut id_claims = access_claims.clone();
+    id_claims["typ"] = json!("ID");
+    assert!(keycloak
+        .verify_bearer(&token(id_claims, "JWT", "fixture"))
+        .await
+        .is_err());
+
+    let mut unmarked_claims = access_claims.clone();
+    unmarked_claims.as_object_mut().unwrap().remove("typ");
+    assert!(keycloak
+        .verify_bearer(&token(unmarked_claims, "JWT", "fixture"))
+        .await
+        .is_err());
+
+    let mut wrong_audience_claims = access_claims;
+    wrong_audience_claims["aud"] = json!("yunqi-mobile");
+    assert!(keycloak
+        .verify_bearer(&token(wrong_audience_claims, "JWT", "fixture"))
+        .await
+        .is_err());
+
+    let legacy = OidcVerifier::new(config(&f)).unwrap();
+    assert!(legacy
+        .verify_bearer(&token(claims(), "at+jwt", "fixture"))
+        .await
+        .is_ok());
+}
+
 #[tokio::test]
 async fn identity_requires_enabled_instance_owner() {
     let f = fixture().await;

@@ -43,6 +43,8 @@ struct Claims {
     sub: String,
     exp: i64,
     iat: i64,
+    #[serde(default)]
+    typ: Option<String>,
 }
 #[derive(Default)]
 struct Cache {
@@ -243,7 +245,10 @@ impl IdentityVerifierPort for OidcVerifier {
         }
         let header = decode_header(bearer).map_err(|_| invalid())?;
         if header.alg != Algorithm::RS256
-            || !matches!(header.typ.as_deref(), Some("at+jwt" | "application/at+jwt"))
+            || !matches!(
+                header.typ.as_deref(),
+                Some("at+jwt" | "application/at+jwt" | "JWT")
+            )
         {
             return Err(invalid());
         }
@@ -270,6 +275,9 @@ impl IdentityVerifierPort for OidcVerifier {
         let claims = decode::<Claims>(bearer, &key, &validation)
             .map_err(|_| invalid())?
             .claims;
+        if header.typ.as_deref() == Some("JWT") && claims.typ.as_deref() != Some("Bearer") {
+            return Err(invalid());
+        }
         let now = OffsetDateTime::now_utc().unix_timestamp();
         if claims.sub != self.config.subject
             || claims.sub.trim().is_empty()
