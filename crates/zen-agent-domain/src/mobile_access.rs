@@ -401,3 +401,6 @@ impl TrustedReadonlyIngress {
         self.origin
     }
 }
+
+pub mod outputs;
+pub use outputs::*;
