@@ -309,3 +309,5 @@ pub trait WorkspacePort {
 }
 
 pub mod mobile_access;
+
+pub mod mobile_outputs;

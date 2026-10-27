@@ -6,3 +6,5 @@ pub mod execution;
 pub mod oidc;
 mod receipts;
 pub mod sqlite;
+
+mod outputs;

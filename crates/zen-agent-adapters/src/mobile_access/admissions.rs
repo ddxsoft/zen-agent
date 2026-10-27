@@ -109,6 +109,20 @@ pub(super) async fn claim(
     d: &str,
     turn: &str,
 ) -> AccessResult<AdmissionClaim> {
+    let mut tx = s.transaction().await?;
+    let result = claim_in(s, &mut tx, o, id, c, d, turn).await?;
+    tx.commit().await.map_err(db_error)?;
+    Ok(result)
+}
+pub(super) async fn claim_in(
+    s: &SqliteAccessStore,
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    o: &OwnerKey,
+    id: &str,
+    c: &MessageCommand,
+    d: &str,
+    turn: &str,
+) -> AccessResult<AdmissionClaim> {
     text_id(&c.client_message_id)?;
     text_id(turn)?;
     text_id(d)?;
@@ -119,28 +133,27 @@ pub(super) async fn claim(
     {
         return Err(AccessError::invalid_input());
     }
-    let mut tx = s.transaction().await?;
     let own: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM session_owners WHERE owner=? AND session_id=?)",
     )
     .bind(owner_key(o))
     .bind(id)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await
     .map_err(db_error)?;
     if !own {
         return Err(AccessError::not_found());
     }
-    if let Some(row)=sqlx::query("SELECT body FROM message_admissions WHERE owner=? AND session_id=? AND client_message_id=?").bind(owner_key(o)).bind(id).bind(&c.client_message_id).fetch_optional(&mut *tx).await.map_err(db_error)? {
+    if let Some(row)=sqlx::query("SELECT body FROM message_admissions WHERE owner=? AND session_id=? AND client_message_id=?").bind(owner_key(o)).bind(id).bind(&c.client_message_id).fetch_optional(&mut **tx).await.map_err(db_error)? {
         let old:MessageAdmission=decode(row.get("body"))?;if old.input_digest!=d{return Err(AccessError::conflict())}return Ok(AdmissionClaim::Replay(old));
     }
-    let blocked:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM message_admissions WHERE owner=? AND session_id=? AND execution_blocked=1)").bind(owner_key(o)).bind(id).fetch_one(&mut *tx).await.map_err(db_error)?;
+    let blocked:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM message_admissions WHERE owner=? AND session_id=? AND execution_blocked=1)").bind(owner_key(o)).bind(id).fetch_one(&mut **tx).await.map_err(db_error)?;
     if blocked {
         return Err(AccessError::conflict());
     }
     let active: i64 =
         sqlx::query_scalar("SELECT count(*) FROM message_admissions WHERE execution_blocked=1")
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await
             .map_err(db_error)?;
     if active >= 2 {
@@ -162,8 +175,7 @@ pub(super) async fn claim(
         created_at: now,
         updated_at: now,
     };
-    sqlx::query("INSERT INTO message_admissions(owner,session_id,client_message_id,turn_id,input_digest,status,revision,owner_epoch,execution_blocked,body,command_json) VALUES(?,?,?,?,?,'queued',0,?,1,?,?)").bind(owner_key(o)).bind(id).bind(&c.client_message_id).bind(turn).bind(d).bind(s.epoch().to_string()).bind(encode(&result)?).bind(encode(c)?).execute(&mut *tx).await.map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
+    sqlx::query("INSERT INTO message_admissions(owner,session_id,client_message_id,turn_id,input_digest,status,revision,owner_epoch,execution_blocked,body,command_json) VALUES(?,?,?,?,?,'queued',0,?,1,?,?)").bind(owner_key(o)).bind(id).bind(&c.client_message_id).bind(turn).bind(d).bind(s.epoch().to_string()).bind(encode(&result)?).bind(encode(c)?).execute(&mut **tx).await.map_err(db_error)?;
     Ok(AdmissionClaim::Created(result))
 }
 pub(super) async fn get(
