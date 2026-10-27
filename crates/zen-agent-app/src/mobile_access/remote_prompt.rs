@@ -18,6 +18,30 @@ pub struct RemotePromptAdmission {
     pub(crate) ingress: TrustedIngressContext,
 }
 impl RemotePromptAdmission {
+    pub(crate) fn restrict_output_generation(mut self) -> Self {
+        use crate::app::core_types::{PreparedTaskSubmitBranch, PromptExecutionMode};
+        if let Some(p) = self.prepared.as_mut() {
+            p.prompt_mode = PromptExecutionMode::DraftOnlyNoTools;
+            p.branch = PreparedTaskSubmitBranch::Model;
+            let c = &mut p.prompt_context;
+            c.frontier_policy = None;
+            c.frontier_invocation = None;
+            c.compressed_block = None;
+            c.checkpoint_block = None;
+            c.checkpoint_layer = None;
+            c.checkpoint_source_range = None;
+            c.replay_events.clear();
+            c.through_sequence_no = None;
+            c.latest_sequence_no = 0;
+            c.used_persisted_projection = false;
+            c.projection_source = "explicit_output_material".into();
+            c.source_first_sequence_no = None;
+            c.source_last_sequence_no = None;
+            c.source_event_count = 0;
+            c.compression_reason = None;
+        }
+        self
+    }
     pub fn turn_id(&self) -> &str {
         &self.ack.turn_id
     }

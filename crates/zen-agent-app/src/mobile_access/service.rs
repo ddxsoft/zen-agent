@@ -37,11 +37,12 @@ pub struct MobileAccessService {
     pub(crate) admission: Arc<dyn ResultAdmissionPort>,
     pub(crate) store: Arc<dyn AccessStorePort>,
     pub(crate) app: ZenAgentApp,
-    dispatch: Arc<dyn ReadonlyToolDispatchPort>,
+    pub(crate) dispatch: Arc<dyn ReadonlyToolDispatchPort>,
     calls: Arc<Mutex<HashSet<CallKey>>>,
     authority: String,
     origin: String,
     remote_sessions: super::sessions::RemoteSessionService,
+    output_service: Option<Arc<super::outputs::RemoteOutputService>>,
     events: super::events::RemoteEventHub,
 }
 impl MobileAccessService {
@@ -97,7 +98,17 @@ impl MobileAccessService {
             authority,
             origin,
             remote_sessions,
+            output_service: None,
         })
+    }
+    pub fn with_outputs(mut self, outputs: Arc<super::outputs::RemoteOutputService>) -> Self {
+        self.output_service = Some(outputs);
+        self
+    }
+    pub fn outputs(&self) -> AccessResult<&super::outputs::RemoteOutputService> {
+        self.output_service
+            .as_deref()
+            .ok_or_else(|| AccessError::new("outputs_not_configured", 503, false))
     }
     pub fn events(&self) -> &super::events::RemoteEventHub {
         &self.events
@@ -130,7 +141,7 @@ impl MobileAccessService {
     pub async fn capabilities(&self, p: &AuthenticatedPrincipal) -> AccessResult<Value> {
         self.identity.check(p).await?;
         Ok(
-            json!({"schema_version":"mobile-api-v1","budgets":{"max_request_bytes":65536,"max_result_bytes":65536,"tool_concurrency":2,"execution_timeout_seconds":15},"receipt_retention_seconds":86400,"idempotency_retention_seconds":604800,"events_replay":false}),
+            json!({"output_presets":self.output_service.as_ref().map(|s|s.presets()).unwrap_or_else(||json!([])),"schema_version":"mobile-api-v1","budgets":{"max_request_bytes":65536,"max_result_bytes":65536,"tool_concurrency":2,"execution_timeout_seconds":15},"receipt_retention_seconds":86400,"idempotency_retention_seconds":604800,"events_replay":false}),
         )
     }
     pub async fn tool_bindings(&self, p: &AuthenticatedPrincipal) -> AccessResult<Value> {

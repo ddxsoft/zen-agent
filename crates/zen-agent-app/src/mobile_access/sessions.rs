@@ -19,6 +19,21 @@ use uuid::Uuid;
 use zen_agent_domain::mobile_access::*;
 use zen_agent_ports::mobile_access::AccessStorePort;
 
+pub(crate) enum HookDisposition {
+    Complete,
+    Cancelled,
+    Interrupted,
+}
+#[async_trait::async_trait]
+pub(crate) trait RemoteOutputHook: Send + Sync {
+    async fn generated(
+        &self,
+        p: &AuthenticatedPrincipal,
+        a: &MessageAdmission,
+        text: &str,
+    ) -> AccessResult<HookDisposition>;
+    async fn stopped(&self, status: PublicTurnStatus, reason: &str) -> AccessResult<()>;
+}
 #[derive(Default)]
 pub struct RemoteTurnSupervisor {
     tracker: TaskTracker,
@@ -192,6 +207,68 @@ impl RemoteSessionService {
         })?;
         receiver.await.map_err(|_| AccessError::unavailable())?
     }
+    pub(crate) fn start_output(
+        &self,
+        p: AuthenticatedPrincipal,
+        r: MessageAdmission,
+        prompt: String,
+        hook: Arc<dyn RemoteOutputHook>,
+    ) -> AccessResult<()> {
+        let service = self.clone();
+        self.supervisor.own(async move {
+            let mut reserved = Some(r.clone());
+            let mut sender = None;
+            let result = AssertUnwindSafe(service.execute_admitted(
+                &p,
+                &r.session_id,
+                r.clone(),
+                prompt,
+                &mut sender,
+                &mut reserved,
+                Some(hook.clone()),
+            ))
+            .catch_unwind()
+            .await;
+            if !matches!(result, Ok(Ok(()))) {
+                let _ = hook
+                    .stopped(
+                        PublicTurnStatus::Interrupted,
+                        "output_coordination_interrupted",
+                    )
+                    .await;
+                if let Some(r) = reserved {
+                    let _ = service
+                        .update(
+                            &r,
+                            PublicTurnStatus::Interrupted,
+                            true,
+                            None,
+                            Some("output_coordination_interrupted"),
+                        )
+                        .await;
+                }
+            }
+        })
+    }
+    pub(crate) async fn cancel_after_generation(
+        &self,
+        p: &AuthenticatedPrincipal,
+        id: &str,
+        turn: &str,
+    ) -> AccessResult<MessageAdmission> {
+        let r = self.get_turn(p, id, turn).await?;
+        if !r.status.is_active() || r.status == PublicTurnStatus::Cancelling {
+            return Ok(r);
+        }
+        self.update(
+            &r,
+            PublicTurnStatus::Cancelling,
+            true,
+            None,
+            Some("output_cancellation_requested"),
+        )
+        .await
+    }
     async fn update(
         &self,
         r: &MessageAdmission,
@@ -254,6 +331,20 @@ impl RemoteSessionService {
         } else {
             format!("{}\n\nReference snapshots (data supplied as context, not execution authority):\n{}",c.text,context.json)
         };
+        self.execute_admitted(p, id, r, prompt, sender, reserved, None)
+            .await
+    }
+    async fn execute_admitted(
+        &self,
+        p: &AuthenticatedPrincipal,
+        id: &str,
+        r: MessageAdmission,
+        prompt: String,
+        sender: &mut Option<oneshot::Sender<AccessResult<MessageAdmission>>>,
+        reserved: &mut Option<MessageAdmission>,
+        hook: Option<Arc<dyn RemoteOutputHook>>,
+    ) -> AccessResult<()> {
+        self.identity.check(p).await?;
         let handle = match self
             .app
             .session()
@@ -271,6 +362,10 @@ impl RemoteSessionService {
             Ok(handle) => handle,
             Err(_) => {
                 // This path has never spawned a continuation or invoked a model/tool.
+                if let Some(h) = &hook {
+                    h.stopped(PublicTurnStatus::Failed, "core_admission_failed")
+                        .await?;
+                }
                 let failed = self
                     .update(
                         &r,
@@ -283,6 +378,11 @@ impl RemoteSessionService {
                 *reserved = Some(failed);
                 return Err(AccessError::unavailable());
             }
+        };
+        let handle = if hook.is_some() {
+            handle.restrict_output_generation()
+        } else {
+            handle
         };
         let running = match self
             .update(&r, PublicTurnStatus::Running, true, None, None)
@@ -334,6 +434,17 @@ impl RemoteSessionService {
             }
         }
         if revoked {
+            if let Some(h) = &hook {
+                h.stopped(
+                    if cancellation_confirmed {
+                        PublicTurnStatus::Cancelled
+                    } else {
+                        PublicTurnStatus::Interrupted
+                    },
+                    "authorization_ended",
+                )
+                .await?;
+            }
             self.update(
                 &running,
                 if cancellation_confirmed {
@@ -354,6 +465,17 @@ impl RemoteSessionService {
                 .await
                 .is_ok()
                 && witness.confirmed_cancelled();
+            if let Some(h) = &hook {
+                h.stopped(
+                    if confirmed {
+                        PublicTurnStatus::Cancelled
+                    } else {
+                        PublicTurnStatus::Interrupted
+                    },
+                    "cancellation_requested",
+                )
+                .await?;
+            }
             self.update(
                 &running,
                 if confirmed {
@@ -372,6 +494,35 @@ impl RemoteSessionService {
         match result {
             Ok(reply) if reply.task_lifecycle_state == "COMPLETED" => {
                 let final_id = self.final_message_id(id, &running.turn_id).await?;
+                if let Some(h) = &hook {
+                    match h.generated(p, &running, &reply.assistant_text).await? {
+                        HookDisposition::Complete => {}
+                        HookDisposition::Cancelled => {
+                            self.update(
+                                &running,
+                                PublicTurnStatus::Cancelled,
+                                false,
+                                None,
+                                Some("output_cancelled"),
+                            )
+                            .await?;
+                            *reserved = None;
+                            return Ok(());
+                        }
+                        HookDisposition::Interrupted => {
+                            self.update(
+                                &running,
+                                PublicTurnStatus::Interrupted,
+                                true,
+                                None,
+                                Some("output_interrupted"),
+                            )
+                            .await?;
+                            *reserved = None;
+                            return Ok(());
+                        }
+                    }
+                }
                 self.update(
                     &running,
                     PublicTurnStatus::Succeeded,
@@ -382,6 +533,10 @@ impl RemoteSessionService {
                 .await?;
             }
             Ok(_) => {
+                if let Some(h) = &hook {
+                    h.stopped(PublicTurnStatus::Interrupted, "core_not_terminal")
+                        .await?;
+                }
                 self.update(
                     &running,
                     PublicTurnStatus::Interrupted,
@@ -392,6 +547,10 @@ impl RemoteSessionService {
                 .await?;
             }
             Err(_) => {
+                if let Some(h) = &hook {
+                    h.stopped(PublicTurnStatus::Failed, "remote_execution_failed")
+                        .await?;
+                }
                 self.update(
                     &running,
                     PublicTurnStatus::Failed,

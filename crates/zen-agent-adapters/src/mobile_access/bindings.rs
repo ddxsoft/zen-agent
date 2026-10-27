@@ -287,3 +287,36 @@ impl TrustedBindingRegistry {
         Ok(())
     }
 }
+
+/// Reuse the same digest-bound offline compiler for trusted output presets.
+#[derive(Clone)]
+pub struct PinnedSchema {
+    value: Value,
+    validator: Arc<Validator>,
+}
+impl PinnedSchema {
+    pub fn value(&self) -> &Value {
+        &self.value
+    }
+    pub fn is_valid(&self, value: &Value) -> bool {
+        self.validator.is_valid(value)
+    }
+}
+pub fn load_pinned_schema(root: &Path, reference: &SchemaDocument) -> AccessResult<PinnedSchema> {
+    let root = root.canonicalize().map_err(|_| invalid())?;
+    let mut path = root.clone();
+    for component in Path::new(&reference.path).components() {
+        if !matches!(component, std::path::Component::Normal(_)) {
+            return Err(invalid());
+        }
+        path.push(component.as_os_str());
+        if path.is_symlink() {
+            return Err(invalid());
+        }
+    }
+    let (value, validator) = schema(&root, reference)?;
+    Ok(PinnedSchema {
+        value,
+        validator: Arc::new(validator),
+    })
+}

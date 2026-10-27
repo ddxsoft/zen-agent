@@ -436,7 +436,15 @@ pub fn project_output(r: &OutputRecord, a: &MessageAdmission) -> AccessResult<Ou
         unfinished(r, OutputStage::Generation)
     };
     let validation_status = match &r.validation_result {
-        Some(v) if v.valid => OutputStageStatus::Succeeded,
+        Some(v)
+            if v.valid
+                && v.context_sha256 == r.frozen.sha256()
+                && r.generation_result
+                    .as_ref()
+                    .is_some_and(|g| v.document_sha256 == g.sha256()) =>
+        {
+            OutputStageStatus::Succeeded
+        }
         Some(_) => OutputStageStatus::Failed,
         None => unfinished(r, OutputStage::Validation),
     };
