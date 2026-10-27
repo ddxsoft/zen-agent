@@ -5,6 +5,11 @@ const MAX_DIAGNOSTIC_CHARS: usize = 220;
 
 pub fn llm_error_to_normalized(error: LlmError) -> NormalizedProviderError {
     match error {
+        LlmError::DeadlineExceeded { timeout_ms } => {
+            NormalizedProviderError::timeout(bound_and_redact(&format!(
+                "llm request deadline exceeded after {timeout_ms}ms"
+            )))
+        }
         LlmError::Provider {
             kind,
             status,
