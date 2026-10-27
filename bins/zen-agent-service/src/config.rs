@@ -80,6 +80,7 @@ pub struct ResolvedMobileHttpConfig {
     pub bindings_file: PathBuf,
     pub bindings_root: PathBuf,
     pub access_database_path: PathBuf,
+    pub output_presets_file: Option<PathBuf>,
     pub shutdown_grace_seconds: u64,
 }
 fn resolve_mobile_http(
@@ -110,6 +111,7 @@ fn resolve_mobile_http(
         bindings_file: path(&p.bindings_file),
         bindings_root: path(&p.bindings_root),
         access_database_path: path(&p.access_database_path),
+        output_presets_file: p.output_presets_file.as_ref().map(|p| path(p)),
         shutdown_grace_seconds: p.shutdown_grace_seconds,
     }))
 }

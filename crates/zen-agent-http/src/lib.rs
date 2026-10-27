@@ -4,6 +4,7 @@ mod auth;
 mod discovery;
 mod error;
 mod json;
+mod outputs;
 mod sessions;
 mod state;
 mod tools;
@@ -40,6 +41,10 @@ pub fn router(state: HttpState) -> Router {
             "/api/v1/sessions/:id/turns/:turn/cancel",
             post(sessions::cancel),
         )
+        .route("/api/v1/sessions/:id/outputs", post(outputs::create))
+        .route("/api/v1/outputs", get(outputs::list))
+        .route("/api/v1/outputs/:id", get(outputs::get))
+        .route("/api/v1/outputs/:id/cancel", post(outputs::cancel))
         .fallback(error::not_found)
         .layer(middleware::from_fn_with_state(
             state.clone(),

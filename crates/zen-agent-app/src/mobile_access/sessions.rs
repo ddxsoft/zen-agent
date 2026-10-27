@@ -593,6 +593,54 @@ impl RemoteSessionService {
             after = events.last().unwrap().sequence_no;
         }
     }
+    pub(crate) async fn observed_model(&self, id: &str, turn: &str) -> Option<serde_json::Value> {
+        let completed = self.final_message(id, turn).await.ok()?;
+        let completion: serde_json::Value = serde_json::from_str(&completed.payload_json).ok()?;
+        let task = completion.get("task_id")?.as_str()?;
+        let mut after = 0;
+        let mut observed = None;
+        let mut unresolved_fallback = false;
+        loop {
+            let events = self
+                .app
+                .architecture()
+                .remote_event_page(id, after)
+                .await
+                .ok()?;
+            if events.is_empty() {
+                break;
+            }
+            for event in &events {
+                let value: serde_json::Value = match serde_json::from_str(&event.payload_json) {
+                    Ok(v) => v,
+                    Err(_) => continue,
+                };
+                if value.get("task_id").and_then(serde_json::Value::as_str) != Some(task) {
+                    continue;
+                }
+                if event.event_kind == zen_agent_domain::RuntimeEventKind::ModelCallStarted {
+                    if let (Some(provider), Some(model)) =
+                        (value["provider"].as_str(), value["model"].as_str())
+                    {
+                        observed = Some(
+                            json!({"provider":provider,"model":model,"model_call_id":value["model_call_id"],"attempt_id":value["attempt_id"],"attempt_no":value["attempt_no"]}),
+                        );
+                        unresolved_fallback = false;
+                    }
+                } else if event.event_kind
+                    == zen_agent_domain::RuntimeEventKind::ModelFallbackSelected
+                {
+                    unresolved_fallback = true;
+                }
+            }
+            after = events.last()?.sequence_no;
+        }
+        if unresolved_fallback {
+            None
+        } else {
+            observed
+        }
+    }
     async fn final_message_id(&self, id: &str, turn: &str) -> AccessResult<String> {
         Ok(self.final_message(id, turn).await?.event_id.0.to_string())
     }

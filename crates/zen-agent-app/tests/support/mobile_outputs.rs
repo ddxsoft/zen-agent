@@ -69,8 +69,16 @@ pub struct Identity {
 }
 #[async_trait]
 impl IdentityVerifierPort for Identity {
-    async fn verify_bearer(&self, _: &str) -> AccessResult<AuthenticatedPrincipal> {
-        Ok(self.principal.clone())
+    async fn verify_bearer(&self, token: &str) -> AccessResult<AuthenticatedPrincipal> {
+        let mut p = self.principal.clone();
+        match token {
+            "fixture-a" => {}
+            "fixture-b" => {
+                p.owner = OwnerKey::new("https://issuer.test", "b", "instance")?;
+            }
+            _ => return Err(AccessError::new("invalid_token", 401, false)),
+        }
+        Ok(p)
     }
 }
 #[async_trait]

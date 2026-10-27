@@ -14,6 +14,10 @@ use zen_agent_adapters::mobile_access::{
     oidc::{OidcConfig, OidcVerifier},
     sqlite::SqliteAccessStore,
 };
+use zen_agent_app::mobile_access::{
+    output_presets::{load_output_presets, OutputPresetRegistry},
+    outputs::RemoteOutputService,
+};
 use zen_agent_app::{
     mobile_access::{
         identity::AccessIdentity,
@@ -24,6 +28,7 @@ use zen_agent_app::{
 use zen_agent_domain::mobile_access::OwnerKey;
 use zen_agent_http::HttpState;
 use zen_agent_ports::mobile_access::{AccessStorePort, BindingRegistryPort, OwnerStatusPort};
+use zen_agent_ports::mobile_outputs::OutputStorePort;
 
 /// Kernel-held lock, including after SIGKILL: the OS releases it when the owner exits.
 pub struct ProfileOwner {
@@ -48,6 +53,7 @@ pub(crate) struct PreparedMobile {
     pub admission: Arc<McpResultAdmission>,
     identity: Arc<AccessIdentity>,
     owner: OwnerKey,
+    output_presets: Option<OutputPresetRegistry>,
 }
 fn identity_config(path: &Path) -> Result<OidcConfig> {
     anyhow::ensure!(
@@ -76,11 +82,17 @@ impl PreparedMobile {
         let verifier = Arc::new(OidcVerifier::new(oidc)?);
         let bindings = Arc::new(load_bindings(&c.bindings_file, &c.bindings_root)?);
         let admission = Arc::new(McpResultAdmission::new(bindings.clone()));
+        let output_presets = c
+            .output_presets_file
+            .as_ref()
+            .map(|path| load_output_presets(path, &c.bindings_root, bindings.as_ref()))
+            .transpose()?;
         Ok(Some(Self {
             bindings,
             admission,
             identity: Arc::new(AccessIdentity::new(verifier.clone(), verifier)),
             owner,
+            output_presets,
         }))
     }
 }
@@ -170,8 +182,8 @@ impl ServiceComposition {
                 std::fs::create_dir_all(parent)?;
             }
             let store = Arc::new(SqliteAccessStore::connect(&c.access_database_path).await?);
-            store.recover_previous_epochs(&setup.owner).await?;
-            let mobile = Arc::new(MobileAccessService::new(
+            recover_access_outputs(store.as_ref(), &setup.owner).await?;
+            let mobile = MobileAccessService::new(
                 MobileAccessConfig {
                     workspace_id: setup.owner.instance_id().into(),
                     workspace_root: config.workspace_root.clone(),
@@ -182,7 +194,27 @@ impl ServiceComposition {
                 setup.admission.clone(),
                 store.clone(),
                 result.grpc.shared_app(),
-            )?);
+            )?;
+            let mobile = if let Some(presets) = &setup.output_presets {
+                let configured_model = match &config.chat_model {
+                    crate::config::ResolvedChatModelConfig::Stub { .. } => {
+                        serde_json::json!({"provider":"stub","model":"stub"})
+                    }
+                    crate::config::ResolvedChatModelConfig::OpenAiCompatible { model, .. } => {
+                        serde_json::json!({"provider":"openai-compatible","model":model})
+                    }
+                };
+                let outputs = Arc::new(RemoteOutputService::from_access(
+                    &mobile,
+                    store.clone(),
+                    presets.clone(),
+                    Some(configured_model),
+                )?);
+                mobile.with_outputs(outputs)
+            } else {
+                mobile
+            };
+            let mobile = Arc::new(mobile);
             let state = HttpState::new(mobile.clone());
             state.set_ready(false);
             let cleanup_store = store.clone();
@@ -381,5 +413,12 @@ pub async fn approve_readonly_http_mcp(profile_dir: PathBuf, server_id: &str) ->
         )?)
         .await?;
     println!("explicit read-only HTTP MCP approval saved");
+    Ok(())
+}
+
+/// Called at startup after the profile lock, before ingress is marked ready.
+pub async fn recover_access_outputs(store: &SqliteAccessStore, owner: &OwnerKey) -> Result<()> {
+    store.recover_previous_epochs(owner).await?;
+    store.reconcile_outputs(owner).await?;
     Ok(())
 }

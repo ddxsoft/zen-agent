@@ -137,6 +137,8 @@ pub struct MobileHttpProfileConfig {
     pub bindings_file: PathBuf,
     pub bindings_root: PathBuf,
     pub access_database_path: PathBuf,
+    #[serde(default)]
+    pub output_presets_file: Option<PathBuf>,
     #[serde(default = "mobile_shutdown_grace")]
     pub shutdown_grace_seconds: u64,
 }
