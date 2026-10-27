@@ -58,6 +58,7 @@ pub fn chat_request_to_llm_request(
             request_id: context.request_id,
             route_id: None,
             timeout_override_ms: None,
+            total_timeout_ms: None,
             cancellation: None,
             tags,
         },

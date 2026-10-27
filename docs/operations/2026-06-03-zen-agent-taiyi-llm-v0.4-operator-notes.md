@@ -4,7 +4,7 @@ Date: 2026-06-03
 
 ## Runtime Pin
 
-The bridge uses `taiyi-llm` git tag `v0.4.0` for runtime crates and catalog APIs. There is no committed branch or local path dependency for this alignment.
+Updated 2026-10-27: the bridge pins all five `taiyi-llm` crates to published git tag `v0.4.3`, locked to commit `b2b11649b2fe7ca8d16f18122f647564ceadc4d1`. This supersedes the initial `v0.4.0` pin. See the [v0.4.3 upgrade and validation record](2026-10-27-taiyi-llm-v0.4.3-upgrade.md). There is no committed branch or local path dependency.
 
 ## Operator Impact
 

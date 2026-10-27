@@ -2,6 +2,12 @@ use taiyi_llm_core::{LlmError, LlmFailureKind};
 use zen_agent_llm_bridge::error::llm_error_to_normalized;
 
 #[test]
+fn maps_total_deadline_to_host_timeout() {
+    let error = llm_error_to_normalized(LlmError::deadline_exceeded(50));
+    assert_eq!(error.category, "timeout");
+}
+
+#[test]
 fn maps_provider_failure_kinds_to_zen_agent_categories() {
     let cases = [
         (
