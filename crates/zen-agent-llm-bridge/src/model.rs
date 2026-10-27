@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use taiyi_llm_catalog::{CapabilityRequirement, CapabilityValidation, ModelCatalog};
 use taiyi_llm_config::LlmProfileRouteConfig;
 use taiyi_llm_core::LlmDriver;
-use taiyi_llm_reliable::{LlmRoute, ReliableLlmDriverBuilder};
+use taiyi_llm_reliable::{LlmFallbackPolicy, LlmRoute, ReliableLlmDriverBuilder};
 use zen_agent_domain::{ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent};
 use zen_agent_ports::{
     ChatCompletionWithUsage, ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream,
@@ -19,11 +19,27 @@ use crate::project::{
 };
 use crate::stream::{project_stream_event, ZenAgentStreamProjection};
 
+/// Trusted operator limit for one provider request, with no SDK retry/fallback.
+#[derive(Debug, Clone, Copy)]
+pub struct SingleRequestLimits {
+    max_output_tokens: u32,
+}
+impl SingleRequestLimits {
+    pub fn new(max_output_tokens: u32) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            max_output_tokens > 0,
+            "single-request output token cap must be positive"
+        );
+        Ok(Self { max_output_tokens })
+    }
+}
+
 #[derive(Clone)]
 pub struct TaiyiChatModel {
     driver: Arc<dyn LlmDriver>,
     metadata: TaiyiChatModelMetadata,
     request_timeout_ms: u64,
+    max_output_tokens: Option<u32>,
 }
 
 impl std::fmt::Debug for TaiyiChatModel {
@@ -41,6 +57,7 @@ impl TaiyiChatModel {
             driver,
             metadata,
             request_timeout_ms: crate::factory::DEFAULT_TIMEOUT_MS,
+            max_output_tokens: None,
         }
     }
 
@@ -64,6 +81,15 @@ impl TaiyiChatModel {
         metadata: TaiyiChatModelMetadata,
         timeout_ms: u64,
     ) -> anyhow::Result<Self> {
+        Self::from_runtime_projection_with_limits(projection, metadata, timeout_ms, None)
+    }
+
+    pub fn from_runtime_projection_with_limits(
+        projection: ZenAgentRuntimeProjection,
+        metadata: TaiyiChatModelMetadata,
+        timeout_ms: u64,
+        limits: Option<SingleRequestLimits>,
+    ) -> anyhow::Result<Self> {
         let profile = projection
             .config
             .profiles
@@ -81,7 +107,7 @@ impl TaiyiChatModel {
                 .ok_or_else(|| anyhow::anyhow!("fallback taiyi profile not found"))?;
             route_configs.extend(fallback_profile.routes.iter());
         }
-        let routes = route_configs
+        let mut routes = route_configs
             .into_iter()
             .map(|route_config| {
                 route_from_config(&projection, route_config, metadata.model.as_str())
@@ -91,18 +117,25 @@ impl TaiyiChatModel {
             return Err(anyhow::anyhow!("active taiyi profile has no routes"));
         }
 
+        let mut policy = LlmFallbackPolicy::default();
+        if limits.is_some() {
+            routes.truncate(1);
+            policy.max_attempts_per_route = 1;
+        }
         let timeout_ms = timeout_ms.max(1);
         let factory = ZenAgentTaiyiDriverFactory::new(projection.config.providers)
             .with_anthropic_versions(projection.provider_api_versions)
             .with_timeout_ms(timeout_ms);
         let reliable = ReliableLlmDriverBuilder::new(factory)
             .routes(routes)
+            .policy(policy)
             .build()?;
 
         Ok(Self {
             driver: Arc::new(reliable),
             metadata,
             request_timeout_ms: timeout_ms,
+            max_output_tokens: limits.map(|value| value.max_output_tokens),
         })
     }
 
@@ -238,13 +271,14 @@ impl ChatModelPort for TaiyiChatModel {
         &self,
         request: ChatCompletionRequest,
     ) -> anyhow::Result<ChatCompletionResult> {
-        let request = chat_request_to_llm_request(
+        let mut request = chat_request_to_llm_request(
             request,
             RequestProjectionContext {
                 request_id: None,
                 provider_profile: self.metadata.provider_profile.clone(),
             },
         )?;
+        request.max_tokens = self.max_output_tokens;
         let response = self
             .driver
             .complete(request)
@@ -258,13 +292,14 @@ impl ChatModelPort for TaiyiChatModel {
         request: ChatCompletionRequest,
         _attempt: &ModelAttemptContext,
     ) -> anyhow::Result<ChatCompletionWithUsage> {
-        let request = chat_request_to_llm_request(
+        let mut request = chat_request_to_llm_request(
             request,
             RequestProjectionContext {
                 request_id: None,
                 provider_profile: self.metadata.provider_profile.clone(),
             },
         )?;
+        request.max_tokens = self.max_output_tokens;
         let response = self
             .driver
             .complete(request)
@@ -285,13 +320,14 @@ impl ChatModelPort for TaiyiChatModel {
     }
 
     async fn stream(&self, request: ChatCompletionRequest) -> anyhow::Result<ChatModelStream> {
-        let request = chat_request_to_llm_request(
+        let mut request = chat_request_to_llm_request(
             request,
             RequestProjectionContext {
                 request_id: None,
                 provider_profile: self.metadata.provider_profile.clone(),
             },
         )?;
+        request.max_tokens = self.max_output_tokens;
         let stream = self.driver.stream(request);
         Ok(Box::pin(tokio_stream::StreamExt::filter_map(
             stream,

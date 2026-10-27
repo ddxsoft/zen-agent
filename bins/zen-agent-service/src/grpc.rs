@@ -76,7 +76,7 @@ use zen_agent_domain::{
 };
 use zen_agent_llm_bridge::{
     config::{provider_status_to_runtime_config, ZenAgentProviderStatusInput},
-    model::{TaiyiChatModel, TaiyiChatModelMetadata},
+    model::{SingleRequestLimits, TaiyiChatModel, TaiyiChatModelMetadata},
 };
 use zen_agent_ports::{
     ChatCompletionWithUsage, ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream,
@@ -7745,11 +7745,15 @@ fn build_taiyi_chat_model_from_provider_status(
             .with_max_context_units(status.max_context_units)
             .with_provider_profile(Some(status.provider.clone()));
 
+    let limits = crate::config::single_request_output_tokens()?
+        .map(SingleRequestLimits::new)
+        .transpose()?;
     Ok(ConfiguredChatModel::Taiyi(
-        TaiyiChatModel::from_runtime_projection_with_timeout(
+        TaiyiChatModel::from_runtime_projection_with_limits(
             projection,
             metadata,
             status.timeout_secs.saturating_mul(1_000).max(1),
+            limits,
         )?,
     ))
 }

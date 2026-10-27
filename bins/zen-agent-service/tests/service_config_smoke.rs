@@ -67,6 +67,7 @@ fn clear_service_env() {
         "ZEN_AGENT_MODEL_NAME",
         "ZEN_AGENT_MODEL_API_KEY_ENV",
         "ZEN_AGENT_MODEL_TIMEOUT_SECS",
+        "ZEN_AGENT_MODEL_SINGLE_REQUEST_MAX_OUTPUT_TOKENS",
         "ZEN_AGENT_WORKSPACE_ROOT",
         "ZEN_AGENT_BACKGROUND_SCHEDULER_ENABLED",
         "ZEN_AGENT_BACKGROUND_SCHEDULER_TICK_INTERVAL_MS",
@@ -1707,5 +1708,58 @@ fn daily_skill_flag_defaults_off_and_parses_explicit_values() -> anyhow::Result<
         clear_service_env();
         assert_eq!(result?.skill_daily_use_ui_enabled, expected);
     }
+    Ok(())
+}
+
+#[test]
+fn single_request_configuration_requires_outer_limits() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let key = "ZEN_AGENT_MODEL_SINGLE_REQUEST_MAX_OUTPUT_TOKENS";
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{"bind_address":"127.0.0.1:50051","chat_model":{"provider":"openai-compatible","base_url":"http://127.0.0.1:9","model":"test-model","api_key_env":"TEST_KEY"}}"#,
+    )?;
+    unsafe {
+        std::env::set_var(key, "4096");
+    }
+    let unsafe_default = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    );
+    unsafe {
+        std::env::remove_var(key);
+    }
+    assert!(
+        unsafe_default.is_err(),
+        "single-request mode must refuse outer retry defaults"
+    );
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{"bind_address":"127.0.0.1:50051","chat_model":{"provider":"openai-compatible","base_url":"http://127.0.0.1:9","model":"test-model","api_key_env":"TEST_KEY","reliability":{"transient_recovery_enabled":false,"max_attempts_per_provider":1,"max_total_attempts":1,"client_rebuild_after_failures":null,"fallback":{"enabled":false,"routes":[]}}}}"#,
+    )?;
+    for value in ["4096", "0", "bad"] {
+        unsafe {
+            std::env::set_var(key, value);
+        }
+        let result = zen_agent_service::config::resolve_service_config(
+            None,
+            None,
+            Some(layout.profile_dir.clone()),
+        );
+        unsafe {
+            std::env::remove_var(key);
+        }
+        assert_eq!(
+            result.is_ok(),
+            value == "4096",
+            "invalid token cap or unsafe retry settings must fail closed: {:?}",
+            result.as_ref().err()
+        );
+    }
+    clear_service_env();
     Ok(())
 }

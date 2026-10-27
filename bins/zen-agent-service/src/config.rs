@@ -1597,7 +1597,7 @@ fn resolve_chat_model_config(
         .transpose()?
         .unwrap_or(ToolNamePolicy::Auto);
 
-    match provider.as_str() {
+    let resolved = match provider.as_str() {
         "stub" => resolve_stub_chat_model_config(profile, configured_tool_name_policy),
         "openai-compatible" => {
             let base_url = required_chat_model_field(
@@ -1648,6 +1648,44 @@ fn resolve_chat_model_config(
             })
         }
         _ => Err(anyhow!("unsupported chat model provider `{provider}`")),
+    }?;
+    if single_request_output_tokens()?.is_some() {
+        let reliability = resolved.reliability();
+        let policy = &reliability.policy;
+        anyhow::ensure!(
+            !policy.transient_recovery_enabled
+                && policy.max_attempts_per_provider == 1
+                && policy.max_total_attempts == 1
+                && !policy.fallback_enabled
+                && reliability.fallback_routes.is_empty()
+                && policy.client_rebuild_after_failures.is_none(),
+            "single-request mode requires one outer attempt, no recovery, rebuild or fallback"
+        );
+        anyhow::ensure!(
+            env::var("ZEN_AGENT_LLM_PROVIDER_IMPL")
+                .unwrap_or_else(|_| "taiyi".into())
+                .eq_ignore_ascii_case("taiyi"),
+            "single-request mode requires the bounded taiyi adapter"
+        );
+    }
+    Ok(resolved)
+}
+
+/// Opt-in, operator-owned cap. Invalid values refuse startup before any request.
+pub fn single_request_output_tokens() -> Result<Option<u32>> {
+    match env::var("ZEN_AGENT_MODEL_SINGLE_REQUEST_MAX_OUTPUT_TOKENS") {
+        Err(env::VarError::NotPresent) => Ok(None),
+        Err(_) => Err(anyhow!("single-request output token cap is not Unicode")),
+        Ok(raw) => {
+            let value = raw
+                .parse::<u32>()
+                .context("single-request output token cap must be a positive integer")?;
+            anyhow::ensure!(
+                value > 0,
+                "single-request output token cap must be positive"
+            );
+            Ok(Some(value))
+        }
     }
 }
 
