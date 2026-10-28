@@ -2,8 +2,8 @@
   "schema_version": "zen-document-engine-lock-v1",
   "layout_id": "report-a4-v1",
   "engine": {
-    "image_digest": "sha256:d8f08f9cd05f6a9b1227c90fbf87cb21174de03129667997ed193284733d99e9",
-    "worker_sha256": "4769d51668506e692150e84ce996896891e438a1ff00b79421515d1a1577e5a4",
+    "image_digest": "sha256:43e31abc8af9f1737322bde2e95239d4e376b8c4e40778eebea95093000213e7",
+    "worker_sha256": "0f590ec2d499ead3ab51546a23aa70b50b7bf7ba18fa518f3b780486631d761d",
     "template_sha256": "0710a28cd7aee8390e7d328287f073a7a0ac37847b2e6602bda6368a1b0ce441",
     "font_regular_sha256": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",
     "font_bold_sha256": "b5f0d1a190a7f9b43c310a8850630af12553df32c4c050543f9059732d9b4c0a",
@@ -18,7 +18,7 @@
     "target_feature": "+crt-static",
     "sandbox_init_sha256": "0b80e6cd594004c4a37ba4b93ecced3432734a8f2033e8c4995a38b56c022ac4",
     "base_image": "python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1",
-    "cargo_lock_sha256": "ac90bac5a52f518e22abdce163733265525034f1b953b700a90b531cda8e7c95"
+    "cargo_lock_sha256": "9a8e0b854d6e2e5b4f0a3f21b5acb12959f477cf05e825a54658a356d4fb06cd"
   },
   "sources": {
     "typst": {
