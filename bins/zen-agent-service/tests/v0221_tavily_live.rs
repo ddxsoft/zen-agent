@@ -21,6 +21,71 @@ fn owned_database_url(directory: &std::path::Path) -> String {
         .to_string()
 }
 
+fn failure_report(events: &[zen_agent_domain::RuntimeEventRecord]) -> Value {
+    let evidence: Vec<Value> = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.event_kind,
+                zen_agent_domain::RuntimeEventKind::ToolCallFailed
+                    | zen_agent_domain::RuntimeEventKind::ToolCallCompleted
+            )
+        })
+        .filter_map(|event| serde_json::from_str::<Value>(&event.payload_json).ok())
+        .filter_map(|payload| {
+            let audit = payload.get("retrieval_evidence")?.as_object()?;
+            let mut metadata = serde_json::Map::new();
+            for key in [
+                "provider",
+                "input_digest",
+                "dispatched",
+                "budget_charged_credits",
+                "provider_reported_credits",
+                "provider_request_id",
+                "returned_bytes",
+                "truncated",
+                "reason_code",
+            ] {
+                if let Some(value) = audit.get(key) {
+                    metadata.insert(key.to_owned(), value.clone());
+                }
+            }
+            Some(Value::Object(metadata))
+        })
+        .collect();
+    let dispatches = evidence
+        .iter()
+        .filter(|value| value["dispatched"] == true)
+        .count();
+    json!({"status":"FAIL","reason_code":"live_product_validation_failed",
+        "provider_dispatches":dispatches,"retrieval_evidence":evidence})
+}
+
+#[test]
+fn failure_evidence_retains_dispatch_reason_without_secret_or_body() -> Result<()> {
+    let secret = "synthetic-diagnostic-secret";
+    let event = zen_agent_domain::RuntimeEventRecord {
+        event_id: zen_agent_domain::RuntimeEventId(uuid::Uuid::new_v4()),
+        session_id: zen_agent_domain::SessionId(uuid::Uuid::new_v4()),
+        sequence_no: 1,
+        event_kind: zen_agent_domain::RuntimeEventKind::ToolCallFailed,
+        payload_json: json!({"output_json":secret,"retrieval_evidence":{
+            "provider":"tavily","dispatched":true,"budget_charged_credits":1,
+            "provider_reported_credits":null,"reason_code":"web.provider_unavailable",
+            "unexpected_body":secret}})
+        .to_string(),
+        recorded_at: time::OffsetDateTime::now_utc(),
+    };
+    let report = failure_report(&[event]);
+    assert_eq!(report["provider_dispatches"], 1);
+    assert_eq!(
+        report["retrieval_evidence"][0]["reason_code"],
+        "web.provider_unavailable"
+    );
+    assert!(!report.to_string().contains(secret));
+    Ok(())
+}
+
 fn validate_gate(
     paid: bool,
     reference: &str,
@@ -239,9 +304,9 @@ async fn run_live() -> Result<Value> {
         &service.workspace,
         &service.session,
     );
-    let mut result = outcome.unwrap_or_else(
-        |_| json!({"status":"FAIL","reason_code":"live_product_validation_failed"}),
-    );
+    let session = zen_agent_domain::SessionId(uuid::Uuid::parse_str(&service.session)?);
+    let events = service.store.list_session_events(&session).await?;
+    let mut result = outcome.unwrap_or_else(|_| failure_report(&events));
     result["source_candidate"] = json!(source);
     result["budget_upper_bound"] = json!(max);
     result["budget_charged_credits"] = json!(usage.session_used);
