@@ -22,6 +22,55 @@ pub struct ReadonlyGitPrivateDirectory {
     policy: DockerServiceRootPolicy,
 }
 impl ReadonlyGitPrivateDirectory {
+    /// Startup only: the caller must hold the profile lock and have proved the
+    /// original sandbox namespace quiescent, before admitting any new work.
+    pub fn recover_abandoned_before_admission(parent: &Path) -> Result<usize> {
+        let policy = snapshot::inspect_docker_service_root_policy(parent)?;
+        ensure!(
+            policy.allowed_write_principals.len() == 1
+                && policy
+                    .allowed_write_principals
+                    .contains(&policy.service_identity),
+            "git.staging.not_private"
+        );
+        #[cfg(unix)]
+        ensure!(
+            policy.service_identity == unsafe { libc::geteuid() }.to_string(),
+            "git.staging.not_private"
+        );
+        control::verify_service_path_chain(&policy.root, &policy)?;
+        let mut abandoned = Vec::new();
+        for (index, entry) in std::fs::read_dir(&policy.root)?.enumerate() {
+            ensure!(index < 4096, "git.staging.recovery_limit");
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let Some(id) = name.strip_prefix("git-execution-") else {
+                continue;
+            };
+            if !uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id) {
+                continue;
+            }
+            let root = entry.path();
+            let authority = control::verify_service_path_chain(&root, &policy)?;
+            let guard = open_directory(&root)?;
+            // Reject links, hard links, oversized trees and authority drift
+            // before removing any recovered directory.
+            snapshot::digest_tree_bounded(&root, 16_384, READONLY_GIT_EXECUTION_VIEW_BYTES)?;
+            abandoned.push((root, guard, authority));
+        }
+        let count = abandoned.len();
+        for (root, guard, authority) in abandoned {
+            Self {
+                root,
+                guard: Some(guard),
+                authority,
+                policy: policy.clone(),
+            }
+            .discard()?;
+        }
+        Ok(count)
+    }
     pub fn create(parent: &Path) -> Result<Self> {
         let policy = snapshot::inspect_docker_service_root_policy(parent)?;
         ensure!(

@@ -84,6 +84,15 @@ pub async fn recover(
             blocked = true;
         }
     }
+    if ready
+        && !blocked
+        && app
+            .recover_document_staging_before_admission()
+            .await
+            .is_err()
+    {
+        blocked = true;
+    }
     Ok(blocked)
 }
 

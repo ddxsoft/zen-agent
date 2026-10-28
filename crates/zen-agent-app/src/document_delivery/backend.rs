@@ -44,6 +44,21 @@ fn setup() -> AccessError {
     AccessError::new("setup_needed", 503, false)
 }
 impl crate::ZenAgentApp {
+    /// Called once by startup recovery, before document or Git work is admitted.
+    pub async fn recover_document_staging_before_admission(&self) -> AccessResult<()> {
+        if !self.document_recovery_ready().await {
+            return Err(setup());
+        }
+        let base = self
+            .architecture()
+            .options()
+            .production_docker_runtime
+            .as_ref()
+            .ok_or_else(setup)?;
+        ReadonlyGitPrivateDirectory::recover_abandoned_before_admission(&base.service_root().root)
+            .map_err(|_| setup())?;
+        Ok(())
+    }
     pub async fn document_recovery_ready(&self) -> bool {
         let options = self.architecture().options();
         let Some(bridge) = options.sandbox_process_bridge.as_ref() else {
