@@ -76,6 +76,20 @@ async fn create(f: &Product, output: &str, command: &Value) -> Result<Value> {
     ensure!(status == 202, "live.export:{status}:{r}");
     Ok(r)
 }
+fn staging_paths(f: &Product) -> Result<Vec<PathBuf>> {
+    Ok(
+        std::fs::read_dir(f.base.layout.profile_dir.join("sandbox-runtime"))?
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("git-execution-")
+            })
+            .collect(),
+    )
+}
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires explicit clean-candidate runner, verified fixed image and private Docker control"]
 async fn v0222_document_live_end_to_end() -> Result<()> {
@@ -120,7 +134,9 @@ async fn v0222_document_live_end_to_end() -> Result<()> {
         let execution:String=sqlx::query_scalar("SELECT requested_execution_id FROM scoped_approval_requests_v1 WHERE request_id=?").bind(request).fetch_one(&pool).await?;
         let starts:i64=sqlx::query_scalar("SELECT COUNT(*) FROM execution_audit_events_v1 WHERE execution_id=? AND event_kind='STARTING_RECORDED'").bind(&execution).fetch_one(&pool).await?;
         ensure!(starts==1,"live.exactly_one_start");pool.close().await;
+        let abandoned=staging_paths(&f)?;ensure!(!abandoned.is_empty(),"live.staging_observed");
         kill(&mut child).await?; child=f.base.child()?;f.ready(&mut child).await?;
+        ensure!(abandoned.iter().all(|path| !path.exists()),"live.abandoned_staging_retained");
         let after=f.binary(ready["file_url"].as_str().unwrap()).await?;ensure!(after==pdf,"live.restart_pdf");
         for (i,url) in urls.iter().enumerate() {ensure!(sha(&f.binary(url.as_str().unwrap()).await?)==pages[i]["sha256"],"live.restart_page");}
         ensure!(f.counts.model.load(Ordering::SeqCst)==baseline&&f.counts.validator.load(Ordering::SeqCst)==1,"live.no_regeneration");
