@@ -7,6 +7,95 @@ use zen_agent_ports::{CredentialLookupRequest, CredentialPoolPort, CredentialRea
 
 static ENV_LOCK: Mutex<()> = Mutex::const_new(());
 
+#[tokio::test]
+async fn only_explicitly_selected_provider_env_api_key_can_resolve() -> Result<()> {
+    let _guard = env_lock().await;
+    let key = "ZEN_AGENT_TEST_SELECTED_WEB_KEY";
+    std::env::set_var(key, "synthetic-selected-web-secret");
+    let selected = CredentialReference::new("tavily.selected")?;
+    let other = CredentialReference::new("provider.unselected")?;
+    let pool = LocalCredentialPool::new(vec![
+        CredentialDefinition::env(
+            selected.clone(),
+            CredentialScope::Provider,
+            CredentialKind::ApiKey,
+            key,
+        ),
+        CredentialDefinition::env(
+            other.clone(),
+            CredentialScope::Provider,
+            CredentialKind::ApiKey,
+            key,
+        ),
+    ]);
+    let lookup = CredentialLookupRequest {
+        credential_ref: selected.clone(),
+    };
+    assert!(pool.resolve_secret(lookup.clone()).await.is_err());
+    let pool = pool.with_provider_env_api_key(selected)?;
+    let resolved = pool.resolve_secret(lookup.clone()).await;
+    let other_rejected = pool
+        .resolve_secret(CredentialLookupRequest {
+            credential_ref: other.clone(),
+        })
+        .await
+        .is_err();
+    let second_opt_in_rejected = pool.clone().with_provider_env_api_key(other).is_err();
+    std::env::remove_var(key);
+    let resolved = resolved?;
+    assert!(resolved.expose() == "synthetic-selected-web-secret");
+    assert!(other_rejected);
+    assert!(second_opt_in_rejected);
+    assert!(pool.resolve_secret(lookup).await.is_err());
+    assert!(!format!(
+        "{:?}",
+        pool.readiness_snapshot(CredentialReadinessQuery::default())
+            .await?
+    )
+    .contains(resolved.expose()));
+    Ok(())
+}
+
+#[test]
+fn provider_secret_opt_in_rejects_unknown_wrong_scope_kind_and_source() -> Result<()> {
+    let reference = CredentialReference::new("tavily.selected")?;
+    assert!(LocalCredentialPool::empty()
+        .with_provider_env_api_key(reference.clone())
+        .is_err());
+    let mut disabled = CredentialDefinition::env(
+        reference.clone(),
+        CredentialScope::Provider,
+        CredentialKind::ApiKey,
+        "UNREAD_DISABLED_KEY",
+    );
+    disabled.disabled = true;
+    for definition in [
+        disabled,
+        CredentialDefinition::env(
+            reference.clone(),
+            CredentialScope::Workspace,
+            CredentialKind::ApiKey,
+            "UNREAD_KEY",
+        ),
+        CredentialDefinition::env(
+            reference.clone(),
+            CredentialScope::Provider,
+            CredentialKind::BearerToken,
+            "UNREAD_KEY",
+        ),
+        CredentialDefinition::file_ref(
+            reference.clone(),
+            CredentialScope::Provider,
+            "unread-secret-file".into(),
+        ),
+    ] {
+        assert!(LocalCredentialPool::new(vec![definition])
+            .with_provider_env_api_key(reference.clone())
+            .is_err());
+    }
+    Ok(())
+}
+
 async fn env_lock() -> MutexGuard<'static, ()> {
     ENV_LOCK.lock().await
 }

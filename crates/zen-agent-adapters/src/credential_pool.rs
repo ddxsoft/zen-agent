@@ -111,11 +111,37 @@ impl CredentialDefinition {
 #[derive(Clone, Default)]
 pub struct LocalCredentialPool {
     definitions: Vec<CredentialDefinition>,
+    provider_env_api_key: Option<CredentialReference>,
     mcp_authorization_store: Option<Arc<dyn McpAuthorizationStorePort>>,
     mcp_oauth_token_store: Option<Arc<dyn McpOAuthTokenStorePort>>,
 }
 
 impl LocalCredentialPool {
+    /// Opt in one configured Provider/Env/ApiKey reference for a transport.
+    /// Other Provider references remain metadata-only, as in the default pool.
+    pub fn with_provider_env_api_key(mut self, reference: CredentialReference) -> Result<Self> {
+        let definition = self
+            .definitions
+            .iter()
+            .find(|d| d.credential_ref == reference);
+        if self
+            .provider_env_api_key
+            .as_ref()
+            .is_some_and(|r| r != &reference)
+            || !definition.is_some_and(|d| {
+                d.scope == CredentialScope::Provider
+                    && d.source == CredentialSource::Env
+                    && d.kind == CredentialKind::ApiKey
+                    && !d.disabled
+                    && d.env_key.as_ref().is_some_and(|key| !key.is_empty())
+            })
+        {
+            bail!("credential.provider_env_reference_rejected");
+        }
+        self.provider_env_api_key = Some(reference);
+        Ok(self)
+    }
+
     pub fn empty() -> Self {
         Self::default()
     }
@@ -123,6 +149,7 @@ impl LocalCredentialPool {
     pub fn new(definitions: Vec<CredentialDefinition>) -> Self {
         Self {
             definitions,
+            provider_env_api_key: None,
             mcp_authorization_store: None,
             mcp_oauth_token_store: None,
         }
@@ -135,6 +162,7 @@ impl LocalCredentialPool {
     ) -> Self {
         Self {
             definitions,
+            provider_env_api_key: None,
             mcp_authorization_store: Some(mcp_authorization_store),
             mcp_oauth_token_store: Some(mcp_oauth_token_store),
         }
@@ -232,7 +260,9 @@ impl CredentialPoolPort for LocalCredentialPool {
             );
         };
 
-        if definition.scope != CredentialScope::Mcp {
+        if definition.scope != CredentialScope::Mcp
+            && self.provider_env_api_key.as_ref() != Some(&credential_ref)
+        {
             bail!(
                 "mcp.operator.credential.missing: {}",
                 credential_ref.as_str()

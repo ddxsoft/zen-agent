@@ -12270,7 +12270,12 @@ fn credential_pool_from_config(
             "TAVILY_API_KEY",
         ));
     }
-    Ok(LocalCredentialPool::new(definitions))
+    let pool = LocalCredentialPool::new(definitions);
+    if let Some(web) = config.web_retrieval.as_ref().filter(|web| web.enabled) {
+        pool.with_provider_env_api_key(CredentialReference::new(web.credential_ref.clone())?)
+    } else {
+        Ok(pool)
+    }
 }
 
 fn map_mcp_runtime_diagnostics_snapshot(
