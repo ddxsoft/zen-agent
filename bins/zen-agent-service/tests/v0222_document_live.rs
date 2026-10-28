@@ -2,6 +2,8 @@
 #[path = "support/readonly_git_live_support.rs"]
 #[allow(dead_code)]
 mod docker_support;
+#[path = "support/document_live_lifecycle.rs"]
+mod lifecycle;
 mod mobile_common;
 #[path = "support/document_product.rs"]
 mod support;
@@ -139,8 +141,10 @@ async fn v0222_document_live_end_to_end() -> Result<()> {
         ensure!(abandoned.iter().all(|path| !path.exists()),"live.abandoned_staging_retained");
         let after=f.binary(ready["file_url"].as_str().unwrap()).await?;ensure!(after==pdf,"live.restart_pdf");
         for (i,url) in urls.iter().enumerate() {ensure!(sha(&f.binary(url.as_str().unwrap()).await?)==pages[i]["sha256"],"live.restart_page");}
+        let lifecycle=lifecycle::run(&f,&mut child,output_id).await?;
         ensure!(f.counts.model.load(Ordering::SeqCst)==baseline&&f.counts.validator.load(Ordering::SeqCst)==1,"live.no_regeneration");
         let report=json!({"schema_version":"zen-document-live-v1","status":"BYTES_PASS_PENDING_VISUAL_AND_LIFECYCLE","output_id":output_id,"export_id":id,"execution_id":execution,"model_baseline":baseline,"model_increment":0,"validator_calls":1,"tavily":"not configured in this owned profile; no retrieval request path","start_audit_count":starts,"pdf":{"sha256":sha(&pdf),"bytes":pdf.len()},"pages":pages,"restart_identical":true,"engine":serde_json::from_slice::<Value>(&std::fs::read(variable("ZEN_AGENT_DOCUMENT_ENGINE_LOCK")?)?)?["engine"]});
+        let mut report=report;report["lifecycle"]=lifecycle;
         save(&evidence,"observation.json",&serde_json::to_vec_pretty(&report)?)?;
         Ok::<_,anyhow::Error>(())
     }.await;
