@@ -213,12 +213,14 @@ impl Product {
         .await
     }
     pub async fn phase(&self, path: &str, wanted: &str) -> Result<Value> {
+        let mut last = Value::Null;
         for _ in 0..300 {
             let (status, v) = self.base.request("GET", path, Value::Null).await?;
             ensure!(status == 200, "product.phase:{status}:{v}");
             if v["phase"] == wanted {
                 return Ok(v);
             }
+            last = v.clone();
             ensure!(
                 !["ready", "failed", "cancelled", "interrupted"]
                     .contains(&v["phase"].as_str().unwrap_or("")),
@@ -226,7 +228,7 @@ impl Product {
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        anyhow::bail!("product.phase_timeout:{wanted}")
+        anyhow::bail!("product.phase_timeout:{path}:{wanted}:{last}")
     }
     pub async fn binary(&self, path: &str) -> Result<Vec<u8>> {
         let r = reqwest::Client::builder()

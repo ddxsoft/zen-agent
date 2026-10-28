@@ -91,14 +91,18 @@ async fn v0222_document_live_end_to_end() -> Result<()> {
     let result=async {
         let (_,capability)=f.base.request("GET","/api/v1/capabilities",Value::Null).await?;
         ensure!(capability["document_delivery"]["status"]=="enabled","live.engine_unavailable:{capability}");
+        eprintln!("DOCUMENT_LIVE_STEP engine_ready");
         let output=f.output().await?; let output_id=output["output_id"].as_str().unwrap();
+        eprintln!("DOCUMENT_LIVE_STEP content_ready");
         let baseline=f.counts.model.load(Ordering::SeqCst);ensure!(baseline==1,"live.model_baseline");
         let command=json!({"client_export_id":uuid::Uuid::new_v4(),"format":"pdf","layout_id":"report-a4-v1"});
         let accepted=create(&f,output_id,&command).await?;let id=accepted["export_id"].as_str().unwrap();
         let path=format!("/api/v1/document-exports/{id}");
         let pending=f.phase(&path,"awaiting_approval").await?;
+        eprintln!("DOCUMENT_LIVE_STEP awaiting_approval");
         let replay=create(&f,output_id,&command).await?;ensure!(replay["export_id"]==id,"live.replay");
         approve(&f,pending["approval"]["request_id"].as_str().context("live.approval")?).await?;
+        eprintln!("DOCUMENT_LIVE_STEP approved");
         let ready=f.phase(&path,"ready").await?;
         let pdf=f.binary(ready["file_url"].as_str().unwrap()).await?; save(&evidence,"report.pdf",&pdf)?;
         let urls=ready["page_urls"].as_array().context("live.page_urls")?;
