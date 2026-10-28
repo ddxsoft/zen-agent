@@ -5,6 +5,7 @@ use zen_agent_domain::{document_delivery::*, mobile_access::*};
 use zen_agent_ports::{document_delivery::*, mobile_outputs::OutputStorePort};
 #[derive(Clone)]
 pub struct DocumentDeliveryService {
+    enabled: bool,
     pub(crate) identity: Arc<AccessIdentity>,
     pub(crate) store: Arc<dyn DocumentExportStorePort>,
     pub(crate) outputs: Arc<dyn OutputStorePort>,
@@ -18,6 +19,7 @@ impl DocumentDeliveryService {
         engine: Arc<dyn DocumentEnginePort>,
     ) -> Self {
         Self {
+            enabled: true,
             identity: access.identity.clone(),
             supervisor: Arc::new(DocumentDeliverySupervisor::new(
                 store.clone(),
@@ -38,9 +40,13 @@ impl DocumentDeliveryService {
     pub fn supervisor(&self) -> &Arc<DocumentDeliverySupervisor> {
         &self.supervisor
     }
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
     /// Local metadata only; discovering support never dispatches a worker.
     pub fn capability(&self) -> serde_json::Value {
-        serde_json::json!({"status":if self.supervisor.engine.identity().is_ok() { "enabled" } else { "setup_needed" },"formats":["pdf"],"layouts":["report-a4-v1"],"max_pages":20,"download_concurrency":2,"download_timeout_seconds":30})
+        serde_json::json!({"status":if !self.enabled { "disabled" } else if self.supervisor.admitting() && self.supervisor.engine.identity().is_ok() { "enabled" } else { "setup_needed" },"formats":["pdf"],"layouts":["report-a4-v1"],"max_pages":20,"download_concurrency":2,"download_timeout_seconds":30})
     }
     pub async fn accept(
         &self,
@@ -56,6 +62,9 @@ impl DocumentDeliveryService {
                 return Err(AccessError::conflict());
             }
             return Ok(DocumentExportView::from(&record));
+        }
+        if !self.enabled {
+            return Err(AccessError::new("setup_needed", 503, false));
         }
         if !self.supervisor.admitting() {
             return Err(AccessError::unavailable());

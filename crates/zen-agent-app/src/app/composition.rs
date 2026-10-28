@@ -207,6 +207,14 @@ pub(crate) struct RuntimeOptions {
     pub result_admission: Option<crate::mobile_access::dispatch::ResultAdmissionConfig>,
     pub readonly_git_runtime: Option<Arc<super::readonly_git_runtime::ReadonlyGitRuntime>>,
     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
+    pub production_docker_runtime: Option<
+        Arc<
+            zen_agent_adapters::DockerSandboxRuntime<
+                zen_agent_adapters::ProcessDockerCliTransport,
+                zen_agent_adapters::EmptyProductionDockerActivationEnvironmentProvider,
+            >,
+        >,
+    >,
     pub sandbox_readiness_provider: Arc<crate::readiness::snapshot::SandboxReadinessProvider>,
     pub scoped_approval_handoff: Option<Arc<ScopedApprovalHandoff>>,
     pub constrained_process_descriptor: Option<Arc<ConstrainedProcessDescriptor>>,

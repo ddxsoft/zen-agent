@@ -569,6 +569,58 @@ where
         &self.service_instance
     }
 
+    /// Register another fixed image in this already-recovered service namespace.
+    /// It shares endpoint, environment identity, root and generation, so the
+    /// original startup reconciler also owns all of its future persisted claims.
+    /// Never rescan the namespace here: the original runtime may already be live.
+    pub async fn for_fixed_image(
+        &self,
+        config: DockerSandboxProfileConfig,
+    ) -> Result<Self, SandboxRuntimeError> {
+        self.require_admission_ready()?;
+        if config.control != self.config.control {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ExecutionPlanStale,
+            ));
+        }
+        let fork = Self::new(
+            config,
+            self.service_root.clone(),
+            self.generation,
+            self.transport.clone(),
+            self.environment_provider.clone(),
+        )?;
+        let attestation = zen_agent_ports::SandboxRuntimePort::probe(
+            &fork,
+            SandboxProbeRequest {
+                backend: BackendKind::Docker,
+                required_controls: CapabilitySet::new([]),
+            },
+        )
+        .await
+        .map_err(|error| {
+            quarantine_canary_cleanup_failure(&self.breaker, &error);
+            error
+        })?;
+        self.require_admission_ready()?;
+        if fork.service_instance != self.service_instance
+            || fork.environment_provider_digest != self.environment_provider_digest
+        {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ExecutionPlanStale,
+            ));
+        }
+        // This fresh in-memory adapter owns no pre-existing claims. Their full
+        // namespace reconciliation was completed by `self` before registration.
+        fork.complete_startup_reconciliation(
+            attestation,
+            BTreeSet::new(),
+            BTreeSet::new(),
+            BTreeSet::new(),
+        )?;
+        Ok(fork)
+    }
+
     pub fn health(&self) -> BackendHealth {
         self.breaker.health()
     }

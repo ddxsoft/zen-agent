@@ -27,6 +27,7 @@ use zen_agent_app::{
 };
 use zen_agent_domain::mobile_access::OwnerKey;
 use zen_agent_http::HttpState;
+use zen_agent_ports::document_delivery::DocumentExportStorePort;
 use zen_agent_ports::mobile_access::{AccessStorePort, BindingRegistryPort, OwnerStatusPort};
 use zen_agent_ports::mobile_outputs::OutputStorePort;
 
@@ -103,6 +104,7 @@ pub struct ServiceComposition {
     store: Option<Arc<SqliteAccessStore>>,
     owner: Option<OwnerKey>,
     grace: Duration,
+    deadline: std::sync::Mutex<Option<tokio::time::Instant>>,
     cleanup_stop: CancellationToken,
     cleanup: Option<tokio::task::JoinHandle<()>>,
     _profile_owner: ProfileOwner,
@@ -110,13 +112,29 @@ pub struct ServiceComposition {
 impl ServiceComposition {
     pub async fn new(config: ResolvedServiceConfig) -> Result<Self> {
         let owner = ProfileOwner::acquire(&config.profile_dir)?;
+        let store = Self::prepare_access_store(&config).await?;
         let grpc = ControlPlaneGrpc::new(&config).await?;
-        Self::from_grpc(&config, grpc, owner).await
+        Self::from_grpc(&config, grpc, owner, store).await
+    }
+    pub(crate) async fn prepare_access_store(
+        config: &ResolvedServiceConfig,
+    ) -> Result<Option<Arc<SqliteAccessStore>>> {
+        if let Some(c) = &config.mobile_http {
+            if let Some(parent) = c.access_database_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            Ok(Some(Arc::new(
+                SqliteAccessStore::connect(&c.access_database_path).await?,
+            )))
+        } else {
+            Ok(None)
+        }
     }
     pub(crate) async fn from_grpc(
         config: &ResolvedServiceConfig,
         grpc: ControlPlaneGrpc,
         profile_owner: ProfileOwner,
+        prepared_store: Option<Arc<SqliteAccessStore>>,
     ) -> Result<Self> {
         let stop = CancellationToken::new();
         let mut result = Self {
@@ -126,6 +144,7 @@ impl ServiceComposition {
             store: None,
             owner: None,
             grace: Duration::from_secs(30),
+            deadline: std::sync::Mutex::new(None),
             cleanup_stop: stop.clone(),
             cleanup: None,
             _profile_owner: profile_owner,
@@ -178,11 +197,14 @@ impl ServiceComposition {
             // Fail closed on invalid/disabled membership before publishing readiness.
             let oidc = OidcVerifier::new(identity_config(&c.identity_file)?)?;
             anyhow::ensure!(oidc.is_enabled(&setup.owner).await?, "member_disabled");
-            if let Some(parent) = c.access_database_path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let store = Arc::new(SqliteAccessStore::connect(&c.access_database_path).await?);
+            let store = prepared_store.context("missing prepared access store")?;
             recover_access_outputs(store.as_ref(), &setup.owner).await?;
+            let document_blocked = crate::document_delivery::recover(
+                store.as_ref(),
+                &setup.owner,
+                &result.grpc.shared_app(),
+            )
+            .await?;
             let mobile = MobileAccessService::new(
                 MobileAccessConfig {
                     workspace_id: setup.owner.instance_id().into(),
@@ -214,7 +236,15 @@ impl ServiceComposition {
             } else {
                 mobile
             };
-            let mobile = Arc::new(mobile);
+            let documents = crate::document_delivery::assemble(
+                c.document_delivery.as_ref(),
+                &mobile,
+                store.clone(),
+                &setup.owner,
+                document_blocked,
+            )
+            .await;
+            let mobile = Arc::new(mobile.with_documents(documents));
             let state = HttpState::new(mobile.clone());
             state.set_ready(false);
             let cleanup_store = store.clone();
@@ -225,6 +255,7 @@ impl ServiceComposition {
                 loop {
                     tokio::select! { biased; _=stop.cancelled()=>break, _=ticks.tick()=>{
                         if let Err(error)=cleanup_store.cleanup_expired(&cleanup_owner,time::OffsetDateTime::now_utc(),100).await { tracing::warn!(code=%error.code,"access receipt cleanup failed"); }
+                        if let Err(error)=cleanup_store.reconcile(&cleanup_owner).await { tracing::warn!(code=%error.code,"document retention cleanup failed"); }
                     } }
                 }
             }));
@@ -251,6 +282,7 @@ impl ServiceComposition {
         }
     }
     pub(crate) fn stop_ingress(&self) {
+        self.shutdown_deadline();
         if let Some(gate) = self.grpc.shared_app().tool_execution_gate() {
             gate.close();
         }
@@ -258,17 +290,34 @@ impl ServiceComposition {
             s.set_ready(false);
         }
         if let Some(m) = &self.mobile {
+            if let Ok(documents) = m.documents() {
+                documents.supervisor().request_stop();
+            }
             m.remote_sessions().supervisor().close();
             m.events().close();
         }
         self.cleanup_stop.cancel();
     }
-    pub(crate) fn grace(&self) -> Duration {
-        self.grace
+    pub(crate) fn shutdown_deadline(&self) -> tokio::time::Instant {
+        *self
+            .deadline
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get_or_insert_with(|| tokio::time::Instant::now() + self.grace)
     }
     pub(crate) async fn drain_mobile(&self) -> Result<()> {
         self.stop_ingress();
+        let deadline = self.shutdown_deadline();
         let (Some(m), Some(store), Some(owner)) = (&self.mobile, &self.store, &self.owner) else {
+            match tokio::time::timeout_at(
+                deadline,
+                self.grpc.shared_app().close_mcp_process_sessions(),
+            )
+            .await
+            {
+                Ok(result) => result?,
+                Err(_) => tracing::warn!(reason_code = "mcp.shutdown.timeout"),
+            }
             return Ok(());
         };
         // Request actual core cancellation, then keep supervising until completion or the deadline.
@@ -288,15 +337,27 @@ impl ServiceComposition {
                 });
             }
         }
-        let _ = tokio::time::timeout(self.grace, async {
+        let remote = async {
             m.events().drain().await;
             m.remote_sessions().supervisor().drain().await;
             while cancels.join_next().await.is_some() {}
             if let Some(gate) = self.grpc.shared_app().tool_execution_gate() {
                 gate.drain().await;
             }
-        })
-        .await;
+        };
+        let documents = m.documents()?;
+        let app = self.grpc.shared_app();
+        let (_, document_stopped, mcp) = tokio::join!(
+            tokio::time::timeout_at(deadline, remote),
+            crate::document_delivery::stop_documents(store.as_ref(), owner, documents, deadline),
+            tokio::time::timeout_at(deadline, app.close_mcp_process_sessions())
+        );
+        document_stopped?;
+        if let Ok(result) = mcp {
+            result?;
+        } else {
+            tracing::warn!(reason_code = "mcp.shutdown.timeout");
+        }
         // Ending local supervision is not evidence that a remote operation stopped.
         // CAS fences the still-running coordinator so a late completion cannot overwrite uncertainty.
         store.interrupt_current_epoch(owner).await?;
@@ -314,7 +375,6 @@ impl ServiceComposition {
     }
     pub async fn shutdown(mut self) -> Result<()> {
         self.drain_mobile().await?;
-        self.grpc.shared_app().close_mcp_process_sessions().await?;
         self.finish().await
     }
 }

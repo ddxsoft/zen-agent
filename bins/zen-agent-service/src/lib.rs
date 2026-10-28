@@ -1,5 +1,6 @@
 pub mod approval_expiry;
 pub mod config;
+pub mod document_delivery;
 pub mod feishu_callback_bridge;
 pub mod grpc;
 pub mod http;

@@ -7297,6 +7297,7 @@ where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
     let profile_owner = crate::mobile::ProfileOwner::acquire(&config.profile_dir)?;
+    let prepared_access = crate::mobile::ServiceComposition::prepare_access_store(&config).await?;
     let mut grpc = ControlPlaneGrpc::new_with_test_overrides(
         &config,
         feishu_transport_override,
@@ -7305,8 +7306,13 @@ where
     )
     .await?;
     grpc.control_plane_listener = listener.local_addr()?;
-    let mut composition =
-        crate::mobile::ServiceComposition::from_grpc(&config, grpc.clone(), profile_owner).await?;
+    let mut composition = crate::mobile::ServiceComposition::from_grpc(
+        &config,
+        grpc.clone(),
+        profile_owner,
+        prepared_access,
+    )
+    .await?;
     let approval_expiry = ApprovalExpirySupervisor::start(grpc.app.clone()).await?;
     let approval_expiry_stop_for_shutdown = approval_expiry.stop_signal();
     let mut scheduler_runtime = SchedulerRuntimeConfig::try_from(&config.scheduler)?;
@@ -7427,7 +7433,7 @@ where
         }
         _=&mut shutdown => {
             composition.stop_ingress(); stopping.cancel();
-            let deadline=tokio::time::Instant::now()+composition.grace();
+            let deadline=composition.shutdown_deadline();
             let (drain, result)=tokio::join!(composition.drain_mobile(),tokio::time::timeout_at(deadline,&mut server));
             (match result {Ok(r)=>r,Err(_)=>Ok(())},drain)
         }
@@ -7484,15 +7490,6 @@ where
         cleanup_worker
     );
     cleanup_result?;
-    match tokio::time::timeout(
-        StdDuration::from_secs(5),
-        app_for_shutdown_release.close_mcp_process_sessions(),
-    )
-    .await
-    {
-        Ok(result) => result?,
-        Err(_) => tracing::warn!(reason_code = "mcp.shutdown.timeout"),
-    }
     if config.channel_delivery_worker_lease_enabled && delivery_drained {
         let _ = app_for_shutdown_release
             .channel()

@@ -139,11 +139,33 @@ pub struct MobileHttpProfileConfig {
     pub access_database_path: PathBuf,
     #[serde(default)]
     pub output_presets_file: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_delivery: Option<DocumentDeliveryProfileConfig>,
     #[serde(default = "mobile_shutdown_grace")]
     pub shutdown_grace_seconds: u64,
 }
 fn mobile_shutdown_grace() -> u64 {
     30
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DocumentDeliveryProfileConfig {
+    pub enabled: bool,
+    pub engine_lock_file: PathBuf,
+    pub image_id: String,
+}
+impl DocumentDeliveryProfileConfig {
+    pub fn validate(&self) -> Result<()> {
+        if self.enabled
+            && (self.engine_lock_file.as_os_str().is_empty()
+                || self.engine_lock_file.to_string_lossy().contains('\0')
+                || !valid_security_digest(&self.image_id))
+        {
+            anyhow::bail!("document.configuration_invalid");
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -442,6 +464,13 @@ pub enum ResolvedApprovalEnablement {
 
 impl ServiceProfileConfig {
     pub fn validate_security(&self) -> Result<()> {
+        if let Some(document) = self
+            .mobile_http
+            .as_ref()
+            .and_then(|m| m.document_delivery.as_ref())
+        {
+            document.validate()?;
+        }
         if let Some(web) = &self.web_retrieval {
             web.validate()?;
         }
@@ -698,7 +727,13 @@ fn validate_docker_image_identity(
         .rsplit_once('@')
         .map(|(_, digest)| digest)
         .unwrap_or_default();
-    if configured_manifest != identity.manifest_digest {
+    let local_image = valid_security_digest(image);
+    if (local_image
+        && (image != identity.manifest_digest
+            || image != identity.config_digest
+            || identity.index_digest.is_some()))
+        || (!local_image && configured_manifest != identity.manifest_digest)
+    {
         anyhow::bail!("Docker image manifest identity does not match image reference");
     }
     if !Path::new(&identity.metadata_path).is_absolute()
@@ -762,6 +797,9 @@ fn checked_mib(value: u64) -> Result<u64> {
 }
 
 fn immutable_image_reference(value: &str) -> bool {
+    if valid_security_digest(value) {
+        return true;
+    }
     let Some((name, digest)) = value.rsplit_once("@sha256:") else {
         return false;
     };

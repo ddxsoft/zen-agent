@@ -45,6 +45,27 @@ impl DocumentExecutionStaging {
 pub fn document_workload_digest(workload: &Path, worker_sha256: &str) -> Result<String> {
     document_workload_files(workload, worker_sha256, None)
 }
+/// Read only a pinned, regular lock file, including stable size and identity.
+pub fn read_document_engine_lock(path: &Path) -> Result<Vec<u8>> {
+    let pin = PinnedWorkspace::open(
+        path.parent()
+            .ok_or_else(|| anyhow::anyhow!("document.setup_needed"))?,
+    )?;
+    let mut file = pin.open_regular(
+        pin.root(),
+        Path::new(
+            path.file_name()
+                .ok_or_else(|| anyhow::anyhow!("document.setup_needed"))?,
+        ),
+    )?;
+    let size = file.observation().size;
+    ensure!(size > 0 && size <= 65536, "document.setup_needed");
+    let mut bytes = Vec::new();
+    file.file_mut().take(size + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 == size, "document.setup_needed");
+    file.verify_unchanged()?;
+    Ok(bytes)
+}
 fn document_workload_files(
     source: &Path,
     worker_sha256: &str,

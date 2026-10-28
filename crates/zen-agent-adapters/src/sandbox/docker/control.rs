@@ -575,6 +575,24 @@ pub fn parse_docker_image_identity(
         serde_json::from_slice(manifest_bytes).map_err(|_| image_stale())?;
     let expected_repo = config.image.clone();
     let expected_platform = config.image_identity.platform.clone();
+    // A full local image ID is already its immutable config digest. Repository
+    // references retain the existing RepoDigests check; tags never qualify.
+    let local_image = expected_repo.strip_prefix("sha256:").is_some_and(|s| {
+        s.len() == 64
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    });
+    let reference_matches = if local_image {
+        expected_repo == image.id
+            && expected_repo == manifest.manifest_digest
+            && expected_repo == manifest.config_digest
+            && manifest.index_digest.is_none()
+    } else {
+        image
+            .repo_digests
+            .iter()
+            .any(|value| value == &expected_repo)
+    };
     if manifest_hash != config.image_identity.metadata_sha256
         || manifest.schema_revision != "v0.20.0-image-identity-v1"
         || manifest.image != expected_repo
@@ -583,10 +601,7 @@ pub fn parse_docker_image_identity(
         || manifest.manifest_digest != config.image_identity.manifest_digest
         || manifest.config_digest != config.image_identity.config_digest
         || image.id != config.image_identity.config_digest
-        || !image
-            .repo_digests
-            .iter()
-            .any(|value| value == &expected_repo)
+        || !reference_matches
         || format!("{}/{}", image.os, image.architecture) != expected_platform
         || image.config.healthcheck.is_some()
         || image.config.volumes.is_some()

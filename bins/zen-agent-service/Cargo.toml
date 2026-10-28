@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 axum.workspace = true
 tokio-util.workspace = true
 zen-agent-http = { path = "../../crates/zen-agent-http" }

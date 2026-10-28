@@ -81,6 +81,7 @@ pub struct ResolvedMobileHttpConfig {
     pub bindings_root: PathBuf,
     pub access_database_path: PathBuf,
     pub output_presets_file: Option<PathBuf>,
+    pub document_delivery: Option<zen_agent_core::DocumentDeliveryProfileConfig>,
     pub shutdown_grace_seconds: u64,
 }
 fn resolve_mobile_http(
@@ -112,6 +113,11 @@ fn resolve_mobile_http(
         bindings_root: path(&p.bindings_root),
         access_database_path: path(&p.access_database_path),
         output_presets_file: p.output_presets_file.as_ref().map(|p| path(p)),
+        document_delivery: p.document_delivery.as_ref().map(|d| {
+            let mut d = d.clone();
+            d.engine_lock_file = path(&d.engine_lock_file);
+            d
+        }),
         shutdown_grace_seconds: p.shutdown_grace_seconds,
     }))
 }

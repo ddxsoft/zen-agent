@@ -994,9 +994,10 @@ impl RuntimeBuilder {
                 environment,
             )?
         };
+        let runtime = Arc::new(runtime);
         let bridge = match install_recovered_bridge(
             authority.clone(),
-            Arc::new(runtime),
+            runtime.clone(),
             output_broker,
         )
         .await
@@ -1064,6 +1065,7 @@ impl RuntimeBuilder {
             }
         }
         readiness_provider.replace(readiness);
+        runtime_options.production_docker_runtime = Some(runtime);
         let git_registration = self.config.readonly_git_workload.clone().or_else(|| {
             config.sandbox.readonly_git.as_ref().and_then(|workload| {
                 zen_agent_domain::SecurityDigest::parse(workload.worker_sha256.clone())

@@ -74,6 +74,48 @@ fn config(cli: &Path, metadata: &Path) -> DockerSandboxProfileConfig {
     }
 }
 
+#[test]
+fn full_local_image_id_requires_equal_config_and_manifest_identity() {
+    let root = tempfile::tempdir().unwrap();
+    let mut profile = config(
+        &std::env::current_exe().unwrap(),
+        &root.path().join("identity.json"),
+    );
+    let id = format!("sha256:{}", "c".repeat(64));
+    profile.image = id.clone();
+    profile.image_identity.manifest_digest = id.clone();
+    profile.image_identity.config_digest = id.clone();
+    let identity=serde_json::to_vec(&serde_json::json!({"schema_revision":"v0.20.0-image-identity-v1","image":id,"platform":"linux/amd64","index_digest":null,"manifest_digest":id,"config_digest":id})).unwrap();
+    profile.image_identity.metadata_sha256 = format!("{:x}", Sha256::digest(&identity));
+    let image = serde_json::json!({"Id":id,"RepoDigests":[],"Os":"linux","Architecture":"amd64","Config":{"Healthcheck":null,"Volumes":null}});
+    profile
+        .validate()
+        .expect("complete local image ID is immutable");
+    parse_docker_image_identity(&serde_json::to_vec(&image).unwrap(), &identity, &profile)
+        .expect("exact locally pinned image accepted");
+    profile.image_identity.manifest_digest = format!("sha256:{}", "a".repeat(64));
+    assert!(profile.validate().is_err());
+    profile.image_identity.manifest_digest = id.clone();
+    profile.image_identity.index_digest = Some(id.clone());
+    assert!(profile.validate().is_err());
+    profile.image_identity.index_digest = None;
+    for bad in [
+        "latest".into(),
+        "sha256:1234".into(),
+        format!("sha256:{}", "C".repeat(64)),
+    ] {
+        profile.image = bad;
+        assert!(profile.validate().is_err());
+    }
+    profile.image = id;
+    let mut wrong = image;
+    wrong["Id"] = serde_json::json!(format!("sha256:{}", "d".repeat(64)));
+    assert!(
+        parse_docker_image_identity(&serde_json::to_vec(&wrong).unwrap(), &identity, &profile)
+            .is_err()
+    );
+}
+
 const CANARY_ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 #[derive(Clone, Copy)]

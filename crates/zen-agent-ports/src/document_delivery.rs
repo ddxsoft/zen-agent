@@ -45,6 +45,8 @@ pub trait DocumentExportStorePort: Send + Sync {
     ) -> AccessResult<Vec<u8>>;
     async fn delete_terminal(&self, owner: &OwnerKey, id: &str) -> AccessResult<()>;
     async fn reconcile(&self, owner: &OwnerKey) -> AccessResult<usize>;
+    async fn recovery_records(&self, owner: &OwnerKey) -> AccessResult<Vec<DocumentExportRecord>>;
+    async fn interrupt_document_epoch(&self, owner: &OwnerKey) -> AccessResult<usize>;
 }
 #[async_trait]
 pub trait DocumentEnginePort: Send + Sync {

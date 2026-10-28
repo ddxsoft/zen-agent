@@ -136,6 +136,9 @@ impl DocumentDeliverySupervisor {
             }
         }
     }
+    pub fn block_execution(&self) {
+        self.blocked.store(true, Ordering::Release);
+    }
     pub async fn drain(&self, deadline: tokio::time::Instant) -> bool {
         loop {
             let notified = self.changed.notified();

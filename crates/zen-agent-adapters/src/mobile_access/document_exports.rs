@@ -472,4 +472,36 @@ impl DocumentExportStorePort for SqliteAccessStore {
         tx.commit().await.map_err(db_error)?;
         Ok(count)
     }
+    async fn recovery_records(&self, owner: &OwnerKey) -> AccessResult<Vec<DocumentExportRecord>> {
+        let rows=sqlx::query("SELECT * FROM document_exports WHERE owner=? AND phase='interrupted' ORDER BY seq LIMIT 33").bind(owner_key(owner)).fetch_all(&self.pool).await.map_err(db_error)?;
+        if rows.len() > 32 {
+            return Err(AccessError::unavailable());
+        }
+        rows.iter().map(|r| record(r, owner)).collect()
+    }
+    async fn interrupt_document_epoch(&self, owner: &OwnerKey) -> AccessResult<usize> {
+        let mut tx = self.transaction().await?;
+        let rows=sqlx::query("SELECT * FROM document_exports WHERE owner=? AND phase IN ('queued','awaiting_approval','exporting','rendering') LIMIT 5").bind(owner_key(owner)).fetch_all(&mut *tx).await.map_err(db_error)?;
+        if rows.len() > 4 {
+            return Err(AccessError::unavailable());
+        }
+        let mut count = 0;
+        for row in &rows {
+            let mut r = record(row, owner)?;
+            if r.execution_epoch != self.epoch() {
+                continue;
+            }
+            let expected = r.record_revision;
+            r.phase = DocumentExportPhase::Interrupted;
+            r.execution_blocked = true;
+            r.cancel_requested = true;
+            r.error_code = Some("export_shutdown_uncertain".into());
+            r.updated_at = self.now();
+            stages(&mut r);
+            write(&mut tx, &mut r, expected).await?;
+            count += 1;
+        }
+        tx.commit().await.map_err(db_error)?;
+        Ok(count)
+    }
 }
