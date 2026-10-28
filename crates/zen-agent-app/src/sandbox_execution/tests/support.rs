@@ -74,6 +74,7 @@ pub(crate) struct RecordingApprovalAuthorityStore {
     recovery_pages: Mutex<VecDeque<Script<Vec<zen_agent_domain::ExecutionIntentRecord>>>>,
     live_output_bindings: Mutex<Vec<PendingBrokeredOutputBinding>>,
     executions: Mutex<VecDeque<Script<Option<zen_agent_domain::ExecutionIntentRecord>>>>,
+    scoped_requests: Mutex<VecDeque<Script<Option<ScopedApprovalRequestRecord>>>>,
 }
 
 impl RecordingApprovalAuthorityStore {
@@ -96,6 +97,7 @@ impl RecordingApprovalAuthorityStore {
             recovery_pages: Mutex::new(VecDeque::new()),
             live_output_bindings: Mutex::new(Vec::new()),
             executions: Mutex::new(VecDeque::new()),
+            scoped_requests: Mutex::new(VecDeque::new()),
         })
     }
 
@@ -116,6 +118,14 @@ impl RecordingApprovalAuthorityStore {
 
     pub(crate) fn calls(&self) -> Vec<StoreCall> {
         self.calls.lock().unwrap().clone()
+    }
+    pub(crate) fn with_scoped_request(
+        mut self: Arc<Self>,
+        record: Option<ScopedApprovalRequestRecord>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self).unwrap().scoped_requests =
+            Mutex::new(vec![Script::Value(record)].into());
+        self
     }
 
     pub(crate) fn with_live_output_bindings(
@@ -191,7 +201,7 @@ impl ApprovalAuthorityStorePort for RecordingApprovalAuthorityStore {
         &self,
         _: &ScopedApprovalRequestId,
     ) -> Result<Option<ScopedApprovalRequestRecord>> {
-        Err(anyhow!("unexpected get_scoped_request call"))
+        pop(&self.scoped_requests, "get_scoped_request")
     }
     async fn decide_scoped_request(
         &self,
@@ -606,8 +616,12 @@ fn fixture_with_execution_mode_and_operation(
         Vec::new(),
     )
     .unwrap();
-    let argv = ["/usr/bin/bash", "-lc", "exit 0"];
-    let plan = SandboxExecutionPlan::new(SandboxExecutionPlanInput {
+    let argv: Vec<&str> = if operation == ProcessOperationKind::DocumentRender {
+        vec!["/.zen-bundle/zen-agent-document-worker"]
+    } else {
+        vec!["/usr/bin/bash", "-lc", "exit 0"]
+    };
+    let mut plan_input = SandboxExecutionPlanInput {
         execution_id: execution_id.clone(),
         schema_revision: 1,
         policy_revision: "policy-v1".to_owned(),
@@ -650,8 +664,44 @@ fn fixture_with_execution_mode_and_operation(
         approval_mode: ApprovalMode::ApproveOnce,
         legal_approval_scopes: [ApprovalScope::Once].into_iter().collect(),
         required_controls: controls(),
-    })
-    .unwrap();
+    };
+    if operation == ProcessOperationKind::DocumentRender {
+        plan_input.origin = ExecutionOrigin::RemoteHttp;
+        plan_input.tool_name = "document.export".into();
+        plan_input.policy_revision =
+            zen_agent_domain::document_delivery::DOCUMENT_EXECUTION_POLICY.into();
+        plan_input.session_id = uuid::Uuid::new_v4().to_string();
+        plan_input.task_id = uuid::Uuid::new_v4().to_string();
+        plan_input.authorization_root = binding("/private/export", 'a');
+        plan_input.working_directory = binding("/private/export/input", 'b');
+        plan_input.executable = binding("/private/export/workload/zen-agent-document-worker", 'c');
+        plan_input.inputs = vec![binding("/private/export/input/report.json", 'd')];
+        plan_input.mounts = vec![
+            MountRule::new(
+                plan_input.working_directory.clone(),
+                "/input",
+                MountAccess::ReadOnly,
+                None,
+                None,
+            )
+            .unwrap(),
+            MountRule::new(
+                plan_input.authorization_root.clone(),
+                "/output",
+                MountAccess::ReadWrite,
+                Some(16 * 1024 * 1024),
+                Some(22),
+            )
+            .unwrap(),
+        ];
+        plan_input.risk = RiskAssessment::new(
+            [RiskClass::Read, RiskClass::ProcessExecute],
+            ["sandbox.document_render"],
+        )
+        .unwrap();
+        plan_input.resources = zen_agent_domain::document_delivery::document_resource_limits();
+    }
+    let plan = SandboxExecutionPlan::new(plan_input).unwrap();
     let exec = SandboxExecRequest::new(
         argv.iter().map(|value| (*value).to_owned()).collect(),
         Vec::new(),

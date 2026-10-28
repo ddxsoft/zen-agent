@@ -665,6 +665,10 @@ where
             if plan.process().operation == zen_agent_domain::ProcessOperationKind::ReadonlyGitQuery
             {
                 crate::tools::READONLY_GIT_EXECUTION_VIEW_BYTES
+            } else if plan.process().operation
+                == zen_agent_domain::ProcessOperationKind::DocumentRender
+            {
+                zen_agent_domain::document_delivery::DOCUMENT_EXECUTION_VIEW_MAX
             } else {
                 plan.resources().max_input_bytes()
             },

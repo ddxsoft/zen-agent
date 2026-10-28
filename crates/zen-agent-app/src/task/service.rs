@@ -519,6 +519,9 @@ where
             })
             .await?;
 
+        if resolution.document_export {
+            return Ok(approval_response_result(&resolution, &resolution.task));
+        }
         if resolution.approval_state == "APPROVED"
             && (resolution.policy_tool_action.is_some()
                 || resolution.scoped_process_continuation.is_some()

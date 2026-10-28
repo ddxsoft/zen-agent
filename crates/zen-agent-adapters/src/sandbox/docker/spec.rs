@@ -113,6 +113,7 @@ pub struct DockerPreparedSpecInput {
     control_root: PathBuf,
     allow_children: bool,
     readonly_git: bool,
+    document_render: bool,
     resource_limits: Option<ResourceLimits>,
     output_bind: Option<PathBuf>,
 }
@@ -171,6 +172,7 @@ impl DockerPreparedSpecInput {
             control_root: control_root.to_path_buf(),
             allow_children,
             readonly_git: false,
+            document_render: false,
             resource_limits: None,
             output_bind: None,
         })
@@ -206,6 +208,31 @@ impl DockerPreparedSpecInput {
         self.workspace_root = canonical;
         self.readonly_git = true;
         Ok(self)
+    }
+
+    pub(crate) fn with_document_input(mut self, input: &Path) -> Result<Self, SandboxRuntimeError> {
+        let root = std::fs::canonicalize(&self.snapshot_root).map_err(|_| capability_mismatch())?;
+        let canonical = std::fs::canonicalize(input).map_err(|_| capability_mismatch())?;
+        if canonical != root.join("input") || !safe_mount_root(&canonical) {
+            return Err(capability_mismatch());
+        }
+        let entries = std::fs::read_dir(&canonical)
+            .map_err(|_| capability_mismatch())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| capability_mismatch())?;
+        if entries.len() != 1 || entries[0].file_name() != "report.json" {
+            return Err(capability_mismatch());
+        }
+        self.workspace_root = canonical;
+        self.document_render = true;
+        Ok(self)
+    }
+    pub(crate) fn workspace_target(&self) -> &'static str {
+        if self.document_render {
+            "/input"
+        } else {
+            "/workspace"
+        }
     }
 
     /// Docker 28 `docker cp` reads the container rootfs and misses files written
@@ -373,7 +400,7 @@ pub fn build_docker_create_invocation(
             config.inode_limits.scratch
         ),
         output_mount,
-        bind_mount(&input.workspace_root, "/workspace")?,
+        bind_mount(&input.workspace_root, input.workspace_target())?,
         bind_mount(&input.bundle_root, "/.zen-bundle")?,
         bind_mount(&input.control_root.join("hosts"), "/etc/hosts")?,
         bind_mount(&input.control_root.join("hostname"), "/etc/hostname")?,

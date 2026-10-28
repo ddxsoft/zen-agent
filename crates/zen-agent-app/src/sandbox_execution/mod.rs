@@ -1,5 +1,6 @@
 mod contracts;
 mod coordinator;
+pub mod document_export;
 mod output_broker;
 mod recovery;
 

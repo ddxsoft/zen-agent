@@ -91,6 +91,52 @@ unsafe extern "system" {
 
 struct OwnedHandle(HANDLE);
 
+pub(super) fn read_candidate_file(
+    service_root: &Path,
+    candidate: &Path,
+    name: &str,
+    max: u64,
+) -> Result<Vec<u8>, SandboxRuntimeError> {
+    let relative = candidate
+        .join(name)
+        .strip_prefix(service_root)
+        .map_err(|_| escape())?
+        .to_owned();
+    let (parents, leaf) = components(relative.to_str().ok_or_else(escape)?)?;
+    let root = open_absolute_directory_with_access_and_share(
+        service_root,
+        GENERIC_READ | SYNCHRONIZE,
+        FILE_SHARE_READ,
+    )?;
+    let parent = walk_directories_with_access_and_share(
+        root,
+        &parents,
+        GENERIC_READ | SYNCHRONIZE,
+        FILE_SHARE_READ,
+    )?;
+    let handle = nt_open_relative_with_share(
+        parent.0,
+        leaf,
+        FILE_OPEN,
+        FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT_NT | FILE_SYNCHRONOUS_IO_NONALERT,
+        GENERIC_READ | SYNCHRONIZE,
+        FILE_SHARE_READ,
+    )?;
+    require_no_reparse(handle.0)?;
+    require_regular_single_link(handle.0)?;
+    let mut file = unsafe { File::from_raw_handle(handle.0 as _) };
+    std::mem::forget(handle);
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| changed())?;
+    if bytes.len() as u64 > max {
+        return Err(error(SandboxErrorCode::OutputLimitExceeded));
+    }
+    Ok(bytes)
+}
+
 impl Drop for OwnedHandle {
     fn drop(&mut self) {
         unsafe { CloseHandle(self.0) };

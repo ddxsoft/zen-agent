@@ -11,6 +11,23 @@ use uuid::Uuid;
 
 pub const DOCUMENT_BUNDLE_MAX: u64 = 16 * 1024 * 1024;
 pub const DOCUMENT_STORAGE_MAX: u64 = 256 * 1024 * 1024;
+pub const DOCUMENT_EXECUTION_VIEW_MAX: u64 = 32 * 1024 * 1024;
+pub const DOCUMENT_EXECUTION_POLICY: &str = "v0.22.2-document-delivery-v1";
+pub fn document_resource_limits() -> crate::ResourceLimits {
+    crate::ResourceLimits::new(
+        1000,
+        512 * 1024 * 1024,
+        64,
+        32 * 1024 * 1024,
+        1024 * 1024,
+        32 * 1024 * 1024,
+        DOCUMENT_BUNDLE_MAX,
+        30_000,
+        65_536,
+        65_536,
+    )
+    .expect("fixed document budgets satisfy hard limits")
+}
 pub fn document_sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }

@@ -20,6 +20,39 @@ const RESOLVE_BENEATH: u64 = 0x08;
 const SAFE_RESOLVE: u64 =
     RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV;
 
+pub(super) fn read_candidate_file(
+    service_root: &Path,
+    candidate: &Path,
+    name: &str,
+    max: u64,
+) -> Result<Vec<u8>, SandboxRuntimeError> {
+    let relative = candidate
+        .join(name)
+        .strip_prefix(service_root)
+        .map_err(|_| escape())?
+        .to_owned();
+    let (parents, leaf) = components(relative.to_str().ok_or_else(escape)?)?;
+    let parent = walk_directories(open_absolute_directory(service_root)?, &parents)?;
+    let handle = openat2_component(
+        parent.as_raw_fd(),
+        leaf,
+        libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        0,
+    )?;
+    require_regular_single_link(handle.as_raw_fd())?;
+    let mut file = File::from(handle);
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| changed())?;
+    require_regular_single_link(file.as_raw_fd())?;
+    if bytes.len() as u64 > max {
+        return Err(error(SandboxErrorCode::OutputLimitExceeded));
+    }
+    Ok(bytes)
+}
+
 #[repr(C)]
 struct OpenHow {
     flags: u64,

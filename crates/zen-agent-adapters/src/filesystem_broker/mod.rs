@@ -133,10 +133,15 @@ impl FilesystemWorkspaceOutputBroker {
                         max_bytes: source_limit,
                     });
                 }
-                Ok(_) => {
+                Ok(metadata) => {
                     // The approved ceiling bounds the preimage. The replacement
                     // can be smaller than the file already in the workspace.
-                    let preimage_limit = candidate.max_total_bytes().max(source_limit);
+                    // Reserve this file's bounded preimage, not the entire bundle
+                    // ceiling for every replacement in a multi-file plan.
+                    let preimage_limit = metadata.len().max(source_limit);
+                    if preimage_limit > candidate.max_total_bytes() {
+                        return Err(changed());
+                    }
                     let expected_target = self.capture_workspace_file(
                         workspace_root,
                         &relative_path,
@@ -273,6 +278,60 @@ impl FilesystemWorkspaceOutputBroker {
             .join("docker")
             .join(execution_id.to_string())
             .join("output.staging")
+    }
+
+    pub(crate) async fn read_document_files(
+        &self,
+        candidate: &BrokeredOutputCandidateEvidence,
+    ) -> Result<BTreeMap<String, Vec<u8>>, SandboxRuntimeError> {
+        if candidate.max_entries() > 4096
+            || candidate.max_total_bytes()
+                > zen_agent_domain::document_delivery::DOCUMENT_BUNDLE_MAX
+        {
+            return Err(changed());
+        }
+        let preview = self.preview(candidate).await?;
+        if preview.entries().len() > 22 {
+            return Err(changed());
+        }
+        let root = self.candidate_root(candidate.source_execution_id());
+        let mut files = BTreeMap::new();
+        let mut total = 0u64;
+        for entry in preview.entries() {
+            let name = entry.relative_path();
+            let limit = match name {
+                "manifest.json" => 65536,
+                "report.pdf" => 8 * 1024 * 1024,
+                _ if (1..=20).any(|page| name == format!("page-{page:03}.png")) => 1024 * 1024,
+                _ => return Err(changed()),
+            };
+            if entry.bytes() == 0 || entry.bytes() > limit {
+                return Err(changed());
+            }
+            let bytes = platform::read_candidate_file(&self.service_root, &root, name, limit)?;
+            total = total.checked_add(bytes.len() as u64).ok_or_else(changed)?;
+            if bytes.len() as u64 != entry.bytes()
+                || SecurityDigest::parse(format!(
+                    "sha256:{}",
+                    zen_agent_domain::document_delivery::document_sha256(&bytes)
+                ))
+                .map_err(|_| changed())?
+                    != *entry.source_digest()
+                || total > candidate.max_total_bytes()
+            {
+                return Err(changed());
+            }
+            files.insert(name.to_owned(), bytes);
+        }
+        if self.capture_candidate(
+            candidate.source_execution_id(),
+            candidate.max_entries(),
+            candidate.max_total_bytes(),
+        )? != *candidate
+        {
+            return Err(changed());
+        }
+        Ok(files)
     }
 }
 

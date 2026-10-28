@@ -231,8 +231,16 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
         let wall_clock_ms = plan.resources().wall_clock_ms();
         let output_limits = DockerOutputLimits::new(
             plan.resources().output_root_bytes(),
-            u32::try_from(profile.inode_limits.output).map_err(|_| capability_mismatch())?,
-            profile.snapshot_max_entries,
+            if plan.process().operation == zen_agent_domain::ProcessOperationKind::DocumentRender {
+                22
+            } else {
+                u32::try_from(profile.inode_limits.output).map_err(|_| capability_mismatch())?
+            },
+            if plan.process().operation == zen_agent_domain::ProcessOperationKind::DocumentRender {
+                22
+            } else {
+                profile.snapshot_max_entries
+            },
         )?;
         let output_requested = plan
             .mounts()
@@ -254,6 +262,9 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
         .with_resource_limits(plan.resources().clone())?;
         if let Some(repository) = repository_projection {
             input = input.with_readonly_git_repository(&repository)?;
+        }
+        if plan.process().operation == zen_agent_domain::ProcessOperationKind::DocumentRender {
+            input = input.with_document_input(&snapshot.root().join("input"))?;
         }
         if output_requested {
             input = input.with_output_bind(snapshot.prepare_output_bind()?)?;
@@ -404,6 +415,13 @@ fn project_workspace_path(
     plan: &SandboxExecutionPlan,
     source: &str,
 ) -> Result<String, SandboxRuntimeError> {
+    if plan.process().operation == zen_agent_domain::ProcessOperationKind::DocumentRender {
+        let input = document_input_directory(plan)?;
+        if std::fs::canonicalize(source).map_err(|_| capability_mismatch())? != input {
+            return Err(capability_mismatch());
+        }
+        return Ok("/input".into());
+    }
     if plan.process().operation == zen_agent_domain::ProcessOperationKind::ReadonlyGitQuery {
         let repository = readonly_git_repository(plan)?;
         if std::fs::canonicalize(source).map_err(|_| capability_mismatch())? != repository {
@@ -428,6 +446,9 @@ fn project_workspace_path(
 }
 
 fn validate_workspace_projection(plan: &SandboxExecutionPlan) -> Result<(), SandboxRuntimeError> {
+    if plan.process().operation == zen_agent_domain::ProcessOperationKind::DocumentRender {
+        return document_input_directory(plan).map(|_| ());
+    }
     if plan.process().operation == zen_agent_domain::ProcessOperationKind::ReadonlyGitQuery {
         return readonly_git_repository(plan).map(|_| ());
     }
@@ -469,6 +490,39 @@ fn validate_workspace_projection(plan: &SandboxExecutionPlan) -> Result<(), Sand
         return Err(capability_mismatch());
     }
     Ok(())
+}
+
+fn document_input_directory(
+    plan: &SandboxExecutionPlan,
+) -> Result<std::path::PathBuf, SandboxRuntimeError> {
+    // SandboxExecutionPlan validates the entire closed once-only document contract.
+    let root = std::fs::canonicalize(plan.authorization_root().display_path())
+        .map_err(|_| capability_mismatch())?;
+    let input = std::fs::canonicalize(plan.working_directory().display_path())
+        .map_err(|_| capability_mismatch())?;
+    if input != root.join("input") {
+        return Err(capability_mismatch());
+    }
+    let entries = std::fs::read_dir(&input)
+        .map_err(|_| capability_mismatch())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| capability_mismatch())?;
+    if entries.len() != 1 || entries[0].file_name() != "report.json" {
+        return Err(capability_mismatch());
+    }
+    let metadata =
+        std::fs::symlink_metadata(input.join("report.json")).map_err(|_| capability_mismatch())?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 65_536 {
+        return Err(capability_mismatch());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return Err(capability_mismatch());
+        }
+    }
+    Ok(input)
 }
 
 // Only the closed Git one-shot contract may project a repository subtree.
@@ -814,6 +868,79 @@ pub(super) mod test_support {
             legal_approval_scopes: BTreeSet::from([ApprovalScope::Once]),
             required_controls: attestation.supported_controls().clone(),
         }
+    }
+
+    #[test]
+    fn document_projection_exposes_only_fixed_input_and_never_private_bundle() {
+        let root = tempfile::tempdir().unwrap();
+        write_bundle(&root.path().join("src"));
+        std::fs::create_dir(root.path().join("workload")).unwrap();
+        std::fs::write(
+            root.path().join("workload/zen-agent-document-worker"),
+            elf(),
+        )
+        .unwrap();
+        std::fs::create_dir(root.path().join("input")).unwrap();
+        std::fs::write(root.path().join("input/report.json"), b"{}").unwrap();
+        let mut input = plan_input(root.path(), &attestation());
+        input.origin = ExecutionOrigin::RemoteHttp;
+        input.tool_name = "document.export".into();
+        input.policy_revision =
+            zen_agent_domain::document_delivery::DOCUMENT_EXECUTION_POLICY.into();
+        input.resources = zen_agent_domain::document_delivery::document_resource_limits();
+        input.process.operation = ProcessOperationKind::DocumentRender;
+        input.process.mode = ExecutionMode::OneShot;
+        input.process_session_ttl_seconds = None;
+        input.working_directory = binding(
+            &root.path().join("input"),
+            directory_digest(&root.path().join("input")),
+        );
+        input.executable = binding(
+            &root.path().join("workload/zen-agent-document-worker"),
+            digest_bytes(&elf()),
+        );
+        input.inputs = vec![binding(
+            &root.path().join("input/report.json"),
+            digest_bytes(b"{}"),
+        )];
+        input.request_identity = SandboxRequestIdentity::from_normalized(
+            &["/.zen-bundle/zen-agent-document-worker"],
+            digest_bytes(b""),
+            0,
+        )
+        .unwrap();
+        input.mounts = vec![
+            MountRule::new(
+                input.working_directory.clone(),
+                "/input",
+                MountAccess::ReadOnly,
+                None,
+                None,
+            )
+            .unwrap(),
+            MountRule::new(
+                input.authorization_root.clone(),
+                "/output",
+                MountAccess::ReadWrite,
+                Some(16 * 1024 * 1024),
+                Some(22),
+            )
+            .unwrap(),
+        ];
+        input.risk = RiskAssessment::new(
+            [RiskClass::Read, RiskClass::ProcessExecute],
+            ["sandbox.document_render"],
+        )
+        .unwrap();
+        let plan = SandboxExecutionPlan::new(input).unwrap();
+        super::validate_workspace_projection(&plan).unwrap();
+        assert_eq!(
+            super::project_workspace_path(&plan, plan.working_directory().display_path()).unwrap(),
+            "/input"
+        );
+        assert!(super::project_workspace_path(&plan, root.path().to_str().unwrap()).is_err());
+        std::fs::write(root.path().join("input/extra"), b"secret").unwrap();
+        assert!(super::validate_workspace_projection(&plan).is_err());
     }
 
     #[test]

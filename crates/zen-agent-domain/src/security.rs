@@ -84,6 +84,7 @@ stable_security_enum!(ProcessOperationKind {
     McpStdioServer => "mcp_stdio_server",
     ManagedRuntimeVersionProbe => "managed_runtime_version_probe",
     ReadonlyGitQuery => "readonly_git_query",
+    DocumentRender => "document_render",
     ConstrainedSnapshotBuild => "constrained_snapshot_build",
     ConstrainedSnapshotTest => "constrained_snapshot_test",
 });

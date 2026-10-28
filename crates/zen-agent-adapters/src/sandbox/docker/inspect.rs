@@ -121,7 +121,7 @@ pub fn verify_docker_prepared_inspect(
     ]);
     let mut expected_mounts = BTreeMap::from([
         (
-            "/workspace".to_owned(),
+            input.workspace_target().to_owned(),
             docker_bind_source(input.workspace_root()).map_err(|_| capability_mismatch())?,
         ),
         (

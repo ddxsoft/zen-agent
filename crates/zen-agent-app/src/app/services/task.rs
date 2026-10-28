@@ -519,6 +519,7 @@ impl TaskService {
                     }
                 }
                 return Ok(ApprovalResponseResolution {
+                    document_export: false,
                     turn_context,
                     approval_request_id: approval.approval_request_id.0.to_string(),
                     tool_call_id: approval.tool_call_id,
@@ -622,6 +623,7 @@ impl TaskService {
             });
 
         Ok(ApprovalResponseResolution {
+            document_export: false,
             turn_context,
             approval_request_id: approval.approval_request_id.0.to_string(),
             tool_call_id: approval.tool_call_id,
@@ -647,12 +649,28 @@ impl TaskService {
         input: ApprovalResponseResolutionInput,
         turn_context: Option<crate::session::cancellation::TurnExecutionContext>,
     ) -> Result<ApprovalResponseResolution> {
+        let is_document = record.tool_name == "document.export";
         let task = self
             .deps
             .tasks
             .get_task(&record.task_id)
             .await?
             .ok_or_else(|| anyhow!("task not found for approval request"))?;
+        if is_document {
+            anyhow::ensure!(
+                record.origin == zen_agent_domain::ExecutionOrigin::RemoteHttp
+                    && record.policy_revision
+                        == zen_agent_domain::document_delivery::DOCUMENT_EXECUTION_POLICY
+                    && record.legal_scopes
+                        == std::collections::BTreeSet::from([
+                            zen_agent_domain::ApprovalScope::Once
+                        ])
+                    && task.session_id == record.session_id
+                    && task.turn_id == record.turn_id
+                    && task.lifecycle_state == TaskLifecycleState::Completed,
+                "approval.document.binding_mismatch"
+            );
+        }
         let correlations = [
             input.session_id.as_deref(),
             input.turn_id.as_deref(),
@@ -678,14 +696,16 @@ impl TaskService {
             "deny" => ApprovalDecision::Deny,
             _ => bail!("unsupported approval decision"),
         };
-        if decision == ApprovalDecision::Approve
+        if !is_document
+            && decision == ApprovalDecision::Approve
             && turn_context
                 .as_ref()
                 .is_some_and(|context| context.has_terminal_winner())
         {
             bail!("turn.terminal_lost");
         }
-        let _approval_phase = if record.state == zen_agent_domain::ApprovalRequestLifecycle::Pending
+        let _approval_phase = if !is_document
+            && record.state == zen_agent_domain::ApprovalRequestLifecycle::Pending
         {
             let context = turn_context
                 .as_ref()
@@ -732,22 +752,31 @@ impl TaskService {
                 if decision == ApprovalDecision::Approve
                     && record.state == zen_agent_domain::ApprovalRequestLifecycle::Consumed =>
             {
-                anyhow::ensure!(
-                    record.tool_name == crate::sandbox_execution::BROKERED_OUTPUT_TOOL_NAME
-                        && record.effective_scope == Some(zen_agent_domain::ApprovalScope::Once)
-                        && selected_scope == zen_agent_domain::ApprovalScope::Once
-                        && scoped.brokered_output_apply_succeeded(&record).await?,
-                    "approval.request.conflict"
-                );
-                let binding = scoped
-                    .get_pending_output_binding(&record.request_id)
-                    .await?;
-                binding.validate_request(&record)?;
-                anyhow::ensure!(
-                    binding.task_id() == &task.task_id && binding.session_id() == &task.session_id,
-                    "approval.output.task_binding_mismatch"
-                );
-                (record, false)
+                if is_document
+                    && record.effective_scope == Some(zen_agent_domain::ApprovalScope::Once)
+                    && selected_scope == zen_agent_domain::ApprovalScope::Once
+                {
+                    (record, false)
+                } else {
+                    anyhow::ensure!(
+                        record.tool_name == crate::sandbox_execution::BROKERED_OUTPUT_TOOL_NAME
+                            && record.effective_scope
+                                == Some(zen_agent_domain::ApprovalScope::Once)
+                            && selected_scope == zen_agent_domain::ApprovalScope::Once
+                            && scoped.brokered_output_apply_succeeded(&record).await?,
+                        "approval.request.conflict"
+                    );
+                    let binding = scoped
+                        .get_pending_output_binding(&record.request_id)
+                        .await?;
+                    binding.validate_request(&record)?;
+                    anyhow::ensure!(
+                        binding.task_id() == &task.task_id
+                            && binding.session_id() == &task.session_id,
+                        "approval.output.task_binding_mismatch"
+                    );
+                    (record, false)
+                }
             }
             DecideScopedApprovalOutcome::Expired(record) => {
                 scoped.discard_registered(&record.request_id.to_string())?;
@@ -771,7 +800,7 @@ impl TaskService {
         let projection = scoped_compatibility_projection(&resolved);
         let is_brokered_output =
             resolved.tool_name == crate::sandbox_execution::BROKERED_OUTPUT_TOOL_NAME;
-        let scoped_process_continuation = if is_brokered_output {
+        let scoped_process_continuation = if is_brokered_output || is_document {
             None
         } else if resolved.state == zen_agent_domain::ApprovalRequestLifecycle::Approved {
             Some(
@@ -784,12 +813,13 @@ impl TaskService {
             None
         };
         Ok(ApprovalResponseResolution {
-            turn_context,
+            document_export: is_document,
+            turn_context: if is_document { None } else { turn_context },
             approval_request_id: resolved.request_id.to_string(),
             tool_call_id: resolved.tool_call_id,
             request_id: input.request_id.unwrap_or_default(),
             approval_source,
-            approval_state: if is_brokered_output
+            approval_state: if (is_brokered_output || is_document)
                 && resolved.state == zen_agent_domain::ApprovalRequestLifecycle::Consumed
             {
                 "APPROVED".to_owned()
@@ -862,6 +892,7 @@ impl TaskService {
                 mcp_approval_binding_digest: action.mcp_approval_binding_digest,
             });
         Ok(ApprovalResponseResolution {
+            document_export: false,
             turn_context,
             approval_request_id: approval.approval_request_id.0.to_string(),
             tool_call_id: approval.tool_call_id,
@@ -1046,6 +1077,7 @@ impl TaskService {
         self.discard_brokered_output_candidate(&request.request_id)
             .await?;
         let resolution = ApprovalResponseResolution {
+            document_export: false,
             turn_context: None,
             approval_request_id: request.request_id.to_string(),
             tool_call_id: request.tool_call_id.clone(),
@@ -1139,6 +1171,9 @@ impl TaskService {
         &self,
         resolution: ApprovalResponseResolution,
     ) -> Result<TaskRecord> {
+        if resolution.document_export {
+            return Ok(resolution.task);
+        }
         if let Some(request_id) = resolution.scoped_output_request_id.clone() {
             return match resolution.approval_state.as_str() {
                 "APPROVED" => Err(anyhow!("approval.output.requires_tool_continuation")),
@@ -3827,6 +3862,147 @@ mod shell_approval_reconnect_tests {
 
 #[cfg(test)]
 mod pending_output_process_tests {
+    #[tokio::test]
+    async fn document_approval_uses_original_local_decision_without_reopening_completed_turn(
+    ) -> anyhow::Result<()> {
+        use crate::app::scoped_approval_handoff::{
+            ScopedApprovalAdmission, ScopedApprovalHandoffInput,
+        };
+        use crate::sandbox_execution::tests::support::one_shot_fixture_for_operation;
+        for decision in ["approve", "deny"] {
+            let directory = tempfile::tempdir()?;
+            let database = directory.path().join("runtime.db");
+            let url = format!("sqlite://{}", database.to_string_lossy().replace('\\', "/"));
+            let authority_path = directory.path().join("authority.db");
+            migrate_approval_authority_v0200(&authority_path).await?;
+            let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+            let authority = Arc::new(
+                SqliteApprovalAuthorityStore::connect_v0200_fenced(&authority_path, ttl.clone())
+                    .await?,
+            );
+            let runtime = crate::RuntimeTestBuilder::sqlite()
+                .with_database_url(url.clone())
+                .with_workspace_root(directory.path().join("workspace"))
+                .build()
+                .await?;
+            let state = SqliteRuntimeStateStore::connect(&url).await?;
+            let f = one_shot_fixture_for_operation(
+                zen_agent_domain::ProcessOperationKind::DocumentRender,
+                tokio_util::sync::CancellationToken::new(),
+            );
+            let now = OffsetDateTime::now_utc();
+            let plan = Arc::new(f.request.plan);
+            let session = state
+                .create_session(SessionRecord {
+                    session_id: SessionId(Uuid::parse_str(plan.session_id())?),
+                    workspace_id: "fixture".into(),
+                    authorization_root: "/workspace".into(),
+                    working_directory: "/workspace".into(),
+                    lifecycle_state: SessionLifecycleState::Idle,
+                    created_at: now,
+                    updated_at: now,
+                })
+                .await?;
+            let task = state
+                .create_task(TaskRecord {
+                    task_id: TaskId(Uuid::parse_str(plan.task_id())?),
+                    session_id: session.session_id.clone(),
+                    turn_id: Uuid::new_v4().to_string(),
+                    workspace_id: "fixture".into(),
+                    input_text: "original report".into(),
+                    lifecycle_state: TaskLifecycleState::Completed,
+                    created_at: now,
+                    updated_at: now,
+                })
+                .await?;
+            let handoff = Arc::new(ScopedApprovalHandoff::new(authority.clone(), ttl));
+            let admission = ScopedApprovalHandoffInput {
+                ingress: crate::TrustedIngressContext::remote_http(),
+                plan,
+                exec: f.request.exec,
+                staging: None,
+                readonly_git: None,
+                turn_id: task.turn_id.clone(),
+                tool_call_id: Uuid::new_v4().to_string(),
+                input_json: "{}".into(),
+                completion_mode: "document_export".into(),
+                sandbox_profile_name: "document".into(),
+                estimated_tool_units: 0,
+                reusable_candidate: None,
+                reusable_coverage: None,
+                now,
+            };
+            let request_id = match handoff.admit(admission.clone()).await? {
+                ScopedApprovalAdmission::Waiting(s) => s.request_id,
+                _ => bail!("must await approval"),
+            };
+            let replay = match handoff.admit(admission).await? {
+                ScopedApprovalAdmission::Waiting(s) => s,
+                _ => bail!("must still await approval"),
+            };
+            assert_eq!(request_id, replay.request_id);
+            let pending = authority
+                .get_scoped_request(&ScopedApprovalRequestId::parse(&request_id)?)
+                .await?
+                .unwrap();
+            assert!(handoff
+                .decide_with_scope(
+                    &pending,
+                    ApprovalDecision::Approve,
+                    ApprovalScope::Once,
+                    crate::TrustedIngressContext::remote_http(),
+                    zen_agent_domain::SessionAuthorityRestriction::Restricted(
+                        ExecutionOrigin::RemoteHttp
+                    ),
+                    "remote must not approve".into(),
+                    now
+                )
+                .await
+                .is_err());
+            let mut service = runtime.app.architecture().task_service().clone();
+            service.deps.scoped_approvals = Some(handoff);
+            let resolution = service
+                .resolve_approval_response(
+                    ApprovalResponseResolutionInput {
+                        approval_request_id: request_id.clone(),
+                        decision: decision.into(),
+                        note: "local once decision".into(),
+                        remember_for_profile: false,
+                        requested_scope: Some(ApprovalScope::Once),
+                        session_id: None,
+                        turn_id: None,
+                        tool_call_id: None,
+                        request_id: None,
+                        ingress: crate::TrustedIngressContext::local_loopback_control_plane(
+                            "127.0.0.1:50051".parse()?,
+                            Some("127.0.0.1:50052".parse()?),
+                        )?,
+                    },
+                    None,
+                )
+                .await?;
+            assert!(resolution.scoped_process_continuation.is_none());
+            assert!(resolution.policy_tool_action.is_none());
+            let completed = service
+                .complete_resolved_approval_without_tool_continuation(resolution)
+                .await?;
+            assert_eq!(completed.lifecycle_state, TaskLifecycleState::Completed);
+            assert_eq!(
+                state.get_task(&task.task_id).await?.unwrap().updated_at,
+                task.updated_at
+            );
+            let approved = authority
+                .get_scoped_request(&ScopedApprovalRequestId::parse(&request_id)?)
+                .await?
+                .unwrap();
+            assert_eq!(approved.expires_at, now + time::Duration::seconds(600));
+            assert_eq!(
+                approved.effective_scope,
+                (decision == "approve").then_some(ApprovalScope::Once)
+            );
+        }
+        Ok(())
+    }
     #[test]
     fn verbatim_windows_session_root_matches_brokered_display_path() {
         let session = std::path::Path::new(r"\\?\E:\taiyi-soft\zen-agent\target\m6");
@@ -4071,6 +4247,7 @@ mod pending_output_process_tests {
             .with_output_broker(broker.clone()),
         );
         let resolution = || ApprovalResponseResolution {
+            document_export: false,
             turn_context: None,
             approval_request_id: request_id.to_string(),
             tool_call_id: call.tool_call_id.0.to_string(),

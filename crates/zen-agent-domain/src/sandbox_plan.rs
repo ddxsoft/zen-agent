@@ -1151,6 +1151,9 @@ fn validate_plan(input: &SandboxExecutionPlanInput) -> Result<()> {
     {
         bail!("opaque writable shell authority is once-only");
     }
+    if input.process.operation == ProcessOperationKind::DocumentRender {
+        validate_document_plan(input)?;
+    }
 
     match input.origin {
         ExecutionOrigin::Channel
@@ -1161,6 +1164,8 @@ fn validate_plan(input: &SandboxExecutionPlanInput) -> Result<()> {
         {
             bail!("untrusted/background/local executable origins require Docker")
         }
+        ExecutionOrigin::RemoteHttp
+            if input.process.operation == ProcessOperationKind::DocumentRender => {}
         ExecutionOrigin::RemoteHttp | ExecutionOrigin::RemoteSse => {
             bail!("remote transports are outside the local sandbox execution plan")
         }
@@ -1211,6 +1216,59 @@ fn validate_plan(input: &SandboxExecutionPlanInput) -> Result<()> {
         .is_superset(&CapabilitySet::new(required))
     {
         bail!("sandbox execution plan is missing required controls");
+    }
+    Ok(())
+}
+
+fn validate_document_plan(input: &SandboxExecutionPlanInput) -> Result<()> {
+    use crate::document_delivery::{document_resource_limits, DOCUMENT_EXECUTION_POLICY};
+    let root = input
+        .authorization_root
+        .display_path()
+        .trim_end_matches('/');
+    let expected_request = SandboxRequestIdentity::from_normalized(
+        &["/.zen-bundle/zen-agent-document-worker"],
+        SecurityDigest::parse(
+            "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        )?,
+        0,
+    )?;
+    if input.origin != ExecutionOrigin::RemoteHttp
+        || input.backend != BackendKind::Docker
+        || input.policy_revision != DOCUMENT_EXECUTION_POLICY
+        || input.tool_name != "document.export"
+        || input.approval_mode != ApprovalMode::ApproveOnce
+        || input.legal_approval_scopes != BTreeSet::from([ApprovalScope::Once])
+        || input.process.mode != ExecutionMode::OneShot
+        || !input.process.allow_children
+        || !input.process.kill_process_tree
+        || input.network != NetworkMode::None
+        || input.environment != EnvironmentPolicy::empty()
+        || input.resources != document_resource_limits()
+        || input.request_identity != expected_request
+        || input.working_directory.display_path() != format!("{root}/input")
+        || input.executable.display_path() != format!("{root}/workload/zen-agent-document-worker")
+        || input.inputs.len() != 1
+        || input.inputs[0].display_path() != format!("{root}/input/report.json")
+        || input.risk.classes() != &BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute])
+        || input.mounts.len() != 2
+    {
+        bail!("document execution requires its fixed remote once-only contract");
+    }
+    let input_mount = input.mounts.iter().find(|m| m.target() == "/input");
+    let output_mount = input.mounts.iter().find(|m| m.target() == "/output");
+    if !input_mount.is_some_and(|m| {
+        m.source() == &input.working_directory
+            && m.access() == MountAccess::ReadOnly
+            && m.max_bytes().is_none()
+            && m.max_files().is_none()
+    }) || !output_mount.is_some_and(|m| {
+        m.source() == &input.authorization_root
+            && m.access() == MountAccess::ReadWrite
+            && m.max_bytes() == Some(16 * 1024 * 1024)
+            && m.max_files() == Some(22)
+    }) {
+        bail!("document execution exposes only its fixed input and bounded output");
     }
     Ok(())
 }

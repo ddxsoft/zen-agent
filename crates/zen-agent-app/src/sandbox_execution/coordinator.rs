@@ -387,6 +387,12 @@ impl CrashSafeExecutionCoordinator {
         request: CoordinateExecutionRequest,
     ) -> Result<CoordinatedOneShotResult, CoordinatorError> {
         validate_one_shot_binding(&request)?;
+        if request.plan.process().operation
+            == zen_agent_domain::ProcessOperationKind::DocumentRender
+        {
+            super::document_export::validate_document_authority(&request, self.authority.as_ref())
+                .await?;
+        }
         if request.cancellation.is_cancelled() {
             return Err(coordinator_error(
                 CoordinatorErrorCode::StateConflict,

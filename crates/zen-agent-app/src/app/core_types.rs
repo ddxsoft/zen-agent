@@ -483,6 +483,8 @@ pub(crate) struct ScopedProcessApprovalRequest {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ApprovalResponseResolution {
+    /// Independent export approval; never resumes or transitions the content turn.
+    pub document_export: bool,
     pub turn_context: Option<crate::session::cancellation::TurnExecutionContext>,
     pub approval_request_id: String,
     pub tool_call_id: String,

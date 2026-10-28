@@ -228,4 +228,6 @@ impl WorkspacePort for InMemoryWorkspacePort {
 }
 
 #[cfg(feature = "full")]
+pub mod document_delivery;
+#[cfg(feature = "full")]
 pub mod mobile_access;

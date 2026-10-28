@@ -67,10 +67,22 @@ impl ReadonlyGitPrivateDirectory {
     }
     pub fn create_directory(&self, name: &str) -> Result<PathBuf> {
         self.revalidate()?;
-        ensure!(matches!(name, "workload"), "git.staging.path_invalid");
+        ensure!(
+            matches!(name, "workload" | "input"),
+            "git.staging.path_invalid"
+        );
         let path = self.root.join(name);
         snapshot::create_new_private_directory(&path)?;
         Ok(path)
+    }
+    /// Fixed document input in the same service-owned, pinned staging primitive.
+    pub(crate) fn write_document_input(&self, bytes: &[u8]) -> Result<()> {
+        self.revalidate()?;
+        ensure!(bytes.len() <= 65_536, "document.input.budget_exceeded");
+        let mut file = snapshot::create_private_file(&self.root.join("input/report.json"))?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
     }
     pub fn write_source_binding(&self, bytes: &[u8]) -> Result<PathBuf> {
         self.revalidate()?;

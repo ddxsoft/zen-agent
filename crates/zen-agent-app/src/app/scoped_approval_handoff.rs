@@ -969,6 +969,13 @@ impl ScopedApprovalHandoff {
         note: String,
         now: OffsetDateTime,
     ) -> Result<DecideScopedApprovalOutcome> {
+        if record.tool_name == "document.export" {
+            ensure!(
+                ingress.origin() == Some(ExecutionOrigin::LocalInteractive)
+                    && selected_scope == ApprovalScope::Once,
+                "approval.document.local_once_required"
+            );
+        }
         let ingress = ingress.with_session_restriction(session_restriction);
         let origin = ingress
             .origin()
