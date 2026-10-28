@@ -1,0 +1,42 @@
+{
+  "schema_version": "zen-document-engine-lock-v1",
+  "layout_id": "report-a4-v1",
+  "engine": {
+    "image_digest": "sha256:d8f08f9cd05f6a9b1227c90fbf87cb21174de03129667997ed193284733d99e9",
+    "worker_sha256": "4769d51668506e692150e84ce996896891e438a1ff00b79421515d1a1577e5a4",
+    "template_sha256": "0710a28cd7aee8390e7d328287f073a7a0ac37847b2e6602bda6368a1b0ce441",
+    "font_regular_sha256": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",
+    "font_bold_sha256": "b5f0d1a190a7f9b43c310a8850630af12553df32c4c050543f9059732d9b4c0a",
+    "typst_version": "0.15.1",
+    "poppler_version": "26.07.0"
+  },
+  "build": {
+    "rustc": "1.91.1",
+    "target": "x86_64-unknown-linux-musl",
+    "profile": "release",
+    "linker": "rust-lld",
+    "target_feature": "+crt-static",
+    "sandbox_init_sha256": "0b80e6cd594004c4a37ba4b93ecced3432734a8f2033e8c4995a38b56c022ac4",
+    "base_image": "python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1",
+    "cargo_lock_sha256": "ac90bac5a52f518e22abdce163733265525034f1b953b700a90b531cda8e7c95"
+  },
+  "sources": {
+    "typst": {
+      "url": "https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz",
+      "sha256": "a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c"
+    },
+    "poppler": {
+      "url": "https://poppler.freedesktop.org/poppler-26.07.0.tar.xz",
+      "sha256": "304832f48f8a47fdca90c6b6d1f684e68f37c10c9a0726f345f4ca9df4ca01e2"
+    },
+    "fonts": {
+      "repository": "https://github.com/notofonts/noto-cjk",
+      "revision": "f8d157532fbfaeda587e826d4cd5b21a49186f7c",
+      "regular": "Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf",
+      "bold": "Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Bold.otf",
+      "license": "SIL Open Font License 1.1",
+      "license_path": "Sans/LICENSE",
+      "license_sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2"
+    }
+  }
+}

@@ -190,6 +190,9 @@ fn bundle(r: &DocumentExportRecord) -> DocumentBundle {
     DocumentBundle {
         manifest: DocumentWorkerManifest {
             schema_version: "zen-document-bundle-v1".into(),
+            export_status: DocumentStageStatus::Succeeded,
+            render_status: DocumentStageStatus::Succeeded,
+            error_code: None,
             export_id: r.export_id.clone(),
             input_sha256: r.execution_input_digest.clone(),
             engine: r.input.engine.clone(),

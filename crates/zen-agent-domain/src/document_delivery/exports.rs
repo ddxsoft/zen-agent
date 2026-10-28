@@ -333,6 +333,9 @@ pub struct DocumentWorkerManifest {
     pub export_id: String,
     pub input_sha256: String,
     pub engine: DocumentEngineIdentity,
+    pub export_status: DocumentStageStatus,
+    pub render_status: DocumentStageStatus,
+    pub error_code: Option<String>,
     pub page_count: u16,
     pub files: Vec<DocumentManifestFile>,
 }
@@ -348,6 +351,9 @@ impl DocumentBundle {
         let m = &self.manifest;
         let manifest_bytes = serde_json::to_vec(m).map_err(|_| invalid())?.len() as u64;
         if m.schema_version != "zen-document-bundle-v1"
+            || m.export_status != DocumentStageStatus::Succeeded
+            || m.render_status != DocumentStageStatus::Succeeded
+            || m.error_code.is_some()
             || m.export_id != input.export_id
             || m.input_sha256 != input.digest()?
             || m.engine != input.engine
