@@ -62,8 +62,9 @@ pub fn bundle(i: &DocumentEngineInput) -> DocumentBundle {
             height: Some(1),
         },
     ];
-    DocumentBundle {
-        manifest: DocumentWorkerManifest {
+    DocumentBundle::new(
+        i,
+        DocumentWorkerManifest {
             schema_version: "zen-document-bundle-v1".into(),
             export_id: i.export_id.clone(),
             input_sha256: i.digest().unwrap(),
@@ -75,6 +76,7 @@ pub fn bundle(i: &DocumentEngineInput) -> DocumentBundle {
             files,
         },
         pdf,
-        pages: vec![png],
-    }
+        vec![png],
+    )
+    .unwrap()
 }

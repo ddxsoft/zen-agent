@@ -358,11 +358,34 @@ pub struct DocumentWorkerManifest {
 }
 #[derive(Debug, Clone)]
 pub struct DocumentBundle {
-    pub manifest: DocumentWorkerManifest,
-    pub pdf: Vec<u8>,
-    pub pages: Vec<Vec<u8>>,
+    manifest: DocumentWorkerManifest,
+    pdf: Vec<u8>,
+    pages: Vec<Vec<u8>>,
 }
 impl DocumentBundle {
+    pub fn new(
+        input: &DocumentEngineInput,
+        manifest: DocumentWorkerManifest,
+        pdf: Vec<u8>,
+        pages: Vec<Vec<u8>>,
+    ) -> AccessResult<Self> {
+        let bundle = Self {
+            manifest,
+            pdf,
+            pages,
+        };
+        bundle.validate(input)?;
+        Ok(bundle)
+    }
+    pub fn manifest(&self) -> &DocumentWorkerManifest {
+        &self.manifest
+    }
+    pub fn pdf(&self) -> &Vec<u8> {
+        &self.pdf
+    }
+    pub fn pages(&self) -> &[Vec<u8>] {
+        &self.pages
+    }
     pub fn validate(&self, input: &DocumentEngineInput) -> AccessResult<u64> {
         let invalid = || AccessError::new("invalid_document_bundle", 502, false);
         let m = &self.manifest;
@@ -409,21 +432,8 @@ impl DocumentBundle {
                     return Err(invalid());
                 }
             } else {
-                if bytes.len() > 1024 * 1024
-                    || bytes.len() < 45
-                    || !bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
-                    || !bytes.ends_with(b"\0\0\0\0IEND\xaeB`\x82")
-                {
-                    return Err(invalid());
-                }
-                let width = u32::from_be_bytes(bytes[16..20].try_into().map_err(|_| invalid())?);
-                let height = u32::from_be_bytes(bytes[20..24].try_into().map_err(|_| invalid())?);
-                if width == 0
-                    || height == 0
-                    || width.max(height) > 1600
-                    || file.width != Some(width)
-                    || file.height != Some(height)
-                {
+                let (width, height) = document_png_dimensions(bytes)?;
+                if file.width != Some(width) || file.height != Some(height) {
                     return Err(invalid());
                 }
             }
@@ -446,4 +456,130 @@ pub enum DocumentEngineOutcome {
         render_status: DocumentStageStatus,
         error_code: String,
     },
+}
+
+#[derive(Debug, Clone)]
+pub enum DocumentSealedOutcome {
+    Completed(DocumentBundle),
+    Failed {
+        export_status: DocumentStageStatus,
+        render_status: DocumentStageStatus,
+        error_code: String,
+    },
+}
+
+impl DocumentSealedOutcome {
+    /// Accept a handled failure only after verifying every claimed byte. Failed
+    /// renders retain a PDF fact, but never produce a publishable bundle.
+    pub fn new(
+        input: &DocumentEngineInput,
+        manifest: DocumentWorkerManifest,
+        pdf: Option<Vec<u8>>,
+        pages: Vec<Vec<u8>>,
+    ) -> AccessResult<Self> {
+        let invalid = || AccessError::new("invalid_document_bundle", 502, false);
+        if manifest.export_status == DocumentStageStatus::Succeeded
+            && manifest.render_status == DocumentStageStatus::Succeeded
+        {
+            return DocumentBundle::new(input, manifest, pdf.ok_or_else(invalid)?, pages)
+                .map(Self::Completed);
+        }
+        if manifest.schema_version != "zen-document-bundle-v1"
+            || manifest.export_id != input.export_id
+            || manifest.input_sha256 != input.digest()?
+            || manifest.engine != input.engine
+            || manifest.page_count > 20
+            || serde_json::to_vec(&manifest).map_err(|_| invalid())?.len() > 65536
+        {
+            return Err(invalid());
+        }
+        let error_code = manifest.error_code.as_deref().ok_or_else(invalid)?;
+        if manifest.export_status == DocumentStageStatus::Failed {
+            if manifest.render_status != DocumentStageStatus::Pending
+                || !manifest.files.is_empty()
+                || pdf.is_some()
+                || !pages.is_empty()
+                || !matches!(
+                    error_code,
+                    "pdf_export_failed" | "output_limit_exceeded" | "invalid_input"
+                )
+            {
+                return Err(invalid());
+            }
+        } else if manifest.export_status == DocumentStageStatus::Succeeded
+            && manifest.render_status == DocumentStageStatus::Failed
+        {
+            if !(1..=20).contains(&manifest.page_count)
+                || pages.len() > usize::from(manifest.page_count)
+                || !matches!(error_code, "pdf_render_failed" | "output_limit_exceeded")
+            {
+                return Err(invalid());
+            }
+            // Reuse the complete payload validator with a verified prefix. An
+            // absent preview is never silently replaced with a generated page.
+            let mut prefix = manifest.clone();
+            prefix.export_status = DocumentStageStatus::Succeeded;
+            prefix.render_status = DocumentStageStatus::Succeeded;
+            prefix.error_code = None;
+            if pages.is_empty() {
+                let pdf = pdf.as_ref().ok_or_else(invalid)?;
+                if manifest.files.len() != 1 {
+                    return Err(invalid());
+                }
+                let file = &manifest.files[0];
+                if file.name != "report.pdf"
+                    || file.mime != "application/pdf"
+                    || file.bytes != pdf.len() as u64
+                    || file.sha256 != document_sha256(pdf)
+                    || file.width.is_some()
+                    || file.height.is_some()
+                    || pdf.is_empty()
+                    || pdf.len() > 8 * 1024 * 1024
+                    || !pdf.starts_with(b"%PDF-")
+                    || !pdf.windows(5).any(|w| w == b"%%EOF")
+                {
+                    return Err(invalid());
+                }
+            } else {
+                prefix.page_count = pages.len() as u16;
+                DocumentBundle::new(input, prefix, pdf.ok_or_else(invalid)?, pages)?;
+            }
+        } else {
+            return Err(invalid());
+        }
+        Ok(Self::Failed {
+            export_status: manifest.export_status,
+            render_status: manifest.render_status,
+            error_code: error_code.to_owned(),
+        })
+    }
+}
+
+/// Bounded full decode, including chunk CRC and compressed pixels. Header and
+/// digest checks alone do not establish that a preview is an actual PNG.
+pub fn document_png_dimensions(bytes: &[u8]) -> AccessResult<(u32, u32)> {
+    let invalid = || AccessError::new("invalid_document_bundle", 502, false);
+    if bytes.len() > 1024 * 1024 || !bytes.ends_with(b"\0\0\0\0IEND\xaeB`\x82") {
+        return Err(invalid());
+    }
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_limits(png::Limits {
+        bytes: 16 * 1024 * 1024,
+    });
+    let mut reader = decoder.read_info().map_err(|_| invalid())?;
+    let info = reader.info();
+    let (width, height) = (info.width, info.height);
+    if width == 0
+        || height == 0
+        || width.max(height) > 1600
+        || info.animation_control.is_some()
+        || info.bit_depth != png::BitDepth::Eight
+        || !matches!(info.color_type, png::ColorType::Rgb | png::ColorType::Rgba)
+    {
+        return Err(invalid());
+    }
+    let mut pixels = vec![0; reader.output_buffer_size()];
+    reader.next_frame(&mut pixels).map_err(|_| invalid())?;
+    reader.finish().map_err(|_| invalid())?;
+    Ok((width, height))
 }

@@ -10,6 +10,18 @@ impl DocumentBundleReadPort for FilesystemWorkspaceOutputBroker {
         candidate: &BrokeredOutputCandidateEvidence,
         expected: &DocumentEngineInput,
     ) -> AccessResult<DocumentBundle> {
+        match self.read_sealed_result(candidate, expected).await? {
+            DocumentSealedOutcome::Completed(bundle) => Ok(bundle),
+            DocumentSealedOutcome::Failed { error_code, .. } => {
+                Err(AccessError::new(error_code, 422, false))
+            }
+        }
+    }
+    async fn read_sealed_result(
+        &self,
+        candidate: &BrokeredOutputCandidateEvidence,
+        expected: &DocumentEngineInput,
+    ) -> AccessResult<DocumentSealedOutcome> {
         let invalid = || AccessError::new("invalid_document_bundle", 502, false);
         expected.validate()?;
         let mut files = self
@@ -21,12 +33,12 @@ impl DocumentBundleReadPort for FilesystemWorkspaceOutputBroker {
             std::str::from_utf8(&raw).map_err(|_| invalid())?,
         )?)
         .map_err(|_| invalid())?;
-        if !(1..=20).contains(&manifest.page_count) {
+        if manifest.page_count > 20 || manifest.files.len() > 21 {
             return Err(invalid());
         }
-        let pdf = files.remove("report.pdf").ok_or_else(invalid)?;
+        let pdf = files.remove("report.pdf");
         let mut pages = Vec::new();
-        for page in 1..=manifest.page_count {
+        for page in 1..manifest.files.len() {
             pages.push(
                 files
                     .remove(&format!("page-{page:03}.png"))
@@ -36,12 +48,6 @@ impl DocumentBundleReadPort for FilesystemWorkspaceOutputBroker {
         if !files.is_empty() {
             return Err(invalid());
         }
-        let bundle = DocumentBundle {
-            manifest,
-            pdf,
-            pages,
-        };
-        bundle.validate(expected)?;
-        Ok(bundle)
+        DocumentSealedOutcome::new(expected, manifest, pdf, pages)
     }
 }

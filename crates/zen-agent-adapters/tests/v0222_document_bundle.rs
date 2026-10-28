@@ -1,56 +1,14 @@
-#[path = "support/document_dacl.rs"]
-mod dacl;
+#[path = "support/document_candidate.rs"]
+mod sealed;
+use sealed::stage;
 #[path = "support/document_bundle.rs"]
 mod support;
 use std::collections::BTreeMap;
-use zen_agent_adapters::*;
 use zen_agent_domain::{document_delivery::*, *};
 use zen_agent_ports::{document_delivery::DocumentBundleReadPort, WorkspaceOutputApplyPort};
 
 fn files(i: &DocumentEngineInput) -> BTreeMap<String, Vec<u8>> {
-    let b = support::bundle(i);
-    BTreeMap::from([
-        (
-            "manifest.json".into(),
-            serde_json::to_vec(&b.manifest).unwrap(),
-        ),
-        ("report.pdf".into(), b.pdf),
-        ("page-001.png".into(), b.pages[0].clone()),
-    ])
-}
-fn stage(
-    root: &std::path::Path,
-    files: BTreeMap<String, Vec<u8>>,
-) -> (
-    FilesystemWorkspaceOutputBroker,
-    BrokeredOutputCandidateEvidence,
-    std::path::PathBuf,
-) {
-    dacl::protect_fixture_dacl(root);
-    let policy = inspect_docker_service_root_policy(root).unwrap();
-    let store = DockerSnapshotStore::new(policy.clone(), 32).unwrap();
-    let mut tar = tar::Builder::new(Vec::new());
-    for (name, bytes) in files {
-        let mut h = tar::Header::new_gnu();
-        h.set_size(bytes.len() as u64);
-        h.set_mode(0o600);
-        h.set_cksum();
-        tar.append_data(&mut h, name, bytes.as_slice()).unwrap();
-    }
-    let c = store
-        .stage_output_tar(
-            &ExecutionIdentity::new(),
-            std::io::Cursor::new(tar.into_inner().unwrap()),
-            DockerOutputLimits::new(DOCUMENT_BUNDLE_MAX, 22, 32).unwrap(),
-        )
-        .unwrap();
-    let broker = FilesystemWorkspaceOutputBroker::from_docker_service_root_policy(
-        policy,
-        BackendGeneration::new(1).unwrap(),
-    )
-    .unwrap();
-    let evidence = broker.capture_staged_candidate(&c).unwrap();
-    (broker, evidence, c.root().to_owned())
+    sealed::files(&support::bundle(i))
 }
 #[tokio::test]
 async fn sealed_document_is_read_without_applying_any_workspace_mutation() {
@@ -59,7 +17,7 @@ async fn sealed_document_is_read_without_applying_any_workspace_mutation() {
     let (broker, c, path) = stage(dir.path(), files(&i));
     let b = broker.read_sealed(&c, &i).await.unwrap();
     b.validate(&i).unwrap();
-    assert_eq!(b.pages.len(), 1);
+    assert_eq!(b.pages().len(), 1);
     assert!(path.exists());
     broker.discard(&c).await.unwrap();
     assert!(!path.exists());

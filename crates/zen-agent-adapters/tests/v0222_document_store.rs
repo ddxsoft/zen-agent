@@ -1,3 +1,6 @@
+#[allow(dead_code)]
+#[path = "support/document_bundle.rs"]
+mod support;
 use sqlx::{Executor, SqlitePool};
 use uuid::Uuid;
 use zen_agent_adapters::mobile_access::sqlite::SqliteAccessStore;
@@ -163,45 +166,7 @@ async fn rendering(s: &SqliteAccessStore, output: &OutputRecord) -> DocumentExpo
     .unwrap()
 }
 fn bundle(r: &DocumentExportRecord) -> DocumentBundle {
-    // Storage fixtures exercise byte/digest atomicity; real engine validation is M2.
-    let pdf = b"%PDF-1.7\nfixture\n%%EOF\n".to_vec();
-    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
-    png.extend(1u32.to_be_bytes());
-    png.extend(1u32.to_be_bytes());
-    png.extend(b"\x08\x02\0\0\0\0\0\0\0\0\0\0\0IEND\xaeB`\x82");
-    let files = vec![
-        DocumentManifestFile {
-            name: "report.pdf".into(),
-            mime: "application/pdf".into(),
-            bytes: pdf.len() as u64,
-            sha256: document_sha256(&pdf),
-            width: None,
-            height: None,
-        },
-        DocumentManifestFile {
-            name: "page-001.png".into(),
-            mime: "image/png".into(),
-            bytes: png.len() as u64,
-            sha256: document_sha256(&png),
-            width: Some(1),
-            height: Some(1),
-        },
-    ];
-    DocumentBundle {
-        manifest: DocumentWorkerManifest {
-            schema_version: "zen-document-bundle-v1".into(),
-            export_status: DocumentStageStatus::Succeeded,
-            render_status: DocumentStageStatus::Succeeded,
-            error_code: None,
-            export_id: r.export_id.clone(),
-            input_sha256: r.execution_input_digest.clone(),
-            engine: r.input.engine.clone(),
-            page_count: 1,
-            files,
-        },
-        pdf,
-        pages: vec![png],
-    }
+    support::bundle(&r.input)
 }
 
 #[tokio::test]
@@ -417,7 +382,7 @@ async fn ready_commit_and_bytes_are_atomic_owned_immutable_and_survive_reopen() 
         s.blob(&o.owner, &r.export_id, DocumentBlobKind::Pdf, 0)
             .await
             .unwrap(),
-        b.pdf
+        *b.pdf()
     );
     assert!(s
         .transition(
@@ -436,7 +401,7 @@ async fn ready_commit_and_bytes_are_atomic_owned_immutable_and_survive_reopen() 
         s.blob(&o.owner, &r.export_id, DocumentBlobKind::PagePng, 1)
             .await
             .unwrap(),
-        b.pages[0]
+        b.pages()[0]
     );
     assert_eq!(s.reconcile(&o.owner).await.unwrap(), 0);
     s.delete_terminal(&o.owner, &r.export_id).await.unwrap();
@@ -452,8 +417,9 @@ async fn cancellation_bad_digest_and_commit_failure_cannot_publish_blobs() {
     let (d, s, o) = setup().await;
     let r = rendering(&s, &o).await;
     let b = bundle(&r);
-    let mut bad = b.clone();
-    bad.pdf.push(0);
+    let mut unrelated = r.input.clone();
+    unrelated.export_id = Uuid::new_v4().to_string();
+    let bad = support::bundle(&unrelated);
     assert!(DocumentExportStorePort::commit_ready(
         &s,
         &o.owner,
@@ -715,7 +681,7 @@ async fn stored_blob_and_published_digest_must_agree_on_every_read() {
             .code,
         "invalid_result"
     );
-    ready.pdf_sha256 = Some(document_sha256(&b.pdf));
+    ready.pdf_sha256 = Some(document_sha256(b.pdf()));
     sqlx::query("UPDATE document_exports SET body=? WHERE export_id=?")
         .bind(serde_json::to_string(&ready).unwrap())
         .bind(&r.export_id)

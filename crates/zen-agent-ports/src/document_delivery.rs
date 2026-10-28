@@ -57,4 +57,36 @@ pub trait DocumentBundleReadPort: Send + Sync {
         candidate: &BrokeredOutputCandidateEvidence,
         expected: &DocumentEngineInput,
     ) -> AccessResult<DocumentBundle>;
+    async fn read_sealed_result(
+        &self,
+        candidate: &BrokeredOutputCandidateEvidence,
+        expected: &DocumentEngineInput,
+    ) -> AccessResult<DocumentSealedOutcome> {
+        self.read_sealed(candidate, expected)
+            .await
+            .map(DocumentSealedOutcome::Completed)
+    }
+}
+
+/// Server composition implements this with the original scoped handoff and coordinator.
+/// It cannot accept authority, origin, executable or paths from the HTTP request.
+#[async_trait]
+pub trait DocumentExecutionPort: Send + Sync {
+    fn identity(&self) -> AccessResult<DocumentEngineIdentity>;
+    async fn execute(
+        &self,
+        input: DocumentEngineInput,
+        cancellation: tokio_util::sync::CancellationToken,
+    ) -> AccessResult<DocumentExecutionOutcome>;
+    async fn discard(&self, candidate: &BrokeredOutputCandidateEvidence) -> AccessResult<()>;
+}
+#[derive(Debug)]
+pub enum DocumentExecutionOutcome {
+    AwaitingApproval(DocumentApproval),
+    Candidate(BrokeredOutputCandidateEvidence),
+    Stopped {
+        execution_blocked: bool,
+        cancelled: bool,
+        error_code: String,
+    },
 }

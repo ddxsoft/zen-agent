@@ -6989,6 +6989,7 @@ dependencies = [
  "anyhow",
  "chrono-tz",
  "croner",
+ "png",
  "serde",
  "serde_json",
  "sha2",

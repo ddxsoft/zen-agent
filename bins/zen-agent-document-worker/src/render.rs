@@ -160,13 +160,8 @@ pub fn render(
             pages.push(png);
         }
         manifest.render_status = DocumentStageStatus::Succeeded;
-        DocumentBundle {
-            manifest: manifest.clone(),
-            pdf,
-            pages,
-        }
-        .validate(input)
-        .map_err(|_| WorkerError::OutputLimitExceeded)?;
+        DocumentBundle::new(input, manifest.clone(), pdf, pages)
+            .map_err(|_| WorkerError::OutputLimitExceeded)?;
         let names = std::fs::read_dir(output)
             .map_err(|_| WorkerError::PdfRenderFailed)?
             .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
@@ -187,6 +182,19 @@ pub fn render(
             manifest.export_status = DocumentStageStatus::Failed;
         } else {
             manifest.render_status = DocumentStageStatus::Failed;
+        }
+        // A converter may leave a truncated file before failing. Only the
+        // verified prefix belongs in a handled-failure candidate.
+        for name in std::iter::once("report.pdf".to_owned())
+            .chain((1..=20).map(|page| format!("page-{page:03}.png")))
+        {
+            if !manifest.files.iter().any(|file| file.name == name) {
+                match std::fs::remove_file(output.join(&name)) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => return Err(WorkerError::PdfExportFailed),
+                }
+            }
         }
     }
     let json = serde_json::to_vec(&manifest).map_err(|_| WorkerError::PdfExportFailed)?;

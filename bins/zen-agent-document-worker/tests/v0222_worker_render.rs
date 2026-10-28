@@ -49,11 +49,13 @@ fn successful_pipeline_renders_the_pdf_once_and_validates_manifest() {
             Tool::Raster(1)
         ]
     );
-    let b = DocumentBundle {
-        manifest: m,
-        pdf: std::fs::read(out.path().join("report.pdf")).unwrap(),
-        pages: vec![std::fs::read(out.path().join("page-001.png")).unwrap()],
-    };
+    let b = DocumentBundle::new(
+        &input,
+        m,
+        std::fs::read(out.path().join("report.pdf")).unwrap(),
+        vec![std::fs::read(out.path().join("page-001.png")).unwrap()],
+    )
+    .unwrap();
     b.validate(&input).unwrap();
 }
 #[test]
@@ -85,4 +87,45 @@ fn converter_failure_and_missing_preview_never_report_success() {
         }
         assert!(manifest.error_code.is_some());
     }
+}
+
+struct PartialFailure;
+impl ToolRunner for PartialFailure {
+    fn run(&self, tool: Tool, scratch: &Path, out: &Path) -> WorkerResult<ToolOutput> {
+        if let Tool::Raster(page) = tool {
+            std::fs::write(out.join(format!("page-{page:03}.png")), b"partial").unwrap();
+            return Err(WorkerError::PdfRenderFailed);
+        }
+        Runner {
+            calls: Mutex::new(Vec::new()),
+            fail: None,
+            omit_png: false,
+        }
+        .run(tool, scratch, out)
+    }
+}
+#[test]
+fn handled_failure_removes_unvalidated_partial_files_and_preserves_verified_pdf() {
+    let scratch = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let input = support::input();
+    assert!(render(&input, scratch.path(), out.path(), &PartialFailure).is_err());
+    assert!(!out.path().join("page-001.png").exists());
+    let manifest: DocumentWorkerManifest =
+        serde_json::from_slice(&std::fs::read(out.path().join("manifest.json")).unwrap()).unwrap();
+    let result = DocumentSealedOutcome::new(
+        &input,
+        manifest,
+        Some(std::fs::read(out.path().join("report.pdf")).unwrap()),
+        vec![],
+    )
+    .unwrap();
+    assert!(matches!(
+        result,
+        DocumentSealedOutcome::Failed {
+            export_status: DocumentStageStatus::Succeeded,
+            render_status: DocumentStageStatus::Failed,
+            ..
+        }
+    ));
 }

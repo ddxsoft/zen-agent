@@ -350,10 +350,10 @@ impl DocumentExportStorePort for SqliteAccessStore {
         }
         bundle.validate(&r.input)?;
         for (index, (file, bytes)) in bundle
-            .manifest
+            .manifest()
             .files
             .iter()
-            .zip(std::iter::once(&bundle.pdf).chain(bundle.pages.iter()))
+            .zip(std::iter::once(bundle.pdf()).chain(bundle.pages().iter()))
             .enumerate()
         {
             let (kind, page) = if index == 0 {
@@ -366,9 +366,9 @@ impl DocumentExportStorePort for SqliteAccessStore {
         r.phase = DocumentExportPhase::Ready;
         r.execution_blocked = false;
         r.reserved_bytes = 0;
-        r.pdf_sha256 = Some(bundle.manifest.files[0].sha256.clone());
-        r.page_count = Some(bundle.manifest.page_count);
-        r.manifest = Some(bundle.manifest.clone());
+        r.pdf_sha256 = Some(bundle.manifest().files[0].sha256.clone());
+        r.page_count = Some(bundle.manifest().page_count);
+        r.manifest = Some(bundle.manifest().clone());
         r.updated_at = self.now();
         stages(&mut r);
         write(&mut tx, &mut r, expected).await?;

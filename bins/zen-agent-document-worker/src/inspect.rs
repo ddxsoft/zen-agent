@@ -94,28 +94,6 @@ pub fn font_report(text: &str) -> WorkerResult<()> {
     Ok(())
 }
 pub fn png_dimensions(bytes: &[u8]) -> WorkerResult<(u32, u32)> {
-    let invalid = || WorkerError::PdfRenderFailed;
-    if bytes.len() > 1048576 || !bytes.ends_with(b"\0\0\0\0IEND\xaeB`\x82") {
-        return Err(invalid());
-    }
-    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
-    decoder.set_limits(png::Limits {
-        bytes: 16 * 1024 * 1024,
-    });
-    let mut reader = decoder.read_info().map_err(|_| invalid())?;
-    let info = reader.info();
-    let (width, height) = (info.width, info.height);
-    if width == 0
-        || height == 0
-        || width.max(height) > 1600
-        || info.animation_control.is_some()
-        || info.bit_depth != png::BitDepth::Eight
-        || !matches!(info.color_type, png::ColorType::Rgb | png::ColorType::Rgba)
-    {
-        return Err(invalid());
-    }
-    let mut pixels = vec![0; reader.output_buffer_size()];
-    reader.next_frame(&mut pixels).map_err(|_| invalid())?;
-    reader.finish().map_err(|_| invalid())?;
-    Ok((width, height))
+    zen_agent_domain::document_delivery::document_png_dimensions(bytes)
+        .map_err(|_| WorkerError::PdfRenderFailed)
 }
