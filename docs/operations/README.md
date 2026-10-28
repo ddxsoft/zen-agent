@@ -15,7 +15,7 @@ v0.19.2 已实现：Chat-first Next TUI、13 根规范 CLI、全局上下文规�
 | --- | --- | --- |
 | v0.22.2 文档交付 | [操作指南](2026-10-28-zen-agent-v0.22.2-document-delivery-guide.md) / [版本入口](../plans/v0.22.2/README.md) | 默认关闭；固定引擎/一次审批/PDF 全页预览/本人下载/恢复已验收，12/12 完成 |
 | 通用手机接入与输出 | [R3 交接](../acceptance/yunqi-v1.0-r3-handoff.md) / [v0.22.2 当前源码基线](../architecture/v0.22/v0.22.2/2026-10-28-zen-agent-v0.22.2-document-delivery-design.md#2-实际起点与复用边界) | R3 后已有认证/受校验输出增量；真实 IdP/设备/付费模型资格仍独立核验 |
-| v0.22.1 网络/知识工具 | [web and knowledge guide](2026-10-10-zen-agent-v0.22.1-web-and-knowledge-guide.md) | 四工具配置/审批/预算/停用；离线核心及产品夹具通过，Tavily live BLOCKED，开发未结项 |
+| v0.22.1 网络/知识工具 | [web and knowledge guide](2026-10-10-zen-agent-v0.22.1-web-and-knowledge-guide.md) | 四工具配置/审批/预算/停用；核心/产品/真实Tavily三项通过，18/18开发结项；原Windows符号链接断言权限缺口单列 |
 | **当前操作手册** | [v0.19.2 operator guide](2026-09-06-zen-agent-v0.19.2-operator-guide.md) | 按已实现代码整理的完整操作说明 |
 | 快速上手 | [local-self-host-quickstart](2026-05-05-zen-agent-local-self-host-quickstart.md) | 最短安装启动；命令面以 v0.19.2 指南为准 |
 | 安装与配置原理 | [install-configuration-and-usage-guide](2026-05-05-zen-agent-install-configuration-and-usage-guide.md) | Profile、`service.json`、优先级 |
@@ -35,7 +35,7 @@ v0.19.2 已实现：Chat-first Next TUI、13 根规范 CLI、全局上下文规�
 | 版本 | 主题 | 文档 |
 | --- | --- | --- |
 | v0.22.2 | 文档写作与 PDF 交付，12/12 完成；Windows 实机三项验收通过 | [操作指南](2026-10-28-zen-agent-v0.22.2-document-delivery-guide.md) / [验收入口](../plans/v0.22.2/README.md) |
-| v0.22.1 | 网络检索与知识调用，M5 已实施，公网资格 BLOCKED | [使用指南](2026-10-10-zen-agent-v0.22.1-web-and-knowledge-guide.md) / [进度与验证](../plans/v0.22.1/README.md) |
+| v0.22.1 | 网络检索与知识调用，18/18完成，Tavily公网资格通过 | [使用指南](2026-10-10-zen-agent-v0.22.1-web-and-knowledge-guide.md) / [进度与验证](../plans/v0.22.1/README.md) |
 | **v0.19.2** | 召回合并、校准、Evidence V2、semantic fold canary、操作手册 | [operator guide](2026-09-06-zen-agent-v0.19.2-operator-guide.md) / [semantic fold canary](2026-09-03-zen-agent-v0.19.2-semantic-fold-canary-guide.md) / [context evidence v2](2026-09-02-zen-agent-v0.19.2-context-evidence-v2-reference.md) / [M6 evidence](../plans/v0.19.2/2026-09-04-zen-agent-v0.19.2-m6-implementation-evidence.md) / [milestones](../architecture/v0.19/v0.19.2/2026-08-30-zen-agent-v0.19.2-development-milestones.md) |
 | v0.19.1 | 确定性有界 frontier（开发默认 bounded） | [operator guide](2026-08-29-zen-agent-v0.19.1-frontier-operator-guide.md) / [known limitations](2026-08-29-zen-agent-v0.19.1-known-limitations.md) / [rollback](2026-08-29-zen-agent-v0.19.1-rollback-boundary.md) |
 | v0.19.0 | 全局上下文规划（Planned 开发默认） | [operator guide](2026-08-25-zen-agent-v0.19.0-context-planning-operator-guide.md) / [known limitations](2026-08-25-zen-agent-v0.19.0-known-limitations.md) / [rollback](2026-08-25-zen-agent-v0.19.0-rollback-boundary.md) |
