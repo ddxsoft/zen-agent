@@ -1,6 +1,6 @@
 # Zen Agent 操作指南
 
-> 当前源码版本：**0.20.0-alpha.1**；功能计划已推进到 v0.22 系列，v0.22.2 目前仅完成设计与实施计划。`formal_release: false`；`release_ready: false`。
+> 当前源码版本：**0.20.0-alpha.1**；功能计划已推进到 v0.22 系列，v0.22.2 文档交付计划已完成 12/12，三项功能验收通过。`formal_release: false`；`release_ready: false`。
 > 最后更新：2026-10-28
 >
 > 基础终端操作沿用 **[v0.19.2 操作指南](2026-09-06-zen-agent-v0.19.2-operator-guide.md)**；新增能力按下列专题文档核对实际配置与验收状态。功能计划编号不代表发行版本。
@@ -13,7 +13,7 @@ v0.19.2 已实现：Chat-first Next TUI、13 根规范 CLI、全局上下文规�
 
 | 类型 | 文档 | 说明 |
 | --- | --- | --- |
-| v0.22.2 文档交付计划 | [版本入口](../plans/v0.22.2/README.md) | 范围/设计/十二任务已编制；PDF/全页预览/下载功能未实施，不是使用指南 |
+| v0.22.2 文档交付 | [操作指南](2026-10-28-zen-agent-v0.22.2-document-delivery-guide.md) / [版本入口](../plans/v0.22.2/README.md) | 默认关闭；固定引擎/一次审批/PDF 全页预览/本人下载/恢复已验收，12/12 完成 |
 | 通用手机接入与输出 | [R3 交接](../acceptance/yunqi-v1.0-r3-handoff.md) / [v0.22.2 当前源码基线](../architecture/v0.22/v0.22.2/2026-10-28-zen-agent-v0.22.2-document-delivery-design.md#2-实际起点与复用边界) | R3 后已有认证/受校验输出增量；真实 IdP/设备/付费模型资格仍独立核验 |
 | v0.22.1 网络/知识工具 | [web and knowledge guide](2026-10-10-zen-agent-v0.22.1-web-and-knowledge-guide.md) | 四工具配置/审批/预算/停用；离线核心及产品夹具通过，Tavily live BLOCKED，开发未结项 |
 | **当前操作手册** | [v0.19.2 operator guide](2026-09-06-zen-agent-v0.19.2-operator-guide.md) | 按已实现代码整理的完整操作说明 |
@@ -34,7 +34,7 @@ v0.19.2 已实现：Chat-first Next TUI、13 根规范 CLI、全局上下文规�
 
 | 版本 | 主题 | 文档 |
 | --- | --- | --- |
-| v0.22.2 | 文档写作与 PDF 交付，计划阶段，0/12 功能任务 | [设计与实施入口](../plans/v0.22.2/README.md) |
+| v0.22.2 | 文档写作与 PDF 交付，12/12 完成；Windows 实机三项验收通过 | [操作指南](2026-10-28-zen-agent-v0.22.2-document-delivery-guide.md) / [验收入口](../plans/v0.22.2/README.md) |
 | v0.22.1 | 网络检索与知识调用，M5 已实施，公网资格 BLOCKED | [使用指南](2026-10-10-zen-agent-v0.22.1-web-and-knowledge-guide.md) / [进度与验证](../plans/v0.22.1/README.md) |
 | **v0.19.2** | 召回合并、校准、Evidence V2、semantic fold canary、操作手册 | [operator guide](2026-09-06-zen-agent-v0.19.2-operator-guide.md) / [semantic fold canary](2026-09-03-zen-agent-v0.19.2-semantic-fold-canary-guide.md) / [context evidence v2](2026-09-02-zen-agent-v0.19.2-context-evidence-v2-reference.md) / [M6 evidence](../plans/v0.19.2/2026-09-04-zen-agent-v0.19.2-m6-implementation-evidence.md) / [milestones](../architecture/v0.19/v0.19.2/2026-08-30-zen-agent-v0.19.2-development-milestones.md) |
 | v0.19.1 | 确定性有界 frontier（开发默认 bounded） | [operator guide](2026-08-29-zen-agent-v0.19.1-frontier-operator-guide.md) / [known limitations](2026-08-29-zen-agent-v0.19.1-known-limitations.md) / [rollback](2026-08-29-zen-agent-v0.19.1-rollback-boundary.md) |
@@ -66,7 +66,7 @@ v0.19.2 已实现：Chat-first Next TUI、13 根规范 CLI、全局上下文规�
 
 - 已安装 Rust toolchain（`rust-toolchain.toml`）
 - 在 workspace 根目录执行
-- 单用户 workspace-local self-host；无 Docker / systemd / 多租户
+- 基础终端使用为单用户 workspace-local self-host；固定文档导出另需受信 Docker 配置，见本版专题指南；不声明 systemd / 多租户资格
 
 ### 构建与初始化
 
@@ -245,7 +245,7 @@ zen skill catalog --help
 - 生产全开 semantic fold
 - Knowledge 写入 / 远程 / 向量管理面
 - ACP Registry 提交、多模态、跨进程 session 恢复
-- Docker 沙盒、远程 Marketplace、浏览器 / 语音 / 视觉
+- 任意 Docker 工作负载的全面产品资格（本版只验收固定文档引擎）、远程 Marketplace、浏览器 / 语音 / 视觉
 - 自动化 Rollback 执行
 
 排障步骤见 [v0.19.2 操作指南 §8](2026-09-06-zen-agent-v0.19.2-operator-guide.md#8-故障排查)。
