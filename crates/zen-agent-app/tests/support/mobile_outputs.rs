@@ -94,6 +94,22 @@ pub struct Model {
 }
 #[async_trait]
 impl ChatModelPort for Model {
+    async fn complete_attempt_with_usage(
+        &self,
+        request: ChatCompletionRequest,
+        _attempt: &ModelAttemptContext,
+    ) -> Result<ChatCompletionWithUsage> {
+        let completion = self.complete(request).await?;
+        let n = self.calls.lock().unwrap().len() as u32;
+        Ok(ChatCompletionWithUsage {
+            completion,
+            usage: (self.fault == "usage").then_some(NormalizedProviderUsage {
+                input_tokens: Some(10 * n),
+                output_tokens: Some(3 * n),
+                total_tokens: Some(13 * n),
+            }),
+        })
+    }
     async fn complete(&self, r: ChatCompletionRequest) -> Result<ChatCompletionResult> {
         let report = if self.fault == "report" {
             let context = r

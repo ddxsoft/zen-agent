@@ -619,6 +619,12 @@ impl RemoteSessionService {
                     continue;
                 }
                 if event.event_kind == zen_agent_domain::RuntimeEventKind::ModelCallStarted {
+                    if !value["model_call_id"]
+                        .as_str()
+                        .is_some_and(|id| id.starts_with(&format!("{turn}:model-call:")))
+                    {
+                        continue;
+                    }
                     if let (Some(provider), Some(model)) =
                         (value["provider"].as_str(), value["model"].as_str())
                     {
@@ -629,6 +635,9 @@ impl RemoteSessionService {
                     }
                 } else if event.event_kind
                     == zen_agent_domain::RuntimeEventKind::ModelFallbackSelected
+                    && value["model_call_id"]
+                        .as_str()
+                        .is_some_and(|id| id.starts_with(&format!("{turn}:model-call:")))
                 {
                     unresolved_fallback = true;
                 }
@@ -640,6 +649,23 @@ impl RemoteSessionService {
         } else {
             observed
         }
+    }
+    pub(crate) async fn observed_usage(
+        &self,
+        id: &str,
+        turn: &str,
+    ) -> AccessResult<zen_agent_domain::document_delivery::OutputGenerationUsage> {
+        let completed = self.final_message(id, turn).await?;
+        let completion: zen_agent_domain::AssistantTurnCompletedPayload =
+            serde_json::from_str(&completed.payload_json)
+                .map_err(|_| AccessError::invalid_result())?;
+        crate::document_delivery::usage::observe_output_usage(
+            &self.app,
+            id,
+            turn,
+            &completion.task_id,
+        )
+        .await
     }
     async fn final_message_id(&self, id: &str, turn: &str) -> AccessResult<String> {
         Ok(self.final_message(id, turn).await?.event_id.0.to_string())

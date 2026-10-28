@@ -353,7 +353,15 @@ impl RemoteOutputHook for OutputHook {
                 .observed_model(&r.session_id, &r.turn_id)
                 .await,
             self.prompt_sha256.clone(),
-            None,
+            Some(
+                serde_json::to_value(
+                    service
+                        .sessions
+                        .observed_usage(&r.session_id, &r.turn_id)
+                        .await?,
+                )
+                .map_err(|_| AccessError::invalid_result())?,
+            ),
         ) {
             Ok(g)
                 if self

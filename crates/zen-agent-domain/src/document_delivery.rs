@@ -7,6 +7,89 @@ use serde_json::Value;
 use std::collections::HashSet;
 use uuid::Uuid;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageState {
+    Complete,
+    Partial,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutputUsageAttempt {
+    pub attempt_id: String,
+    pub provider: String,
+    pub model: String,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub total_tokens: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutputGenerationUsage {
+    pub state: UsageState,
+    pub attempts: Vec<OutputUsageAttempt>,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub total_tokens: Option<u64>,
+}
+
+impl OutputGenerationUsage {
+    pub fn from_attempts(
+        attempts: Vec<OutputUsageAttempt>,
+        unattributed: bool,
+    ) -> AccessResult<Self> {
+        fn total(
+            attempts: &[OutputUsageAttempt],
+            field: impl Fn(&OutputUsageAttempt) -> Option<u64>,
+            unattributed: bool,
+        ) -> AccessResult<Option<u64>> {
+            let mut sum = 0u64;
+            let mut complete = !attempts.is_empty() && !unattributed;
+            for attempt in attempts {
+                if let Some(n) = field(attempt) {
+                    sum = sum
+                        .checked_add(n)
+                        .ok_or_else(|| AccessError::new("usage_overflow", 502, false))?;
+                } else {
+                    complete = false;
+                }
+            }
+            Ok(complete.then_some(sum))
+        }
+        let mut ids = HashSet::new();
+        if attempts.iter().any(|a| {
+            a.attempt_id.is_empty()
+                || a.provider.is_empty()
+                || a.model.is_empty()
+                || !ids.insert(&a.attempt_id)
+        }) {
+            return Err(AccessError::invalid_result());
+        }
+        let input_tokens = total(&attempts, |a| a.input_tokens, unattributed)?;
+        let output_tokens = total(&attempts, |a| a.output_tokens, unattributed)?;
+        let total_tokens = total(&attempts, |a| a.total_tokens, unattributed)?;
+        let state = if input_tokens.is_some() && output_tokens.is_some() && total_tokens.is_some() {
+            UsageState::Complete
+        } else if attempts.iter().any(|a| {
+            a.input_tokens.is_some() || a.output_tokens.is_some() || a.total_tokens.is_some()
+        }) {
+            UsageState::Partial
+        } else {
+            UsageState::Unknown
+        };
+        Ok(Self {
+            state,
+            attempts,
+            input_tokens,
+            output_tokens,
+            total_tokens,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReportDocument {
