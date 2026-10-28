@@ -53,18 +53,11 @@ fn configure(f: &Product) -> Result<()> {
     })
 }
 async fn approve(f: &Product, id: &str) -> Result<()> {
-    zen_agent_client::respond_approval_scoped(
+    zen_agent_cli::commands::run_approve_command_with_scope(
         format!("http://{}", f.base.grpc),
-        zen_agent_client::ScopedApprovalResponseRequest {
-            approval_request_id: id.into(),
-            session_id: String::new(),
-            turn_id: String::new(),
-            tool_call_id: String::new(),
-            request_id: String::new(),
-            decision: "approve".into(),
-            note: "explicit document development gate".into(),
-            approval_scope: zen_agent_client::ApprovalScopeSnapshot::Once,
-        },
+        id.into(),
+        "explicit document development gate".into(),
+        zen_agent_client::ApprovalScopeSnapshot::Once,
     )
     .await?;
     Ok(())
@@ -147,8 +140,11 @@ async fn v0222_document_live_end_to_end() -> Result<()> {
         let lifecycle=lifecycle::run(&f,&mut child,output_id,urls[0].as_str().unwrap()).await?;
         ensure!(f.binary(ready["file_url"].as_str().unwrap()).await?==pdf,"live.blocked_recovery_historical_read");
         ensure!(f.counts.model.load(Ordering::SeqCst)==baseline&&f.counts.validator.load(Ordering::SeqCst)==1,"live.no_regeneration");
+        ensure!(f.counts.sources.load(Ordering::SeqCst)==2,"live.no_source_refetch");
         let report=json!({"schema_version":"zen-document-live-v1","status":"BYTES_PASS_PENDING_VISUAL_AND_LIFECYCLE","output_id":output_id,"export_id":id,"execution_id":execution,"model_baseline":baseline,"model_increment":0,"validator_calls":1,"tavily":"not configured in this owned profile; no retrieval request path","start_audit_count":starts,"pdf":{"sha256":sha(&pdf),"bytes":pdf.len()},"pages":pages,"restart_identical":true,"engine":serde_json::from_slice::<Value>(&std::fs::read(variable("ZEN_AGENT_DOCUMENT_ENGINE_LOCK")?)?)?["engine"]});
         let mut report=report;report["lifecycle"]=lifecycle;
+        report["status"]=json!("BYTES_AND_LIFECYCLE_PASS_PENDING_VISUAL");
+        report["source_calls"]=json!(2);
         save(&evidence,"observation.json",&serde_json::to_vec_pretty(&report)?)?;
         Ok::<_,anyhow::Error>(())
     }.await;
