@@ -90,7 +90,8 @@ fn compatibility_projection_is_safe_and_legacy_resolution_is_read_only() {
     assert!(event_projection.contains("workspace_root: None"));
 
     let task = app_source("src/app/services/task.rs");
-    assert!(task.contains("scoped.get_projection(&approval_request_id)"));
+    assert!(task.contains("scoped.get_scoped_request(&approval_request_id)"));
+    assert!(task.contains("scoped_compatibility_projection(&record)"));
     assert!(task.contains("latest_projection_for_task(&task.task_id)"));
     assert!(task.contains("approval.legacy_authority_read_only_v0200"));
     assert!(task.contains(".decide_with_scope("));
