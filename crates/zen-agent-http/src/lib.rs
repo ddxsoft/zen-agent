@@ -2,6 +2,7 @@
 mod artifacts;
 mod auth;
 mod discovery;
+mod document_exports;
 mod error;
 mod json;
 mod outputs;
@@ -45,6 +46,26 @@ pub fn router(state: HttpState) -> Router {
         .route("/api/v1/outputs", get(outputs::list))
         .route("/api/v1/outputs/:id", get(outputs::get))
         .route("/api/v1/outputs/:id/cancel", post(outputs::cancel))
+        .route(
+            "/api/v1/outputs/:id/exports",
+            post(document_exports::create).get(document_exports::list),
+        )
+        .route(
+            "/api/v1/document-exports/:id",
+            get(document_exports::get).delete(document_exports::delete),
+        )
+        .route(
+            "/api/v1/document-exports/:id/cancel",
+            post(document_exports::cancel),
+        )
+        .route(
+            "/api/v1/document-exports/:id/file",
+            get(document_exports::pdf),
+        )
+        .route(
+            "/api/v1/document-exports/:id/pages/:page",
+            get(document_exports::page),
+        )
         .fallback(error::not_found)
         .layer(middleware::from_fn_with_state(
             state.clone(),

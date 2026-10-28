@@ -6,12 +6,14 @@ use zen_agent_app::mobile_access::service::MobileAccessService;
 #[derive(Clone)]
 pub struct HttpState {
     pub(crate) access: Arc<MobileAccessService>,
+    pub(crate) document_downloads: Arc<tokio::sync::Semaphore>,
     ready: Arc<AtomicBool>,
 }
 impl HttpState {
     pub fn new(access: Arc<MobileAccessService>) -> Self {
         Self {
             access,
+            document_downloads: Arc::new(tokio::sync::Semaphore::new(2)),
             ready: Arc::new(AtomicBool::new(true)),
         }
     }

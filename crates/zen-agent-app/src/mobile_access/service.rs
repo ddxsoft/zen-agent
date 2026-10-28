@@ -156,8 +156,13 @@ impl MobileAccessService {
     }
     pub async fn capabilities(&self, p: &AuthenticatedPrincipal) -> AccessResult<Value> {
         self.identity.check(p).await?;
+        let document_delivery = self
+            .document_service
+            .as_ref()
+            .map(|s| s.capability())
+            .unwrap_or_else(|| json!({"status":"disabled"}));
         Ok(
-            json!({"output_presets":self.output_service.as_ref().map(|s|s.presets()).unwrap_or_else(||json!([])),"schema_version":"mobile-api-v1","budgets":{"max_request_bytes":65536,"max_result_bytes":65536,"tool_concurrency":2,"execution_timeout_seconds":15},"receipt_retention_seconds":86400,"idempotency_retention_seconds":604800,"events_replay":false}),
+            json!({"document_delivery":document_delivery,"output_presets":self.output_service.as_ref().map(|s|s.presets()).unwrap_or_else(||json!([])),"schema_version":"mobile-api-v1","budgets":{"max_request_bytes":65536,"max_result_bytes":65536,"tool_concurrency":2,"execution_timeout_seconds":15},"receipt_retention_seconds":86400,"idempotency_retention_seconds":604800,"events_replay":false}),
         )
     }
     pub async fn tool_bindings(&self, p: &AuthenticatedPrincipal) -> AccessResult<Value> {

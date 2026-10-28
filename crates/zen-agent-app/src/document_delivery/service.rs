@@ -38,6 +38,10 @@ impl DocumentDeliveryService {
     pub fn supervisor(&self) -> &Arc<DocumentDeliverySupervisor> {
         &self.supervisor
     }
+    /// Local metadata only; discovering support never dispatches a worker.
+    pub fn capability(&self) -> serde_json::Value {
+        serde_json::json!({"status":if self.supervisor.engine.identity().is_ok() { "enabled" } else { "setup_needed" },"formats":["pdf"],"layouts":["report-a4-v1"],"max_pages":20,"download_concurrency":2,"download_timeout_seconds":30})
+    }
     pub async fn accept(
         &self,
         p: &AuthenticatedPrincipal,
