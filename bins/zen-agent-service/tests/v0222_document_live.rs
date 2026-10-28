@@ -16,7 +16,7 @@ fn variable(name: &str) -> Result<String> {
 fn configure(f: &Product) -> Result<()> {
     let lock = PathBuf::from(variable("ZEN_AGENT_DOCUMENT_ENGINE_LOCK")?);
     let workload = PathBuf::from(variable("ZEN_AGENT_DOCUMENT_WORKLOAD")?);
-    let docker: Value = serde_json::from_slice(&std::fs::read(variable(
+    let mut docker: Value = serde_json::from_slice(&std::fs::read(variable(
         "ZEN_AGENT_DOCUMENT_DOCKER_PROFILE",
     )?)?)?;
     let engine: Value = serde_json::from_slice(&std::fs::read(&lock)?)?;
@@ -32,6 +32,14 @@ fn configure(f: &Product) -> Result<()> {
     let runtime = f.base.layout.profile_dir.join("sandbox-runtime");
     std::fs::create_dir(&runtime)?;
     docker_support::protect(&runtime)?;
+    let identity = runtime.join("image-identity.json");
+    std::fs::copy(
+        docker["image_identity"]["metadata_path"]
+            .as_str()
+            .context("live.image_metadata")?,
+        &identity,
+    )?;
+    docker["image_identity"]["metadata_path"] = json!(identity);
     f.update_profile(|p|{
         p["mobile_http"]["document_delivery"]=json!({"enabled":true,"engine_lock_file":assets.join("engine-lock.json"),"image_id":engine["engine"]["image_digest"]});
         p["mobile_http"]["shutdown_grace_seconds"]=json!(2);
