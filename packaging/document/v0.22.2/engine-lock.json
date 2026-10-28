@@ -2,7 +2,7 @@
   "schema_version": "zen-document-engine-lock-v1",
   "layout_id": "report-a4-v1",
   "engine": {
-    "image_digest": "sha256:43e31abc8af9f1737322bde2e95239d4e376b8c4e40778eebea95093000213e7",
+    "image_digest": "sha256:66527c51ff2416d88ce5f71d57c97e63a99800197b2fb7e5293d0c122fb5ce31",
     "worker_sha256": "0f590ec2d499ead3ab51546a23aa70b50b7bf7ba18fa518f3b780486631d761d",
     "template_sha256": "0710a28cd7aee8390e7d328287f073a7a0ac37847b2e6602bda6368a1b0ce441",
     "font_regular_sha256": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",

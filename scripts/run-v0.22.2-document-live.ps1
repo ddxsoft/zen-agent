@@ -86,6 +86,8 @@ public static class DocumentPipeIdentity {
     $image=& $cli --host $Endpoint image inspect --format '{{json .}}' $lock.engine.image_digest
     if ($LASTEXITCODE -ne 0) { throw 'BLOCKED:local_image_missing' }; $image=$image | ConvertFrom-Json
     if ($image.Id -cne $lock.engine.image_digest -or $image.Os -cne 'linux' -or $image.Architecture -cne 'amd64') { throw 'BLOCKED:image_platform' }
+    # The executor supplies PATH= and admits no inherited image variables.
+    if (@($image.Config.Env | Where-Object { $_ -cnotmatch '^PATH=' }).Count -ne 0) { throw 'FAILED:image_inherited_environment' }
     $identity=[ordered]@{schema_revision='v0.20.0-image-identity-v1';image=$image.Id;platform='linux/amd64';index_digest=$null;manifest_digest=$image.Id;config_digest=$image.Id}
     $identityPath=Join-Path $controlRoot 'image-identity.json'
     [IO.File]::WriteAllText($identityPath,($identity | ConvertTo-Json),[Text.UTF8Encoding]::new($false))
