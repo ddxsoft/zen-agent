@@ -30,6 +30,21 @@ async fn starts(f: &Product, id: &str) -> Result<i64> {
     pool.close().await;
     Ok(count)
 }
+pub async fn diagnostics(f: &Product) -> Result<Value> {
+    let pool = pool(f).await?;
+    let intents: Vec<(String,String,Option<String>)> = sqlx::query_as("SELECT execution_id,lifecycle_state,final_reason_code FROM execution_intents_v1 ORDER BY created_at LIMIT 32").fetch_all(&pool).await?;
+    let breaker: Vec<(String, i64, Option<String>)> =
+        sqlx::query_as("SELECT breaker_state,epoch,reason_code FROM effect_audit_breaker_v1")
+            .fetch_all(&pool)
+            .await?;
+    let incidents: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT execution_id,reason_code,incident_state FROM audit_breaker_incidents_v1 LIMIT 32",
+    )
+    .fetch_all(&pool)
+    .await?;
+    pool.close().await;
+    Ok(json!({"intents":intents,"breaker":breaker,"incidents":incidents}))
+}
 async fn pending(f: &Product, output: &str) -> Result<(String, String, String)> {
     let accepted = create(
         f,

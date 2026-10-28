@@ -149,6 +149,13 @@ async fn v0222_document_live_end_to_end() -> Result<()> {
         Ok::<_,anyhow::Error>(())
     }.await;
     if let Err(error) = &result {
+        if let Ok(diagnostics) = lifecycle::diagnostics(&f).await {
+            save(
+                &evidence,
+                "failure-audit.json",
+                &serde_json::to_vec_pretty(&diagnostics)?,
+            )?;
+        }
         eprintln!(
             "DOCUMENT_LIVE_FAILURE {error:#}\n{}",
             std::fs::read_to_string(f.base.layout.profile_dir.join("child.log"))
