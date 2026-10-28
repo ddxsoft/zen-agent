@@ -98,12 +98,12 @@ public static class DocumentPipeIdentity {
     $report.phase='test_discovery';$report.status='FAILED'
     Push-Location $repo
     try {
-        & cargo test --locked --offline -j 1 -p zen-agent-service --test v0222_document_live v0222_document_live_end_to_end -- --ignored --exact --list *> (Join-Path $evidenceRoot 'discovery.log')
+        & cargo test --config 'profile.test.package.sha2.opt-level=3' --locked --offline -j 1 -p zen-agent-service --test v0222_document_live v0222_document_live_end_to_end -- --ignored --exact --list *> (Join-Path $evidenceRoot 'discovery.log')
         if ($LASTEXITCODE -ne 0) {throw 'FAILED:test_discovery_build'}
         $discovery=Get-Content -Raw -LiteralPath (Join-Path $evidenceRoot 'discovery.log')
         if ($discovery -notmatch '(?m)^v0222_document_live_end_to_end: test\r?$' -or $discovery -notmatch '1 test, 0 benchmarks') {throw 'FAILED:nonzero_exact_discovery'}
         $report.discovered_tests=1;$report.phase='live_test'
-        & cargo test --locked --offline -j 1 -p zen-agent-service --test v0222_document_live v0222_document_live_end_to_end -- --ignored --exact --nocapture *> (Join-Path $evidenceRoot 'live.log')
+        & cargo test --config 'profile.test.package.sha2.opt-level=3' --locked --offline -j 1 -p zen-agent-service --test v0222_document_live v0222_document_live_end_to_end -- --ignored --exact --nocapture *> (Join-Path $evidenceRoot 'live.log')
         if ($LASTEXITCODE -ne 0) {throw 'FAILED:live_test'}
     } finally {Pop-Location}
     if ((Candidate) -cne $candidate) {throw 'FAILED:candidate_changed'}
