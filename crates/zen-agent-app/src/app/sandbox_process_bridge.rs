@@ -121,6 +121,18 @@ pub(crate) struct SandboxProcessBridge {
 }
 
 impl SandboxProcessBridge {
+    pub(crate) fn document_bridge(
+        &self,
+        runtime: Arc<dyn SandboxRuntimePort>,
+        output: Arc<dyn zen_agent_ports::WorkspaceOutputApplyPort>,
+    ) -> Self {
+        Self::new(
+            self.coordinator.authority.clone(),
+            runtime,
+            self.coordinator.gate.clone(),
+        )
+        .with_output_broker(output)
+    }
     pub(crate) fn new(
         authority: Arc<dyn ApprovalAuthorityStorePort>,
         runtime: Arc<dyn SandboxRuntimePort>,
@@ -146,7 +158,6 @@ impl SandboxProcessBridge {
         self
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn execute_one_shot(
         &self,
         request: CoordinateExecutionRequest,

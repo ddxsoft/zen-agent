@@ -3,6 +3,11 @@ use zen_agent_domain::{document_delivery::*, mobile_access::*, BrokeredOutputCan
 
 #[async_trait]
 pub trait DocumentExportStorePort: Send + Sync {
+    async fn find(
+        &self,
+        owner: &OwnerKey,
+        client_export_id: &str,
+    ) -> AccessResult<Option<DocumentExportRecord>>;
     async fn claim(
         &self,
         owner: &OwnerKey,
@@ -43,6 +48,9 @@ pub trait DocumentExportStorePort: Send + Sync {
 }
 #[async_trait]
 pub trait DocumentEnginePort: Send + Sync {
+    async fn cancel_pending(&self, _input: &DocumentEngineInput) -> AccessResult<()> {
+        Ok(())
+    }
     fn identity(&self) -> AccessResult<DocumentEngineIdentity>;
     async fn execute(
         &self,
@@ -72,6 +80,9 @@ pub trait DocumentBundleReadPort: Send + Sync {
 /// It cannot accept authority, origin, executable or paths from the HTTP request.
 #[async_trait]
 pub trait DocumentExecutionPort: Send + Sync {
+    async fn cancel_pending(&self, _input: &DocumentEngineInput) -> AccessResult<()> {
+        Ok(())
+    }
     fn identity(&self) -> AccessResult<DocumentEngineIdentity>;
     async fn execute(
         &self,

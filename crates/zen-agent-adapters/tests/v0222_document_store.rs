@@ -60,6 +60,7 @@ fn claimed(c: DocumentExportClaim) -> DocumentExportRecord {
 }
 fn update(r: &DocumentExportRecord, phase: DocumentExportPhase) -> DocumentExportUpdate {
     DocumentExportUpdate {
+        stage_result: None,
         phase,
         execution_epoch: r.execution_epoch,
         cancel_requested: r.cancel_requested,
@@ -167,6 +168,39 @@ async fn rendering(s: &SqliteAccessStore, output: &OutputRecord) -> DocumentExpo
 }
 fn bundle(r: &DocumentExportRecord) -> DocumentBundle {
     support::bundle(&r.input)
+}
+
+#[tokio::test]
+async fn stage_facts_require_terminal_update_and_cannot_regress_verified_pdf() {
+    let (_d, s, o) = setup().await;
+    let r = rendering(&s, &o).await;
+    let mut non_terminal = update(&r, DocumentExportPhase::Rendering);
+    non_terminal.stage_result = Some((
+        DocumentStageStatus::Succeeded,
+        DocumentStageStatus::Succeeded,
+    ));
+    assert!(s
+        .transition(&o.owner, &r.export_id, r.record_revision, &non_terminal)
+        .await
+        .is_err());
+    let mut regression = update(&r, DocumentExportPhase::Failed);
+    regression.stage_result = Some((DocumentStageStatus::Failed, DocumentStageStatus::Pending));
+    assert!(s
+        .transition(&o.owner, &r.export_id, r.record_revision, &regression)
+        .await
+        .is_err());
+    let mut failure = update(&r, DocumentExportPhase::Failed);
+    failure.stage_result = Some((DocumentStageStatus::Succeeded, DocumentStageStatus::Failed));
+    let failed = s
+        .transition(&o.owner, &r.export_id, r.record_revision, &failure)
+        .await
+        .unwrap();
+    assert_eq!(failed.export_status, DocumentStageStatus::Succeeded);
+    assert_eq!(failed.render_status, DocumentStageStatus::Failed);
+    assert!(s
+        .blob(&o.owner, &r.export_id, DocumentBlobKind::Pdf, 0)
+        .await
+        .is_err());
 }
 
 #[tokio::test]

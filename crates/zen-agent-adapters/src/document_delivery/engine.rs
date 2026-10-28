@@ -16,6 +16,9 @@ impl DocumentEngineAdapter {
 }
 #[async_trait]
 impl DocumentEnginePort for DocumentEngineAdapter {
+    async fn cancel_pending(&self, input: &DocumentEngineInput) -> AccessResult<()> {
+        self.execution.cancel_pending(input).await
+    }
     fn identity(&self) -> AccessResult<DocumentEngineIdentity> {
         let identity = self
             .execution

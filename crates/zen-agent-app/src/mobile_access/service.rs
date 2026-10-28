@@ -43,6 +43,7 @@ pub struct MobileAccessService {
     origin: String,
     remote_sessions: super::sessions::RemoteSessionService,
     output_service: Option<Arc<super::outputs::RemoteOutputService>>,
+    document_service: Option<Arc<crate::document_delivery::service::DocumentDeliveryService>>,
     events: super::events::RemoteEventHub,
 }
 impl MobileAccessService {
@@ -99,11 +100,26 @@ impl MobileAccessService {
             origin,
             remote_sessions,
             output_service: None,
+            document_service: None,
         })
     }
     pub fn with_outputs(mut self, outputs: Arc<super::outputs::RemoteOutputService>) -> Self {
         self.output_service = Some(outputs);
         self
+    }
+    pub fn with_documents(
+        mut self,
+        service: Arc<crate::document_delivery::service::DocumentDeliveryService>,
+    ) -> Self {
+        self.document_service = Some(service);
+        self
+    }
+    pub fn documents(
+        &self,
+    ) -> AccessResult<&crate::document_delivery::service::DocumentDeliveryService> {
+        self.document_service
+            .as_deref()
+            .ok_or_else(|| AccessError::new("setup_needed", 503, false))
     }
     pub fn outputs(&self) -> AccessResult<&super::outputs::RemoteOutputService> {
         self.output_service

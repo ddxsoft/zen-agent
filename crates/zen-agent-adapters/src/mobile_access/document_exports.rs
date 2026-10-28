@@ -135,6 +135,20 @@ fn stages(r: &mut DocumentExportRecord) {
 }
 #[async_trait]
 impl DocumentExportStorePort for SqliteAccessStore {
+    async fn find(
+        &self,
+        owner: &OwnerKey,
+        client_export_id: &str,
+    ) -> AccessResult<Option<DocumentExportRecord>> {
+        let row =
+            sqlx::query("SELECT * FROM document_exports WHERE owner=? AND client_export_id=?")
+                .bind(owner_key(owner))
+                .bind(client_export_id)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(db_error)?;
+        row.as_ref().map(|row| record(row, owner)).transpose()
+    }
     async fn claim(
         &self,
         owner: &OwnerKey,
@@ -302,6 +316,7 @@ impl DocumentExportStorePort for SqliteAccessStore {
             || u.phase == P::Ready
             || (r.cancel_requested && !u.cancel_requested)
             || (matches!(u.phase, P::Exporting | P::Rendering) && !u.execution_blocked)
+            || (u.stage_result.is_some() && !u.phase.terminal())
         {
             return Err(AccessError::conflict());
         }
@@ -325,6 +340,18 @@ impl DocumentExportStorePort for SqliteAccessStore {
         r.error_code = u.error_code.clone();
         r.updated_at = self.now();
         stages(&mut r);
+        if let Some((export, render)) = u.stage_result {
+            use DocumentStageStatus as S;
+            if matches!(export, S::Running)
+                || matches!(render, S::Running)
+                || (render == S::Succeeded && export != S::Succeeded)
+                || (r.export_status == S::Succeeded && export != S::Succeeded)
+            {
+                return Err(AccessError::conflict());
+            }
+            r.export_status = export;
+            r.render_status = render;
+        }
         if r.phase.terminal() && !r.execution_blocked {
             r.reserved_bytes = 0;
         }

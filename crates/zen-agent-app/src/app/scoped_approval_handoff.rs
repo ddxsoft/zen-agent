@@ -805,6 +805,46 @@ impl ScopedApprovalHandoff {
         self.authority.get_scoped_request(&request_id).await
     }
 
+    pub(crate) async fn abandon_document_request(&self, id: &str, expired: bool) -> Result<()> {
+        if let Some(record) = self.get_scoped_request(id).await? {
+            ensure!(
+                record.tool_name == "document.export",
+                "approval.document.binding_mismatch"
+            );
+            if matches!(
+                record.state,
+                ApprovalRequestLifecycle::Pending | ApprovalRequestLifecycle::Approved
+            ) {
+                match self
+                    .authority
+                    .transition_scoped_request(TransitionScopedRequestCommand {
+                        request_id: record.request_id,
+                        expected_state: record.state,
+                        expected_updated_at: record.updated_at,
+                        next_state: if expired {
+                            ApprovalRequestLifecycle::Expired
+                        } else {
+                            ApprovalRequestLifecycle::Orphaned
+                        },
+                        reason_code: if expired {
+                            "approval_expired_fail_closed"
+                        } else {
+                            "document_export_abandoned"
+                        }
+                        .into(),
+                        now: OffsetDateTime::now_utc(),
+                    })
+                    .await?
+                {
+                    TransitionScopedRequestOutcome::Transitioned(_)
+                    | TransitionScopedRequestOutcome::AlreadyApplied(_) => {}
+                    _ => bail!("approval.document.abandon_conflict"),
+                }
+            }
+        }
+        self.discard_registered(id)
+    }
+
     pub(crate) async fn get_pending_output_binding(
         &self,
         request_id: &ScopedApprovalRequestId,

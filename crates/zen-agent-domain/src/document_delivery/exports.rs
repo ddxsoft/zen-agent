@@ -326,6 +326,8 @@ pub enum DocumentExportClaim {
 }
 #[derive(Debug, Clone)]
 pub struct DocumentExportUpdate {
+    /// Only terminal updates can supply independently verified stage facts.
+    pub stage_result: Option<(DocumentStageStatus, DocumentStageStatus)>,
     pub phase: DocumentExportPhase,
     pub execution_epoch: Uuid,
     pub cancel_requested: bool,

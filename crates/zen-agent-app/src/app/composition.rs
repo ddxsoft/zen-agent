@@ -1097,6 +1097,9 @@ impl RuntimeArchitecture {
     pub(crate) fn task_store(&self) -> &dyn TaskStorePort {
         self.handles.tasks.as_ref()
     }
+    pub(crate) fn task_store_handle(&self) -> Arc<dyn TaskStorePort> {
+        self.handles.tasks.clone()
+    }
 
     pub(crate) fn task_graph_store(&self) -> &dyn TaskGraphRuntimeStore {
         self.handles.task_graphs.as_ref()

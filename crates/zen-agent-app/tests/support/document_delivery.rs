@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 #[path = "mobile_outputs.rs"]
-mod outputs;
+pub mod outputs;
 pub use outputs::{contracts, sha, ContractFixture};
 use serde_json::json;
 use zen_agent_domain::mobile_access::{OutputPhase, OutputRecord};
