@@ -6,6 +6,21 @@ use serde_json::{json, Value};
 use std::{path::PathBuf, sync::Arc};
 use zen_agent_ports::RuntimeEventStorePort;
 
+fn owned_database_url(directory: &std::path::Path) -> String {
+    use sqlx::ConnectOptions;
+    // Let SQLx encode URI-reserved filename characters, including the '?'
+    // in Windows canonical paths, while retaining the actual owned path.
+    sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(
+            directory
+                .join("runtime.sqlite3")
+                .to_string_lossy()
+                .replace('\\', "/"),
+        )
+        .to_url_lossy()
+        .to_string()
+}
+
 fn validate_gate(
     paid: bool,
     reference: &str,
@@ -99,7 +114,10 @@ fn explicitly_enabled_small_basic_profile_can_qualify() {
 
 #[tokio::test]
 async fn owned_product_service_stops_without_leaving_listener_or_database() -> Result<()> {
-    let temp = tempfile::tempdir()?;
+    // The live gate creates its profile below a canonical workspace root. On
+    // Windows that root has the verbatim prefix, including a literal '?'.
+    let parent = tempfile::tempdir()?;
+    let temp = tempfile::tempdir_in(parent.path().canonicalize()?)?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     let mut config =
         zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
@@ -107,13 +125,7 @@ async fn owned_product_service_stops_without_leaving_listener_or_database() -> R
     let address = listener.local_addr()?;
     config.bind_address = address;
     config.workspace_root = temp.path().to_path_buf();
-    config.database_url = format!(
-        "sqlite://{}",
-        temp.path()
-            .join("runtime.sqlite3")
-            .to_string_lossy()
-            .replace('\\', "/")
-    );
+    config.database_url = owned_database_url(temp.path());
     config.web_retrieval = None;
     config.sandbox = None;
     config.approval = None;
@@ -132,6 +144,7 @@ async fn owned_product_service_stops_without_leaving_listener_or_database() -> R
     );
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     temp.close()?;
+    parent.close()?;
     Ok(())
 }
 
@@ -206,13 +219,7 @@ async fn run_live() -> Result<Value> {
     let address = listener.local_addr()?;
     config.bind_address = address;
     config.workspace_root = temp.path().to_path_buf();
-    config.database_url = format!(
-        "sqlite://{}",
-        temp.path()
-            .join("runtime.sqlite3")
-            .to_string_lossy()
-            .replace('\\', "/")
-    );
+    config.database_url = owned_database_url(temp.path());
     config.sandbox = None;
     config.approval = None;
     config.max_model_tool_turns = 12;
