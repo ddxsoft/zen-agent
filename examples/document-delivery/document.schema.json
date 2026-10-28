@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["draft", "context", "provenance"],
+  "properties": {
+    "draft": {"$ref": "report.schema.json"},
+    "context": {"type": "object", "required": ["sources"]},
+    "provenance": {
+      "type": "object",
+      "required": ["preset_id", "preset_revision", "preset_digest", "context_sha256", "document_sha256", "report_projection"],
+      "properties": {
+        "report_projection": {
+          "type": "object", "additionalProperties": false,
+          "required": ["revision", "report_pointer", "schema_sha256"],
+          "properties": {
+            "revision": {"const": "zen-report-v1"},
+            "report_pointer": {"const": "/draft"},
+            "schema_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+          }
+        }
+      }
+    }
+  }
+}

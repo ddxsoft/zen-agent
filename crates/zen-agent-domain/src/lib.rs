@@ -21,6 +21,7 @@ mod context_frontier_store;
 mod context_projection;
 mod context_replay;
 mod credential;
+pub mod document_delivery;
 mod ecosystem;
 mod extensions;
 mod external_source_trust;

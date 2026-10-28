@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:zen-agent:zen-report-v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "title", "sections"],
+  "properties": {
+    "schema_version": {"const": "zen-report-v1"},
+    "title": {"type": "string", "minLength": 1, "maxLength": 256},
+    "sections": {
+      "type": "array", "minItems": 1, "maxItems": 20,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["heading", "paragraphs"],
+        "properties": {
+          "heading": {"type": "string", "minLength": 1, "maxLength": 256},
+          "paragraphs": {
+            "type": "array", "minItems": 1, "maxItems": 20,
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["text", "evidence_ids"],
+              "properties": {
+                "text": {"type": "string", "minLength": 1, "maxLength": 4096},
+                "evidence_ids": {"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": {"type": "string", "format": "uuid"}}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

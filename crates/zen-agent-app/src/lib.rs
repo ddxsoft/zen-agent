@@ -2,6 +2,7 @@ mod app;
 mod autonomy;
 mod channel;
 mod compatibility;
+pub mod document_delivery;
 pub mod ecosystem;
 mod extensions;
 mod external_source_trust;

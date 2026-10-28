@@ -363,7 +363,12 @@ impl RemoteOutputHook for OutputHook {
                     && serde_json::to_vec(&g.draft_json)
                         .map_err(|_| AccessError::invalid_result())?
                         .len()
-                        <= self.preset.descriptor.max_draft_json_bytes =>
+                        <= self.preset.descriptor.max_draft_json_bytes
+                    && (self.preset.descriptor.report_projection.is_none()
+                        || zen_agent_domain::document_delivery::ReportDocument::from_json(
+                            parse_json_strict(&g.draft_json)?,
+                        )
+                        .is_ok()) =>
             {
                 g
             }
@@ -516,7 +521,11 @@ impl RemoteOutputHook for OutputHook {
         if let Some((phase, code)) = self.stop_state(p, &r).await? {
             return self.stop(phase, code).await;
         }
-        let document = json!({"draft":parse_json_strict(&generation.draft_json)?,"context":parse_json_strict(r.frozen.json())?,"provenance":{"preset_id":r.preset_id,"preset_revision":r.preset_revision,"preset_digest":r.preset_digest,"template_sha256":d.template.sha256,"draft_schema_sha256":d.draft_schema.sha256,"validator_binding":b.id,"validator_revision":b.revision,"validator_schema_sha256":b.output_schema.sha256,"context_sha256":r.frozen.sha256(),"document_sha256":generation.sha256(),"model":generation.model,"configured_model":service.model,"usage":generation.usage}});
+        let mut document = json!({"draft":parse_json_strict(&generation.draft_json)?,"context":parse_json_strict(r.frozen.json())?,"provenance":{"preset_id":r.preset_id,"preset_revision":r.preset_revision,"preset_digest":r.preset_digest,"template_sha256":d.template.sha256,"draft_schema_sha256":d.draft_schema.sha256,"validator_binding":b.id,"validator_revision":b.revision,"validator_schema_sha256":b.output_schema.sha256,"context_sha256":r.frozen.sha256(),"document_sha256":generation.sha256(),"model":generation.model,"configured_model":service.model,"usage":generation.usage}});
+        if let Some(projection) = &d.report_projection {
+            document["provenance"]["report_projection"] =
+                serde_json::to_value(projection).map_err(|_| AccessError::invalid_result())?;
+        }
         if !self.preset.document_schema.is_valid(&document) {
             self.fail(
                 OutputPhase::Failed,

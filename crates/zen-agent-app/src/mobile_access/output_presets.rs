@@ -46,6 +46,8 @@ pub(crate) struct PresetDescriptor {
     pub max_context_json_bytes: usize,
     pub max_draft_json_bytes: usize,
     pub max_question_bytes: usize,
+    #[serde(default)]
+    pub report_projection: Option<zen_agent_domain::document_delivery::ReportProjectionIdentity>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -171,6 +173,17 @@ pub fn load_output_presets(
             return Err(invalid());
         }
         let draft_schema = load_pinned_schema(&root, &descriptor.draft_schema)?;
+        if let Some(projection) = &descriptor.report_projection {
+            if projection != &crate::document_delivery::projection::report_projection_identity()
+                || draft_schema.value()
+                    != &serde_json::from_str::<Value>(
+                        crate::document_delivery::projection::REPORT_SCHEMA_JSON,
+                    )
+                    .map_err(|_| invalid())?
+            {
+                return Err(invalid());
+            }
+        }
         let document_schema = load_pinned_schema(&root, &descriptor.document_schema)?;
         let validator = bindings
             .get(&descriptor.validator_binding)?
