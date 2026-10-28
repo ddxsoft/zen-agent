@@ -341,7 +341,7 @@ async fn schema1_upgrade_keeps_artifacts_and_messages_and_unknown_schema_is_not_
     s.close().await;
     let url = format!("sqlite://{}", d.path().join("access.sqlite3").display());
     let pool = SqlitePool::connect(&url).await.unwrap();
-    pool.execute("DROP TABLE outputs;PRAGMA user_version=1;")
+    pool.execute("DROP TABLE document_export_blobs;DROP TABLE document_exports;DROP TABLE outputs;PRAGMA user_version=1;")
         .await
         .unwrap();
     pool.close().await;
@@ -369,8 +369,8 @@ async fn schema1_upgrade_keeps_artifacts_and_messages_and_unknown_schema_is_not_
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(v, 2);
-    pool.execute("PRAGMA user_version=3").await.unwrap();
+    assert_eq!(v, 3);
+    pool.execute("PRAGMA user_version=4").await.unwrap();
     pool.close().await;
     assert!(SqliteAccessStore::connect(&d.path().join("access.sqlite3"))
         .await

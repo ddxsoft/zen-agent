@@ -559,7 +559,7 @@ async fn failed_write_rolls_back_and_busy_is_bounded() {
             .await
             .unwrap()
             .get::<i64, _>(0),
-        2
+        3
     );
     sqlx::query("CREATE TRIGGER fail_receipt BEFORE INSERT ON receipts BEGIN SELECT RAISE(ABORT,'fixture failure'); END").execute(&pool).await.unwrap();
     assert_eq!(

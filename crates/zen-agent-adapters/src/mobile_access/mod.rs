@@ -7,4 +7,5 @@ pub mod oidc;
 mod receipts;
 pub mod sqlite;
 
+mod document_exports;
 mod outputs;

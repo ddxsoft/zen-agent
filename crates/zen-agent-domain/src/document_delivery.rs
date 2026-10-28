@@ -7,6 +7,9 @@ use serde_json::Value;
 use std::collections::HashSet;
 use uuid::Uuid;
 
+mod exports;
+pub use exports::*;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UsageState {
@@ -159,7 +162,8 @@ pub struct ReportProjectionIdentity {
     pub schema_sha256: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReportSource {
     pub artifact_id: String,
     pub evidence_id: String,

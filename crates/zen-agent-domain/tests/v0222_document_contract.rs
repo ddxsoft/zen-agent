@@ -1,6 +1,32 @@
 use serde_json::{json, Value};
 use zen_agent_domain::document_delivery::ReportDocument;
 
+#[test]
+fn export_command_rejects_extra_authority_and_non_fixed_options() {
+    use zen_agent_domain::document_delivery::DocumentExportCommand;
+    let valid = json!({"client_export_id":"11111111-1111-4111-8111-111111111111","format":"pdf","layout_id":"report-a4-v1"});
+    let parsed: DocumentExportCommand = serde_json::from_value(valid.clone()).unwrap();
+    assert!(parsed.validate().is_ok());
+    for (field, value) in [
+        ("format", "word"),
+        ("layout_id", "arbitrary"),
+        ("client_export_id", "not-a-uuid"),
+    ] {
+        let mut invalid = valid.clone();
+        invalid[field] = json!(value);
+        assert!(
+            serde_json::from_value::<DocumentExportCommand>(invalid)
+                .unwrap()
+                .validate()
+                .is_err(),
+            "{field}"
+        );
+    }
+    let mut extra = valid;
+    extra["owner"] = json!("another");
+    assert!(serde_json::from_value::<DocumentExportCommand>(extra).is_err());
+}
+
 fn report() -> Value {
     json!({"schema_version":"zen-report-v1","title":"中文资料报告","sections":[
         {"heading":"结论","paragraphs":[{"text":"中文事实，#read(\"/etc/passwd\") 仅为文字。","evidence_ids":["11111111-1111-4111-8111-111111111111"]}]}

@@ -93,13 +93,21 @@ impl SqliteAccessStore {
                     .await
                     .map_err(db_error)?;
             }
-            1 | 2 => {}
+            1 | 2 | 3 => {}
             _ => return Err(AccessError::new("unsupported_access_schema", 503, false)),
         }
         if version < 2 {
             sqlx::Executor::execute(&mut *tx, include_str!("migrations/0002_outputs.sql"))
                 .await
                 .map_err(db_error)?;
+        }
+        if version < 3 {
+            sqlx::Executor::execute(
+                &mut *tx,
+                include_str!("migrations/0003_document_exports.sql"),
+            )
+            .await
+            .map_err(db_error)?;
         }
         let key = [
             Uuid::new_v4().as_bytes().as_slice(),

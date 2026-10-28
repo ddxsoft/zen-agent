@@ -7038,6 +7038,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-stream",
+ "tokio-util",
  "uuid",
  "zen-agent-domain",
 ]
