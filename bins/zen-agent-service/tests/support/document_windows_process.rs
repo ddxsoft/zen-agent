@@ -3,7 +3,6 @@
 use super::*;
 #[link(name = "kernel32")]
 extern "system" {
-    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
     fn WaitForSingleObject(handle: isize, milliseconds: u32) -> u32;
     fn GetExitCodeProcess(handle: isize, code: *mut u32) -> i32;
     fn TerminateProcess(handle: isize, code: u32) -> i32;
@@ -36,21 +35,63 @@ fn powershell() -> tokio::process::Command {
 }
 impl HiddenService {
     pub async fn start(f: &Product) -> Result<Self> {
-        let output = tokio::time::timeout(std::time::Duration::from_secs(15), powershell()
-            .arg(r#"$ErrorActionPreference='Stop'; $p=Start-Process -FilePath $env:ZEN_DOCUMENT_TEST_EXE -ArgumentList @('serve','--profile-dir',('"'+$env:ZEN_DOCUMENT_TEST_PROFILE+'"')) -WindowStyle Hidden -RedirectStandardOutput $env:ZEN_DOCUMENT_TEST_STDOUT -RedirectStandardError $env:ZEN_DOCUMENT_TEST_STDERR -PassThru; $p.Id"#)
-            .env("ZEN_DOCUMENT_TEST_EXE", env!("CARGO_BIN_EXE_zen-agent-service"))
-            .env("ZEN_DOCUMENT_TEST_PROFILE", &f.base.layout.profile_dir)
-            .env("ZEN_DOCUMENT_TEST_STDOUT", f.base.layout.profile_dir.join("signal-stdout.log"))
-            .env("ZEN_DOCUMENT_TEST_STDERR", f.base.layout.profile_dir.join("signal-stderr.log"))
-            .env("R3_TEST_MODEL_TOKEN", "synthetic-fixture-token").output()).await??;
-        ensure!(
-            output.status.success(),
-            "live.hidden_start:{}",
-            String::from_utf8_lossy(&output.stderr)
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::System::Threading::{
+            CreateProcessW, CREATE_NEW_CONSOLE, CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION,
+            STARTF_USESHOWWINDOW, STARTUPINFOW,
+        };
+        let executable: Vec<u16> = std::ffi::OsStr::new(env!("CARGO_BIN_EXE_zen-agent-service"))
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let mut command: Vec<u16> = format!(
+            "\"{}\" serve --profile-dir \"{}\"",
+            env!("CARGO_BIN_EXE_zen-agent-service"),
+            f.base.layout.profile_dir.display()
+        )
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+        let mut environment: std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString> =
+            std::env::vars_os().collect();
+        environment.insert(
+            "R3_TEST_MODEL_TOKEN".into(),
+            "synthetic-fixture-token".into(),
         );
-        let pid = std::str::from_utf8(&output.stdout)?.trim().parse()?;
-        let handle = unsafe { OpenProcess(0x00101001, 0, pid) };
-        ensure!(handle != 0, "live.hidden_process_handle");
+        let mut block = Vec::<u16>::new();
+        for (name, value) in environment {
+            block.extend(name.encode_wide());
+            block.push('=' as u16);
+            block.extend(value.encode_wide());
+            block.push(0);
+        }
+        block.push(0);
+        let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
+        startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+        startup.dwFlags = STARTF_USESHOWWINDOW;
+        startup.wShowWindow = 0;
+        let mut process: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+        ensure!(
+            unsafe {
+                CreateProcessW(
+                    executable.as_ptr(),
+                    command.as_mut_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    0,
+                    CREATE_NEW_CONSOLE | CREATE_UNICODE_ENVIRONMENT,
+                    block.as_ptr().cast(),
+                    std::ptr::null(),
+                    &startup,
+                    &mut process,
+                )
+            } != 0,
+            "live.hidden_create:{}",
+            std::io::Error::last_os_error()
+        );
+        unsafe { CloseHandle(process.hThread as isize) };
+        let pid = process.dwProcessId;
+        let handle = process.hProcess as isize;
         let service = Self { pid, handle };
         let client = reqwest::Client::builder()
             .no_proxy()
