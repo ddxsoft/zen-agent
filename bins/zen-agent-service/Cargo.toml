@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["local-embeddings"]
+local-embeddings = ["zen-agent-adapters/local-embeddings","zen-agent-app/local-embeddings"]
+
 [dependencies]
 async-trait.workspace = true
 axum.workspace = true

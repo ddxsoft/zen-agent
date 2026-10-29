@@ -1,0 +1,272 @@
+{
+  "schema_revision": 1,
+  "suites": [
+    {
+      "log": "final-domain.log",
+      "sha256": "c4789aa4a8f5b80f066b8fba87ad3bc9c7a81d6f3ee5cf150e723dcf2f6964a5",
+      "expected_behavior": "green",
+      "results": [
+        {
+          "status": "ok",
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 0
+        }
+      ]
+    },
+    {
+      "log": "final-terms.log",
+      "sha256": "2be9ac1cc54451767768b4941df1020b88d53aa97337169cec310ac5c28088d7",
+      "expected_behavior": "green",
+      "results": [
+        {
+          "status": "ok",
+          "passed": 7,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 80
+        }
+      ]
+    },
+    {
+      "log": "final-adapters-green.log",
+      "sha256": "fecf25c5790332ab7fca0089d60f1264bd9cf62b432789a480009e9bd15989c5",
+      "expected_behavior": "green",
+      "results": [
+        {
+          "status": "ok",
+          "passed": 20,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 0
+        },
+        {
+          "status": "ok",
+          "passed": 50,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 0
+        },
+        {
+          "status": "ok",
+          "passed": 14,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 0
+        },
+        {
+          "status": "ok",
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 0
+        }
+      ]
+    },
+    {
+      "log": "final-lexical-adapters.log",
+      "sha256": "fc5fdd38c0fc0feb4528f77bd4369784ab831e53a6d2cbfc8937e0739e036c16",
+      "expected_behavior": "green",
+      "results": [
+        {
+          "status": "ok",
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 0
+        }
+      ]
+    },
+    {
+      "log": "final-app.log",
+      "sha256": "a544b50ca463da29fe7dd022181648f4bfbf2b7a49b9d6324ebba49873a72a8f",
+      "expected_behavior": "green",
+      "results": [
+        {
+          "status": "ok",
+          "passed": 8,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 0
+        },
+        {
+          "status": "ok",
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 0
+        },
+        {
+          "status": "ok",
+          "passed": 19,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 0
+        },
+        {
+          "status": "ok",
+          "passed": 8,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 0
+        },
+        {
+          "status": "ok",
+          "passed": 4,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 0
+        }
+      ]
+    },
+    {
+      "log": "final-embedding-units.log",
+      "sha256": "107c79ea7a9ffbf029cdb787261b2e6a048d522d60659166f238b5fa4a19c508",
+      "expected_behavior": "green",
+      "results": [
+        {
+          "status": "ok",
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 0
+        }
+      ]
+    },
+    {
+      "log": "m0-t3-unit-linux.log",
+      "sha256": "5fb4663dccdd2d3f34e0be32d43cbada014e984a8e3c7b2b2012dd2b0e05362f",
+      "expected_behavior": "green",
+      "results": [
+        {
+          "status": "ok",
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 0
+        }
+      ]
+    },
+    {
+      "log": "m0-t1-red.log",
+      "sha256": "ccce06cb4ada87f1b41f3613b596f56eb94296761facf9a9736a7c4e4b38dad9",
+      "expected_behavior": "red",
+      "results": [
+        {
+          "status": "FAILED",
+          "passed": 2,
+          "failed": 2,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 0
+        }
+      ]
+    },
+    {
+      "log": "m0-t2-domain-red.log",
+      "sha256": "387f854313185b2a02e413982e2989e7b0bdbf2fb3dd50cdfe9aded9fe686b81",
+      "expected_behavior": "red",
+      "results": [
+        {
+          "status": "FAILED",
+          "passed": 0,
+          "failed": 3,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 0
+        }
+      ]
+    },
+    {
+      "log": "m0-t2-adapters-red.log",
+      "sha256": "123e6fd49dcc1e9b5b6992bc5e4ae78ca16da8f1bd4f503e970c500a0ed5cfca",
+      "expected_behavior": "red",
+      "results": [
+        {
+          "status": "FAILED",
+          "passed": 0,
+          "failed": 2,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 0
+        }
+      ]
+    },
+    {
+      "log": "m0-t2-deadline-red.log",
+      "sha256": "dafcd004a57498bc93edfbea1d1fd77bef99b66797c9f66fef82131ccf2e185b",
+      "expected_behavior": "red",
+      "results": [
+        {
+          "status": "FAILED",
+          "passed": 0,
+          "failed": 1,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 4
+        }
+      ]
+    },
+    {
+      "log": "m0-t3-validation-red.log",
+      "sha256": "6b6ed0bb120c600d739836c722b8def1ee7c8bfcf644e013cf3f26b5d91e143a",
+      "expected_behavior": "red",
+      "results": [
+        {
+          "status": "FAILED",
+          "passed": 0,
+          "failed": 1,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 0
+        }
+      ]
+    },
+    {
+      "log": "m0-t3-stuck-red.log",
+      "sha256": "9b157f195da9465a5bb2ffc7785ef5e302c9a1655a9f96956954519672dc7247",
+      "expected_behavior": "red",
+      "results": [
+        {
+          "status": "FAILED",
+          "passed": 1,
+          "failed": 1,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 0
+        }
+      ]
+    },
+    {
+      "log": "final-eval-script.log",
+      "sha256": "de2e4a7f9e1c65788c60865fe0805d2851d60fa6987848e677067721cb467a41",
+      "expected_behavior": "green",
+      "results": [
+        {
+          "status": "ok",
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 3
+        }
+      ]
+    }
+  ],
+  "note": "Overlapping reruns are separate evidence, not additive test coverage."
+}

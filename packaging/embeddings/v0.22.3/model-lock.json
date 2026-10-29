@@ -1,0 +1,120 @@
+{
+  "schema_revision": 1,
+  "model_id": "intfloat/multilingual-e5-small",
+  "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+  "model_license": "mit",
+  "dimension": 384,
+  "max_tokens": 512,
+  "query_prefix": "query: ",
+  "passage_prefix": "passage: ",
+  "pooling": "attention-mask mean, then L2",
+  "body_window_tokens": 448,
+  "overlap_tokens": 32,
+  "max_windows_per_record": 16,
+  "onnxruntime_version": "1.22.0",
+  "ort_crate": "=2.0.0-rc.10",
+  "tokenizers_crate": "=0.22.2",
+  "intra_op_threads": 2,
+  "execution_provider": "CPU",
+  "artifacts": [
+    {
+      "path": "model.onnx",
+      "url": "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/onnx/model.onnx",
+      "sha256": "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665",
+      "size": 470268510
+    },
+    {
+      "path": "tokenizer.json",
+      "url": "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/onnx/tokenizer.json",
+      "sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+      "size": 17082730
+    },
+    {
+      "path": "config.json",
+      "url": "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/onnx/config.json",
+      "sha256": "bbb7c1333fc4b3e27fbc9cd5d2070aabcc1d4dfb99917c3633e772f97545a6b6",
+      "size": 653
+    },
+    {
+      "path": "tokenizer_config.json",
+      "url": "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/onnx/tokenizer_config.json",
+      "sha256": "a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b",
+      "size": 443
+    },
+    {
+      "path": "MODEL_CARD.md",
+      "url": "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/README.md",
+      "sha256": "0038de97aee16258cecbad7ffda4b4febd6953e747a00e0ddbc8e6ed241e9c1c",
+      "size": 497538
+    }
+  ],
+  "runtime_archives": [
+    {
+      "platform": "windows-x86_64",
+      "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.22.0/onnxruntime-win-x64-1.22.0.zip",
+      "path": "downloads/onnxruntime-win-x64-1.22.0.zip",
+      "sha256": "174c616efc0271194488642a72f1a514e01487da4dfe84c49296d66e40ebe0da",
+      "size": 72368545,
+      "files": [
+        {
+          "entry": "onnxruntime-win-x64-1.22.0/lib/onnxruntime.dll",
+          "path": "runtimes/windows-x86_64/onnxruntime.dll",
+          "sha256": "579b636403983254346a5c1d80bd28f1519cd1e284cd204f8d4ff41f8d711559"
+        },
+        {
+          "entry": "onnxruntime-win-x64-1.22.0/lib/onnxruntime_providers_shared.dll",
+          "path": "runtimes/windows-x86_64/onnxruntime_providers_shared.dll",
+          "sha256": "ba00ea1ef846c9b909c7854bc56c51051a20f9773b3e1153dda118d4b85d0b93"
+        },
+        {
+          "entry": "onnxruntime-win-x64-1.22.0/LICENSE",
+          "path": "runtimes/windows-x86_64/LICENSE",
+          "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
+        },
+        {
+          "entry": "onnxruntime-win-x64-1.22.0/ThirdPartyNotices.txt",
+          "path": "runtimes/windows-x86_64/ThirdPartyNotices.txt",
+          "sha256": "e00f828e0a33de591a355ae6606d2625f5758da7d2c844db7821c9dd3e3647b6"
+        }
+      ]
+    },
+    {
+      "platform": "linux-x86_64",
+      "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.22.0/onnxruntime-linux-x64-1.22.0.tgz",
+      "path": "downloads/onnxruntime-linux-x64-1.22.0.tgz",
+      "sha256": "8344d55f93d5bc5021ce342db50f62079daf39aaafb5d311a451846228be49b3",
+      "size": 7798730,
+      "files": [
+        {
+          "entry": "onnxruntime-linux-x64-1.22.0/LICENSE",
+          "path": "runtimes/linux-x86_64/LICENSE",
+          "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+        },
+        {
+          "entry": "onnxruntime-linux-x64-1.22.0/ThirdPartyNotices.txt",
+          "path": "runtimes/linux-x86_64/ThirdPartyNotices.txt",
+          "sha256": "e9e90971a8e75a9a8ac0c6412e29c1202d079998389915aa485f46c816c3b4cc"
+        },
+        {
+          "entry": "onnxruntime-linux-x64-1.22.0/lib/libonnxruntime_providers_shared.so",
+          "path": "runtimes/linux-x86_64/libonnxruntime_providers_shared.so",
+          "sha256": "e4706ea02be3999167f000bb1ff7391c86e95d2d96f78eb33225c14b172a8451"
+        },
+        {
+          "entry": "onnxruntime-linux-x64-1.22.0/lib/libonnxruntime.so.1.22.0",
+          "path": "runtimes/linux-x86_64/libonnxruntime.so.1.22.0",
+          "sha256": "3da6146e14e7b8aaec625dde11d6114c7457c87a5f93d744897da8781e35c673"
+        }
+      ]
+    }
+  ],
+  "qualification_status": "artifact_identity_locked; see separate qualification reports",
+  "sources": [
+    "https://huggingface.co/intfloat/multilingual-e5-small/tree/614241f622f53c4eeff9890bdc4f31cfecc418b3",
+    "https://github.com/microsoft/onnxruntime/releases/tag/v1.22.0",
+    "https://github.com/pykeio/ort/tree/v2.0.0-rc.10"
+  ],
+  "locked_at": "2026-10-29",
+  "runtime_license": "MIT; preserve per-platform LICENSE and ThirdPartyNotices.txt",
+  "cargo_lock_sha256": "d3793c7911ab1e9a8f74256f02a5aae9b3c80e2555a660843d585afae92f5f04"
+}

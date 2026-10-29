@@ -1,0 +1,111 @@
+Network namespace: net:[4026533143]
+lo               DOWN           00:00:00:00:00:00 <LOOPBACK> 
+rustc 1.97.1 (8bab26f4f 2026-07-14)
+   Compiling zen-agent-ports v0.20.0-alpha.1 (/mnt/e/taiyi-soft/zen-agent/crates/zen-agent-ports)
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (/mnt/e/taiyi-soft/zen-agent/crates/zen-agent-adapters)
+warning: unused variable: `allowed_writers`
+    --> crates/zen-agent-adapters/src/sandbox/docker/control.rs:1203:5
+     |
+1203 |     allow...iters: &...
+     |     ^^^^^...^^^^^ help: if this is intentional, prefix it with an underscore: `_allowed_writers`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `file`
+    --> crates/zen-agent-adapters/src/sandbox/docker/snapshot.rs:1866:51
+     |
+1866 | ...a, file: &...
+     |       ^^^^ help: if this is intentional, prefix it with an underscore: `_file`
+
+warning: function `hash_stable_path` is never used
+    --> crates/zen-agent-adapters/src/sandbox/docker/control.rs:1274:4
+     |
+1274 | fn hash_..._path(pa...
+     |    ^^^^^...^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `zen-agent-adapters` (lib) generated 3 warnings (run `cargo fix --lib -p zen-agent-adapters` to apply 2 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 1m 01s
+     Running tests/v0223_local_embedding_live.rs (/tmp/zen-v0223-m1-build/debug/deps/v0223_local_embedding_live-5bbfac37f971552d)
+
+running 1 test
+test live_actual_model_identity_and_sqlite_vectors ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.40s
+
+   Compiling zen-agent-ports v0.20.0-alpha.1 (/mnt/e/taiyi-soft/zen-agent/crates/zen-agent-ports)
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (/mnt/e/taiyi-soft/zen-agent/crates/zen-agent-adapters)
+warning: unused variable: `allowed_writers`
+    --> crates/zen-agent-adapters/src/sandbox/docker/control.rs:1203:5
+     |
+1203 |     allow...iters: &...
+     |     ^^^^^...^^^^^ help: if this is intentional, prefix it with an underscore: `_allowed_writers`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `file`
+    --> crates/zen-agent-adapters/src/sandbox/docker/snapshot.rs:1866:51
+     |
+1866 | ...a, file: &...
+     |       ^^^^ help: if this is intentional, prefix it with an underscore: `_file`
+
+warning: function `hash_stable_path` is never used
+    --> crates/zen-agent-adapters/src/sandbox/docker/control.rs:1274:4
+     |
+1274 | fn hash_..._path(pa...
+     |    ^^^^^...^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `zen-agent-adapters` (lib) generated 3 warnings (run `cargo fix --lib -p zen-agent-adapters` to apply 2 suggestions)
+   Compiling zen-agent-channel-composition v0.20.0-alpha.1 (/mnt/e/taiyi-soft/zen-agent/crates/zen-agent-channel-composition)
+   Compiling zen-agent-app v0.20.0-alpha.1 (/mnt/e/taiyi-soft/zen-agent/crates/zen-agent-app)
+    Finished `test` profile [unoptimized] target(s) in 1m 36s
+     Running tests/v0223_retrieval_eval.rs (/tmp/zen-v0223-m1-build/debug/deps/v0223_retrieval_eval-139c22b6f4794466)
+
+running 3 tests
+test semantic_live::capture_real_semantic_qualification ... semantic synonym Hit@5=0.867; nDCG gain=0.430; exact regressions=0
+ok
+test semantic_live::qualify_real_legacy_memory_corpus ... ok
+test semantic_live::qualify_real_semantic_capacity ... capacity 1000: p95=60.408ms rebuild=8541ms
+capacity 10000: p95=481.331ms rebuild=93508ms
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 268.04s
+
+net:[4026533141]
+lo               DOWN           00:00:00:00:00:00 <LOOPBACK> 
+warning: unused variable: `allowed_writers`
+    --> crates/zen-agent-adapters/src/sandbox/docker/control.rs:1203:5
+     |
+1203 |     allow...iters: &...
+     |     ^^^^^...^^^^^ help: if this is intentional, prefix it with an underscore: `_allowed_writers`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `file`
+    --> crates/zen-agent-adapters/src/sandbox/docker/snapshot.rs:1866:51
+     |
+1866 | ...a, file: &...
+     |       ^^^^ help: if this is intentional, prefix it with an underscore: `_file`
+
+warning: function `hash_stable_path` is never used
+    --> crates/zen-agent-adapters/src/sandbox/docker/control.rs:1274:4
+     |
+1274 | fn hash_..._path(pa...
+     |    ^^^^^...^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `zen-agent-adapters` (lib) generated 3 warnings (run `cargo fix --lib -p zen-agent-adapters` to apply 2 suggestions)
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (/mnt/e/taiyi-soft/zen-agent/crates/zen-agent-adapters)
+    Finished `test` profile [unoptimized] target(s) in 3.13s
+     Running tests/v0223_embedding_runtime.rs (/tmp/zen-v0223-m1-build/debug/deps/v0223_embedding_runtime-1ba0e8eb31a0ae77)
+
+running 1 test
+test actual_embedding_runtime_terminates_native_long_batch_and_joins ... actual native cancellation and join elapsed_ms=173
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 23.57s
+

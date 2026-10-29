@@ -108,51 +108,65 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         if terms.is_empty() {
             return Ok(empty_recall_channel_batch(RecallChannel::Fts));
         }
-        let match_query = terms
-            .iter()
-            .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
-            .collect::<Vec<_>>()
-            .join(" OR ");
-        let rows = tokio::time::timeout(
-            RAW_RECALL_IO_TIMEOUT,
-            async {
-                if !self.fts_recall_enabled { return Ok::<_, anyhow::Error>(None); }
-                if !self.memory_fts_is_ready().await? { return Ok(Some(Err(()))); }
-                let rows = sqlx::query(
-                "SELECT memories.memory_id, memories.title, memories.content, bm25(memory_fts, 0.0, 4.0, 1.0) AS rank FROM memory_fts JOIN memories ON memory_fts.memory_id = memories.memory_id WHERE memory_fts MATCH ?1 AND ((?4 = 1 AND memories.scope = 'USER') OR (?5 = 1 AND memories.scope = 'WORKSPACE' AND memories.workspace_id = ?2) OR (?6 = 1 AND memories.scope = 'SESSION' AND memories.workspace_id = ?2 AND memories.session_id = ?3)) ORDER BY rank ASC, memories.memory_id ASC LIMIT ?7",
-            )
-            .bind(match_query)
-            .bind(&request.query.workspace_id)
-            .bind(request.query.session_id.as_ref().map(|id| id.0.to_string()))
-            .bind(request.query.scopes.contains(&MemoryScope::User))
-            .bind(request.query.scopes.contains(&MemoryScope::Workspace))
-            .bind(request.query.scopes.contains(&MemoryScope::Session))
-            .bind(request.hit_limit.saturating_add(1) as i64)
-            .fetch_all(&self.pool).await?;
-                Ok(Some(Ok(rows)))
-            },
-        )
+        if !self.fts_recall_enabled {
+            let mut batch = empty_recall_channel_batch(RecallChannel::Fts);
+            batch.degraded_reason = Some(RecallChannelDegradedReason::FtsDisabled);
+            return Ok(batch);
+        }
+        // Readiness may wait for the same single-connection pool as the query.
+        // Keep both inside one deadline; a disabled channel performs no I/O.
+        let (v2, rows) = tokio::time::timeout(RAW_RECALL_IO_TIMEOUT, async {
+            let v2 = self.memory_lexical_revision().await.unwrap_or(1) == 2;
+            let match_query = if v2 {
+                zen_agent_domain::literal_fts_query(&request.query.prompt).unwrap_or_default()
+            } else {
+                terms
+                    .iter()
+                    .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+                    .collect::<Vec<_>>()
+                    .join(" OR ")
+            };
+            let table = if v2 { "memory_fts_v2" } else { "memory_fts" };
+            let search_sql = format!("SELECT memories.memory_id, memories.title, memories.content, bm25({table}, 0.0, 4.0, 1.0) AS rank FROM {table} JOIN memories ON {table}.memory_id = memories.memory_id WHERE {table} MATCH ?1 AND ((?4 = 1 AND memories.scope = 'USER') OR (?5 = 1 AND memories.scope = 'WORKSPACE' AND memories.workspace_id = ?2) OR (?6 = 1 AND memories.scope = 'SESSION' AND memories.workspace_id = ?2 AND memories.session_id = ?3)) ORDER BY rank ASC, memories.memory_id ASC LIMIT ?7");
+            if !v2 && !self.memory_fts_is_ready().await? {
+                return Ok::<_, anyhow::Error>((v2, None));
+            }
+            let rows = sqlx::query(&search_sql)
+                .bind(match_query)
+                .bind(&request.query.workspace_id)
+                .bind(request.query.session_id.as_ref().map(|id| id.0.to_string()))
+                .bind(request.query.scopes.contains(&MemoryScope::User))
+                .bind(request.query.scopes.contains(&MemoryScope::Workspace))
+                .bind(request.query.scopes.contains(&MemoryScope::Session))
+                .bind(request.hit_limit.saturating_add(1) as i64)
+                .fetch_all(&self.pool)
+                .await?;
+            Ok((v2, Some(rows)))
+        })
         .await
         .map_err(|_| anyhow!("raw FTS recall timed out"))??;
-
-        let rows = match rows {
-            Some(Ok(rows)) => rows,
-            missing => {
-                let mut batch = empty_recall_channel_batch(RecallChannel::Fts);
-                batch.degraded_reason = Some(if missing.is_none() {
-                    RecallChannelDegradedReason::FtsDisabled
-                } else {
-                    RecallChannelDegradedReason::FtsIndexNotReady
-                });
-                return Ok(batch);
-            }
+        let Some(rows) = rows else {
+            let mut batch = empty_recall_channel_batch(RecallChannel::Fts);
+            batch.degraded_reason = Some(RecallChannelDegradedReason::FtsIndexNotReady);
+            return Ok(batch);
         };
         let scanned_count = saturating_u32(rows.len());
         let mut hits = rows
             .into_iter()
+            .filter(|row| {
+                !v2 || zen_agent_domain::matches_literal_constraints(
+                    &format!(
+                        "{} {}",
+                        row.get::<&str, _>("title"),
+                        row.get::<&str, _>("content")
+                    ),
+                    &request.query.prompt,
+                )
+            })
             .map(|row| {
-                let title = row.get::<&str, _>("title").to_ascii_lowercase();
-                let content = row.get::<&str, _>("content").to_ascii_lowercase();
+                let title = zen_agent_domain::normalize_retrieval_text(row.get::<&str, _>("title"));
+                let content =
+                    zen_agent_domain::normalize_retrieval_text(row.get::<&str, _>("content"));
                 Ok(RecallChannelHit {
                     identity: MemoryIdentity(MemoryId(Uuid::parse_str(
                         row.get::<&str, _>("memory_id"),
@@ -165,8 +179,10 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
                             .iter()
                             .filter(|term| {
                                 term.len() <= zen_agent_domain::RAW_RECALL_MATCHED_TERM_BYTE_LIMIT
-                                    && (title.contains(term.as_str())
-                                        || content.contains(term.as_str()))
+                                    && (zen_agent_domain::matches_literal_constraints(&title, term)
+                                        || zen_agent_domain::matches_literal_constraints(
+                                            &content, term,
+                                        ))
                             })
                             .take(zen_agent_domain::RAW_RECALL_MATCHED_TERM_LIMIT)
                             .cloned()
@@ -336,7 +352,7 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         let min_score = query.min_score.unwrap_or(1);
         let mut fallback_reason = None;
         if self.fts_recall_enabled && !terms.is_empty() {
-            match self.memory_fts_is_ready().await {
+            match self.any_memory_fts_is_ready().await {
                 Ok(true) => match self.recall_fts_memories(&query, &terms, min_score).await {
                     Ok(results) => return Ok(results),
                     Err(_) => {
@@ -400,7 +416,7 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
             .filter(|record| memory_matches_query_scope(record, &query))
             .collect::<Vec<_>>();
         let fts_ready = self.fts_recall_enabled
-            && self.memory_fts_is_ready().await.unwrap_or(false)
+            && self.any_memory_fts_is_ready().await.unwrap_or(false)
             && !terms.is_empty();
         let mut scored_query = query.clone();
         scored_query.min_score = Some(0);
@@ -586,6 +602,13 @@ fn memory_quality_recall_event_from_tool_payload(
 }
 
 impl SqliteRuntimeStateStore {
+    async fn any_memory_fts_is_ready(&self) -> Result<bool> {
+        if self.memory_lexical_revision().await.unwrap_or(1) == 2 {
+            return Ok(true);
+        }
+        self.memory_fts_is_ready().await
+    }
+
     async fn get_memory_importance_record(
         &self,
         workspace_id: &str,
@@ -613,21 +636,38 @@ impl SqliteRuntimeStateStore {
         terms: &[String],
         min_score: u32,
     ) -> Result<Vec<MemoryRecallResult>> {
-        let match_query = terms
-            .iter()
-            .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
-            .collect::<Vec<_>>()
-            .join(" OR ");
-        let rows = sqlx::query(
-            "SELECT memories.memory_id, memories.workspace_id, memories.scope, memories.session_id, memories.source_task_id, memories.title, memories.content, memories.created_at, memories.updated_at, bm25(memory_fts, 0.0, 4.0, 1.0) AS rank FROM memory_fts JOIN memories ON memory_fts.memory_id = memories.memory_id WHERE memory_fts MATCH ?1 AND (memories.scope = 'USER' OR (memories.scope = 'WORKSPACE' AND memories.workspace_id = ?2) OR (memories.scope = 'SESSION' AND memories.workspace_id = ?2 AND memories.session_id = ?3))",
-        ).bind(match_query).bind(&query.workspace_id).bind(query.session_id.as_ref().map(|id| id.0.to_string())).fetch_all(&self.pool).await?;
+        let v2 = self.memory_lexical_revision().await.unwrap_or(1) == 2;
+        let match_query = if v2 {
+            zen_agent_domain::literal_fts_query(&query.prompt).unwrap_or_default()
+        } else {
+            terms
+                .iter()
+                .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+                .collect::<Vec<_>>()
+                .join(" OR ")
+        };
+        // Table names are closed constants, never supplied by a caller.
+        let table = if v2 { "memory_fts_v2" } else { "memory_fts" };
+        let sql = format!("SELECT memories.memory_id, memories.workspace_id, memories.scope, memories.session_id, memories.source_task_id, memories.title, memories.content, memories.created_at, memories.updated_at, bm25({table}, 0.0, 4.0, 1.0) AS rank FROM {table} JOIN memories ON {table}.memory_id = memories.memory_id WHERE {table} MATCH ?1 AND (memories.scope = 'USER' OR (memories.scope = 'WORKSPACE' AND memories.workspace_id = ?2) OR (memories.scope = 'SESSION' AND memories.workspace_id = ?2 AND memories.session_id = ?3))");
+        let rows = sqlx::query(&sql)
+            .bind(match_query)
+            .bind(&query.workspace_id)
+            .bind(query.session_id.as_ref().map(|id| id.0.to_string()))
+            .fetch_all(&self.pool)
+            .await?;
         let mut results = rows
             .into_iter()
             .filter_map(|row| {
                 let rank = row.get::<f64, _>("rank");
                 let record = map_memory_row(row).ok()?;
-                (query.scopes.contains(&record.scope) && memory_matches_query_scope(&record, query))
-                    .then(|| score_fts_memory_recall_candidate(record, min_score, rank, terms))?
+                (query.scopes.contains(&record.scope)
+                    && memory_matches_query_scope(&record, query)
+                    && (!v2
+                        || zen_agent_domain::matches_literal_constraints(
+                            &format!("{} {}", record.title, record.content),
+                            &query.prompt,
+                        )))
+                .then(|| score_fts_memory_recall_candidate(record, min_score, rank, terms))?
             })
             .collect::<Vec<_>>();
         let existing_ids = results
@@ -870,7 +910,7 @@ impl MemoryFtsMaintenancePort for SqliteRuntimeStateStore {
         let rows = sqlx::query(
             "SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at FROM memories WHERE NOT EXISTS (SELECT 1 FROM memory_fts WHERE memory_fts.memory_id = memories.memory_id) ORDER BY memory_id ASC LIMIT ?1",
         )
-        .bind(limit as i64)
+            .bind(limit.clamp(1, 128) as i64)
         .fetch_all(&mut *tx)
         .await?;
         let records = rows
@@ -880,6 +920,8 @@ impl MemoryFtsMaintenancePort for SqliteRuntimeStateStore {
         for record in &records {
             sync_memory_fts_row(&mut tx, record).await?;
         }
+        let v2_inserted = super::memory_fts_v2::backfill(&mut tx, limit).await?;
+        let v2_ready = super::memory_fts_v2::ready_on(&mut tx).await?;
         let covered = sqlx::query("SELECT COUNT(*) AS count FROM memory_fts")
             .fetch_one(&mut *tx)
             .await?
@@ -894,10 +936,10 @@ impl MemoryFtsMaintenancePort for SqliteRuntimeStateStore {
             .await?;
         tx.commit().await?;
         Ok(MemoryFtsBackfillStatus {
-            inserted_count: records.len() as u32,
+            inserted_count: (records.len() + v2_inserted) as u32,
             covered_memory_count: covered,
             total_memory_count: total,
-            ready: covered == total,
+            ready: covered == total && v2_ready,
         })
     }
 }
@@ -906,6 +948,13 @@ async fn sync_memory_fts_row(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     memory: &MemoryRecord,
 ) -> Result<()> {
+    super::memory_fts_v2::sync(
+        tx,
+        &memory.memory_id.0.to_string(),
+        &memory.title,
+        &memory.content,
+    )
+    .await?;
     sqlx::query("DELETE FROM memory_fts WHERE memory_id = ?1")
         .bind(memory.memory_id.0.to_string())
         .execute(&mut **tx)
@@ -934,10 +983,10 @@ async fn sync_memory_fts_row(
 
 fn tokenize_recall_prompt(prompt: &str) -> Vec<String> {
     let mut seen = HashSet::new();
-    prompt
-        .split(|ch: char| !ch.is_alphanumeric())
+    zen_agent_domain::retrieval_fragments(prompt)
+        .into_iter()
         .filter_map(|part| {
-            let token = part.trim().to_ascii_lowercase();
+            let token = part;
             if token.len() >= 2 && seen.insert(token.clone()) {
                 Some(token)
             } else {
@@ -974,19 +1023,22 @@ fn keyword_native_score(
     prompt: &str,
     terms: &[String],
 ) -> Option<(i64, Vec<String>)> {
-    let title = title.to_ascii_lowercase();
-    let content = content.to_ascii_lowercase();
-    let prompt = prompt.trim().to_ascii_lowercase();
+    let title = zen_agent_domain::normalize_retrieval_text(title);
+    let content = zen_agent_domain::normalize_retrieval_text(content);
+    let prompt = zen_agent_domain::normalize_retrieval_text(prompt.trim());
     let mut title_exact = 0u32;
     let mut title_partial = 0u32;
     let mut content_term = 0u32;
     let mut matched_terms = Vec::new();
-    if !prompt.is_empty() && title.contains(&prompt) {
+    if !prompt.is_empty()
+        && title.contains(&prompt)
+        && zen_agent_domain::matches_literal_constraints(&title, &prompt)
+    {
         title_exact = 60;
     }
     for term in terms {
-        let title_match = title.contains(term);
-        let content_match = content.contains(term);
+        let title_match = zen_agent_domain::matches_literal_constraints(&title, term);
+        let content_match = zen_agent_domain::matches_literal_constraints(&content, term);
         if title_match {
             title_partial = title_partial.saturating_add(20);
         }
@@ -1032,9 +1084,9 @@ fn score_memory_recall_candidate(
         return None;
     }
 
-    let title = record.title.to_ascii_lowercase();
-    let content = record.content.to_ascii_lowercase();
-    let prompt = query.prompt.trim().to_ascii_lowercase();
+    let title = zen_agent_domain::normalize_retrieval_text(&record.title);
+    let content = zen_agent_domain::normalize_retrieval_text(&record.content);
+    let prompt = zen_agent_domain::normalize_retrieval_text(query.prompt.trim());
     let mut score = 0u32;
     let mut title_exact = 0u32;
     let mut title_partial = 0u32;
@@ -1050,8 +1102,8 @@ fn score_memory_recall_candidate(
     }
 
     for term in terms {
-        let title_match = title.contains(term);
-        let content_match = content.contains(term);
+        let title_match = zen_agent_domain::matches_literal_constraints(&title, term);
+        let content_match = zen_agent_domain::matches_literal_constraints(&content, term);
         if title_match {
             title_partial = title_partial.saturating_add(20);
             score = score.saturating_add(20);
@@ -1133,11 +1185,14 @@ fn score_fts_memory_recall_candidate(
     if !matches!(record.scope, MemoryScope::Session) && score < min_score {
         return None;
     }
-    let title = record.title.to_ascii_lowercase();
-    let content = record.content.to_ascii_lowercase();
+    let title = zen_agent_domain::normalize_retrieval_text(&record.title);
+    let content = zen_agent_domain::normalize_retrieval_text(&record.content);
     let matched_terms = matched_terms
         .iter()
-        .filter(|term| title.contains(term.as_str()) || content.contains(term.as_str()))
+        .filter(|term| {
+            zen_agent_domain::matches_literal_constraints(&title, term)
+                || zen_agent_domain::matches_literal_constraints(&content, term)
+        })
         .cloned()
         .collect();
     Some(MemoryRecallResult {
@@ -1831,7 +1886,7 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(workspace_id)
-        .bind(limit as i64)
+        .bind(limit.clamp(1, 128) as i64)
         .fetch_all(&self.pool)
         .await?;
 
@@ -1859,7 +1914,7 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(workspace_id)
-        .bind(limit as i64)
+        .bind(limit.clamp(1, 128) as i64)
         .fetch_all(&self.pool)
         .await?;
 
@@ -1971,7 +2026,7 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
     }
 }
 
-fn map_memory_row(row: sqlx::sqlite::SqliteRow) -> Result<MemoryRecord> {
+pub(super) fn map_memory_row(row: sqlx::sqlite::SqliteRow) -> Result<MemoryRecord> {
     map_memory_row_ref(&row)
 }
 

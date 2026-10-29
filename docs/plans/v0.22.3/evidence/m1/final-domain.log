@@ -1,0 +1,22 @@
+   Compiling zen-agent-domain v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-domain)
+    Finished `test` profile [unoptimized] target(s) in 26.72s
+     Running tests\memory_recall_scoring_domain_smoke.rs (C:/Users/ddxso/.codex/visualizations/2026/10/29/01a18581-9510-7021-a2cd-cc618291d0d4/zen-v0223/build\debug\deps\memory_recall_scoring_domain_smoke-8f773e59c871b378.exe)
+
+running 4 tests
+test rollout_is_legacy_compatible_and_release_default_is_explicit ... ok
+test scoring_policy_rejects_invalid_revisions_and_bounds ... ok
+test scoring_policy_v1_is_bounded_revisioned_and_digest_stable ... ok
+test two_stage_selection_contracts_are_constructible_without_side_effects ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\v0223_semantic_contract.rs (C:/Users/ddxso/.codex/visualizations/2026/10/29/01a18581-9510-7021-a2cd-cc618291d0d4/zen-v0223/build\debug\deps\v0223_semantic_contract-5f94e920d614eba6.exe)
+
+running 4 tests
+test identity_and_partition_validate_at_deserialization ... ok
+test identity_changes_on_tokenizer_or_weights ... ok
+test semantic_calibration_is_monotonic_identity_bound_and_bounded ... ok
+test vector_rejects_nonfinite_or_wrong_dimension ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

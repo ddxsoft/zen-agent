@@ -1,0 +1,116 @@
+{
+  "recorded_at_utc": "2026-10-29T21:07:54.780378+00:00",
+  "results": {
+    "t7-live-missing-model-red": {
+      "passed": 0,
+      "failed": 1,
+      "ignored": 0,
+      "targets": 1,
+      "filtered": 0,
+      "sha256": "cebf7b418b9ac3a5633241323affbba5338a7bff9ca925369eb3c5773d2329ff",
+      "raw_capture_sha256": "1d5a57ddb244be3311d8cd131b05ac4f78aad0050f804e88567850304220c5f1"
+    },
+    "audit-state-red": {
+      "passed": 15,
+      "failed": 4,
+      "ignored": 0,
+      "targets": 1,
+      "filtered": 0,
+      "sha256": "702acf73e2dc36cc6b7f54c5c046b680e560e4c018666a0f052bf3f6058cf599",
+      "raw_capture_sha256": "fcdd937bffb51678c8d78c17270a26c3919bc128aacc2f1300f9d092bbbd036d"
+    },
+    "audit-state-green": {
+      "passed": 19,
+      "failed": 0,
+      "ignored": 0,
+      "targets": 1,
+      "filtered": 0,
+      "sha256": "918abb447be91d884c7f3a8a47579d463f53793f7ffbb559934700f71489ffba",
+      "raw_capture_sha256": "0fca6a10691197e7377ab65e7690788ae21cd23749427050aa15519384b32f26"
+    },
+    "final-domain": {
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "targets": 2,
+      "filtered": 0,
+      "sha256": "1154ca6c5e90bed80ae0a9d2d85da80b4a4e528bd6655c85877e46d60947fdcf",
+      "raw_capture_sha256": "8b425dd3c6c22c1b4a2f962dbe41b023ef41e7560749c45bf8e7830b5776f11f"
+    },
+    "final-profile": {
+      "passed": 12,
+      "failed": 0,
+      "ignored": 0,
+      "targets": 2,
+      "filtered": 0,
+      "sha256": "80890af4092d9908dc26ff3ead22898659911ab4a31ac1ca6830e5bca67fd458",
+      "raw_capture_sha256": "de1c476a6dc0158a7215d30bf73e6b844b2f9ffb26e5d4e5ef8fed744e32567b"
+    },
+    "final-store": {
+      "passed": 34,
+      "failed": 0,
+      "ignored": 0,
+      "targets": 5,
+      "filtered": 0,
+      "sha256": "72fb1eee835d4993d89bbab4b6eeb63d37f3b0a3a9f55d6dc4e5c412afdf640b",
+      "raw_capture_sha256": "66f77484a159370d91d415f402f2cea43a489dd23ced2452945bc990a1b7fe4a"
+    },
+    "final-embedding-protocol": {
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "targets": 1,
+      "filtered": 87,
+      "sha256": "cc4c178b738b84668d98fbe66a8ed35d05373e93c637609a1ba4b67b06cd5bfb",
+      "raw_capture_sha256": "943324a51688addfcc7c5bc3df12391f3cf67a88f88f9fb795924a3ff4a12002"
+    },
+    "final-app": {
+      "passed": 72,
+      "failed": 0,
+      "ignored": 0,
+      "targets": 4,
+      "filtered": 0,
+      "sha256": "8b5537c41728a6d99b779a96d606465fcbc639f5a57ae9e126832a6f069bc569",
+      "raw_capture_sha256": "b6295d4faad9fc1f3e1310b2325c5ea948821ff7342b216ff40a790a253b2b5a"
+    },
+    "final-service": {
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "targets": 2,
+      "filtered": 0,
+      "sha256": "ff12094345a9c318df5b88e800bd93513ab0f1f0edb83abe44d1f4dd20aeafd5",
+      "raw_capture_sha256": "989abab10af941c5064054f6a2d2570f2bc6d5c7c82e00388635f34770993833"
+    },
+    "final-semantic-windows": {
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "targets": 1,
+      "filtered": 4,
+      "sha256": "f0cb1cef243a620b01fa8405f1a716aa3d882e5752840d455e457aaaa755c598",
+      "raw_capture_sha256": "2afeacb23157bd0849903418dcf4dc609f8319af869f399ed52dd0db9a404053"
+    },
+    "final-semantic-linux": {
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "targets": 3,
+      "filtered": 8,
+      "sha256": "33b952d36212cce28c0c96d0a0cf73cd159590a82131f91cb4a0ae3877fffb54",
+      "raw_capture_sha256": "a8105b9fc9e1997cb80939b30a109f6d0a9a41106f3823ebcdcd01bab25bb671"
+    }
+  },
+  "m1_implementation_complete": true,
+  "functional_and_retrieval_qualification_complete": true,
+  "implementation_complete": false,
+  "release_ready": false,
+  "limitations": [
+    "Only M1 is qualified here; M2 and M3 remain unimplemented.",
+    "Windows M0 network isolation was user-confirmed; no independent M1 Windows firewall or same-process negative connection proof is claimed.",
+    "Linux actual qualification ran under unshare -n with loopback DOWN.",
+    "Frozen corpus is authored synthetic test data, not production traffic.",
+    "Service final run reported 18216.22 seconds across a host time jump; this is functional evidence, never latency data.",
+    "Tests are focused regression targets, not the full workspace suite; SQL fault injection does not prove physical disk exhaustion."
+  ]
+}

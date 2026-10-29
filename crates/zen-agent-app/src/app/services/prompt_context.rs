@@ -66,6 +66,7 @@ pub(crate) struct PromptContextService {
     deps: PromptContextServiceDeps,
     context_policy: ContextBudgetPolicy,
     recall_rollout_policy: RecallRolloutPolicy,
+    semantic_memory: Option<crate::RuntimeSemanticMemoryDeps>,
 }
 
 impl PromptContextService {
@@ -90,6 +91,7 @@ impl PromptContextService {
             deps,
             context_policy,
             recall_rollout_policy,
+            semantic_memory: None,
         }
     }
 
@@ -108,7 +110,25 @@ impl PromptContextService {
         5
     }
 
-    async fn recall_memories_for_prompt(
+    pub(crate) fn set_semantic_memory(&mut self, deps: Option<crate::RuntimeSemanticMemoryDeps>) {
+        if deps.is_some() {
+            self.context_policy.hybrid_recall_enabled = true;
+        }
+        self.semantic_memory = deps;
+    }
+    pub(crate) fn has_semantic_memory(&self) -> bool {
+        self.semantic_memory.is_some()
+    }
+    pub(crate) async fn recall_memories_on_demand(
+        &self,
+        query: MemoryRecallQuery,
+    ) -> Result<MemoryRecallExecution> {
+        // Share stores, gates and the index, while retaining the caller's budget.
+        let mut service = self.clone();
+        service.context_policy.memory_recall_limit = query.limit;
+        service.recall_memories_for_prompt(query).await
+    }
+    pub(crate) async fn recall_memories_for_prompt(
         &self,
         query: MemoryRecallQuery,
     ) -> Result<MemoryRecallExecution> {
@@ -397,7 +417,16 @@ impl PromptContextService {
         let gate = build_hybrid_recall_gate_decision(HybridRecallGateInput {
             policy: self.context_policy.clone(),
             memory_quality,
-            triage_evidence: self.deps.hybrid_triage_evidence.clone(),
+            triage_evidence: self
+                .semantic_memory
+                .as_ref()
+                .and_then(|deps| {
+                    deps.admissions
+                        .iter()
+                        .find(|e| e.workspace_id == query.workspace_id)
+                        .cloned()
+                })
+                .or_else(|| self.deps.hybrid_triage_evidence.clone()),
             privacy_allowed: privacy.allowed,
             vector_index_available: available,
         });
@@ -450,15 +479,18 @@ impl PromptContextService {
             .map(|b| b.channel)
             .collect::<Vec<_>>();
         let failed = |batch: &zen_agent_domain::RecallChannelBatch| {
-            matches!(
-                batch.degraded_reason,
-                Some(
-                    RecallChannelDegradedReason::IoTimeout
-                        | RecallChannelDegradedReason::IoFailure
-                        | RecallChannelDegradedReason::Unsupported
-                        | RecallChannelDegradedReason::FtsIndexNotReady
+            batch
+                .degraded_reason
+                .is_some_and(|reason| reason.as_str().starts_with("semantic_"))
+                || matches!(
+                    batch.degraded_reason,
+                    Some(
+                        RecallChannelDegradedReason::IoTimeout
+                            | RecallChannelDegradedReason::IoFailure
+                            | RecallChannelDegradedReason::Unsupported
+                            | RecallChannelDegradedReason::FtsIndexNotReady
+                    )
                 )
-            )
         };
         let all_failed = !fusion.channel_batches.is_empty()
             && fusion.channel_batches.iter().all(|b| {
@@ -484,7 +516,12 @@ impl PromptContextService {
         if source_changed {
             vector_gate = MemoryVectorGateStatus::ScoreUnavailable;
         }
-        let policy = RecallScoringPolicyV1::release_default();
+        let policy = self
+            .deps
+            .vector_index
+            .as_ref()
+            .and_then(|index| index.recall_scoring_policy())
+            .unwrap_or_else(RecallScoringPolicyV1::release_default);
         let normalizer = RecallScoreNormalizer::new(policy.clone())?;
         let gate = normalize_and_gate_recall_candidates(&normalizer, &query, fusion.candidates);
         let mut note = None;

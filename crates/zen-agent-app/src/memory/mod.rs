@@ -3,6 +3,7 @@ pub mod diagnostics;
 pub mod privacy;
 pub mod service;
 pub mod snapshot;
+pub mod semantic;
 
 pub mod workflow {
     pub mod archivist;

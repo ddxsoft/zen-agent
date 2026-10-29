@@ -1,0 +1,32 @@
+{
+  "captured_at_utc": "2026-10-29T08:05:09.3445027Z",
+  "head": "bb5ee4c262b0892c96d31792438e54a8b3d48bcf",
+  "branch": "master",
+  "rustc": "rustc 1.91.1 (ed61e7d7e 2025-11-07)\r\nbinary: rustc\r\ncommit-hash: ed61e7d7e242494fb7057f2657300d9e77bb4fcb\r\ncommit-date: 2025-11-07\r\nhost: x86_64-pc-windows-msvc\r\nrelease: 1.91.1\r\nLLVM version: 21.1.2",
+  "cargo": "cargo 1.91.1 (ea2d97820 2025-10-10)",
+  "os": "Microsoft Windows NT 10.0.26200.0",
+  "architecture": "AMD64",
+  "processor": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+  "logical_processors": 32,
+  "available_memory_bytes": 16299356160,
+  "memory_caveat": "GC-reported available memory; CIM access unavailable",
+  "cargo_lock_sha256": "9A8E0B854D6E2E5B4F0A3F21B5ACB12959F477CF05E825A54658A356D4FB06CD",
+  "user_changes_preserved": true,
+  "windows_source": "current primary checkout, master; uncommitted M0 changes",
+  "linux": {
+    "os": "Ubuntu 24.04.3 LTS (WSL)",
+    "glibc": "2.39",
+    "rustc": "1.97.1",
+    "cargo": "1.97.1",
+    "target": "x86_64-unknown-linux-gnu",
+    "network_namespace": {
+      "command": "unshare -n",
+      "interfaces": [
+        {
+          "name": "lo",
+          "state": "DOWN"
+        }
+      ]
+    }
+  }
+}

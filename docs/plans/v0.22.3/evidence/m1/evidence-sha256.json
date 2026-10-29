@@ -1,0 +1,22 @@
+{
+  "audit-state-green.log": "918abb447be91d884c7f3a8a47579d463f53793f7ffbb559934700f71489ffba",
+  "audit-state-red.log": "702acf73e2dc36cc6b7f54c5c046b680e560e4c018666a0f052bf3f6058cf599",
+  "final-app.log": "8b5537c41728a6d99b779a96d606465fcbc639f5a57ae9e126832a6f069bc569",
+  "final-domain.log": "1154ca6c5e90bed80ae0a9d2d85da80b4a4e528bd6655c85877e46d60947fdcf",
+  "final-embedding-protocol.log": "cc4c178b738b84668d98fbe66a8ed35d05373e93c637609a1ba4b67b06cd5bfb",
+  "final-profile.log": "80890af4092d9908dc26ff3ead22898659911ab4a31ac1ca6830e5bca67fd458",
+  "final-semantic-linux.log": "33b952d36212cce28c0c96d0a0cf73cd159590a82131f91cb4a0ae3877fffb54",
+  "final-semantic-windows.log": "f0cb1cef243a620b01fa8405f1a716aa3d882e5752840d455e457aaaa755c598",
+  "final-service.log": "ff12094345a9c318df5b88e800bd93513ab0f1f0edb83abe44d1f4dd20aeafd5",
+  "final-store.log": "72fb1eee835d4993d89bbab4b6eeb63d37f3b0a3a9f55d6dc4e5c412afdf640b",
+  "linux-capacity.json": "b7f7690385285c3e9252014e22f4272fe5255f0ca7abfbab2f68bb9b1b9e54d4",
+  "linux-legacy.json": "68aad6cd5adee5ca6a7ad7de404dc60b69209016b1ec5469f6e7fb501790a1df",
+  "linux-summary.json": "9d5bbbb6df638ab306bf144f8cf6bdece6f957d8d508f8ed431bca54f0e0139b",
+  "README.md": "9664153bd167c682b46fd6d7bc8c612acae29ae488e5c6c1ffced7d3261d41ac",
+  "source-state.json": "244a55983278651e59f1d9cc6c252111744b4bcf926e874b8342135c89f0711b",
+  "t7-live-missing-model-red.log": "cebf7b418b9ac3a5633241323affbba5338a7bff9ca925369eb3c5773d2329ff",
+  "test-results.json": "08135faf4e5b43880cac34305352cba5cadab7edb6065d3e224181d19354165a",
+  "windows-capacity.json": "ce583ea4d8f9917d7496ac51b3779516f1e278b9db3d47badd59ed140136e2f5",
+  "windows-legacy.json": "3f487b52605bc32eb5470fbc8edf635595375a695a18924022c372c6e9de4077",
+  "windows-summary.json": "9f6d0ee4e7b54d93aaf3d3d57ecef94dae8357bccb5cb9c67c0a03895c170fc5"
+}

@@ -1,0 +1,22 @@
+   Compiling zen-agent-service v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-service)
+    Finished `test` profile [unoptimized] target(s) in 6.18s
+     Running tests\openai_compatible_service_smoke.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\openai_compatible_service_smoke-991543a059effebc.exe)
+
+running 3 tests
+test service_defaults_to_stub_model_when_profile_uses_stub ... ok
+test service_rejects_real_model_without_api_key_env_value ... ok
+test service_uses_openai_compatible_model_for_grpc_submit_prompt ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
+
+     Running tests\v0223_memory_product.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_memory_product-734a157c1bbadcba.exe)
+
+running 5 tests
+test semantic_product_admissions_require_matching_identity_and_explicit_operator ... ok
+test semantic_product_legacy_profile_starts_disabled ... ok
+test semantic_product_live_builds_and_stops_real_native_worker ... ok
+test semantic_product_missing_model_stays_available_without_download ... ok
+test semantic_product_real_recall_retains_gates_and_shares_auto_on_demand_index ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18216.22s
+

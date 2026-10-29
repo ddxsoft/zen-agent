@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
+local-embeddings = ["zen-agent-adapters/local-embeddings"]
 web-test-fixture = ["zen-agent-adapters/web-test-fixture"]
 
 [lints.clippy]

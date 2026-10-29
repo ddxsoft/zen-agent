@@ -1,4 +1,5 @@
 use anyhow::Result;
+use crate::SemanticMemoryConfig;
 use serde::de::Error as _;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -100,6 +101,8 @@ pub struct ServiceProfileConfig {
     pub channel_streaming: Option<ChannelStreamingProfileConfig>,
     #[serde(default)]
     pub memory_deposition: Option<MemoryDepositionProfileConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic_memory: Option<SemanticMemoryConfig>,
     /// Max model↔tool iterations per Chat turn. Omit to use the runtime default (8).
     #[serde(default)]
     pub max_model_tool_turns: Option<usize>,
@@ -464,6 +467,9 @@ pub enum ResolvedApprovalEnablement {
 
 impl ServiceProfileConfig {
     pub fn validate_security(&self) -> Result<()> {
+        if let Some(semantic) = &self.semantic_memory {
+            semantic.validate()?;
+        }
         if let Some(document) = self
             .mobile_http
             .as_ref()
@@ -1258,6 +1264,7 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
             channel_delivery_ticker: None,
             channel_streaming: None,
             memory_deposition: None,
+            semantic_memory: None,
             max_model_tool_turns: None,
             session_tool_budget: None,
             llm_compaction: None,

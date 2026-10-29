@@ -12,6 +12,8 @@ async fn service_defaults_to_stub_model_when_profile_uses_stub() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) =
         spawn_service_with_config(zen_agent_service::config::ResolvedServiceConfig {
             mobile_http: None,
+            web_retrieval: None,
+            semantic_memory: Default::default(),
             bind_address: "127.0.0.1:0".parse()?,
             database_url: temp_sqlite_database_url("stub-default"),
             profile_dir: std::env::temp_dir().join("zen-agent-openai-service-stub"),
@@ -106,6 +108,8 @@ async fn service_uses_openai_compatible_model_for_grpc_submit_prompt() -> Result
     let (endpoint, shutdown_tx, server_task) =
         spawn_service_with_config(zen_agent_service::config::ResolvedServiceConfig {
             mobile_http: None,
+            web_retrieval: None,
+            semantic_memory: Default::default(),
             bind_address: "127.0.0.1:0".parse()?,
             database_url: temp_sqlite_database_url("openai-compatible"),
             profile_dir: std::env::temp_dir().join("zen-agent-openai-service-real"),
@@ -222,6 +226,8 @@ async fn service_rejects_real_model_without_api_key_env_value() -> Result<()> {
 
     let error = spawn_service_with_config(zen_agent_service::config::ResolvedServiceConfig {
         mobile_http: None,
+        web_retrieval: None,
+        semantic_memory: Default::default(),
         bind_address: "127.0.0.1:0".parse()?,
         database_url: temp_sqlite_database_url("missing-key"),
         profile_dir: std::env::temp_dir().join("zen-agent-openai-service-missing-key"),

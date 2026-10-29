@@ -25,14 +25,14 @@ pub(super) fn rank_filesystem_chunks(
     mut chunks: Vec<FilesystemChunk>,
     query: &KnowledgeQuery,
 ) -> FilesystemRankedSearch {
-    let query_text = query.text.as_str().trim().to_lowercase();
+    let query_text = zen_agent_domain::normalize_retrieval_text(query.text.as_str().trim());
     let terms = QueryTerms::parse(&query_text);
     let mut candidates = chunks
         .drain(..)
         .filter(|chunk| query.source_ids.is_empty() || query.source_ids.contains(&chunk.source_id))
         .filter_map(|chunk| {
-            let title = chunk.title.as_str().trim().to_lowercase();
-            let body = chunk.excerpt.as_str().trim().to_lowercase();
+            let title = zen_agent_domain::normalize_retrieval_text(chunk.title.as_str().trim());
+            let body = zen_agent_domain::normalize_retrieval_text(chunk.excerpt.as_str().trim());
             let (distinct_terms, total_occurrences) = terms.counts(&title, &body);
             if distinct_terms == 0 {
                 return None;

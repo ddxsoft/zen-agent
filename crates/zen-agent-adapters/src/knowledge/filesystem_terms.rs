@@ -1,3 +1,5 @@
+use zen_agent_domain::{is_retrieval_cjk, normalize_retrieval_text, retrieval_fragments};
+
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Term {
     Han(String),
@@ -6,87 +8,38 @@ enum Term {
 
 pub(super) struct QueryTerms {
     terms: Vec<Term>,
-    mixed: bool,
-}
-
-fn is_han(character: char) -> bool {
-    matches!(character as u32,
-        0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x323AF
-    )
-}
-
-fn ascii_word(character: char) -> bool {
-    character.is_ascii_alphanumeric() || matches!(character, '_' | '-')
 }
 
 impl QueryTerms {
     pub(super) fn parse(query: &str) -> Self {
-        let query = query.trim().to_lowercase();
-        let mixed = query.chars().any(is_han);
-        let mut terms = Vec::new();
-        if !mixed {
-            terms.extend(
-                query
-                    .split_whitespace()
-                    .map(|word| Term::Word(word.to_owned())),
-            );
-        } else {
-            let mut buffer = String::new();
-            let mut kind = None;
-            for character in query.chars().chain(std::iter::once(' ')) {
-                let next = if is_han(character) {
-                    Some(true)
-                } else if ascii_word(character) {
-                    Some(false)
+        let mut terms: Vec<_> = retrieval_fragments(query)
+            .into_iter()
+            .map(|word| {
+                if word.chars().all(is_retrieval_cjk) {
+                    Term::Han(word)
                 } else {
-                    None
-                };
-                if next != kind || next.is_none() {
-                    if !buffer.is_empty() {
-                        let word = std::mem::take(&mut buffer);
-                        terms.push(if kind == Some(true) {
-                            Term::Han(word)
-                        } else {
-                            Term::Word(word)
-                        });
-                    }
-                    kind = next;
+                    Term::Word(word)
                 }
-                if next.is_some() {
-                    buffer.push(character);
-                }
-            }
-        }
+            })
+            .collect();
         terms.sort();
         terms.dedup();
-        Self { terms, mixed }
+        Self { terms }
     }
 
-    /// Count in the title/body already lowercased by the ranker, reusing its
-    /// normalization for exact matching and allocating word tokens only once.
     pub(super) fn counts(&self, title: &str, body: &str) -> (usize, usize) {
-        let tokens = if self.terms.iter().any(|term| matches!(term, Term::Word(_))) {
-            if self.mixed {
-                title
-                    .split(|character| !ascii_word(character))
-                    .chain(body.split(|character| !ascii_word(character)))
-                    .filter(|token| !token.is_empty())
-                    .collect::<Vec<_>>()
-            } else {
-                title
-                    .split_whitespace()
-                    .chain(body.split_whitespace())
-                    .collect::<Vec<_>>()
-            }
-        } else {
-            Vec::new()
-        };
+        let title = normalize_retrieval_text(title);
+        let body = normalize_retrieval_text(body);
+        let tokens: Vec<_> = retrieval_fragments(&title)
+            .into_iter()
+            .chain(retrieval_fragments(&body))
+            .collect();
         self.terms.iter().fold((0, 0), |(distinct, total), term| {
             let count = match term {
                 Term::Han(word) => {
                     title.match_indices(word).count() + body.match_indices(word).count()
                 }
-                Term::Word(word) => tokens.iter().filter(|token| **token == word).count(),
+                Term::Word(word) => tokens.iter().filter(|token| *token == word).count(),
             };
             (distinct + usize::from(count > 0), total + count)
         })
@@ -145,14 +98,14 @@ mod tests {
     }
 
     #[test]
-    fn no_han_queries_keep_legacy_whitespace_and_punctuation_rules() {
+    fn no_han_queries_share_word_boundaries_with_memory() {
         assert_eq!(
             QueryTerms::parse("agent").counts("", "agents agent,"),
-            (0, 0)
+            (1, 1)
         );
         assert_eq!(
             QueryTerms::parse("agent,").counts("", "agent, agent"),
-            (1, 1)
+            (1, 2)
         );
         assert_eq!(
             QueryTerms::parse("ALPHA beta alpha").counts("alpha", "beta\talpha"),

@@ -24,6 +24,12 @@ pub struct RecallScoringPolicyV1 {
     pub base_relevance_gate_millis: u16,
     pub scope_boost_cap_millis: u16,
     pub final_relevance_cap_millis: u16,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub channel_score_revisions: std::collections::BTreeMap<RecallChannel, u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic_calibration: Option<crate::SemanticCalibration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calibration_digest: Option<String>,
 }
 
 impl RecallScoringPolicyV1 {
@@ -34,10 +40,39 @@ impl RecallScoringPolicyV1 {
             base_relevance_gate_millis: 1,
             scope_boost_cap_millis: RECALL_SCOPE_BOOST_MAX_MILLIS,
             final_relevance_cap_millis: RECALL_RELEVANCE_MAX_MILLIS,
+            channel_score_revisions: std::collections::BTreeMap::new(),
+            semantic_calibration: None,
+            calibration_digest: None,
         }
     }
 
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.channel_score_revisions
+                .iter()
+                .all(
+                    |(channel, revision)| (*channel == RecallChannel::Vector && *revision == 3)
+                        || (*channel != RecallChannel::Vector && *revision == 2)
+                ),
+            "invalid per-channel score revision"
+        );
+        match &self.semantic_calibration {
+            Some(calibration) => {
+                calibration.validate()?;
+                ensure!(
+                    self.calibration_digest.as_deref() == Some(calibration.digest()?.as_str())
+                        && self.channel_score_revisions.get(&RecallChannel::Vector) == Some(&3),
+                    "semantic calibration binding mismatch"
+                );
+            }
+            None => ensure!(
+                self.calibration_digest.is_none()
+                    && !self
+                        .channel_score_revisions
+                        .contains_key(&RecallChannel::Vector),
+                "semantic calibration missing"
+            ),
+        }
         ensure!(
             self.scoring_revision > 0,
             "recall scoring revision must be positive"
@@ -70,6 +105,14 @@ impl RecallScoringPolicyV1 {
         hasher.update(self.base_relevance_gate_millis.to_be_bytes());
         hasher.update(self.scope_boost_cap_millis.to_be_bytes());
         hasher.update(self.final_relevance_cap_millis.to_be_bytes());
+        if let Some(digest) = &self.calibration_digest {
+            hasher.update(b"semantic-v3\0");
+            hasher.update(digest.as_bytes());
+        }
+        for (channel, revision) in &self.channel_score_revisions {
+            hasher.update(channel.as_str().as_bytes());
+            hasher.update(revision.to_be_bytes());
+        }
         Ok(format!("{:x}", hasher.finalize()))
     }
 }
@@ -304,10 +347,18 @@ pub enum RecallChannelDegradedReason {
     PayloadLimitExceeded,
     ProviderNativePrefilter,
     Unsupported,
+    SemanticDisabled,
+    SemanticModelNotReady,
+    SemanticIdentityMismatch,
+    SemanticIndexIncomplete,
+    SemanticCapacityExceeded,
+    SemanticCancelled,
+    SemanticIndexCorrupt,
+    SemanticPrivacyDenied,
 }
 
 impl RecallChannelDegradedReason {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 15] = [
         Self::FtsDisabled,
         Self::FtsIndexNotReady,
         Self::IoTimeout,
@@ -315,6 +366,14 @@ impl RecallChannelDegradedReason {
         Self::PayloadLimitExceeded,
         Self::ProviderNativePrefilter,
         Self::Unsupported,
+        Self::SemanticDisabled,
+        Self::SemanticModelNotReady,
+        Self::SemanticIdentityMismatch,
+        Self::SemanticIndexIncomplete,
+        Self::SemanticCapacityExceeded,
+        Self::SemanticCancelled,
+        Self::SemanticIndexCorrupt,
+        Self::SemanticPrivacyDenied,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -326,6 +385,14 @@ impl RecallChannelDegradedReason {
             Self::PayloadLimitExceeded => "payload_limit_exceeded",
             Self::ProviderNativePrefilter => "provider_native_prefilter",
             Self::Unsupported => "unsupported",
+            Self::SemanticDisabled => "semantic_disabled",
+            Self::SemanticModelNotReady => "semantic_model_not_ready",
+            Self::SemanticIdentityMismatch => "semantic_identity_mismatch",
+            Self::SemanticIndexIncomplete => "semantic_index_incomplete",
+            Self::SemanticCapacityExceeded => "semantic_capacity_exceeded",
+            Self::SemanticCancelled => "semantic_cancelled",
+            Self::SemanticIndexCorrupt => "semantic_index_corrupt",
+            Self::SemanticPrivacyDenied => "semantic_privacy_denied",
         }
     }
 

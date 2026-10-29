@@ -6,6 +6,7 @@ license.workspace = true
 
 [features]
 default = ["full"]
+local-embeddings = ["dep:ort", "dep:tokenizers", "dep:anyhow", "dep:serde", "dep:serde_json", "dep:sha2", "dep:async-trait", "dep:tokio", "dep:tokio-util", "dep:zen-agent-domain", "dep:zen-agent-ports"]
 web-test-fixture = ["full"]
 channels = [
   "dep:aes",
@@ -47,6 +48,8 @@ full = [
 ]
 
 [dependencies]
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"], optional = true }
+tokenizers = { version = "=0.22.2", default-features = false, features = ["onig"], optional = true }
 tokio-util = { workspace = true, optional = true }
 hmac = { workspace = true, optional = true }
 jsonwebtoken = { workspace = true, optional = true }
@@ -95,6 +98,7 @@ windows-sys = { version = "0.61.2", features = [
   "Win32_Security_Authorization",
   "Win32_Storage_FileSystem",
   "Win32_System_Pipes",
+  "Win32_System_ProcessStatus",
   "Win32_System_SystemServices",
   "Win32_System_Threading",
 ] }
@@ -104,3 +108,11 @@ name = "mcp_stdio_fixture"
 required-features = ["full"]
 path = "src/bin/mcp_stdio_fixture.rs"
 test = false
+
+[[example]]
+name = "v0223_embedding_probe"
+required-features = ["local-embeddings"]
+
+[[example]]
+name = "v0223_semantic_calibration"
+required-features = ["local-embeddings"]

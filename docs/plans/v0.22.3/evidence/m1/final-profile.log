@@ -1,0 +1,26 @@
+   Compiling zen-agent-core v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-core)
+    Finished `test` profile [unoptimized] target(s) in 3.93s
+     Running tests\local_profile_smoke.rs (C:/Users/ddxso/.codex/visualizations/2026/10/29/01a18581-9510-7021-a2cd-cc618291d0d4/zen-v0223/build\debug\deps\local_profile_smoke-9fa88c6b0af86920.exe)
+
+running 10 tests
+test capability_taxonomy_exposes_stable_operator_names ... ok
+test chat_model_reliability_profile_roundtrips_nullable_rebuild_and_route_timeouts ... ok
+test initialize_profile_materializes_directories_and_default_config_files ... ok
+test service_profile_config_round_trips_chat_model_block ... ok
+test service_profile_config_round_trips_llm_compaction_block ... ok
+test service_profile_round_trips_chat_model_capabilities_and_model_entries ... ok
+test service_profile_round_trips_model_level_capability_reasons ... ok
+test service_profile_round_trips_unified_scheduler_block ... ok
+test workspace_local_profile_bootstrap_creates_skills_dir ... ok
+test workspace_local_profile_freezes_expected_layout_contract ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\v0223_semantic_profile.rs (C:/Users/ddxso/.codex/visualizations/2026/10/29/01a18581-9510-7021-a2cd-cc618291d0d4/zen-v0223/build\debug\deps\v0223_semantic_profile-23f1a3d4ca138284.exe)
+
+running 2 tests
+test local_profile_semantic_default_is_disabled_and_old_json_round_trips ... ok
+test local_profile_semantic_rejects_remote_paths_and_unknown_credentials ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

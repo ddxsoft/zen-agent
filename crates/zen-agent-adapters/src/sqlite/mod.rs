@@ -33,8 +33,13 @@ mod mcp_oauth_device_store;
 mod mcp_operator_store;
 mod mcp_registry_store;
 mod mcp_tool_grant_store;
+mod memory_fts_v2;
 mod memory_migration;
 mod memory_store;
+mod semantic_memory_store;
+mod semantic_memory_schema;
+mod semantic_memory_stage;
+mod semantic_memory_read;
 mod profile_store;
 mod provider_check_store;
 mod provider_profile_store;
@@ -224,7 +229,9 @@ impl SqliteRuntimeStateStore {
     }
 
     async fn ensure_memory_fts_backfill_scheduled(&self) -> Result<()> {
-        if !self.fts_recall_enabled || self.memory_fts_is_ready().await? {
+        if !self.fts_recall_enabled
+            || (self.memory_fts_is_ready().await? && self.memory_lexical_revision().await? == 2)
+        {
             return Ok(());
         }
         let pending_count = sqlx::query(

@@ -19,3 +19,7 @@ scripts/test-v0.19.2-m6-qualification-negative.ps1 text eol=lf
 docs/plans/v0.19.2/evidence/manifests/** text eol=lf
 docs/plans/v0.19.2/templates/v0192-m6-*.md text eol=lf
 docs/plans/v0.19.2/2026-09-04-zen-agent-v0.19.2-m6-*.md text eol=lf
+crates/zen-agent-app/tests/fixtures/v0223_retrieval/** text eol=lf
+Cargo.lock text eol=lf
+packaging/embeddings/v0.22.3/** text eol=lf
+docs/plans/v0.22.3/evidence/** text eol=lf

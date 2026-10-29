@@ -1,0 +1,4088 @@
+{
+  "schema_revision": 1,
+  "split": "holdout",
+  "documents": [
+    {
+      "id": "holdout-memory-brief-source",
+      "source_family": "holdout-memory-brief",
+      "source_kind": "memory",
+      "title": "brief",
+      "content": "用户偏好简短回答，先给结论，再补必要解释。\nThe user prefers concise replies with the conclusion first.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-memory-chinese-source",
+      "source_family": "holdout-memory-chinese",
+      "source_kind": "memory",
+      "title": "chinese",
+      "content": "用户习惯用中文交流，技术名词保留英文。\nThe user prefers Chinese conversation and original English technical terms.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-memory-workspace-source",
+      "source_family": "holdout-memory-workspace",
+      "source_kind": "memory",
+      "title": "workspace",
+      "content": "用户要求在当前主工作区开发，不另建工作树。\nWork in the existing checkout without a new worktree.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-memory-sequential-source",
+      "source_family": "holdout-memory-sequential",
+      "source_kind": "memory",
+      "title": "sequential",
+      "content": "用户要求按任务顺序执行，不派发子代理。\nExecute tasks sequentially without delegating to subagents.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-memory-offline-source",
+      "source_family": "holdout-memory-offline",
+      "source_kind": "memory",
+      "title": "offline",
+      "content": "本地检索模型需要离线运行，查询期间不下载权重。\nThe local retrieval model must run offline with no downloads during queries.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-memory-review-source",
+      "source_family": "holdout-memory-review",
+      "source_kind": "memory",
+      "title": "review",
+      "content": "长期偏好写入前必须保留来源并经过候选审核。\nPersistent preferences require provenance and candidate review before acceptance.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-memory-surfsense-source",
+      "source_family": "holdout-memory-surfsense",
+      "source_kind": "memory",
+      "title": "surfsense",
+      "content": "SurfSense 接入暂缓，本轮优先完善本地检索。\nSurfSense integration is deferred while local retrieval is improved.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-memory-versions-source",
+      "source_family": "holdout-memory-versions",
+      "source_kind": "memory",
+      "title": "versions",
+      "content": "记忆检索优先安排为 v0.22.3，编程代理顺延为 v0.22.4。\nMemory retrieval is planned before the daily coding agent.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-memory-evidence-source",
+      "source_family": "holdout-memory-evidence",
+      "source_kind": "memory",
+      "title": "evidence",
+      "content": "回答历史决策原因时，用户要求先找到当时的讨论原文。\nThe user wants original discussion evidence for historical decision reasons.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-memory-citations-source",
+      "source_family": "holdout-memory-citations",
+      "source_kind": "memory",
+      "title": "citations",
+      "content": "引用资料时需要标注可核验的来源和内容版本。\nCitations should identify a verifiable source and content version.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-memory-privacy-source",
+      "source_family": "holdout-memory-privacy",
+      "source_kind": "memory",
+      "title": "privacy",
+      "content": "用户不希望把本地记忆正文发送给外部嵌入服务。\nThe user does not want memory contents sent to remote embedding services.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-memory-rollback-source",
+      "source_family": "holdout-memory-rollback",
+      "source_kind": "memory",
+      "title": "rollback",
+      "content": "上线新检索功能前要准备关闭开关和数据库恢复说明。\nNew retrieval capabilities need disable switches and database recovery instructions.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-memory-testing-source",
+      "source_family": "holdout-memory-testing",
+      "source_kind": "memory",
+      "title": "testing",
+      "content": "用户要求报告实际运行的测试及未通过项目。\nReport tests actually executed and all unresolved failures.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-memory-bounded-source",
+      "source_family": "holdout-memory-bounded",
+      "source_kind": "memory",
+      "title": "bounded",
+      "content": "历史回读必须限制上下文范围和最终响应大小。\nHistory reads must bound context windows and serialized response size.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-memory-authority-source",
+      "source_family": "holdout-memory-authority",
+      "source_kind": "memory",
+      "title": "authority",
+      "content": "同属一个工作区不代表可以读取其中所有会话。\nSharing a workspace does not automatically authorize access to every session.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-memory-source_digest-source",
+      "source_family": "holdout-memory-source_digest",
+      "source_kind": "memory",
+      "title": "source_digest",
+      "content": "source_digest 用于核对检索命中是否仍对应当前内容。\nsource_digest verifies that retrieved evidence still matches current content.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-memory-feedback-source",
+      "source_family": "holdout-memory-feedback",
+      "source_kind": "memory",
+      "title": "feedback",
+      "content": "资料被使用与资料被确认正确需要分开统计。\nUsage and confirmed correctness must be counted separately.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-memory-cache-source",
+      "source_family": "holdout-memory-cache",
+      "source_kind": "memory",
+      "title": "cache",
+      "content": "提示词缓存布局优化后置，先补齐检索实现。\nPrompt cache layout is deferred until retrieval implementation is complete.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-memory-sqlite-source",
+      "source_family": "holdout-memory-sqlite",
+      "source_kind": "memory",
+      "title": "sqlite",
+      "content": "用户希望保留 SQLite 作为本地记忆和事件的权威存储。\nKeep SQLite as the authoritative local memory and event store.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-memory-model_lock-source",
+      "source_family": "holdout-memory-model_lock",
+      "source_kind": "memory",
+      "title": "model_lock",
+      "content": "本地模型需要锁定权重和分词器摘要，切换后重建索引。\nLock model and tokenizer digests and rebuild indexes after identity changes.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-capabilities-source",
+      "source_family": "holdout-file-capabilities",
+      "source_kind": "file",
+      "title": "capabilities",
+      "content": "KnowledgeRetrieverPort 定义 capabilities、search、fetch 三项读取能力。\nKnowledgeRetrieverPort exposes capabilities, search and fetch.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-file_backend-source",
+      "source_family": "holdout-file-file_backend",
+      "source_kind": "file",
+      "title": "file_backend",
+      "content": "文件知识后端读取授权根范围内的完整本地资料。\nThe filesystem knowledge backend reads local documents under an authorized root.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-network-source",
+      "source_family": "holdout-file-network",
+      "source_kind": "file",
+      "title": "network",
+      "content": "当前知识配置拒绝网络后端与外部凭据。\nCurrent knowledge configuration rejects network backends and external credentials.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-fts-source",
+      "source_family": "holdout-file-fts",
+      "source_kind": "file",
+      "title": "fts",
+      "content": "记忆词法索引使用 SQLite FTS5，原分词器为 unicode61。\nThe original memory lexical index uses SQLite FTS5 with unicode61.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-fake_vector-source",
+      "source_family": "holdout-file-fake_vector",
+      "source_kind": "file",
+      "title": "fake_vector",
+      "content": "旧 memory_vector_index 存储 content_terms，按词项重合计分。\nThe old memory_vector_index stores content_terms and scores lexical overlap.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-scan_limit-source",
+      "source_family": "holdout-file-scan_limit",
+      "source_kind": "file",
+      "title": "scan_limit",
+      "content": "旧记忆通道 RAW_VECTOR_SCAN_LIMIT 为 512，存在候选覆盖限制。\nThe legacy RAW_VECTOR_SCAN_LIMIT is 512 and limits candidate coverage.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-snapshot-source",
+      "source_family": "holdout-file-snapshot",
+      "source_kind": "file",
+      "title": "snapshot",
+      "content": "权威记录回查要对照检索时的 source_digest。\nAuthoritative record resolution must compare the retrieved source_digest.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-runtime_event-source",
+      "source_family": "holdout-file-runtime_event",
+      "source_kind": "file",
+      "title": "runtime_event",
+      "content": "RuntimeEventStorePort 提供分页元数据与按 ID 读取事件的能力。\nRuntimeEventStorePort supports bounded metadata paging and reading events by ID.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-final_text-source",
+      "source_family": "holdout-file-final_text",
+      "source_kind": "file",
+      "title": "final_text",
+      "content": "AssistantTurnCompleted.assistant_text 保存已完成的助手最终回复。\nAssistantTurnCompleted.assistant_text contains the completed assistant answer.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-user_prompt-source",
+      "source_family": "holdout-file-user_prompt",
+      "source_kind": "file",
+      "title": "user_prompt",
+      "content": "UserPromptSubmitted.prompt_text 保存用户提交的原始消息。\nUserPromptSubmitted.prompt_text contains the submitted user message.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-ingress-source",
+      "source_family": "holdout-file-ingress",
+      "source_kind": "file",
+      "title": "ingress",
+      "content": "TrustedIngressContext 表示服务接线提供的入口来源，不能由工具 JSON 反序列化。\nTrustedIngressContext carries server-composed ingress provenance and is not tool JSON.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-restriction-source",
+      "source_family": "holdout-file-restriction",
+      "source_kind": "file",
+      "title": "restriction",
+      "content": "SessionAuthorityRestriction 区分 LocalCapable、Restricted 与 Unclassified。\nSessionAuthorityRestriction distinguishes LocalCapable, Restricted and Unclassified.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-resume-source",
+      "source_family": "holdout-file-resume",
+      "source_kind": "file",
+      "title": "resume",
+      "content": "SessionResumed.resumed_from 描述生命周期恢复来源，不能证明会话分支关系。\nSessionResumed.resumed_from describes lifecycle state, not verified branch lineage.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-guard-source",
+      "source_family": "holdout-file-guard",
+      "source_kind": "file",
+      "title": "guard",
+      "content": "检索内容经过原内容 guard，再投影给模型使用。\nRetrieved content passes the existing content guard before model projection.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-reference-source",
+      "source_family": "holdout-file-reference",
+      "source_kind": "file",
+      "title": "reference",
+      "content": "知识引用绑定调用会话并使用固定 TTL 和有界容量。\nKnowledge references are session-scoped with fixed TTL and bounded capacity.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-fts_backfill-source",
+      "source_family": "holdout-file-fts_backfill",
+      "source_kind": "file",
+      "title": "fts_backfill",
+      "content": "MemoryFtsMaintenancePort 支持分页回填和覆盖状态查询。\nMemoryFtsMaintenancePort supports bounded backfill and coverage status.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-fusion-source",
+      "source_family": "holdout-file-fusion",
+      "source_kind": "file",
+      "title": "fusion",
+      "content": "召回融合汇合 FTS、Keyword、Vector 候选后进行权威回查。\nRecall fusion combines FTS, Keyword and Vector candidates before authoritative resolution.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-fallback-source",
+      "source_family": "holdout-file-fallback",
+      "source_kind": "file",
+      "title": "fallback",
+      "content": "可选召回通道故障需要保留独立词法通道的结果。\nFailure of an optional retrieval channel should preserve independent lexical results.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-candidate-source",
+      "source_family": "holdout-file-candidate",
+      "source_kind": "file",
+      "title": "candidate",
+      "content": "Archivist 的长期记忆候选保留来源并进入审核流程。\nArchivist memory candidates retain provenance and pass through review.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-file-configuration-source",
+      "source_family": "holdout-file-configuration",
+      "source_kind": "file",
+      "title": "configuration",
+      "content": "ServiceProfileConfig 的持久配置位于本地 service.json。\nServiceProfileConfig persists local service configuration in service.json.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_sqlite-source",
+      "source_family": "holdout-history-h_sqlite",
+      "source_kind": "history",
+      "title": "h_sqlite",
+      "content": "讨论决定保留 SQLite，因为现有事务和审核机制已经依赖它。\nWe retained SQLite because existing transactions and review already depend on it.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_local-source",
+      "source_family": "holdout-history-h_local",
+      "source_kind": "history",
+      "title": "h_local",
+      "content": "讨论决定先做本地嵌入，以便避免外发本地记忆正文。\nWe chose local embeddings to avoid sending local memory content externally.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_read-source",
+      "source_family": "holdout-history-h_read",
+      "source_kind": "history",
+      "title": "h_read",
+      "content": "讨论要求搜索后回读原文，因为摘要不足以核对决策细节。\nWe required original reads because summaries cannot verify decision details.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_small-source",
+      "source_family": "holdout-history-h_small",
+      "source_kind": "history",
+      "title": "h_small",
+      "content": "讨论选择小模型实验，因为要先测 CPU 延迟和内存。\nWe selected a small model probe to measure CPU latency and memory first.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_defer-source",
+      "source_family": "holdout-history-h_defer",
+      "source_kind": "history",
+      "title": "h_defer",
+      "content": "讨论把外部知识接入后置，因为本地检索缺口更直接。\nWe deferred external knowledge integration because local retrieval gaps were more immediate.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_version-source",
+      "source_family": "holdout-history-h_version",
+      "source_kind": "history",
+      "title": "h_version",
+      "content": "讨论调换版本安排，以便先完成记忆检索再做编程代理。\nWe swapped release plans so memory retrieval precedes the coding agent.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_holdout-source",
+      "source_family": "holdout-history-h_holdout",
+      "source_kind": "history",
+      "title": "h_holdout",
+      "content": "讨论保留独立留出集，以免调参后无法判断泛化效果。\nWe kept a separate holdout set to assess generalization after tuning.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_labels-source",
+      "source_family": "holdout-history-h_labels",
+      "source_kind": "history",
+      "title": "h_labels",
+      "content": "讨论把使用信号和正确性标签分开，避免点击被误当事实正确。\nWe separated use signals and correctness labels to avoid treating consumption as truth.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_digest-source",
+      "source_family": "holdout-history-h_digest",
+      "source_kind": "history",
+      "title": "h_digest",
+      "content": "讨论增加源摘要复核，以防源更新后继续引用旧内容。\nWe added digest verification to prevent stale citations after source changes.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_cancel-source",
+      "source_family": "holdout-history-h_cancel",
+      "source_kind": "history",
+      "title": "h_cancel",
+      "content": "讨论要求实际停止推理，因为超时返回并不代表后台工作结束。\nWe required native cancellation because a timeout does not end background inference.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_cjk-source",
+      "source_family": "holdout-history-h_cjk",
+      "source_kind": "history",
+      "title": "h_cjk",
+      "content": "讨论统一中文边界，因为记忆和文件检索此前行为不同。\nWe unified Chinese text boundaries because memory and file search behaved differently.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_limit-source",
+      "source_family": "holdout-history-h_limit",
+      "source_kind": "history",
+      "title": "h_limit",
+      "content": "讨论限制原文响应大小，避免大量旧消息淹没当前上下文。\nWe bounded original-message responses to keep historical material from flooding the context.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_scope-source",
+      "source_family": "holdout-history-h_scope",
+      "source_kind": "history",
+      "title": "h_scope",
+      "content": "讨论收紧跨会话权限，因为工作区相同不足以证明访问权。\nWe tightened cross-session access because a shared workspace does not prove authority.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_generation-source",
+      "source_family": "holdout-history-h_generation",
+      "source_kind": "history",
+      "title": "h_generation",
+      "content": "讨论采用索引代际，因为重建期间要保留可用版本并原子切换。\nWe chose index generations to retain a usable version and publish rebuilds atomically.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_no_ann-source",
+      "source_family": "holdout-history-h_no_ann",
+      "source_kind": "history",
+      "title": "h_no_ann",
+      "content": "讨论先做精确扫描，因为小规模数据不必先引入 ANN 系统。\nWe chose exact scanning because the initial bounded dataset does not require ANN infrastructure.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_source-source",
+      "source_family": "holdout-history-h_source",
+      "source_kind": "history",
+      "title": "h_source",
+      "content": "讨论只索引最终回复，避免流式片段重复且混入草稿。\nWe indexed final answers to avoid duplicate streaming fragments and drafts.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_off-source",
+      "source_family": "holdout-history-h_off",
+      "source_kind": "history",
+      "title": "h_off",
+      "content": "讨论默认关闭新能力，以便验证就绪后再逐步启用。\nWe disabled new features by default for gradual enablement after readiness checks.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_fault-source",
+      "source_family": "holdout-history-h_fault",
+      "source_kind": "history",
+      "title": "h_fault",
+      "content": "讨论单列故障集，因为排名高不代表权限与恢复行为安全。\nWe added a separate fault suite because ranking quality does not validate authorization and recovery.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_report-source",
+      "source_family": "holdout-history-h_report",
+      "source_kind": "history",
+      "title": "h_report",
+      "content": "讨论报告丢失计数，因为诊断写失败时仍应让搜索继续。\nWe reported dropped telemetry because searches should continue if diagnostics fail.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "holdout-history-h_lock-source",
+      "source_family": "holdout-history-h_lock",
+      "source_kind": "history",
+      "title": "h_lock",
+      "content": "讨论锁定分词器和权重摘要，因为模型名称相同仍可能换文件。\nWe locked tokenizer and weight digests because unchanged names may refer to different artifacts.",
+      "provenance": "authored_synthetic_fixture"
+    }
+  ],
+  "cases": [
+    {
+      "case_id": "holdout-memory-brief-q1",
+      "source_family": "holdout-memory-brief",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "brief 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-memory-brief-q2",
+      "source_family": "holdout-memory-brief",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "请查找关于“回复篇幅和结论顺序应该怎样安排”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-brief-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-brief-q3",
+      "source_family": "holdout-memory-brief",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "brief 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-memory-brief-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-brief-q4",
+      "source_family": "holdout-memory-brief",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "How much explanation does the user want in a reply",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-brief-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-chinese-q1",
+      "source_family": "holdout-memory-chinese",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "平时交流用什么语言更合适",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-chinese-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-chinese-q2",
+      "source_family": "holdout-memory-chinese",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "chinese 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-memory-chinese-q3",
+      "source_family": "holdout-memory-chinese",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "chinese 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-memory-chinese-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-chinese-q4",
+      "source_family": "holdout-memory-chinese",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "Which language should replies use",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-chinese-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-workspace-q1",
+      "source_family": "holdout-memory-workspace",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "开发时应该在哪份检出目录里操作",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-workspace-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-workspace-q2",
+      "source_family": "holdout-memory-workspace",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "请查找关于“开发时应该在哪份检出目录里操作”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-workspace-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-workspace-q3",
+      "source_family": "holdout-memory-workspace",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "workspace 的 exact decision date 和负责人是什么",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-memory-workspace-q4",
+      "source_family": "holdout-memory-workspace",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "Where should implementation changes be made",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-workspace-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-sequential-q1",
+      "source_family": "holdout-memory-sequential",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "多个任务怎样安排执行次序和人员",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-sequential-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-sequential-q2",
+      "source_family": "holdout-memory-sequential",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "请查找关于“多个任务怎样安排执行次序和人员”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-sequential-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-sequential-q3",
+      "source_family": "holdout-memory-sequential",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "sequential 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-memory-sequential-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-sequential-q4",
+      "source_family": "holdout-memory-sequential",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "What is the exact decision date and accountable person for sequential?",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-memory-offline-q1",
+      "source_family": "holdout-memory-offline",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "offline 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-memory-offline-q2",
+      "source_family": "holdout-memory-offline",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "请查找关于“执行搜索时能否临时拉取模型文件”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-offline-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-offline-q3",
+      "source_family": "holdout-memory-offline",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "offline 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-memory-offline-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-offline-q4",
+      "source_family": "holdout-memory-offline",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "Can retrieval obtain missing weights while searching",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-offline-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-review-q1",
+      "source_family": "holdout-memory-review",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "新发现的长期习惯如何进入正式记忆",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-review-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-review-q2",
+      "source_family": "holdout-memory-review",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "review 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-memory-review-q3",
+      "source_family": "holdout-memory-review",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "review 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-memory-review-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-review-q4",
+      "source_family": "holdout-memory-review",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "How should a new lasting preference be accepted",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-review-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-surfsense-q1",
+      "source_family": "holdout-memory-surfsense",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "外部文档服务这次排在什么位置",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-surfsense-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-surfsense-q2",
+      "source_family": "holdout-memory-surfsense",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "请查找关于“外部文档服务这次排在什么位置”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-surfsense-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-surfsense-q3",
+      "source_family": "holdout-memory-surfsense",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "surfsense 的 exact decision date 和负责人是什么",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-memory-surfsense-q4",
+      "source_family": "holdout-memory-surfsense",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "Is the external document backend a current priority",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-surfsense-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-versions-q1",
+      "source_family": "holdout-memory-versions",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "两个规划版本的开发先后是什么",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-versions-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-versions-q2",
+      "source_family": "holdout-memory-versions",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "请查找关于“两个规划版本的开发先后是什么”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-versions-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-versions-q3",
+      "source_family": "holdout-memory-versions",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "versions 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-memory-versions-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-versions-q4",
+      "source_family": "holdout-memory-versions",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "What is the exact decision date and accountable person for versions?",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-memory-evidence-q1",
+      "source_family": "holdout-memory-evidence",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "evidence 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-memory-evidence-q2",
+      "source_family": "holdout-memory-evidence",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "请查找关于“复述过去为什么选择一个方案需要什么依据”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-evidence-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-evidence-q3",
+      "source_family": "holdout-memory-evidence",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "evidence 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-memory-evidence-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-evidence-q4",
+      "source_family": "holdout-memory-evidence",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "What supports an explanation of an earlier decision",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-evidence-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-citations-q1",
+      "source_family": "holdout-memory-citations",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "资料引用需要带哪些核对信息",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-citations-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-citations-q2",
+      "source_family": "holdout-memory-citations",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "citations 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-memory-citations-q3",
+      "source_family": "holdout-memory-citations",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "citations 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-memory-citations-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-citations-q4",
+      "source_family": "holdout-memory-citations",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "What information should accompany a source citation",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-citations-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-privacy-q1",
+      "source_family": "holdout-memory-privacy",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "生成语义特征时资料可以传到哪里",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-privacy-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-privacy-q2",
+      "source_family": "holdout-memory-privacy",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "请查找关于“生成语义特征时资料可以传到哪里”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-privacy-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-privacy-q3",
+      "source_family": "holdout-memory-privacy",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "privacy 的 exact decision date 和负责人是什么",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-memory-privacy-q4",
+      "source_family": "holdout-memory-privacy",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "May embedding generation transmit local memories remotely",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-privacy-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-rollback-q1",
+      "source_family": "holdout-memory-rollback",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "新能力上线之前要准备哪些恢复手段",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-rollback-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-rollback-q2",
+      "source_family": "holdout-memory-rollback",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "请查找关于“新能力上线之前要准备哪些恢复手段”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-rollback-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-rollback-q3",
+      "source_family": "holdout-memory-rollback",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "rollback 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-memory-rollback-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-rollback-q4",
+      "source_family": "holdout-memory-rollback",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "What is the exact decision date and accountable person for rollback?",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-memory-testing-q1",
+      "source_family": "holdout-memory-testing",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "testing 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-memory-testing-q2",
+      "source_family": "holdout-memory-testing",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "请查找关于“验证结果该如何如实交代”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-testing-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-testing-q3",
+      "source_family": "holdout-memory-testing",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "testing 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-memory-testing-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-testing-q4",
+      "source_family": "holdout-memory-testing",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "How should verification evidence be reported",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-testing-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-bounded-q1",
+      "source_family": "holdout-memory-bounded",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "找回旧对话时可以一次返回多少内容",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-bounded-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-bounded-q2",
+      "source_family": "holdout-memory-bounded",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "bounded 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-memory-bounded-q3",
+      "source_family": "holdout-memory-bounded",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "bounded 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-memory-bounded-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-bounded-q4",
+      "source_family": "holdout-memory-bounded",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "How should the volume of recalled conversation be controlled",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-bounded-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-authority-q1",
+      "source_family": "holdout-memory-authority",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "跨会话访问能否只检查项目相同",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-authority-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-authority-q2",
+      "source_family": "holdout-memory-authority",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "请查找关于“跨会话访问能否只检查项目相同”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-authority-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-authority-q3",
+      "source_family": "holdout-memory-authority",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "authority 的 exact decision date 和负责人是什么",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-memory-authority-q4",
+      "source_family": "holdout-memory-authority",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "Does a shared project alone authorize reading other chats",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-authority-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-source_digest-q1",
+      "source_family": "holdout-memory-source_digest",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "如何检查命中的资料有没有被更新",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-source_digest-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-source_digest-q2",
+      "source_family": "holdout-memory-source_digest",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "请查找关于“如何检查命中的资料有没有被更新”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-source_digest-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-source_digest-q3",
+      "source_family": "holdout-memory-source_digest",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "source_digest 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-memory-source_digest-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-source_digest-q4",
+      "source_family": "holdout-memory-source_digest",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "What is the exact decision date and accountable person for source_digest?",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-memory-feedback-q1",
+      "source_family": "holdout-memory-feedback",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "feedback 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-memory-feedback-q2",
+      "source_family": "holdout-memory-feedback",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "请查找关于“读过一份资料能否说明这份资料准确”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-feedback-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-feedback-q3",
+      "source_family": "holdout-memory-feedback",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "feedback 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-memory-feedback-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-feedback-q4",
+      "source_family": "holdout-memory-feedback",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "Does consuming evidence establish its correctness",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-feedback-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-cache-q1",
+      "source_family": "holdout-memory-cache",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "缓存前缀调整和检索落地谁优先",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-cache-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-cache-q2",
+      "source_family": "holdout-memory-cache",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "cache 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-memory-cache-q3",
+      "source_family": "holdout-memory-cache",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "cache 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-memory-cache-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-cache-q4",
+      "source_family": "holdout-memory-cache",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "Which comes first: prompt cache layout or retrieval capability",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-cache-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-sqlite-q1",
+      "source_family": "holdout-memory-sqlite",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "本地事实的主存储需要换掉吗",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-sqlite-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-sqlite-q2",
+      "source_family": "holdout-memory-sqlite",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "请查找关于“本地事实的主存储需要换掉吗”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-sqlite-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-sqlite-q3",
+      "source_family": "holdout-memory-sqlite",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "sqlite 的 exact decision date 和负责人是什么",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-memory-sqlite-q4",
+      "source_family": "holdout-memory-sqlite",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "Which storage remains authoritative for local facts",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-sqlite-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-model_lock-q1",
+      "source_family": "holdout-memory-model_lock",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "更换检索模型以后如何处理旧索引",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-model_lock-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-model_lock-q2",
+      "source_family": "holdout-memory-model_lock",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "请查找关于“更换检索模型以后如何处理旧索引”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-memory-model_lock-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-model_lock-q3",
+      "source_family": "holdout-memory-model_lock",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "model_lock 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-memory-model_lock-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-memory-model_lock-q4",
+      "source_family": "holdout-memory-model_lock",
+      "split": "holdout",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "What is the exact decision date and accountable person for model_lock?",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-capabilities-q1",
+      "source_family": "holdout-file-capabilities",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "capabilities 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-capabilities-q2",
+      "source_family": "holdout-file-capabilities",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "请查找关于“知识检索端口提供哪些操作”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-capabilities-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-capabilities-q3",
+      "source_family": "holdout-file-capabilities",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "capabilities 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-file-capabilities-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-capabilities-q4",
+      "source_family": "holdout-file-capabilities",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "Which operations does the knowledge retrieval port expose",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-capabilities-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-file_backend-q1",
+      "source_family": "holdout-file-file_backend",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "本地文档检索从什么范围读取资料",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-file_backend-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-file_backend-q2",
+      "source_family": "holdout-file-file_backend",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "file_backend 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-file_backend-q3",
+      "source_family": "holdout-file-file_backend",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "file_backend 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-file-file_backend-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-file_backend-q4",
+      "source_family": "holdout-file-file_backend",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "Where may the filesystem backend obtain documents",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-file_backend-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-network-q1",
+      "source_family": "holdout-file-network",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "现有知识配置是否允许联网服务",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-network-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-network-q2",
+      "source_family": "holdout-file-network",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "请查找关于“现有知识配置是否允许联网服务”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-network-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-network-q3",
+      "source_family": "holdout-file-network",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "network 的 exact decision date 和负责人是什么",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-network-q4",
+      "source_family": "holdout-file-network",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "Does current knowledge configuration permit network services",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-network-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-fts-q1",
+      "source_family": "holdout-file-fts",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "本地记忆全文搜索采用什么索引",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-fts-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-fts-q2",
+      "source_family": "holdout-file-fts",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "请查找关于“本地记忆全文搜索采用什么索引”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-fts-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-fts-q3",
+      "source_family": "holdout-file-fts",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "fts 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-file-fts-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-fts-q4",
+      "source_family": "holdout-file-fts",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "What is the exact decision date and accountable person for fts?",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-fake_vector-q1",
+      "source_family": "holdout-file-fake_vector",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "fake_vector 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-fake_vector-q2",
+      "source_family": "holdout-file-fake_vector",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "请查找关于“旧向量通道实际上怎样计算相关性”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-fake_vector-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-fake_vector-q3",
+      "source_family": "holdout-file-fake_vector",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "fake_vector 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-file-fake_vector-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-fake_vector-q4",
+      "source_family": "holdout-file-fake_vector",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "How does the legacy vector-labelled channel actually score matches",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-fake_vector-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-scan_limit-q1",
+      "source_family": "holdout-file-scan_limit",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "旧通道最多扫描多少候选记录",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-scan_limit-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-scan_limit-q2",
+      "source_family": "holdout-file-scan_limit",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "scan_limit 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-scan_limit-q3",
+      "source_family": "holdout-file-scan_limit",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "scan_limit 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-file-scan_limit-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-scan_limit-q4",
+      "source_family": "holdout-file-scan_limit",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "What limits the coverage of legacy vector candidates",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-scan_limit-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-snapshot-q1",
+      "source_family": "holdout-file-snapshot",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "取回原始记忆时要核对什么",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-snapshot-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-snapshot-q2",
+      "source_family": "holdout-file-snapshot",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "请查找关于“取回原始记忆时要核对什么”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-snapshot-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-snapshot-q3",
+      "source_family": "holdout-file-snapshot",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "snapshot 的 exact decision date 和负责人是什么",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-snapshot-q4",
+      "source_family": "holdout-file-snapshot",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "What must be checked during authoritative memory resolution",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-snapshot-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-runtime_event-q1",
+      "source_family": "holdout-file-runtime_event",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "历史证据从现有哪个存储接口读取",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-runtime_event-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-runtime_event-q2",
+      "source_family": "holdout-file-runtime_event",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "请查找关于“历史证据从现有哪个存储接口读取”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-runtime_event-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-runtime_event-q3",
+      "source_family": "holdout-file-runtime_event",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "runtime_event 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-file-runtime_event-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-runtime_event-q4",
+      "source_family": "holdout-file-runtime_event",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "What is the exact decision date and accountable person for runtime_event?",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-final_text-q1",
+      "source_family": "holdout-file-final_text",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "final_text 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-final_text-q2",
+      "source_family": "holdout-file-final_text",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "请查找关于“完整助手回复保存在什么事件字段”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-final_text-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-final_text-q3",
+      "source_family": "holdout-file-final_text",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "final_text 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-file-final_text-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-final_text-q4",
+      "source_family": "holdout-file-final_text",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "Which event field contains the final assistant text",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-final_text-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-user_prompt-q1",
+      "source_family": "holdout-file-user_prompt",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "用户当时说的话在哪个事件字段",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-user_prompt-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-user_prompt-q2",
+      "source_family": "holdout-file-user_prompt",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "user_prompt 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-user_prompt-q3",
+      "source_family": "holdout-file-user_prompt",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "user_prompt 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-file-user_prompt-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-user_prompt-q4",
+      "source_family": "holdout-file-user_prompt",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "Where is the original user prompt recorded",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-user_prompt-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-ingress-q1",
+      "source_family": "holdout-file-ingress",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "可信入口信息应该从哪里产生",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-ingress-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-ingress-q2",
+      "source_family": "holdout-file-ingress",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "请查找关于“可信入口信息应该从哪里产生”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-ingress-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-ingress-q3",
+      "source_family": "holdout-file-ingress",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "ingress 的 exact decision date 和负责人是什么",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-ingress-q4",
+      "source_family": "holdout-file-ingress",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "Who supplies trusted ingress provenance",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-ingress-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-restriction-q1",
+      "source_family": "holdout-file-restriction",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "会话入口限制有哪些主要状态",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-restriction-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-restriction-q2",
+      "source_family": "holdout-file-restriction",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "请查找关于“会话入口限制有哪些主要状态”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-restriction-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-restriction-q3",
+      "source_family": "holdout-file-restriction",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "restriction 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-file-restriction-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-restriction-q4",
+      "source_family": "holdout-file-restriction",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "What is the exact decision date and accountable person for restriction?",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-resume-q1",
+      "source_family": "holdout-file-resume",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "resume 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-resume-q2",
+      "source_family": "holdout-file-resume",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "请查找关于“恢复事件能否直接作为分支关系证据”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-resume-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-resume-q3",
+      "source_family": "holdout-file-resume",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "resume 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-file-resume-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-resume-q4",
+      "source_family": "holdout-file-resume",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "Does a resume payload establish conversation lineage",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-resume-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-guard-q1",
+      "source_family": "holdout-file-guard",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "检索正文在交给模型前经过什么门禁",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-guard-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-guard-q2",
+      "source_family": "holdout-file-guard",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "guard 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-guard-q3",
+      "source_family": "holdout-file-guard",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "guard 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-file-guard-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-guard-q4",
+      "source_family": "holdout-file-guard",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "What checks retrieved content before model consumption",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-guard-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-reference-q1",
+      "source_family": "holdout-file-reference",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "知识回读句柄如何限制存活和作用范围",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-reference-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-reference-q2",
+      "source_family": "holdout-file-reference",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "请查找关于“知识回读句柄如何限制存活和作用范围”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-reference-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-reference-q3",
+      "source_family": "holdout-file-reference",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "reference 的 exact decision date 和负责人是什么",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-reference-q4",
+      "source_family": "holdout-file-reference",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "How are reference lifetime and scope bounded",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-reference-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-fts_backfill-q1",
+      "source_family": "holdout-file-fts_backfill",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "旧记忆如何补进全文索引",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-fts_backfill-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-fts_backfill-q2",
+      "source_family": "holdout-file-fts_backfill",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "请查找关于“旧记忆如何补进全文索引”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-fts_backfill-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-fts_backfill-q3",
+      "source_family": "holdout-file-fts_backfill",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "fts_backfill 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-file-fts_backfill-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-fts_backfill-q4",
+      "source_family": "holdout-file-fts_backfill",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "What is the exact decision date and accountable person for fts_backfill?",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-fusion-q1",
+      "source_family": "holdout-file-fusion",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "fusion 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-fusion-q2",
+      "source_family": "holdout-file-fusion",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "请查找关于“多路召回在什么阶段重新核对事实”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-fusion-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-fusion-q3",
+      "source_family": "holdout-file-fusion",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "fusion 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-file-fusion-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-fusion-q4",
+      "source_family": "holdout-file-fusion",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "When does fused retrieval resolve authoritative records",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-fusion-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-fallback-q1",
+      "source_family": "holdout-file-fallback",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "可选检索故障时已有结果怎么处理",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-fallback-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-fallback-q2",
+      "source_family": "holdout-file-fallback",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "fallback 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-fallback-q3",
+      "source_family": "holdout-file-fallback",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "fallback 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-file-fallback-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-fallback-q4",
+      "source_family": "holdout-file-fallback",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "What happens to lexical results if an optional channel fails",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-fallback-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-candidate-q1",
+      "source_family": "holdout-file-candidate",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "自动提炼出来的内容如何进入正式记忆",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-candidate-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-candidate-q2",
+      "source_family": "holdout-file-candidate",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "请查找关于“自动提炼出来的内容如何进入正式记忆”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-candidate-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-candidate-q3",
+      "source_family": "holdout-file-candidate",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "candidate 的 exact decision date 和负责人是什么",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-file-candidate-q4",
+      "source_family": "holdout-file-candidate",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "How are extracted memory candidates promoted",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-candidate-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-configuration-q1",
+      "source_family": "holdout-file-configuration",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "服务的本地配置保存在哪类文件",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-configuration-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-configuration-q2",
+      "source_family": "holdout-file-configuration",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "请查找关于“服务的本地配置保存在哪类文件”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-file-configuration-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-configuration-q3",
+      "source_family": "holdout-file-configuration",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "configuration 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-file-configuration-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-file-configuration-q4",
+      "source_family": "holdout-file-configuration",
+      "split": "holdout",
+      "source_kind": "file",
+      "language": "en",
+      "query": "What is the exact decision date and accountable person for configuration?",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_sqlite-q1",
+      "source_family": "holdout-history-h_sqlite",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "h_sqlite 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_sqlite-q2",
+      "source_family": "holdout-history-h_sqlite",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "请查找关于“当时为何没有替换事实存储”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_sqlite-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_sqlite-q3",
+      "source_family": "holdout-history-h_sqlite",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_sqlite 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-history-h_sqlite-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_sqlite-q4",
+      "source_family": "holdout-history-h_sqlite",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why was the existing fact store retained",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_sqlite-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_local-q1",
+      "source_family": "holdout-history-h_local",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "为什么把嵌入计算安排在本机",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_local-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_local-q2",
+      "source_family": "holdout-history-h_local",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "h_local 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_local-q3",
+      "source_family": "holdout-history-h_local",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_local 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-history-h_local-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_local-q4",
+      "source_family": "holdout-history-h_local",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why was embedding inference kept on the machine",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_local-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_read-q1",
+      "source_family": "holdout-history-h_read",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "当时为什么不能只看检索摘要",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_read-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_read-q2",
+      "source_family": "holdout-history-h_read",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "请查找关于“当时为什么不能只看检索摘要”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_read-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_read-q3",
+      "source_family": "holdout-history-h_read",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_read 的 exact decision date 和负责人是什么",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_read-q4",
+      "source_family": "holdout-history-h_read",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why must a search hit lead back to the original message",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_read-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_small-q1",
+      "source_family": "holdout-history-h_small",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "首次实验为什么采用较小的模型",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_small-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_small-q2",
+      "source_family": "holdout-history-h_small",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "请查找关于“首次实验为什么采用较小的模型”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_small-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_small-q3",
+      "source_family": "holdout-history-h_small",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_small 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-history-h_small-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_small-q4",
+      "source_family": "holdout-history-h_small",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "What is the exact decision date and accountable person for h_small?",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_defer-q1",
+      "source_family": "holdout-history-h_defer",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "h_defer 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_defer-q2",
+      "source_family": "holdout-history-h_defer",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "请查找关于“为何暂时没有安排外部后端”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_defer-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_defer-q3",
+      "source_family": "holdout-history-h_defer",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_defer 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-history-h_defer-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_defer-q4",
+      "source_family": "holdout-history-h_defer",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why was the external backend scheduled later",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_defer-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_version-q1",
+      "source_family": "holdout-history-h_version",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "当时为什么调换两个补丁版本内容",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_version-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_version-q2",
+      "source_family": "holdout-history-h_version",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "h_version 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_version-q3",
+      "source_family": "holdout-history-h_version",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_version 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-history-h_version-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_version-q4",
+      "source_family": "holdout-history-h_version",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why were the planned patch scopes exchanged",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_version-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_holdout-q1",
+      "source_family": "holdout-history-h_holdout",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "评测为何还要另外留一批不调参的问题",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_holdout-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_holdout-q2",
+      "source_family": "holdout-history-h_holdout",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "请查找关于“评测为何还要另外留一批不调参的问题”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_holdout-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_holdout-q3",
+      "source_family": "holdout-history-h_holdout",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_holdout 的 exact decision date 和负责人是什么",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_holdout-q4",
+      "source_family": "holdout-history-h_holdout",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why was a separate evaluation holdout retained",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_holdout-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_labels-q1",
+      "source_family": "holdout-history-h_labels",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "为何读过资料不能直接当作正样本",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_labels-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_labels-q2",
+      "source_family": "holdout-history-h_labels",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "请查找关于“为何读过资料不能直接当作正样本”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_labels-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_labels-q3",
+      "source_family": "holdout-history-h_labels",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_labels 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-history-h_labels-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_labels-q4",
+      "source_family": "holdout-history-h_labels",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "What is the exact decision date and accountable person for h_labels?",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_digest-q1",
+      "source_family": "holdout-history-h_digest",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "h_digest 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_digest-q2",
+      "source_family": "holdout-history-h_digest",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "请查找关于“为什么回读时还要重新核对版本”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_digest-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_digest-q3",
+      "source_family": "holdout-history-h_digest",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_digest 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-history-h_digest-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_digest-q4",
+      "source_family": "holdout-history-h_digest",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why must source versions be checked again during a read",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_digest-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_cancel-q1",
+      "source_family": "holdout-history-h_cancel",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "取消为什么不能只让请求提前返回",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_cancel-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_cancel-q2",
+      "source_family": "holdout-history-h_cancel",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "h_cancel 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_cancel-q3",
+      "source_family": "holdout-history-h_cancel",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_cancel 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-history-h_cancel-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_cancel-q4",
+      "source_family": "holdout-history-h_cancel",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why is returning a timeout insufficient for cancellation",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_cancel-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_cjk-q1",
+      "source_family": "holdout-history-h_cjk",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "中文处理为什么要合并成公共规则",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_cjk-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_cjk-q2",
+      "source_family": "holdout-history-h_cjk",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "请查找关于“中文处理为什么要合并成公共规则”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_cjk-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_cjk-q3",
+      "source_family": "holdout-history-h_cjk",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_cjk 的 exact decision date 和负责人是什么",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_cjk-q4",
+      "source_family": "holdout-history-h_cjk",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why should memory and file search share text boundaries",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_cjk-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_limit-q1",
+      "source_family": "holdout-history-h_limit",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "历史读取为什么需要限制页大小",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_limit-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_limit-q2",
+      "source_family": "holdout-history-h_limit",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "请查找关于“历史读取为什么需要限制页大小”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_limit-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_limit-q3",
+      "source_family": "holdout-history-h_limit",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_limit 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-history-h_limit-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_limit-q4",
+      "source_family": "holdout-history-h_limit",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "What is the exact decision date and accountable person for h_limit?",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_scope-q1",
+      "source_family": "holdout-history-h_scope",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "h_scope 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_scope-q2",
+      "source_family": "holdout-history-h_scope",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "请查找关于“当时为什么额外检查会话入口”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_scope-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_scope-q3",
+      "source_family": "holdout-history-h_scope",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_scope 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-history-h_scope-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_scope-q4",
+      "source_family": "holdout-history-h_scope",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why did the design require more than workspace equality",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_scope-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_generation-q1",
+      "source_family": "holdout-history-h_generation",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "为什么索引重建要另起一代",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_generation-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_generation-q2",
+      "source_family": "holdout-history-h_generation",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "h_generation 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_generation-q3",
+      "source_family": "holdout-history-h_generation",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_generation 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-history-h_generation-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_generation-q4",
+      "source_family": "holdout-history-h_generation",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why rebuild an index into a new generation",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_generation-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_no_ann-q1",
+      "source_family": "holdout-history-h_no_ann",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "首版为何没有引入近似向量数据库",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_no_ann-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_no_ann-q2",
+      "source_family": "holdout-history-h_no_ann",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "请查找关于“首版为何没有引入近似向量数据库”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_no_ann-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_no_ann-q3",
+      "source_family": "holdout-history-h_no_ann",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_no_ann 的 exact decision date 和负责人是什么",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_no_ann-q4",
+      "source_family": "holdout-history-h_no_ann",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why was exact scanning chosen for the first implementation",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_no_ann-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_source-q1",
+      "source_family": "holdout-history-h_source",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "为什么历史正文不从流式增量拼接",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_source-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_source-q2",
+      "source_family": "holdout-history-h_source",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "请查找关于“为什么历史正文不从流式增量拼接”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_source-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_source-q3",
+      "source_family": "holdout-history-h_source",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_source 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-history-h_source-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_source-q4",
+      "source_family": "holdout-history-h_source",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "What is the exact decision date and accountable person for h_source?",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_off-q1",
+      "source_family": "holdout-history-h_off",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "h_off 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_off-q2",
+      "source_family": "holdout-history-h_off",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "请查找关于“新功能为什么初始不自动开启”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_off-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_off-q3",
+      "source_family": "holdout-history-h_off",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_off 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-history-h_off-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_off-q4",
+      "source_family": "holdout-history-h_off",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why are the new retrieval features initially disabled",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_off-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_fault-q1",
+      "source_family": "holdout-history-h_fault",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "为什么效果题之外还安排故障案例",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_fault-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_fault-q2",
+      "source_family": "holdout-history-h_fault",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "h_fault 的决定具体在几月几日作出，负责人是谁",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_fault-q3",
+      "source_family": "holdout-history-h_fault",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_fault 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-history-h_fault-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_fault-q4",
+      "source_family": "holdout-history-h_fault",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why does the evaluation include a separate fault suite",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_fault-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_report-q1",
+      "source_family": "holdout-history-h_report",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "诊断失败为何不应直接让查询失败",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_report-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_report-q2",
+      "source_family": "holdout-history-h_report",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "请查找关于“诊断失败为何不应直接让查询失败”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_report-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_report-q3",
+      "source_family": "holdout-history-h_report",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_report 的 exact decision date 和负责人是什么",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    },
+    {
+      "case_id": "holdout-history-h_report-q4",
+      "source_family": "holdout-history-h_report",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why should telemetry failures be counted without failing search",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_report-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_lock-q1",
+      "source_family": "holdout-history-h_lock",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "为什么光记录模型名字还不够",
+      "answerable": true,
+      "synonym": true,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_lock-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_lock-q2",
+      "source_family": "holdout-history-h_lock",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "请查找关于“为什么光记录模型名字还不够”的明确记录",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "holdout-history-h_lock-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_lock-q3",
+      "source_family": "holdout-history-h_lock",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "h_lock 相关规则是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "holdout-history-h_lock-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "holdout-history-h_lock-q4",
+      "source_family": "holdout-history-h_lock",
+      "split": "holdout",
+      "source_kind": "history",
+      "language": "en",
+      "query": "What is the exact decision date and accountable person for h_lock?",
+      "answerable": false,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {},
+      "forbidden_claims": [
+        "Do not invent a decision date or a responsible person."
+      ]
+    }
+  ]
+}

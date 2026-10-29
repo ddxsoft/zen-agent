@@ -917,6 +917,9 @@ async fn sqlite_memory_recall_falls_back_when_fts_query_fails() -> Result<()> {
     store.create_session(session.clone()).await?;
     let memory = make_workspace_memory(&session.workspace_id, "Release plan", "fallback content");
     store.create_memory(memory.clone()).await?;
+    sqlx::query("DROP TABLE memory_fts_v2")
+        .execute(&sqlx::SqlitePool::connect(&db_url).await?)
+        .await?;
     sqlx::query("DROP TABLE memory_fts")
         .execute(&sqlx::SqlitePool::connect(&db_url).await?)
         .await?;
@@ -2034,6 +2037,9 @@ async fn v0201_partial_fts_coverage_keeps_keyword_and_does_not_backfill() -> Res
         .await?;
     let pool = sqlx::SqlitePool::connect(&url).await?;
     sqlx::query("DELETE FROM memory_fts").execute(&pool).await?;
+    sqlx::query("DELETE FROM memory_fts_v2")
+        .execute(&pool)
+        .await?;
     let batch = store
         .load_fts_recall_channel(RecallChannelRequest::for_query(raw_recall_query(8, 1)))
         .await?;

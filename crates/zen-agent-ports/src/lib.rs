@@ -311,4 +311,6 @@ pub trait WorkspacePort {
 pub mod mobile_access;
 
 pub mod document_delivery;
+mod semantic_memory;
+pub use semantic_memory::{EmbeddingPort, SemanticMemoryStorePort};
 pub mod mobile_outputs;

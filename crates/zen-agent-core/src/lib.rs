@@ -1,6 +1,8 @@
 mod compression;
 mod deployment_ingress;
 mod local_profile;
+mod semantic_memory_config;
+pub use semantic_memory_config::SemanticMemoryConfig;
 pub use local_profile::WebRetrievalProfileConfig;
 
 pub use compression::{

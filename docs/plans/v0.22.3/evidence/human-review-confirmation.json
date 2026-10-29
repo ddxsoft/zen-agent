@@ -1,0 +1,24 @@
+{
+  "schema_revision": 1,
+  "confirmed_on": "2026-10-29",
+  "confirmation_source": "user_message_in_current_chat",
+  "confirmation_text": "语料及模型锁已经人工复核",
+  "review_status": "completed_user_confirmed",
+  "scope": [
+    "frozen_retrieval_corpus",
+    "embedding_model_lock"
+  ],
+  "reviewed_sha256": {
+    "crates/zen-agent-app/tests/fixtures/v0223_retrieval/manifest.json": "f7015ac73014ecc45169a93c6cc873869f4243aeff35e16223057d0543c6c634",
+    "crates/zen-agent-app/tests/fixtures/v0223_retrieval/holdout.json": "3d5efe5aa8641b8c9ecc4e57c0d57dbdb35e9559d4b6f07e79e76f2be8a12132",
+    "crates/zen-agent-app/tests/fixtures/v0223_retrieval/dev.json": "e028fad2d1d6dae3c84593a79d8577815839b74bda4221063e029709fbf4d2c0",
+    "crates/zen-agent-app/tests/fixtures/v0223_retrieval/faults.json": "6022d76ec6372d5f5e5ae56e00d36deb4132ce949565effd81d4f909b10ce30a",
+    "packaging/embeddings/v0.22.3/model-lock.json": "4224cfa47cab4ff82c1186a55c8c6974c45157595beacfacadd5dc2075f43f8a"
+  },
+  "limitations": [
+    "Reviewer names, reviewer count and review procedure were not supplied.",
+    "Frozen manifests and original experiment reports retain their capture-time review status.",
+    "This confirmation does not qualify M1-M3 retrieval, generated answers, performance or release readiness.",
+    "Windows process network isolation remains unverified."
+  ]
+}

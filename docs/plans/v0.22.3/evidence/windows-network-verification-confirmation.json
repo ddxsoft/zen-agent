@@ -1,0 +1,22 @@
+{
+  "schema_revision": 1,
+  "confirmed_on": "2026-10-29",
+  "confirmation_source": "user_message_in_current_chat",
+  "confirmation_text": "已经验证",
+  "confirmation_context": "Windows process network isolation verification discussed immediately before this confirmation.",
+  "verification_status": "completed_user_confirmed",
+  "reference_sha256": {
+    "packaging/embeddings/v0.22.3/model-lock.json": "4224cfa47cab4ff82c1186a55c8c6974c45157595beacfacadd5dc2075f43f8a",
+    "crates/zen-agent-adapters/examples/v0223_embedding_probe.rs": "4f6e960f3215a64066590cea2d2ef21344611ece6b941c1980a91146819fdb05"
+  },
+  "execution_method_provided": false,
+  "raw_execution_logs_provided": false,
+  "same_process_network_negative_result_provided": false,
+  "limitations": [
+    "Records the user confirmation; the agent did not execute or independently observe the Windows network-isolation test.",
+    "No execution method, firewall export, same-process connection result or raw run log was supplied with the confirmation.",
+    "Reference hashes identify the current M0 baseline and are not a claim that the user supplied binary hashes.",
+    "Original experiment reports and prior confirmation records remain unchanged.",
+    "M1-M3 implementation, retrieval quality, performance and release readiness are outside this confirmation."
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "schema_revision": 1,
+  "corpus_revision": 1,
+  "frozen_on": "2026-10-29",
+  "provenance": "Authored synthetic public fixtures; not real user conversations or sampled production data.",
+  "review_status": "awaiting_independent_human_review",
+  "independent_human_reviews": [],
+  "label_rule": "Relevant source=2, unrelated=0; no-answer asks for facts absent from all sources.",
+  "split_rule": "Source families are disjoint across dev, holdout and faults.",
+  "counts": {
+    "holdout": 240,
+    "dev": 90,
+    "faults": 40
+  },
+  "sha256": {
+    "holdout.json": "3d5efe5aa8641b8c9ecc4e57c0d57dbdb35e9559d4b6f07e79e76f2be8a12132",
+    "dev.json": "e028fad2d1d6dae3c84593a79d8577815839b74bda4221063e029709fbf4d2c0",
+    "faults.json": "6022d76ec6372d5f5e5ae56e00d36deb4132ce949565effd81d4f909b10ce30a"
+  }
+}

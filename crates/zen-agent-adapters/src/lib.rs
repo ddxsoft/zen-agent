@@ -1,5 +1,9 @@
 #[cfg(feature = "channels")]
 mod channels;
+#[cfg(feature = "local-embeddings")]
+mod embedding;
+#[cfg(feature = "local-embeddings")]
+pub use embedding::{EmbeddingRuntimeStatus, LocalOnnxEmbedding};
 #[cfg(feature = "full")]
 mod compatibility;
 #[cfg(feature = "full")]

@@ -117,6 +117,10 @@ pub trait MemoryFtsMaintenancePort: Send + Sync {
 
 #[async_trait]
 pub trait MemoryVectorIndexPort: Send + Sync {
+    /// Provider-bound score policy. Legacy providers keep the original release policy.
+    fn recall_scoring_policy(&self) -> Option<zen_agent_domain::RecallScoringPolicyV1> {
+        None
+    }
     async fn inspect_memory_vector_index(
         &self,
         workspace_id: &str,

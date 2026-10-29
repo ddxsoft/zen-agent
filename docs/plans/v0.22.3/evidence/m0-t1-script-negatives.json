@@ -1,0 +1,14 @@
+[
+  {
+    "exit": 1,
+    "mode": "Semantic"
+  },
+  {
+    "exit": 1,
+    "mode": "All"
+  },
+  {
+    "exit": 1,
+    "mode": "History"
+  }
+]

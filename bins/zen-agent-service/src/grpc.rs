@@ -626,6 +626,7 @@ impl ChatModelPort for SwitchableChatModel {
 
 #[derive(Clone)]
 pub struct ControlPlaneGrpc {
+    semantic_memory: Option<Arc<crate::memory_retrieval::SemanticMemorySupervisor>>,
     pub(crate) mobile_setup: Option<Arc<crate::mobile::PreparedMobile>>,
     control_plane_listener: std::net::SocketAddr,
     shell: ServiceShellAppService,
@@ -998,6 +999,9 @@ impl ControlPlaneGrpc {
             .with_remote_registry_catalog(Arc::new(FileRemoteRegistryCatalog))
             .with_remote_registry_evidence_store(Arc::new(provider_profiles.clone()))
             .with_remote_registry_review_store(Arc::new(provider_profiles.clone()));
+        let semantic_memory =
+            crate::memory_retrieval::prepare(config.clone(), provider_profiles.clone()).await;
+        app_builder = semantic_memory.apply(app_builder);
         if let Some(mobile) = &mobile_setup {
             app_builder = app_builder
                 .with_result_admission(mobile.bindings.clone(), mobile.admission.clone());
@@ -1051,6 +1055,7 @@ impl ControlPlaneGrpc {
         };
 
         Ok(Self {
+            semantic_memory: semantic_memory.start(),
             mobile_setup,
             shell: ServiceShellAppService::for_phase4_ready(),
             control_plane_listener: config.bind_address,
@@ -7385,6 +7390,7 @@ where
     };
     let session_skill_cleanup_stop_for_shutdown = session_skill_cleanup_stop_tx.clone();
     let app_for_shutdown_release = grpc.app.clone();
+    let semantic_for_shutdown = grpc.semantic_memory.clone();
     let stopping = tokio_util::sync::CancellationToken::new();
     let mut http_task = if let (Some(c), Some(state)) = (&config.mobile_http, composition.state()) {
         let http_listener = TcpListener::bind(c.listen_address).await?;
@@ -7428,10 +7434,12 @@ where
     tokio::pin!(shutdown);
     let (server_result, drain_result) = tokio::select! {
         result=&mut server => {
+            if let Some(semantic)=&semantic_for_shutdown {semantic.stop();}
             composition.stop_ingress(); stopping.cancel();
             (result, composition.drain_mobile().await)
         }
         _=&mut shutdown => {
+            if let Some(semantic)=&semantic_for_shutdown {semantic.stop();}
             composition.stop_ingress(); stopping.cancel();
             let deadline=composition.shutdown_deadline();
             let (drain, result)=tokio::join!(composition.drain_mobile(),tokio::time::timeout_at(deadline,&mut server));
@@ -7439,6 +7447,11 @@ where
         }
     };
     scheduler_stop_for_shutdown.stop();
+    if let Some(semantic) = &semantic_for_shutdown {
+        if semantic.shutdown().await.is_err() {
+            tracing::warn!(reason_code = "semantic.shutdown_unterminated");
+        }
+    }
     let _ = approval_expiry_stop_for_shutdown.send(true);
     let _ = delivery_stop_for_shutdown.send(true);
     let _ = session_skill_cleanup_stop_for_shutdown.send(true);

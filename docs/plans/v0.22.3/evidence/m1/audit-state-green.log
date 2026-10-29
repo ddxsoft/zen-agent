@@ -1,0 +1,30 @@
+   Compiling zen-agent-ports v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-ports)
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+   Compiling zen-agent-channel-composition v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-channel-composition)
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+    Finished `test` profile [unoptimized] target(s) in 1m 52s
+     Running tests\v0223_semantic_memory.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_semantic_memory-4d4886099d8cd91d.exe)
+
+running 19 tests
+test builder_begin_failure_reports_unhealthy_instead_of_previous_ready ... ok
+test builder_cancel_keeps_active_and_singleflight_rejects_duplicate ... ok
+test builder_concurrent_delete_never_republishes_deleted_source ... ok
+test builder_discard_failure_reports_unhealthy_instead_of_building ... ok
+test builder_publishes_complete_sources_and_excludes_private_content ... ok
+test builder_repeated_source_changes_stop_after_three_attempts_and_back_off ... ok
+test builder_sql_failure_preserves_active_and_discards_staging ... ok
+test builder_user_workspace_nonce_and_identity_are_independent ... ok
+test index_calibration_revision_preserves_lexical_and_rejects_wrong_semantic_scores ... ok
+test index_cancellation_and_corruption_keep_lexical_channel_usable ... ok
+test index_exact_scan_hits_513_and_fuses_with_authority ... ok
+test index_identity_privacy_scope_and_stale_are_enforced ... ok
+test index_two_second_timeout_preserves_lexical_evidence ... ok
+test product_default_reports_semantic_disabled_without_legacy_vector_ready ... ok
+test product_nonce_change_requires_expected_generation_for_every_rebuild_entry ... ok
+test product_on_demand_preserves_caller_limit_with_semantic_backend ... ok
+test product_readiness_preserves_unhealthy_shared_partition ... ok
+test product_runtime_uses_injected_index_and_one_background_builder ... ok
+test product_terminal_model_failure_invalidates_ready_projection_without_inference ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.68s
+

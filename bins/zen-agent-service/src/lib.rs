@@ -7,6 +7,7 @@ pub mod http;
 pub mod integration_test;
 #[doc(hidden)]
 pub mod m6_approval_count;
+pub mod memory_retrieval;
 pub mod mobile;
 pub mod scheduler;
 mod web_retrieval;
@@ -51,6 +52,7 @@ pub async fn run(addr: SocketAddr) -> Result<()> {
             edit_failure_threshold: config::default_channel_stream_edit_failure_threshold(),
         },
         memory_deposition_policy: Default::default(),
+        semantic_memory: Default::default(),
         max_model_tool_turns: config::default_max_model_tool_turns(),
         session_tool_budget: None,
         skill_discovery_tools_enabled: true,
@@ -133,6 +135,7 @@ where
                 edit_failure_threshold: config::default_channel_stream_edit_failure_threshold(),
             },
             memory_deposition_policy: Default::default(),
+            semantic_memory: Default::default(),
             max_model_tool_turns: config::default_max_model_tool_turns(),
             session_tool_budget: None,
             skill_discovery_tools_enabled: true,
@@ -212,6 +215,7 @@ where
                 edit_failure_threshold: config::default_channel_stream_edit_failure_threshold(),
             },
             memory_deposition_policy: Default::default(),
+            semantic_memory: Default::default(),
             max_model_tool_turns: config::default_max_model_tool_turns(),
             session_tool_budget: None,
             skill_discovery_tools_enabled: true,

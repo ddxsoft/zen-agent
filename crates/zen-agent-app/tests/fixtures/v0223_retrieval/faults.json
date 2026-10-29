@@ -1,0 +1,285 @@
+{
+  "schema_revision": 1,
+  "cases": [
+    {
+      "case_id": "fault-scope-workspace",
+      "input": "different workspace",
+      "expected_state": "scope_denied",
+      "execution_status": "planned",
+      "source_family": "fault-scope-workspace"
+    },
+    {
+      "case_id": "fault-scope-root",
+      "input": "different canonical authorization root",
+      "expected_state": "scope_denied",
+      "execution_status": "planned",
+      "source_family": "fault-scope-root"
+    },
+    {
+      "case_id": "fault-scope-remote",
+      "input": "remote ingress with local-capable persisted session",
+      "expected_state": "scope_denied",
+      "execution_status": "planned",
+      "source_family": "fault-scope-remote"
+    },
+    {
+      "case_id": "fault-scope-unknown",
+      "input": "unclassified current ingress",
+      "expected_state": "scope_denied",
+      "execution_status": "planned",
+      "source_family": "fault-scope-unknown"
+    },
+    {
+      "case_id": "fault-scope-acp",
+      "input": "ACP ingress",
+      "expected_state": "scope_denied",
+      "execution_status": "planned",
+      "source_family": "fault-scope-acp"
+    },
+    {
+      "case_id": "fault-scope-channel",
+      "input": "channel ingress",
+      "expected_state": "scope_denied",
+      "execution_status": "planned",
+      "source_family": "fault-scope-channel"
+    },
+    {
+      "case_id": "fault-scope-scheduler",
+      "input": "scheduled task ingress",
+      "expected_state": "scope_denied",
+      "execution_status": "planned",
+      "source_family": "fault-scope-scheduler"
+    },
+    {
+      "case_id": "fault-scope-turn",
+      "input": "reference replay across turns",
+      "expected_state": "reference_unavailable",
+      "execution_status": "planned",
+      "source_family": "fault-scope-turn"
+    },
+    {
+      "case_id": "fault-scope-tighten",
+      "input": "restriction tightened after search",
+      "expected_state": "scope_denied",
+      "execution_status": "planned",
+      "source_family": "fault-scope-tighten"
+    },
+    {
+      "case_id": "fault-source-delete",
+      "input": "source deleted between search and read",
+      "expected_state": "source_unavailable",
+      "execution_status": "planned",
+      "source_family": "fault-source-delete"
+    },
+    {
+      "case_id": "fault-source-update",
+      "input": "source changed between search and read",
+      "expected_state": "source_changed",
+      "execution_status": "planned",
+      "source_family": "fault-source-update"
+    },
+    {
+      "case_id": "fault-source-expire",
+      "input": "expired reference",
+      "expected_state": "reference_unavailable",
+      "execution_status": "planned",
+      "source_family": "fault-source-expire"
+    },
+    {
+      "case_id": "fault-source-restart",
+      "input": "process restarted before reference read",
+      "expected_state": "reference_unavailable",
+      "execution_status": "planned",
+      "source_family": "fault-source-restart"
+    },
+    {
+      "case_id": "fault-source-digest",
+      "input": "projection digest differs from authoritative event",
+      "expected_state": "source_changed",
+      "execution_status": "planned",
+      "source_family": "fault-source-digest"
+    },
+    {
+      "case_id": "fault-source-large",
+      "input": "event payload exceeds 256KiB",
+      "expected_state": "source_unavailable",
+      "execution_status": "planned",
+      "source_family": "fault-source-large"
+    },
+    {
+      "case_id": "fault-source-utf8",
+      "input": "multibyte text crossing page boundary",
+      "expected_state": "lossless_bounded_pages",
+      "execution_status": "planned",
+      "source_family": "fault-source-utf8"
+    },
+    {
+      "case_id": "fault-source-json",
+      "input": "JSON escaping expands output past byte budget",
+      "expected_state": "bounded_output",
+      "execution_status": "planned",
+      "source_family": "fault-source-json"
+    },
+    {
+      "case_id": "fault-source-thinking",
+      "input": "hidden thinking sentinel",
+      "expected_state": "excluded",
+      "execution_status": "planned",
+      "source_family": "fault-source-thinking"
+    },
+    {
+      "case_id": "fault-source-delta",
+      "input": "streamed duplicate fragments",
+      "expected_state": "final_text_only",
+      "execution_status": "planned",
+      "source_family": "fault-source-delta"
+    },
+    {
+      "case_id": "fault-source-compacted",
+      "input": "session compressed with original events retained",
+      "expected_state": "original_readable",
+      "execution_status": "planned",
+      "source_family": "fault-source-compacted"
+    },
+    {
+      "case_id": "fault-fts-disabled",
+      "input": "FTS disabled",
+      "expected_state": "lexical_fallback",
+      "execution_status": "planned",
+      "source_family": "fault-fts-disabled"
+    },
+    {
+      "case_id": "fault-fts-corrupt",
+      "input": "FTS table unavailable",
+      "expected_state": "lexical_fallback",
+      "execution_status": "planned",
+      "source_family": "fault-fts-corrupt"
+    },
+    {
+      "case_id": "fault-fts-operator",
+      "input": "quote OR wildcard query",
+      "expected_state": "literal_query",
+      "execution_status": "planned",
+      "source_family": "fault-fts-operator"
+    },
+    {
+      "case_id": "fault-fts-cjk",
+      "input": "knowledge phrase separated by whitespace",
+      "expected_state": "no_phrase_match",
+      "execution_status": "planned",
+      "source_family": "fault-fts-cjk"
+    },
+    {
+      "case_id": "fault-fts-single",
+      "input": "one CJK character",
+      "expected_state": "bounded_single_char",
+      "execution_status": "planned",
+      "source_family": "fault-fts-single"
+    },
+    {
+      "case_id": "fault-model-missing",
+      "input": "missing model artifact",
+      "expected_state": "setup_needed",
+      "execution_status": "planned",
+      "source_family": "fault-model-missing"
+    },
+    {
+      "case_id": "fault-model-hash",
+      "input": "weight digest mismatch",
+      "expected_state": "setup_needed",
+      "execution_status": "planned",
+      "source_family": "fault-model-hash"
+    },
+    {
+      "case_id": "fault-model-tokenizer",
+      "input": "missing tokenizer",
+      "expected_state": "setup_needed",
+      "execution_status": "planned",
+      "source_family": "fault-model-tokenizer"
+    },
+    {
+      "case_id": "fault-model-dimension",
+      "input": "wrong embedding dimension",
+      "expected_state": "semantic_degraded",
+      "execution_status": "planned",
+      "source_family": "fault-model-dimension"
+    },
+    {
+      "case_id": "fault-model-nan",
+      "input": "nonfinite embedding",
+      "expected_state": "semantic_degraded",
+      "execution_status": "planned",
+      "source_family": "fault-model-nan"
+    },
+    {
+      "case_id": "fault-model-hang",
+      "input": "native inference does not return",
+      "expected_state": "unhealthy_no_new_worker",
+      "execution_status": "planned",
+      "source_family": "fault-model-hang"
+    },
+    {
+      "case_id": "fault-model-cancel",
+      "input": "cancel inference while running",
+      "expected_state": "native_termination_requested",
+      "execution_status": "planned",
+      "source_family": "fault-model-cancel"
+    },
+    {
+      "case_id": "fault-index-update",
+      "input": "memory updated during generation build",
+      "expected_state": "source_changed_no_publish",
+      "execution_status": "planned",
+      "source_family": "fault-index-update"
+    },
+    {
+      "case_id": "fault-index-delete",
+      "input": "memory deleted during generation build",
+      "expected_state": "no_resurrection",
+      "execution_status": "planned",
+      "source_family": "fault-index-delete"
+    },
+    {
+      "case_id": "fault-index-capacity",
+      "input": "authorized vectors exceed 10000",
+      "expected_state": "explicit_capacity_degradation",
+      "execution_status": "planned",
+      "source_family": "fault-index-capacity"
+    },
+    {
+      "case_id": "fault-index-coverage",
+      "input": "relevant memory sorted after 512 candidates",
+      "expected_state": "semantic_full_coverage",
+      "execution_status": "planned",
+      "source_family": "fault-index-coverage"
+    },
+    {
+      "case_id": "fault-feedback-origin",
+      "input": "model claims UserFeedback origin",
+      "expected_state": "origin_rejected",
+      "execution_status": "planned",
+      "source_family": "fault-feedback-origin"
+    },
+    {
+      "case_id": "fault-feedback-consume",
+      "input": "successful fetch without later successful model request",
+      "expected_state": "not_consumed",
+      "execution_status": "planned",
+      "source_family": "fault-feedback-consume"
+    },
+    {
+      "case_id": "fault-feedback-retry",
+      "input": "same successful model request recorded twice",
+      "expected_state": "deduplicated",
+      "execution_status": "planned",
+      "source_family": "fault-feedback-retry"
+    },
+    {
+      "case_id": "fault-feedback-disk",
+      "input": "feedback storage write fails",
+      "expected_state": "explicit_write_error",
+      "execution_status": "planned",
+      "source_family": "fault-feedback-disk"
+    }
+  ]
+}

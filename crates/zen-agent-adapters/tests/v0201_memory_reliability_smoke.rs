@@ -422,6 +422,15 @@ async fn review_fts_count_parity_does_not_hide_missing_and_orphaned_identity() -
     sqlx::query("UPDATE memory_fts SET memory_id = 'orphan'")
         .execute(&raw)
         .await?;
+    // A healthy v2 index remains usable when only the legacy index is damaged.
+    let healthy_v2 = store
+        .load_fts_recall_channel(RecallChannelRequest::for_query(review_query("signal")))
+        .await?;
+    assert_eq!(healthy_v2.degraded_reason, None);
+    assert_eq!(healthy_v2.hits[0].identity.0, m.memory_id);
+    sqlx::query("UPDATE memory_fts_v2 SET memory_id = 'orphan'")
+        .execute(&raw)
+        .await?;
     let batch = store
         .load_fts_recall_channel(RecallChannelRequest::for_query(review_query("signal")))
         .await?;
@@ -446,6 +455,9 @@ async fn review_fts_count_parity_does_not_hide_missing_and_orphaned_identity() -
             .fetch_one(&raw)
             .await?;
     assert_eq!(orphan_count, 0);
+    let v2_orphans: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memory_fts_v2 WHERE memory_id = 'orphan'")
+        .fetch_one(&raw).await?;
+    assert_eq!(v2_orphans, 0);
     Ok(())
 }
 
@@ -628,6 +640,9 @@ async fn atomic_acceptance_rolls_back_and_concurrent_duplicates_have_one_memory(
         .fetch_one(&raw)
         .await?;
     assert_eq!(indexed, 0);
+    let changes: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM semantic_memory_changes")
+        .fetch_one(&raw).await?;
+    assert_eq!(changes, 0, "failed admission must roll back semantic revisions");
     sqlx::query("DROP TRIGGER fail_link").execute(&raw).await?;
     let (a, ma) = prepare();
     let (b, mb) = prepare();
@@ -648,6 +663,9 @@ async fn atomic_acceptance_rolls_back_and_concurrent_duplicates_have_one_memory(
     let count = usize::from(first.get_memory(&ma.memory_id).await?.is_some())
         + usize::from(first.get_memory(&mb.memory_id).await?.is_some());
     assert_eq!(count, 1);
+    let revisions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM semantic_memory_row_revisions WHERE partition_key='WORKSPACE:a'")
+        .fetch_one(&raw).await?;
+    assert_eq!(revisions, 1, "only the accepted fact enters the semantic snapshot");
     Ok(())
 }
 

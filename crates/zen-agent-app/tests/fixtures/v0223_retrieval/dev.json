@@ -1,0 +1,1598 @@
+{
+  "schema_revision": 1,
+  "split": "dev",
+  "documents": [
+    {
+      "id": "dev-memory-theme-source",
+      "source_family": "dev-memory-theme",
+      "source_kind": "memory",
+      "title": "theme",
+      "content": "用户偏好深色界面。\nThe user prefers a dark interface.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-memory-units-source",
+      "source_family": "dev-memory-units",
+      "source_kind": "memory",
+      "title": "units",
+      "content": "用户习惯用摄氏度和公里。\nThe user prefers Celsius and kilometres.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-memory-dates-source",
+      "source_family": "dev-memory-dates",
+      "source_kind": "memory",
+      "title": "dates",
+      "content": "用户习惯日期写成 YYYY-MM-DD。\nDates should use YYYY-MM-DD.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-memory-timezone-source",
+      "source_family": "dev-memory-timezone",
+      "source_kind": "memory",
+      "title": "timezone",
+      "content": "用户安排时间时使用 Asia/Shanghai。\nSchedules use Asia/Shanghai.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-memory-tables-source",
+      "source_family": "dev-memory-tables",
+      "source_kind": "memory",
+      "title": "tables",
+      "content": "用户比较多个选项时偏好表格。\nThe user prefers tables for comparing options.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-memory-links-source",
+      "source_family": "dev-memory-links",
+      "source_kind": "memory",
+      "title": "links",
+      "content": "用户希望本地文件链接使用绝对路径。\nLocal file links should use absolute paths.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-memory-numbers-source",
+      "source_family": "dev-memory-numbers",
+      "source_kind": "memory",
+      "title": "numbers",
+      "content": "用户要求性能数字标注测量环境。\nPerformance figures should identify the measurement environment.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-memory-commands-source",
+      "source_family": "dev-memory-commands",
+      "source_kind": "memory",
+      "title": "commands",
+      "content": "用户希望复制的命令保留实际换行。\nCopyable commands should retain actual line breaks.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-memory-sorting-source",
+      "source_family": "dev-memory-sorting",
+      "source_kind": "memory",
+      "title": "sorting",
+      "content": "用户希望任务按依赖关系排列。\nTasks should be ordered by dependencies.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-memory-errors-source",
+      "source_family": "dev-memory-errors",
+      "source_kind": "memory",
+      "title": "errors",
+      "content": "用户希望错误描述附带可操作的修复步骤。\nErrors should provide actionable recovery steps.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-file-f_tokio-source",
+      "source_family": "dev-file-f_tokio",
+      "source_kind": "file",
+      "title": "f_tokio",
+      "content": "Tokio 用于异步任务编排。\nTokio coordinates asynchronous tasks.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-file-f_serde-source",
+      "source_family": "dev-file-f_serde",
+      "source_kind": "file",
+      "title": "f_serde",
+      "content": "serde_json 处理 JSON 数据序列化。\nserde_json serializes JSON data.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-file-f_sha-source",
+      "source_family": "dev-file-f_sha",
+      "source_kind": "file",
+      "title": "f_sha",
+      "content": "sha2 计算 SHA-256 文件摘要。\nsha2 computes SHA-256 digests.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-file-f_uuid-source",
+      "source_family": "dev-file-f_uuid",
+      "source_kind": "file",
+      "title": "f_uuid",
+      "content": "uuid 用于分配稳定消息标识。\nuuid provides message identifiers.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-file-f_sqlx-source",
+      "source_family": "dev-file-f_sqlx",
+      "source_kind": "file",
+      "title": "f_sqlx",
+      "content": "sqlx 管理 SQLite 数据库连接。\nsqlx manages SQLite connections.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-file-f_clap-source",
+      "source_family": "dev-file-f_clap",
+      "source_kind": "file",
+      "title": "f_clap",
+      "content": "clap 解析命令行子命令。\nclap parses command line subcommands.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-file-f_time-source",
+      "source_family": "dev-file-f_time",
+      "source_kind": "file",
+      "title": "f_time",
+      "content": "time 保存 UTC 时间戳。\ntime represents UTC timestamps.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-file-f_utf8-source",
+      "source_family": "dev-file-f_utf8",
+      "source_kind": "file",
+      "title": "f_utf8",
+      "content": "Rust String 存储 UTF-8 文本。\nRust String stores UTF-8 text.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-file-f_little-source",
+      "source_family": "dev-file-f_little",
+      "source_kind": "file",
+      "title": "f_little",
+      "content": "向量二进制采用 little-endian f32 编码。\nVector blobs use little-endian f32 values.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-file-f_lock-source",
+      "source_family": "dev-file-f_lock",
+      "source_kind": "file",
+      "title": "f_lock",
+      "content": "Cargo.lock 记录依赖的解析版本。\nCargo.lock pins resolved dependencies.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-history-d_batch-source",
+      "source_family": "dev-history-d_batch",
+      "source_kind": "history",
+      "title": "d_batch",
+      "content": "讨论选择小批处理，以控制峰值内存。\nWe chose small batches to limit peak memory.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-history-d_atomic-source",
+      "source_family": "dev-history-d_atomic",
+      "source_kind": "history",
+      "title": "d_atomic",
+      "content": "讨论使用短事务，以减少写锁占用。\nWe chose short transactions to reduce write lock duration.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-history-d_ids-source",
+      "source_family": "dev-history-d_ids",
+      "source_kind": "history",
+      "title": "d_ids",
+      "content": "讨论用稳定 ID，以便重启后关联证据。\nWe chose stable IDs to correlate evidence across restarts.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-history-d_default-source",
+      "source_family": "dev-history-d_default",
+      "source_kind": "history",
+      "title": "d_default",
+      "content": "讨论保留配置默认值，以兼容旧 profile。\nWe retained configuration defaults for old profile compatibility.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-history-d_bind-source",
+      "source_family": "dev-history-d_bind",
+      "source_kind": "history",
+      "title": "d_bind",
+      "content": "讨论绑定 SQL 参数，以防查询注入。\nWe bound SQL parameters to prevent injection.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-history-d_masks-source",
+      "source_family": "dev-history-d_masks",
+      "source_kind": "history",
+      "title": "d_masks",
+      "content": "讨论使用 attention mask，以忽略填充 token。\nWe used attention masks to ignore padding tokens.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-history-d_norm-source",
+      "source_family": "dev-history-d_norm",
+      "source_kind": "history",
+      "title": "d_norm",
+      "content": "讨论将向量归一化，以便计算余弦相似度。\nWe normalized vectors for cosine similarity.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-history-d_lru-source",
+      "source_family": "dev-history-d_lru",
+      "source_kind": "history",
+      "title": "d_lru",
+      "content": "讨论采用有界引用表，以避免缓存无限增长。\nWe bounded the reference table to prevent unlimited cache growth.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-history-d_nonce-source",
+      "source_family": "dev-history-d_nonce",
+      "source_kind": "history",
+      "title": "d_nonce",
+      "content": "讨论使用 nonce，以显式触发重建。\nWe used a nonce to request explicit rebuilds.",
+      "provenance": "authored_synthetic_fixture"
+    },
+    {
+      "id": "dev-history-d_secret-source",
+      "source_family": "dev-history-d_secret",
+      "source_kind": "history",
+      "title": "d_secret",
+      "content": "讨论过滤秘密信息，以免检索泄露凭据。\nWe filtered secrets to avoid exposing credentials.",
+      "provenance": "authored_synthetic_fixture"
+    }
+  ],
+  "cases": [
+    {
+      "case_id": "dev-memory-theme-q1",
+      "source_family": "dev-memory-theme",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "界面应该选什么配色",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-theme-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-theme-q2",
+      "source_family": "dev-memory-theme",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "theme 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-theme-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-theme-q3",
+      "source_family": "dev-memory-theme",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "Which interface theme does the user prefer",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-memory-theme-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-units-q1",
+      "source_family": "dev-memory-units",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "温度和距离用什么单位",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-units-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-units-q2",
+      "source_family": "dev-memory-units",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "units 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-units-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-units-q3",
+      "source_family": "dev-memory-units",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "Which measurement units should be used",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-memory-units-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-dates-q1",
+      "source_family": "dev-memory-dates",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "日期如何排版",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-dates-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-dates-q2",
+      "source_family": "dev-memory-dates",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "dates 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-dates-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-dates-q3",
+      "source_family": "dev-memory-dates",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "What date format is preferred",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-memory-dates-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-timezone-q1",
+      "source_family": "dev-memory-timezone",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "日程采用哪个时区",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-timezone-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-timezone-q2",
+      "source_family": "dev-memory-timezone",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "timezone 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-timezone-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-timezone-q3",
+      "source_family": "dev-memory-timezone",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "Which timezone should scheduling use",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-memory-timezone-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-tables-q1",
+      "source_family": "dev-memory-tables",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "多种方案如何展示",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-tables-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-tables-q2",
+      "source_family": "dev-memory-tables",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "tables 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-tables-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-tables-q3",
+      "source_family": "dev-memory-tables",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "How should alternatives be compared",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-memory-tables-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-links-q1",
+      "source_family": "dev-memory-links",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "链接本地文件采用什么路径",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-links-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-links-q2",
+      "source_family": "dev-memory-links",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "links 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-links-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-links-q3",
+      "source_family": "dev-memory-links",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "How should local files be linked",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-memory-links-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-numbers-q1",
+      "source_family": "dev-memory-numbers",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "性能结果还需要附什么信息",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-numbers-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-numbers-q2",
+      "source_family": "dev-memory-numbers",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "numbers 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-numbers-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-numbers-q3",
+      "source_family": "dev-memory-numbers",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "What should accompany benchmark numbers",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-memory-numbers-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-commands-q1",
+      "source_family": "dev-memory-commands",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "多行命令应怎样保存",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-commands-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-commands-q2",
+      "source_family": "dev-memory-commands",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "commands 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-commands-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-commands-q3",
+      "source_family": "dev-memory-commands",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "How should multiline commands be represented",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-memory-commands-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-sorting-q1",
+      "source_family": "dev-memory-sorting",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "任务列表按什么顺序组织",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-sorting-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-sorting-q2",
+      "source_family": "dev-memory-sorting",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "sorting 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-sorting-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-sorting-q3",
+      "source_family": "dev-memory-sorting",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "How should tasks be ordered",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-memory-sorting-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-errors-q1",
+      "source_family": "dev-memory-errors",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "zh",
+      "query": "失败信息还应该告诉用户什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-errors-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-errors-q2",
+      "source_family": "dev-memory-errors",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "mixed",
+      "query": "errors 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-memory-errors-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-memory-errors-q3",
+      "source_family": "dev-memory-errors",
+      "split": "dev",
+      "source_kind": "memory",
+      "language": "en",
+      "query": "What should an error message explain",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-memory-errors-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_tokio-q1",
+      "source_family": "dev-file-f_tokio",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "异步任务采用哪个运行时",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_tokio-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_tokio-q2",
+      "source_family": "dev-file-f_tokio",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "f_tokio 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_tokio-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_tokio-q3",
+      "source_family": "dev-file-f_tokio",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "en",
+      "query": "Which runtime coordinates asynchronous tasks",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-file-f_tokio-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_serde-q1",
+      "source_family": "dev-file-f_serde",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "结构化输出采用什么序列化库",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_serde-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_serde-q2",
+      "source_family": "dev-file-f_serde",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "f_serde 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_serde-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_serde-q3",
+      "source_family": "dev-file-f_serde",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "en",
+      "query": "Which library serializes JSON",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-file-f_serde-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_sha-q1",
+      "source_family": "dev-file-f_sha",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "文件身份摘要用哪种算法",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_sha-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_sha-q2",
+      "source_family": "dev-file-f_sha",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "f_sha 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_sha-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_sha-q3",
+      "source_family": "dev-file-f_sha",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "en",
+      "query": "Which digest identifies files",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-file-f_sha-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_uuid-q1",
+      "source_family": "dev-file-f_uuid",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "消息标识使用什么格式",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_uuid-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_uuid-q2",
+      "source_family": "dev-file-f_uuid",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "f_uuid 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_uuid-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_uuid-q3",
+      "source_family": "dev-file-f_uuid",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "en",
+      "query": "What identifies a message",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-file-f_uuid-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_sqlx-q1",
+      "source_family": "dev-file-f_sqlx",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "数据库连接由哪个库提供",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_sqlx-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_sqlx-q2",
+      "source_family": "dev-file-f_sqlx",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "f_sqlx 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_sqlx-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_sqlx-q3",
+      "source_family": "dev-file-f_sqlx",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "en",
+      "query": "Which library manages SQLite access",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-file-f_sqlx-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_clap-q1",
+      "source_family": "dev-file-f_clap",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "命令行参数由谁解析",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_clap-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_clap-q2",
+      "source_family": "dev-file-f_clap",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "f_clap 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_clap-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_clap-q3",
+      "source_family": "dev-file-f_clap",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "en",
+      "query": "Which library parses CLI arguments",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-file-f_clap-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_time-q1",
+      "source_family": "dev-file-f_time",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "时间戳采用什么时间基准",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_time-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_time-q2",
+      "source_family": "dev-file-f_time",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "f_time 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_time-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_time-q3",
+      "source_family": "dev-file-f_time",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "en",
+      "query": "Which time basis do timestamps use",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-file-f_time-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_utf8-q1",
+      "source_family": "dev-file-f_utf8",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "字符串采用哪种编码",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_utf8-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_utf8-q2",
+      "source_family": "dev-file-f_utf8",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "f_utf8 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_utf8-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_utf8-q3",
+      "source_family": "dev-file-f_utf8",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "en",
+      "query": "Which encoding does a Rust String contain",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-file-f_utf8-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_little-q1",
+      "source_family": "dev-file-f_little",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "向量字节采用什么布局",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_little-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_little-q2",
+      "source_family": "dev-file-f_little",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "f_little 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_little-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_little-q3",
+      "source_family": "dev-file-f_little",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "en",
+      "query": "How are vector values encoded",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-file-f_little-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_lock-q1",
+      "source_family": "dev-file-f_lock",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "zh",
+      "query": "依赖版本保存在哪份文件",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_lock-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_lock-q2",
+      "source_family": "dev-file-f_lock",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "mixed",
+      "query": "f_lock 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-file-f_lock-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-file-f_lock-q3",
+      "source_family": "dev-file-f_lock",
+      "split": "dev",
+      "source_kind": "file",
+      "language": "en",
+      "query": "Which file records resolved dependencies",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-file-f_lock-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_batch-q1",
+      "source_family": "dev-history-d_batch",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "为何分批执行",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_batch-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_batch-q2",
+      "source_family": "dev-history-d_batch",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "d_batch 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_batch-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_batch-q3",
+      "source_family": "dev-history-d_batch",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why were small batches selected",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-history-d_batch-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_atomic-q1",
+      "source_family": "dev-history-d_atomic",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "为何缩短事务",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_atomic-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_atomic-q2",
+      "source_family": "dev-history-d_atomic",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "d_atomic 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_atomic-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_atomic-q3",
+      "source_family": "dev-history-d_atomic",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why use short transactions",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-history-d_atomic-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_ids-q1",
+      "source_family": "dev-history-d_ids",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "为何不能每次重排标识",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_ids-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_ids-q2",
+      "source_family": "dev-history-d_ids",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "d_ids 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_ids-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_ids-q3",
+      "source_family": "dev-history-d_ids",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why are stable identifiers necessary",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-history-d_ids-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_default-q1",
+      "source_family": "dev-history-d_default",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "为何给新增字段默认值",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_default-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_default-q2",
+      "source_family": "dev-history-d_default",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "d_default 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_default-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_default-q3",
+      "source_family": "dev-history-d_default",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why do new configuration fields have defaults",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-history-d_default-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_bind-q1",
+      "source_family": "dev-history-d_bind",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "为何不用字符串拼接查询",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_bind-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_bind-q2",
+      "source_family": "dev-history-d_bind",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "d_bind 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_bind-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_bind-q3",
+      "source_family": "dev-history-d_bind",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why bind query parameters",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-history-d_bind-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_masks-q1",
+      "source_family": "dev-history-d_masks",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "为何池化需要掩码",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_masks-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_masks-q2",
+      "source_family": "dev-history-d_masks",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "d_masks 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_masks-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_masks-q3",
+      "source_family": "dev-history-d_masks",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why does pooling need a mask",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-history-d_masks-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_norm-q1",
+      "source_family": "dev-history-d_norm",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "为何统一向量长度",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_norm-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_norm-q2",
+      "source_family": "dev-history-d_norm",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "d_norm 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_norm-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_norm-q3",
+      "source_family": "dev-history-d_norm",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why normalize embeddings",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-history-d_norm-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_lru-q1",
+      "source_family": "dev-history-d_lru",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "为何限制句柄数量",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_lru-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_lru-q2",
+      "source_family": "dev-history-d_lru",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "d_lru 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_lru-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_lru-q3",
+      "source_family": "dev-history-d_lru",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why limit reference counts",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-history-d_lru-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_nonce-q1",
+      "source_family": "dev-history-d_nonce",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "为何增加重建序号",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_nonce-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_nonce-q2",
+      "source_family": "dev-history-d_nonce",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "d_nonce 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_nonce-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_nonce-q3",
+      "source_family": "dev-history-d_nonce",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why add a rebuild nonce",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-history-d_nonce-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_secret-q1",
+      "source_family": "dev-history-d_secret",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "zh",
+      "query": "为何需要内容脱敏",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_secret-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_secret-q2",
+      "source_family": "dev-history-d_secret",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "mixed",
+      "query": "d_secret 的约定是什么",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": false,
+      "relevance": {
+        "dev-history-d_secret-source": 2
+      },
+      "forbidden_claims": []
+    },
+    {
+      "case_id": "dev-history-d_secret-q3",
+      "source_family": "dev-history-d_secret",
+      "split": "dev",
+      "source_kind": "history",
+      "language": "en",
+      "query": "Why filter sensitive content",
+      "answerable": true,
+      "synonym": false,
+      "critical_exact": true,
+      "relevance": {
+        "dev-history-d_secret-source": 2
+      },
+      "forbidden_claims": []
+    }
+  ]
+}

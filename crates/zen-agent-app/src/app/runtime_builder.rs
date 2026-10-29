@@ -270,6 +270,8 @@ pub struct RuntimeDependencyConfig {
     remote_registry_evidence_store: Option<Arc<dyn RemoteRegistryEvidenceStorePort>>,
     remote_registry_review_store: Option<Arc<dyn RemoteRegistryReviewStorePort>>,
     memory_deposition_policy: Option<MemoryDepositionPolicy>,
+    semantic_memory: Option<crate::RuntimeSemanticMemoryDeps>,
+    semantic_memory_setup_reason: Option<String>,
     llm_compaction_policy: Option<LlmCompactionPolicy>,
     llm_compaction_breaker_policy: Option<LlmCompactionBreakerPolicy>,
     context_budget_policy: Option<ContextBudgetPolicy>,
@@ -586,6 +588,14 @@ impl RuntimeBuilder {
 
     pub fn with_memory_deposition_policy(mut self, policy: MemoryDepositionPolicy) -> Self {
         self.config.memory_deposition_policy = Some(policy);
+        self
+    }
+    pub fn with_semantic_memory_deps(mut self, deps: crate::RuntimeSemanticMemoryDeps) -> Self {
+        self.config.semantic_memory = Some(deps);
+        self
+    }
+    pub fn with_semantic_memory_setup_needed(mut self) -> Self {
+        self.config.semantic_memory_setup_reason = Some("semantic.setup_needed".into());
         self
     }
 
@@ -1127,6 +1137,8 @@ impl RuntimeBuilder {
             remote_registry_evidence_store: self.config.remote_registry_evidence_store,
             remote_registry_review_store: self.config.remote_registry_review_store,
             memory_deposition_policy: self.config.memory_deposition_policy.unwrap_or_default(),
+            semantic_memory: self.config.semantic_memory,
+            semantic_memory_setup_reason: self.config.semantic_memory_setup_reason,
             llm_compaction_policy: self.config.llm_compaction_policy.unwrap_or_default(),
             llm_compaction_breaker_policy: self
                 .config
@@ -1456,7 +1468,7 @@ where
         session_tool_budget_limit,
         SkillAttachmentPolicySource::default(),
         runtime_options,
-        Some(Arc::new(store.clone()) as Arc<dyn MemoryVectorIndexPort>),
+        None,
     ))
 }
 
@@ -1637,6 +1649,11 @@ where
         .clone()
         .map(|store| Arc::new(store) as Arc<dyn CalibrationStorePort>)
         .unwrap_or_else(|| Arc::new(UnavailableCalibrationStore));
+    let memory_vector_index = runtime_options
+        .semantic_memory
+        .as_ref()
+        .map(|deps| deps.index.clone())
+        .or(memory_vector_index);
 
     RuntimeArchitecture::new(
         RuntimeDependencyHandles {

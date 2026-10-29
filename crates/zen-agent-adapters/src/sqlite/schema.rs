@@ -2119,6 +2119,9 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    super::memory_fts_v2::install(pool).await?;
+    super::semantic_memory_schema::install(pool).await?;
+
     sqlx::query(
         r#"
         CREATE TABLE IF NOT EXISTS memory_fts_metadata (

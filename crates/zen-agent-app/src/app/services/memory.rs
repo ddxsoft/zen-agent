@@ -52,6 +52,7 @@ use crate::{
 
 #[derive(Clone)]
 pub(crate) struct MemoryServiceDeps {
+    pub prompt_context: Arc<super::prompt_context::PromptContextService>,
     pub memories: Arc<dyn MemoryStorePort>,
     pub evidence: Arc<dyn MemoryEvidenceStorePort>,
     pub deposition: Arc<dyn MemoryDepositionStorePort>,
@@ -1193,12 +1194,19 @@ impl MemoryRecallToolRuntime for MemoryService {
         };
         let caller_limit = input.limit;
         query.limit = MAX_IMPORTANCE_RERANK_CANDIDATES;
-        let outcome = match self
-            .deps
-            .memories
-            .recall_memories_for_context_with_diagnostics(query)
-            .await
-        {
+        let result = if self.deps.prompt_context.has_semantic_memory() {
+            self.deps
+                .prompt_context
+                .recall_memories_on_demand(query)
+                .await
+                .map(|execution| execution.outcome)
+        } else {
+            self.deps
+                .memories
+                .recall_memories_for_context_with_diagnostics(query)
+                .await
+        };
+        let outcome = match result {
             Ok(outcome) => outcome,
             Err(_) => {
                 return Ok(MemoryOnDemandRecallProjection {

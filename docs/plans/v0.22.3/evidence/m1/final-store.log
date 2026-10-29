@@ -1,0 +1,69 @@
+   Compiling zen-agent-ports v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-ports)
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+    Finished `test` profile [unoptimized] target(s) in 47.29s
+     Running tests\v0201_memory_migration_smoke.rs (C:/Users/ddxso/.codex/visualizations/2026/10/29/01a18581-9510-7021-a2cd-cc618291d0d4/zen-v0223/build\debug\deps\v0201_memory_migration_smoke-aaf65666dcb56cb5.exe)
+
+running 4 tests
+test fenced_authority_migrates_actual_database_and_repeats ... ok
+test invalid_history_and_interrupted_transaction_preserve_legacy_schema ... ok
+test legacy_upgrade_repeat_and_independent_backup_restore ... ok
+test readonly_legacy_connection_refuses_upgrade ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.76s
+
+     Running tests\v0201_memory_reliability_smoke.rs (C:/Users/ddxso/.codex/visualizations/2026/10/29/01a18581-9510-7021-a2cd-cc618291d0d4/zen-v0223/build\debug\deps\v0201_memory_reliability_smoke-c9ef4fac34d1981a.exe)
+
+running 12 tests
+test archivist_page_deduplicates_before_budget_and_is_session_scoped ... ok
+test archivist_pending_restart_and_competing_commits_do_not_lose_events ... ok
+test atomic_acceptance_rolls_back_and_concurrent_duplicates_have_one_memory ... ok
+test duplicate_keys_respect_scope_namespace_and_full_digest ... ok
+test duplicate_submission_preserves_accepted_canonical_record ... ok
+test migration_backs_up_legacy_rows_and_preserves_identity ... ok
+test migration_refuses_collisions_without_changing_rows ... ok
+test migration_rejects_future_schema_and_legacy_replace ... ok
+test recall_count_respects_global_workspace_and_session_scopes ... ok
+test review_fts_count_parity_does_not_hide_missing_and_orphaned_identity ... ok
+test review_legacy_zero_matches_distinguish_query_store_and_gate ... ok
+test review_user_accepted_importance_is_global_but_workspace_importance_is_scoped ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.64s
+
+     Running tests\v0223_embedding_runtime.rs (C:/Users/ddxso/.codex/visualizations/2026/10/29/01a18581-9510-7021-a2cd-cc618291d0d4/zen-v0223/build\debug\deps\v0223_embedding_runtime-75627659b1280c79.exe)
+
+running 5 tests
+test actual_embedding_runtime_chunks_complete_unicode_body_and_embeds_variable_lengths ... ok
+test actual_embedding_runtime_matches_m0_reference_similarities ... ok
+test actual_embedding_runtime_terminates_native_long_batch_and_joins ... actual native cancellation and join elapsed_ms=215
+ok
+test actual_tokenizer_reconfiguration_preserves_tokens_without_per_call_clone ... tokenizer four clones_us=1696443; four reconfigurations_us=1
+ok
+test embedding_runtime_rejects_missing_and_corrupt_artifacts_without_download ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 54.67s
+
+     Running tests\v0223_local_embedding_live.rs (C:/Users/ddxso/.codex/visualizations/2026/10/29/01a18581-9510-7021-a2cd-cc618291d0d4/zen-v0223/build\debug\deps\v0223_local_embedding_live-dee2254d47aa73bb.exe)
+
+running 1 test
+test live_actual_model_identity_and_sqlite_vectors ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.23s
+
+     Running tests\v0223_semantic_store.rs (C:/Users/ddxso/.codex/visualizations/2026/10/29/01a18581-9510-7021-a2cd-cc618291d0d4/zen-v0223/build\debug\deps\v0223_semantic_store-ac99202be3acb648.exe)
+
+running 12 tests
+test semantic_active_rejects_missing_vectors_and_replace_invalidation ... ok
+test semantic_corrupt_blob_is_rejected_without_losing_authoritative_fact ... ok
+test semantic_keyset_pages_include_source_513_without_copying_fact_text ... ok
+test semantic_publish_rechecks_source_changes_in_original_transaction ... ok
+test semantic_publish_rejects_missing_snapshot_source ... ok
+test semantic_raw_update_delete_and_rollback_share_fact_transactions ... ok
+test semantic_read_lease_blocks_retirement_until_release_and_cleanup_is_bounded ... ok
+test semantic_restart_recovers_abandoned_staging_and_preserves_active ... ok
+test semantic_scope_move_invalidates_old_partition_and_indexes_user_once ... ok
+test semantic_source_pages_obey_byte_budget_and_reject_oversized_source ... ok
+test semantic_source_snapshot_and_generation_are_partitioned ... ok
+test semantic_store_rejects_invalid_vectors_and_incomplete_coverage ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.22s
+

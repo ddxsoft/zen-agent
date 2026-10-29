@@ -247,6 +247,8 @@ pub(crate) struct RuntimeOptions {
     pub llm_compaction_policy: LlmCompactionPolicy,
     pub llm_compaction_breaker_policy: LlmCompactionBreakerPolicy,
     pub memory_deposition_policy: MemoryDepositionPolicy,
+    pub semantic_memory: Option<crate::RuntimeSemanticMemoryDeps>,
+    pub semantic_memory_setup_reason: Option<String>,
     pub context_budget_policy: ContextBudgetPolicy,
     pub context_budget_policy_override: Option<ContextBudgetPolicyOverride>,
     pub context_reduction_policy: ContextReductionPolicy,
@@ -648,7 +650,7 @@ impl RuntimeServices {
             allowed_backend_ids: knowledge_deps.allowed_backend_ids,
             operator: knowledge_deps.operator,
         }));
-        let prompt_context = Arc::new(PromptContextService::new_with_policies(
+        let mut prompt_context = PromptContextService::new_with_policies(
             PromptContextServiceDeps {
                 memories: handles.memories.clone(),
                 memory_deposition: handles.memory_deposition.clone(),
@@ -661,7 +663,9 @@ impl RuntimeServices {
             },
             options.context_budget_policy.clone(),
             options.recall_rollout_policy.clone(),
-        ));
+        );
+        prompt_context.set_semantic_memory(options.semantic_memory.clone());
+        let prompt_context = Arc::new(prompt_context);
         let task = Arc::new(TaskService::new(TaskServiceDeps {
             tasks: handles.tasks.clone(),
             task_events: handles.task_events.clone(),
@@ -714,6 +718,7 @@ impl RuntimeServices {
             skill_registry: handles.skill_registry.clone(),
         }));
         let memory = Arc::new(MemoryService::new(MemoryServiceDeps {
+            prompt_context: prompt_context.clone(),
             memories: handles.memories.clone(),
             evidence: handles.memory_evidence.clone(),
             deposition: handles.memory_deposition.clone(),

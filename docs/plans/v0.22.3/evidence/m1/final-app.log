@@ -1,0 +1,100 @@
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+   Compiling zen-agent-channel-composition v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-channel-composition)
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+    Finished `test` profile [unoptimized] target(s) in 1m 41s
+     Running tests\memory_context_smoke.rs (C:/Users/ddxso/.codex/visualizations/2026/10/29/01a18581-9510-7021-a2cd-cc618291d0d4/zen-v0223/build\debug\deps\memory_context_smoke-0d111c9e43f9c78e.exe)
+
+running 43 tests
+test accepted_archivist_candidate_writes_sanitized_memory_truth ... ok
+test accepted_workspace_tool_rules_use_dedicated_prompt_cap ... ok
+test archivist_policy_disabled_records_no_run_or_candidate ... ok
+test archivist_reentry_guard_degrades_concurrent_run ... ok
+test committed_importance_tag_reranks_prompt_recall_before_legacy_signal ... ok
+test context_policy_controls_memory_recall_budget_without_changing_default ... ok
+test context_service_gathers_existing_prompt_inputs_without_regression ... ok
+test context_snapshot_exposes_pressure_controller_section_states_without_raw_memory ... ok
+test context_snapshot_exposes_section_budget_usage_without_raw_memory ... ok
+test context_snapshot_projects_effective_policy_section_budgets ... ok
+test deposition_candidate_preserves_original_importance_signal ... ok
+test deposition_low_confidence_and_pending_learning_intent_are_skipped ... ok
+test deterministic_archivist_explicit_run_proposes_bounded_candidates ... ok
+test diagnostics_render_pressure_and_trimming_without_raw_payloads ... ok
+test enabled_deposition_proposes_user_preference_for_explicit_user_edict ... ok
+test enabled_deposition_proposes_workspace_decision_for_stable_decision ... ok
+test importance_boost_reranks_only_admitted_recall_results ... ok
+test importance_proposal_skips_duplicate_pending_learning_intent ... ok
+test learning_intent_route_result_ingests_memory_evidence_source ... ok
+test legacy_signal_only_importance_boost_remains_compatible ... ok
+test long_session_uses_projection_and_continues_when_memory_recall_degrades ... ok
+test malformed_or_empty_source_is_dropped_not_injected ... ok
+test memory_create_redacts_secret_like_values_before_persistence ... ok
+test memory_deposition_policy_can_be_enabled_through_runtime_test_builder ... ok
+test memory_deposition_policy_defaults_disabled_and_writes_no_candidates ... ok
+test memory_evidence_ingest_redacts_secret_like_values_before_persistence ... ok
+test memory_recall_diagnostics_explain_selected_memory_without_raw_content ... ok
+test memory_recall_empty_context_is_explained_as_skipped ... ok
+test memory_recall_failure_does_not_block_current_turn ... ok
+test memory_write_session_lookup_failure_remains_terminal ... ok
+test on_demand_recall_store_failure_is_degraded_not_raw_error ... ok
+test on_demand_recall_uses_existing_store_and_returns_bounded_citations ... ok
+test on_demand_recall_zero_match_is_skipped_not_error ... ok
+test profile_context_source_failure_is_reported_as_degraded ... ok
+test prompt_sections_redact_raw_secret_like_values ... ok
+test submit_prompt_emits_memory_recall_and_context_pressure_trace ... ok
+test submit_prompt_injects_user_workspace_and_session_memory_into_system_context ... ok
+test submit_prompt_selectively_recalls_user_workspace_memory_and_preserves_session_memory ... ok
+test submit_prompt_with_unmatched_cross_scope_memory_skips_memory_without_blocking ... ok
+test tool_output_projection_ingests_admitted_bounded_memory_evidence ... ok
+test tool_rule_projection_excludes_ids_from_selective_memory_section ... ok
+test working_memory_partition_dedupes_and_survives_primary_recall_failure ... ok
+test working_memory_partition_keeps_latest_record_for_duplicate_key ... ok
+
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.84s
+
+     Running tests\v0201_memory_recall_evidence_smoke.rs (C:/Users/ddxso/.codex/visualizations/2026/10/29/01a18581-9510-7021-a2cd-cc618291d0d4/zen-v0223/build\debug\deps\v0201_memory_recall_evidence_smoke-fa18b3dea5d3a8eb.exe)
+
+running 8 tests
+test actual_recall_evidence_covers_all_rollout_paths ... ok
+test review_budget_evidence_matches_actual_model_context_on_all_paths ... ok
+test review_core_context_journal_failure_still_stops_model_call ... ok
+test review_legacy_store_failure_keeps_actual_runtime_evidence ... ok
+test review_shadow_evidence_write_failure_preserves_model_and_core_signal ... ok
+test review_zero_match_evidence_is_consistent_across_legacy_production_modes ... ok
+test shadow_preserves_actual_model_messages_and_tools ... ok
+test user_only_store_is_not_reported_empty ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.97s
+
+     Running tests\v0201_memory_recall_quality.rs (C:/Users/ddxso/.codex/visualizations/2026/10/29/01a18581-9510-7021-a2cd-cc618291d0d4/zen-v0223/build\debug\deps\v0201_memory_recall_quality-9e4adc02877880e9.exe)
+
+running 2 tests
+test current_promotion_binds_current_policy_and_real_sqlite_artifacts ... ok
+test real_sqlite_labeled_corpus ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.55s
+
+     Running tests\v0223_semantic_memory.rs (C:/Users/ddxso/.codex/visualizations/2026/10/29/01a18581-9510-7021-a2cd-cc618291d0d4/zen-v0223/build\debug\deps\v0223_semantic_memory-9d165e018e66b444.exe)
+
+running 19 tests
+test builder_begin_failure_reports_unhealthy_instead_of_previous_ready ... ok
+test builder_cancel_keeps_active_and_singleflight_rejects_duplicate ... ok
+test builder_concurrent_delete_never_republishes_deleted_source ... ok
+test builder_discard_failure_reports_unhealthy_instead_of_building ... ok
+test builder_publishes_complete_sources_and_excludes_private_content ... ok
+test builder_repeated_source_changes_stop_after_three_attempts_and_back_off ... ok
+test builder_sql_failure_preserves_active_and_discards_staging ... ok
+test builder_user_workspace_nonce_and_identity_are_independent ... ok
+test index_calibration_revision_preserves_lexical_and_rejects_wrong_semantic_scores ... ok
+test index_cancellation_and_corruption_keep_lexical_channel_usable ... ok
+test index_exact_scan_hits_513_and_fuses_with_authority ... ok
+test index_identity_privacy_scope_and_stale_are_enforced ... ok
+test index_two_second_timeout_preserves_lexical_evidence ... ok
+test product_default_reports_semantic_disabled_without_legacy_vector_ready ... ok
+test product_nonce_change_requires_expected_generation_for_every_rebuild_entry ... ok
+test product_on_demand_preserves_caller_limit_with_semantic_backend ... ok
+test product_readiness_preserves_unhealthy_shared_partition ... ok
+test product_runtime_uses_injected_index_and_one_background_builder ... ok
+test product_terminal_model_failure_invalidates_ready_projection_without_inference ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.21s
+

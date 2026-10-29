@@ -1,0 +1,68 @@
+{
+  "actual_inference": true,
+  "automatic_downloads": false,
+  "cancel_elapsed_ms": 3,
+  "cancel_error": "Exiting due to terminate flag being set to true.",
+  "dimension": 384,
+  "execution_provider": "CPU",
+  "intra_op_threads": 2,
+  "long_baseline_ms": 934,
+  "manifest_sha256": "4224cfa47cab4ff82c1186a55c8c6974c45157595beacfacadd5dc2075f43f8a",
+  "max_tokens": 512,
+  "model_id": "intfloat/multilingual-e5-small",
+  "model_loaded_ms": 20821,
+  "model_revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+  "model_sha256": "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665",
+  "ort_build_info": "ORT Build Info: git-branch=HEAD, git-commit-id=f217402897, build type=Release, cmake cxx flags: -DNDEBUG -Wp,-D_FORTIFY_SOURCE=2 -Wp,-D_GLIBCXX_ASSERTIONS -fstack-protector-strong -O3 -pipe -fstack-clash-protection -fcf-protection -ffunction-sections -fdata-sections -DCPUINFO_SUPPORTED",
+  "pairs": [
+    {
+      "dimension": 384,
+      "elapsed_ms": 13,
+      "norm": 1.000000238418579,
+      "passage": "用户希望检索之前的会话记录并读取原始消息。",
+      "query": "我想找回以前聊过的话",
+      "same": 0.8796325325965881,
+      "unrelated": 0.8257469534873962
+    },
+    {
+      "dimension": 384,
+      "elapsed_ms": 11,
+      "norm": 1.000000238418579,
+      "passage": "本地记忆正文不得传输给外部服务。",
+      "query": "不要向网络发送我的私人资料",
+      "same": 0.8917547464370728,
+      "unrelated": 0.8026195168495178
+    },
+    {
+      "dimension": 384,
+      "elapsed_ms": 12,
+      "norm": 0.9999998807907104,
+      "passage": "source_digest 用于检查 Rust 记忆来源内容是否被修改。",
+      "query": "Rust source_digest 要核对什么",
+      "same": 0.9366241097450256,
+      "unrelated": 0.8061113953590393
+    },
+    {
+      "dimension": 384,
+      "elapsed_ms": 13,
+      "norm": 0.9999998211860657,
+      "passage": "Historical conversation messages can be searched in the SQLite event store.",
+      "query": "SQLite database 的旧对话在哪里查",
+      "same": 0.8525981307029724,
+      "unrelated": 0.8010594248771667
+    }
+  ],
+  "peak_rss_bytes": 1001889792,
+  "platform": "linux-x86_64",
+  "runtime_sha256": "3da6146e14e7b8aaec625dde11d6114c7457c87a5f93d744897da8781e35c673",
+  "schema_revision": 1,
+  "second_control": {
+    "same": 0.9120558500289917,
+    "unrelated": 0.793036937713623
+  },
+  "telemetry": false,
+  "tokenizer_sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+  "total_elapsed_ms": 38590,
+  "verification_ms": 17217,
+  "worker_joined": true
+}

@@ -68,10 +68,26 @@ pub fn normalize_channel_score(
     score: &RecallChannelScore,
     policy: &RecallScoringPolicyV1,
 ) -> Result<u16, RecallDecisionReason> {
-    if score.validate().is_err() || score.score_revision != policy.channel_score_revision {
+    let expected = policy
+        .channel_score_revisions
+        .get(&score.channel)
+        .copied()
+        .unwrap_or(policy.channel_score_revision);
+    if score.validate().is_err() || score.score_revision != expected {
         return Err(RecallDecisionReason::InvalidChannelScore);
     }
 
+    if score.channel == zen_agent_domain::RecallChannel::Vector && score.score_revision == 3 {
+        return policy
+            .semantic_calibration
+            .as_ref()
+            .ok_or(RecallDecisionReason::InvalidChannelScore)?
+            .normalize(
+                u32::try_from(score.native_score_micros)
+                    .map_err(|_| RecallDecisionReason::InvalidChannelScore)?,
+            )
+            .map_err(|_| RecallDecisionReason::InvalidChannelScore);
+    }
     let normalized =
         (score.native_score_micros / 1_000).clamp(0, i64::from(policy.final_relevance_cap_millis));
     Ok(normalized as u16)

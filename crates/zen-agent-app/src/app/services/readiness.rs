@@ -227,6 +227,34 @@ impl ReadinessService {
                 .map_err(anyhow::Error::new)?,
         )?);
         let memory_deposition_policy = &self.deps.options.memory_deposition_policy;
+        let semantic = if let Some(deps) = &self.deps.options.semantic_memory {
+            deps.snapshot(&workspace_id).await.unwrap_or_else(|_|serde_json::json!({"state":"unhealthy","reason_code":"semantic.store_unavailable","side_effects":"none"}))
+        } else if self.deps.options.semantic_memory_setup_reason.is_some() {
+            serde_json::json!({"state":"setup_needed","reason_code":"semantic.setup_needed","side_effects":"none"})
+        } else {
+            serde_json::json!({"state":"disabled","side_effects":"none"})
+        };
+        let semantic_state = semantic["state"].as_str().unwrap_or("unhealthy");
+        checks.push(ReadinessCheckSnapshot {
+            check_id: "memory.semantic".into(),
+            category: "diagnostics".into(),
+            state: if matches!(semantic_state, "ready" | "disabled") {
+                "ready"
+            } else {
+                "warning"
+            }
+            .into(),
+            reason_code: format!("readiness.memory.semantic.{semantic_state}"),
+            message:
+                "Local semantic index status; recall retains quality, privacy and operator gates."
+                    .into(),
+            evidence_json: serde_json::to_string(&semantic)?,
+            next_action: if semantic_state == "setup_needed" {
+                Some("Prepare the locked local model and restart the service.".into())
+            } else {
+                None
+            },
+        });
         checks.push(build_memory_deposition_readiness_check(
             MemoryDepositionReadinessInput {
                 policy_enabled: memory_deposition_policy.enabled,
