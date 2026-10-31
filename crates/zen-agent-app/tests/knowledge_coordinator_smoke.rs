@@ -962,3 +962,53 @@ fn coordinator_depends_on_ports_not_concrete_adapters() {
         assert!(!source.contains(forbidden));
     }
 }
+
+struct TypedFailingRetriever(zen_agent_domain::KnowledgeBackendFailureKind);
+#[async_trait]
+impl KnowledgeRetrieverPort for TypedFailingRetriever {
+    async fn capabilities(&self) -> Result<KnowledgeBackendCapabilities> {
+        Ok(capabilities())
+    }
+    async fn search(&self, _: KnowledgeQuery) -> Result<KnowledgeSearchResult> {
+        Err(
+            anyhow::Error::new(zen_agent_domain::KnowledgeBackendFailure::new(self.0))
+                .context("timeout word is misleading context"),
+        )
+    }
+    async fn fetch(&self, _: KnowledgeReference) -> Result<Option<KnowledgeDocument>> {
+        Ok(None)
+    }
+}
+#[tokio::test]
+async fn typed_backend_failures_take_precedence_over_misleading_error_strings() {
+    use zen_agent_domain::KnowledgeBackendFailureKind as Kind;
+    for (kind, expected) in [
+        (
+            Kind::Authentication,
+            KnowledgeReasonCode::BackendCredentialMissing,
+        ),
+        (Kind::ScopeDenied, KnowledgeReasonCode::BackendTrustBlocked),
+        (
+            Kind::ResponseLimit,
+            KnowledgeReasonCode::BackendResponseLimitExceeded,
+        ),
+        (Kind::Timeout, KnowledgeReasonCode::BackendTimeout),
+        (Kind::ModelUnavailable, KnowledgeReasonCode::BackendFailed),
+    ] {
+        let coordinator = coordinator_from_registrations(vec![KnowledgeBackendRegistration {
+            descriptor: descriptor("required", true, true),
+            retriever: Arc::new(TypedFailingRetriever(kind)),
+        }]);
+        let error = coordinator
+            .search(KnowledgeCoordinatorRequest {
+                query: query(&["required"], &[], 5),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.reason_code, expected);
+        assert_eq!(
+            error.kind,
+            KnowledgeCoordinatorErrorKind::RequiredBackendFailed
+        );
+    }
+}

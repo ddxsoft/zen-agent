@@ -162,6 +162,7 @@ pub struct HttpCase {
     state: Arc<HttpState>,
     shutdown: CancellationToken,
     server: JoinHandle<Result<()>>,
+    retriever: Arc<ZenKbKnowledgeRetriever>,
 }
 impl HttpCase {
     pub async fn start() -> Result<Self> {
@@ -216,7 +217,14 @@ impl HttpCase {
             while connections.join_next().await.is_some() {}
             Ok(())
         });
+        let retriever = Arc::new(ZenKbKnowledgeRetriever::new(
+            config.clone(),
+            workspace,
+            credentials.clone(),
+            trust.clone(),
+        )?);
         Ok(Self {
+            retriever,
             config,
             credentials,
             trust,
@@ -246,14 +254,45 @@ impl HttpCase {
         )
         .unwrap()
     }
-    pub fn retriever(&self) -> ZenKbKnowledgeRetriever {
-        ZenKbKnowledgeRetriever::new(
-            self.config.clone(),
-            self.root.path().join("workspace"),
-            self.credentials.clone(),
-            self.trust.clone(),
+    pub fn retriever(&self) -> Arc<ZenKbKnowledgeRetriever> {
+        self.retriever.clone()
+    }
+    pub fn retriever_for(&self, config: Arc<ValidatedZenKbConfig>) -> Arc<ZenKbKnowledgeRetriever> {
+        Arc::new(
+            ZenKbKnowledgeRetriever::new(
+                config,
+                self.root.path().join("workspace"),
+                self.credentials.clone(),
+                self.trust.clone(),
+            )
+            .unwrap(),
+        )
+    }
+    pub fn query(&self) -> KnowledgeQuery {
+        KnowledgeQuery::new(
+            self.scope(),
+            KnowledgeQueryText::new("质保维修 ZK-2048").unwrap(),
+            vec![self.backend_id()],
+            Vec::new(),
+            KnowledgeMetadata::empty(),
+            8,
+            1024,
+            self.deadline(),
         )
         .unwrap()
+    }
+    pub fn reference(&self) -> KnowledgeReference {
+        let c = citation();
+        KnowledgeReference {
+            backend_id: self.backend_id(),
+            source_id: KnowledgeSourceId::new(COLLECTION).unwrap(),
+            document_id: KnowledgeDocumentId::new(DOCUMENT).unwrap(),
+            chunk_id: Some(KnowledgeChunkId::new(CHUNK).unwrap()),
+            uri: Some(KnowledgeUri::new(c["version_uri"].as_str().unwrap()).unwrap()),
+            content_digest: Some(
+                KnowledgeContentDigest::from_sha256_hex(c["text_hash"].as_str().unwrap()).unwrap(),
+            ),
+        }
     }
     pub fn scope(&self) -> KnowledgeRequestScope {
         KnowledgeRequestScope::from_trusted_context(

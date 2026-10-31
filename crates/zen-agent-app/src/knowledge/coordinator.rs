@@ -450,6 +450,9 @@ fn validate_response(
 }
 
 fn classify_error(error: &anyhow::Error) -> KnowledgeReasonCode {
+    if let Some(failure) = error.downcast_ref::<zen_agent_domain::KnowledgeBackendFailure>() {
+        return failure.reason_code();
+    }
     let text = format!("{error:#}").to_ascii_lowercase();
     if text.contains("timeout") || text.contains("timed out") {
         KnowledgeReasonCode::BackendTimeout

@@ -200,7 +200,14 @@ impl ZenKbTransport {
         body.deadline_ms = milliseconds.min(caps.limits["max_deadline_ms"]);
         let value = serde_json::to_value(body).map_err(|_| failure(Kind::InvalidResponse))?;
         let result: ZenKbSearchResponse = self
-            .json(Method::POST, "search", None, Some(&value), budget)
+            .json_bounded(
+                Method::POST,
+                "search",
+                None,
+                Some(&value),
+                budget,
+                MAX_BODY_BYTES.min(caps.limits["search_response_bytes"] as usize),
+            )
             .await?
             .ok_or_else(|| failure(Kind::InvalidResponse))?;
         budget.remaining()?;
@@ -330,6 +337,18 @@ impl ZenKbTransport {
         body: Option<&serde_json::Value>,
         budget: RequestBudget,
     ) -> Result<Option<T>> {
+        self.json_bounded(method, path, query, body, budget, MAX_BODY_BYTES)
+            .await
+    }
+    async fn json_bounded<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        query: Option<&[(String, String)]>,
+        body: Option<&serde_json::Value>,
+        budget: RequestBudget,
+        body_limit: usize,
+    ) -> Result<Option<T>> {
         budget
             .run(async {
                 let (client, authorization) = self.authorized_client(budget).await?;
@@ -349,13 +368,13 @@ impl ZenKbTransport {
                 let status = response.status().as_u16();
                 if response
                     .content_length()
-                    .is_some_and(|size| size > MAX_BODY_BYTES as u64)
+                    .is_some_and(|size| size > body_limit as u64)
                 {
                     return Err(failure(Kind::ResponseLimit));
                 }
                 let mut bytes = Vec::new();
                 while let Some(chunk) = response.chunk().await.map_err(network_failure)? {
-                    if chunk.len() > MAX_BODY_BYTES.saturating_sub(bytes.len()) {
+                    if chunk.len() > body_limit.saturating_sub(bytes.len()) {
                         return Err(failure(Kind::ResponseLimit));
                     }
                     bytes.extend_from_slice(&chunk);

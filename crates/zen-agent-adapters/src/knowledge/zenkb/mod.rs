@@ -29,6 +29,7 @@ pub struct ZenKbKnowledgeRetriever {
     pub(crate) config: Arc<ValidatedZenKbConfig>,
     pub(crate) authorization_root: PathBuf,
     pub(crate) transport: ZenKbTransport,
+    pub(crate) bindings: bindings::ZenKbBindingStore,
 }
 impl ZenKbKnowledgeRetriever {
     pub fn new(
@@ -43,6 +44,7 @@ impl ZenKbKnowledgeRetriever {
             config,
             authorization_root,
             transport,
+            bindings: bindings::ZenKbBindingStore::default(),
         })
     }
     pub async fn capabilities(&self) -> Result<KnowledgeBackendCapabilities> {
@@ -85,4 +87,92 @@ pub(crate) fn validate_scope(
         return Err(transport::failure(KnowledgeBackendFailureKind::ScopeDenied));
     }
     Ok(())
+}
+
+mod bindings;
+
+mod mapping;
+
+impl ZenKbKnowledgeRetriever {
+    pub async fn search(
+        &self,
+        query: zen_agent_domain::KnowledgeQuery,
+    ) -> Result<zen_agent_domain::KnowledgeSearchResult> {
+        use transport::{failure, RequestBudget};
+        use zen_agent_domain::KnowledgeBackendFailureKind as Kind;
+        validate_scope(
+            &self.config,
+            &self.authorization_root,
+            &query.scope,
+            &self.config.backend_id,
+        )?;
+        if !self.config.policy.enabled
+            || query
+                .backend_ids
+                .iter()
+                .any(|id| id != &self.config.backend_id)
+            || query.text.as_str().len() > self.config.max_query_bytes
+            || query.top_k == 0
+            || query.top_k > self.config.max_top_k
+            || query.top_k > 20
+            || query.token_budget == 0
+            || query.token_budget > 8192
+        {
+            return Err(failure(Kind::ScopeDenied));
+        }
+        if !query.metadata_filter.is_empty() {
+            return Err(failure(Kind::UnsupportedFilter));
+        }
+        let collection_ids = if query.source_ids.is_empty() {
+            self.config.collection_ids.clone()
+        } else {
+            let mut ids = std::collections::BTreeSet::new();
+            for source in &query.source_ids {
+                let id = uuid::Uuid::parse_str(source.as_str())
+                    .map_err(|_| failure(Kind::ScopeDenied))?;
+                if !self.config.collection_ids.contains(&id) || !ids.insert(id) {
+                    return Err(failure(Kind::ScopeDenied));
+                }
+            }
+            ids.into_iter().collect()
+        };
+        let budget = RequestBudget::new(query.deadline)?;
+        let caps = self.transport.capabilities_in(budget).await?;
+        if query.text.as_str().len() as u64 > caps.limits["query_bytes"]
+            || query.top_k as u64 > caps.limits["max_top_k"]
+        {
+            return Err(failure(Kind::ScopeDenied));
+        }
+        let body = ZenKbSearchRequest {
+            query: query.text.as_str().into(),
+            collection_ids: collection_ids.clone(),
+            top_k: query.top_k,
+            text_budget_bytes: self
+                .config
+                .max_result_bytes
+                .min(caps.limits["search_text_bytes"] as usize),
+            deadline_ms: 1,
+            filters: None,
+            allow_degraded: self.config.allow_degraded,
+        };
+        let response = self.transport.search_in(body, &caps, budget).await?;
+        if response.hits.len() > query.top_k {
+            return Err(failure(Kind::InvalidResponse));
+        }
+        budget.remaining()?;
+        let mut limits = (*self.config).clone();
+        limits.collection_ids = collection_ids;
+        limits.max_result_count = limits.max_result_count.min(query.top_k);
+        limits.max_result_bytes = limits
+            .max_result_bytes
+            .min(caps.limits["search_response_bytes"] as usize);
+        let mapped = mapping::map_search(
+            &limits,
+            response,
+            &self.bindings,
+            time::OffsetDateTime::now_utc(),
+        )?;
+        budget.remaining()?;
+        Ok(mapped)
+    }
 }
