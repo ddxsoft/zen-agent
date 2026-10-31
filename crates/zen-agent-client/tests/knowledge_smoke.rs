@@ -21,6 +21,77 @@ struct FakeKnowledgeControl;
 
 #[tonic::async_trait]
 impl KnowledgeControl for FakeKnowledgeControl {
+    async fn record_knowledge_feedback(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::RecordKnowledgeFeedbackRequest>,
+    ) -> Result<
+        tonic::Response<zen_agent_proto::control::RecordKnowledgeFeedbackReply>,
+        tonic::Status,
+    > {
+        let input = request.into_inner();
+        assert_eq!(input.label, "incorrect");
+        assert_eq!(input.source_id.as_deref(), Some("source"));
+        assert_eq!(input.content_version.as_deref(), Some("sha256-version"));
+        Ok(Response::new(
+            zen_agent_proto::control::RecordKnowledgeFeedbackReply {
+                receipt: Some(zen_agent_proto::control::KnowledgeFeedbackReceiptSnapshot {
+                    feedback_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc".into(),
+                    stored: input.search_id != "unconfirmed",
+                }),
+            },
+        ))
+    }
+
+    async fn get_knowledge_usage(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::GetKnowledgeUsageRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::GetKnowledgeUsageReply>, tonic::Status>
+    {
+        let days = request.into_inner().days;
+        let mut report = zen_agent_proto::control::KnowledgeUsageReportSnapshot {
+            days,
+            window_start: "2026-10-23T00:00:00Z".into(),
+            window_end: "2026-10-30T00:00:00Z".into(),
+            searches: 2,
+            consumed: 1,
+            cited: 1,
+            user_incorrect: 1,
+            agent_observations: 2,
+            sample_count: 6,
+            dropped_count: 3,
+            dropped_count_complete: true,
+            ..Default::default()
+        };
+        if days == 1 {
+            report.days = 99;
+        }
+        if days == 3 {
+            report.sources = vec![
+                zen_agent_proto::control::KnowledgeSourceUsageSnapshot {
+                    source_id: "source".into(),
+                    ..Default::default()
+                };
+                21
+            ];
+        }
+        if days == 4 {
+            report.window_start = "x".repeat(100);
+        }
+        if days == 5 {
+            report
+                .sources
+                .push(zen_agent_proto::control::KnowledgeSourceUsageSnapshot {
+                    source_id: "/private/path".into(),
+                    ..Default::default()
+                });
+        }
+        Ok(Response::new(
+            zen_agent_proto::control::GetKnowledgeUsageReply {
+                report: if days == 2 { None } else { Some(report) },
+            },
+        ))
+    }
+
     async fn list_knowledge_backends(
         &self,
         _request: Request<ListKnowledgeBackendsRequest>,
@@ -202,6 +273,85 @@ fn backend() -> KnowledgeBackendSnapshot {
         source: None,
         latest_check: None,
     }
+}
+
+#[tokio::test]
+async fn typed_feedback_client_validates_receipts_reports_and_inputs(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use zen_agent_client::{
+        get_knowledge_usage, record_knowledge_feedback, RecordKnowledgeFeedbackCommand,
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(
+        tonic::transport::Server::builder()
+            .add_service(KnowledgeControlServer::new(FakeKnowledgeControl))
+            .serve_with_incoming_shutdown(
+                tokio_stream::wrappers::TcpListenerStream::new(listener),
+                async {
+                    let _ = stopped.await;
+                },
+            ),
+    );
+    let input = RecordKnowledgeFeedbackCommand {
+        session_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into(),
+        request_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".into(),
+        search_id: "search".into(),
+        source_id: Some("source".into()),
+        content_version: Some("sha256-version".into()),
+        label: "incorrect".into(),
+    };
+    assert!(
+        record_knowledge_feedback(endpoint.clone(), input.clone())
+            .await?
+            .stored
+    );
+    let r = get_knowledge_usage(endpoint.clone(), input.session_id.clone(), 7).await?;
+    assert_eq!(
+        (
+            r.searches,
+            r.consumed,
+            r.cited,
+            r.user_incorrect,
+            r.agent_observations,
+            r.sample_count,
+            r.dropped_count
+        ),
+        (2, 1, 1, 1, 2, 6, 3)
+    );
+    for days in 1..=5 {
+        assert!(matches!(
+            get_knowledge_usage(endpoint.clone(), input.session_id.clone(), days)
+                .await
+                .unwrap_err(),
+            ClientError::InvalidResponse { .. }
+        ));
+    }
+    let mut bad = input.clone();
+    bad.search_id = "unconfirmed".into();
+    assert!(matches!(
+        record_knowledge_feedback(endpoint.clone(), bad)
+            .await
+            .unwrap_err(),
+        ClientError::InvalidResponse { .. }
+    ));
+    for field in ["label", "version", "session", "request"] {
+        let mut bad = input.clone();
+        match field {
+            "label" => bad.label = "user-verified".into(),
+            "version" => bad.content_version = None,
+            "session" => bad.session_id = "invalid".into(),
+            _ => bad.request_id = "invalid".into(),
+        }
+        // An invalid endpoint proves these inputs are rejected before connection.
+        assert!(
+            matches!(record_knowledge_feedback("invalid endpoint".into(),bad).await.unwrap_err(),ClientError::RpcFailed{code,..} if code=="INVALID_ARGUMENT")
+        );
+    }
+    let _ = stop.send(());
+    server.await??;
+    Ok(())
 }
 
 #[tokio::test]

@@ -4,6 +4,12 @@ use zen_agent_domain::ToolInputSchema;
 
 /// The registered schema sent to model providers for native filesystem and Git tools.
 pub fn native_tool_input_schema(name: &str) -> Result<ToolInputSchema> {
+    if matches!(name, "knowledge.feedback" | "knowledge.usage_report") {
+        return zen_agent_domain::knowledge_feedback_input_schema(name);
+    }
+    if matches!(name, "native.history.search" | "native.history.read") {
+        return zen_agent_domain::history_input_schema(name);
+    }
     if matches!(
         name,
         "native.web.search" | "native.web.fetch" | "knowledge.search" | "knowledge.fetch"

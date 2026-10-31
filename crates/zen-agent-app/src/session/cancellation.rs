@@ -2,7 +2,7 @@ use crate::{CancelTurnInput, CancelTurnOutcome, CancelTurnResult};
 use anyhow::{anyhow, Result};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -73,6 +73,22 @@ struct ActiveTurnEntry {
     terminal_notify: Notify,
     quarantined: AtomicBool,
     request_results: Mutex<HashMap<String, CancelTurnResult>>,
+    history_grant: OnceLock<crate::history::access::HistoryTurnGrant>,
+    history_references: Mutex<Vec<crate::history::references::HistoryReferenceStore>>,
+}
+impl ActiveTurnEntry {
+    fn revoke_history(&self) {
+        if let Ok(stores) = self.history_references.lock() {
+            for store in stores.iter() {
+                store.revoke_turn(&self.key.session_id, &self.task_id, &self.key.turn_id);
+            }
+        }
+    }
+}
+impl Drop for ActiveTurnEntry {
+    fn drop(&mut self) {
+        self.revoke_history();
+    }
 }
 
 pub(crate) struct TurnPhaseGuard {
@@ -127,6 +143,30 @@ impl std::fmt::Debug for TurnExecutionContext {
     }
 }
 impl TurnExecutionContext {
+    pub(crate) async fn bind_history_ingress(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        ingress: &crate::session::api::TrustedIngressContext,
+    ) {
+        // An unavailable filesystem root hides history; it must not take down
+        // the prompt path when history is disabled or unconfigured.
+        if let Ok(grant) =
+            crate::history::access::HistoryTurnGrant::bind(session, ingress, self).await
+        {
+            let _ = self.entry.history_grant.set(grant);
+        }
+    }
+
+    pub(crate) fn history_grant(&self) -> Option<&crate::history::access::HistoryTurnGrant> {
+        self.entry.history_grant.get()
+    }
+
+    pub(crate) fn history_lease(&self) -> TurnHistoryLease {
+        TurnHistoryLease {
+            entry: Arc::downgrade(&self.entry),
+            registry: Arc::downgrade(&self.registry.state),
+        }
+    }
     pub(crate) fn session_id(&self) -> &str {
         &self.entry.key.session_id
     }
@@ -173,10 +213,15 @@ impl TurnExecutionContext {
         })
     }
     pub(crate) fn try_claim_terminal(&self, outcome: TurnTerminalOutcome) -> bool {
-        self.entry
+        let won = self
+            .entry
             .terminal_winner
             .compare_exchange(0, outcome.code(), Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
+            .is_ok();
+        if won {
+            self.entry.revoke_history();
+        }
+        won
     }
     pub(crate) fn has_terminal_winner(&self) -> bool {
         self.entry.terminal_winner.load(Ordering::Acquire) != 0
@@ -207,6 +252,84 @@ impl TurnExecutionContext {
             }
             notified.await;
         }
+    }
+}
+
+/// Weak references avoid an entry -> grant -> registry -> entry ownership cycle.
+/// Registry membership also revokes abandoned/quarantined/replaced contexts.
+#[derive(Debug, Clone)]
+pub(crate) struct TurnHistoryLease {
+    entry: Weak<ActiveTurnEntry>,
+    registry: Weak<Mutex<RegistryState>>,
+}
+impl TurnHistoryLease {
+    pub(crate) fn track_references(
+        &self,
+        references: crate::history::references::HistoryReferenceStore,
+    ) -> Result<()> {
+        let entry = self
+            .entry
+            .upgrade()
+            .ok_or_else(|| anyhow!("history.turn_expired"))?;
+        let mut stores = entry
+            .history_references
+            .lock()
+            .map_err(|_| anyhow!("history.reference_unavailable"))?;
+        if !stores.iter().any(|s| s.same_store(&references)) {
+            anyhow::ensure!(stores.len() < 8, "history.reference_capacity_exceeded");
+            stores.push(references);
+        }
+        Ok(())
+    }
+    pub(crate) fn cancellation_token(&self) -> Result<CancellationToken> {
+        Ok(self
+            .entry
+            .upgrade()
+            .ok_or_else(|| anyhow!("history.turn_expired"))?
+            .token
+            .clone())
+    }
+    pub(crate) fn ensure_context(&self, context: &TurnExecutionContext) -> Result<()> {
+        anyhow::ensure!(
+            self.entry.ptr_eq(&Arc::downgrade(&context.entry))
+                && self
+                    .registry
+                    .ptr_eq(&Arc::downgrade(&context.registry.state)),
+            "history.turn_mismatch"
+        );
+        Ok(())
+    }
+
+    pub(crate) fn validate(&self, owner: &zen_agent_domain::RetrievalOwner) -> Result<()> {
+        let entry = self
+            .entry
+            .upgrade()
+            .ok_or_else(|| anyhow!("history.turn_expired"))?;
+        let registry = self
+            .registry
+            .upgrade()
+            .ok_or_else(|| anyhow!("history.turn_expired"))?;
+        let state = registry
+            .lock()
+            .map_err(|_| anyhow!("history.turn_unavailable"))?;
+        let active = state
+            .active_by_turn
+            .get(&entry.key)
+            .is_some_and(|current| Arc::ptr_eq(current, &entry));
+        anyhow::ensure!(
+            active
+                && !entry.token.is_cancelled()
+                && entry.terminal_winner.load(Ordering::Acquire) == 0
+                && !entry.quarantined.load(Ordering::Acquire),
+            "history.turn_expired"
+        );
+        anyhow::ensure!(
+            entry.key.session_id == owner.session_id.0.to_string()
+                && entry.key.turn_id == owner.turn_id
+                && entry.task_id == owner.task_id,
+            "history.turn_mismatch"
+        );
+        Ok(())
     }
 }
 
@@ -265,6 +388,8 @@ impl TurnCancellationRegistry {
             terminal_notify: Notify::new(),
             quarantined: AtomicBool::new(false),
             request_results: Mutex::new(HashMap::new()),
+            history_grant: OnceLock::new(),
+            history_references: Mutex::new(Vec::new()),
         });
         state
             .active_by_session
@@ -364,6 +489,7 @@ impl TurnCancellationRegistry {
             results.insert(input.request_id.clone(), result.clone());
             drop(results);
             entry.token.cancel();
+            entry.revoke_history();
             let reason: String = input
                 .reason
                 .chars()
@@ -420,6 +546,7 @@ impl TurnCancellationRegistry {
         context: &TurnExecutionContext,
         sequence: u64,
     ) -> Result<()> {
+        context.entry.revoke_history();
         let outcome =
             TurnTerminalOutcome::from_code(context.entry.terminal_winner.load(Ordering::Acquire))
                 .ok_or_else(|| anyhow!("turn.terminal_unclaimed"))?;
@@ -446,6 +573,7 @@ impl TurnCancellationRegistry {
         Ok(())
     }
     pub(crate) fn abandon(&self, context: &TurnExecutionContext) {
+        context.entry.revoke_history();
         let mut state = self.state.lock().unwrap();
         state.active_by_turn.remove(&context.entry.key);
         state
@@ -458,7 +586,9 @@ impl TurnCancellationRegistry {
     pub(crate) fn clear_session(&self, session_id: &str) {
         let mut state = self.state.lock().unwrap();
         if let Some(key) = state.active_by_session.remove(session_id) {
-            state.active_by_turn.remove(&key);
+            if let Some(entry) = state.active_by_turn.remove(&key) {
+                entry.revoke_history();
+            }
         }
     }
     pub(crate) fn complete_cancel(
@@ -495,6 +625,7 @@ impl TurnCancellationRegistry {
     }
     pub(crate) fn quarantine(&self, context: &TurnExecutionContext) {
         context.entry.quarantined.store(true, Ordering::Release);
+        context.entry.revoke_history();
     }
     pub(crate) fn ensure_session_available(&self, session_id: &str) -> Result<()> {
         let state = self.state.lock().unwrap();

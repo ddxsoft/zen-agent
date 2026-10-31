@@ -1,0 +1,16 @@
+{
+  "history80-results.json": "7ab87b261dbb1b611000ab2c6d6a7726132d2078132705305c45ebe155726fe2",
+  "history80-summary.json": "c5f95f04344c71d433391011854c32fac0d41f11417baa34d2ac9109a3ca7c82",
+  "README.md": "44af7d94f288601841a17c301ea32ba24fc782edb3208de600dc16cd9dd9d7fd",
+  "source-state.json": "779efa8c96a6b9f958b224b1a27ded4becd8ce564d6d692839bcfc5f06946860",
+  "t4-app-red.log": "e7154fc1f8233e808b8742356ea53b665afcd05389c6eeaa33f514eb57c8d6c8",
+  "t4-final-app.log": "69be6fc3d12f9987639e631f652a236466e8cad0a86aeac61da42c4d9433ab5a",
+  "t4-final-domain.log": "1d7d30a513c12f7a996548bb25dc0c90c58298e29017b58c412a247a3eeadeed",
+  "t4-final-guard-audit.log": "55c587e3269fe5a0a92931cfca0f02da1173135bcd4bf788d0bcde2738f11434",
+  "t4-final-history80.log": "a0ab2e4a198424ea4cf5a975a2863c61fb09f58360580634ccdf279991eca953",
+  "t4-final-store.log": "7316f2052073469f199b44c9d694a6f0a1c5e1fb24d61db005f656803a5a9681",
+  "t4-receipt-red.log": "5810df379b0c4134b099522f16ae87c92648fb8bc7c214e841516b94edcdf3e8",
+  "t4-return-boundary-red.log": "e019bb2b1d9dfef1c89912bd6ffc92628aacdedf0a367d38580e9c59b62c3b29",
+  "t4-store-red.log": "bf4cf2e72a7600e74c6f37114eb17190b15b58b1445cf62ce716bfb2003c908e",
+  "test-results.json": "f178cf508349581cbaaab3110c866f2972f51abdc669c91e30b93a12db5a5e32"
+}

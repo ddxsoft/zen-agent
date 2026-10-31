@@ -1,0 +1,11 @@
+{
+  "date": "2026-10-31",
+  "status": "unverified",
+  "question": "M3-T4 的回答质量需要独立人工核对。目前仓库只有语料和模型锁的复核确认，尚未找到240题的回答轨迹复核报告。若已有报告，请填写本地路径；没有时我会先完成自动验证，并把回答质量标为“未验证”。",
+  "user_answer": "暂无，先完成自动验证",
+  "review_report_provided": false,
+  "reviewed_answer_cases": null,
+  "meaning": "Authorization for automatic verification only; not independent answer review or release approval.",
+  "corpus_sha256": "3d5efe5aa8641b8c9ecc4e57c0d57dbdb35e9559d4b6f07e79e76f2be8a12132",
+  "results_sha256": "693068aa3f2f9a158ddb5208ee18f0300b919cf7fc2980357c3e34ede28adc53"
+}

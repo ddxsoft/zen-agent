@@ -1,0 +1,33 @@
+   Compiling tokio v1.52.3
+   Compiling hyper v1.10.1
+   Compiling tokio-stream v0.1.18
+   Compiling hyper-util v0.1.20
+   Compiling tower v0.5.3
+   Compiling tokio-rustls v0.26.4
+   Compiling taiyi-llm-core v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+   Compiling hyper-rustls v0.27.9
+   Compiling tower-http v0.6.11
+   Compiling sqlx-core v0.8.6
+   Compiling reqwest v0.12.28
+   Compiling taiyi-llm-reliable v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+   Compiling tokio-util v0.7.18
+   Compiling sqlx-sqlite v0.8.6
+   Compiling zen-agent-ports v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-ports)
+   Compiling zen-agent-sandbox-protocol v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-sandbox-protocol)
+   Compiling taiyi-llm-adapters v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+   Compiling zen-agent-sandbox-init v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-sandbox-init)
+   Compiling sqlx v0.8.6
+   Compiling taiyi-llm-catalog v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+   Compiling taiyi-llm-config v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+   Compiling zen-agent-llm-bridge v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-llm-bridge)
+    Finished `test` profile [unoptimized] target(s) in 59.62s
+     Running tests\v0221_retrieval_projection.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0221_retrieval_projection-420dd7cd9da69f51.exe)
+
+running 4 tests
+test all_retrieval_fields_survive_actual_llm_projection_and_match_domain_schema ... ok
+test history_canonical_names_and_strict_schemas_survive_actual_model_projection ... ok
+test original_name_mapping_roundtrips_all_four_canonical_names_without_aliases ... ok
+test retrieval_registry_metadata_defaults_closed_and_readiness_is_independent ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s

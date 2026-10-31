@@ -1,0 +1,24 @@
+   Compiling zen-agent-core v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-core)
+    Finished `test` profile [unoptimized] target(s) in 1.33s
+     Running tests\v0223_history_config.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_history_config-d65a9e5697fdac49.exe)
+
+running 1 test
+test history_profile_roundtrips_explicit_opt_in_and_reindex_nonce ... FAILED
+
+failures:
+
+---- history_profile_roundtrips_explicit_opt_in_and_reindex_nonce stdout ----
+
+thread 'history_profile_roundtrips_explicit_opt_in_and_reindex_nonce' (45936) panicked at crates\zen-agent-core\tests\v0223_history_config.rs:12:5:
+assertion `left == right` failed
+  left: Null
+ right: true
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    history_profile_roundtrips_explicit_opt_in_and_reindex_nonce
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p zen-agent-core --test v0223_history_config`

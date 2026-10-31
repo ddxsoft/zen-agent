@@ -1,0 +1,68 @@
+   Compiling zen-agent-ports v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-ports)
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+   Compiling zen-agent-channel-composition v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-channel-composition)
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+warning: field `store` is never read
+ --> crates\zen-agent-app\src\knowledge\feedback\service.rs:8:5
+  |
+7 | pub struct KnowledgeFeedbackService {
+  |            ------------------------ field in this struct
+8 |     store:Arc<dyn KnowledgeFeedbackStorePort>,
+  |     ^^^^^
+  |
+  = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `user_feedback` is never used
+  --> crates\zen-agent-app\src\knowledge\feedback\service.rs:19:25
+   |
+11 | impl KnowledgeFeedbackService {
+   | ----------------------------- method in this implementation
+...
+19 |     pub(crate) async fn user_feedback(&self,_owner:&RetrievalOwner,_input:&KnowledgeFeedbackInput)->Result<KnowledgeFeedbackReceipt> {
+   |                         ^^^^^^^^^^^^^
+
+warning: `zen-agent-app` (lib) generated 2 warnings
+warning: field `store` is never read
+ --> crates\zen-agent-app\tests\..\src\knowledge\feedback\service.rs:8:5
+  |
+7 | pub struct KnowledgeFeedbackService {
+  |            ------------------------ field in this struct
+8 |     store:Arc<dyn KnowledgeFeedbackStorePort>,
+  |     ^^^^^
+  |
+  = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `zen-agent-app` (test "v0223_knowledge_feedback") generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 1m 25s
+     Running tests\v0223_knowledge_feedback.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_knowledge_feedback-53384c1058b3d3fe.exe)
+
+running 3 tests
+test agent_entry_fixes_origin_and_local_user_entry_counts_separately ... FAILED
+test default_off_and_disabled_service_retains_previously_stored_user_data ... FAILED
+test report_workspace_comes_from_trusted_owner_and_rejects_invalid_window ... FAILED
+
+failures:
+
+---- agent_entry_fixes_origin_and_local_user_entry_counts_separately stdout ----
+Error: knowledge.feedback_not_ready
+
+---- default_off_and_disabled_service_retains_previously_stored_user_data stdout ----
+
+thread 'default_off_and_disabled_service_retains_previously_stored_user_data' (47880) panicked at crates\zen-agent-app\tests\v0223_knowledge_feedback.rs:50:5:
+assertion `left == right` failed
+  left: "knowledge.feedback_not_ready"
+ right: "knowledge.feedback_disabled"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- report_workspace_comes_from_trusted_owner_and_rejects_invalid_window stdout ----
+Error: knowledge.feedback_not_ready
+
+
+failures:
+    agent_entry_fixes_origin_and_local_user_entry_counts_separately
+    default_off_and_disabled_service_retains_previously_stored_user_data
+    report_workspace_comes_from_trusted_owner_and_rejects_invalid_window
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.72s
+
+error: test failed, to rerun pass `-p zen-agent-app --test v0223_knowledge_feedback`

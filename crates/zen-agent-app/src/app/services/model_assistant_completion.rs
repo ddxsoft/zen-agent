@@ -60,6 +60,19 @@ impl FinalAssistantCompletionInput {
 
 #[async_trait]
 pub(crate) trait ModelAssistantCompletionRuntimePort: Sync {
+    async fn append_final_assistant_event(
+        &self,
+        session: &SessionRecord,
+        task: &TaskRecord,
+        next: &mut i64,
+        kind: RuntimeEventKind,
+        payload: String,
+        assistant_text: &str,
+    ) -> Result<()> {
+        let _ = (task, assistant_text);
+        self.append_assistant_completion_runtime_event(&session.session_id, next, kind, payload)
+            .await
+    }
     fn persist_foreground_terminal(
         &self,
         context: &TurnExecutionContext,
@@ -253,11 +266,13 @@ impl ModelAssistantCompletionService {
         )
         .into_runtime_event()?;
         runtime
-            .append_assistant_completion_runtime_event(
-                &session.session_id,
+            .append_final_assistant_event(
+                session,
+                &executing_task,
                 next_sequence_no,
                 terminal_kind,
                 terminal_payload,
+                &assistant_text,
             )
             .await?;
         runtime.observe_assistant_turn_completed_hook().await;

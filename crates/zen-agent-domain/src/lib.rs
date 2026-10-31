@@ -42,8 +42,10 @@ mod provider_error;
 mod provider_profile;
 mod readiness;
 mod retrieval_owner;
+mod retrieval_query;
 mod retrieval_text;
 pub use retrieval_owner::RetrievalOwner;
+pub use retrieval_query::*;
 pub use retrieval_text::*;
 mod readonly_git_protocol;
 mod runtime_event;
@@ -540,4 +542,8 @@ pub use transcript::{TranscriptItem, TranscriptItemRole};
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorkspaceId(pub String);
 
+mod history;
 pub mod mobile_access;
+pub use history::*;
+mod knowledge_feedback;
+pub use knowledge_feedback::*;

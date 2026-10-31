@@ -1,0 +1,57 @@
+   Compiling zen-agent-domain v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-domain)
+   Compiling zen-agent-ports v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-ports)
+   Compiling zen-agent-core v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-core)
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+    Finished `test` profile [unoptimized] target(s) in 58.44s
+     Running tests\v0223_knowledge_feedback_store.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_knowledge_feedback_store-695841ec6c0dba5f.exe)
+
+running 7 tests
+test consuming_requires_verified_fetch_and_citing_requires_that_successful_request ... FAILED
+test duplicate_model_request_and_completion_count_once_without_becoming_user_truth ... FAILED
+test feedback_owner_and_source_binding_cannot_be_forged ... FAILED
+test feedback_schema_is_metadata_only_and_additive ... FAILED
+test no_result_and_failure_denominators_do_not_mix_with_source_use ... FAILED
+test old_version_labels_stay_old_and_unknown_version_rejects_correctness ... FAILED
+test request_id_retries_are_idempotent_conflicts_are_explicit_and_origins_separate ... FAILED
+
+failures:
+
+---- consuming_requires_verified_fetch_and_citing_requires_that_successful_request stdout ----
+Error: knowledge.feedback_not_ready
+
+---- duplicate_model_request_and_completion_count_once_without_becoming_user_truth stdout ----
+Error: knowledge.feedback_not_ready
+
+---- feedback_owner_and_source_binding_cannot_be_forged stdout ----
+Error: knowledge.feedback_not_ready
+
+---- feedback_schema_is_metadata_only_and_additive stdout ----
+
+thread 'feedback_schema_is_metadata_only_and_additive' (2016) panicked at crates\zen-agent-adapters\tests\v0223_knowledge_feedback_store.rs:145:5:
+assertion `left == right` failed: all five scoped feedback tables must exist
+  left: 0
+ right: 5
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- no_result_and_failure_denominators_do_not_mix_with_source_use stdout ----
+Error: knowledge.feedback_not_ready
+
+---- old_version_labels_stay_old_and_unknown_version_rejects_correctness stdout ----
+Error: knowledge.feedback_not_ready
+
+---- request_id_retries_are_idempotent_conflicts_are_explicit_and_origins_separate stdout ----
+Error: knowledge.feedback_not_ready
+
+
+failures:
+    consuming_requires_verified_fetch_and_citing_requires_that_successful_request
+    duplicate_model_request_and_completion_count_once_without_becoming_user_truth
+    feedback_owner_and_source_binding_cannot_be_forged
+    feedback_schema_is_metadata_only_and_additive
+    no_result_and_failure_denominators_do_not_mix_with_source_use
+    old_version_labels_stay_old_and_unknown_version_rejects_correctness
+    request_id_retries_are_idempotent_conflicts_are_explicit_and_origins_separate
+
+test result: FAILED. 0 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.17s
+
+error: test failed, to rerun pass `-p zen-agent-adapters --test v0223_knowledge_feedback_store`

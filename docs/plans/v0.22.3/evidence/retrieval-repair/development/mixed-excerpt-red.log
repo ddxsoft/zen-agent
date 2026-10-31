@@ -1,0 +1,19 @@
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+    Finished `test` profile [unoptimized] target(s) in 3.72s
+     Running tests\v0223_history_store.rs (C:/Users/ddxso/.codex/visualizations/2026/10/29/01a18581-9510-7021-a2cd-cc618291d0d4/zen-v0223/build\debug\deps\v0223_history_store-96a7fe5a92cff6ad.exe)
+
+running 1 test
+
+thread 'search_tests::history_mixed_identifier_excerpt_locates_adjacent_cjk_after_long_prefix' (18164) panicked at crates\zen-agent-adapters\tests\support\v0223_history_search.rs:91:5:
+HistoryHit { anchor: HistoryAnchor { session_id: SessionId(f89c6921-733c-4e9f-8c15-4fcb3e9f76ab), event_id: RuntimeEventId(c6fb72cc-fa3c-437b-84bc-70dc2948017b), sequence_no: 1, source_digest: "45c54243f6b30c278b3e58deab54241b24710e5fd501c26155cf909a814a5e42" }, message_id: "history:c6fb72cc-fa3c-437b-84bc-70dc2948017b", role: User, recorded_at: 2026-10-31 0:26:46.3507913 +00:00:00, excerpt: "背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。背景资料。", provenance: "unknown_turn", lineage: "unknown", start_byte: 0, end_byte: 510, source_bytes: 7537 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test search_tests::history_mixed_identifier_excerpt_locates_adjacent_cjk_after_long_prefix ... FAILED
+
+failures:
+
+failures:
+    search_tests::history_mixed_identifier_excerpt_locates_adjacent_cjk_after_long_prefix
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 27 filtered out; finished in 0.24s
+
+error: test failed, to rerun pass `-p zen-agent-adapters --test v0223_history_store`

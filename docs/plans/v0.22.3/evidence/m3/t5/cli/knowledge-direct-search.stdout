@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "data": {
+    "diagnostics": {
+      "backend_diagnostics": [
+        {
+          "backend_id": "docs",
+          "candidate_count": 1,
+          "latency_bucket": "under_10_ms",
+          "reason_code": "knowledge.search.ready",
+          "selected_count": 1,
+          "state": "ready"
+        }
+      ],
+      "candidate_count": 1,
+      "citation_count": 1,
+      "configured_backend_count": 1,
+      "deduplicated_count": 0,
+      "degraded_backend_count": 0,
+      "latency_bucket": "under_10_ms",
+      "ready_backend_count": 1,
+      "reason_code": "knowledge.search.ready",
+      "selected_backend_count": 1,
+      "selected_hit_count": 1,
+      "state": "ready",
+      "timeout_backend_count": 0,
+      "truncated": false,
+      "zero_match_backend_count": 0
+    },
+    "hits": [
+      {
+        "backend_rank": 1,
+        "citation": {
+          "reference": {
+            "backend_id": "docs",
+            "chunk_id": "chunk-0001",
+            "content_digest": "5a86fef01a1a2a432ab5d5ff03bbe0b86a55219491445ea6dd547f931badd47d",
+            "document_id": "doc-dc0dbe13416a77d17f112b7668fb77ba",
+            "source_id": "fs-dc0dbe13416a77d17f112b7668fb77ba",
+            "uri": "knowledge://docs/guide.md#chunk-0001"
+          },
+          "title": "guide"
+        },
+        "excerpt": "知识库的完整资料必须回读原文。",
+        "metadata": {
+          "relative_path": "guide.md"
+        },
+        "score_millis": null,
+        "updated_at": "2026-10-31T00:58:03.4921945Z"
+      }
+    ]
+  }
+}

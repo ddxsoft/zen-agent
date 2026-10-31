@@ -64,6 +64,16 @@ impl GuardedKnowledgeSearch {
         budget: usize,
         now: OffsetDateTime,
     ) -> Result<knowledge_projection::PreparedKnowledgeProjection, RetrievalError> {
+        self.project_tracked(store, scope, budget, now, None)
+    }
+    pub(crate) fn project_tracked(
+        &self,
+        store: &KnowledgeReferenceStore,
+        scope: &RetrievalScope,
+        budget: usize,
+        now: OffsetDateTime,
+        search_id: Option<&str>,
+    ) -> Result<knowledge_projection::PreparedKnowledgeProjection, RetrievalError> {
         knowledge_projection::project_knowledge_search_with_guard(
             store,
             scope,
@@ -72,6 +82,7 @@ impl GuardedKnowledgeSearch {
             now,
             self.blocked,
             &self.reasons,
+            search_id,
         )
     }
 }

@@ -1,0 +1,24 @@
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+    Finished `test` profile [unoptimized] target(s) in 3.49s
+     Running tests\v0223_knowledge_feedback_store.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_knowledge_feedback_store-695841ec6c0dba5f.exe)
+
+running 1 test
+test retention_tests::actual_profile_capacity_rejects_diagnostics_counts_drops_and_preserves_explicit_error ... FAILED
+
+failures:
+
+---- retention_tests::actual_profile_capacity_rejects_diagnostics_counts_drops_and_preserves_explicit_error stdout ----
+
+thread 'retention_tests::actual_profile_capacity_rejects_diagnostics_counts_drops_and_preserves_explicit_error' (30524) panicked at crates\zen-agent-adapters\tests\support\v0223_feedback_retention.rs:195:5:
+assertion `left == right` failed: profile fallback must count drops independently of workspace counter allocation
+  left: 0
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    retention_tests::actual_profile_capacity_rejects_diagnostics_counts_drops_and_preserves_explicit_error
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.96s
+
+error: test failed, to rerun pass `-p zen-agent-adapters --test v0223_knowledge_feedback_store`

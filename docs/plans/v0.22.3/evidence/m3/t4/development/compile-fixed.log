@@ -1,0 +1,5 @@
+   Compiling zen-agent-service v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-service)
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+    Finished `test` profile [unoptimized] target(s) in 15.49s
+  Executable tests\v0223_retrieval_eval.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_retrieval_eval-5040d35e857d822b.exe)
+  Executable tests\v0223_retrieval_product.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_retrieval_product-45f9feb34689bd38.exe)

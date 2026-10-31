@@ -1,0 +1,4 @@
+profile_dir: <BUILD_ROOT>\m3-t5-rehearsal-v2\.zen-agent
+service_config_path: <BUILD_ROOT>\m3-t5-rehearsal-v2\.zen-agent\service.json
+client_config_path: <BUILD_ROOT>\m3-t5-rehearsal-v2\.zen-agent\client.json
+state_db_path: <BUILD_ROOT>\m3-t5-rehearsal-v2\.zen-agent\state.sqlite3

@@ -1,0 +1,51 @@
+   Compiling windows-sys v0.61.2
+   Compiling futures-io v0.3.32
+   Compiling either v1.16.0
+   Compiling itertools v0.14.0
+   Compiling futures-util v0.3.32
+   Compiling socket2 v0.6.4
+   Compiling mio v1.2.1
+   Compiling tokio v1.52.3
+   Compiling prost-derive v0.13.5
+   Compiling tracing v0.1.44
+   Compiling tokio-util v0.7.18
+   Compiling bytes v1.11.1
+   Compiling prost v0.13.5
+   Compiling h2 v0.4.14
+   Compiling serde v1.0.228
+   Compiling tempfile v3.27.0
+   Compiling prost-types v0.13.5
+   Compiling prettyplease v0.2.37
+   Compiling sync_wrapper v1.0.2
+   Compiling smallvec v1.15.1
+   Compiling prost-build v0.13.5
+   Compiling hyper v1.10.1
+   Compiling pin-project-internal v1.1.13
+   Compiling axum-core v0.4.5
+   Compiling pin-project v1.1.13
+   Compiling hyper-util v0.1.20
+   Compiling windows-sys v0.52.0
+   Compiling tonic-build v0.12.3
+   Compiling tower v0.5.3
+   Compiling async-stream-impl v0.3.6
+   Compiling axum v0.7.9
+   Compiling async-stream v0.3.6
+   Compiling zen-agent-proto v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-proto)
+   Compiling serde_json v1.0.150
+   Compiling socket2 v0.5.10
+   Compiling croner v3.0.1
+   Compiling tower v0.4.13
+   Compiling hyper-timeout v0.5.2
+   Compiling tokio-stream v0.1.18
+   Compiling tonic v0.12.3
+   Compiling zen-agent-domain v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-domain)
+error: failed to run custom build command for `zen-agent-proto v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-proto)`
+
+Caused by:
+  process didn't exit successfully: `C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\build\zen-agent-proto-9013994229c5c91a\build-script-build` (exit code: 1)
+  --- stdout
+  cargo:rerun-if-changed=proto/zen_agent/control_plane.proto
+  cargo:rerun-if-changed=proto
+
+  --- stderr
+  Error: Custom { kind: Uncategorized, error: "failed to invoke protoc (hint: https://docs.rs/prost-build/#sourcing-protoc): (path: C:\\Users\\ddxso\\.cargo\\registry\\src\\index.crates.io-1949cf8c6b5b557f\\protoc-bin-vendored-win32-3.2.0\\bin\\protoc.exe): {无效的系统 DLL 重定位}\r\n系统 DLL %hs 在内存中重定位。应用程序将不能正常运行。\r\n由于 DLL %hs 占用了为 Windows 系统 DLL 保存的地址范围而产生了错误。应当与提供该 DLL 的供应商联系以得到新的 DLL。 (os error 623)" }

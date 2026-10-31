@@ -85,6 +85,8 @@ pub(crate) enum RetrievalToolInput {
     WebFetch(WebFetchInput),
     KnowledgeSearch(KnowledgeToolSearchInput),
     KnowledgeFetch(KnowledgeToolFetchInput),
+    KnowledgeFeedback(zen_agent_domain::KnowledgeFeedbackInput),
+    KnowledgeUsage(zen_agent_domain::KnowledgeUsageInput),
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -107,6 +109,20 @@ pub(crate) fn parse_retrieval_input(
         return Err(invalid());
     }
     match name {
+        "knowledge.feedback" => {
+            let input: zen_agent_domain::KnowledgeFeedbackInput =
+                serde_json::from_str(json).map_err(|_| invalid())?;
+            input.validate().map_err(|_| invalid())?;
+            Ok(RetrievalToolInput::KnowledgeFeedback(input))
+        }
+        "knowledge.usage_report" => {
+            let input: zen_agent_domain::KnowledgeUsageInput =
+                serde_json::from_str(json).map_err(|_| invalid())?;
+            if !(1..=30).contains(&input.days) {
+                return Err(invalid());
+            }
+            Ok(RetrievalToolInput::KnowledgeUsage(input))
+        }
         "native.web.search" => {
             let input: WebSearchInput = serde_json::from_str(json).map_err(|_| invalid())?;
             let input = input.normalized()?;

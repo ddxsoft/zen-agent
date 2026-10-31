@@ -9,6 +9,7 @@ mod core;
 mod diagnostics;
 mod extensions;
 mod knowledge;
+pub(crate) use knowledge::format_usage;
 mod mcp;
 mod memory;
 mod ops;

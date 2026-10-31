@@ -294,6 +294,9 @@ pub struct RuntimeDependencyConfig {
     session_skill_maintenance_policy: Option<crate::SessionSkillMaintenancePolicy>,
     knowledge: Option<RuntimeKnowledgeDeps>,
     web_retrieval: Option<RuntimeWebRetrievalDeps>,
+    history_deps: Option<crate::RuntimeHistoryDeps>,
+    knowledge_use_tracker: Option<Arc<crate::KnowledgeUseTracker>>,
+    knowledge_feedback: Option<crate::RuntimeKnowledgeFeedbackDeps>,
     session_skills: Option<RuntimeSessionSkillDeps>,
     sqlite_runtime_state_store: Option<SqliteRuntimeStateStore>,
     sandbox_runtime_bootstrap: Option<SandboxRuntimeBootstrapConfig>,
@@ -421,6 +424,24 @@ impl RuntimeBuilder {
 
     pub fn with_knowledge_deps(mut self, deps: RuntimeKnowledgeDeps) -> Self {
         self.config.knowledge = Some(deps);
+        self
+    }
+
+    pub fn with_history_deps(mut self, deps: crate::RuntimeHistoryDeps) -> Self {
+        self.config.history_deps = Some(deps);
+        self
+    }
+
+    pub fn with_knowledge_use_tracker(mut self, tracker: Arc<crate::KnowledgeUseTracker>) -> Self {
+        self.config.knowledge_use_tracker = Some(tracker);
+        self
+    }
+    pub fn with_knowledge_feedback_deps(
+        mut self,
+        deps: crate::RuntimeKnowledgeFeedbackDeps,
+    ) -> Self {
+        self.config.knowledge_use_tracker = Some(deps.tracker.clone());
+        self.config.knowledge_feedback = Some(deps);
         self
     }
 
@@ -1182,6 +1203,9 @@ impl RuntimeBuilder {
                 .unwrap_or_default(),
             knowledge: self.config.knowledge,
             web_retrieval: self.config.web_retrieval,
+            history_deps: self.config.history_deps,
+            knowledge_use_tracker: self.config.knowledge_use_tracker,
+            knowledge_feedback: self.config.knowledge_feedback,
             session_skill_deps: self.config.session_skills,
             sqlite_runtime_state_store: self.config.sqlite_runtime_state_store,
             ..RuntimeOptions::default()

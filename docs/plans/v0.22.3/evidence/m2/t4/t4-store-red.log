@@ -1,0 +1,39 @@
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+    Finished `test` profile [unoptimized] target(s) in 4.00s
+     Running tests\v0223_history_store.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_history_store-96a7fe5a92cff6ad.exe)
+
+running 5 tests
+test read_tests::history_read_cursors_bind_anchor_filters_scope_and_index_watermark ... FAILED
+test read_tests::history_read_large_neighbors_make_progress_within_source_page_budget ... FAILED
+test read_tests::history_read_pages_unicode_and_json_escaping_without_gaps ... FAILED
+test read_tests::history_read_rejects_changed_deleted_and_oversized_anchor_sources ... FAILED
+test read_tests::history_read_uses_visible_neighbors_and_source_order_with_zero_and_ten_bounds ... FAILED
+
+failures:
+
+---- read_tests::history_read_cursors_bind_anchor_filters_scope_and_index_watermark stdout ----
+Error: history.read_setup_needed
+
+---- read_tests::history_read_large_neighbors_make_progress_within_source_page_budget stdout ----
+Error: history.read_setup_needed
+
+---- read_tests::history_read_pages_unicode_and_json_escaping_without_gaps stdout ----
+Error: history.read_setup_needed
+
+---- read_tests::history_read_rejects_changed_deleted_and_oversized_anchor_sources stdout ----
+Error: history.read_setup_needed
+
+---- read_tests::history_read_uses_visible_neighbors_and_source_order_with_zero_and_ten_bounds stdout ----
+Error: history.read_setup_needed
+
+
+failures:
+    read_tests::history_read_cursors_bind_anchor_filters_scope_and_index_watermark
+    read_tests::history_read_large_neighbors_make_progress_within_source_page_budget
+    read_tests::history_read_pages_unicode_and_json_escaping_without_gaps
+    read_tests::history_read_rejects_changed_deleted_and_oversized_anchor_sources
+    read_tests::history_read_uses_visible_neighbors_and_source_order_with_zero_and_ten_bounds
+
+test result: FAILED. 0 passed; 5 failed; 0 ignored; 0 measured; 15 filtered out; finished in 1.49s
+
+error: test failed, to rerun pass `-p zen-agent-adapters --test v0223_history_store`

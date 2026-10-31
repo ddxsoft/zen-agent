@@ -1,0 +1,82 @@
+   Compiling zen-agent-ports v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-ports)
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+   Compiling zen-agent-channel-composition v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-channel-composition)
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+warning: field `canonical_root` is never read
+  --> crates\zen-agent-app\src\history\access.rs:19:5
+   |
+17 | pub(crate) struct HistoryTurnGrant {
+   |                   ---------------- field in this struct
+18 |     owner: RetrievalOwner,
+19 |     canonical_root: PathBuf,
+   |     ^^^^^^^^^^^^^^
+   |
+   = note: `HistoryTurnGrant` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `ensure_context` is never used
+  --> crates\zen-agent-app\src\history\access.rs:55:19
+   |
+23 | impl HistoryTurnGrant {
+   | --------------------- method in this implementation
+...
+55 |     pub(crate) fn ensure_context(&self, turn: &TurnExecutionContext) -> Result<()> {
+   |                   ^^^^^^^^^^^^^^
+
+warning: struct `HistoryAccessService` is never constructed
+  --> crates\zen-agent-app\src\history\access.rs:67:19
+   |
+67 | pub(crate) struct HistoryAccessService {
+   |                   ^^^^^^^^^^^^^^^^^^^^
+
+warning: associated items `new`, `resolve`, and `validate_caller` are never used
+   --> crates\zen-agent-app\src\history\access.rs:72:19
+    |
+ 71 | impl HistoryAccessService {
+    | ------------------------- associated items in this implementation
+ 72 |     pub(crate) fn new(sessions: Arc<dyn SessionStorePort>) -> Self {
+    |                   ^^^
+...
+ 76 |     pub(crate) async fn resolve(&self, grant: &HistoryTurnGrant) -> Result<HistoryAccessScope> {
+    |                         ^^^^^^^
+...
+168 |     async fn validate_caller(&self, grant: &HistoryTurnGrant) -> Result<()> {
+    |              ^^^^^^^^^^^^^^^
+
+warning: function `digest_field` is never used
+   --> crates\zen-agent-app\src\history\access.rs:197:4
+    |
+197 | fn digest_field(digest: &mut Sha256, field: &[u8]) {
+    |    ^^^^^^^^^^^^
+
+warning: method `history_grant` is never used
+   --> crates\zen-agent-app\src\session\cancellation.rs:145:19
+    |
+130 | impl TurnExecutionContext {
+    | ------------------------- method in this implementation
+...
+145 |     pub(crate) fn history_grant(&self) -> Option<&crate::history::access::HistoryTurnGrant> {
+    |                   ^^^^^^^^^^^^^
+
+warning: `zen-agent-app` (lib) generated 6 warnings
+    Finished `test` profile [unoptimized] target(s) in 1m 23s
+     Running tests\v0223_history_access.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_history_access-28368dbc80189d58.exe)
+
+running 1 test
+test grant_cannot_outlive_turn_or_move_to_another_task ... FAILED
+
+failures:
+
+---- grant_cannot_outlive_turn_or_move_to_another_task stdout ----
+
+thread 'grant_cannot_outlive_turn_or_move_to_another_task' (11700) panicked at crates\zen-agent-app\tests\v0223_history_access.rs:172:5:
+assertion failed: grant.ensure_context(&foreign_context).is_err()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    grant_cannot_outlive_turn_or_move_to_another_task
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.17s
+
+error: test failed, to rerun pass `-p zen-agent-app --test v0223_history_access`

@@ -20,6 +20,17 @@ impl SessionListQuery {
 
 #[async_trait]
 pub trait SessionStorePort: Send + Sync {
+    /// Stable keyset pagination for trusted history authorization. This is not
+    /// the operator-facing latest-100 list. Unsupported stores fail closed.
+    async fn list_history_session_candidates(
+        &self,
+        _workspace_id: &str,
+        _after: Option<&SessionId>,
+        _limit: u16,
+    ) -> Result<Vec<SessionRecord>> {
+        anyhow::bail!("history.scope_discovery_unavailable")
+    }
+
     async fn create_session(&self, session: SessionRecord) -> Result<SessionRecord>;
 
     async fn get_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>>;

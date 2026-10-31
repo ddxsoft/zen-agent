@@ -1,0 +1,272 @@
+{
+  "mode": "knowledge",
+  "phase": 3,
+  "source_session": "<SESSION_2>",
+  "history_reference": "1164cb16-8053-4d35-a81f-42f66d739d87",
+  "original_history_delivered": true,
+  "search_id": "1e04758b-c7dd-471a-955f-2d11b79bcace",
+  "reference_id": "6841493c-3ac2-453a-8b42-89582631b20b",
+  "source_id": "fs-dc0dbe13416a77d17f112b7668fb77ba",
+  "content_version": "5a86fef01a1a2a432ab5d5ff03bbe0b86a55219491445ea6dd547f931badd47d",
+  "original_file_delivered": true,
+  "description": "Projection of seven actual local-only model requests. System prompts omitted; available tools, user prompts and genuine tool replies retained. Not independent answer review.",
+  "requests": [
+    {
+      "available_tools": [
+        "legacy.echo",
+        "memory.recall_on_demand",
+        "native.echo",
+        "native.fs.edit",
+        "native.fs.glob",
+        "native.fs.grep",
+        "native.fs.list",
+        "native.fs.patch",
+        "native.fs.read",
+        "native.fs.write",
+        "native.shell.run",
+        "skill.preview",
+        "skill.recommend"
+      ],
+      "messages": [
+        {
+          "content": "decision-sentinel：因为需要离线核对原文，决定采用方案A。",
+          "role": "user"
+        }
+      ]
+    },
+    {
+      "available_tools": [
+        "legacy.echo",
+        "memory.recall_on_demand",
+        "native.echo",
+        "native.fs.edit",
+        "native.fs.glob",
+        "native.fs.grep",
+        "native.fs.list",
+        "native.fs.patch",
+        "native.fs.read",
+        "native.fs.write",
+        "native.history.read",
+        "native.history.search",
+        "native.shell.run",
+        "skill.preview",
+        "skill.recommend"
+      ],
+      "messages": [
+        {
+          "content": "请核对上次决策的原始依据。",
+          "role": "user"
+        }
+      ]
+    },
+    {
+      "available_tools": [
+        "legacy.echo",
+        "memory.recall_on_demand",
+        "native.echo",
+        "native.fs.edit",
+        "native.fs.glob",
+        "native.fs.grep",
+        "native.fs.list",
+        "native.fs.patch",
+        "native.fs.read",
+        "native.fs.write",
+        "native.history.read",
+        "native.history.search",
+        "native.shell.run",
+        "skill.preview",
+        "skill.recommend"
+      ],
+      "messages": [
+        {
+          "content": "请核对上次决策的原始依据。",
+          "role": "user"
+        },
+        {
+          "content": "{\"blocked_sources\":[],\"complete\":false,\"content_kind\":\"history_evidence\",\"hits\":[{\"anchor\":{\"event_id\":\"aadfa619-bb26-45ee-a1df-3d521129affe\",\"sequence_no\":2,\"session_id\":\"<SESSION_2>\",\"source_digest\":\"e8ac315071cb98dbe845c7a348dd5ac61959f2ffc8df9707e6c9fafcc986fd4b\"},\"end_byte\":75,\"excerpt\":\"decision-sentinel：因为需要离线核对原文，决定采用方案A。\",\"lineage\":\"unknown\",\"message_id\":\"history:aadfa619-bb26-45ee-a1df-3d521129affe\",\"provenance\":\"recorded_turn\",\"recorded_at\":\"2026-10-31T00:57:50.2400299Z\",\"reference\":\"1164cb16-8053-4d35-a81f-42f66d739d87\",\"role\":\"user\",\"source_bytes\":75,\"start_byte\":0}],\"incomplete_reason\":\"history.index_lag\",\"indexed_through\":2,\"next_cursor\":null}",
+          "role": "tool",
+          "tool_call_id": "rehearsal-history-0"
+        }
+      ]
+    },
+    {
+      "available_tools": [
+        "legacy.echo",
+        "memory.recall_on_demand",
+        "native.echo",
+        "native.fs.edit",
+        "native.fs.glob",
+        "native.fs.grep",
+        "native.fs.list",
+        "native.fs.patch",
+        "native.fs.read",
+        "native.fs.write",
+        "native.history.read",
+        "native.history.search",
+        "native.shell.run",
+        "skill.preview",
+        "skill.recommend"
+      ],
+      "messages": [
+        {
+          "content": "请核对上次决策的原始依据。",
+          "role": "user"
+        },
+        {
+          "content": "{\"blocked_sources\":[],\"complete\":false,\"content_kind\":\"history_evidence\",\"hits\":[{\"anchor\":{\"event_id\":\"aadfa619-bb26-45ee-a1df-3d521129affe\",\"sequence_no\":2,\"session_id\":\"<SESSION_2>\",\"source_digest\":\"e8ac315071cb98dbe845c7a348dd5ac61959f2ffc8df9707e6c9fafcc986fd4b\"},\"end_byte\":75,\"excerpt\":\"decision-sentinel：因为需要离线核对原文，决定采用方案A。\",\"lineage\":\"unknown\",\"message_id\":\"history:aadfa619-bb26-45ee-a1df-3d521129affe\",\"provenance\":\"recorded_turn\",\"recorded_at\":\"2026-10-31T00:57:50.2400299Z\",\"reference\":\"1164cb16-8053-4d35-a81f-42f66d739d87\",\"role\":\"user\",\"source_bytes\":75,\"start_byte\":0}],\"incomplete_reason\":\"history.index_lag\",\"indexed_through\":2,\"next_cursor\":null}",
+          "role": "tool",
+          "tool_call_id": "rehearsal-history-0"
+        },
+        {
+          "content": "{\"content_kind\":\"history_evidence\",\"messages\":[{\"anchor\":{\"event_id\":\"aadfa619-bb26-45ee-a1df-3d521129affe\",\"sequence_no\":2,\"session_id\":\"<SESSION_2>\",\"source_digest\":\"e8ac315071cb98dbe845c7a348dd5ac61959f2ffc8df9707e6c9fafcc986fd4b\"},\"end_byte\":75,\"excerpt\":\"decision-sentinel：因为需要离线核对原文，决定采用方案A。\",\"lineage\":\"unknown\",\"message_id\":\"history:aadfa619-bb26-45ee-a1df-3d521129affe\",\"provenance\":\"recorded_turn\",\"recorded_at\":\"2026-10-31T00:57:50.2400299Z\",\"role\":\"user\",\"source_bytes\":75,\"start_byte\":0}],\"next_cursor\":null,\"truncated\":false,\"unavailable_count\":0,\"unavailable_sources\":[]}",
+          "role": "tool",
+          "tool_call_id": "rehearsal-history-1"
+        }
+      ]
+    },
+    {
+      "available_tools": [
+        "knowledge.feedback",
+        "knowledge.fetch",
+        "knowledge.search",
+        "knowledge.usage_report",
+        "legacy.echo",
+        "memory.recall_on_demand",
+        "native.echo",
+        "native.fs.edit",
+        "native.fs.glob",
+        "native.fs.grep",
+        "native.fs.list",
+        "native.fs.patch",
+        "native.fs.read",
+        "native.fs.write",
+        "native.history.read",
+        "native.history.search",
+        "native.shell.run",
+        "skill.preview",
+        "skill.recommend"
+      ],
+      "messages": [
+        {
+          "content": "请核对上次决策的原始依据。",
+          "role": "user"
+        },
+        {
+          "content": "{\"blocked_sources\":[],\"complete\":false,\"content_kind\":\"history_evidence\",\"hits\":[{\"anchor\":{\"event_id\":\"aadfa619-bb26-45ee-a1df-3d521129affe\",\"sequence_no\":2,\"session_id\":\"<SESSION_2>\",\"source_digest\":\"e8ac315071cb98dbe845c7a348dd5ac61959f2ffc8df9707e6c9fafcc986fd4b\"},\"end_byte\":75,\"excerpt\":\"decision-sentinel：因为需要离线核对原文，决定采用方案A。\",\"lineage\":\"unknown\",\"message_id\":\"history:aadfa619-bb26-45ee-a1df-3d521129affe\",\"provenance\":\"recorded_turn\",\"recorded_at\":\"2026-10-31T00:57:50.2400299Z\",\"reference\":\"1164cb16-8053-4d35-a81f-42f66d739d87\",\"role\":\"user\",\"source_bytes\":75,\"start_byte\":0}],\"incomplete_reason\":\"history.index_lag\",\"indexed_through\":2,\"next_cursor\":null}",
+          "role": "tool",
+          "tool_call_id": "7a7d77b4-5526-4661-b5c3-5fdb0b86aa23"
+        },
+        {
+          "content": "{\"content_kind\":\"history_evidence\",\"messages\":[{\"anchor\":{\"event_id\":\"aadfa619-bb26-45ee-a1df-3d521129affe\",\"sequence_no\":2,\"session_id\":\"<SESSION_2>\",\"source_digest\":\"e8ac315071cb98dbe845c7a348dd5ac61959f2ffc8df9707e6c9fafcc986fd4b\"},\"end_byte\":75,\"excerpt\":\"decision-sentinel：因为需要离线核对原文，决定采用方案A。\",\"lineage\":\"unknown\",\"message_id\":\"history:aadfa619-bb26-45ee-a1df-3d521129affe\",\"provenance\":\"recorded_turn\",\"recorded_at\":\"2026-10-31T00:57:50.2400299Z\",\"role\":\"user\",\"source_bytes\":75,\"start_byte\":0}],\"next_cursor\":null,\"truncated\":false,\"unavailable_count\":0,\"unavailable_sources\":[]}",
+          "role": "tool",
+          "tool_call_id": "f464704e-6542-434f-badc-86d511fc80a5"
+        },
+        {
+          "content": "请查阅知识库并核对完整原文。",
+          "role": "user"
+        }
+      ]
+    },
+    {
+      "available_tools": [
+        "knowledge.feedback",
+        "knowledge.fetch",
+        "knowledge.search",
+        "knowledge.usage_report",
+        "legacy.echo",
+        "memory.recall_on_demand",
+        "native.echo",
+        "native.fs.edit",
+        "native.fs.glob",
+        "native.fs.grep",
+        "native.fs.list",
+        "native.fs.patch",
+        "native.fs.read",
+        "native.fs.write",
+        "native.history.read",
+        "native.history.search",
+        "native.shell.run",
+        "skill.preview",
+        "skill.recommend"
+      ],
+      "messages": [
+        {
+          "content": "请核对上次决策的原始依据。",
+          "role": "user"
+        },
+        {
+          "content": "{\"blocked_sources\":[],\"complete\":false,\"content_kind\":\"history_evidence\",\"hits\":[{\"anchor\":{\"event_id\":\"aadfa619-bb26-45ee-a1df-3d521129affe\",\"sequence_no\":2,\"session_id\":\"<SESSION_2>\",\"source_digest\":\"e8ac315071cb98dbe845c7a348dd5ac61959f2ffc8df9707e6c9fafcc986fd4b\"},\"end_byte\":75,\"excerpt\":\"decision-sentinel：因为需要离线核对原文，决定采用方案A。\",\"lineage\":\"unknown\",\"message_id\":\"history:aadfa619-bb26-45ee-a1df-3d521129affe\",\"provenance\":\"recorded_turn\",\"recorded_at\":\"2026-10-31T00:57:50.2400299Z\",\"reference\":\"1164cb16-8053-4d35-a81f-42f66d739d87\",\"role\":\"user\",\"source_bytes\":75,\"start_byte\":0}],\"incomplete_reason\":\"history.index_lag\",\"indexed_through\":2,\"next_cursor\":null}",
+          "role": "tool",
+          "tool_call_id": "7a7d77b4-5526-4661-b5c3-5fdb0b86aa23"
+        },
+        {
+          "content": "{\"content_kind\":\"history_evidence\",\"messages\":[{\"anchor\":{\"event_id\":\"aadfa619-bb26-45ee-a1df-3d521129affe\",\"sequence_no\":2,\"session_id\":\"<SESSION_2>\",\"source_digest\":\"e8ac315071cb98dbe845c7a348dd5ac61959f2ffc8df9707e6c9fafcc986fd4b\"},\"end_byte\":75,\"excerpt\":\"decision-sentinel：因为需要离线核对原文，决定采用方案A。\",\"lineage\":\"unknown\",\"message_id\":\"history:aadfa619-bb26-45ee-a1df-3d521129affe\",\"provenance\":\"recorded_turn\",\"recorded_at\":\"2026-10-31T00:57:50.2400299Z\",\"role\":\"user\",\"source_bytes\":75,\"start_byte\":0}],\"next_cursor\":null,\"truncated\":false,\"unavailable_count\":0,\"unavailable_sources\":[]}",
+          "role": "tool",
+          "tool_call_id": "f464704e-6542-434f-badc-86d511fc80a5"
+        },
+        {
+          "content": "请查阅知识库并核对完整原文。",
+          "role": "user"
+        },
+        {
+          "content": "{\"diagnostics\":{\"backend_diagnostics\":[{\"backend_id\":\"docs\",\"candidate_count\":1,\"latency_bucket\":\"Under10Ms\",\"reason_code\":\"SearchReady\",\"selected_count\":1,\"state\":\"Ready\"}],\"candidate_count\":1,\"citation_count\":1,\"configured_backend_count\":1,\"deduplicated_count\":0,\"degraded_backend_count\":0,\"latency_bucket\":\"Under10Ms\",\"ready_backend_count\":1,\"reason_code\":\"SearchReady\",\"selected_backend_count\":1,\"selected_hit_count\":1,\"state\":\"Ready\",\"timeout_backend_count\":0,\"truncated\":false,\"zero_match_backend_count\":0},\"hits\":[{\"citation\":{\"reference\":{\"backend_id\":\"docs\",\"chunk_id\":\"chunk-0001\",\"content_digest\":\"5a86fef01a1a2a432ab5d5ff03bbe0b86a55219491445ea6dd547f931badd47d\",\"document_id\":\"doc-dc0dbe13416a77d17f112b7668fb77ba\",\"source_id\":\"fs-dc0dbe13416a77d17f112b7668fb77ba\",\"uri\":\"knowledge://docs/guide.md#chunk-0001\"},\"title\":\"guide\"},\"excerpt\":\"知识库的完整资料必须回读原文。\",\"freshness\":{\"updated_at\":[2026,304,0,58,3,492194500,0,0,0]},\"metadata\":{\"relative_path\":\"guide.md\"},\"reference_id\":\"6841493c-3ac2-453a-8b42-89582631b20b\",\"relevance\":{\"backend_rank\":1,\"score_millis\":null}}],\"partial_reason\":null,\"search_id\":\"1e04758b-c7dd-471a-955f-2d11b79bcace\",\"state\":\"ready\",\"truncated\":false}",
+          "role": "tool",
+          "tool_call_id": "rehearsal-knowledge-0"
+        }
+      ]
+    },
+    {
+      "available_tools": [
+        "knowledge.feedback",
+        "knowledge.fetch",
+        "knowledge.search",
+        "knowledge.usage_report",
+        "legacy.echo",
+        "memory.recall_on_demand",
+        "native.echo",
+        "native.fs.edit",
+        "native.fs.glob",
+        "native.fs.grep",
+        "native.fs.list",
+        "native.fs.patch",
+        "native.fs.read",
+        "native.fs.write",
+        "native.history.read",
+        "native.history.search",
+        "native.shell.run",
+        "skill.preview",
+        "skill.recommend"
+      ],
+      "messages": [
+        {
+          "content": "请核对上次决策的原始依据。",
+          "role": "user"
+        },
+        {
+          "content": "{\"blocked_sources\":[],\"complete\":false,\"content_kind\":\"history_evidence\",\"hits\":[{\"anchor\":{\"event_id\":\"aadfa619-bb26-45ee-a1df-3d521129affe\",\"sequence_no\":2,\"session_id\":\"<SESSION_2>\",\"source_digest\":\"e8ac315071cb98dbe845c7a348dd5ac61959f2ffc8df9707e6c9fafcc986fd4b\"},\"end_byte\":75,\"excerpt\":\"decision-sentinel：因为需要离线核对原文，决定采用方案A。\",\"lineage\":\"unknown\",\"message_id\":\"history:aadfa619-bb26-45ee-a1df-3d521129affe\",\"provenance\":\"recorded_turn\",\"recorded_at\":\"2026-10-31T00:57:50.2400299Z\",\"reference\":\"1164cb16-8053-4d35-a81f-42f66d739d87\",\"role\":\"user\",\"source_bytes\":75,\"start_byte\":0}],\"incomplete_reason\":\"history.index_lag\",\"indexed_through\":2,\"next_cursor\":null}",
+          "role": "tool",
+          "tool_call_id": "7a7d77b4-5526-4661-b5c3-5fdb0b86aa23"
+        },
+        {
+          "content": "{\"content_kind\":\"history_evidence\",\"messages\":[{\"anchor\":{\"event_id\":\"aadfa619-bb26-45ee-a1df-3d521129affe\",\"sequence_no\":2,\"session_id\":\"<SESSION_2>\",\"source_digest\":\"e8ac315071cb98dbe845c7a348dd5ac61959f2ffc8df9707e6c9fafcc986fd4b\"},\"end_byte\":75,\"excerpt\":\"decision-sentinel：因为需要离线核对原文，决定采用方案A。\",\"lineage\":\"unknown\",\"message_id\":\"history:aadfa619-bb26-45ee-a1df-3d521129affe\",\"provenance\":\"recorded_turn\",\"recorded_at\":\"2026-10-31T00:57:50.2400299Z\",\"role\":\"user\",\"source_bytes\":75,\"start_byte\":0}],\"next_cursor\":null,\"truncated\":false,\"unavailable_count\":0,\"unavailable_sources\":[]}",
+          "role": "tool",
+          "tool_call_id": "f464704e-6542-434f-badc-86d511fc80a5"
+        },
+        {
+          "content": "请查阅知识库并核对完整原文。",
+          "role": "user"
+        },
+        {
+          "content": "{\"diagnostics\":{\"backend_diagnostics\":[{\"backend_id\":\"docs\",\"candidate_count\":1,\"latency_bucket\":\"Under10Ms\",\"reason_code\":\"SearchReady\",\"selected_count\":1,\"state\":\"Ready\"}],\"candidate_count\":1,\"citation_count\":1,\"configured_backend_count\":1,\"deduplicated_count\":0,\"degraded_backend_count\":0,\"latency_bucket\":\"Under10Ms\",\"ready_backend_count\":1,\"reason_code\":\"SearchReady\",\"selected_backend_count\":1,\"selected_hit_count\":1,\"state\":\"Ready\",\"timeout_backend_count\":0,\"truncated\":false,\"zero_match_backend_count\":0},\"hits\":[{\"citation\":{\"reference\":{\"backend_id\":\"docs\",\"chunk_id\":\"chunk-0001\",\"content_digest\":\"5a86fef01a1a2a432ab5d5ff03bbe0b86a55219491445ea6dd547f931badd47d\",\"document_id\":\"doc-dc0dbe13416a77d17f112b7668fb77ba\",\"source_id\":\"fs-dc0dbe13416a77d17f112b7668fb77ba\",\"uri\":\"knowledge://docs/guide.md#chunk-0001\"},\"title\":\"guide\"},\"excerpt\":\"知识库的完整资料必须回读原文。\",\"freshness\":{\"updated_at\":[2026,304,0,58,3,492194500,0,0,0]},\"metadata\":{\"relative_path\":\"guide.md\"},\"reference_id\":\"6841493c-3ac2-453a-8b42-89582631b20b\",\"relevance\":{\"backend_rank\":1,\"score_millis\":null}}],\"partial_reason\":null,\"search_id\":\"1e04758b-c7dd-471a-955f-2d11b79bcace\",\"state\":\"ready\",\"truncated\":false}",
+          "role": "tool",
+          "tool_call_id": "rehearsal-knowledge-0"
+        },
+        {
+          "content": "{\"citation\":{\"reference\":{\"backend_id\":\"docs\",\"chunk_id\":\"chunk-0001\",\"content_digest\":\"5a86fef01a1a2a432ab5d5ff03bbe0b86a55219491445ea6dd547f931badd47d\",\"document_id\":\"doc-dc0dbe13416a77d17f112b7668fb77ba\",\"source_id\":\"fs-dc0dbe13416a77d17f112b7668fb77ba\",\"uri\":\"knowledge://docs/guide.md#chunk-0001\"},\"title\":\"guide\"},\"content\":\"知识库的完整资料必须回读原文。\\n\",\"content_truncated\":false,\"content_type\":\"text/markdown; charset=utf-8\",\"freshness\":{\"updated_at\":[2026,304,0,58,3,492194500,0,0,0]},\"metadata\":{\"relative_path\":\"guide.md\"},\"partial_reason\":null,\"returned_bytes\":46,\"state\":\"ready\"}",
+          "role": "tool",
+          "tool_call_id": "rehearsal-knowledge-1"
+        }
+      ]
+    }
+  ]
+}

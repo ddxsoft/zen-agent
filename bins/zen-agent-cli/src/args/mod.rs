@@ -91,6 +91,30 @@ pub enum KnowledgeCommand {
         #[arg(long)]
         json: bool,
     },
+    Feedback {
+        #[arg(long="session", value_parser=parse_non_blank)]
+        session_id: String,
+        #[arg(long, value_parser=parse_non_blank)]
+        search_id: String,
+        #[arg(long, value_parser=parse_non_blank)]
+        request_id: String,
+        #[arg(long, value_parser=["useful","not-useful","incorrect","outdated"])]
+        label: String,
+        #[arg(long, value_parser=parse_non_blank)]
+        source_id: Option<String>,
+        #[arg(long, value_parser=parse_non_blank, requires="source_id")]
+        content_version: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    UsageReport {
+        #[arg(long="session", value_parser=parse_non_blank)]
+        session_id: String,
+        #[arg(long,default_value_t=7,value_parser=clap::value_parser!(u8).range(1..=30))]
+        days: u8,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "data": {
+    "applied_skills": [],
+    "approval_request_id": "",
+    "approval_state": "",
+    "assistant_text": "已回读隔离资料 [source: 6841493c-3ac2-453a-8b42-89582631b20b]。",
+    "background_job_id": "",
+    "background_state": "",
+    "session_id": "<SESSION_1>",
+    "task_id": "bcd3cfdc-1aa9-41e6-8afa-e5d219f3968e",
+    "task_state": "COMPLETED",
+    "turn_id": "3be7b4a7-2314-4ce0-b719-7580ac5ccedc"
+  }
+}

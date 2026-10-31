@@ -20,6 +20,52 @@ use zen_agent_domain::{
 use zen_agent_ports::{ToolRegistryPort, ToolSpecQuery};
 
 #[tokio::test]
+async fn history_tools_are_default_disabled_with_strict_schemas_and_bounded_evidence() -> Result<()>
+{
+    let registry = StaticNativeToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git();
+    for (name, bytes, required) in [
+        ("native.history.search", 16384, "query"),
+        ("native.history.read", 32768, "reference"),
+    ] {
+        let spec = registry
+            .get_tool(name)
+            .await?
+            .expect("history tool registered");
+        assert_eq!(spec.availability, ToolAvailability::Disabled);
+        assert_eq!(spec.permission_level, ToolPermissionLevel::Read);
+        assert_eq!(spec.max_result_bytes, Some(bytes));
+        assert_eq!(spec.toolset, "history");
+        assert!(!spec.requires_approval_hint);
+        assert_eq!(
+            spec.default_compaction_rule,
+            "retrieval_bounded_passthrough"
+        );
+        let schema = zen_agent_adapters::native_tool_input_schema(name)?;
+        assert_eq!(schema, spec.input_schema);
+        assert!(schema.requires_field(required));
+        let raw = schema.raw_json_schema.unwrap();
+        assert_eq!(raw["additionalProperties"], false);
+        for forbidden in ["workspace_id", "owner", "root", "origin", "grant"] {
+            assert!(raw["properties"].get(forbidden).is_none());
+        }
+        let policy = zen_agent_domain::ContextReductionPolicy::default();
+        let evidence =
+            json!({"content_kind":"history_evidence", "text":"原文".repeat(1500)}).to_string();
+        let (_, _, output, _) =
+            zen_agent_adapters::reduce_tool_output_projection(name, &evidence, &policy)?;
+        assert_eq!(
+            output, evidence,
+            "history evidence must survive compaction intact"
+        );
+        let oversized = json!({"text":"x".repeat(bytes)}).to_string();
+        assert!(
+            zen_agent_adapters::reduce_tool_output_projection(name, &oversized, &policy).is_err()
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn skill_discovery_specs_are_registered_default_off_and_test_gated() -> Result<()> {
     let disabled = StaticToolRegistry::for_v0_17_m2_with_skill_discovery(false);
     let recommend = disabled
@@ -262,11 +308,23 @@ async fn static_registry_lists_canonical_p4_m3_tools() -> Result<()> {
             "native.web.fetch",
             "knowledge.search",
             "knowledge.fetch",
+            "native.history.search",
+            "native.history.read",
+            "knowledge.feedback",
+            "knowledge.usage_report",
             "legacy.echo",
         ]
     );
     assert_eq!(tools[0].execution_mode.as_str(), "NATIVE");
-    assert_eq!(tools[11].execution_mode.as_str(), "LEGACY_COMPAT");
+    assert_eq!(
+        tools
+            .iter()
+            .find(|tool| tool.name == "legacy.echo")
+            .unwrap()
+            .execution_mode
+            .as_str(),
+        "LEGACY_COMPAT"
+    );
 
     let fs_read = registry.get_tool("native.fs.read").await?.expect("fs read");
     assert!(fs_read.input_schema.requires_field("path"));
@@ -575,7 +633,7 @@ async fn static_registry_filters_by_metadata_query_fields() -> Result<()> {
     let visible = registry
         .list_tools(ToolSpecQuery::all().with_scope(ToolScope::ModelVisible))
         .await?;
-    assert_eq!(visible.len(), 12);
+    assert_eq!(visible.len(), 16);
 
     let available = registry
         .list_tools(ToolSpecQuery::all().with_availability(ToolAvailability::Available))
@@ -602,6 +660,10 @@ async fn static_registry_filters_by_metadata_query_fields() -> Result<()> {
             "native.web.fetch",
             "knowledge.search",
             "knowledge.fetch",
+            "native.history.search",
+            "native.history.read",
+            "knowledge.feedback",
+            "knowledge.usage_report",
         ]
     );
     Ok(())
@@ -631,6 +693,10 @@ async fn high_frequency_query_behavior_is_unchanged() -> Result<()> {
             "native.web.fetch",
             "knowledge.search",
             "knowledge.fetch",
+            "native.history.search",
+            "native.history.read",
+            "knowledge.feedback",
+            "knowledge.usage_report",
         ]
     );
     Ok(())
@@ -661,6 +727,10 @@ async fn static_native_and_legacy_sources_are_separate_queryable_registries() ->
             "native.web.fetch",
             "knowledge.search",
             "knowledge.fetch",
+            "native.history.search",
+            "native.history.read",
+            "knowledge.feedback",
+            "knowledge.usage_report",
         ]
     );
 
@@ -702,6 +772,10 @@ async fn composite_registry_merges_static_native_and_legacy_sources() -> Result<
             "native.web.fetch",
             "knowledge.search",
             "knowledge.fetch",
+            "native.history.search",
+            "native.history.read",
+            "knowledge.feedback",
+            "knowledge.usage_report",
             "legacy.echo",
         ]
     );
@@ -753,6 +827,10 @@ async fn composite_registry_preserves_metadata_query_behavior() -> Result<()> {
             "native.web.fetch",
             "knowledge.search",
             "knowledge.fetch",
+            "native.history.search",
+            "native.history.read",
+            "knowledge.feedback",
+            "knowledge.usage_report",
         ]
     );
     Ok(())
@@ -852,7 +930,7 @@ async fn composite_registry_merges_mcp_source_with_static_sources() -> Result<()
 
     let tools = registry.list_tools(ToolSpecQuery::all()).await?;
 
-    assert_eq!(tools.len(), 13);
+    assert_eq!(tools.len(), 17);
     assert!(tools.iter().any(|tool| tool.name == "mcp.docs.search_docs"));
     assert!(registry.list_conflicts().await?.is_empty());
     Ok(())

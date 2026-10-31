@@ -1,0 +1,11 @@
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+    Finished `test` profile [unoptimized] target(s) in 2.37s
+     Running tests\v0223_query_quality.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_query_quality-57909785a90ebcf1.exe)
+
+running 1 test
+test development_file_and_history_queries_use_original_sources ... dev file: 26/30 Hit@5 (diagnostic, no holdout tuning)
+dev history: 13/30 Hit@5 (diagnostic, no holdout tuning)
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+

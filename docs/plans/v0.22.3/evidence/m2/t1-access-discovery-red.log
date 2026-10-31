@@ -1,0 +1,104 @@
+   Compiling zen-agent-ports v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-ports)
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+   Compiling zen-agent-channel-composition v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-channel-composition)
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+warning: field `canonical_root` is never read
+  --> crates\zen-agent-app\src\history\access.rs:13:5
+   |
+11 | pub(crate) struct HistoryTurnGrant {
+   |                   ---------------- field in this struct
+12 |     owner: RetrievalOwner,
+13 |     canonical_root: PathBuf,
+   |     ^^^^^^^^^^^^^^
+   |
+   = note: `HistoryTurnGrant` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `ensure_context` is never used
+  --> crates\zen-agent-app\src\history\access.rs:32:19
+   |
+17 | impl HistoryTurnGrant {
+   | --------------------- method in this implementation
+...
+32 |     pub(crate) fn ensure_context(&self, turn: &TurnExecutionContext) -> Result<()> {
+   |                   ^^^^^^^^^^^^^^
+
+warning: struct `HistoryAccessService` is never constructed
+  --> crates\zen-agent-app\src\history\access.rs:41:19
+   |
+41 | pub(crate) struct HistoryAccessService {
+   |                   ^^^^^^^^^^^^^^^^^^^^
+
+warning: associated items `new`, `resolve`, and `validate_caller` are never used
+  --> crates\zen-agent-app\src\history\access.rs:46:19
+   |
+45 | impl HistoryAccessService {
+   | ------------------------- associated items in this implementation
+46 |     pub(crate) fn new(sessions: Arc<dyn SessionStorePort>) -> Self { Self { sessions } }
+   |                   ^^^
+47 |
+48 |     pub(crate) async fn resolve(&self, grant: &HistoryTurnGrant) -> Result<HistoryAccessScope> {
+   |                         ^^^^^^^
+...
+93 |     async fn validate_caller(&self, grant: &HistoryTurnGrant) -> Result<()> {
+   |              ^^^^^^^^^^^^^^^
+
+warning: function `digest_field` is never used
+   --> crates\zen-agent-app\src\history\access.rs:108:4
+    |
+108 | fn digest_field(digest: &mut Sha256, field: &[u8]) {
+    |    ^^^^^^^^^^^^
+
+warning: method `history_grant` is never used
+   --> crates\zen-agent-app\src\session\cancellation.rs:143:19
+    |
+130 | impl TurnExecutionContext {
+    | ------------------------- method in this implementation
+...
+143 |     pub(crate) fn history_grant(&self) -> Option<&crate::history::access::HistoryTurnGrant> {
+    |                   ^^^^^^^^^^^^^
+
+warning: `zen-agent-app` (lib) generated 6 warnings
+    Finished `test` profile [unoptimized] target(s) in 1m 29s
+     Running tests\v0223_history_access.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_history_access-28368dbc80189d58.exe)
+
+running 14 tests
+test abandoned_and_cancelled_turns_revoke_grants ... ok
+test authority_tightening_changes_scope_and_revokes_caller ... FAILED
+test grant_cannot_outlive_turn_or_move_to_another_task ... FAILED
+test local_scope_filters_workspace_roots_and_restricted_targets ... FAILED
+test persisted_local_capability_does_not_create_current_ingress ... ok
+test root_or_workspace_rebinding_denies_existing_grant ... ok
+test scope_paginates_past_operator_list_limit_and_rejects_overflow ... FAILED
+test turn_cancellation::tests::cancel_input_bounds_request_id_and_sanitizes_reason ... ok
+test turn_cancellation::tests::clear_session_allows_register_after_turn_busy ... ok
+test turn_cancellation::tests::duplicate_cancel_request_is_stable_and_second_request_is_already_cancelling ... ok
+test turn_cancellation::tests::phase_guard_delays_quiescence_until_drop ... ok
+test turn_cancellation::tests::registry_enforces_one_active_turn_per_session ... ok
+test turn_cancellation::tests::terminal_cache_is_bounded_and_preserves_late_cancel_metadata ... ok
+test turn_cancellation::tests::wrong_session_binding_does_not_cancel_the_real_turn ... ok
+
+failures:
+
+---- authority_tightening_changes_scope_and_revokes_caller stdout ----
+Error: history.scope_discovery_unavailable
+
+---- grant_cannot_outlive_turn_or_move_to_another_task stdout ----
+Error: history.scope_discovery_unavailable
+
+---- local_scope_filters_workspace_roots_and_restricted_targets stdout ----
+Error: history.scope_discovery_unavailable
+
+---- scope_paginates_past_operator_list_limit_and_rejects_overflow stdout ----
+Error: history.scope_discovery_unavailable
+
+
+failures:
+    authority_tightening_changes_scope_and_revokes_caller
+    grant_cannot_outlive_turn_or_move_to_another_task
+    local_scope_filters_workspace_roots_and_restricted_targets
+    scope_paginates_past_operator_list_limit_and_rejects_overflow
+
+test result: FAILED. 10 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.15s
+
+error: test failed, to rerun pass `-p zen-agent-app --test v0223_history_access`

@@ -1,0 +1,20 @@
+    Finished `test` profile [unoptimized] target(s) in 0.58s
+     Running tests\v0223_history_store.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_history_store-96a7fe5a92cff6ad.exe)
+
+running 1 test
+
+thread 'search_tests::history_natural_chinese_question_recalls_contiguous_terms' (8788) panicked at crates\zen-agent-adapters\tests\support\v0223_history_search.rs:35:9:
+assertion `left == right` failed: 为什么要缩短数据库事务？: []
+  left: 0
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test search_tests::history_natural_chinese_question_recalls_contiguous_terms ... FAILED
+
+failures:
+
+failures:
+    search_tests::history_natural_chinese_question_recalls_contiguous_terms
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.22s
+
+error: test failed, to rerun pass `-p zen-agent-adapters --test v0223_history_store`

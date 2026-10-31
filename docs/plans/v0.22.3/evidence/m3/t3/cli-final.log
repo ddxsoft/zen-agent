@@ -1,0 +1,32 @@
+   Compiling zen-agent-cli v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-cli)
+    Finished `test` profile [unoptimized] target(s) in 3.50s
+     Running tests\cli_help_snapshot.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\cli_help_snapshot-8d4d94f361e0acf7.exe)
+
+running 6 tests
+test canonical_action_help_matrix_is_non_empty_and_usage_classified ... ok
+test capture_v0_18_4_help_snapshots ... ignored, set ZEN_UPDATE_FIXTURES=1 to refresh v0.18.4 help snapshots
+test malformed_canonical_paths_stop_at_clap ... ok
+test removed_root_paths_are_absent_from_parser_and_help ... ok
+test root_and_domain_help_match_approved_snapshots ... ok
+test root_help_exposes_only_the_canonical_surface ... ok
+
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.76s
+
+     Running tests\knowledge_smoke.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\knowledge_smoke-477dd064c35b0bff.exe)
+
+running 4 tests
+test embedded_service_commands_use_typed_client_with_stable_results ... ok
+test human_renderers_cover_no_config_states_and_invalid_config ... ok
+test inspect_check_and_json_renderers_are_bounded_sanitized_and_typed ... ok
+test search_renderer_preserves_order_identity_unicode_and_zero_match ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+
+     Running tests\v0223_feedback_commands.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_feedback_commands-bdf15a945b312a9f.exe)
+
+running 3 tests
+test feedback_and_usage_have_explicit_authority_free_cli_flags ... ok
+test missing_correctness_version_is_rejected_by_real_cli_without_connecting ... ok
+test real_cli_feedback_and_report_emit_typed_json ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s

@@ -1,0 +1,9 @@
+    Finished `test` profile [unoptimized] target(s) in 0.60s
+     Running tests\v0223_retrieval_eval.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_retrieval_eval-11618eea1aebd657.exe)
+
+running 1 test
+test history_eval::history_frozen_holdout_80_actual_sqlite_search ... {"answerable":60,"answerable_hit_at_5":0.23333333333333334,"answerable_ndcg_at_5":0.20833333333333334,"cases":80,"corpus_sha256":"3d5efe5aa8641b8c9ecc4e57c0d57dbdb35e9559d4b6f07e79e76f2be8a12132","critical_exact_misses":["holdout-history-h_sqlite-q3","holdout-history-h_local-q3","holdout-history-h_small-q3","holdout-history-h_defer-q3","holdout-history-h_version-q3","holdout-history-h_labels-q3","holdout-history-h_digest-q3","holdout-history-h_cancel-q3","holdout-history-h_limit-q3","holdout-history-h_scope-q3","holdout-history-h_generation-q3","holdout-history-h_source-q3","holdout-history-h_off-q3","holdout-history-h_fault-q3","holdout-history-h_lock-q3"],"lexical_revision":2,"model_answers_evaluated":false,"product_qualified":false,"stage":"sqlite_retrieval_only","unanswerable":20,"unanswerable_nonempty_results":10}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.31s
+

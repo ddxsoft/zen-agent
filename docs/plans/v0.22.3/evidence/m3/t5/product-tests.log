@@ -1,0 +1,51 @@
+   Compiling zen-agent-service v0.20.0-alpha.1 (<REPO_ROOT>\bins\zen-agent-service)
+    Finished `test` profile [unoptimized] target(s) in 5.12s
+     Running tests\v0223_history_product.rs (<BUILD_ROOT>/build\debug\deps\v0223_history_product-57f124cae5368015.exe)
+
+running 7 tests
+test history_product_empty_search_returns_no_evidence_without_invented_reasons ... ok
+test history_product_legacy_profile_keeps_tools_disabled ... ok
+test history_product_missing_reason_preserves_only_original_evidence ... ok
+test history_product_permission_tightening_invalidates_previously_issued_reference ... ok
+test history_product_real_grpc_search_read_feeds_original_evidence_to_next_model_request ... ok
+test history_product_required_audit_failures_prevent_evidence_delivery ... ok
+test history_product_restricted_session_hides_tools ... history tools hidden for persisted restriction RemoteHttp; real loopback model request
+history tools hidden for persisted restriction RemoteSse; real loopback model request
+history tools hidden for persisted restriction Acp; real loopback model request
+history tools hidden for persisted restriction Channel; real loopback model request
+history tools hidden for persisted restriction Scheduler; real loopback model request
+ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.96s
+
+     Running tests\v0223_knowledge_feedback_product.rs (<BUILD_ROOT>/build\debug\deps\v0223_knowledge_feedback_product-dd86f73d3d94a2a6.exe)
+
+running 6 tests
+test actual_model_observation_and_local_user_feedback_remain_separate_across_versions ... ok
+test disabled_feedback_collects_nothing_and_explicit_entries_return_error ... ok
+test explicit_write_failure_returns_error_without_adding_feedback_rows ... ok
+test failed_diagnostics_preserve_retrieval_and_final_answer_with_visible_drops ... ok
+test model_cannot_forge_user_origin_and_cross_session_user_feedback_is_rejected ... ok
+test user_rpc_checks_version_idempotency_and_current_session_authority ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.57s
+
+     Running tests\v0223_memory_product.rs (<BUILD_ROOT>/build\debug\deps\v0223_memory_product-734a157c1bbadcba.exe)
+
+running 5 tests
+test semantic_product_admissions_require_matching_identity_and_explicit_operator ... ok
+test semantic_product_legacy_profile_starts_disabled ... ok
+test semantic_product_live_builds_and_stops_real_native_worker ... ok
+test semantic_product_missing_model_stays_available_without_download ... ok
+test semantic_product_real_recall_retains_gates_and_shares_auto_on_demand_index ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.02s
+
+     Running tests\v0223_retrieval_product.rs (<BUILD_ROOT>/build\debug\deps\v0223_retrieval_product-45f9feb34689bd38.exe)
+
+running 2 tests
+test migration::migration_actual_baseline_binary_upgrade_restart_ready_disable_and_reopen ... ok
+test product_all_three_features_real_local_model_and_rpc_tool_chain ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.68s
+

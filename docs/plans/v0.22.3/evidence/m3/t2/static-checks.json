@@ -1,0 +1,10 @@
+{
+  "rustfmt_checked_files": 81,
+  "rustfmt_passed": true,
+  "git_diff_check_passed": true,
+  "branch": "master",
+  "head": "2b690ca18cd519b19d2f721742e170f1bc80214a",
+  "cargo_version": "0.20.0-alpha.1",
+  "history_enabled_unchanged": true,
+  "feedback_configuration_added": false
+}

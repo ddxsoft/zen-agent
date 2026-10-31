@@ -103,6 +103,7 @@ fn search_value(
     count: usize,
     blocked: usize,
     reasons: &[String],
+    search_id: Option<&str>,
 ) -> Result<Value, RetrievalError> {
     let mut hits = serde_json::to_value(&r.hits[..count]).map_err(|_| response_limit())?;
     for h in hits.as_array_mut().ok_or_else(response_limit)? {
@@ -131,6 +132,9 @@ fn search_value(
         }
     };
     let mut value = json!({"hits":hits,"state":state,"diagnostics":r.diagnostics,"truncated":truncated,"partial_reason":if output {Some("output_limit")}else if blocked>0 {Some("content_blocked")}else if truncated {Some("source_limit")}else{None}});
+    if let Some(id) = search_id {
+        value["search_id"] = json!(id);
+    }
     if blocked > 0 {
         value["guard_blocked_count"] = json!(blocked);
         value["guard_reason_codes"] = json!(reasons);
@@ -144,7 +148,7 @@ pub fn project_knowledge_search(
     budget: usize,
     now: OffsetDateTime,
 ) -> Result<PreparedKnowledgeProjection, RetrievalError> {
-    project_knowledge_search_with_guard(store, scope, result, budget, now, 0, &[])
+    project_knowledge_search_with_guard(store, scope, result, budget, now, 0, &[], None)
 }
 pub(crate) fn project_knowledge_search_with_guard(
     store: &KnowledgeReferenceStore,
@@ -154,12 +158,13 @@ pub(crate) fn project_knowledge_search_with_guard(
     now: OffsetDateTime,
     blocked: usize,
     reasons: &[String],
+    search_id: Option<&str>,
 ) -> Result<PreparedKnowledgeProjection, RetrievalError> {
     validate_output_bytes(budget)?;
     validate_hits(result)?;
     let mut count = 0;
     for n in 1..=result.hits.len() {
-        if size(&search_value(result, n, blocked, reasons)?)? > budget {
+        if size(&search_value(result, n, blocked, reasons, search_id)?)? > budget {
             break;
         }
         count = n;
@@ -167,7 +172,7 @@ pub(crate) fn project_knowledge_search_with_guard(
     if count == 0 && !result.hits.is_empty() {
         return Err(small());
     }
-    let mut value = search_value(result, count, blocked, reasons)?;
+    let mut value = search_value(result, count, blocked, reasons, search_id)?;
     if size(&value)? > budget {
         return Err(small());
     }

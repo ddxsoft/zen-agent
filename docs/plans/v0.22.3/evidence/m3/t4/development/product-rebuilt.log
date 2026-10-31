@@ -1,0 +1,41 @@
+   Compiling zen-agent-domain v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-domain)
+   Compiling zen-agent-core v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-core)
+   Compiling zen-agent-ports v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-ports)
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+   Compiling zen-agent-channel-composition v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-channel-composition)
+   Compiling zen-agent-client v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-client)
+error[E0422]: cannot find struct, variant or union type `RecordKnowledgeFeedbackRequest` in module `wire`
+   --> crates\zen-agent-client\src\knowledge_feedback.rs:105:42
+    |
+105 |         .record_knowledge_feedback(wire::RecordKnowledgeFeedbackRequest {
+    |                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not found in `wire`
+
+error[E0422]: cannot find struct, variant or union type `GetKnowledgeUsageRequest` in module `wire`
+   --> crates\zen-agent-client\src\knowledge_feedback.rs:136:36
+    |
+136 |         .get_knowledge_usage(wire::GetKnowledgeUsageRequest {
+    |                                    ^^^^^^^^^^^^^^^^^^^^^^^^ not found in `wire`
+
+error[E0599]: no method named `record_knowledge_feedback` found for struct `KnowledgeControlClient<T>` in the current scope
+   --> crates\zen-agent-client\src\knowledge_feedback.rs:105:10
+    |
+104 |       let receipt = KnowledgeControlClient::new(channel)
+    |  ___________________-
+105 | |         .record_knowledge_feedback(wire::RecordKnowledgeFeedbackRequest {
+    | |         -^^^^^^^^^^^^^^^^^^^^^^^^^ method not found in `KnowledgeControlClient<Channel>`
+    | |_________|
+    |
+
+error[E0599]: no method named `get_knowledge_usage` found for struct `KnowledgeControlClient<T>` in the current scope
+   --> crates\zen-agent-client\src\knowledge_feedback.rs:136:10
+    |
+135 |       let report = KnowledgeControlClient::new(channel)
+    |  __________________-
+136 | |         .get_knowledge_usage(wire::GetKnowledgeUsageRequest {
+    | |         -^^^^^^^^^^^^^^^^^^^ method not found in `KnowledgeControlClient<Channel>`
+    | |_________|
+    |
+
+Some errors have detailed explanations: E0422, E0599.
+For more information about an error, try `rustc --explain E0422`.
+error: could not compile `zen-agent-client` (lib) due to 4 previous errors

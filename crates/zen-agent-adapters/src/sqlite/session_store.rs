@@ -13,6 +13,22 @@ use super::SqliteRuntimeStateStore;
 
 #[async_trait]
 impl SessionStorePort for SqliteRuntimeStateStore {
+    async fn list_history_session_candidates(
+        &self,
+        workspace_id: &str,
+        after: Option<&SessionId>,
+        limit: u16,
+    ) -> Result<Vec<SessionRecord>> {
+        anyhow::ensure!(
+            (1..=128).contains(&limit),
+            "history.invalid_scope_page_limit"
+        );
+        let rows = sqlx::query("SELECT session_id,workspace_id,lifecycle_state,created_at,updated_at,authorization_root,working_directory FROM sessions WHERE workspace_id=?1 AND session_id>?2 ORDER BY session_id LIMIT ?3")
+            .bind(workspace_id).bind(after.map(|id| id.0.to_string()).unwrap_or_default())
+            .bind(i64::from(limit)).fetch_all(&self.pool).await?;
+        rows.into_iter().map(map_session_row).collect()
+    }
+
     async fn session_authority_restriction(
         &self,
         session_id: &SessionId,

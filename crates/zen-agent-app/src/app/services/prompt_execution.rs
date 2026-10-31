@@ -241,6 +241,9 @@ impl PromptExecutionEngine {
             let task_id = zen_agent_domain::TaskId(Uuid::new_v4());
             let context =
                 executor.register_foreground_turn(&session.session_id, &turn_id, &task_id)?;
+            context
+                .bind_history_ingress(&session, &prepared_session.ingress)
+                .await;
             Some((task_id, context))
         };
         let cleanup_context = reserved_foreground
@@ -689,6 +692,7 @@ impl PromptExecutionEngine {
         let started = ModelCallStartService::prepare_model_call_start(
             executor,
             ModelCallStartInput {
+                turn_context: turn_context.clone(),
                 session: session.clone(),
                 executing_task: executing_task.clone(),
                 prompt_mode,

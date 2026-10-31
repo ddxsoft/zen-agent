@@ -1,0 +1,147 @@
+   Compiling windows-sys v0.61.2
+   Compiling mio v1.2.1
+   Compiling socket2 v0.6.4
+   Compiling tokio v1.52.3
+   Compiling zerocopy v0.8.50
+   Compiling zerocopy-derive v0.8.50
+   Compiling libc v0.2.186
+   Compiling winapi-util v0.1.11
+   Compiling same-file v1.0.6
+   Compiling walkdir v2.5.0
+   Compiling tokio-util v0.7.18
+   Compiling ppv-lite86 v0.2.21
+   Compiling h2 v0.4.14
+   Compiling hyper v1.10.1
+   Compiling hyper-util v0.1.20
+   Compiling gix-features v0.50.0
+   Compiling tower v0.5.3
+   Compiling rand_chacha v0.3.1
+   Compiling tokio-stream v0.1.18
+   Compiling rand v0.8.6
+   Compiling gix-hash v0.27.0
+   Compiling winapi v0.3.9
+   Compiling gix-hashtable v0.17.0
+   Compiling axum v0.7.9
+   Compiling gix-object v0.65.0
+   Compiling gix-fs v0.23.0
+   Compiling tempfile v3.27.0
+   Compiling gix-tempfile v25.0.0
+   Compiling tokio-rustls v0.26.4
+   Compiling ahash v0.8.12
+   Compiling tower v0.4.13
+   Compiling hyper-timeout v0.5.2
+   Compiling gix-commitgraph v0.40.0
+   Compiling anstyle-wincon v3.0.11
+   Compiling tonic v0.12.3
+   Compiling hyper-rustls v0.27.9
+   Compiling gix-lock v25.0.0
+   Compiling tower-http v0.6.11
+   Compiling anstyle-query v1.1.5
+   Compiling anstream v1.0.0
+   Compiling sqlx-core v0.8.6
+   Compiling rand_chacha v0.9.0
+   Compiling reqwest v0.12.28
+   Compiling zen-agent-proto v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-proto)
+   Compiling gix-revwalk v0.36.0
+   Compiling num-bigint-dig v0.8.6
+   Compiling jsonschema-value v0.60.1
+   Compiling clap_builder v4.6.0
+   Compiling referencing v0.60.1
+   Compiling windows-native-keyring-store v1.1.0
+   Compiling sqlx-sqlite v0.8.6
+   Compiling rsa v0.9.10
+   Compiling gix-traverse v0.62.0
+   Compiling onig v6.5.3
+   Compiling rand v0.9.4
+   Compiling gix-ref v0.68.0
+   Compiling crossterm_winapi v0.9.1
+   Compiling zen-agent-ports v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-ports)
+   Compiling gix-glob v0.28.0
+   Compiling gix-sec v0.15.0
+   Compiling zen-agent-sandbox-protocol v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-sandbox-protocol)
+   Compiling jsonschema v0.60.0
+   Compiling gix-config v0.61.0
+   Compiling tokenizers v0.22.2
+   Compiling clap v4.6.1
+   Compiling gix-index v0.56.0
+   Compiling zen-agent-sandbox-init v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-sandbox-init)
+   Compiling crossterm v0.28.1
+   Compiling jsonwebtoken v11.1.0
+   Compiling sqlx v0.8.6
+   Compiling keyring v4.1.2
+   Compiling zen-agent-client v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-client)
+   Compiling ratatui v0.29.0
+   Compiling syntect v5.3.0
+   Compiling zen-agent-presentation v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-presentation)
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+   Compiling taiyi-llm-reliable v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+   Compiling cfg_aliases v0.1.1
+   Compiling nix v0.28.0
+   Compiling zen-agent-channel-composition v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-channel-composition)
+   Compiling zen-agent-tui-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-tui-app)
+   Compiling half v2.7.1
+   Compiling home v0.5.12
+   Compiling winreg v0.10.1
+   Compiling plotters-backend v0.3.7
+   Compiling ciborium-io v0.2.2
+   Compiling ciborium-ll v0.2.2
+   Compiling plotters-svg v0.3.7
+   Compiling rustyline v14.0.0
+   Compiling zen-agent-tui v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-tui)
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+   Compiling taiyi-llm-config v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+   Compiling taiyi-llm-catalog v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+   Compiling clap_complete v4.6.7
+   Compiling taiyi-llm-adapters v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+   Compiling itertools v0.10.5
+   Compiling nu-ansi-term v0.50.3
+   Compiling cast v0.3.0
+   Compiling criterion-plot v0.5.0
+   Compiling tracing-subscriber v0.3.23
+   Compiling zen-agent-llm-bridge v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-llm-bridge)
+   Compiling zen-agent-cli v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-cli)
+   Compiling quote v1.0.45
+   Compiling zen-agent-http v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-http)
+   Compiling plotters v0.3.7
+   Compiling ciborium v0.2.2
+   Compiling filedescriptor v0.8.3
+   Compiling shared_library v0.1.9
+   Compiling tinytemplate v1.2.1
+   Compiling is-terminal v0.4.17
+   Compiling serial2 v0.2.38
+   Compiling oorandom v11.1.5
+   Compiling anes v0.1.6
+   Compiling shell-words v1.1.1
+   Compiling downcast-rs v1.2.1
+   Compiling portable-pty v0.9.0
+   Compiling criterion v0.5.1
+   Compiling zen-agent-service v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-service)
+   Compiling syn v2.0.117
+    Finished `test` profile [unoptimized] target(s) in 4m 52s
+     Running tests\cli_help_snapshot.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\cli_help_snapshot-8d4d94f361e0acf7.exe)
+
+running 6 tests
+test canonical_action_help_matrix_is_non_empty_and_usage_classified ... ok
+test capture_v0_18_4_help_snapshots ... ignored, set ZEN_UPDATE_FIXTURES=1 to refresh v0.18.4 help snapshots
+test malformed_canonical_paths_stop_at_clap ... ok
+test removed_root_paths_are_absent_from_parser_and_help ... ok
+test root_and_domain_help_match_approved_snapshots ... FAILED
+test root_help_exposes_only_the_canonical_surface ... ok
+
+failures:
+
+---- root_and_domain_help_match_approved_snapshots stdout ----
+
+thread 'root_and_domain_help_match_approved_snapshots' (42204) panicked at bins\zen-agent-cli\tests\cli_help_snapshot.rs:142:9:
+assertion `left == right` failed: help snapshot drifted for knowledge
+  left: "Usage: zen.exe knowledge [OPTIONS] <COMMAND>\n\nCommands:\n  list          \n  inspect       \n  check         \n  search        \n  feedback      \n  usage-report  \n  help          Print this message or the help of the given subcommand(s)\n\nOptions:\n      --output <OUTPUT>  [possible values: human, plain, json, jsonl, quiet]\n      --color <COLOR>    [default: auto] [possible values: auto, always, never]\n  -h, --help             Print help\n"
+ right: "Usage: zen.exe knowledge [OPTIONS] <COMMAND>\n\nCommands:\n  list     \n  inspect  \n  check    \n  search   \n  help     Print this message or the help of the given subcommand(s)\n\nOptions:\n      --output <OUTPUT>  [possible values: human, plain, json, jsonl, quiet]\n      --color <COLOR>    [default: auto] [possible values: auto, always, never]\n  -h, --help             Print help\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    root_and_domain_help_match_approved_snapshots
+
+test result: FAILED. 4 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.30s
+
+error: test failed, to rerun pass `-p zen-agent-cli --test cli_help_snapshot`

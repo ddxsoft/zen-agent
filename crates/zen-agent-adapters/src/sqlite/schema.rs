@@ -21,6 +21,11 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     ensure_column(pool, "sessions", "authorization_root", "TEXT").await?;
     ensure_column(pool, "sessions", "working_directory", "TEXT").await?;
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS ix_sessions_history_scope ON sessions(workspace_id,session_id)",
+    )
+    .execute(pool)
+    .await?;
     // Existing sessions lack trustworthy historical ingress evidence: once-only.
     ensure_column(
         pool,
@@ -70,6 +75,9 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     )
     .execute(pool)
     .await?;
+
+    super::history_schema::apply(pool).await?;
+    super::knowledge_feedback_schema::apply(pool).await?;
 
     sqlx::query(
         r#"

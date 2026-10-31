@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "data": {
+    "agent_observations": 0,
+    "cited": 1,
+    "consumed": 1,
+    "days": 7,
+    "dropped_count": 0,
+    "dropped_count_complete": true,
+    "fetch_failed": 0,
+    "fetched": 1,
+    "no_results": 0,
+    "sample_count": 5,
+    "search_failed": 0,
+    "searches": 1,
+    "sources": [
+      {
+        "agent_observations": 0,
+        "cited": 1,
+        "consumed": 1,
+        "content_version": "5a86fef01a1a2a432ab5d5ff03bbe0b86a55219491445ea6dd547f931badd47d",
+        "fetched": 1,
+        "sample_count": 4,
+        "source_id": "fs-dc0dbe13416a77d17f112b7668fb77ba",
+        "user_incorrect": 0,
+        "user_outdated": 0
+      }
+    ],
+    "sources_truncated": false,
+    "user_incorrect": 0,
+    "user_not_useful": 0,
+    "user_outdated": 0,
+    "user_useful": 1,
+    "window_end": "2026-10-31T00:58:17.2504633Z",
+    "window_start": "2026-10-24T00:58:17.2504633Z"
+  }
+}

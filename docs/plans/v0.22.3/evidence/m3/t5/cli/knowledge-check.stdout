@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "data": {
+    "backend_id": "docs",
+    "checked_at": "2026-10-31T00:58:16.4927389Z",
+    "failure_count": 0,
+    "inspected_count": 1,
+    "latency_bucket": "under_10_ms",
+    "readable_count": 1,
+    "reason_code": "knowledge.backend.check_ready",
+    "state": "ready"
+  }
+}

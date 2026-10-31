@@ -1,0 +1,316 @@
+{
+  "requirements": {
+    "ME01": [
+      "M0-T1",
+      "M1-T7",
+      "M3-T4"
+    ],
+    "ME02": [
+      "M0-T2",
+      "M2-T3"
+    ],
+    "ME03": [
+      "M0-T3",
+      "M1-T1",
+      "M1-T2",
+      "M1-T6",
+      "M1-T7"
+    ],
+    "ME04": [
+      "M1-T3",
+      "M1-T4",
+      "M1-T5"
+    ],
+    "ME05": [
+      "M1-T5",
+      "M1-T6",
+      "M1-T7"
+    ],
+    "ME06": [
+      "M2-T1",
+      "M2-T2",
+      "M2-T3",
+      "M2-T4",
+      "M2-T5"
+    ],
+    "ME07": [
+      "M2-T1",
+      "M2-T2",
+      "M2-T4",
+      "M2-T5",
+      "M3-T4"
+    ],
+    "ME08": [
+      "M3-T1",
+      "M3-T2",
+      "M3-T3"
+    ],
+    "ME09": [
+      "M0-T1",
+      "M3-T1",
+      "M3-T3",
+      "M3-T4"
+    ],
+    "ME10": [
+      "M1-T3",
+      "M1-T6",
+      "M2-T5",
+      "M3-T4",
+      "M3-T5"
+    ]
+  },
+  "tasks": [
+    {
+      "task_id": "M0-T1",
+      "requirements": [
+        "ME01",
+        "ME09"
+      ],
+      "status": "stage accepted",
+      "guide_sections": [
+        "2",
+        "8"
+      ]
+    },
+    {
+      "task_id": "M0-T2",
+      "requirements": [
+        "ME02"
+      ],
+      "status": "stage accepted",
+      "guide_sections": [
+        "2",
+        "8"
+      ]
+    },
+    {
+      "task_id": "M0-T3",
+      "requirements": [
+        "ME03"
+      ],
+      "status": "stage accepted",
+      "guide_sections": [
+        "2",
+        "8"
+      ]
+    },
+    {
+      "task_id": "M1-T1",
+      "requirements": [
+        "ME03"
+      ],
+      "status": "engineering/directed verification complete",
+      "guide_sections": [
+        "2",
+        "3",
+        "6"
+      ]
+    },
+    {
+      "task_id": "M1-T2",
+      "requirements": [
+        "ME03"
+      ],
+      "status": "engineering/directed verification complete",
+      "guide_sections": [
+        "2",
+        "3",
+        "6"
+      ]
+    },
+    {
+      "task_id": "M1-T3",
+      "requirements": [
+        "ME04",
+        "ME10"
+      ],
+      "status": "engineering/directed verification complete",
+      "guide_sections": [
+        "2",
+        "3",
+        "6"
+      ]
+    },
+    {
+      "task_id": "M1-T4",
+      "requirements": [
+        "ME04"
+      ],
+      "status": "engineering/directed verification complete",
+      "guide_sections": [
+        "2",
+        "3",
+        "6"
+      ]
+    },
+    {
+      "task_id": "M1-T5",
+      "requirements": [
+        "ME04",
+        "ME05"
+      ],
+      "status": "engineering/directed verification complete",
+      "guide_sections": [
+        "2",
+        "3",
+        "6"
+      ]
+    },
+    {
+      "task_id": "M1-T6",
+      "requirements": [
+        "ME03",
+        "ME05",
+        "ME10"
+      ],
+      "status": "engineering/directed verification complete",
+      "guide_sections": [
+        "2",
+        "3",
+        "6"
+      ]
+    },
+    {
+      "task_id": "M1-T7",
+      "requirements": [
+        "ME01",
+        "ME03",
+        "ME05"
+      ],
+      "status": "engineering/directed verification complete",
+      "guide_sections": [
+        "2",
+        "3",
+        "6"
+      ]
+    },
+    {
+      "task_id": "M2-T1",
+      "requirements": [
+        "ME06",
+        "ME07"
+      ],
+      "status": "engineering verified; history quality incomplete",
+      "guide_sections": [
+        "4",
+        "6"
+      ]
+    },
+    {
+      "task_id": "M2-T2",
+      "requirements": [
+        "ME06",
+        "ME07"
+      ],
+      "status": "engineering verified; history quality incomplete",
+      "guide_sections": [
+        "4",
+        "6"
+      ]
+    },
+    {
+      "task_id": "M2-T3",
+      "requirements": [
+        "ME02",
+        "ME06"
+      ],
+      "status": "engineering verified; history quality incomplete",
+      "guide_sections": [
+        "4",
+        "6"
+      ]
+    },
+    {
+      "task_id": "M2-T4",
+      "requirements": [
+        "ME06",
+        "ME07"
+      ],
+      "status": "engineering verified; history quality incomplete",
+      "guide_sections": [
+        "4",
+        "6"
+      ]
+    },
+    {
+      "task_id": "M2-T5",
+      "requirements": [
+        "ME06",
+        "ME07",
+        "ME10"
+      ],
+      "status": "engineering verified; history quality incomplete",
+      "guide_sections": [
+        "4",
+        "6"
+      ]
+    },
+    {
+      "task_id": "M3-T1",
+      "requirements": [
+        "ME08",
+        "ME09"
+      ],
+      "status": "engineering/directed verification complete",
+      "guide_sections": [
+        "5",
+        "6"
+      ]
+    },
+    {
+      "task_id": "M3-T2",
+      "requirements": [
+        "ME08"
+      ],
+      "status": "engineering/directed verification complete",
+      "guide_sections": [
+        "5",
+        "6"
+      ]
+    },
+    {
+      "task_id": "M3-T3",
+      "requirements": [
+        "ME08",
+        "ME09"
+      ],
+      "status": "engineering/directed verification complete",
+      "guide_sections": [
+        "5",
+        "6"
+      ]
+    },
+    {
+      "task_id": "M3-T4",
+      "requirements": [
+        "ME01",
+        "ME07",
+        "ME09",
+        "ME10"
+      ],
+      "status": "automatic portion complete; overall unverified",
+      "guide_sections": [
+        "1",
+        "6",
+        "7",
+        "8"
+      ]
+    },
+    {
+      "task_id": "M3-T5",
+      "requirements": [
+        "ME10"
+      ],
+      "status": "documentation/rehearsal complete; commit not performed",
+      "guide_sections": [
+        "1",
+        "6",
+        "7",
+        "8"
+      ]
+    }
+  ],
+  "task_count": 20,
+  "requirement_count": 10,
+  "all_tasks_mapped": true
+}

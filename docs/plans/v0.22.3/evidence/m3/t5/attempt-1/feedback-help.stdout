@@ -1,0 +1,23 @@
+Usage: zen.exe knowledge feedback [OPTIONS] --session <SESSION_ID> --search-id <SEARCH_ID> --request-id <REQUEST_ID> --label <LABEL>
+
+Options:
+      --session <SESSION_ID>
+          
+      --search-id <SEARCH_ID>
+          
+      --output <OUTPUT>
+          [possible values: human, plain, json, jsonl, quiet]
+      --request-id <REQUEST_ID>
+          
+      --color <COLOR>
+          [default: auto] [possible values: auto, always, never]
+      --label <LABEL>
+          [possible values: useful, not-useful, incorrect, outdated]
+      --source-id <SOURCE_ID>
+          
+      --content-version <CONTENT_VERSION>
+          
+      --json
+          
+  -h, --help
+          Print help

@@ -1,0 +1,31 @@
+{
+  "answerable": 60,
+  "answerable_hit_at_5": 0.65,
+  "answerable_ndcg_at_5": 0.5839260853602,
+  "cases": 80,
+  "corpus_sha256": "3d5efe5aa8641b8c9ecc4e57c0d57dbdb35e9559d4b6f07e79e76f2be8a12132",
+  "critical_exact_misses": [
+    "holdout-history-h_sqlite-q3",
+    "holdout-history-h_local-q3",
+    "holdout-history-h_small-q3",
+    "holdout-history-h_defer-q3",
+    "holdout-history-h_version-q3",
+    "holdout-history-h_labels-q3",
+    "holdout-history-h_digest-q3",
+    "holdout-history-h_cancel-q3",
+    "holdout-history-h_limit-q3",
+    "holdout-history-h_scope-q3",
+    "holdout-history-h_generation-q3",
+    "holdout-history-h_source-q3",
+    "holdout-history-h_off-q3",
+    "holdout-history-h_fault-q3",
+    "holdout-history-h_lock-q3"
+  ],
+  "lexical_revision": 2,
+  "model_answers_evaluated": false,
+  "product_qualified": false,
+  "query_revision": 1,
+  "stage": "sqlite_retrieval_only",
+  "unanswerable": 20,
+  "unanswerable_nonempty_results": 20
+}

@@ -1,9 +1,13 @@
 mod compression;
 mod deployment_ingress;
+mod history_evidence_config;
+mod knowledge_feedback_config;
+pub use knowledge_feedback_config::KnowledgeFeedbackConfig;
 mod local_profile;
 mod semantic_memory_config;
-pub use semantic_memory_config::SemanticMemoryConfig;
+pub use history_evidence_config::HistoryEvidenceConfig;
 pub use local_profile::WebRetrievalProfileConfig;
+pub use semantic_memory_config::SemanticMemoryConfig;
 
 pub use compression::{
     compress_transcript_for_context, ContextCompressionDecision, ContextCompressionPolicy,

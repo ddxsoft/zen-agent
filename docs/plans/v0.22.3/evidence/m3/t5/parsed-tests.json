@@ -1,0 +1,85 @@
+{
+  "tests": [
+    {
+      "name": "history_product_empty_search_returns_no_evidence_without_invented_reasons",
+      "status": "ok"
+    },
+    {
+      "name": "history_product_legacy_profile_keeps_tools_disabled",
+      "status": "ok"
+    },
+    {
+      "name": "history_product_missing_reason_preserves_only_original_evidence",
+      "status": "ok"
+    },
+    {
+      "name": "history_product_permission_tightening_invalidates_previously_issued_reference",
+      "status": "ok"
+    },
+    {
+      "name": "history_product_real_grpc_search_read_feeds_original_evidence_to_next_model_request",
+      "status": "ok"
+    },
+    {
+      "name": "history_product_required_audit_failures_prevent_evidence_delivery",
+      "status": "ok"
+    },
+    {
+      "name": "history_product_restricted_session_hides_tools",
+      "status": "ok"
+    },
+    {
+      "name": "actual_model_observation_and_local_user_feedback_remain_separate_across_versions",
+      "status": "ok"
+    },
+    {
+      "name": "disabled_feedback_collects_nothing_and_explicit_entries_return_error",
+      "status": "ok"
+    },
+    {
+      "name": "explicit_write_failure_returns_error_without_adding_feedback_rows",
+      "status": "ok"
+    },
+    {
+      "name": "failed_diagnostics_preserve_retrieval_and_final_answer_with_visible_drops",
+      "status": "ok"
+    },
+    {
+      "name": "model_cannot_forge_user_origin_and_cross_session_user_feedback_is_rejected",
+      "status": "ok"
+    },
+    {
+      "name": "user_rpc_checks_version_idempotency_and_current_session_authority",
+      "status": "ok"
+    },
+    {
+      "name": "semantic_product_admissions_require_matching_identity_and_explicit_operator",
+      "status": "ok"
+    },
+    {
+      "name": "semantic_product_legacy_profile_starts_disabled",
+      "status": "ok"
+    },
+    {
+      "name": "semantic_product_live_builds_and_stops_real_native_worker",
+      "status": "ok"
+    },
+    {
+      "name": "semantic_product_missing_model_stays_available_without_download",
+      "status": "ok"
+    },
+    {
+      "name": "semantic_product_real_recall_retains_gates_and_shares_auto_on_demand_index",
+      "status": "ok"
+    },
+    {
+      "name": "migration::migration_actual_baseline_binary_upgrade_restart_ready_disable_and_reopen",
+      "status": "ok"
+    },
+    {
+      "name": "product_all_three_features_real_local_model_and_rpc_tool_chain",
+      "status": "ok"
+    }
+  ],
+  "complete": true
+}

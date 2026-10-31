@@ -6,6 +6,9 @@ pub struct TrustedIngressContext {
     origin: Option<zen_agent_domain::ExecutionOrigin>,
     local_reusable: bool,
     acp_ack: bool,
+    // Set only by observed local transport provenance; persisted restrictions
+    // cannot restore current-turn history authority.
+    history_local_provenance: bool,
 }
 
 impl TrustedIngressContext {
@@ -22,6 +25,7 @@ impl TrustedIngressContext {
             origin: Some(zen_agent_domain::ExecutionOrigin::LocalInteractive),
             local_reusable: true,
             acp_ack: false,
+            history_local_provenance: true,
         })
     }
 
@@ -46,6 +50,7 @@ impl TrustedIngressContext {
             origin: Some(origin),
             local_reusable: false,
             acp_ack: origin == zen_agent_domain::ExecutionOrigin::Acp,
+            history_local_provenance: false,
         }
     }
 
@@ -57,6 +62,7 @@ impl TrustedIngressContext {
             origin: None,
             local_reusable: false,
             acp_ack: false,
+            history_local_provenance: false,
         }
     }
     pub fn origin(&self) -> Option<zen_agent_domain::ExecutionOrigin> {
@@ -64,6 +70,12 @@ impl TrustedIngressContext {
     }
     pub fn allows_reusable(&self) -> bool {
         self.local_reusable
+    }
+
+    pub(crate) fn allows_history(&self) -> bool {
+        self.history_local_provenance
+            && self.local_reusable
+            && self.origin == Some(zen_agent_domain::ExecutionOrigin::LocalInteractive)
     }
 
     pub(crate) fn with_session_restriction(
@@ -91,6 +103,7 @@ impl TrustedIngressContext {
                 origin: Some(zen_agent_domain::ExecutionOrigin::LocalInteractive),
                 local_reusable: true,
                 acp_ack: false,
+                history_local_provenance: false,
             },
             zen_agent_domain::SessionAuthorityRestriction::Unclassified => {
                 Self::unclassified_control_plane()

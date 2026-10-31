@@ -1,5 +1,5 @@
-use anyhow::Result;
 use crate::SemanticMemoryConfig;
+use anyhow::Result;
 use serde::de::Error as _;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -103,6 +103,10 @@ pub struct ServiceProfileConfig {
     pub memory_deposition: Option<MemoryDepositionProfileConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub semantic_memory: Option<SemanticMemoryConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_evidence: Option<crate::HistoryEvidenceConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knowledge_feedback: Option<crate::KnowledgeFeedbackConfig>,
     /// Max model↔tool iterations per Chat turn. Omit to use the runtime default (8).
     #[serde(default)]
     pub max_model_tool_turns: Option<usize>,
@@ -1265,6 +1269,8 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
             channel_streaming: None,
             memory_deposition: None,
             semantic_memory: None,
+            history_evidence: None,
+            knowledge_feedback: None,
             max_model_tool_turns: None,
             session_tool_budget: None,
             llm_compaction: None,

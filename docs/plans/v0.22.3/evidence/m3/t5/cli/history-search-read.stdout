@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "data": {
+    "applied_skills": [],
+    "approval_request_id": "",
+    "approval_state": "",
+    "assistant_text": "已回读隔离演练的原始决策依据。",
+    "background_job_id": "",
+    "background_state": "",
+    "session_id": "<SESSION_1>",
+    "task_id": "21ae74b0-ef3c-41bd-8888-d2dbe2b24dbc",
+    "task_state": "COMPLETED",
+    "turn_id": "808f07c0-da68-4958-9baf-5d64dd459334"
+  }
+}

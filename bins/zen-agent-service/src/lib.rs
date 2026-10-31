@@ -3,8 +3,11 @@ pub mod config;
 pub mod document_delivery;
 pub mod feishu_callback_bridge;
 pub mod grpc;
+pub mod history_evidence;
 pub mod http;
 pub mod integration_test;
+pub mod knowledge_feedback;
+mod knowledge_feedback_rpc;
 #[doc(hidden)]
 pub mod m6_approval_count;
 pub mod memory_retrieval;
@@ -53,6 +56,8 @@ pub async fn run(addr: SocketAddr) -> Result<()> {
         },
         memory_deposition_policy: Default::default(),
         semantic_memory: Default::default(),
+        history_evidence: Default::default(),
+        knowledge_feedback: Default::default(),
         max_model_tool_turns: config::default_max_model_tool_turns(),
         session_tool_budget: None,
         skill_discovery_tools_enabled: true,
@@ -136,6 +141,8 @@ where
             },
             memory_deposition_policy: Default::default(),
             semantic_memory: Default::default(),
+            history_evidence: Default::default(),
+            knowledge_feedback: Default::default(),
             max_model_tool_turns: config::default_max_model_tool_turns(),
             session_tool_budget: None,
             skill_discovery_tools_enabled: true,
@@ -216,6 +223,8 @@ where
             },
             memory_deposition_policy: Default::default(),
             semantic_memory: Default::default(),
+            history_evidence: Default::default(),
+            knowledge_feedback: Default::default(),
             max_model_tool_turns: config::default_max_model_tool_turns(),
             session_tool_budget: None,
             skill_discovery_tools_enabled: true,

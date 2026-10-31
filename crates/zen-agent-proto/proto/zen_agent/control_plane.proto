@@ -4756,7 +4756,55 @@ service SchedulerControl {
   rpc ApplyRecoverStaleSchedulerWork(ApplyRecoverStaleSchedulerWorkRequest) returns (ApplyRecoverStaleSchedulerWorkReply);
 }
 
+message RecordKnowledgeFeedbackRequest {
+  string session_id = 1;
+  string request_id = 2;
+  string search_id = 3;
+  optional string source_id = 4;
+  optional string content_version = 5;
+  string label = 6;
+}
+message KnowledgeFeedbackReceiptSnapshot { string feedback_id = 1; bool stored = 2; }
+message RecordKnowledgeFeedbackReply { KnowledgeFeedbackReceiptSnapshot receipt = 1; }
+message GetKnowledgeUsageRequest { string session_id = 1; uint32 days = 2; }
+message GetKnowledgeUsageReply { KnowledgeUsageReportSnapshot report = 1; }
+message KnowledgeSourceUsageSnapshot {
+  string source_id = 1;
+  optional string content_version = 2;
+  uint64 fetched = 3;
+  uint64 consumed = 4;
+  uint64 cited = 5;
+  uint64 user_incorrect = 6;
+  uint64 user_outdated = 7;
+  uint64 agent_observations = 8;
+  uint64 sample_count = 9;
+}
+message KnowledgeUsageReportSnapshot {
+  uint32 days = 1;
+  string window_start = 2;
+  string window_end = 3;
+  uint64 searches = 4;
+  uint64 no_results = 5;
+  uint64 search_failed = 6;
+  uint64 fetched = 7;
+  uint64 fetch_failed = 8;
+  uint64 consumed = 9;
+  uint64 cited = 10;
+  uint64 user_useful = 11;
+  uint64 user_not_useful = 12;
+  uint64 user_incorrect = 13;
+  uint64 user_outdated = 14;
+  uint64 agent_observations = 15;
+  uint64 dropped_count = 16;
+  bool dropped_count_complete = 17;
+  uint64 sample_count = 18;
+  repeated KnowledgeSourceUsageSnapshot sources = 19;
+  bool sources_truncated = 20;
+}
+
 service KnowledgeControl {
+  rpc RecordKnowledgeFeedback(RecordKnowledgeFeedbackRequest) returns (RecordKnowledgeFeedbackReply);
+  rpc GetKnowledgeUsage(GetKnowledgeUsageRequest) returns (GetKnowledgeUsageReply);
   rpc ListKnowledgeBackends(ListKnowledgeBackendsRequest) returns (ListKnowledgeBackendsReply);
   rpc InspectKnowledgeBackend(InspectKnowledgeBackendRequest) returns (InspectKnowledgeBackendReply);
   rpc CheckKnowledgeBackend(CheckKnowledgeBackendRequest) returns (CheckKnowledgeBackendReply);

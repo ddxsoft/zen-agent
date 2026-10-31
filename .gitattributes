@@ -23,3 +23,12 @@ crates/zen-agent-app/tests/fixtures/v0223_retrieval/** text eol=lf
 Cargo.lock text eol=lf
 packaging/embeddings/v0.22.3/** text eol=lf
 docs/plans/v0.22.3/evidence/** text eol=lf
+
+# Preserve recorded archive bytes so SHA-256 manifests survive Git checkout.
+docs/plans/v0.22.3/evidence/m3/t4/** -text whitespace=cr-at-eol
+docs/plans/v0.22.3/evidence/m3/t5/** -text whitespace=cr-at-eol
+docs/plans/v0.22.3/evidence/retrieval-repair/** -text whitespace=cr-at-eol
+
+# Raw command output retains terminal padding and final blank lines.
+docs/plans/v0.22.3/evidence/**/*.log whitespace=cr-at-eol,-blank-at-eol,-blank-at-eof
+docs/plans/v0.22.3/evidence/**/*.stdout whitespace=cr-at-eol,-blank-at-eol,-blank-at-eof

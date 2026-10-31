@@ -1,0 +1,46 @@
+   Compiling zen-agent-ports v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-ports)
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+error[E0599]: no method named `project_page` found for reference `&SqliteRuntimeStateStore` in the current scope
+  --> crates\zen-agent-adapters\tests\v0223_history_store.rs:26:32
+   |
+26 |     for _ in 0..20 { if !store.project_page(100).await?.has_more { return Ok(()); } }
+   |                                ^^^^^^^^^^^^ method not found in `&SqliteRuntimeStateStore`
+
+error[E0599]: no method named `project_page` found for struct `SqliteRuntimeStateStore` in the current scope
+  --> crates\zen-agent-adapters\tests\v0223_history_store.rs:58:25
+   |
+58 |     let first = f.store.project_page(100).await?;
+   |                         ^^^^^^^^^^^^ method not found in `SqliteRuntimeStateStore`
+
+error[E0599]: no method named `project_page` found for struct `SqliteRuntimeStateStore` in the current scope
+  --> crates\zen-agent-adapters\tests\v0223_history_store.rs:78:28
+   |
+78 |     let progress = f.store.project_page(100).await?;
+   |                            ^^^^^^^^^^^^ method not found in `SqliteRuntimeStateStore`
+
+error[E0599]: no method named `project_page` found for struct `SqliteRuntimeStateStore` in the current scope
+  --> crates\zen-agent-adapters\tests\v0223_history_store.rs:81:24
+   |
+81 |     assert_eq!(f.store.project_page(100).await?.scanned,0);
+   |                        ^^^^^^^^^^^^ method not found in `SqliteRuntimeStateStore`
+
+error[E0599]: no method named `request_reindex` found for struct `SqliteRuntimeStateStore` in the current scope
+  --> crates\zen-agent-adapters\tests\v0223_history_store.rs:92:13
+   |
+92 |     f.store.request_reindex(7).await?;
+   |             ^^^^^^^^^^^^^^^ method not found in `SqliteRuntimeStateStore`
+
+error[E0599]: no method named `request_reindex` found for struct `SqliteRuntimeStateStore` in the current scope
+  --> crates\zen-agent-adapters\tests\v0223_history_store.rs:94:13
+   |
+94 |     f.store.request_reindex(7).await?;
+   |             ^^^^^^^^^^^^^^^ method not found in `SqliteRuntimeStateStore`
+
+error[E0599]: no method named `project_page` found for struct `SqliteRuntimeStateStore` in the current scope
+  --> crates\zen-agent-adapters\tests\v0223_history_store.rs:96:21
+   |
+96 |     assert!(f.store.project_page(100).await?.has_more);
+   |                     ^^^^^^^^^^^^ method not found in `SqliteRuntimeStateStore`
+
+For more information about this error, try `rustc --explain E0599`.
+error: could not compile `zen-agent-adapters` (test "v0223_history_store") due to 7 previous errors

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "data": {
+    "applied_skills": [],
+    "approval_request_id": "",
+    "approval_state": "",
+    "assistant_text": "隔离演练已记录原文。",
+    "background_job_id": "",
+    "background_state": "",
+    "session_id": "<SESSION_2>",
+    "task_id": "37e59dfd-50b3-40b6-a65d-2fc741c2566c",
+    "task_state": "COMPLETED",
+    "turn_id": "d3b75b54-c542-498d-8a04-f94026b13e93"
+  }
+}

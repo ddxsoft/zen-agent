@@ -1,0 +1,15 @@
+{
+  "actual_embedding": true,
+  "agent_observations": 1,
+  "chat_model": "deterministic local script; causal flow only, not answer quality",
+  "cited": 1,
+  "consumed": 1,
+  "feedback_write_approved": true,
+  "file_original_delivered": true,
+  "history_original_delivered": true,
+  "model_calls": 6,
+  "passed": true,
+  "semantic_admission": "unchanged production gates; index readiness does not grant semantic recall admission",
+  "semantic_vector_count": 1,
+  "user_useful": 1
+}

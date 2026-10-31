@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "data": {
+    "crate_version": "0.20.0-alpha.1",
+    "method": "RuntimeControl.GetVersion",
+    "phase": "p5-m5",
+    "protocol_version": "zenagent.control.v1"
+  }
+}

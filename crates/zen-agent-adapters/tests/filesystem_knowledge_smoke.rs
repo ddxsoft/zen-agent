@@ -112,6 +112,81 @@ fn error_text<T>(result: Result<T>) -> String {
 }
 
 #[tokio::test]
+async fn filesystem_natural_chinese_question_recalls_contiguous_terms() -> Result<()> {
+    let root = TempDir::new()?;
+    let docs = root.path().join("docs");
+    std::fs::create_dir(&docs)?;
+    std::fs::write(
+        docs.join("transactions.md"),
+        "# 存储说明\n为降低写锁占用，我们使用短事务更新数据库。",
+    )?;
+    std::fs::write(docs.join("spaced.md"), "数 据 库 与 事 务")?;
+    let retriever = FilesystemKnowledgeRetriever::new(
+        filesystem_descriptor("docs", docs)?,
+        root.path().into(),
+    )?;
+    for text in [
+        "为什么要缩短数据库事务？",
+        "transaction 为什么要缩短数据库事务",
+    ] {
+        let response = retriever
+            .search(trusted_query(
+                root.path().into(),
+                "docs",
+                text,
+                OffsetDateTime::now_utc() + Duration::seconds(10),
+            )?)
+            .await?;
+        assert_eq!(response.hits.len(), 1, "{text}: {:?}", response.hits);
+        assert_eq!(
+            response.hits[0].metadata.as_map()["relative_path"],
+            "transactions.md"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn filesystem_natural_question_at_query_budget_searches_bounded_corpus() -> Result<()> {
+    let root = TempDir::new()?;
+    let docs = root.path().join("docs");
+    std::fs::create_dir(&docs)?;
+    for index in 0..16 {
+        let suffix = if index == 15 { "检查原文" } else { "" };
+        std::fs::write(
+            docs.join(format!("document-{index:02}.md")),
+            format!("{}{}", "填充资料".repeat(4360), suffix),
+        )?;
+    }
+    let retriever = FilesystemKnowledgeRetriever::new(
+        filesystem_descriptor("docs", docs)?,
+        root.path().into(),
+    )?;
+    let prefix: String = (0x4e00..0x4e00 + 1360).filter_map(char::from_u32).collect();
+    let text = format!("{prefix}怎么检查？");
+    let started = std::time::Instant::now();
+    let response = retriever
+        .search(trusted_query(
+            root.path().into(),
+            "docs",
+            &text,
+            OffsetDateTime::now_utc() + Duration::seconds(10),
+        )?)
+        .await?;
+    println!(
+        "filesystem 4095-byte question / 837132-byte corpus elapsed_ms={}",
+        started.elapsed().as_millis()
+    );
+    assert_eq!(response.diagnostics.state, KnowledgeSearchState::Ready);
+    assert_eq!(response.hits.len(), 1);
+    assert_eq!(
+        response.hits[0].metadata.as_map()["relative_path"],
+        "document-15.md"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn filesystem_constructor_freezes_capability_and_security_contract() -> Result<()> {
     let authorization = TempDir::new()?;
     let backend_root = authorization.path().join("docs");

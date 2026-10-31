@@ -6,14 +6,20 @@ pub mod document_delivery;
 pub mod ecosystem;
 mod extensions;
 mod external_source_trust;
+mod history;
 mod hook;
 mod knowledge;
+pub use knowledge::KnowledgeFeedbackService;
+pub use knowledge::RuntimeKnowledgeFeedbackDeps;
+pub use knowledge::{KnowledgeTrackingDiagnostics, KnowledgeUseTracker};
 mod learning;
 mod mcp;
 mod memory;
+pub use memory::semantic::{
+    calibrate_semantic_score, semantic_scoring_policy, SemanticMemoryIndex, SemanticRecallPolicy,
+};
+pub use memory::semantic::{frozen_semantic_calibration, RuntimeSemanticMemoryDeps};
 pub use memory::semantic::{SemanticBuildStatus, SemanticIndexBuilder};
-pub use memory::semantic::{SemanticMemoryIndex,SemanticRecallPolicy,calibrate_semantic_score,semantic_scoring_policy};
-pub use memory::semantic::{RuntimeSemanticMemoryDeps,frozen_semantic_calibration};
 mod provider_check;
 mod provider_profile;
 pub mod readiness;
@@ -941,3 +947,5 @@ pub use extensions::skill_usage::{
 };
 
 pub mod mobile_access;
+
+pub use history::tools::RuntimeHistoryDeps;

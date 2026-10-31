@@ -1,0 +1,35 @@
+   Compiling tokio-util v0.7.18
+   Compiling h2 v0.4.14
+   Compiling hyper v1.10.1
+   Compiling hyper-util v0.1.20
+   Compiling tower v0.5.3
+   Compiling hyper-rustls v0.27.9
+   Compiling zen-agent-domain v0.20.0-alpha.1 (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\compat-2b690ca1-source\crates\zen-agent-domain)
+   Compiling tower-http v0.6.11
+   Compiling sqlx-core v0.8.6
+   Compiling reqwest v0.12.28
+   Compiling sqlx-sqlite v0.8.6
+   Compiling zen-agent-ports v0.20.0-alpha.1 (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\compat-2b690ca1-source\crates\zen-agent-ports)
+   Compiling sqlx v0.8.6
+   Compiling zen-agent-core v0.20.0-alpha.1 (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\compat-2b690ca1-source\crates\zen-agent-core)
+   Compiling anstyle-wincon v3.0.11
+   Compiling axum v0.7.9
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\compat-2b690ca1-source\crates\zen-agent-adapters)
+   Compiling taiyi-llm-reliable v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+   Compiling anstyle-query v1.1.5
+   Compiling anstream v1.0.0
+   Compiling zen-agent-proto v0.20.0-alpha.1 (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\compat-2b690ca1-source\crates\zen-agent-proto)
+   Compiling zen-agent-channel-composition v0.20.0-alpha.1 (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\compat-2b690ca1-source\crates\zen-agent-channel-composition)
+   Compiling tower v0.4.13
+   Compiling hyper-timeout v0.5.2
+   Compiling clap_builder v4.6.0
+   Compiling tonic v0.12.3
+   Compiling zen-agent-app v0.20.0-alpha.1 (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\compat-2b690ca1-source\crates\zen-agent-app)
+   Compiling taiyi-llm-catalog v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+   Compiling taiyi-llm-config v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+   Compiling taiyi-llm-adapters v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+   Compiling clap v4.6.1
+   Compiling zen-agent-llm-bridge v0.20.0-alpha.1 (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\compat-2b690ca1-source\crates\zen-agent-llm-bridge)
+   Compiling zen-agent-http v0.20.0-alpha.1 (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\compat-2b690ca1-source\crates\zen-agent-http)
+   Compiling zen-agent-service v0.20.0-alpha.1 (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\compat-2b690ca1-source\bins\zen-agent-service)
+    Finished `dev` profile [unoptimized] target(s) in 19m 56s

@@ -1,0 +1,28 @@
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+warning: method `user_feedback` is never used
+  --> crates\zen-agent-app\src\knowledge\feedback\service.rs:30:25
+   |
+11 | impl KnowledgeFeedbackService {
+   | ----------------------------- method in this implementation
+...
+30 |     pub(crate) async fn user_feedback(
+   |                         ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `zen-agent-app` (lib) generated 1 warning
+   Compiling zen-agent-http v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-http)
+   Compiling zen-agent-service v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-service)
+    Finished `test` profile [unoptimized] target(s) in 1m 33s
+     Running tests\v0223_history_product.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_history_product-57f124cae5368015.exe)
+
+running 7 tests
+test history_product_empty_search_returns_no_evidence_without_invented_reasons ... ok
+test history_product_legacy_profile_keeps_tools_disabled ... ok
+test history_product_missing_reason_preserves_only_original_evidence ... ok
+test history_product_permission_tightening_invalidates_previously_issued_reference ... ok
+test history_product_real_grpc_search_read_feeds_original_evidence_to_next_model_request ... ok
+test history_product_required_audit_failures_prevent_evidence_delivery ... ok
+test history_product_restricted_session_hides_tools ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.31s

@@ -1,0 +1,64 @@
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+    Finished `test` profile [unoptimized] target(s) in 2.46s
+     Running tests\tool_registry_smoke.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\tool_registry_smoke-db4338647ec12efa.exe)
+
+running 27 tests
+test composite_registry_conflicts_hide_duplicate_mcp_tools ... ok
+test composite_registry_conflicts_hide_duplicate_skill_executable_tool ... ok
+test composite_registry_merges_mcp_source_with_static_sources ... ok
+test composite_registry_merges_skill_executable_source_with_static_sources ... ok
+test composite_registry_merges_static_native_and_legacy_sources ... ok
+test composite_registry_preserves_metadata_query_behavior ... ok
+test composite_registry_records_duplicate_name_conflicts_deterministically ... ok
+test composite_registry_records_duplicate_names_within_one_source ... ok
+test high_frequency_query_behavior_is_unchanged ... ok
+test history_tools_are_default_disabled_with_strict_schemas_and_bounded_evidence ... ok
+test mcp_registry_discovery_redacts_sensitive_fixture_values ... ok
+test mcp_registry_discovery_rejects_invalid_signature ... ok
+test mcp_registry_discovery_rejects_manifest_or_artifact_digest_mismatch ... ok
+test mcp_registry_discovery_rejects_unknown_publisher_key ... ok
+test runtime_declared_plugin_registry_projects_setup_needed_availability ... ok
+test skill_discovery_specs_are_registered_default_off_and_test_gated ... ok
+test skill_executable_registry_excludes_trust_blocked_source ... ok
+test skill_executable_source_projects_tool_spec_metadata ... ok
+test static_native_and_legacy_sources_are_separate_queryable_registries ... ok
+test static_registry_compatibility_wrapper_uses_composite_sources ... ok
+test static_registry_exposes_v0_5_5_metadata_for_existing_tools ... ok
+test static_registry_filters_by_metadata_query_fields ... ok
+test static_registry_lists_canonical_p4_m3_tools ... ok
+test static_registry_no_longer_resolves_retired_echo_alias ... ok
+test v0_6_7_m1_coder_tool_placeholders_are_registered ... ok
+test v0_6_7_m2_native_fs_edit_is_available ... ok
+test v0_6_7_m3_patch_is_available_and_readonly_git_needs_backend ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests\v0223_history_store.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_history_store-96a7fe5a92cff6ad.exe)
+
+running 24 tests
+test history_projection_backfills_100k_old_events_without_missing_pages ... ok
+test history_projection_checkpoint_survives_late_timestamps_and_vacuum ... ok
+test history_projection_indexes_only_visible_final_messages_with_stable_ids ... ok
+test history_projection_page_obeys_source_byte_budget ... ok
+test history_projection_reclaims_retired_generations_in_bounded_pages ... ok
+test history_projection_rolls_back_messages_fts_and_checkpoint_together ... ok
+test history_projection_skips_poison_and_secret_sources_without_stalling ... ok
+test history_readiness_does_not_advertise_a_missing_fts_backend ... ok
+test history_reindex_is_idempotent_and_preserves_active_generation_until_complete ... ok
+test read_tests::history_read_cursors_bind_anchor_filters_scope_and_index_watermark ... ok
+test read_tests::history_read_large_neighbors_make_progress_within_source_page_budget ... ok
+test read_tests::history_read_pages_unicode_and_json_escaping_without_gaps ... ok
+test read_tests::history_read_receipts_are_private_and_rechecked_at_return_boundary ... ok
+test read_tests::history_read_rejects_changed_deleted_and_oversized_anchor_sources ... ok
+test read_tests::history_read_sensitive_neighbor_is_reported_without_cached_body ... ok
+test read_tests::history_read_uses_visible_neighbors_and_source_order_with_zero_and_ten_bounds ... ok
+test search_tests::history_search_chinese_mixed_identifiers_and_operators_are_literal ... ok
+test search_tests::history_search_cursors_bind_scope_query_and_index_watermark ... ok
+test search_tests::history_search_excerpt_is_a_late_unicode_source_slice ... ok
+test search_tests::history_search_filters_before_topk_and_deduplicates_only_event_ids ... ok
+test search_tests::history_search_filters_role_time_and_retains_distinct_sources ... ok
+test search_tests::history_search_reports_index_lag_fts_unavailable_and_enforces_json_budget ... ok
+test search_tests::history_search_rereads_authority_and_never_returns_deleted_or_modified_sources ... ok
+test search_tests::history_search_reserves_half_source_budget_for_return_boundary_revalidation ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.80s

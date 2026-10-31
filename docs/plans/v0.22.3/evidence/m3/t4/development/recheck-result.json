@@ -1,0 +1,7 @@
+{
+  "before_results_sha256": "693068aa3f2f9a158ddb5208ee18f0300b919cf7fc2980357c3e34ede28adc53",
+  "after_results_sha256": "693068aa3f2f9a158ddb5208ee18f0300b919cf7fc2980357c3e34ede28adc53",
+  "unchanged": true,
+  "expected_reason": "answer_quality unverified; no independent review supplied",
+  "error": "qualification.recheck_failed_or_unverified"
+}

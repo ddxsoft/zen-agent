@@ -1,0 +1,23 @@
+{
+  "date": "2026-10-31",
+  "platform": "windows-x86_64",
+  "cpu": {
+    "Name": "AMD Ryzen 9 7940HX with Radeon Graphics        ",
+    "NumberOfCores": 16,
+    "NumberOfLogicalProcessors": 32
+  },
+  "memory_bytes": 16299356160,
+  "os": {
+    "Caption": "Microsoft Windows 11 专业版",
+    "Version": "10.0.26200",
+    "BuildNumber": "26200"
+  },
+  "rustc": "rustc 1.91.1 (ed61e7d7e 2025-11-07)",
+  "cargo": "cargo 1.91.1 (ea2d97820 2025-10-10)",
+  "build_profile": "test unoptimized; DEV_DEBUG=0, TEST_DEBUG=0, INCREMENTAL=0, -j1",
+  "embedding_intra_op_threads": 2,
+  "warmup": 20,
+  "measured_per_memory_capacity": 100,
+  "measured_per_history_query": 100,
+  "performance_scope": "store/index APIs on isolated fixture databases; no paid chat model or end-to-end SLA claim"
+}

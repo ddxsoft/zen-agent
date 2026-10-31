@@ -1,0 +1,23 @@
+   Compiling zen-agent-domain v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-domain)
+    Finished `test` profile [unoptimized] target(s) in 20.99s
+     Running tests\v0223_knowledge_feedback_contract.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_knowledge_feedback_contract-4a8f7d359cb1dda3.exe)
+
+running 5 tests
+test chinese_workspace_identity_remains_compatible_with_existing_retrieval_scope ... FAILED
+test correctness_requires_explicit_known_source_version_but_usefulness_can_scope_search ... ok
+test feedback_wire_rejects_origin_scope_eval_and_free_text_fields ... ok
+test ids_versions_and_windows_have_explicit_bounds_and_no_path_payloads ... ok
+test reason_codes_are_known_enums_not_arbitrary_private_diagnostics ... ok
+
+failures:
+
+---- chinese_workspace_identity_remains_compatible_with_existing_retrieval_scope stdout ----
+Error: knowledge.feedback_invalid_id
+
+
+failures:
+    chinese_workspace_identity_remains_compatible_with_existing_retrieval_scope
+
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p zen-agent-domain --test v0223_knowledge_feedback_contract`

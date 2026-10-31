@@ -1,0 +1,26 @@
+   Compiling zen-agent-ports v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-ports)
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+   Compiling zen-agent-channel-composition v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-channel-composition)
+   Compiling zen-agent-client v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-client)
+   Compiling zen-agent-presentation v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-presentation)
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+   Compiling zen-agent-llm-bridge v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-llm-bridge)
+   Compiling zen-agent-http v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-http)
+   Compiling zen-agent-tui-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-tui-app)
+   Compiling zen-agent-tui v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-tui)
+   Compiling zen-agent-service v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-service)
+   Compiling zen-agent-cli v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-cli)
+   Compiling zen-agent-channeld v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-channeld)
+    Finished `test` profile [unoptimized] target(s) in 2m 28s
+     Running tests\v0223_history_product.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_history_product-57f124cae5368015.exe)
+
+running 7 tests
+test history_product_empty_search_returns_no_evidence_without_invented_reasons ... ok
+test history_product_legacy_profile_keeps_tools_disabled ... ok
+test history_product_missing_reason_preserves_only_original_evidence ... ok
+test history_product_permission_tightening_invalidates_previously_issued_reference ... ok
+test history_product_real_grpc_search_read_feeds_original_evidence_to_next_model_request ... ok
+test history_product_required_audit_failures_prevent_evidence_delivery ... ok
+test history_product_restricted_session_hides_tools ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.21s

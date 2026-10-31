@@ -1,0 +1,105 @@
+{
+  "recorded_date": "2026-10-30",
+  "platform": "Windows",
+  "passed_executions": 187,
+  "distinct_test_names": 175,
+  "duplicate_executions": 12,
+  "failed": 0,
+  "ignored": 0,
+  "targets": {
+    "adapters": {
+      "passed_executions": 51,
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-adapters --features local-embeddings --test tool_registry_smoke --test v0223_history_store",
+      "log": "t5-adapters-final.log"
+    },
+    "app": {
+      "passed_executions": 65,
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-app --features local-embeddings --test v0223_history_access --test v0223_history_tools --test v0221_retrieval_guard --test v0221_retrieval_audit",
+      "log": "t5-app-final.log"
+    },
+    "product": {
+      "passed_executions": 7,
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-service --features local-embeddings --test v0223_history_product",
+      "log": "t5-product-final.log"
+    },
+    "core": {
+      "passed_executions": 12,
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-core --test local_profile_smoke --test v0223_history_config",
+      "log": "t5-core-final.log"
+    },
+    "domain": {
+      "passed_executions": 6,
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-domain --test v0223_history_contract --test retrieval_text_smoke",
+      "log": "t5-domain-final.log"
+    },
+    "native": {
+      "passed_executions": 3,
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-adapters --features local-embeddings --test native_tool_executor_smoke retrieval_",
+      "log": "t5-native-final.log"
+    },
+    "registry-runtime": {
+      "passed_executions": 36,
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-app --features local-embeddings --test tool_registry_runtime_smoke",
+      "log": "t5-registry-runtime-final.log"
+    },
+    "projection": {
+      "passed_executions": 4,
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-llm-bridge --test v0221_retrieval_projection",
+      "log": "t5-projection-final.log"
+    },
+    "history80": {
+      "passed_executions": 1,
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-app --features local-embeddings --test v0223_retrieval_eval history_ -- --nocapture --test-threads=1",
+      "log": "t5-history80-final.log"
+    },
+    "existing-product": {
+      "passed_executions": 2,
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-service --features local-embeddings --test v0221_retrieval_product actual_grpc_",
+      "log": "t5-existing-product-final.log"
+    }
+  },
+  "red_behavior_failures_before_fix": {
+    "registry": 1,
+    "config": 1,
+    "deadline": 2,
+    "cleanup": 1,
+    "quota": 1,
+    "product": 1,
+    "readiness": 1
+  },
+  "format_check": {
+    "changed_rust_files": 59,
+    "passed": true,
+    "command": "rustfmt --edition 2021 --config skip_children=true --check <all changed/untracked Rust files>"
+  },
+  "diff_check": {
+    "passed": true,
+    "command": "git -c core.safecrlf=false diff --check"
+  },
+  "build_environment": {
+    "CARGO_TARGET_DIR": "C:/Users/ddxso/.codex/visualizations/2026/10/29/01a18581-9510-7021-a2cd-cc618291d0d4/zen-v0223/build",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "CARGO_INCREMENTAL": "0",
+    "TEMP": "E:/taiyi-soft/zen-agent/target/v0223-eval/tmp",
+    "TMP": "E:/taiyi-soft/zen-agent/target/v0223-eval/tmp",
+    "ZEN_V0223_HISTORY_EVAL_OUTPUT": "E:/taiyi-soft/zen-agent/target/v0223-eval/history-t5",
+    "note": "History output variable applies only to history80; local-embeddings build feature does not enable runtime config."
+  },
+  "m2_t5_engineering_verified": true,
+  "m2_tools_product_path_verified": true,
+  "product_model_kind": "deterministic recording ChatModelPort; no genuine model answer evaluation",
+  "history80_executed": true,
+  "history80_byte_identical_to_t4": true,
+  "history80_quality_accepted": false,
+  "m2_acceptance_complete": false,
+  "implementation_complete": false,
+  "release_ready": false,
+  "limits": [
+    "History80 recall remains 14/60, Chinese 0/30, mixed 0/15; frozen labels/content unchanged",
+    "No genuine history model answers or complete 240-case answer quality qualification",
+    "100k event backfill verified; 100k search p95/capacity/fault qualification not completed",
+    "Linux M2 qualification not run; M1 new Windows executable independent firewall negative test not collected",
+    "M3 not implemented; M2 changes uncommitted; no Cargo version change, tag, push or SurfSense"
+  ]
+}

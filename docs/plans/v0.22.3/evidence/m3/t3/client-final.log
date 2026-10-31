@@ -1,0 +1,15 @@
+   Compiling zen-agent-proto v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-proto)
+   Compiling futures-executor v0.3.32
+   Compiling futures v0.3.32
+   Compiling zen-agent-core v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-core)
+   Compiling zen-agent-client v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-client)
+   Compiling tempfile v3.27.0
+    Finished `test` profile [unoptimized] target(s) in 31.64s
+     Running tests\knowledge_smoke.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\knowledge_smoke-24781bee60e12a0c.exe)
+
+running 3 tests
+test typed_feedback_client_validates_receipts_reports_and_inputs ... ok
+test typed_knowledge_client_calls_all_rpcs_and_redacts_failures ... ok
+test typed_knowledge_client_rejects_missing_required_response_fields ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s

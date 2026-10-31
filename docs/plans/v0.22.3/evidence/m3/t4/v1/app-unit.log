@@ -1,0 +1,13 @@
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+    Finished `test` profile [unoptimized] target(s) in 54.92s
+     Running unittests src\lib.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\zen_agent_app-c894c6aa2791a876.exe)
+
+running 5 tests
+test history::references::tests::history_cursor_capacity_does_not_evict_live_pages ... ok
+test history::references::tests::history_cursor_global_count_and_bytes_bound_all_sessions ... ok
+test history::references::tests::history_cursor_prepare_rollback_commit_and_ttl ... ok
+test history::references::tests::history_message_and_read_cursor_expire_and_cannot_change_handle_kind ... ok
+test history::references::tests::history_message_batch_and_read_cursor_share_capacity_and_roll_back_atomically ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 269 filtered out; finished in 0.27s
+

@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "data": {
+    "text": "state: skipped reason: no_matches summary:  rendered_chars: 0 citations: none path: fts candidates: 0 scored: 0 post_min_score: 0 selected: 0 zero_match: store_empty degraded_reason: vector_readiness_not_met top_result_breakdown:  "
+  }
+}

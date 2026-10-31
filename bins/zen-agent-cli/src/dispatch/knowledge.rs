@@ -6,6 +6,8 @@ use super::{CommandContext, CommandResult, DispatchRoute};
 
 pub(crate) fn route(command: &KnowledgeCommand) -> DispatchRoute {
     let action = match command {
+        KnowledgeCommand::Feedback { .. } => "feedback",
+        KnowledgeCommand::UsageReport { .. } => "usage-report",
         KnowledgeCommand::List { .. } => "list",
         KnowledgeCommand::Inspect { .. } => "inspect",
         KnowledgeCommand::Check { .. } => "check",
@@ -19,6 +21,71 @@ pub(crate) async fn dispatch_typed(
     command: KnowledgeCommand,
 ) -> CommandResult {
     match command {
+        KnowledgeCommand::Feedback {
+            session_id,
+            search_id,
+            request_id,
+            label,
+            source_id,
+            content_version,
+            json,
+        } => {
+            let snapshot = crate::client::record_knowledge_feedback(
+                context.client.endpoint().to_owned(),
+                crate::client::RecordKnowledgeFeedbackCommand {
+                    session_id,
+                    search_id,
+                    request_id,
+                    label,
+                    source_id,
+                    content_version,
+                },
+            )
+            .await
+            .map_err(|e| crate::output::CliError::from_client(&e))?;
+            let human = format!(
+                "feedback_id: {}\nstored: {}\n",
+                snapshot.feedback_id, snapshot.stored
+            );
+            let legacy = if json {
+                Some(
+                    crate::output::success_envelope(
+                        serde_json::to_value(&snapshot)
+                            .map_err(|e| super::map_anyhow_error(e.into()))?,
+                    )
+                    .map_err(super::map_anyhow_error)?,
+                )
+            } else {
+                None
+            };
+            super::snapshot_outcome(&snapshot, human, legacy)
+        }
+        KnowledgeCommand::UsageReport {
+            session_id,
+            days,
+            json,
+        } => {
+            let snapshot = crate::client::get_knowledge_usage(
+                context.client.endpoint().to_owned(),
+                session_id,
+                days,
+            )
+            .await
+            .map_err(|e| crate::output::CliError::from_client(&e))?;
+            let human = crate::commands::format_usage(&snapshot);
+            let legacy = if json {
+                Some(
+                    crate::output::success_envelope(
+                        serde_json::to_value(&snapshot)
+                            .map_err(|e| super::map_anyhow_error(e.into()))?,
+                    )
+                    .map_err(super::map_anyhow_error)?,
+                )
+            } else {
+                None
+            };
+            super::snapshot_outcome(&snapshot, human, legacy)
+        }
         KnowledgeCommand::List { json } => {
             let snapshot = crate::sanitize_knowledge_list(
                 crate::client::list_knowledge_backends(context.client.endpoint().to_owned())

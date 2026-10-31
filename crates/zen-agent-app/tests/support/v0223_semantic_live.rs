@@ -342,6 +342,8 @@ async fn capture_real_semantic_qualification() -> Result<()> {
 
 #[tokio::test]
 async fn qualify_real_semantic_capacity() -> Result<()> {
+    let warmup = perf_count("ZEN_V0223_PERF_WARMUP", 3)?;
+    let samples = perf_count("ZEN_V0223_PERF_SAMPLES", 20)?;
     let load_at = Instant::now();
     let embedding = load()?;
     let cold_ms = load_at.elapsed().as_millis();
@@ -388,11 +390,14 @@ async fn qualify_real_semantic_capacity() -> Result<()> {
             count as u32
         );
         let rebuild_ms = rebuild.elapsed().as_millis();
-        for _ in 0..3 {
+        let first_query = Instant::now();
+        index.query_memory_vector_candidates(query(prompt)).await?;
+        let first_query_us = first_query.elapsed().as_micros() as u64;
+        for _ in 0..warmup {
             index.query_memory_vector_candidates(query(prompt)).await?;
         }
         let mut times = Vec::new();
-        for _ in 0..20 {
+        for _ in 0..samples {
             let t = Instant::now();
             let hits = index.query_memory_vector_candidates(query(prompt)).await?;
             ensure!(
@@ -403,8 +408,10 @@ async fn qualify_real_semantic_capacity() -> Result<()> {
             );
             times.push(t.elapsed().as_micros() as u64);
         }
-        times.sort_unstable();
-        let p95 = times[(times.len() * 95).div_ceil(100) - 1];
+        let mut sorted = times.clone();
+        sorted.sort_unstable();
+        let p95 = sorted[(sorted.len() * 95).div_ceil(100) - 1];
+        let p50 = sorted[sorted.len().div_ceil(2) - 1];
         let active = store
             .active(&SemanticPartition::workspace("eval")?)
             .await?
@@ -413,7 +420,7 @@ async fn qualify_real_semantic_capacity() -> Result<()> {
             active.complete && active.vector_count == count as u32,
             "incomplete capacity generation"
         );
-        measurements.push(serde_json::json!({"memory_count":count,"vector_windows":active.vector_count,"complete":active.complete,"warm_queries":times.len(),"p95_ms":p95 as f64/1000.,"rebuild_ms":rebuild_ms}));
+        measurements.push(serde_json::json!({"memory_count":count,"vector_windows":active.vector_count,"complete":active.complete,"warmup":warmup,"warm_queries":times.len(),"elapsed_us":times,"first_query_us":first_query_us,"p50_ms":p50 as f64/1000.,"p95_ms":p95 as f64/1000.,"rebuild_ms":rebuild_ms,"database_bytes_including_wal_shm":database_size(&dir.path().join("capacity.sqlite")),"peak_rss_bytes":peak_rss()}));
         println!(
             "capacity {count}: p95={}ms rebuild={rebuild_ms}ms",
             p95 as f64 / 1000.
@@ -495,10 +502,20 @@ async fn qualify_real_semantic_capacity() -> Result<()> {
         .query_memory_vector_candidates(query(prompt))
         .await
         .is_err());
+    let overlong = "项目手册要求核对原文和索引版本。".repeat(700);
+    ensure!(
+        overlong.len() < 64 * 1024
+            && embedding
+                .chunk_passage(&overlong)
+                .unwrap_err()
+                .to_string()
+                .contains("window_capacity"),
+        "overlong source must reject incomplete window coverage"
+    );
     std::fs::write(
         output()?.join("semantic-capacity.json"),
         serde_json::to_vec_pretty(
-            &serde_json::json!({"actual_inference":true,"platform":std::env::consts::OS,"identity":embedding.identity(),"model_load_ms":cold_ms,"measurements":measurements,"overflow_rejected":true,"updated_source_invalidated":true,"deleted_source_invalidated":true,"multi_window_complete":true,"peak_rss_bytes":peak_rss()}),
+            &serde_json::json!({"actual_inference":true,"platform":std::env::consts::OS,"identity":embedding.identity(),"model_load_ms":cold_ms,"measurements":measurements,"overflow_rejected":true,"updated_source_invalidated":true,"deleted_source_invalidated":true,"multi_window_complete":true,"overlong_window_rejected":true,"peak_rss_bytes":peak_rss()}),
         )?,
     )?;
     embedding
@@ -506,8 +523,31 @@ async fn qualify_real_semantic_capacity() -> Result<()> {
         .await?;
     Ok(())
 }
+fn perf_count(name: &str, default: usize) -> Result<usize> {
+    let count = std::env::var(name)
+        .ok()
+        .map(|s| s.parse())
+        .transpose()?
+        .unwrap_or(default);
+    ensure!(
+        (1..=10000).contains(&count),
+        "invalid performance sample count: {name}"
+    );
+    Ok(count)
+}
+pub(super) fn database_size(path: &std::path::Path) -> u64 {
+    [
+        path.to_owned(),
+        std::path::PathBuf::from(format!("{}-wal", path.display())),
+        std::path::PathBuf::from(format!("{}-shm", path.display())),
+    ]
+    .iter()
+    .filter_map(|p| std::fs::metadata(p).ok())
+    .map(|m| m.len())
+    .sum()
+}
 #[cfg(windows)]
-fn peak_rss() -> u64 {
+pub(super) fn peak_rss() -> u64 {
     #[repr(C)]
     struct Counters {
         cb: u32,
@@ -546,7 +586,7 @@ fn peak_rss() -> u64 {
     }
 }
 #[cfg(not(windows))]
-fn peak_rss() -> u64 {
+pub(super) fn peak_rss() -> u64 {
     std::fs::read_to_string("/proc/self/status")
         .ok()
         .and_then(|s| {

@@ -1,0 +1,9 @@
+   Compiling zen-agent-service v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-service)
+    Finished `test` profile [unoptimized] target(s) in 42.43s
+     Running tests\v0223_retrieval_product.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_retrieval_product-45f9feb34689bd38.exe)
+
+running 1 test
+test product_all_three_features_real_local_model_and_rpc_tool_chain ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 13.78s
+

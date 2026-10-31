@@ -1,0 +1,15 @@
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+    Finished `test` profile [unoptimized] target(s) in 23.08s
+     Running unittests src\lib.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\zen_agent_adapters-f041c8ec978cb39b.exe)
+
+running 7 tests
+test knowledge::filesystem_terms::tests::adjacent_and_spaced_scripts_have_the_same_terms ... ok
+test knowledge::filesystem_terms::tests::continuous_han_matches_inside_sentences_but_not_separated_characters ... ok
+test knowledge::filesystem_terms::tests::full_width_punctuation_delimits_query_terms ... ok
+test knowledge::filesystem_terms::tests::mixed_ascii_terms_require_whole_words ... ok
+test knowledge::filesystem_terms::tests::no_han_queries_share_word_boundaries_with_memory ... ok
+test knowledge::filesystem_terms::tests::repeated_terms_do_not_inflate_distinct_count ... ok
+test knowledge::filesystem_terms::tests::supplementary_han_is_a_continuous_term ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 83 filtered out; finished in 0.00s
+

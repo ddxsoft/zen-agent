@@ -1,11 +1,13 @@
 Usage: zen.exe knowledge [OPTIONS] <COMMAND>
 
 Commands:
-  list     
-  inspect  
-  check    
-  search   
-  help     Print this message or the help of the given subcommand(s)
+  list          
+  inspect       
+  check         
+  search        
+  feedback      
+  usage-report  
+  help          Print this message or the help of the given subcommand(s)
 
 Options:
       --output <OUTPUT>  [possible values: human, plain, json, jsonl, quiet]

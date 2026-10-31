@@ -1,0 +1,7 @@
+Exception: E:\taiyi-soft\zen-agent\scripts\run-v0.22.3-qualification.ps1:68
+Line |
+  68 |  … arse_complete) { throw 'qualification.recheck_failed_or_unverified' }
+     |                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     | qualification.recheck_failed_or_unverified
+
+

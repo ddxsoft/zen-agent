@@ -1,0 +1,9 @@
+Usage: zen.exe session interrupt [OPTIONS] <SESSION_ID>
+
+Arguments:
+  <SESSION_ID>  
+
+Options:
+      --output <OUTPUT>  [possible values: human, plain, json, jsonl, quiet]
+      --color <COLOR>    [default: auto] [possible values: auto, always, never]
+  -h, --help             Print help

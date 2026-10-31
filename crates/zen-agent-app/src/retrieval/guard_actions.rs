@@ -36,6 +36,18 @@ impl RetrievalRuntime {
         cancellation: &CancellationToken,
         now: OffsetDateTime,
     ) -> Result<Value, RetrievalError> {
+        self.search_projected_tracked(context, input, deadline, cancellation, now, None)
+            .await
+    }
+    pub(crate) async fn search_projected_tracked(
+        &self,
+        context: &ToolExecutionContext,
+        input: super::contract::KnowledgeToolSearchInput,
+        deadline: OffsetDateTime,
+        cancellation: &CancellationToken,
+        now: OffsetDateTime,
+        search_id: Option<&str>,
+    ) -> Result<Value, RetrievalError> {
         input.validate()?;
         if cancellation.is_cancelled() {
             return Err(RetrievalError::new("retrieval.cancelled"));
@@ -50,7 +62,7 @@ impl RetrievalRuntime {
                 .await?;
             ensure_active(deadline, cancellation)?;
             let scope = RetrievalScope::from_context(context)?;
-            let p = guarded.project(&self.references, &scope, budget, now)?;
+            let p = guarded.project_tracked(&self.references, &scope, budget, now, search_id)?;
             ensure_active(deadline, cancellation)?;
             p.commit(now)
         };

@@ -1,3 +1,6 @@
+#[path = "knowledge_feedback.rs"]
+mod feedback;
+pub use feedback::*;
 use std::collections::BTreeMap;
 
 use zen_agent_proto::control::{

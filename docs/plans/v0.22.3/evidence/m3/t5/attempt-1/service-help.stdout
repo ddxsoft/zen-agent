@@ -1,0 +1,7 @@
+Usage: zen-agent-service.exe serve [OPTIONS]
+
+Options:
+      --bind-address <BIND_ADDRESS>  
+      --database-url <DATABASE_URL>  
+      --profile-dir <PROFILE_DIR>    
+  -h, --help                         Print help

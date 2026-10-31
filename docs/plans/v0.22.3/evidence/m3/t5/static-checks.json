@@ -1,0 +1,47 @@
+{
+  "task_id": "M3-T5",
+  "passed": true,
+  "markdown_files_checked": 10,
+  "local_link_occurrences_checked": 181,
+  "broken_links": [],
+  "link_scope": "All local links in this task documentation; only v0.22.3 rows in the shared coverage matrix. File existence checked, pre-existing heading anchors not requalified.",
+  "task_ids": 20,
+  "requirements": 10,
+  "all_tasks_mapped": true,
+  "plan_checkboxes": {
+    "documentation_and_checks_checked": 3,
+    "commit_unchecked": 1
+  },
+  "git_diff_check": {
+    "exit_code": 0,
+    "output": ""
+  },
+  "new_markdown_trailing_whitespace": 0,
+  "redaction_scan_files": 151,
+  "personal_path_hits": 0,
+  "old_evidence_unchanged": 328,
+  "source_binding_files_unchanged": 1842,
+  "source_binding_sha256": "237de8a0a9c9dafd2faeff23c229408688df226cf6b6c5666dec74155f2bec62",
+  "actual_profile_unchanged": true,
+  "cargo_lock_unchanged": true,
+  "head_unchanged": true,
+  "branch": "master",
+  "model_files_reverified": 9,
+  "model_bytes": 500624134,
+  "task_binary_processes": 0,
+  "process_check_utc": "2026-10-31T07:07:14.2440162Z",
+  "product_tests": {
+    "passed": 20,
+    "failed": 0,
+    "ignored": 0
+  },
+  "not_retested": [
+    "Frozen 240-question retrieval/performance evaluation",
+    "Independent answer quality",
+    "Windows symlink permission gap",
+    "Windows process network denial"
+  ],
+  "implementation_complete": false,
+  "release_ready": false,
+  "committed": false
+}

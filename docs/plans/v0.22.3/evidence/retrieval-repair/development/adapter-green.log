@@ -1,0 +1,76 @@
+   Compiling zen-agent-domain v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-domain)
+   Compiling zen-agent-ports v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-ports)
+   Compiling zen-agent-core v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-core)
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+    Finished `test` profile [unoptimized] target(s) in 1m 03s
+     Running tests\filesystem_knowledge_smoke.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\filesystem_knowledge_smoke-58c2c3e522102984.exe)
+
+running 21 tests
+test filesystem_constructor_freezes_capability_and_security_contract ... ok
+test filesystem_discovery_filters_secrets_formats_and_bounds ... ok
+test filesystem_document_identity_survives_mtime_and_content_change ... ok
+test filesystem_extracts_stable_relative_citations_and_digest ... ok
+test filesystem_fetch_rejects_forged_foreign_and_stale_references ... ok
+test filesystem_fetch_returns_bounded_document_for_issued_reference ... ok
+test filesystem_keyword_ranking_is_deterministic ... ok
+test filesystem_natural_chinese_question_recalls_contiguous_terms ... ok
+test filesystem_public_boundary_excludes_admin_vector_memory_and_process_surfaces ... ok
+test filesystem_registration_is_no_io_and_preserves_registry_semantics ... ok
+SKIP filesystem symlink escape assertions: 客户端没有所需的特权。 (os error 1314)
+test filesystem_rejects_root_scope_and_symlink_escape ... ok
+test filesystem_retriever_composes_with_m2_registry_ports ... ok
+test filesystem_source_filter_top_k_and_zero_match_are_bounded ... ok
+test filesystem_unreadable_invalid_and_oversized_files_are_redacted ... ok
+test v0220_chinese_hit_keeps_stable_and_fresh_citation ... ok
+test v0220_chinese_query_matches_inside_continuous_body ... ok
+test v0220_chinese_ranking_preserves_exact_counts_path_and_chunk_order ... ok
+test v0220_chinese_search_preserves_scope_timeout_and_degraded_states ... ok
+test v0220_chinese_source_filter_and_top_k_preserve_candidate_counts ... ok
+test v0220_fetch_checks_chunk_existence_and_scanner_limit ... ok
+test v0220_mixed_query_matches_ascii_word_boundaries ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s
+
+     Running tests\v0223_history_store.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_history_store-96a7fe5a92cff6ad.exe)
+
+running 26 tests
+test history_projection_backfills_100k_old_events_without_missing_pages ... ok
+test history_projection_checkpoint_survives_late_timestamps_and_vacuum ... ok
+test history_projection_indexes_only_visible_final_messages_with_stable_ids ... ok
+test history_projection_page_obeys_source_byte_budget ... ok
+test history_projection_reclaims_retired_generations_in_bounded_pages ... ok
+test history_projection_rolls_back_messages_fts_and_checkpoint_together ... ok
+test history_projection_skips_poison_and_secret_sources_without_stalling ... ok
+test history_readiness_does_not_advertise_a_missing_fts_backend ... ok
+test history_reindex_is_idempotent_and_preserves_active_generation_until_complete ... ok
+test read_tests::history_read_cursors_bind_anchor_filters_scope_and_index_watermark ... ok
+test read_tests::history_read_large_neighbors_make_progress_within_source_page_budget ... ok
+test read_tests::history_read_pages_unicode_and_json_escaping_without_gaps ... ok
+test read_tests::history_read_receipts_are_private_and_rechecked_at_return_boundary ... ok
+test read_tests::history_read_rejects_changed_deleted_and_oversized_anchor_sources ... ok
+test read_tests::history_read_sensitive_neighbor_is_reported_without_cached_body ... ok
+test read_tests::history_read_uses_visible_neighbors_and_source_order_with_zero_and_ten_bounds ... ok
+test search_tests::history_natural_chinese_question_recalls_contiguous_terms ... ok
+test search_tests::history_question_excerpt_locates_original_terms_after_long_unrelated_prefix ... ok
+test search_tests::history_search_chinese_mixed_identifiers_and_operators_are_literal ... ok
+test search_tests::history_search_cursors_bind_scope_query_and_index_watermark ... ok
+test search_tests::history_search_excerpt_is_a_late_unicode_source_slice ... ok
+test search_tests::history_search_filters_before_topk_and_deduplicates_only_event_ids ... ok
+test search_tests::history_search_filters_role_time_and_retains_distinct_sources ... ok
+test search_tests::history_search_reports_index_lag_fts_unavailable_and_enforces_json_budget ... ok
+test search_tests::history_search_rereads_authority_and_never_returns_deleted_or_modified_sources ... ok
+test search_tests::history_search_reserves_half_source_budget_for_return_boundary_revalidation ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.45s
+
+     Running tests\v0223_lexical_adapters.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_lexical_adapters-8c4a7a83997d250c.exe)
+
+running 5 tests
+test cjk_fts_matches_inside_sentences_and_rejects_spaced_phrase ... ok
+test fts_readiness_check_shares_the_two_second_io_budget ... ok
+test keyword_whole_word_and_fullwidth_normalization_agree ... ok
+test old_database_v2_backfill_is_paged_restart_safe_and_optional ... ok
+test v2_projection_tracks_edits_invalidates_raw_updates_and_hides_other_workspaces ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.44s
+

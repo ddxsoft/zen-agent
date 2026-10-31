@@ -1,0 +1,2050 @@
+{
+  "actual_inference": true,
+  "answerable": 60,
+  "calibration_digest": "9e072a607fa5430b68705a876b208558e15ae2fbfea3fad52136f04ba835f634",
+  "cases": [
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-brief-q1",
+      "critical_exact": false,
+      "elapsed_ms": 13,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-brief-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-brief-source",
+        "holdout-memory-review-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-sequential-source",
+        "holdout-memory-testing-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-brief-q2",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.6309297535714574
+      },
+      "semantic_ids": [
+        "holdout-memory-evidence-source",
+        "holdout-memory-brief-source",
+        "holdout-memory-cache-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-sequential-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-brief-q3",
+      "critical_exact": true,
+      "elapsed_ms": 9,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "lexical_ids": [
+        "holdout-memory-brief-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-brief-source",
+        "holdout-memory-review-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-feedback-source",
+        "holdout-memory-sequential-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-brief-q4",
+      "critical_exact": false,
+      "elapsed_ms": 14,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "lexical_ids": [
+        "holdout-memory-brief-source",
+        "holdout-memory-chinese-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-citations-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-brief-source",
+        "holdout-memory-chinese-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-citations-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-chinese-q1",
+      "critical_exact": false,
+      "elapsed_ms": 9,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-chinese-source",
+        "holdout-memory-brief-source",
+        "holdout-memory-authority-source",
+        "holdout-memory-review-source",
+        "holdout-memory-privacy-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-chinese-q2",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-chinese-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-chinese-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-review-source",
+        "holdout-memory-authority-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-chinese-q3",
+      "critical_exact": true,
+      "elapsed_ms": 10,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "lexical_ids": [
+        "holdout-memory-chinese-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-chinese-source",
+        "holdout-memory-feedback-source",
+        "holdout-memory-review-source",
+        "holdout-memory-authority-source",
+        "holdout-memory-bounded-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-chinese-q4",
+      "critical_exact": false,
+      "elapsed_ms": 10,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-brief-source",
+        "holdout-memory-citations-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.5
+      },
+      "semantic_ids": [
+        "holdout-memory-brief-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-chinese-source",
+        "holdout-memory-bounded-source",
+        "holdout-memory-feedback-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-workspace-q1",
+      "critical_exact": false,
+      "elapsed_ms": 10,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-workspace-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-feedback-source",
+        "holdout-memory-rollback-source",
+        "holdout-memory-sequential-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-workspace-q2",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-workspace-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-rollback-source",
+        "holdout-memory-feedback-source",
+        "holdout-memory-sequential-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-workspace-q3",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-workspace-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-authority-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-workspace-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-authority-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-workspace-q4",
+      "critical_exact": false,
+      "elapsed_ms": 16,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-citations-source",
+        "holdout-memory-feedback-source",
+        "holdout-memory-cache-source",
+        "holdout-memory-model_lock-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-citations-source",
+        "holdout-memory-feedback-source",
+        "holdout-memory-cache-source",
+        "holdout-memory-model_lock-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-sequential-q1",
+      "critical_exact": false,
+      "elapsed_ms": 9,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-sequential-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-authority-source",
+        "holdout-memory-cache-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-sequential-q2",
+      "critical_exact": false,
+      "elapsed_ms": 11,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-sequential-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-cache-source",
+        "holdout-memory-evidence-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-sequential-q3",
+      "critical_exact": true,
+      "elapsed_ms": 9,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "lexical_ids": [
+        "holdout-memory-sequential-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-sequential-source",
+        "holdout-memory-authority-source",
+        "holdout-memory-feedback-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-cache-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-sequential-q4",
+      "critical_exact": false,
+      "elapsed_ms": 16,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-sequential-source",
+        "holdout-memory-surfsense-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-cache-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-sequential-source",
+        "holdout-memory-surfsense-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-cache-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-offline-q1",
+      "critical_exact": false,
+      "elapsed_ms": 11,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-offline-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-offline-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-sequential-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-versions-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-offline-q2",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-offline-source",
+        "holdout-memory-model_lock-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-sequential-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-offline-q3",
+      "critical_exact": true,
+      "elapsed_ms": 11,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "lexical_ids": [
+        "holdout-memory-offline-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-offline-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-bounded-source",
+        "holdout-memory-sequential-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-offline-q4",
+      "critical_exact": false,
+      "elapsed_ms": 13,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.4306765580733931
+      },
+      "lexical_ids": [
+        "holdout-memory-surfsense-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-cache-source",
+        "holdout-memory-offline-source",
+        "holdout-memory-rollback-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.4306765580733931
+      },
+      "semantic_ids": [
+        "holdout-memory-surfsense-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-cache-source",
+        "holdout-memory-offline-source",
+        "holdout-memory-rollback-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-review-q1",
+      "critical_exact": false,
+      "elapsed_ms": 9,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-review-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-privacy-source",
+        "holdout-memory-rollback-source",
+        "holdout-memory-evidence-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-review-q2",
+      "critical_exact": false,
+      "elapsed_ms": 26,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-review-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-review-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-brief-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-review-q3",
+      "critical_exact": true,
+      "elapsed_ms": 10,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "lexical_ids": [
+        "holdout-memory-review-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-review-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-feedback-source",
+        "holdout-memory-chinese-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-review-q4",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-workspace-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-rollback-source",
+        "holdout-memory-authority-source",
+        "holdout-memory-feedback-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-workspace-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-rollback-source",
+        "holdout-memory-authority-source",
+        "holdout-memory-feedback-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-surfsense-q1",
+      "critical_exact": false,
+      "elapsed_ms": 9,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.5
+      },
+      "semantic_ids": [
+        "holdout-memory-privacy-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-surfsense-source",
+        "holdout-memory-offline-source",
+        "holdout-memory-cache-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-surfsense-q2",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-evidence-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-privacy-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-cache-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-surfsense-q3",
+      "critical_exact": false,
+      "elapsed_ms": 11,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-surfsense-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-sqlite-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-surfsense-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-sqlite-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-surfsense-q4",
+      "critical_exact": false,
+      "elapsed_ms": 13,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.6309297535714574
+      },
+      "lexical_ids": [
+        "holdout-memory-workspace-source",
+        "holdout-memory-surfsense-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-authority-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.6309297535714574
+      },
+      "semantic_ids": [
+        "holdout-memory-workspace-source",
+        "holdout-memory-surfsense-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-authority-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-versions-q1",
+      "critical_exact": false,
+      "elapsed_ms": 9,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-versions-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-model_lock-source",
+        "holdout-memory-cache-source",
+        "holdout-memory-sequential-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-versions-q2",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.6309297535714574
+      },
+      "semantic_ids": [
+        "holdout-memory-workspace-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-cache-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-versions-q3",
+      "critical_exact": true,
+      "elapsed_ms": 10,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "lexical_ids": [
+        "holdout-memory-versions-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-versions-source",
+        "holdout-memory-bounded-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-workspace-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-versions-q4",
+      "critical_exact": false,
+      "elapsed_ms": 16,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-surfsense-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-cache-source",
+        "holdout-memory-chinese-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-surfsense-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-cache-source",
+        "holdout-memory-chinese-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-evidence-q1",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-evidence-source",
+        "holdout-memory-source_digest-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-evidence-source",
+        "holdout-memory-source_digest-source",
+        "holdout-memory-review-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-versions-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-evidence-q2",
+      "critical_exact": false,
+      "elapsed_ms": 13,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-evidence-source",
+        "holdout-memory-review-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-brief-source",
+        "holdout-memory-workspace-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-evidence-q3",
+      "critical_exact": true,
+      "elapsed_ms": 9,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "lexical_ids": [
+        "holdout-memory-evidence-source",
+        "holdout-memory-source_digest-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-evidence-source",
+        "holdout-memory-source_digest-source",
+        "holdout-memory-feedback-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-review-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-evidence-q4",
+      "critical_exact": false,
+      "elapsed_ms": 11,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "lexical_ids": [
+        "holdout-memory-evidence-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-evidence-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-citations-q1",
+      "critical_exact": false,
+      "elapsed_ms": 9,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-citations-source",
+        "holdout-memory-feedback-source",
+        "holdout-memory-source_digest-source",
+        "holdout-memory-review-source",
+        "holdout-memory-model_lock-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-citations-q2",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-citations-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-citations-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-review-source",
+        "holdout-memory-authority-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-citations-q3",
+      "critical_exact": true,
+      "elapsed_ms": 10,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "lexical_ids": [
+        "holdout-memory-citations-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-citations-source",
+        "holdout-memory-feedback-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-review-source",
+        "holdout-memory-authority-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-citations-q4",
+      "critical_exact": false,
+      "elapsed_ms": 11,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.6309297535714574
+      },
+      "lexical_ids": [
+        "holdout-memory-workspace-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-authority-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.6309297535714574
+      },
+      "semantic_ids": [
+        "holdout-memory-workspace-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-authority-source",
+        "holdout-memory-source_digest-source",
+        "holdout-memory-feedback-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-privacy-q1",
+      "critical_exact": false,
+      "elapsed_ms": 10,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-citations-source",
+        "holdout-memory-model_lock-source",
+        "holdout-memory-cache-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-chinese-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-privacy-q2",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-citations-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-cache-source",
+        "holdout-memory-model_lock-source",
+        "holdout-memory-versions-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-privacy-q3",
+      "critical_exact": false,
+      "elapsed_ms": 13,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-evidence-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-privacy-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-sqlite-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-evidence-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-privacy-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-sqlite-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-privacy-q4",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.5
+      },
+      "lexical_ids": [
+        "holdout-memory-offline-source",
+        "holdout-memory-surfsense-source",
+        "holdout-memory-privacy-source",
+        "holdout-memory-sqlite-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.5
+      },
+      "semantic_ids": [
+        "holdout-memory-offline-source",
+        "holdout-memory-surfsense-source",
+        "holdout-memory-privacy-source",
+        "holdout-memory-sqlite-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-rollback-q1",
+      "critical_exact": false,
+      "elapsed_ms": 10,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-rollback-source",
+        "holdout-memory-model_lock-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-review-source",
+        "holdout-memory-versions-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-rollback-q2",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-rollback-source",
+        "holdout-memory-model_lock-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-feedback-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-rollback-q3",
+      "critical_exact": true,
+      "elapsed_ms": 10,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "lexical_ids": [
+        "holdout-memory-rollback-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-rollback-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-bounded-source",
+        "holdout-memory-review-source",
+        "holdout-memory-evidence-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-rollback-q4",
+      "critical_exact": false,
+      "elapsed_ms": 17,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-surfsense-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-rollback-source",
+        "holdout-memory-cache-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-surfsense-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-rollback-source",
+        "holdout-memory-cache-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-testing-q1",
+      "critical_exact": false,
+      "elapsed_ms": 13,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-testing-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-testing-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-sequential-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-evidence-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-testing-q2",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-testing-source",
+        "holdout-memory-feedback-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-review-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-testing-q3",
+      "critical_exact": true,
+      "elapsed_ms": 10,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "lexical_ids": [
+        "holdout-memory-testing-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-testing-source",
+        "holdout-memory-feedback-source",
+        "holdout-memory-review-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-sequential-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-testing-q4",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-evidence-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-source_digest-source",
+        "holdout-memory-feedback-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.38685280723454163
+      },
+      "semantic_ids": [
+        "holdout-memory-evidence-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-source_digest-source",
+        "holdout-memory-feedback-source",
+        "holdout-memory-testing-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-bounded-q1",
+      "critical_exact": false,
+      "elapsed_ms": 9,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-bounded-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-rollback-source",
+        "holdout-memory-cache-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-bounded-q2",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-bounded-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-bounded-source",
+        "holdout-memory-sequential-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-workspace-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-bounded-q3",
+      "critical_exact": true,
+      "elapsed_ms": 10,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "lexical_ids": [
+        "holdout-memory-bounded-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-bounded-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-feedback-source",
+        "holdout-memory-sequential-source",
+        "holdout-memory-workspace-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-bounded-q4",
+      "critical_exact": false,
+      "elapsed_ms": 13,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-chinese-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-feedback-source",
+        "holdout-memory-brief-source",
+        "holdout-memory-workspace-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-chinese-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-feedback-source",
+        "holdout-memory-brief-source",
+        "holdout-memory-workspace-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-authority-q1",
+      "critical_exact": false,
+      "elapsed_ms": 9,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-authority-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-sequential-source",
+        "holdout-memory-surfsense-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-authority-q2",
+      "critical_exact": false,
+      "elapsed_ms": 11,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-authority-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-sequential-source",
+        "holdout-memory-feedback-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-authority-q3",
+      "critical_exact": false,
+      "elapsed_ms": 11,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-evidence-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-authority-source",
+        "holdout-memory-sqlite-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-evidence-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-authority-source",
+        "holdout-memory-sqlite-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-authority-q4",
+      "critical_exact": false,
+      "elapsed_ms": 13,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.4306765580733931
+      },
+      "lexical_ids": [
+        "holdout-memory-workspace-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-privacy-source",
+        "holdout-memory-authority-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.4306765580733931
+      },
+      "semantic_ids": [
+        "holdout-memory-workspace-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-privacy-source",
+        "holdout-memory-authority-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-source_digest-q1",
+      "critical_exact": false,
+      "elapsed_ms": 10,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.6309297535714574
+      },
+      "semantic_ids": [
+        "holdout-memory-feedback-source",
+        "holdout-memory-source_digest-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-testing-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-source_digest-q2",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.5
+      },
+      "semantic_ids": [
+        "holdout-memory-feedback-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-source_digest-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-citations-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-source_digest-q3",
+      "critical_exact": true,
+      "elapsed_ms": 9,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "lexical_ids": [
+        "holdout-memory-source_digest-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-source_digest-source",
+        "holdout-memory-feedback-source",
+        "holdout-memory-surfsense-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-workspace-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-source_digest-q4",
+      "critical_exact": false,
+      "elapsed_ms": 17,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-surfsense-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-source_digest-source",
+        "holdout-memory-cache-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-surfsense-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-source_digest-source",
+        "holdout-memory-cache-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-feedback-q1",
+      "critical_exact": false,
+      "elapsed_ms": 11,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-feedback-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-feedback-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-sequential-source",
+        "holdout-memory-review-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-feedback-q2",
+      "critical_exact": false,
+      "elapsed_ms": 11,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-feedback-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-source_digest-source",
+        "holdout-memory-testing-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-feedback-q3",
+      "critical_exact": true,
+      "elapsed_ms": 9,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "lexical_ids": [
+        "holdout-memory-feedback-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-feedback-source",
+        "holdout-memory-review-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-bounded-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-feedback-q4",
+      "critical_exact": false,
+      "elapsed_ms": 13,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.38685280723454163
+      },
+      "lexical_ids": [
+        "holdout-memory-evidence-source",
+        "holdout-memory-privacy-source",
+        "holdout-memory-authority-source",
+        "holdout-memory-source_digest-source",
+        "holdout-memory-feedback-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.38685280723454163
+      },
+      "semantic_ids": [
+        "holdout-memory-evidence-source",
+        "holdout-memory-privacy-source",
+        "holdout-memory-authority-source",
+        "holdout-memory-source_digest-source",
+        "holdout-memory-feedback-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-cache-q1",
+      "critical_exact": false,
+      "elapsed_ms": 10,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-cache-source",
+        "holdout-memory-surfsense-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-rollback-source",
+        "holdout-memory-model_lock-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-cache-q2",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-cache-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-cache-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-sequential-source",
+        "holdout-memory-evidence-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-cache-q3",
+      "critical_exact": true,
+      "elapsed_ms": 9,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "lexical_ids": [
+        "holdout-memory-cache-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-cache-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-bounded-source",
+        "holdout-memory-feedback-source",
+        "holdout-memory-offline-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-cache-q4",
+      "critical_exact": false,
+      "elapsed_ms": 13,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.4306765580733931
+      },
+      "lexical_ids": [
+        "holdout-memory-brief-source",
+        "holdout-memory-surfsense-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-cache-source",
+        "holdout-memory-offline-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.4306765580733931
+      },
+      "semantic_ids": [
+        "holdout-memory-brief-source",
+        "holdout-memory-surfsense-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-cache-source",
+        "holdout-memory-offline-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-sqlite-q1",
+      "critical_exact": false,
+      "elapsed_ms": 9,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-sqlite-source",
+        "holdout-memory-model_lock-source",
+        "holdout-memory-offline-source",
+        "holdout-memory-bounded-source",
+        "holdout-memory-privacy-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-sqlite-q2",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-sqlite-source",
+        "holdout-memory-model_lock-source",
+        "holdout-memory-offline-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-rollback-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-sqlite-q3",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-evidence-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-sqlite-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-evidence-source",
+        "holdout-memory-citations-source",
+        "holdout-memory-testing-source",
+        "holdout-memory-sqlite-source",
+        "holdout-memory-versions-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-sqlite-q4",
+      "critical_exact": false,
+      "elapsed_ms": 11,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.4306765580733931
+      },
+      "lexical_ids": [
+        "holdout-memory-offline-source",
+        "holdout-memory-surfsense-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-sqlite-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 0.4306765580733931
+      },
+      "semantic_ids": [
+        "holdout-memory-offline-source",
+        "holdout-memory-surfsense-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-sqlite-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-model_lock-q1",
+      "critical_exact": false,
+      "elapsed_ms": 10,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-model_lock-source",
+        "holdout-memory-offline-source",
+        "holdout-memory-rollback-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-cache-source"
+      ],
+      "synonym": true
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-model_lock-q2",
+      "critical_exact": false,
+      "elapsed_ms": 12,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": -0.0
+      },
+      "lexical_ids": [],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-model_lock-source",
+        "holdout-memory-rollback-source",
+        "holdout-memory-offline-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-cache-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": true,
+      "case_id": "holdout-memory-model_lock-q3",
+      "critical_exact": true,
+      "elapsed_ms": 8,
+      "lexical": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "lexical_ids": [
+        "holdout-memory-model_lock-source"
+      ],
+      "semantic": {
+        "hit_at_k": true,
+        "ndcg_at_k": 1.0
+      },
+      "semantic_ids": [
+        "holdout-memory-model_lock-source",
+        "holdout-memory-offline-source",
+        "holdout-memory-workspace-source",
+        "holdout-memory-sequential-source",
+        "holdout-memory-versions-source"
+      ],
+      "synonym": false
+    },
+    {
+      "answerable": false,
+      "case_id": "holdout-memory-model_lock-q4",
+      "critical_exact": false,
+      "elapsed_ms": 17,
+      "lexical": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "lexical_ids": [
+        "holdout-memory-surfsense-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-cache-source",
+        "holdout-memory-model_lock-source"
+      ],
+      "semantic": {
+        "hit_at_k": false,
+        "ndcg_at_k": 0.0
+      },
+      "semantic_ids": [
+        "holdout-memory-surfsense-source",
+        "holdout-memory-versions-source",
+        "holdout-memory-evidence-source",
+        "holdout-memory-cache-source",
+        "holdout-memory-model_lock-source"
+      ],
+      "synonym": false
+    }
+  ],
+  "critical_exact": 15,
+  "critical_regressions": 0,
+  "identity": {
+    "chunk_revision": 1,
+    "dimensions": 384,
+    "model_id": "intfloat/multilingual-e5-small",
+    "model_revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+    "pooling_revision": 1,
+    "preprocessing_revision": 1,
+    "runtime_revision": "ort-1.22.0/ort-rc.10/tokenizers-0.22.2/adapter-1",
+    "tokenizer_sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+    "weights_sha256": "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665"
+  },
+  "lexical_ndcg_at_5": 0.3478569757778505,
+  "lexical_synonym_hits": 10,
+  "memory_holdout_cases": 80,
+  "model_load_ms": 13575,
+  "ndcg_gain": 0.4296607011324819,
+  "platform": "windows",
+  "rebuild_ms": 207,
+  "semantic_ndcg_at_5": 0.7775176769103324,
+  "semantic_synonym_hit_at_5": 0.8666666666666667,
+  "semantic_synonym_hits": 26,
+  "synonyms": 30
+}

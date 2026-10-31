@@ -1,0 +1,25 @@
+{
+  "recorded_date": "2026-10-30",
+  "platform": "Windows",
+  "passed": 74,
+  "failed": 0,
+  "ignored": 0,
+  "targets": {
+    "t3-final-domain": 6,
+    "t3-final-store": 41,
+    "t3-final-access": 26,
+    "t3-history80-final": 1
+  },
+  "m2_t3_search_engineering_verified": true,
+  "history80_executed": true,
+  "history80_quality_accepted": false,
+  "m2_product_complete": false,
+  "implementation_complete": false,
+  "release_ready": false,
+  "limits": [
+    "T4/T5 not implemented",
+    "history80 recall gaps unresolved",
+    "No model answers or 100k search performance measured",
+    "No M2 Linux qualification; private APIs retain dead_code warnings"
+  ]
+}

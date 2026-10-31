@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "data": {
+    "text": "session_id: <SESSION_1> state: INTERRUPTED lifecycle_state: INTERRUPTED last_event_type: SessionInterrupted "
+  }
+}

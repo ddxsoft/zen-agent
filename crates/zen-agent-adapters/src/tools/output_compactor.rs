@@ -54,9 +54,23 @@ pub fn reduce_tool_output_projection(
 )> {
     if matches!(
         tool_name,
-        "native.web.search" | "native.web.fetch" | "knowledge.search" | "knowledge.fetch"
+        "native.web.search"
+            | "native.web.fetch"
+            | "knowledge.search"
+            | "knowledge.fetch"
+            | "knowledge.feedback"
+            | "knowledge.usage_report"
+            | "native.history.search"
+            | "native.history.read"
     ) {
-        if original_output_json.len() > 65536
+        let bound = match tool_name {
+            "knowledge.feedback" => 4096,
+            "knowledge.usage_report" => 16384,
+            "native.history.search" => 16384,
+            "native.history.read" => 32768,
+            _ => 65536,
+        };
+        if original_output_json.len() > bound
             || !serde_json::from_str::<serde_json::Value>(original_output_json)
                 .is_ok_and(|v| v.is_object())
         {

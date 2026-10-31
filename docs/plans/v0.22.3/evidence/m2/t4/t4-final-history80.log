@@ -1,0 +1,223 @@
+warning: field `canonical_root` is never read
+  --> crates\zen-agent-app\src\history\access.rs:19:5
+   |
+17 | pub(crate) struct HistoryTurnGrant {
+   |                   ---------------- field in this struct
+18 |     owner: RetrievalOwner,
+19 |     canonical_root: PathBuf,
+   |     ^^^^^^^^^^^^^^
+   |
+   = note: `HistoryTurnGrant` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: methods `ensure_active`, `cancellation_token`, `guard_context`, and `ensure_context` are never used
+  --> crates\zen-agent-app\src\history\access.rs:24:19
+   |
+23 | impl HistoryTurnGrant {
+   | --------------------- methods in this implementation
+24 |     pub(crate) fn ensure_active(&self) -> Result<()> {
+   |                   ^^^^^^^^^^^^^
+...
+27 |     pub(crate) fn cancellation_token(&self) -> Result<tokio_util::sync::CancellationToken> {
+   |                   ^^^^^^^^^^^^^^^^^^
+...
+30 |     pub(crate) fn guard_context(&self) -> zen_agent_ports::ToolExecutionContext {
+   |                   ^^^^^^^^^^^^^
+...
+71 |     pub(crate) fn ensure_context(&self, turn: &TurnExecutionContext) -> Result<()> {
+   |                   ^^^^^^^^^^^^^^
+
+warning: struct `HistoryAccessService` is never constructed
+  --> crates\zen-agent-app\src\history\access.rs:84:19
+   |
+84 | pub(crate) struct HistoryAccessService {
+   |                   ^^^^^^^^^^^^^^^^^^^^
+
+warning: associated items `new`, `resolve`, and `validate_caller` are never used
+   --> crates\zen-agent-app\src\history\access.rs:89:19
+    |
+ 88 | impl HistoryAccessService {
+    | ------------------------- associated items in this implementation
+ 89 |     pub(crate) fn new(sessions: Arc<dyn SessionStorePort>) -> Self {
+    |                   ^^^
+...
+ 93 |     pub(crate) async fn resolve(&self, grant: &HistoryTurnGrant) -> Result<HistoryAccessScope> {
+    |                         ^^^^^^^
+...
+185 |     async fn validate_caller(&self, grant: &HistoryTurnGrant) -> Result<()> {
+    |              ^^^^^^^^^^^^^^^
+
+warning: function `digest_field` is never used
+   --> crates\zen-agent-app\src\history\access.rs:214:4
+    |
+214 | fn digest_field(digest: &mut Sha256, field: &[u8]) {
+    |    ^^^^^^^^^^^^
+
+warning: struct `HistorySearchHit` is never constructed
+  --> crates\zen-agent-app\src\history\service.rs:14:19
+   |
+14 | pub(crate) struct HistorySearchHit {
+   |                   ^^^^^^^^^^^^^^^^
+
+warning: struct `HistorySearchOutput` is never constructed
+  --> crates\zen-agent-app\src\history\service.rs:20:19
+   |
+20 | pub(crate) struct HistorySearchOutput {
+   |                   ^^^^^^^^^^^^^^^^^^^
+
+warning: struct `HistoryEvidenceService` is never constructed
+  --> crates\zen-agent-app\src\history\service.rs:29:19
+   |
+29 | pub(crate) struct HistoryEvidenceService {
+   |                   ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: associated items `read`, `new`, and `search` are never used
+   --> crates\zen-agent-app\src\history\service.rs:36:25
+    |
+ 35 | impl HistoryEvidenceService {
+    | --------------------------- associated items in this implementation
+ 36 |     pub(crate) async fn read(
+    |                         ^^^^
+...
+158 |     pub(crate) fn new(
+    |                   ^^^
+...
+170 |     pub(crate) async fn search(
+    |                         ^^^^^^
+
+warning: function `terminal` is never used
+   --> crates\zen-agent-app\src\history\service.rs:252:4
+    |
+252 | fn terminal(error: &RetrievalError) -> bool {
+    |    ^^^^^^^^
+
+warning: constant `TTL` is never used
+  --> crates\zen-agent-app\src\history\references.rs:13:7
+   |
+13 | const TTL: Duration = Duration::from_secs(15 * 60);
+   |       ^^^
+
+warning: constant `GLOBAL_HANDLES` is never used
+  --> crates\zen-agent-app\src\history\references.rs:14:7
+   |
+14 | const GLOBAL_HANDLES: usize = 2048;
+   |       ^^^^^^^^^^^^^^
+
+warning: constant `SESSION_HANDLES` is never used
+  --> crates\zen-agent-app\src\history\references.rs:15:7
+   |
+15 | const SESSION_HANDLES: usize = 128;
+   |       ^^^^^^^^^^^^^^^
+
+warning: constant `GLOBAL_BYTES` is never used
+  --> crates\zen-agent-app\src\history\references.rs:16:7
+   |
+16 | const GLOBAL_BYTES: usize = 8 * 1024 * 1024;
+   |       ^^^^^^^^^^^^
+
+warning: struct `HistoryReferenceStore` is never constructed
+  --> crates\zen-agent-app\src\history\references.rs:19:19
+   |
+19 | pub(crate) struct HistoryReferenceStore(Arc<Mutex<HashMap<String, Entry>>>);
+   |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `Entry` is never constructed
+  --> crates\zen-agent-app\src\history\references.rs:20:8
+   |
+20 | struct Entry {
+   |        ^^^^^
+
+warning: struct `HistoryReferenceLease` is never constructed
+  --> crates\zen-agent-app\src\history\references.rs:27:19
+   |
+27 | pub(crate) struct HistoryReferenceLease {
+   |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: enum `Handle` is never used
+  --> crates\zen-agent-app\src\history\references.rs:33:6
+   |
+33 | enum Handle {
+   |      ^^^^^^
+
+warning: multiple methods are never used
+   --> crates\zen-agent-app\src\history\references.rs:50:19
+    |
+ 49 | impl HistoryReferenceStore {
+    | -------------------------- methods in this implementation
+ 50 |     pub(crate) fn prepare_search(
+    |                   ^^^^^^^^^^^^^^
+...
+ 65 |     pub(crate) fn prepare_search_page(
+    |                   ^^^^^^^^^^^^^^^^^^^
+...
+ 92 |     pub(crate) fn prepare_read(
+    |                   ^^^^^^^^^^^^
+...
+112 |     fn prepare(
+    |        ^^^^^^^
+...
+181 |     pub(crate) fn resolve_search(
+    |                   ^^^^^^^^^^^^^^
+...
+192 |     pub(crate) fn resolve_anchor(
+    |                   ^^^^^^^^^^^^^^
+...
+206 |     pub(crate) fn resolve_read(
+    |                   ^^^^^^^^^^^^
+...
+230 |     fn resolve(&self, owner: &RetrievalOwner, handle: &str) -> Result<Handle> {
+    |        ^^^^^^^
+...
+246 |     pub(crate) fn revoke_session(&self, session: &SessionId) {
+    |                   ^^^^^^^^^^^^^^
+
+warning: methods `handle`, `handles`, and `commit` are never used
+   --> crates\zen-agent-app\src\history\references.rs:253:19
+    |
+252 | impl HistoryReferenceLease {
+    | -------------------------- methods in this implementation
+253 |     pub(crate) fn handle(&self) -> &str {
+    |                   ^^^^^^
+...
+256 |     pub(crate) fn handles(&self) -> &[String] {
+    |                   ^^^^^^^
+...
+259 |     pub(crate) fn commit(mut self) -> Result<()> {
+    |                   ^^^^^^
+
+warning: function `query_digest` is never used
+   --> crates\zen-agent-app\src\history\references.rs:289:4
+    |
+289 | fn query_digest(query: &HistorySearch) -> Result<String> {
+    |    ^^^^^^^^^^^^
+
+warning: method `history_grant` is never used
+   --> crates\zen-agent-app\src\session\cancellation.rs:145:19
+    |
+130 | impl TurnExecutionContext {
+    | ------------------------- method in this implementation
+...
+145 |     pub(crate) fn history_grant(&self) -> Option<&crate::history::access::HistoryTurnGrant> {
+    |                   ^^^^^^^^^^^^^
+
+warning: methods `cancellation_token` and `ensure_context` are never used
+   --> crates\zen-agent-app\src\session\cancellation.rs:246:19
+    |
+245 | impl TurnHistoryLease {
+    | --------------------- methods in this implementation
+246 |     pub(crate) fn cancellation_token(&self) -> Result<CancellationToken> {
+    |                   ^^^^^^^^^^^^^^^^^^
+...
+254 |     pub(crate) fn ensure_context(&self, context: &TurnExecutionContext) -> Result<()> {
+    |                   ^^^^^^^^^^^^^^
+
+warning: `zen-agent-app` (lib) generated 23 warnings
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+    Finished `test` profile [unoptimized] target(s) in 5.20s
+     Running tests\v0223_retrieval_eval.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_retrieval_eval-11618eea1aebd657.exe)
+
+running 1 test
+test history_eval::history_frozen_holdout_80_actual_sqlite_search ... {"answerable":60,"answerable_hit_at_5":0.23333333333333334,"answerable_ndcg_at_5":0.20833333333333334,"cases":80,"corpus_sha256":"3d5efe5aa8641b8c9ecc4e57c0d57dbdb35e9559d4b6f07e79e76f2be8a12132","critical_exact_misses":["holdout-history-h_sqlite-q3","holdout-history-h_local-q3","holdout-history-h_small-q3","holdout-history-h_defer-q3","holdout-history-h_version-q3","holdout-history-h_labels-q3","holdout-history-h_digest-q3","holdout-history-h_cancel-q3","holdout-history-h_limit-q3","holdout-history-h_scope-q3","holdout-history-h_generation-q3","holdout-history-h_source-q3","holdout-history-h_off-q3","holdout-history-h_fault-q3","holdout-history-h_lock-q3"],"lexical_revision":2,"model_answers_evaluated":false,"product_qualified":false,"stage":"sqlite_retrieval_only","unanswerable":20,"unanswerable_nonempty_results":10}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.29s

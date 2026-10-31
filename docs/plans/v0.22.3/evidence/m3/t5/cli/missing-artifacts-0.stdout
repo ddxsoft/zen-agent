@@ -1,0 +1,267 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "data": {
+    "checks": [
+      {
+        "category": "diagnostics",
+        "check_id": "foundation.snapshot",
+        "evidence_json": "{\"session_found\":true,\"session_requested\":true,\"side_effects\":\"none\"}",
+        "message": "requested session was loaded without runtime side effects",
+        "next_action": null,
+        "reason_code": "readiness.foundation.session_loaded",
+        "state": "ready"
+      },
+      {
+        "category": "sandbox",
+        "check_id": "sandbox.execution",
+        "evidence_json": "{\"attestation\":null,\"audit_breaker_state\":\"\",\"authority_schema\":\"\",\"authority_store_state\":\"\",\"backend\":\"\",\"backend_reason\":null,\"backend_state\":\"\",\"blocking_reasons\":[],\"capability_state\":\"\",\"configured\":false,\"docker_cli_state\":\"\",\"docker_daemon_state\":\"\",\"image_digest\":null,\"image_state\":\"\",\"output_broker_state\":\"\",\"runtime_epoch\":null,\"side_effects\":\"none\",\"startup_more_work\":null,\"startup_recovery_state\":\"\",\"unresolved_incidents\":null}",
+        "message": "sandbox execution is not configured",
+        "next_action": "Configure a verified sandbox backend before process execution.",
+        "reason_code": "readiness.sandbox.not_configured",
+        "state": "warning"
+      },
+      {
+        "category": "provider",
+        "check_id": "provider.capabilities",
+        "evidence_json": "{\"max_context_units\":128000,\"model\":\"stub\",\"provider\":\"stub\",\"streaming_state\":\"supported\",\"streaming_unsupported_reason\":null,\"tool_calls_state\":\"supported\",\"tool_calls_unsupported_reason\":null,\"tool_prompt_requested\":false}",
+        "message": "active provider and model capabilities are readable",
+        "next_action": null,
+        "reason_code": "readiness.provider.ready",
+        "state": "ready"
+      },
+      {
+        "category": "credential",
+        "check_id": "credential.metadata",
+        "evidence_json": "{\"configured_count\":0,\"disabled_count\":0,\"invalid_count\":0,\"missing_count\":0,\"missing_env_keys\":[],\"reason_codes\":[],\"redaction_markers\":[],\"references\":[],\"setup_needed_count\":0,\"side_effects\":\"none\",\"total_count\":0}",
+        "message": "no credential references are configured",
+        "next_action": null,
+        "reason_code": "readiness.credential.none_configured",
+        "state": "ready"
+      },
+      {
+        "category": "credential",
+        "check_id": "mcp.credential_refs",
+        "evidence_json": "{\"configured_count\":0,\"disabled_count\":0,\"missing_count\":0,\"references\":[],\"side_effects\":\"none\",\"total_count\":0}",
+        "message": "MCP credential metadata is readable without exposing secret values",
+        "next_action": null,
+        "reason_code": "mcp.operator.credential.ready",
+        "state": "ready"
+      },
+      {
+        "category": "diagnostics",
+        "check_id": "session_skills",
+        "evidence_json": "{\"counts\":{\"accepted_count\":0,\"active_attachment_count\":0,\"expired_count\":0,\"expired_pending_count\":0,\"pending_count\":0,\"proposal_count\":0,\"rejected_count\":0,\"session_state_count\":0,\"stale_count\":0,\"superseded_count\":0},\"flags\":{\"cleanup\":true,\"discovery_tools\":true,\"prompt_inheritance\":true,\"proposal_creation\":true},\"metrics_24h\":{\"confirmed_count\":0,\"decode_failure_count\":0,\"detach_count\":0,\"direct_attach_count\":0,\"expired_count\":0,\"inspected_event_count\":0,\"legacy_override_count\":0,\"preview_output_bytes\":0,\"previewed_count\":0,\"prompt_index_bytes\":0,\"proposal_attach_count\":0,\"proposed_count\":0,\"reason_histogram\":[],\"recommendation_viewed_count\":0,\"rejected_count\":0,\"restored_active_session_count\":0,\"stale_attachment_skip_count\":0,\"stale_count\":0,\"truncated\":false},\"side_effects\":\"none\",\"stores\":{\"error\":false,\"operations\":true,\"proposal\":true,\"state\":true},\"tools\":{\"preview_registered\":true,\"preview_visible\":true,\"recommend_registered\":true,\"recommend_visible\":true}}",
+        "message": "governed session skill discovery and attachment are ready",
+        "next_action": null,
+        "reason_code": "skill.readiness.ready",
+        "state": "ready"
+      },
+      {
+        "category": "tools",
+        "check_id": "tools.visibility",
+        "evidence_json": "{\"conflict_count\":0,\"hidden_reason_codes\":[\"FILTERED_UNAVAILABLE\",\"FILTERED_UNAVAILABLE\",\"FILTERED_UNAVAILABLE\",\"FILTERED_UNAVAILABLE\",\"FILTERED_DISABLED\",\"FILTERED_DISABLED\",\"FILTERED_DISABLED\",\"FILTERED_DISABLED\",\"FILTERED_UNAVAILABLE\",\"FILTERED_UNAVAILABLE\",\"FILTERED_UNAVAILABLE\",\"FILTERED_UNAVAILABLE\"],\"registered_tool_count\":25,\"requested_tool_conflicted\":false,\"requested_tool_name\":null,\"requested_tool_visible\":false,\"toolsets\":[\"core\",\"filesystem\",\"git\",\"history\",\"knowledge\",\"legacy\",\"memory\",\"shell\",\"skill.discovery\",\"web\"],\"visible_tool_count\":13}",
+        "message": "tool registry and visible tool set are readable",
+        "next_action": null,
+        "reason_code": "readiness.tools.ready",
+        "state": "ready"
+      },
+      {
+        "category": "diagnostics",
+        "check_id": "ecosystem.local",
+        "evidence_json": "{\"conflicted_count\":0,\"credential_missing_count\":0,\"degraded_count\":0,\"ecosystem_ready\":true,\"hidden_tool_count\":12,\"invalid_count\":0,\"mcp_server_count\":0,\"next_actions\":[],\"plugin_source_count\":0,\"side_effects\":\"none\",\"skill_package_count\":0,\"source_count\":0,\"sources\":[],\"tools\":[{\"next_actions\":[],\"original_reason_code\":\"VISIBLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[],\"requires_approval\":false,\"source_id\":\"static_builtin\",\"tool_name\":\"native.echo\",\"visibility\":\"visible\"},{\"next_actions\":[],\"original_reason_code\":\"VISIBLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"workspace_read\"],\"requires_approval\":false,\"source_id\":\"static_builtin\",\"tool_name\":\"native.fs.read\",\"visibility\":\"visible\"},{\"next_actions\":[],\"original_reason_code\":\"VISIBLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"workspace_write\"],\"requires_approval\":true,\"source_id\":\"static_builtin\",\"tool_name\":\"native.fs.write\",\"visibility\":\"visible\"},{\"next_actions\":[],\"original_reason_code\":\"VISIBLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"workspace_read\"],\"requires_approval\":false,\"source_id\":\"static_builtin\",\"tool_name\":\"native.fs.list\",\"visibility\":\"visible\"},{\"next_actions\":[],\"original_reason_code\":\"VISIBLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"workspace_read\"],\"requires_approval\":false,\"source_id\":\"static_builtin\",\"tool_name\":\"native.fs.glob\",\"visibility\":\"visible\"},{\"next_actions\":[],\"original_reason_code\":\"VISIBLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"workspace_read\"],\"requires_approval\":false,\"source_id\":\"static_builtin\",\"tool_name\":\"native.fs.grep\",\"visibility\":\"visible\"},{\"next_actions\":[],\"original_reason_code\":\"VISIBLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"shell_command\"],\"requires_approval\":true,\"source_id\":\"static_builtin\",\"tool_name\":\"native.shell.run\",\"visibility\":\"visible\"},{\"next_actions\":[\"Review source static_builtin before exposing tool native.web.search\"],\"original_reason_code\":\"FILTERED_UNAVAILABLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"network\"],\"requires_approval\":true,\"source_id\":\"static_builtin\",\"tool_name\":\"native.web.search\",\"visibility\":\"hidden\"},{\"next_actions\":[\"Review source static_builtin before exposing tool native.web.fetch\"],\"original_reason_code\":\"FILTERED_UNAVAILABLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"network\"],\"requires_approval\":true,\"source_id\":\"static_builtin\",\"tool_name\":\"native.web.fetch\",\"visibility\":\"hidden\"},{\"next_actions\":[\"Review source static_builtin before exposing tool knowledge.search\"],\"original_reason_code\":\"FILTERED_UNAVAILABLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"filesystem_read\"],\"requires_approval\":false,\"source_id\":\"static_builtin\",\"tool_name\":\"knowledge.search\",\"visibility\":\"hidden\"},{\"next_actions\":[\"Review source static_builtin before exposing tool knowledge.fetch\"],\"original_reason_code\":\"FILTERED_UNAVAILABLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"filesystem_read\"],\"requires_approval\":false,\"source_id\":\"static_builtin\",\"tool_name\":\"knowledge.fetch\",\"visibility\":\"hidden\"},{\"next_actions\":[\"Review source static_builtin before exposing tool native.history.search\"],\"original_reason_code\":\"FILTERED_DISABLED\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"filesystem_read\"],\"requires_approval\":false,\"source_id\":\"static_builtin\",\"tool_name\":\"native.history.search\",\"visibility\":\"hidden\"},{\"next_actions\":[\"Review source static_builtin before exposing tool native.history.read\"],\"original_reason_code\":\"FILTERED_DISABLED\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"filesystem_read\"],\"requires_approval\":false,\"source_id\":\"static_builtin\",\"tool_name\":\"native.history.read\",\"visibility\":\"hidden\"},{\"next_actions\":[\"Review source static_builtin before exposing tool knowledge.feedback\"],\"original_reason_code\":\"FILTERED_DISABLED\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"filesystem_read\"],\"requires_approval\":true,\"source_id\":\"static_builtin\",\"tool_name\":\"knowledge.feedback\",\"visibility\":\"hidden\"},{\"next_actions\":[\"Review source static_builtin before exposing tool knowledge.usage_report\"],\"original_reason_code\":\"FILTERED_DISABLED\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"filesystem_read\"],\"requires_approval\":false,\"source_id\":\"static_builtin\",\"tool_name\":\"knowledge.usage_report\",\"visibility\":\"hidden\"},{\"next_actions\":[],\"original_reason_code\":\"VISIBLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"workspace_write\"],\"requires_approval\":true,\"source_id\":\"static_builtin\",\"tool_name\":\"native.fs.edit\",\"visibility\":\"visible\"},{\"next_actions\":[],\"original_reason_code\":\"VISIBLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"workspace_write\"],\"requires_approval\":true,\"source_id\":\"static_builtin\",\"tool_name\":\"native.fs.patch\",\"visibility\":\"visible\"},{\"next_actions\":[\"Review source static_builtin before exposing tool native.git.status\"],\"original_reason_code\":\"FILTERED_UNAVAILABLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"workspace_read\"],\"requires_approval\":true,\"source_id\":\"static_builtin\",\"tool_name\":\"native.git.status\",\"visibility\":\"hidden\"},{\"next_actions\":[\"Review source static_builtin before exposing tool native.git.log\"],\"original_reason_code\":\"FILTERED_UNAVAILABLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"workspace_read\"],\"requires_approval\":true,\"source_id\":\"static_builtin\",\"tool_name\":\"native.git.log\",\"visibility\":\"hidden\"},{\"next_actions\":[\"Review source static_builtin before exposing tool native.git.diff\"],\"original_reason_code\":\"FILTERED_UNAVAILABLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"workspace_read\"],\"requires_approval\":true,\"source_id\":\"static_builtin\",\"tool_name\":\"native.git.diff\",\"visibility\":\"hidden\"},{\"next_actions\":[\"Review source static_builtin before exposing tool native.git.show\"],\"original_reason_code\":\"FILTERED_UNAVAILABLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[\"workspace_read\"],\"requires_approval\":true,\"source_id\":\"static_builtin\",\"tool_name\":\"native.git.show\",\"visibility\":\"hidden\"},{\"next_actions\":[],\"original_reason_code\":\"VISIBLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[],\"requires_approval\":true,\"source_id\":\"static_builtin\",\"tool_name\":\"memory.recall_on_demand\",\"visibility\":\"visible\"},{\"next_actions\":[],\"original_reason_code\":\"VISIBLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[],\"requires_approval\":false,\"source_id\":\"static_builtin\",\"tool_name\":\"skill.recommend\",\"visibility\":\"visible\"},{\"next_actions\":[],\"original_reason_code\":\"VISIBLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[],\"requires_approval\":false,\"source_id\":\"static_builtin\",\"tool_name\":\"skill.preview\",\"visibility\":\"visible\"},{\"next_actions\":[],\"original_reason_code\":\"VISIBLE\",\"reason_code\":\"ecosystem.runtime.degraded\",\"required_sandbox_capabilities\":[],\"requires_approval\":false,\"source_id\":\"legacy_compat\",\"tool_name\":\"legacy.echo\",\"visibility\":\"visible\"}],\"trust_blocked_count\":0,\"visible_tool_count\":13}",
+        "message": "local ecosystem snapshot sources=0 visible_tools=13 hidden_tools=12 side_effects=none",
+        "next_action": null,
+        "reason_code": "readiness.ecosystem.local.warning",
+        "state": "warning"
+      },
+      {
+        "category": "tools",
+        "check_id": "executable_sources.local",
+        "evidence_json": "{\"approval_required_count\":0,\"conflicted_count\":0,\"disabled_count\":0,\"enabled_count\":0,\"invalid_manifest_count\":0,\"plugin_source_count\":0,\"reason_codes\":[],\"sandbox_blocked_count\":0,\"setup_needed_count\":0,\"side_effects\":\"none\",\"skill_package_source_count\":0,\"source_count\":0,\"sources\":[],\"tool_count\":0,\"trust_blocked_count\":0}",
+        "message": "no local executable sources configured",
+        "next_action": null,
+        "reason_code": "readiness.executable_sources.none_configured",
+        "state": "ready"
+      },
+      {
+        "category": "tools",
+        "check_id": "plugins.local",
+        "evidence_json": "{\"plugin_source_count\":0,\"reason_codes\":[],\"side_effects\":\"none\",\"tool_count\":0}",
+        "message": "local plugin executable readiness evidence is readable",
+        "next_action": null,
+        "reason_code": "readiness.plugins.local_none_configured",
+        "state": "ready"
+      },
+      {
+        "category": "skills",
+        "check_id": "skills.executable",
+        "evidence_json": "{\"reason_codes\":[],\"script_presence_is_execution_permission\":false,\"side_effects\":\"none\",\"skill_package_source_count\":0,\"tool_count\":0}",
+        "message": "skill package executable readiness evidence is readable",
+        "next_action": null,
+        "reason_code": "readiness.skills.executable_none_configured",
+        "state": "ready"
+      },
+      {
+        "category": "skills",
+        "check_id": "skills.packages",
+        "evidence_json": "{\"blocked_count\":0,\"disabled_count\":0,\"package_count\":2,\"reason_codes\":[\"skill.package.prompt_context_source_only\",\"skill.package.ready\"],\"script_warning_count\":0,\"setup_needed_count\":0,\"side_effects\":\"none\",\"snapshot_evidence_json\":\"{\\\"attachable_count\\\":2,\\\"blocked_count\\\":0,\\\"disabled_count\\\":0,\\\"enabled_count\\\":2,\\\"format_counts\\\":{\\\"directory\\\":0,\\\"legacy\\\":0,\\\"static\\\":2},\\\"oversized_linked_file_count\\\":0,\\\"package_count\\\":2,\\\"packages\\\":[{\\\"attach_decision\\\":\\\"attachable\\\",\\\"name\\\":\\\"skill.safe-execution\\\",\\\"readiness_state\\\":\\\"ready\\\",\\\"reason_code\\\":\\\"skill.package.ready\\\",\\\"redaction_marker\\\":\\\"names_only\\\",\\\"required_config_keys\\\":[],\\\"required_environment_variables\\\":[],\\\"runtime_state\\\":\\\"enabled\\\",\\\"scan_verdict\\\":\\\"Allow\\\"},{\\\"attach_decision\\\":\\\"attachable\\\",\\\"name\\\":\\\"skill.workspace-research\\\",\\\"readiness_state\\\":\\\"ready\\\",\\\"reason_code\\\":\\\"skill.package.ready\\\",\\\"redaction_marker\\\":\\\"names_only\\\",\\\"required_config_keys\\\":[],\\\"required_environment_variables\\\":[],\\\"runtime_state\\\":\\\"enabled\\\",\\\"scan_verdict\\\":\\\"Allow\\\"}],\\\"reason_codes\\\":[\\\"skill.package.prompt_context_source_only\\\",\\\"skill.package.ready\\\"],\\\"scan_counts\\\":{\\\"allow\\\":2,\\\"block\\\":0,\\\"warn\\\":0},\\\"script_warning_count\\\":0,\\\"setup_needed_count\\\":0,\\\"side_effects\\\":\\\"none\\\",\\\"source_counts\\\":{\\\"profile\\\":0,\\\"static\\\":2,\\\"workspace\\\":0},\\\"unsafe_linked_file_count\\\":0}\"}",
+        "message": "skill package catalog readiness evidence is readable",
+        "next_action": null,
+        "reason_code": "readiness.skills.packages_ready",
+        "state": "ready"
+      },
+      {
+        "category": "tools",
+        "check_id": "mcp.static_config",
+        "evidence_json": "{\"mcp_config_count\":0,\"mcp_conflict_count\":0,\"mcp_conflict_owners\":[],\"mcp_enabled_count\":0,\"mcp_invalid_count\":0,\"mcp_next_actions\":[],\"mcp_server_states\":[],\"mcp_servers\":[],\"mcp_static_check_side_effects\":\"none\",\"mcp_trust_sources\":[]}",
+        "message": "no enabled MCP stdio servers configured",
+        "next_action": null,
+        "reason_code": "readiness.mcp.none_enabled",
+        "state": "ready"
+      },
+      {
+        "category": "diagnostics",
+        "check_id": "registry.static_config",
+        "evidence_json": "{\"credential_missing_count\":0,\"invalid_count\":0,\"latest_refresh\":[],\"side_effects\":\"none\",\"source_count\":0,\"sources\":[],\"trust_blocked_count\":0}",
+        "message": "remote registry static readiness is side-effect-free",
+        "next_action": null,
+        "reason_code": "readiness.registry.none_configured",
+        "state": "ready"
+      },
+      {
+        "category": "policy",
+        "check_id": "external_source_trust.policy",
+        "evidence_json": "{\"blocked_count\":0,\"missing_policy_count\":0,\"needs_review_count\":0,\"reason_codes\":[],\"side_effects\":\"none\",\"source_count\":1,\"sources\":[{\"allow_local_process\":false,\"allow_network_egress\":false,\"allowed_credential_scopes\":[\"provider\"],\"allowed_transports\":[\"local\"],\"approval_requirement_override\":null,\"diagnostics_visibility\":\"redacted_summary\",\"readiness_state\":\"trusted\",\"reason_code\":null,\"redaction_policy_ref\":\"default-redaction\",\"requested_credential_scope\":\"provider\",\"requested_transport\":\"local\",\"secret_injection_mode\":\"env_reference_only\",\"source_id\":\"provider.default\",\"source_kind\":\"provider\",\"trust_policy_ref\":\"provider.default\"}],\"trusted_count\":1}",
+        "message": "external source trust policy evidence is acceptable",
+        "next_action": null,
+        "reason_code": "readiness.external_source_trust.ready",
+        "state": "ready"
+      },
+      {
+        "category": "skills",
+        "check_id": "skills.requested",
+        "evidence_json": "{\"attached_count\":0,\"attached_skill_names\":[],\"missing_skill_names\":[],\"requested_skill_count\":0,\"requested_skill_names\":[],\"skipped\":[]}",
+        "message": "no explicit skills requested",
+        "next_action": null,
+        "reason_code": "readiness.skills.none_requested",
+        "state": "ready"
+      },
+      {
+        "category": "skills",
+        "check_id": "skills.lifecycle",
+        "evidence_json": "{\"active_version_count\":0,\"candidate_needs_review_count\":0,\"reason_codes\":[],\"rollback_capable_entry_count\":0,\"side_effects\":\"none\",\"snapshot_evidence_json\":\"{\\\"active_version_count\\\":0,\\\"candidate_counts\\\":{\\\"accepted\\\":0,\\\"needs_review\\\":0,\\\"proposed\\\":0,\\\"rejected\\\":0},\\\"content_hash_present_count\\\":0,\\\"entries\\\":[],\\\"entry_counts\\\":{\\\"active\\\":0,\\\"disabled\\\":0,\\\"retired\\\":0},\\\"inactive_imported_filesystem_version_count\\\":0,\\\"inactive_version_count\\\":0,\\\"reason_codes\\\":[],\\\"rollback_capable_entry_count\\\":0,\\\"rolled_back_version_count\\\":0,\\\"side_effects\\\":\\\"none\\\"}\"}",
+        "message": "skill lifecycle readiness evidence is readable",
+        "next_action": null,
+        "reason_code": "readiness.skills.lifecycle_ready",
+        "state": "ready"
+      },
+      {
+        "category": "prompt",
+        "check_id": "prompt.context",
+        "evidence_json": "{\"checkpoint_gap\":null,\"compression_layer\":null,\"input_units\":419,\"latest_checkpoint_id\":null,\"latest_retry_state\":null,\"max_context_units\":8000,\"memory_count\":0,\"microcompact_available\":false,\"pressure_state\":\"OK\",\"profile_context_state\":\"SKIPPED\",\"profile_fact_count\":0,\"projected_output_units\":7581,\"projection_through_sequence_no\":null,\"reactive_retry_available\":false,\"recovery_note\":\"projection=replay memory_recall=skipped memory_recall_count=0 memory_recall_note=readiness_estimate profile_context=skipped profile_facts=0 profile_context_note=no_profile_facts\",\"replay_event_count\":1,\"skill_block_count\":0,\"used_compressed_projection\":false,\"used_context_units\":419}",
+        "message": "prompt/context pressure is acceptable",
+        "next_action": null,
+        "reason_code": "readiness.prompt_context.ok",
+        "state": "ready"
+      },
+      {
+        "category": "prompt",
+        "check_id": "prompt.llm_compaction",
+        "evidence_json": "{\"breaker_reason\":null,\"breaker_state\":\"operator_disabled\",\"configured_mode\":\"deterministic\",\"consecutive_failures\":0,\"deterministic_fallback_available\":true,\"latest_attempt_state\":null,\"latest_fallback_reason\":null,\"policy_enabled\":false,\"provider_capable\":true,\"side_effects\":\"none\"}",
+        "message": "LLM compaction is disabled; deterministic compaction remains available",
+        "next_action": null,
+        "reason_code": "readiness.llm_compaction.disabled",
+        "state": "ready"
+      },
+      {
+        "category": "knowledge",
+        "check_id": "knowledge.backends",
+        "evidence_json": "{\"automatic_count\":0,\"backends\":[],\"blocker_count\":0,\"configured_count\":0,\"enabled_count\":0,\"invalid_count\":0,\"ready_check_count\":0,\"reason_code\":\"knowledge.backend.none_configured\",\"required_count\":0,\"side_effects\":\"none\",\"state\":\"ready\",\"warning_count\":0}",
+        "message": "knowledge backend readiness derived from static configuration and cached checks",
+        "next_action": null,
+        "reason_code": "knowledge.backend.none_configured",
+        "state": "ready"
+      },
+      {
+        "category": "diagnostics",
+        "check_id": "memory.semantic",
+        "evidence_json": "{\"reason_code\":\"semantic.setup_needed\",\"side_effects\":\"none\",\"state\":\"setup_needed\"}",
+        "message": "Local semantic index status; recall retains quality, privacy and operator gates.",
+        "next_action": "Prepare the locked local model and restart the service.",
+        "reason_code": "readiness.memory.semantic.setup_needed",
+        "state": "warning"
+      },
+      {
+        "category": "diagnostics",
+        "check_id": "memory.deposition",
+        "evidence_json": "{\"archivist_mode\":\"off\",\"archivist_trigger\":\"explicit_only\",\"latest_candidate_count\":null,\"latest_run_count\":null,\"policy_enabled\":false,\"side_effects\":\"none\",\"store_available\":true}",
+        "message": "memory deposition policy is disabled",
+        "next_action": null,
+        "reason_code": "readiness.memory_deposition.disabled",
+        "state": "ready"
+      },
+      {
+        "category": "policy",
+        "check_id": "policy.sandbox_budget",
+        "evidence_json": "{\"approval_required_tool_names\":[\"native.fs.write\",\"native.shell.run\",\"native.fs.edit\",\"native.fs.patch\",\"memory.recall_on_demand\"],\"consumed_tool_units\":0,\"estimated_tool_units\":0,\"max_tool_units\":null,\"requested_tool_missing_sandbox_capabilities\":[],\"requested_tool_name\":null,\"requested_tool_requires_approval\":false,\"session_id\":\"<SESSION_1>\"}",
+        "message": "some visible tools require approval if selected later",
+        "next_action": "Review approval requirements before executing write or shell tools.",
+        "reason_code": "readiness.policy.approval_tools_visible",
+        "state": "warning"
+      },
+      {
+        "category": "hook",
+        "check_id": "hook.lifecycle",
+        "evidence_json": "{\"audit_only_count\":0,\"blocked_count\":0,\"blocked_reasons\":[],\"disabled_count\":0,\"dry_run_mode\":\"inspect_only\",\"enabled_count\":0,\"external_execution_blocked_count\":0,\"needs_review_count\":0,\"reason_codes\":[],\"setup_needed_count\":0,\"side_effects\":\"none\",\"supported_lifecycle_events\":[\"user_prompt_submitted\",\"pre_tool_use\",\"post_tool_use\",\"assistant_turn_completed\",\"compaction_checkpoint\"],\"total_count\":0,\"trust_blocked_count\":0,\"trusted_count\":0,\"unknown_trust_count\":0}",
+        "message": "no lifecycle hooks are configured",
+        "next_action": null,
+        "reason_code": "readiness.hook.none_configured",
+        "state": "ready"
+      },
+      {
+        "category": "shell",
+        "check_id": "shell.path_hardening",
+        "evidence_json": "{\"classification\":\"not_requested\",\"command_preview_present\":false,\"hint\":\"\"}",
+        "message": "shell readiness preview is acceptable",
+        "next_action": null,
+        "reason_code": "readiness.shell.no_preview",
+        "state": "ready"
+      },
+      {
+        "category": "path",
+        "check_id": "path.safety",
+        "evidence_json": "{\"normalized_path_hint\":\"\",\"path_preview_present\":false,\"path_state\":\"ready\"}",
+        "message": "path readiness preview is acceptable",
+        "next_action": null,
+        "reason_code": "readiness.path.no_preview",
+        "state": "ready"
+      },
+      {
+        "category": "provider",
+        "check_id": "provider_profile.active",
+        "evidence_json": "{\"active_model\":\"stub\",\"active_profile_name\":\"default\",\"allowed_model_count\":1,\"api_format\":\"stub\",\"api_version\":null,\"auto_compact_threshold\":96000,\"base_url_host_summary\":null,\"credential_ref\":null,\"credential_state\":null,\"default_model\":\"stub\",\"endpoint_posture\":\"custom_host\",\"max_context_units\":128000,\"provider\":\"stub\",\"provider_family\":\"stub\",\"readiness_state\":\"ready\",\"reason_codes\":[],\"side_effects\":\"none\",\"streaming_state\":\"supported\",\"tool_calls_state\":\"supported\",\"trust_policy_ref\":\"provider.default\",\"trust_policy_state\":\"trusted\"}",
+        "message": "active provider profile is readable",
+        "next_action": null,
+        "reason_code": "readiness.provider_profile.ready",
+        "state": "ready"
+      }
+    ],
+    "generated_at": "2026-10-31T00:55:43.9136526Z",
+    "next_actions": [
+      "Configure a verified sandbox backend before process execution.",
+      "Prepare the locked local model and restart the service.",
+      "Review approval requirements before executing write or shell tools."
+    ],
+    "overall_state": "warning",
+    "session_id": "<SESSION_1>",
+    "side_effects": "none",
+    "snapshot_id": "d3f93659-e93a-46b2-aa2b-1e0de83a3e32",
+    "summary": {
+      "blocked_count": 0,
+      "ready_count": 23,
+      "warning_count": 4
+    },
+    "workspace_id": "default"
+  }
+}

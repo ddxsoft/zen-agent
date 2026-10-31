@@ -1,0 +1,1163 @@
+[
+  {
+    "name": "init-profile",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen-agent-service.exe",
+      "init-profile",
+      "--root-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 31,
+    "stdout": "init-profile.stdout",
+    "stderr": "init-profile.stderr"
+  },
+  {
+    "name": "service-help",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen-agent-service.exe",
+      "serve",
+      "--help"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 31,
+    "stdout": "service-help.stdout",
+    "stderr": "service-help.stderr"
+  },
+  {
+    "name": "memory-help",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "ops",
+      "memory",
+      "--help"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 16,
+    "stdout": "memory-help.stdout",
+    "stderr": "memory-help.stderr"
+  },
+  {
+    "name": "history-cli-boundary",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "ops",
+      "--help"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 31,
+    "stdout": "history-cli-boundary.stdout",
+    "stderr": "history-cli-boundary.stderr"
+  },
+  {
+    "name": "feedback-help",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "knowledge",
+      "feedback",
+      "--help"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 16,
+    "stdout": "feedback-help.stdout",
+    "stderr": "feedback-help.stderr"
+  },
+  {
+    "name": "usage-help",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "knowledge",
+      "usage-report",
+      "--help"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 31,
+    "stdout": "usage-help.stdout",
+    "stderr": "usage-help.stderr"
+  },
+  {
+    "name": "interrupt-help",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "session",
+      "interrupt",
+      "--help"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 31,
+    "stdout": "interrupt-help.stdout",
+    "stderr": "interrupt-help.stderr"
+  },
+  {
+    "name": "all-off",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen-agent-service.exe",
+      "serve",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--bind-address",
+      "127.0.0.1:<PORT>"
+    ],
+    "pid": 15232,
+    "own_child": true
+  },
+  {
+    "name": "all-off-0",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "ops",
+      "readiness",
+      "--json"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 157,
+    "stdout": "all-off-0.stdout",
+    "stderr": "all-off-0.stderr"
+  },
+  {
+    "name": "session-create",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "session",
+      "create"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 109,
+    "stdout": "session-create.stdout",
+    "stderr": "session-create.stderr"
+  },
+  {
+    "name": "owned_child_stop",
+    "pid": 15232,
+    "terminated": true,
+    "graceful_shutdown_not_proven": true
+  },
+  {
+    "name": "missing-artifacts",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen-agent-service.exe",
+      "serve",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--bind-address",
+      "127.0.0.1:<PORT>"
+    ],
+    "pid": 40796,
+    "own_child": true
+  },
+  {
+    "name": "missing-artifacts-0",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "ops",
+      "readiness",
+      "--json",
+      "--session",
+      "<SESSION_1>"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 141,
+    "stdout": "missing-artifacts-0.stdout",
+    "stderr": "missing-artifacts-0.stderr"
+  },
+  {
+    "name": "owned_child_stop",
+    "pid": 40796,
+    "terminated": true,
+    "graceful_shutdown_not_proven": true
+  },
+  {
+    "name": "semantic-no-admission",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen-agent-service.exe",
+      "serve",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--bind-address",
+      "127.0.0.1:<PORT>"
+    ],
+    "pid": 42456,
+    "own_child": true
+  },
+  {
+    "name": "quality-before-admission",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "ops",
+      "memory",
+      "quality",
+      "--workspace-id",
+      "default"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 12969,
+    "stdout": "quality-before-admission.stdout",
+    "stderr": "quality-before-admission.stderr"
+  },
+  {
+    "name": "semantic-no-admission-0",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "ops",
+      "readiness",
+      "--json",
+      "--session",
+      "<SESSION_1>"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 171,
+    "stdout": "semantic-no-admission-0.stdout",
+    "stderr": "semantic-no-admission-0.stderr"
+  },
+  {
+    "name": "recall-before-admission",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "ops",
+      "memory",
+      "recall",
+      "--workspace-id",
+      "default",
+      "--session-id",
+      "<SESSION_1>",
+      "--query",
+      "核对原文",
+      "--scope",
+      "WORKSPACE",
+      "--verbose-breakdown"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 125,
+    "stdout": "recall-before-admission.stdout",
+    "stderr": "recall-before-admission.stderr"
+  },
+  {
+    "name": "owned_child_stop",
+    "pid": 42456,
+    "terminated": true,
+    "graceful_shutdown_not_proven": true
+  },
+  {
+    "name": "semantic-single-workspace",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen-agent-service.exe",
+      "serve",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--bind-address",
+      "127.0.0.1:<PORT>"
+    ],
+    "pid": 46916,
+    "own_child": true
+  },
+  {
+    "name": "quality-after-admission",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "ops",
+      "memory",
+      "quality",
+      "--workspace-id",
+      "default"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 12719,
+    "stdout": "quality-after-admission.stdout",
+    "stderr": "quality-after-admission.stderr"
+  },
+  {
+    "name": "semantic-single-workspace-0",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "ops",
+      "readiness",
+      "--json",
+      "--session",
+      "<SESSION_1>"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 156,
+    "stdout": "semantic-single-workspace-0.stdout",
+    "stderr": "semantic-single-workspace-0.stderr"
+  },
+  {
+    "name": "recall-after-admission",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "ops",
+      "memory",
+      "recall",
+      "--workspace-id",
+      "default",
+      "--session-id",
+      "<SESSION_1>",
+      "--query",
+      "核对原文",
+      "--scope",
+      "WORKSPACE",
+      "--verbose-breakdown"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 109,
+    "stdout": "recall-after-admission.stdout",
+    "stderr": "recall-after-admission.stderr"
+  },
+  {
+    "name": "owned_child_stop",
+    "pid": 46916,
+    "terminated": true,
+    "graceful_shutdown_not_proven": true
+  },
+  {
+    "name": "semantic-rebuild",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen-agent-service.exe",
+      "serve",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--bind-address",
+      "127.0.0.1:<PORT>"
+    ],
+    "pid": 12872,
+    "own_child": true
+  },
+  {
+    "name": "quality-rebuild",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "ops",
+      "memory",
+      "quality",
+      "--workspace-id",
+      "default"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 12422,
+    "stdout": "quality-rebuild.stdout",
+    "stderr": "quality-rebuild.stderr"
+  },
+  {
+    "name": "semantic-rebuild-0",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "ops",
+      "readiness",
+      "--json",
+      "--session",
+      "<SESSION_1>"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 156,
+    "stdout": "semantic-rebuild-0.stdout",
+    "stderr": "semantic-rebuild-0.stderr"
+  },
+  {
+    "name": "interrupt-idle-session",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "session",
+      "interrupt",
+      "<SESSION_1>"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 110,
+    "stdout": "interrupt-idle-session.stdout",
+    "stderr": "interrupt-idle-session.stderr"
+  },
+  {
+    "name": "feedback-disabled-report",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "knowledge",
+      "usage-report",
+      "--session",
+      "<SESSION_1>",
+      "--days",
+      "7",
+      "--json"
+    ],
+    "exit_code": 6,
+    "expected": 1,
+    "elapsed_ms": 109,
+    "stdout": "feedback-disabled-report.stdout",
+    "stderr": "feedback-disabled-report.stderr"
+  },
+  {
+    "name": "owned_child_stop",
+    "pid": 12872,
+    "terminated": true,
+    "graceful_shutdown_not_proven": true
+  },
+  {
+    "name": "history-off-loopback",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen-agent-service.exe",
+      "serve",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--bind-address",
+      "127.0.0.1:<PORT>"
+    ],
+    "pid": 27920,
+    "own_child": true
+  },
+  {
+    "name": "feedback-disabled-confirmed",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "knowledge",
+      "usage-report",
+      "--session",
+      "<SESSION_1>",
+      "--days",
+      "7",
+      "--json"
+    ],
+    "exit_code": 6,
+    "expected": 6,
+    "elapsed_ms": 12484,
+    "stdout": "feedback-disabled-confirmed.stdout",
+    "stderr": "feedback-disabled-confirmed.stderr"
+  },
+  {
+    "name": "resume-after-idle-interrupt",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "session",
+      "resume",
+      "<SESSION_1>"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 110,
+    "stdout": "resume-after-idle-interrupt.stdout",
+    "stderr": "resume-after-idle-interrupt.stderr"
+  },
+  {
+    "name": "seed-session-create",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "session",
+      "create"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 109,
+    "stdout": "seed-session-create.stdout",
+    "stderr": "seed-session-create.stderr"
+  },
+  {
+    "name": "seed-original-prompt",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "ask",
+      "--session-id",
+      "<SESSION_2>",
+      "--message",
+      "decision-sentinel：因为需要离线核对原文，决定采用方案A。"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 141,
+    "stdout": "seed-original-prompt.stdout",
+    "stderr": "seed-original-prompt.stderr"
+  },
+  {
+    "name": "owned_child_stop",
+    "pid": 27920,
+    "terminated": true,
+    "graceful_shutdown_not_proven": true
+  },
+  {
+    "name": "history-on",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen-agent-service.exe",
+      "serve",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--bind-address",
+      "127.0.0.1:<PORT>"
+    ],
+    "pid": 23020,
+    "own_child": true
+  },
+  {
+    "name": "history-search-read",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "ask",
+      "--session-id",
+      "<SESSION_1>",
+      "--message",
+      "请核对上次决策的原始依据。"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 203,
+    "stdout": "history-search-read.stdout",
+    "stderr": "history-search-read.stderr"
+  },
+  {
+    "name": "owned_child_stop",
+    "pid": 23020,
+    "terminated": true,
+    "graceful_shutdown_not_proven": true
+  },
+  {
+    "name": "feedback-on",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen-agent-service.exe",
+      "serve",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--bind-address",
+      "127.0.0.1:<PORT>"
+    ],
+    "pid": 17060,
+    "own_child": true
+  },
+  {
+    "name": "knowledge-list",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "knowledge",
+      "list",
+      "--json"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 12531,
+    "stdout": "knowledge-list.stdout",
+    "stderr": "knowledge-list.stderr"
+  },
+  {
+    "name": "knowledge-check",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "knowledge",
+      "check",
+      "docs",
+      "--json"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 125,
+    "stdout": "knowledge-check.stdout",
+    "stderr": "knowledge-check.stderr"
+  },
+  {
+    "name": "knowledge-direct-search",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "knowledge",
+      "search",
+      "知识库",
+      "--backend",
+      "docs",
+      "--json"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 125,
+    "stdout": "knowledge-direct-search.stdout",
+    "stderr": "knowledge-direct-search.stderr"
+  },
+  {
+    "name": "knowledge-search-fetch",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "ask",
+      "--session-id",
+      "<SESSION_1>",
+      "--message",
+      "请查阅知识库并核对完整原文。"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 266,
+    "stdout": "knowledge-search-fetch.stdout",
+    "stderr": "knowledge-search-fetch.stderr"
+  },
+  {
+    "name": "user-feedback",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "knowledge",
+      "feedback",
+      "--session",
+      "<SESSION_1>",
+      "--search-id",
+      "1e04758b-c7dd-471a-955f-2d11b79bcace",
+      "--request-id",
+      "2fcb633f-3c36-463c-89be-a3ae5aa0dcc8",
+      "--source-id",
+      "fs-dc0dbe13416a77d17f112b7668fb77ba",
+      "--content-version",
+      "5a86fef01a1a2a432ab5d5ff03bbe0b86a55219491445ea6dd547f931badd47d",
+      "--label",
+      "useful",
+      "--json"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 125,
+    "stdout": "user-feedback.stdout",
+    "stderr": "user-feedback.stderr"
+  },
+  {
+    "name": "user-feedback-idempotent-retry",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "knowledge",
+      "feedback",
+      "--session",
+      "<SESSION_1>",
+      "--search-id",
+      "1e04758b-c7dd-471a-955f-2d11b79bcace",
+      "--request-id",
+      "2fcb633f-3c36-463c-89be-a3ae5aa0dcc8",
+      "--source-id",
+      "fs-dc0dbe13416a77d17f112b7668fb77ba",
+      "--content-version",
+      "5a86fef01a1a2a432ab5d5ff03bbe0b86a55219491445ea6dd547f931badd47d",
+      "--label",
+      "useful",
+      "--json"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 110,
+    "stdout": "user-feedback-idempotent-retry.stdout",
+    "stderr": "user-feedback-idempotent-retry.stderr"
+  },
+  {
+    "name": "feedback-usage",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "knowledge",
+      "usage-report",
+      "--session",
+      "<SESSION_1>",
+      "--days",
+      "7",
+      "--json"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 109,
+    "stdout": "feedback-usage.stdout",
+    "stderr": "feedback-usage.stderr"
+  },
+  {
+    "name": "owned_child_stop",
+    "pid": 17060,
+    "terminated": true,
+    "graceful_shutdown_not_proven": true
+  },
+  {
+    "name": "feedback-off-retained",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen-agent-service.exe",
+      "serve",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--bind-address",
+      "127.0.0.1:<PORT>"
+    ],
+    "pid": 30476,
+    "own_child": true
+  },
+  {
+    "name": "disabled-after-write",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "knowledge",
+      "usage-report",
+      "--session",
+      "<SESSION_1>",
+      "--days",
+      "7",
+      "--json"
+    ],
+    "exit_code": 6,
+    "expected": 6,
+    "elapsed_ms": 12516,
+    "stdout": "disabled-after-write.stdout",
+    "stderr": "disabled-after-write.stderr"
+  },
+  {
+    "name": "owned_child_stop",
+    "pid": 30476,
+    "terminated": true,
+    "graceful_shutdown_not_proven": true
+  },
+  {
+    "name": "feedback-shorter-retention",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen-agent-service.exe",
+      "serve",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--bind-address",
+      "127.0.0.1:<PORT>"
+    ],
+    "pid": 3780,
+    "own_child": true
+  },
+  {
+    "name": "usage-shorter-window",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "knowledge",
+      "usage-report",
+      "--session",
+      "<SESSION_1>",
+      "--days",
+      "7",
+      "--json"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 12656,
+    "stdout": "usage-shorter-window.stdout",
+    "stderr": "usage-shorter-window.stderr"
+  },
+  {
+    "name": "owned_child_stop",
+    "pid": 3780,
+    "terminated": true,
+    "graceful_shutdown_not_proven": true
+  },
+  {
+    "name": "rollback-all-off",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen-agent-service.exe",
+      "serve",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--bind-address",
+      "127.0.0.1:<PORT>"
+    ],
+    "pid": 46996,
+    "own_child": true
+  },
+  {
+    "name": "rollback-all-off-0",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "ops",
+      "readiness",
+      "--json",
+      "--session",
+      "<SESSION_1>"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 157,
+    "stdout": "rollback-all-off-0.stdout",
+    "stderr": "rollback-all-off-0.stderr"
+  },
+  {
+    "name": "rollback-feedback-disabled",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "knowledge",
+      "usage-report",
+      "--session",
+      "<SESSION_1>",
+      "--days",
+      "7",
+      "--json"
+    ],
+    "exit_code": 6,
+    "expected": 6,
+    "elapsed_ms": 109,
+    "stdout": "rollback-feedback-disabled.stdout",
+    "stderr": "rollback-feedback-disabled.stderr"
+  },
+  {
+    "name": "owned_child_stop",
+    "pid": 46996,
+    "terminated": true,
+    "graceful_shutdown_not_proven": true
+  },
+  {
+    "name": "transcript-probe",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen-agent-service.exe",
+      "serve",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--bind-address",
+      "127.0.0.1:<PORT>"
+    ],
+    "pid": 25460,
+    "own_child": true
+  },
+  {
+    "name": "session-transcript",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "session",
+      "transcript",
+      "<SESSION_1>",
+      "--json"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 125,
+    "stdout": "session-transcript.stdout",
+    "stderr": "session-transcript.stderr"
+  },
+  {
+    "name": "runtime-version",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "call",
+      "--method",
+      "RuntimeControl.GetVersion"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 93,
+    "stdout": "runtime-version.stdout",
+    "stderr": "runtime-version.stderr"
+  },
+  {
+    "name": "ops-status",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "ops",
+      "status",
+      "--json"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 125,
+    "stdout": "ops-status.stdout",
+    "stderr": "ops-status.stderr"
+  },
+  {
+    "name": "owned_child_stop",
+    "pid": 25460,
+    "terminated": true,
+    "graceful_shutdown_not_proven": true
+  },
+  {
+    "name": "restored-profile",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen-agent-service.exe",
+      "serve",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\restore-profile",
+      "--bind-address",
+      "127.0.0.1:<PORT>"
+    ],
+    "pid": 36456,
+    "own_child": true
+  },
+  {
+    "name": "restored-profile-0",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\restore-profile",
+      "--output",
+      "json",
+      "ops",
+      "readiness",
+      "--json",
+      "--session",
+      "<SESSION_1>"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 156,
+    "stdout": "restored-profile-0.stdout",
+    "stderr": "restored-profile-0.stderr"
+  },
+  {
+    "name": "restored-session-transcript",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\restore-profile",
+      "--output",
+      "json",
+      "session",
+      "transcript",
+      "<SESSION_1>",
+      "--json"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 110,
+    "stdout": "restored-session-transcript.stdout",
+    "stderr": "restored-session-transcript.stderr"
+  },
+  {
+    "name": "owned_child_stop",
+    "pid": 36456,
+    "terminated": true,
+    "graceful_shutdown_not_proven": true
+  },
+  {
+    "name": "inspect-events",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen-agent-service.exe",
+      "serve",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--bind-address",
+      "127.0.0.1:<PORT>"
+    ],
+    "pid": 16128,
+    "own_child": true
+  },
+  {
+    "name": "session-inspect-events",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v2\\.zen-agent",
+      "--output",
+      "json",
+      "session",
+      "inspect",
+      "<SESSION_1>",
+      "--after-sequence-no",
+      "0",
+      "--limit",
+      "100",
+      "--json"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 188,
+    "stdout": "session-inspect-events.stdout",
+    "stderr": "session-inspect-events.stderr"
+  },
+  {
+    "name": "owned_child_stop",
+    "pid": 16128,
+    "terminated": true,
+    "graceful_shutdown_not_proven": true
+  }
+]

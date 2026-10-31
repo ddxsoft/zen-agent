@@ -1,0 +1,10 @@
+    Finished `test` profile [unoptimized] target(s) in 0.54s
+     Running unittests src\lib.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\zen_agent_adapters-f041c8ec978cb39b.exe)
+
+running 3 tests
+test embedding::runtime::tests::embedding_runtime_bounded_queue_and_native_slot_survives_cancellation ... ok
+test embedding::runtime::tests::embedding_runtime_dropped_future_cancels_without_spawning_orphans ... ok
+test embedding::tokenize::tests::embedding_pooling_ignores_padding_and_rejects_invalid_output ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.12s
+

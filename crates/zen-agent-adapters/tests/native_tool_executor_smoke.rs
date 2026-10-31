@@ -70,6 +70,10 @@ async fn retrieval_tools_require_session_runtime_instead_of_native_fallback() ->
         "native.web.fetch",
         "knowledge.search",
         "knowledge.fetch",
+        "native.history.search",
+        "native.history.read",
+        "knowledge.feedback",
+        "knowledge.usage_report",
     ] {
         let result = NativeToolExecutor::for_p4_m3()
             .execute_tool(ToolExecutionRequest {

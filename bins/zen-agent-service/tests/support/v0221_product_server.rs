@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::sync::Arc;
 use zen_agent_app::{RuntimeWebRetrievalDeps, ZenAgentApp};
 use zen_agent_ports::ChatModelPort;
@@ -14,6 +14,8 @@ pub struct OwnedProductService {
     pub store: zen_agent_adapters::SqliteRuntimeStateStore,
     pub session: String,
     pub workspace: String,
+    pub history: Option<Arc<zen_agent_service::history_evidence::HistoryEvidenceSupervisor>>,
+    pub semantic: Option<Arc<zen_agent_service::memory_retrieval::SemanticMemorySupervisor>>,
     pub shutdown: Option<tokio::sync::oneshot::Sender<()>>,
     pub server: Option<tokio::task::JoinHandle<Result<(), tonic::transport::Error>>>,
 }
@@ -28,10 +30,14 @@ impl OwnedProductService {
         let grpc = zen_agent_service::grpc::ControlPlaneGrpc::new_with_retrieval_for_test(
             config, web, model,
         )
-        .await?;
+        .await
+        .context("product composition startup")?;
         let app = grpc.retrieval_app_for_test();
-        let store =
-            zen_agent_adapters::SqliteRuntimeStateStore::connect(&config.database_url).await?;
+        let history = grpc.history_supervisor_for_test();
+        let semantic = grpc.semantic_supervisor_for_test();
+        // Reuse the production single-writer pool. Reopening the schema here
+        // races the already running history/semantic workers with a second pool.
+        let store = grpc.retrieval_store_for_test();
         let endpoint = format!("http://{}", listener.local_addr()?);
         let (shutdown, stop) = tokio::sync::oneshot::channel();
         let server = tokio::spawn(
@@ -39,6 +45,11 @@ impl OwnedProductService {
                 .add_service(SessionControlServer::new(grpc.clone()))
                 .add_service(ApprovalControlServer::new(grpc.clone()))
                 .add_service(TaskControlServer::new(grpc.clone()))
+                .add_service(
+                    zen_agent_proto::control::knowledge_control_server::KnowledgeControlServer::new(
+                        grpc.clone(),
+                    ),
+                )
                 .add_service(DiagnosticsControlServer::new(grpc))
                 .serve_with_incoming_shutdown(
                     tokio_stream::wrappers::TcpListenerStream::new(listener),
@@ -53,16 +64,26 @@ impl OwnedProductService {
             store,
             session: String::new(),
             workspace: String::new(),
+            history,
+            semantic,
             shutdown: Some(shutdown),
             server: Some(server),
         };
-        let started = zen_agent_client::start_session(owned.endpoint.clone()).await?;
+        let started = zen_agent_client::start_session(owned.endpoint.clone())
+            .await
+            .context("product start session")?;
         owned.session = started.session_id;
         owned.workspace = started.workspace_id;
         Ok(owned)
     }
 
     pub async fn stop(mut self) -> Result<()> {
+        if let Some(history) = &self.history {
+            history.shutdown().await?;
+        }
+        if let Some(semantic) = &self.semantic {
+            semantic.shutdown().await?;
+        }
         if let Some(stop) = self.shutdown.take() {
             let _ = stop.send(());
         }
@@ -84,6 +105,12 @@ impl OwnedProductService {
 
 impl Drop for OwnedProductService {
     fn drop(&mut self) {
+        if let Some(history) = &self.history {
+            history.stop();
+        }
+        if let Some(semantic) = &self.semantic {
+            semantic.stop();
+        }
         if let Some(stop) = self.shutdown.take() {
             let _ = stop.send(());
         }

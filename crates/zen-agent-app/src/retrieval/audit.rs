@@ -6,7 +6,14 @@ use sha2::{Digest, Sha256};
 pub(crate) fn is_retrieval(name: &str) -> bool {
     matches!(
         name,
-        "native.web.search" | "native.web.fetch" | "knowledge.search" | "knowledge.fetch"
+        "native.web.search"
+            | "native.web.fetch"
+            | "knowledge.search"
+            | "knowledge.fetch"
+            | "knowledge.feedback"
+            | "knowledge.usage_report"
+            | "native.history.search"
+            | "native.history.read"
     )
 }
 #[derive(Serialize)]
@@ -63,7 +70,19 @@ pub(crate) fn event_payload(
         .and_then(|n| u32::try_from(n).ok())
         .unwrap_or(0);
     let evidence = RetrievalAuditEvidence {
-        provider: if web { "tavily" } else { "filesystem" }.into(),
+        provider: if web {
+            "tavily"
+        } else if matches!(
+            tool.tool_name.as_str(),
+            "knowledge.feedback" | "knowledge.usage_report"
+        ) {
+            "local_feedback"
+        } else if tool.tool_name.starts_with("native.history.") {
+            "local_history"
+        } else {
+            "filesystem"
+        }
+        .into(),
         input_digest: format!("{:x}", Sha256::digest(&digest_bytes)),
         dispatched: value["dispatched"].as_bool().unwrap_or(web && charged > 0),
         budget_charged_credits: charged,

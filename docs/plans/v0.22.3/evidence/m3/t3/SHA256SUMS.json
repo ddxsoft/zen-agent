@@ -1,0 +1,22 @@
+{
+  "adapters-final.log": "50a069d2d08f051b408851065da13f397b783b66c12404b57c3c56e7af096673",
+  "app-compat-before.log": "560d37338ac3461ab42bcdedc4e580fad05e26fa4ebccac94be53af6414b7ba9",
+  "app-final.log": "926000d6be1473622bd2fb8f63722c402f21c91356ebf026fbff4c01cc9a885c",
+  "cli-compat-before.log": "7b3ba16106d0a5b09ea49aed997ceecdbe69ea31d62868b89ad63ef43f382f77",
+  "cli-final.log": "795c550c365bd828ffd558b691df61317c19d22e9a1117c3883e877bbfc94380",
+  "client-environment-before.log": "4f95f38672e12b8ca1198e8cdccd78c96e75a8c82cec8d04ab3e85f2e37e872c",
+  "client-final.log": "fab9bbf2c4d1c4f717fc8bd6a7b17fc08ea3afaf63ff57512506c96528e1fcc0",
+  "config-red.log": "408b59eefb63f6c7fb82b062a49e1985f2ea1542dac21f823a7ba4ee5bb79382",
+  "core-final.log": "1ef4bbc0d270b448f655b0abc98750a3d310b328fe1bc778459647657e761fcb",
+  "domain-final.log": "e1385439a4a523d6b0c06e49493d31c1d9c5925da5bdda30be10be739ee45bb2",
+  "product-red.log": "91386b85437d4f1694313c8b1487e99faa8243e6c7347bad8a68b5cd2e1949d1",
+  "README.md": "35ad1f36de08d9b084437a3f2d43bdd54a0ea865e9450c29ae95d2ede1508dfa",
+  "registry-compat-before.log": "6f39ef2099e00691557933946ba4eedfdd2ffeb052b021afe80756e6b87e7bb8",
+  "restore-red.log": "911aaad719b83d0ebad2d4f00d4643fc693a10914954e46cc12b085ae3717c6a",
+  "service-final.log": "13893d1297f8cf96d6fc3b8278f6c9a0a3e36dc4c9b22497498c8d06932737cc",
+  "service-unit-final.log": "e40547486996c4c9058b465b3a63a869e51bbc731e47e6cd572516fa507a3fa8",
+  "source-state.json": "cc0e602c2cb9f5a164fda1a91c305c30f53b049603d1f7983c99f594daf81b60",
+  "static-checks.json": "11f0baff1327cb0657bb2c0d9c6dc39b6eb3a82920a1e35a7f390bae92020053",
+  "test-results.json": "f275248f2d064d0568c7c2bb7ef524fdf7ad858a384a08eebe02fc636b50972a",
+  "tools-red.log": "45c1878c2de7c9947c5381ee8c5923af2e9c2c020ed97f3f66381ba6429fa8a0"
+}

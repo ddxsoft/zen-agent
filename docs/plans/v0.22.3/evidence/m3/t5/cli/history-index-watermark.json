@@ -1,0 +1,6 @@
+{
+  "indexed_through": 2,
+  "queue_watermark": 2,
+  "building_generation": null,
+  "probe": "read-only metadata on isolated database; not a public CLI status command"
+}

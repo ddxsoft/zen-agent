@@ -23,9 +23,18 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
                     "WEB_RETRIEVAL",
                 )
             }
-            "knowledge.search" | "knowledge.fetch" => PolicyDecision::allow_with_sandbox(
+            "knowledge.search"
+            | "knowledge.fetch"
+            | "knowledge.usage_report"
+            | "native.history.search"
+            | "native.history.read" => PolicyDecision::allow_with_sandbox(
                 &request.tool_name,
                 "session-scoped filesystem knowledge",
+                "WORKSPACE_READ",
+            ),
+            "knowledge.feedback" => PolicyDecision::require_approval_with_sandbox(
+                &request.tool_name,
+                "write scoped agent observation metadata",
                 "WORKSPACE_READ",
             ),
             "native.echo" => {

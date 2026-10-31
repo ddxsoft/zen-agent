@@ -1,0 +1,41 @@
+warning: method `user_feedback` is never used
+  --> crates\zen-agent-app\src\knowledge\feedback\service.rs:30:25
+   |
+11 | impl KnowledgeFeedbackService {
+   | ----------------------------- method in this implementation
+...
+30 |     pub(crate) async fn user_feedback(
+   |                         ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `zen-agent-app` (lib) generated 1 warning
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+    Finished `test` profile [unoptimized] target(s) in 6.91s
+     Running tests\v0223_knowledge_use_tracking.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_knowledge_use_tracking-5f55fec7be69f6e5.exe)
+
+running 3 tests
+test another_search_and_unconsumed_or_quoted_handles_do_not_become_citations ... FAILED
+test only_the_exact_delivered_fetch_in_a_successful_request_is_consumed ... FAILED
+test search_zero_and_failure_are_separate_and_default_tracking_is_off ... FAILED
+
+failures:
+
+---- another_search_and_unconsumed_or_quoted_handles_do_not_become_citations stdout ----
+Error: knowledge.feedback_tracking_not_ready
+
+---- only_the_exact_delivered_fetch_in_a_successful_request_is_consumed stdout ----
+Error: knowledge.feedback_tracking_not_ready
+
+---- search_zero_and_failure_are_separate_and_default_tracking_is_off stdout ----
+Error: knowledge.feedback_tracking_not_ready
+
+
+failures:
+    another_search_and_unconsumed_or_quoted_handles_do_not_become_citations
+    only_the_exact_delivered_fetch_in_a_successful_request_is_consumed
+    search_zero_and_failure_are_separate_and_default_tracking_is_off
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.36s
+
+error: test failed, to rerun pass `-p zen-agent-app --test v0223_knowledge_use_tracking`

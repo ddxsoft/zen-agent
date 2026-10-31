@@ -1,0 +1,121 @@
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+    Finished `test` profile [unoptimized] target(s) in 23.90s
+     Running tests\v0223_history_access.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_history_access-28368dbc80189d58.exe)
+
+running 23 tests
+test abandoned_and_cancelled_turns_revoke_grants ... ok
+test authority_tightening_changes_scope_and_revokes_caller ... ok
+test grant_cannot_outlive_turn_or_move_to_another_task ... ok
+test history_references::tests::history_cursor_capacity_does_not_evict_live_pages ... ok
+test history_references::tests::history_cursor_global_count_and_bytes_bound_all_sessions ... ok
+test history_references::tests::history_cursor_prepare_rollback_commit_and_ttl ... ok
+test history_references::tests::history_message_and_read_cursor_expire_and_cannot_change_handle_kind ... ok
+test history_references::tests::history_message_batch_and_read_cursor_share_capacity_and_roll_back_atomically ... ok
+test local_scope_filters_workspace_roots_and_restricted_targets ... ok
+test normalized_root_alias_matches_but_retargeted_link_revokes_grant ... ok
+test persisted_local_capability_does_not_create_current_ingress ... ok
+test root_or_workspace_rebinding_denies_existing_grant ... ok
+test scope_paginates_past_operator_list_limit_and_rejects_overflow ... ok
+test service_tests::history_service_rechecks_restrictions_and_keeps_cursors_opaque ... ok
+test service_tests::history_service_refuses_scope_changed_after_source_verification ... ok
+test service_tests::history_service_refuses_source_changed_after_search ... ok
+test turn_cancellation::tests::cancel_input_bounds_request_id_and_sanitizes_reason ... ok
+test turn_cancellation::tests::clear_session_allows_register_after_turn_busy ... ok
+test turn_cancellation::tests::duplicate_cancel_request_is_stable_and_second_request_is_already_cancelling ... ok
+test turn_cancellation::tests::phase_guard_delays_quiescence_until_drop ... ok
+test turn_cancellation::tests::registry_enforces_one_active_turn_per_session ... ok
+test turn_cancellation::tests::terminal_cache_is_bounded_and_preserves_late_cancel_metadata ... ok
+test turn_cancellation::tests::wrong_session_binding_does_not_cancel_the_real_turn ... ok
+
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.78s
+
+     Running tests\v0223_history_tools.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_history_tools-146182826320f658.exe)
+
+running 30 tests
+test history_references::tests::history_cursor_capacity_does_not_evict_live_pages ... ok
+test history_references::tests::history_cursor_global_count_and_bytes_bound_all_sessions ... ok
+test history_references::tests::history_cursor_prepare_rollback_commit_and_ttl ... ok
+test history_references::tests::history_message_and_read_cursor_expire_and_cannot_change_handle_kind ... ok
+test history_references::tests::history_message_batch_and_read_cursor_share_capacity_and_roll_back_atomically ... ok
+test history_runtime_projection_failure_recovers_without_stopping_service ... ok
+test history_runtime_readiness_requires_actual_grant_and_rechecks_current_authority ... ok
+test history_runtime_real_dispatch_rolls_back_only_new_references_and_rejects_forged_context ... ok
+test history_tools_blocked_long_neighbor_skips_remainder_and_reads_later_evidence ... ok
+test history_tools_cancel_after_materialization_refuses_cached_page ... ok
+test history_tools_cancel_during_guard_does_not_commit_read_cursor ... ok
+test history_tools_cancellation_interrupts_pending_store_work ... ok
+test history_tools_changed_or_deleted_source_never_reuses_cached_body ... ok
+test history_tools_entire_request_has_two_second_deadline_including_store ... ok
+test history_tools_guard_checks_full_message_before_any_read_slice ... ok
+test history_tools_permission_tightening_and_cancel_revoke_message_references ... ok
+test history_tools_references_cannot_replay_across_sessions_tasks_or_processes ... ok
+test history_tools_restriction_after_source_check_refuses_cached_page ... ok
+test history_tools_review_and_guard_outage_report_reason_without_body ... ok
+test history_tools_search_reference_reads_authoritative_message ... ok
+test history_tools_source_deleted_after_materialization_refuses_cached_page ... ok
+test history_tools_terminal_turn_physically_releases_reference_quota ... ok
+test history_tools_unicode_pages_have_opaque_bound_cursors ... ok
+test turn_cancellation::tests::cancel_input_bounds_request_id_and_sanitizes_reason ... ok
+test turn_cancellation::tests::clear_session_allows_register_after_turn_busy ... ok
+test turn_cancellation::tests::duplicate_cancel_request_is_stable_and_second_request_is_already_cancelling ... ok
+test turn_cancellation::tests::phase_guard_delays_quiescence_until_drop ... ok
+test turn_cancellation::tests::registry_enforces_one_active_turn_per_session ... ok
+test turn_cancellation::tests::terminal_cache_is_bounded_and_preserves_late_cancel_metadata ... ok
+test turn_cancellation::tests::wrong_session_binding_does_not_cancel_the_real_turn ... ok
+
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.95s
+
+     Running tests\v0223_knowledge_feedback.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_knowledge_feedback-53384c1058b3d3fe.exe)
+
+running 4 tests
+test agent_entry_fixes_origin_and_local_user_entry_counts_separately ... ok
+test default_off_and_disabled_service_retains_previously_stored_user_data ... ok
+test explicit_service_write_failure_is_reported_without_success_receipt ... ok
+test report_workspace_comes_from_trusted_owner_and_rejects_invalid_window ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.69s
+
+     Running tests\v0223_knowledge_use_tracking.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_knowledge_use_tracking-5f55fec7be69f6e5.exe)
+
+running 13 tests
+test actual_runtime_chain_records_fetch_consumption_and_persisted_final_citation ... ok
+test another_search_and_unconsumed_or_quoted_handles_do_not_become_citations ... ok
+test failed_provider_response_never_counts_the_delivered_fetch_as_consumed ... ok
+test faults::a_hung_diagnostic_write_returns_within_the_50ms_logical_budget ... ok
+test faults::changed_or_deleted_file_records_fetch_failure_and_no_consumption ... ok
+test faults::citation_is_not_recorded_when_final_event_cannot_commit ... ok
+test faults::failed_attempt_then_actual_retry_is_counted_once ... ok
+test faults::failed_diagnostic_transaction_does_not_fail_real_file_retrieval ... ok
+test faults::partial_stream_and_cancelled_requests_do_not_count_consumption_or_citation ... ok
+test metadata_is_bounded_per_session_globally_and_by_fixed_ttl ... ok
+test only_the_exact_delivered_fetch_in_a_successful_request_is_consumed ... ok
+test search_zero_and_failure_are_separate_and_default_tracking_is_off ... ok
+test streaming_success_is_consumed_and_answer_without_citation_is_not_cited ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.83s
+
+     Running tests\v0223_semantic_memory.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_semantic_memory-9d165e018e66b444.exe)
+
+running 19 tests
+test builder_begin_failure_reports_unhealthy_instead_of_previous_ready ... ok
+test builder_cancel_keeps_active_and_singleflight_rejects_duplicate ... ok
+test builder_concurrent_delete_never_republishes_deleted_source ... ok
+test builder_discard_failure_reports_unhealthy_instead_of_building ... ok
+test builder_publishes_complete_sources_and_excludes_private_content ... ok
+test builder_repeated_source_changes_stop_after_three_attempts_and_back_off ... ok
+test builder_sql_failure_preserves_active_and_discards_staging ... ok
+test builder_user_workspace_nonce_and_identity_are_independent ... ok
+test index_calibration_revision_preserves_lexical_and_rejects_wrong_semantic_scores ... ok
+test index_cancellation_and_corruption_keep_lexical_channel_usable ... ok
+test index_exact_scan_hits_513_and_fuses_with_authority ... ok
+test index_identity_privacy_scope_and_stale_are_enforced ... ok
+test index_two_second_timeout_preserves_lexical_evidence ... ok
+test product_default_reports_semantic_disabled_without_legacy_vector_ready ... ok
+test product_nonce_change_requires_expected_generation_for_every_rebuild_entry ... ok
+test product_on_demand_preserves_caller_limit_with_semantic_backend ... ok
+test product_readiness_preserves_unhealthy_shared_partition ... ok
+test product_runtime_uses_injected_index_and_one_background_builder ... ok
+test product_terminal_model_failure_invalidates_ready_projection_without_inference ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.20s
+

@@ -55,6 +55,8 @@ pub struct ResolvedServiceConfig {
     pub channel_streaming: ResolvedChannelStreamingConfig,
     pub memory_deposition_policy: MemoryDepositionPolicy,
     pub semantic_memory: zen_agent_core::SemanticMemoryConfig,
+    pub history_evidence: zen_agent_core::HistoryEvidenceConfig,
+    pub knowledge_feedback: zen_agent_core::KnowledgeFeedbackConfig,
     pub max_model_tool_turns: usize,
     /// `None` means the session has no tool-unit cap.
     pub session_tool_budget: Option<u32>,
@@ -802,6 +804,14 @@ pub fn resolve_service_config(
         .and_then(|p| p.semantic_memory.clone())
         .unwrap_or_default();
     semantic_memory.validate()?;
+    let history_evidence = profile
+        .as_ref()
+        .and_then(|p| p.history_evidence.clone())
+        .unwrap_or_default();
+    let knowledge_feedback = profile
+        .as_ref()
+        .and_then(|p| p.knowledge_feedback.clone())
+        .unwrap_or_default();
     let max_model_tool_turns = resolve_max_model_tool_turns(
         profile
             .as_ref()
@@ -913,6 +923,8 @@ pub fn resolve_service_config(
         channel_streaming,
         memory_deposition_policy,
         semantic_memory,
+        history_evidence,
+        knowledge_feedback,
         max_model_tool_turns,
         session_tool_budget,
         skill_discovery_tools_enabled,

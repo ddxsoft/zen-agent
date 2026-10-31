@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "data": {
+    "text": "session_id: <SESSION_1> state: IDLE lifecycle_state: IDLE last_event_type: SessionResumed "
+  }
+}

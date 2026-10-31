@@ -1,0 +1,24 @@
+{
+  "recorded_date": "2026-10-30",
+  "platform": "Windows",
+  "passed": 59,
+  "failed": 0,
+  "ignored": 0,
+  "targets": {
+    "final-domain": 6,
+    "final-store": 33,
+    "final-access": 20
+  },
+  "m2_t1_authorization_verified": true,
+  "m2_t2_storage_projection_verified": true,
+  "m2_product_complete": false,
+  "implementation_complete": false,
+  "release_ready": false,
+  "limits": [
+    "T3/T4/T5 not implemented",
+    "100k projection completeness only, no search latency measurement",
+    "App projection lifecycle deferred to T5",
+    "Private interfaces retain temporary dead_code warnings",
+    "No M2 Linux or physical crash qualification"
+  ]
+}

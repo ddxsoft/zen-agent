@@ -318,7 +318,24 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         tool_name_projection: &ToolNameProjectionSnapshot,
         attempt: &ModelAttemptContext,
     ) -> anyhow::Result<ChatCompletionResult> {
-        ModelChatRequestService::execute_chat_model_request(
+        let tracked = self
+            .options
+            .knowledge_use_tracker
+            .as_ref()
+            .filter(|t| t.enabled())
+            .and_then(|tracker| {
+                let owner = crate::knowledge::tracking::owner_from_parts(
+                    &session.workspace_id,
+                    &session.session_id.0.to_string(),
+                    &executing_task.task_id.0.to_string(),
+                    &executing_task.turn_id,
+                    &session.authorization_root,
+                )
+                .ok()?;
+                let ids = tracker.references_in_request(&owner, &request);
+                Some((tracker.clone(), owner, ids))
+            });
+        let result = ModelChatRequestService::execute_chat_model_request(
             self,
             ModelChatRequestInput {
                 session_id: session.session_id.clone(),
@@ -331,7 +348,22 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
             },
             next_sequence_no,
         )
-        .await
+        .await;
+        if result.is_ok()
+            && self
+                .turn_cancellations
+                .context(&session.session_id.0.to_string(), &executing_task.turn_id)
+                .ok()
+                .flatten()
+                .is_some_and(|t| t.checkpoint().is_ok())
+        {
+            if let Some((tracker, owner, ids)) = tracked {
+                let _ = tracker
+                    .consumed_receipts(&owner, &attempt.identity.attempt_id, &ids)
+                    .await;
+            }
+        }
+        result
     }
 
     async fn sleep_model_retry(
@@ -456,6 +488,38 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
 
 #[async_trait]
 impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture {
+    async fn append_final_assistant_event(
+        &self,
+        session: &SessionRecord,
+        task: &TaskRecord,
+        next: &mut i64,
+        kind: RuntimeEventKind,
+        payload: String,
+        assistant_text: &str,
+    ) -> anyhow::Result<()> {
+        let record = self
+            .append_runtime_event(&session.session_id, next, kind, payload)
+            .await?;
+        if let Some(tracker) = self
+            .options
+            .knowledge_use_tracker
+            .as_ref()
+            .filter(|t| t.enabled())
+        {
+            if let Ok(owner) = crate::knowledge::tracking::owner_from_parts(
+                &session.workspace_id,
+                &session.session_id.0.to_string(),
+                &task.task_id.0.to_string(),
+                &task.turn_id,
+                &session.authorization_root,
+            ) {
+                let _ = tracker
+                    .cited_in_answer(&owner, &record.event_id.0.to_string(), assistant_text)
+                    .await;
+            }
+        }
+        Ok(())
+    }
     fn persist_foreground_terminal(
         &self,
         context: &crate::session::cancellation::TurnExecutionContext,
@@ -643,10 +707,11 @@ impl ModelCallStartRuntimePort for RuntimeArchitecture {
         &self,
         prompt_mode: crate::app::core_types::PromptExecutionMode,
         session: &zen_agent_domain::SessionRecord,
+        turn: &crate::session::cancellation::TurnExecutionContext,
     ) -> anyhow::Result<crate::task::workflow::visible_tools::VisibleToolResolution> {
         self.services
             .tool
-            .resolve_visible_tools_for_session(session, prompt_mode)
+            .resolve_visible_tools_for_session(session, prompt_mode, Some(turn))
             .await
     }
 

@@ -1,0 +1,47 @@
+[
+  {
+    "path": "model.onnx",
+    "bytes": 470268510,
+    "sha256": "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665"
+  },
+  {
+    "path": "tokenizer.json",
+    "bytes": 17082730,
+    "sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39"
+  },
+  {
+    "path": "config.json",
+    "bytes": 653,
+    "sha256": "bbb7c1333fc4b3e27fbc9cd5d2070aabcc1d4dfb99917c3633e772f97545a6b6"
+  },
+  {
+    "path": "tokenizer_config.json",
+    "bytes": 443,
+    "sha256": "a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b"
+  },
+  {
+    "path": "MODEL_CARD.md",
+    "bytes": 497538,
+    "sha256": "0038de97aee16258cecbad7ffda4b4febd6953e747a00e0ddbc8e6ed241e9c1c"
+  },
+  {
+    "path": "runtimes/windows-x86_64/onnxruntime.dll",
+    "bytes": 12418080,
+    "sha256": "579b636403983254346a5c1d80bd28f1519cd1e284cd204f8d4ff41f8d711559"
+  },
+  {
+    "path": "runtimes/windows-x86_64/onnxruntime_providers_shared.dll",
+    "bytes": 22064,
+    "sha256": "ba00ea1ef846c9b909c7854bc56c51051a20f9773b3e1153dda118d4b85d0b93"
+  },
+  {
+    "path": "runtimes/windows-x86_64/LICENSE",
+    "bytes": 1094,
+    "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
+  },
+  {
+    "path": "runtimes/windows-x86_64/ThirdPartyNotices.txt",
+    "bytes": 333022,
+    "sha256": "e00f828e0a33de591a355ae6606d2625f5758da7d2c844db7821c9dd3e3647b6"
+  }
+]

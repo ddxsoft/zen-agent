@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "ok": false,
+  "error": {
+    "category": "operation_rejected",
+    "code": "FAILED_PRECONDITION",
+    "message": "RPC failed (FAILED_PRECONDITION): knowledge.feedback_disabled"
+  }
+}

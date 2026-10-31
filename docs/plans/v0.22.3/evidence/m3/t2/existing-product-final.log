@@ -1,0 +1,21 @@
+warning: method `user_feedback` is never used
+  --> crates\zen-agent-app\src\knowledge\feedback\service.rs:30:25
+   |
+11 | impl KnowledgeFeedbackService {
+   | ----------------------------- method in this implementation
+...
+30 |     pub(crate) async fn user_feedback(
+   |                         ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `zen-agent-app` (lib) generated 1 warning
+   Compiling zen-agent-service v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-service)
+    Finished `test` profile [unoptimized] target(s) in 5.88s
+     Running tests\v0221_retrieval_product.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0221_retrieval_product-67536c54993cab4f.exe)
+
+running 2 tests
+test actual_grpc_model_knowledge_chain_fetches_the_issued_filesystem_reference ... ok
+test actual_grpc_model_web_chain_uses_result_urls_and_snapshot_cursors ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.79s

@@ -1,0 +1,43 @@
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+    Finished `test` profile [unoptimized] target(s) in 5.47s
+     Running tests\tool_registry_runtime_smoke.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\tool_registry_runtime_smoke-c271aae24751c712.exe)
+
+running 36 tests
+test current_mcp_snapshot_tool_executes_through_the_runtime_mcp_client ... ok
+test delegated_child_visible_tools_are_parent_subset ... ok
+test mcp_catalog_projects_mutation_tools_as_hidden_until_granted ... ok
+test mcp_operator_attest_makes_missing_readonly_hint_model_visible ... ok
+test mcp_registry_discover_creates_only_verified_candidate ... ok
+test mcp_registry_inspect_returns_redacted_candidate_metadata ... ok
+test mcp_snapshot_projects_exact_allowlisted_current_tools ... ok
+test mcp_sse_read_only_tool_requires_exact_allowlist ... ok
+test mcp_transport_visibility_exposes_trusted_ready_read_only_http_tool ... ok
+test mcp_transport_visibility_hides_trust_blocked_http_tool ... ok
+test memory_recall_on_demand_is_registered_visible_and_requires_approval ... ok
+test on_demand_recall_uses_service_owned_importance_breakdown ... ok
+test plugin_executable_runtime_ready_is_model_visible_with_runtime_evidence ... ok
+test plugin_executable_runtime_setup_needed_is_not_model_visible ... ok
+test readonly_git_is_hidden_without_verified_process_runtime ... ok
+test remote_catalog_entries_and_staged_proposals_are_not_model_visible_tools ... ok
+test runtime_can_resolve_visible_mcp_tools_from_composite_registry ... ok
+test runtime_exposes_tool_diagnostics_with_visibility_and_metadata ... ok
+test runtime_mcp_diagnostics_reports_conflicted_tools_without_model_visibility ... ok
+test runtime_plugin_diagnostics_explain_conflict_owners ... ok
+test runtime_plugin_diagnostics_explain_source_manifest_visibility_and_next_action ... ok
+test runtime_registry_exposes_catalog_visible_plugin_executable_tool ... ok
+test runtime_registry_exposes_existing_tool_metadata_without_behavior_change ... ok
+test runtime_registry_hides_conflicted_plugin_executable_tool ... ok
+test runtime_registry_hides_skill_executable_tool_until_explicit_enable ... ok
+test runtime_registry_registers_skill_executable_tool_when_explicitly_enabled ... ok
+test runtime_registry_uses_composite_registry_without_normal_conflicts ... ok
+test runtime_resolves_catalog_visible_plugin_executable_tool_for_model ... ok
+test runtime_resolves_visible_tools_from_composite_registry ... ok
+test runtime_setup_needed_mcp_catalog_tool_is_not_model_visible ... ok
+test skill_discovery_tools_are_hidden_by_default_and_visible_only_with_test_gate ... ok
+test skill_executable_runtime_setup_needed_is_not_model_visible ... ok
+test submit_prompt_executes_registered_native_tool_without_echo_hardcoding ... ok
+test submit_prompt_marks_task_failed_when_tool_is_not_registered ... ok
+test submit_prompt_routes_legacy_tool_through_policy_approval_before_execution ... ok
+test visible_tools_preserve_existing_high_frequency_subset ... ok
+
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.07s

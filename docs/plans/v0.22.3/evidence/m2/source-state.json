@@ -1,0 +1,31 @@
+{
+  "base_commit": "2b690ca1",
+  "checkout": "master; M2 uncommitted",
+  "sha256": {
+    "Cargo.lock": "d3793c7911ab1e9a8f74256f02a5aae9b3c80e2555a660843d585afae92f5f04",
+    "crates/zen-agent-adapters/src/sqlite/history_schema.rs": "51c08c4276c50223c36f0ae84da4aa76cf7137dd323a1bf8def55fb57909d1eb",
+    "crates/zen-agent-adapters/src/sqlite/history_store.rs": "08e64c0a540e79ae470aec1d482d4ea877fc30d5b31f530fb4a63f3fb673097b",
+    "crates/zen-agent-adapters/src/sqlite/mod.rs": "2cab6a55dfa2f31babe38c5d9cb7cadc812ab44170f832dcc275b0fddb2dea56",
+    "crates/zen-agent-adapters/src/sqlite/schema.rs": "82c83b7d5ccaff45f60c84fa183632cd212fc35a6fa498e4bb2a65504af45811",
+    "crates/zen-agent-adapters/src/sqlite/session_store.rs": "9be3fe06450bcb022b796055151b7ef3f7496099f744cb93022b3e7eb06754f4",
+    "crates/zen-agent-adapters/tests/v0223_history_store.rs": "53d1c098a828314eacac38a4452bf1fa3511f99eb32115a3eee2f8a30ac9bac7",
+    "crates/zen-agent-app/src/app/services/prompt_execution.rs": "cf8c037da79096a6e74ca139c5ce4f23925e55ab7c832367700f692e3813036c",
+    "crates/zen-agent-app/src/history/access.rs": "f6a76da4dcaa3b323dcc0a244a50eab250d9291b780dc78e3ec05dae463d3867",
+    "crates/zen-agent-app/src/history/mod.rs": "21b4ef24d43615071afe6eb346943352c8c4b4ad5fb5078b8d73e59136ab163a",
+    "crates/zen-agent-app/src/lib.rs": "bc318002eb2d45f29519abc73b702526fc2bbc641567964531c47d864c03fce8",
+    "crates/zen-agent-app/src/session/api.rs": "282aa5fcb141797e176e56234503df25bf7256273fb0d2c96b7bcaf5ab2ca5ec",
+    "crates/zen-agent-app/src/session/cancellation.rs": "3618858ca0953a0074c3a0bda8a4ac8be4027bd0a1a2f45adc3e822cacbe933d",
+    "crates/zen-agent-app/tests/fixtures/v0223_retrieval/holdout.json": "3d5efe5aa8641b8c9ecc4e57c0d57dbdb35e9559d4b6f07e79e76f2be8a12132",
+    "crates/zen-agent-app/tests/fixtures/v0223_retrieval/manifest.json": "f7015ac73014ecc45169a93c6cc873869f4243aeff35e16223057d0543c6c634",
+    "crates/zen-agent-app/tests/v0223_history_access.rs": "e3d03b0a82f2c4c06e60d4f7fdd3ca73199c4076d8ebb62cb7d7c5a6ba157fcd",
+    "crates/zen-agent-domain/src/history.rs": "2faf7574893b6bd8bd2e76517c352ec90aaf7253184cfa2835a28a4a47a2fa18",
+    "crates/zen-agent-domain/src/lib.rs": "cc10a4631bb21f7413652ce8e7ca1bb61743a0039faf5cfb6a7f0d58349e17a3",
+    "crates/zen-agent-domain/tests/v0223_history_contract.rs": "4a1c0ea768eb73d6ae909fb8c816044a368233ada48e38b1a0bd8955ab8da8f5",
+    "crates/zen-agent-ports/src/history.rs": "c3a614600b4abcba378c94e673f7389034468e19db9828048b155eb59be7b27a",
+    "crates/zen-agent-ports/src/lib.rs": "b8d7f56f96bd827c4d4c944fd95cad4ce60ee38a96d26e4ea6144e8c6332dfae",
+    "crates/zen-agent-ports/src/session_store.rs": "35701656baca083ac832000f288adb40f990ba126b07f2e785793fcab39a5c72",
+    "docs/plans/v0.22.3/evidence/human-review-confirmation.json": "7076cdf06016b0c503e3817794fb96f09f05b5f630ef0e28a3225decc5c60a46",
+    "packaging/embeddings/v0.22.3/model-lock.json": "4224cfa47cab4ff82c1186a55c8c6974c45157595beacfacadd5dc2075f43f8a",
+    "packaging/embeddings/v0.22.3/semantic-calibration.json": "2ebf23668297b1f0afc29e08a294f48403a45071fb261c0622200b233a8d53e7"
+  }
+}

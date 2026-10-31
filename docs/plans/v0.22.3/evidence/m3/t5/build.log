@@ -1,0 +1,7 @@
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (<REPO_ROOT>\crates\zen-agent-adapters)
+   Compiling zen-agent-channel-composition v0.20.0-alpha.1 (<REPO_ROOT>\crates\zen-agent-channel-composition)
+   Compiling zen-agent-app v0.20.0-alpha.1 (<REPO_ROOT>\crates\zen-agent-app)
+   Compiling zen-agent-http v0.20.0-alpha.1 (<REPO_ROOT>\crates\zen-agent-http)
+   Compiling zen-agent-service v0.20.0-alpha.1 (<REPO_ROOT>\bins\zen-agent-service)
+   Compiling zen-agent-cli v0.20.0-alpha.1 (<REPO_ROOT>\bins\zen-agent-cli)
+    Finished `dev` profile [unoptimized] target(s) in 2m 01s

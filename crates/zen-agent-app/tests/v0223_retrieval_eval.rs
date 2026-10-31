@@ -1,3 +1,12 @@
+#[path = "support/v0223_acceptance.rs"]
+mod acceptance;
+#[path = "support/v0223_history_eval.rs"]
+mod history_eval;
+#[cfg(feature = "local-embeddings")]
+#[path = "support/v0223_history_performance.rs"]
+mod history_performance;
+#[path = "support/v0223_qualification_report.rs"]
+mod qualification_report;
 #[cfg(feature = "local-embeddings")]
 #[path = "support/v0223_semantic_live.rs"]
 mod semantic_live;
@@ -262,6 +271,7 @@ async fn capture_real_lexical_baseline() -> anyhow::Result<()> {
             "elapsed_us":started.elapsed().as_micros(),"metrics":metrics,
             "backend_diagnostics":backend_diagnostics,
             "lexical_revision":RETRIEVAL_LEXICAL_REVISION,
+            "query_revision":if case.source_kind == "file" { RETRIEVAL_QUERY_REVISION } else { 0 },
             "outcome":if supported {"measured"} else {"history_not_implemented"},
             "native_score_revision":policy.channel_score_revision}),
         );
@@ -338,6 +348,7 @@ async fn capture_real_lexical_baseline() -> anyhow::Result<()> {
             "schema_revision":1,"corpus_revision":1,"mode":"lexical","measured_cases":160,
             "history_unavailable_cases":80,"seed":0,"native_score_revision":policy.channel_score_revision,
             "lexical_revision":RETRIEVAL_LEXICAL_REVISION,"aggregates":aggregates,
+            "filesystem_query_revision":RETRIEVAL_QUERY_REVISION,"memory_query_revision":0,
             "policy_digest":policy.digest()?,"human_quality_review":"pending",
             "source_provenance":"authored_synthetic_fixture","cases":results}))?,
         )?;

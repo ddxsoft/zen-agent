@@ -1,0 +1,36 @@
+warning: method `user_feedback` is never used
+  --> crates\zen-agent-app\src\knowledge\feedback\service.rs:30:25
+   |
+11 | impl KnowledgeFeedbackService {
+   | ----------------------------- method in this implementation
+...
+30 |     pub(crate) async fn user_feedback(
+   |                         ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `zen-agent-app` (lib) generated 1 warning
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+    Finished `test` profile [unoptimized] target(s) in 5.91s
+     Running tests\v0223_knowledge_use_tracking.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_knowledge_use_tracking-5f55fec7be69f6e5.exe)
+
+running 1 test
+test another_search_and_unconsumed_or_quoted_handles_do_not_become_citations ... FAILED
+
+failures:
+
+---- another_search_and_unconsumed_or_quoted_handles_do_not_become_citations stdout ----
+
+thread 'another_search_and_unconsumed_or_quoted_handles_do_not_become_citations' (45032) panicked at crates\zen-agent-app\tests\v0223_knowledge_use_tracking.rs:252:5:
+assertion `left == right` failed
+  left: 1
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    another_search_and_unconsumed_or_quoted_handles_do_not_become_citations
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.61s
+
+error: test failed, to rerun pass `-p zen-agent-app --test v0223_knowledge_use_tracking`

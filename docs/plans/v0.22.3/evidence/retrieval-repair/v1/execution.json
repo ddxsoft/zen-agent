@@ -1,0 +1,1318 @@
+{
+  "mode": "All",
+  "steps": [
+    {
+      "name": "lexical",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-app --features local-embeddings --test v0223_retrieval_eval capture_real_lexical_baseline -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T23:04:50.8793776+00:00",
+      "elapsed_ms": 90817.4892,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "partial_skips": [],
+      "tests": [
+        {
+          "name": "capture_real_lexical_baseline",
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "name": "semantic",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-app --features local-embeddings --test v0223_retrieval_eval semantic_live:: -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T23:06:21.7142304+00:00",
+      "elapsed_ms": 242532.0735,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 3,
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "partial_skips": [],
+      "tests": [
+        {
+          "name": "semantic_live::capture_real_semantic_qualification",
+          "status": "ok"
+        },
+        {
+          "name": "semantic_live::qualify_real_legacy_memory_corpus",
+          "status": "ok"
+        },
+        {
+          "name": "semantic_live::qualify_real_semantic_capacity",
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "name": "history-holdout",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-app --features local-embeddings --test v0223_retrieval_eval history_eval:: -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T23:10:24.2473360+00:00",
+      "elapsed_ms": 1010.5205,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "partial_skips": [],
+      "tests": [
+        {
+          "name": "history_eval::history_frozen_holdout_80_actual_sqlite_search",
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "name": "history-performance",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-app --features local-embeddings --test v0223_retrieval_eval history_performance:: -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T23:10:25.2586837+00:00",
+      "elapsed_ms": 25350.4801,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "partial_skips": [],
+      "tests": [
+        {
+          "name": "history_performance::history_100k_performance_20_warmup_100_measurements",
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "name": "acceptance-counterexamples",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-app --features local-embeddings --test v0223_retrieval_eval acceptance:: -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T23:10:50.6099541+00:00",
+      "elapsed_ms": 612.901,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 3,
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "partial_skips": [],
+      "tests": [
+        {
+          "name": "acceptance::acceptance_frozen_boundaries_and_counterexamples",
+          "status": "ok"
+        },
+        {
+          "name": "acceptance::acceptance_missing_answer_review_is_unverified_and_cannot_release",
+          "status": "ok"
+        },
+        {
+          "name": "acceptance::acceptance_performance_and_answer_samples_cannot_be_diluted",
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "name": "frozen-inputs",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-app --features local-embeddings --test v0223_retrieval_eval frozen_ -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T23:10:51.2236215+00:00",
+      "elapsed_ms": 979.2289,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 4,
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "partial_skips": [],
+      "tests": [
+        {
+          "name": "acceptance::acceptance_frozen_boundaries_and_counterexamples",
+          "status": "ok"
+        },
+        {
+          "name": "frozen_corpora_reject_leakage_duplicates_and_missing_quotas",
+          "status": "ok"
+        },
+        {
+          "name": "frozen_manifest_matches_sources_labels_and_fault_catalogue",
+          "status": "ok"
+        },
+        {
+          "name": "history_eval::history_frozen_holdout_80_actual_sqlite_search",
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "name": "domain",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-domain --test retrieval_text_smoke --test retrieval_query_smoke -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T23:10:52.2036349+00:00",
+      "elapsed_ms": 431.3848,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 6,
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "partial_skips": [],
+      "tests": [
+        {
+          "name": "natural_chinese_questions_recall_literal_bigrams_without_single_character_fuzz",
+          "status": "ok"
+        },
+        {
+          "name": "precise_queries_keep_contiguous_phrases_identifiers_and_literal_operators",
+          "status": "ok"
+        },
+        {
+          "name": "question_projection_is_normalized_deduplicated_and_preserves_short_keywords",
+          "status": "ok"
+        },
+        {
+          "name": "fts_input_is_generated_from_literals_not_operators",
+          "status": "ok"
+        },
+        {
+          "name": "literal_boundaries_and_cjk",
+          "status": "ok"
+        },
+        {
+          "name": "normalization_preserves_identifiers_and_unicode",
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "name": "adapter-unit",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-adapters --features local-embeddings --lib embedding:: -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T23:10:52.6358038+00:00",
+      "elapsed_ms": 24413.2841,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 3,
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "partial_skips": [],
+      "tests": [
+        {
+          "name": "embedding::runtime::tests::embedding_runtime_bounded_queue_and_native_slot_survives_cancellation",
+          "status": "ok"
+        },
+        {
+          "name": "embedding::runtime::tests::embedding_runtime_dropped_future_cancels_without_spawning_orphans",
+          "status": "ok"
+        },
+        {
+          "name": "embedding::tokenize::tests::embedding_pooling_ignores_padding_and_rejects_invalid_output",
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "name": "app-unit",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-app --features local-embeddings --lib history::references:: -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T23:11:17.0498366+00:00",
+      "elapsed_ms": 4066715.9995,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 5,
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "partial_skips": [],
+      "tests": [
+        {
+          "name": "history::references::tests::history_cursor_capacity_does_not_evict_live_pages",
+          "status": "ok"
+        },
+        {
+          "name": "history::references::tests::history_cursor_global_count_and_bytes_bound_all_sessions",
+          "status": "ok"
+        },
+        {
+          "name": "history::references::tests::history_cursor_prepare_rollback_commit_and_ttl",
+          "status": "ok"
+        },
+        {
+          "name": "history::references::tests::history_message_and_read_cursor_expire_and_cannot_change_handle_kind",
+          "status": "ok"
+        },
+        {
+          "name": "history::references::tests::history_message_batch_and_read_cursor_share_capacity_and_roll_back_atomically",
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "name": "adapter-faults",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-adapters --features local-embeddings --test sqlite_memory_runtime_smoke --test filesystem_knowledge_smoke --test v0223_query_quality --test v0223_lexical_adapters --test v0223_embedding_runtime --test v0223_semantic_store --test v0223_history_store --test v0223_knowledge_feedback_store --test v0223_feedback_tools -- --nocapture --test-threads=1",
+      "started_at": "2026-10-31T00:19:03.7695196+00:00",
+      "elapsed_ms": 141142.9,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 142,
+      "passed": 142,
+      "failed": 0,
+      "ignored": 0,
+      "partial_skips": [
+        "SKIP filesystem symlink escape assertions: 客户端没有所需的特权。 (os error 1314)"
+      ],
+      "tests": [
+        {
+          "name": "filesystem_constructor_freezes_capability_and_security_contract",
+          "status": "ok"
+        },
+        {
+          "name": "filesystem_discovery_filters_secrets_formats_and_bounds",
+          "status": "ok"
+        },
+        {
+          "name": "filesystem_document_identity_survives_mtime_and_content_change",
+          "status": "ok"
+        },
+        {
+          "name": "filesystem_extracts_stable_relative_citations_and_digest",
+          "status": "ok"
+        },
+        {
+          "name": "filesystem_fetch_rejects_forged_foreign_and_stale_references",
+          "status": "ok"
+        },
+        {
+          "name": "filesystem_fetch_returns_bounded_document_for_issued_reference",
+          "status": "ok"
+        },
+        {
+          "name": "filesystem_keyword_ranking_is_deterministic",
+          "status": "ok"
+        },
+        {
+          "name": "filesystem_natural_chinese_question_recalls_contiguous_terms",
+          "status": "ok"
+        },
+        {
+          "name": "filesystem_natural_question_at_query_budget_searches_bounded_corpus",
+          "status": "ok"
+        },
+        {
+          "name": "filesystem_public_boundary_excludes_admin_vector_memory_and_process_surfaces",
+          "status": "ok"
+        },
+        {
+          "name": "filesystem_registration_is_no_io_and_preserves_registry_semantics",
+          "status": "ok"
+        },
+        {
+          "name": "filesystem_rejects_root_scope_and_symlink_escape",
+          "status": "ok"
+        },
+        {
+          "name": "filesystem_retriever_composes_with_m2_registry_ports",
+          "status": "ok"
+        },
+        {
+          "name": "filesystem_source_filter_top_k_and_zero_match_are_bounded",
+          "status": "ok"
+        },
+        {
+          "name": "filesystem_unreadable_invalid_and_oversized_files_are_redacted",
+          "status": "ok"
+        },
+        {
+          "name": "v0220_chinese_hit_keeps_stable_and_fresh_citation",
+          "status": "ok"
+        },
+        {
+          "name": "v0220_chinese_query_matches_inside_continuous_body",
+          "status": "ok"
+        },
+        {
+          "name": "v0220_chinese_ranking_preserves_exact_counts_path_and_chunk_order",
+          "status": "ok"
+        },
+        {
+          "name": "v0220_chinese_search_preserves_scope_timeout_and_degraded_states",
+          "status": "ok"
+        },
+        {
+          "name": "v0220_chinese_source_filter_and_top_k_preserve_candidate_counts",
+          "status": "ok"
+        },
+        {
+          "name": "v0220_fetch_checks_chunk_existence_and_scanner_limit",
+          "status": "ok"
+        },
+        {
+          "name": "v0220_mixed_query_matches_ascii_word_boundaries",
+          "status": "ok"
+        },
+        {
+          "name": "raw_recall_authoritative_resolution_reads_current_store_content",
+          "status": "ok"
+        },
+        {
+          "name": "raw_recall_exclusive_lock_is_bounded_by_adapter_timeout",
+          "status": "ok"
+        },
+        {
+          "name": "raw_recall_keyword_reports_payload_cap_and_fts_caps_at_128",
+          "status": "ok"
+        },
+        {
+          "name": "raw_recall_lexical_channels_enforce_scope_and_exclude_scope_boost",
+          "status": "ok"
+        },
+        {
+          "name": "raw_recall_lexical_channels_ignore_legacy_limits_and_are_stable",
+          "status": "ok"
+        },
+        {
+          "name": "raw_vector_recall_caps_at_128_and_reports_payload_limit",
+          "status": "ok"
+        },
+        {
+          "name": "raw_vector_recall_enforces_tenant_and_scope_isolation",
+          "status": "ok"
+        },
+        {
+          "name": "raw_vector_recall_exclusive_lock_is_bounded_by_adapter_timeout",
+          "status": "ok"
+        },
+        {
+          "name": "raw_vector_recall_ignores_legacy_limits_and_preserves_revision",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_connect_queues_fts_backfill_when_coverage_is_incomplete",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_deposition_candidate_importance_signal_round_trips",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_lists_only_accepted_workspace_tool_rules",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_maintenance_scheduler_requeues_incomplete_fts_backfill",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_maintenance_scheduler_runs_fts_backfill_without_task_state",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_evidence_duplicate_chunk_merges_source_links",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_evidence_goal_session_workspace_views_are_scoped",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_evidence_ingest_is_deterministic_and_dedupes_chunks",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_evidence_reopens_with_provenance",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_fts_backfill_requires_full_coverage",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_fts_can_be_disabled_for_recall",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_fts_failure_rolls_back_base_write",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_fts_recall_preserves_unmatched_current_session_memory",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_fts_recall_scores_ready_scope_filtered_matches",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_fts_schema_is_created",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_importance_schema_is_created",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_quality_counts_committed_tags_and_deposition_metadata",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_recall_applies_limit_and_min_score",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_recall_contract_returns_scored_bounded_results_in_m2",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_recall_falls_back_when_fts_query_fails",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_recall_outcome_reports_below_min_score",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_recall_outcome_reports_fts_path_and_breakdown",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_recall_outcome_reports_no_terms",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_recall_outcome_reports_store_empty_without_results",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_recall_preserves_current_session_memory_without_prompt_match",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_recall_ranks_keyword_matches_and_excludes_unmatched_cross_scope_memory",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_update_replaces_fts_row",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_vector_index_is_rebuildable_and_deletable_without_memory_migration",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_vector_index_schema_excludes_raw_embeddings_and_external_provider_columns",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_memory_write_syncs_fts_transactionally",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_persists_committed_memory_importance_tags_without_inline_memory",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_persists_memory_deposition_candidates_and_runs_additively",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_reads_only_accepted_importance_annotations",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_store_persists_and_filters_memory_by_context",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_store_persists_maintenance_jobs_without_task_or_session",
+          "status": "ok"
+        },
+        {
+          "name": "sqlite_store_rejects_invalid_scope_link_combinations",
+          "status": "ok"
+        },
+        {
+          "name": "v0201_fts_title_has_greater_weight_than_body",
+          "status": "ok"
+        },
+        {
+          "name": "v0201_partial_fts_coverage_keeps_keyword_and_does_not_backfill",
+          "status": "ok"
+        },
+        {
+          "name": "v0201_raw_fts_respects_disable_flag",
+          "status": "ok"
+        },
+        {
+          "name": "v0201_vector_coverage_global_updates_moves_and_rebuild_rollback",
+          "status": "ok"
+        },
+        {
+          "name": "v0201_vector_update_invalidates_ready_index",
+          "status": "ok"
+        },
+        {
+          "name": "actual_embedding_runtime_chunks_complete_unicode_body_and_embeds_variable_lengths",
+          "status": "ok"
+        },
+        {
+          "name": "actual_embedding_runtime_matches_m0_reference_similarities",
+          "status": "ok"
+        },
+        {
+          "name": "actual_embedding_runtime_terminates_native_long_batch_and_joins",
+          "status": "ok"
+        },
+        {
+          "name": "actual_tokenizer_reconfiguration_preserves_tokens_without_per_call_clone",
+          "status": "ok"
+        },
+        {
+          "name": "embedding_runtime_rejects_missing_and_corrupt_artifacts_without_download",
+          "status": "ok"
+        },
+        {
+          "name": "feedback_schemas_offer_no_origin_workspace_or_free_text_authority",
+          "status": "ok"
+        },
+        {
+          "name": "feedback_write_and_report_read_use_original_governance_and_bounded_compaction",
+          "status": "ok"
+        },
+        {
+          "name": "history_projection_backfills_100k_old_events_without_missing_pages",
+          "status": "ok"
+        },
+        {
+          "name": "history_projection_checkpoint_survives_late_timestamps_and_vacuum",
+          "status": "ok"
+        },
+        {
+          "name": "history_projection_indexes_only_visible_final_messages_with_stable_ids",
+          "status": "ok"
+        },
+        {
+          "name": "history_projection_page_obeys_source_byte_budget",
+          "status": "ok"
+        },
+        {
+          "name": "history_projection_reclaims_retired_generations_in_bounded_pages",
+          "status": "ok"
+        },
+        {
+          "name": "history_projection_rolls_back_messages_fts_and_checkpoint_together",
+          "status": "ok"
+        },
+        {
+          "name": "history_projection_skips_poison_and_secret_sources_without_stalling",
+          "status": "ok"
+        },
+        {
+          "name": "history_readiness_does_not_advertise_a_missing_fts_backend",
+          "status": "ok"
+        },
+        {
+          "name": "history_reindex_is_idempotent_and_preserves_active_generation_until_complete",
+          "status": "ok"
+        },
+        {
+          "name": "read_tests::history_read_cursors_bind_anchor_filters_scope_and_index_watermark",
+          "status": "ok"
+        },
+        {
+          "name": "read_tests::history_read_large_neighbors_make_progress_within_source_page_budget",
+          "status": "ok"
+        },
+        {
+          "name": "read_tests::history_read_pages_unicode_and_json_escaping_without_gaps",
+          "status": "ok"
+        },
+        {
+          "name": "read_tests::history_read_receipts_are_private_and_rechecked_at_return_boundary",
+          "status": "ok"
+        },
+        {
+          "name": "read_tests::history_read_rejects_changed_deleted_and_oversized_anchor_sources",
+          "status": "ok"
+        },
+        {
+          "name": "read_tests::history_read_sensitive_neighbor_is_reported_without_cached_body",
+          "status": "ok"
+        },
+        {
+          "name": "read_tests::history_read_uses_visible_neighbors_and_source_order_with_zero_and_ten_bounds",
+          "status": "ok"
+        },
+        {
+          "name": "search_tests::history_natural_chinese_question_recalls_contiguous_terms",
+          "status": "ok"
+        },
+        {
+          "name": "search_tests::history_natural_question_at_query_budget_remains_searchable",
+          "status": "ok"
+        },
+        {
+          "name": "search_tests::history_question_excerpt_locates_original_terms_after_long_unrelated_prefix",
+          "status": "ok"
+        },
+        {
+          "name": "search_tests::history_search_chinese_mixed_identifiers_and_operators_are_literal",
+          "status": "ok"
+        },
+        {
+          "name": "search_tests::history_search_cursors_bind_scope_query_and_index_watermark",
+          "status": "ok"
+        },
+        {
+          "name": "search_tests::history_search_excerpt_is_a_late_unicode_source_slice",
+          "status": "ok"
+        },
+        {
+          "name": "search_tests::history_search_filters_before_topk_and_deduplicates_only_event_ids",
+          "status": "ok"
+        },
+        {
+          "name": "search_tests::history_search_filters_role_time_and_retains_distinct_sources",
+          "status": "ok"
+        },
+        {
+          "name": "search_tests::history_search_reports_index_lag_fts_unavailable_and_enforces_json_budget",
+          "status": "ok"
+        },
+        {
+          "name": "search_tests::history_search_rereads_authority_and_never_returns_deleted_or_modified_sources",
+          "status": "ok"
+        },
+        {
+          "name": "search_tests::history_search_reserves_half_source_budget_for_return_boundary_revalidation",
+          "status": "ok"
+        },
+        {
+          "name": "changed_policy_or_event_payload_cannot_be_replayed_as_the_original_event",
+          "status": "ok"
+        },
+        {
+          "name": "chinese_workspace_statistics_and_drop_counter_are_isolated",
+          "status": "ok"
+        },
+        {
+          "name": "consuming_requires_verified_fetch_and_citing_requires_that_successful_request",
+          "status": "ok"
+        },
+        {
+          "name": "duplicate_model_request_and_completion_count_once_without_becoming_user_truth",
+          "status": "ok"
+        },
+        {
+          "name": "event_id_collision_cannot_hide_behind_a_separate_semantic_duplicate",
+          "status": "ok"
+        },
+        {
+          "name": "feedback_owner_and_source_binding_cannot_be_forged",
+          "status": "ok"
+        },
+        {
+          "name": "feedback_schema_is_metadata_only_and_additive",
+          "status": "ok"
+        },
+        {
+          "name": "no_result_and_failure_denominators_do_not_mix_with_source_use",
+          "status": "ok"
+        },
+        {
+          "name": "old_version_labels_stay_old_and_unknown_version_rejects_correctness",
+          "status": "ok"
+        },
+        {
+          "name": "request_id_retries_are_idempotent_conflicts_are_explicit_and_origins_separate",
+          "status": "ok"
+        },
+        {
+          "name": "retention_tests::actual_profile_capacity_rejects_diagnostics_counts_drops_and_preserves_explicit_error",
+          "status": "ok"
+        },
+        {
+          "name": "retention_tests::concurrent_explicit_retries_return_one_receipt_and_one_sample",
+          "status": "ok"
+        },
+        {
+          "name": "retention_tests::explicit_full_disk_fault_is_error_and_rolls_back_while_diagnostics_record_drop",
+          "status": "ok"
+        },
+        {
+          "name": "retention_tests::interrupted_prune_rolls_back_then_resumes_at_most_500_total_rows",
+          "status": "ok"
+        },
+        {
+          "name": "retention_tests::raw_queries_notes_and_absolute_paths_are_rejected_before_storage",
+          "status": "ok"
+        },
+        {
+          "name": "retention_tests::report_is_scoped_top_twenty_versioned_groups_and_bounded_json",
+          "status": "ok"
+        },
+        {
+          "name": "retention_tests::ttl_bounds_reopen_and_shorter_retention_apply_to_existing_records",
+          "status": "ok"
+        },
+        {
+          "name": "trusted_user_lookup_restores_original_turn_only_for_retained_same_session_search",
+          "status": "ok"
+        },
+        {
+          "name": "cjk_fts_matches_inside_sentences_and_rejects_spaced_phrase",
+          "status": "ok"
+        },
+        {
+          "name": "fts_readiness_check_shares_the_two_second_io_budget",
+          "status": "ok"
+        },
+        {
+          "name": "keyword_whole_word_and_fullwidth_normalization_agree",
+          "status": "ok"
+        },
+        {
+          "name": "old_database_v2_backfill_is_paged_restart_safe_and_optional",
+          "status": "ok"
+        },
+        {
+          "name": "v2_projection_tracks_edits_invalidates_raw_updates_and_hides_other_workspaces",
+          "status": "ok"
+        },
+        {
+          "name": "development_file_and_history_queries_use_original_sources",
+          "status": "ok"
+        },
+        {
+          "name": "semantic_active_rejects_missing_vectors_and_replace_invalidation",
+          "status": "ok"
+        },
+        {
+          "name": "semantic_corrupt_blob_is_rejected_without_losing_authoritative_fact",
+          "status": "ok"
+        },
+        {
+          "name": "semantic_keyset_pages_include_source_513_without_copying_fact_text",
+          "status": "ok"
+        },
+        {
+          "name": "semantic_publish_rechecks_source_changes_in_original_transaction",
+          "status": "ok"
+        },
+        {
+          "name": "semantic_publish_rejects_missing_snapshot_source",
+          "status": "ok"
+        },
+        {
+          "name": "semantic_raw_update_delete_and_rollback_share_fact_transactions",
+          "status": "ok"
+        },
+        {
+          "name": "semantic_read_lease_blocks_retirement_until_release_and_cleanup_is_bounded",
+          "status": "ok"
+        },
+        {
+          "name": "semantic_restart_recovers_abandoned_staging_and_preserves_active",
+          "status": "ok"
+        },
+        {
+          "name": "semantic_scope_move_invalidates_old_partition_and_indexes_user_once",
+          "status": "ok"
+        },
+        {
+          "name": "semantic_source_pages_obey_byte_budget_and_reject_oversized_source",
+          "status": "ok"
+        },
+        {
+          "name": "semantic_source_snapshot_and_generation_are_partitioned",
+          "status": "ok"
+        },
+        {
+          "name": "semantic_store_rejects_invalid_vectors_and_incomplete_coverage",
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "name": "app-faults",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-app --features local-embeddings --test v0223_semantic_memory --test v0223_history_access --test v0223_history_tools --test v0223_knowledge_use_tracking --test v0223_knowledge_feedback -- --nocapture --test-threads=1",
+      "started_at": "2026-10-31T00:21:24.9149005+00:00",
+      "elapsed_ms": 57138.5674,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 89,
+      "passed": 89,
+      "failed": 0,
+      "ignored": 0,
+      "partial_skips": [],
+      "tests": [
+        {
+          "name": "abandoned_and_cancelled_turns_revoke_grants",
+          "status": "ok"
+        },
+        {
+          "name": "authority_tightening_changes_scope_and_revokes_caller",
+          "status": "ok"
+        },
+        {
+          "name": "grant_cannot_outlive_turn_or_move_to_another_task",
+          "status": "ok"
+        },
+        {
+          "name": "history_references::tests::history_cursor_capacity_does_not_evict_live_pages",
+          "status": "ok"
+        },
+        {
+          "name": "history_references::tests::history_cursor_global_count_and_bytes_bound_all_sessions",
+          "status": "ok"
+        },
+        {
+          "name": "history_references::tests::history_cursor_prepare_rollback_commit_and_ttl",
+          "status": "ok"
+        },
+        {
+          "name": "history_references::tests::history_message_and_read_cursor_expire_and_cannot_change_handle_kind",
+          "status": "ok"
+        },
+        {
+          "name": "history_references::tests::history_message_batch_and_read_cursor_share_capacity_and_roll_back_atomically",
+          "status": "ok"
+        },
+        {
+          "name": "local_scope_filters_workspace_roots_and_restricted_targets",
+          "status": "ok"
+        },
+        {
+          "name": "normalized_root_alias_matches_but_retargeted_link_revokes_grant",
+          "status": "ok"
+        },
+        {
+          "name": "persisted_local_capability_does_not_create_current_ingress",
+          "status": "ok"
+        },
+        {
+          "name": "root_or_workspace_rebinding_denies_existing_grant",
+          "status": "ok"
+        },
+        {
+          "name": "scope_paginates_past_operator_list_limit_and_rejects_overflow",
+          "status": "ok"
+        },
+        {
+          "name": "service_tests::history_service_rechecks_restrictions_and_keeps_cursors_opaque",
+          "status": "ok"
+        },
+        {
+          "name": "service_tests::history_service_refuses_scope_changed_after_source_verification",
+          "status": "ok"
+        },
+        {
+          "name": "service_tests::history_service_refuses_source_changed_after_search",
+          "status": "ok"
+        },
+        {
+          "name": "turn_cancellation::tests::cancel_input_bounds_request_id_and_sanitizes_reason",
+          "status": "ok"
+        },
+        {
+          "name": "turn_cancellation::tests::clear_session_allows_register_after_turn_busy",
+          "status": "ok"
+        },
+        {
+          "name": "turn_cancellation::tests::duplicate_cancel_request_is_stable_and_second_request_is_already_cancelling",
+          "status": "ok"
+        },
+        {
+          "name": "turn_cancellation::tests::phase_guard_delays_quiescence_until_drop",
+          "status": "ok"
+        },
+        {
+          "name": "turn_cancellation::tests::registry_enforces_one_active_turn_per_session",
+          "status": "ok"
+        },
+        {
+          "name": "turn_cancellation::tests::terminal_cache_is_bounded_and_preserves_late_cancel_metadata",
+          "status": "ok"
+        },
+        {
+          "name": "turn_cancellation::tests::wrong_session_binding_does_not_cancel_the_real_turn",
+          "status": "ok"
+        },
+        {
+          "name": "history_references::tests::history_cursor_capacity_does_not_evict_live_pages",
+          "status": "ok"
+        },
+        {
+          "name": "history_references::tests::history_cursor_global_count_and_bytes_bound_all_sessions",
+          "status": "ok"
+        },
+        {
+          "name": "history_references::tests::history_cursor_prepare_rollback_commit_and_ttl",
+          "status": "ok"
+        },
+        {
+          "name": "history_references::tests::history_message_and_read_cursor_expire_and_cannot_change_handle_kind",
+          "status": "ok"
+        },
+        {
+          "name": "history_references::tests::history_message_batch_and_read_cursor_share_capacity_and_roll_back_atomically",
+          "status": "ok"
+        },
+        {
+          "name": "history_runtime_projection_failure_recovers_without_stopping_service",
+          "status": "ok"
+        },
+        {
+          "name": "history_runtime_readiness_requires_actual_grant_and_rechecks_current_authority",
+          "status": "ok"
+        },
+        {
+          "name": "history_runtime_real_dispatch_rolls_back_only_new_references_and_rejects_forged_context",
+          "status": "ok"
+        },
+        {
+          "name": "history_tools_blocked_long_neighbor_skips_remainder_and_reads_later_evidence",
+          "status": "ok"
+        },
+        {
+          "name": "history_tools_cancel_after_materialization_refuses_cached_page",
+          "status": "ok"
+        },
+        {
+          "name": "history_tools_cancel_during_guard_does_not_commit_read_cursor",
+          "status": "ok"
+        },
+        {
+          "name": "history_tools_cancellation_interrupts_pending_store_work",
+          "status": "ok"
+        },
+        {
+          "name": "history_tools_changed_or_deleted_source_never_reuses_cached_body",
+          "status": "ok"
+        },
+        {
+          "name": "history_tools_entire_request_has_two_second_deadline_including_store",
+          "status": "ok"
+        },
+        {
+          "name": "history_tools_guard_checks_full_message_before_any_read_slice",
+          "status": "ok"
+        },
+        {
+          "name": "history_tools_permission_tightening_and_cancel_revoke_message_references",
+          "status": "ok"
+        },
+        {
+          "name": "history_tools_references_cannot_replay_across_sessions_tasks_or_processes",
+          "status": "ok"
+        },
+        {
+          "name": "history_tools_restriction_after_source_check_refuses_cached_page",
+          "status": "ok"
+        },
+        {
+          "name": "history_tools_review_and_guard_outage_report_reason_without_body",
+          "status": "ok"
+        },
+        {
+          "name": "history_tools_search_reference_reads_authoritative_message",
+          "status": "ok"
+        },
+        {
+          "name": "history_tools_source_deleted_after_materialization_refuses_cached_page",
+          "status": "ok"
+        },
+        {
+          "name": "history_tools_terminal_turn_physically_releases_reference_quota",
+          "status": "ok"
+        },
+        {
+          "name": "history_tools_unicode_pages_have_opaque_bound_cursors",
+          "status": "ok"
+        },
+        {
+          "name": "turn_cancellation::tests::cancel_input_bounds_request_id_and_sanitizes_reason",
+          "status": "ok"
+        },
+        {
+          "name": "turn_cancellation::tests::clear_session_allows_register_after_turn_busy",
+          "status": "ok"
+        },
+        {
+          "name": "turn_cancellation::tests::duplicate_cancel_request_is_stable_and_second_request_is_already_cancelling",
+          "status": "ok"
+        },
+        {
+          "name": "turn_cancellation::tests::phase_guard_delays_quiescence_until_drop",
+          "status": "ok"
+        },
+        {
+          "name": "turn_cancellation::tests::registry_enforces_one_active_turn_per_session",
+          "status": "ok"
+        },
+        {
+          "name": "turn_cancellation::tests::terminal_cache_is_bounded_and_preserves_late_cancel_metadata",
+          "status": "ok"
+        },
+        {
+          "name": "turn_cancellation::tests::wrong_session_binding_does_not_cancel_the_real_turn",
+          "status": "ok"
+        },
+        {
+          "name": "agent_entry_fixes_origin_and_local_user_entry_counts_separately",
+          "status": "ok"
+        },
+        {
+          "name": "default_off_and_disabled_service_retains_previously_stored_user_data",
+          "status": "ok"
+        },
+        {
+          "name": "explicit_service_write_failure_is_reported_without_success_receipt",
+          "status": "ok"
+        },
+        {
+          "name": "report_workspace_comes_from_trusted_owner_and_rejects_invalid_window",
+          "status": "ok"
+        },
+        {
+          "name": "actual_runtime_chain_records_fetch_consumption_and_persisted_final_citation",
+          "status": "ok"
+        },
+        {
+          "name": "another_search_and_unconsumed_or_quoted_handles_do_not_become_citations",
+          "status": "ok"
+        },
+        {
+          "name": "failed_provider_response_never_counts_the_delivered_fetch_as_consumed",
+          "status": "ok"
+        },
+        {
+          "name": "faults::a_hung_diagnostic_write_returns_within_the_50ms_logical_budget",
+          "status": "ok"
+        },
+        {
+          "name": "faults::changed_or_deleted_file_records_fetch_failure_and_no_consumption",
+          "status": "ok"
+        },
+        {
+          "name": "faults::citation_is_not_recorded_when_final_event_cannot_commit",
+          "status": "ok"
+        },
+        {
+          "name": "faults::failed_attempt_then_actual_retry_is_counted_once",
+          "status": "ok"
+        },
+        {
+          "name": "faults::failed_diagnostic_transaction_does_not_fail_real_file_retrieval",
+          "status": "ok"
+        },
+        {
+          "name": "faults::partial_stream_and_cancelled_requests_do_not_count_consumption_or_citation",
+          "status": "ok"
+        },
+        {
+          "name": "metadata_is_bounded_per_session_globally_and_by_fixed_ttl",
+          "status": "ok"
+        },
+        {
+          "name": "only_the_exact_delivered_fetch_in_a_successful_request_is_consumed",
+          "status": "ok"
+        },
+        {
+          "name": "search_zero_and_failure_are_separate_and_default_tracking_is_off",
+          "status": "ok"
+        },
+        {
+          "name": "streaming_success_is_consumed_and_answer_without_citation_is_not_cited",
+          "status": "ok"
+        },
+        {
+          "name": "builder_begin_failure_reports_unhealthy_instead_of_previous_ready",
+          "status": "ok"
+        },
+        {
+          "name": "builder_cancel_keeps_active_and_singleflight_rejects_duplicate",
+          "status": "ok"
+        },
+        {
+          "name": "builder_concurrent_delete_never_republishes_deleted_source",
+          "status": "ok"
+        },
+        {
+          "name": "builder_discard_failure_reports_unhealthy_instead_of_building",
+          "status": "ok"
+        },
+        {
+          "name": "builder_publishes_complete_sources_and_excludes_private_content",
+          "status": "ok"
+        },
+        {
+          "name": "builder_repeated_source_changes_stop_after_three_attempts_and_back_off",
+          "status": "ok"
+        },
+        {
+          "name": "builder_sql_failure_preserves_active_and_discards_staging",
+          "status": "ok"
+        },
+        {
+          "name": "builder_user_workspace_nonce_and_identity_are_independent",
+          "status": "ok"
+        },
+        {
+          "name": "index_calibration_revision_preserves_lexical_and_rejects_wrong_semantic_scores",
+          "status": "ok"
+        },
+        {
+          "name": "index_cancellation_and_corruption_keep_lexical_channel_usable",
+          "status": "ok"
+        },
+        {
+          "name": "index_exact_scan_hits_513_and_fuses_with_authority",
+          "status": "ok"
+        },
+        {
+          "name": "index_identity_privacy_scope_and_stale_are_enforced",
+          "status": "ok"
+        },
+        {
+          "name": "index_two_second_timeout_preserves_lexical_evidence",
+          "status": "ok"
+        },
+        {
+          "name": "product_default_reports_semantic_disabled_without_legacy_vector_ready",
+          "status": "ok"
+        },
+        {
+          "name": "product_nonce_change_requires_expected_generation_for_every_rebuild_entry",
+          "status": "ok"
+        },
+        {
+          "name": "product_on_demand_preserves_caller_limit_with_semantic_backend",
+          "status": "ok"
+        },
+        {
+          "name": "product_readiness_preserves_unhealthy_shared_partition",
+          "status": "ok"
+        },
+        {
+          "name": "product_runtime_uses_injected_index_and_one_background_builder",
+          "status": "ok"
+        },
+        {
+          "name": "product_terminal_model_failure_invalidates_ready_projection_without_inference",
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "name": "service-product",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-service --features local-embeddings --test v0223_history_product --test v0223_knowledge_feedback_product --test v0223_memory_product --test v0223_retrieval_product -- --nocapture --test-threads=1",
+      "started_at": "2026-10-31T00:22:22.0555522+00:00",
+      "elapsed_ms": 228823.7952,
+      "exit_code": 101,
+      "parse_complete": true,
+      "discovered": 20,
+      "passed": 19,
+      "failed": 1,
+      "ignored": 0,
+      "partial_skips": [],
+      "tests": [
+        {
+          "name": "history_product_empty_search_returns_no_evidence_without_invented_reasons",
+          "status": "ok"
+        },
+        {
+          "name": "history_product_legacy_profile_keeps_tools_disabled",
+          "status": "ok"
+        },
+        {
+          "name": "history_product_missing_reason_preserves_only_original_evidence",
+          "status": "ok"
+        },
+        {
+          "name": "history_product_permission_tightening_invalidates_previously_issued_reference",
+          "status": "ok"
+        },
+        {
+          "name": "history_product_real_grpc_search_read_feeds_original_evidence_to_next_model_request",
+          "status": "ok"
+        },
+        {
+          "name": "history_product_required_audit_failures_prevent_evidence_delivery",
+          "status": "ok"
+        },
+        {
+          "name": "history_product_restricted_session_hides_tools",
+          "status": "ok"
+        },
+        {
+          "name": "actual_model_observation_and_local_user_feedback_remain_separate_across_versions",
+          "status": "ok"
+        },
+        {
+          "name": "disabled_feedback_collects_nothing_and_explicit_entries_return_error",
+          "status": "ok"
+        },
+        {
+          "name": "explicit_write_failure_returns_error_without_adding_feedback_rows",
+          "status": "ok"
+        },
+        {
+          "name": "failed_diagnostics_preserve_retrieval_and_final_answer_with_visible_drops",
+          "status": "ok"
+        },
+        {
+          "name": "model_cannot_forge_user_origin_and_cross_session_user_feedback_is_rejected",
+          "status": "ok"
+        },
+        {
+          "name": "user_rpc_checks_version_idempotency_and_current_session_authority",
+          "status": "ok"
+        },
+        {
+          "name": "semantic_product_admissions_require_matching_identity_and_explicit_operator",
+          "status": "ok"
+        },
+        {
+          "name": "semantic_product_legacy_profile_starts_disabled",
+          "status": "ok"
+        },
+        {
+          "name": "semantic_product_live_builds_and_stops_real_native_worker",
+          "status": "ok"
+        },
+        {
+          "name": "semantic_product_missing_model_stays_available_without_download",
+          "status": "ok"
+        },
+        {
+          "name": "semantic_product_real_recall_retains_gates_and_shares_auto_on_demand_index",
+          "status": "ok"
+        },
+        {
+          "name": "migration::migration_actual_baseline_binary_upgrade_restart_ready_disable_and_reopen",
+          "status": "ok"
+        },
+        {
+          "name": "product_all_three_features_real_local_model_and_rpc_tool_chain",
+          "status": "FAILED"
+        }
+      ]
+    },
+    {
+      "name": "qualification",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-app --features local-embeddings --test v0223_retrieval_eval qualification_report::write_combined_qualification -- --nocapture --test-threads=1",
+      "started_at": "2026-10-31T00:26:11.7421996+00:00",
+      "elapsed_ms": 1502.5717,
+      "exit_code": 101,
+      "parse_complete": true,
+      "discovered": 1,
+      "passed": 0,
+      "failed": 1,
+      "ignored": 0,
+      "partial_skips": [],
+      "tests": [
+        {
+          "name": "qualification_report::write_combined_qualification",
+          "status": "FAILED"
+        }
+      ]
+    }
+  ]
+}

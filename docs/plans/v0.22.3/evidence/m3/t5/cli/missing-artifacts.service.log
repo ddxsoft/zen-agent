@@ -1,0 +1,2 @@
+2026-10-31T00:55:43.474090Z  INFO zen_agent_service: serving zen-agent control-plane local_addr=127.0.0.1:<PORT> profile_dir=<BUILD_ROOT>\m3-t5-rehearsal-v2\.zen-agent
+2026-10-31T00:55:43.539636Z  WARN zen_agent_service::memory_retrieval: reason_code="semantic.setup_needed"

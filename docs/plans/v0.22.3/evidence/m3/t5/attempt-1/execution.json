@@ -1,0 +1,137 @@
+[
+  {
+    "name": "init-profile",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen-agent-service.exe",
+      "init-profile",
+      "--root-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v1"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 687,
+    "stdout": "init-profile.stdout",
+    "stderr": "init-profile.stderr"
+  },
+  {
+    "name": "service-help",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen-agent-service.exe",
+      "serve",
+      "--help"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 16,
+    "stdout": "service-help.stdout",
+    "stderr": "service-help.stderr"
+  },
+  {
+    "name": "memory-help",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "ops",
+      "memory",
+      "--help"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 578,
+    "stdout": "memory-help.stdout",
+    "stderr": "memory-help.stderr"
+  },
+  {
+    "name": "history-cli-boundary",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "ops",
+      "--help"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 16,
+    "stdout": "history-cli-boundary.stdout",
+    "stderr": "history-cli-boundary.stderr"
+  },
+  {
+    "name": "feedback-help",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "knowledge",
+      "feedback",
+      "--help"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 31,
+    "stdout": "feedback-help.stdout",
+    "stderr": "feedback-help.stderr"
+  },
+  {
+    "name": "usage-help",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "knowledge",
+      "usage-report",
+      "--help"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 15,
+    "stdout": "usage-help.stdout",
+    "stderr": "usage-help.stderr"
+  },
+  {
+    "name": "interrupt-help",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "session",
+      "interrupt",
+      "--help"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 16,
+    "stdout": "interrupt-help.stdout",
+    "stderr": "interrupt-help.stderr"
+  },
+  {
+    "name": "all-off",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen-agent-service.exe",
+      "serve",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v1\\.zen-agent",
+      "--bind-address",
+      "127.0.0.1:<PORT>"
+    ],
+    "pid": 22680,
+    "own_child": true
+  },
+  {
+    "name": "all-off-0",
+    "argv": [
+      "<BUILD_ROOT>\\build\\debug\\zen.exe",
+      "--endpoint",
+      "http://127.0.0.1:<PORT>",
+      "--profile-dir",
+      "<BUILD_ROOT>\\m3-t5-rehearsal-v1\\.zen-agent",
+      "--output",
+      "json",
+      "ops",
+      "readiness",
+      "--json"
+    ],
+    "exit_code": 0,
+    "expected": 0,
+    "elapsed_ms": 156,
+    "stdout": "all-off-0.stdout",
+    "stderr": "all-off-0.stderr"
+  },
+  {
+    "name": "owned_child_stop",
+    "pid": 22680,
+    "terminated": true,
+    "graceful_shutdown_not_proven": true
+  }
+]

@@ -1,0 +1,30 @@
+{
+  "recorded_date": "2026-10-30",
+  "platform": "Windows",
+  "passed_executions": 119,
+  "distinct_test_names": 107,
+  "duplicate_executions": 12,
+  "failed": 0,
+  "ignored": 0,
+  "targets": {
+    "t4-final-domain": 6,
+    "t4-final-store": 48,
+    "t4-final-app": 52,
+    "t4-final-guard-audit": 12,
+    "t4-final-history80": 1
+  },
+  "m2_t4_read_components_verified": true,
+  "history80_executed": true,
+  "history80_unchanged_from_t3": true,
+  "history80_quality_accepted": false,
+  "m2_product_complete": false,
+  "implementation_complete": false,
+  "release_ready": false,
+  "limits": [
+    "T5 not implemented",
+    "History80 recall gaps unresolved",
+    "No history model answers, 100k search latency or Linux M2 qualification",
+    "Outer request timeout/cancel and physical reference cleanup remain T5",
+    "Private components retain temporary dead_code warnings"
+  ]
+}

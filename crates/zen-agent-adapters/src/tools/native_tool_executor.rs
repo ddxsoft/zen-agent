@@ -306,7 +306,7 @@ impl ToolExecutorPort for NativeToolExecutor {
 
     async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
         match request.tool_name.as_str() {
-            "native.web.search" | "native.web.fetch" | "knowledge.search" | "knowledge.fetch" => {
+            "native.web.search" | "native.web.fetch" | "knowledge.search" | "knowledge.fetch" | "knowledge.feedback" | "knowledge.usage_report" | "native.history.search" | "native.history.read" => {
                 Ok(ToolExecutionResult::failed_with_evidence(
                     "retrieval.runtime_required".to_owned(),
                     serde_json::json!({"state":"failed","reason_code":"retrieval.runtime_required","dispatched":false}).to_string(),

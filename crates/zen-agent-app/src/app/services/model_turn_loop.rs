@@ -331,6 +331,7 @@ impl ModelTurnLoopService {
         let outcome = ModelCallStartService::prepare_model_call_start(
             runtime,
             ModelCallStartInput {
+                turn_context: turn_context.clone(),
                 session: session.clone(),
                 executing_task: executing_task.clone(),
                 prompt_mode,

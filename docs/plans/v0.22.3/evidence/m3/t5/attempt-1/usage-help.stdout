@@ -1,0 +1,9 @@
+Usage: zen.exe knowledge usage-report [OPTIONS] --session <SESSION_ID>
+
+Options:
+      --session <SESSION_ID>  
+      --days <DAYS>           [default: 7]
+      --json                  
+      --output <OUTPUT>       [possible values: human, plain, json, jsonl, quiet]
+      --color <COLOR>         [default: auto] [possible values: auto, always, never]
+  -h, --help                  Print help

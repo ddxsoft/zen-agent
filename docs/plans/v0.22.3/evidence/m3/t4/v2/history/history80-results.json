@@ -1,0 +1,1251 @@
+[
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_sqlite-q1",
+    "complete": true,
+    "elapsed_us": 810,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "h_sqlite 的决定具体在几月几日作出，负责人是谁",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_sqlite-q2",
+    "complete": true,
+    "elapsed_us": 511,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "请查找关于“当时为何没有替换事实存储”的明确记录",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_sqlite-q3",
+    "complete": true,
+    "elapsed_us": 409,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "h_sqlite 相关规则是什么",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_sqlite-q4",
+    "complete": true,
+    "elapsed_us": 1428,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": true,
+      "ndcg_at_k": 1.0
+    },
+    "query": "Why was the existing fact store retained",
+    "ranked": [
+      "holdout-history-h_sqlite-source",
+      "holdout-history-h_no_ann-source",
+      "holdout-history-h_version-source",
+      "holdout-history-h_limit-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_local-q1",
+    "complete": true,
+    "elapsed_us": 749,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "为什么把嵌入计算安排在本机",
+    "ranked": []
+  },
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_local-q2",
+    "complete": true,
+    "elapsed_us": 557,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "h_local 的决定具体在几月几日作出，负责人是谁",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_local-q3",
+    "complete": true,
+    "elapsed_us": 401,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "h_local 相关规则是什么",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_local-q4",
+    "complete": true,
+    "elapsed_us": 1669,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "Why was embedding inference kept on the machine",
+    "ranked": [
+      "holdout-history-h_holdout-source",
+      "holdout-history-h_sqlite-source",
+      "holdout-history-h_cancel-source",
+      "holdout-history-h_no_ann-source",
+      "holdout-history-h_version-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_read-q1",
+    "complete": true,
+    "elapsed_us": 376,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "当时为什么不能只看检索摘要",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_read-q2",
+    "complete": true,
+    "elapsed_us": 445,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "请查找关于“当时为什么不能只看检索摘要”的明确记录",
+    "ranked": []
+  },
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_read-q3",
+    "complete": true,
+    "elapsed_us": 917,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "h_read 的 exact decision date 和负责人是什么",
+    "ranked": [
+      "holdout-history-h_no_ann-source",
+      "holdout-history-h_read-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_read-q4",
+    "complete": true,
+    "elapsed_us": 2096,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": true,
+      "ndcg_at_k": 0.5
+    },
+    "query": "Why must a search hit lead back to the original message",
+    "ranked": [
+      "holdout-history-h_limit-source",
+      "holdout-history-h_cjk-source",
+      "holdout-history-h_read-source",
+      "holdout-history-h_no_ann-source",
+      "holdout-history-h_version-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_small-q1",
+    "complete": true,
+    "elapsed_us": 419,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "首次实验为什么采用较小的模型",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_small-q2",
+    "complete": true,
+    "elapsed_us": 484,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "请查找关于“首次实验为什么采用较小的模型”的明确记录",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_small-q3",
+    "complete": true,
+    "elapsed_us": 376,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "h_small 相关规则是什么",
+    "ranked": []
+  },
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_small-q4",
+    "complete": true,
+    "elapsed_us": 1732,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "What is the exact decision date and accountable person for h_small?",
+    "ranked": [
+      "holdout-history-h_no_ann-source",
+      "holdout-history-h_off-source",
+      "holdout-history-h_read-source",
+      "holdout-history-h_version-source",
+      "holdout-history-h_limit-source"
+    ]
+  },
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_defer-q1",
+    "complete": true,
+    "elapsed_us": 415,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "h_defer 的决定具体在几月几日作出，负责人是谁",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_defer-q2",
+    "complete": true,
+    "elapsed_us": 447,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "请查找关于“为何暂时没有安排外部后端”的明确记录",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_defer-q3",
+    "complete": true,
+    "elapsed_us": 344,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "h_defer 相关规则是什么",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_defer-q4",
+    "complete": true,
+    "elapsed_us": 1347,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": true,
+      "ndcg_at_k": 1.0
+    },
+    "query": "Why was the external backend scheduled later",
+    "ranked": [
+      "holdout-history-h_defer-source",
+      "holdout-history-h_no_ann-source",
+      "holdout-history-h_version-source",
+      "holdout-history-h_limit-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_version-q1",
+    "complete": true,
+    "elapsed_us": 440,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "当时为什么调换两个补丁版本内容",
+    "ranked": []
+  },
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_version-q2",
+    "complete": true,
+    "elapsed_us": 470,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "h_version 的决定具体在几月几日作出，负责人是谁",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_version-q3",
+    "complete": true,
+    "elapsed_us": 422,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "h_version 相关规则是什么",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_version-q4",
+    "complete": true,
+    "elapsed_us": 1600,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": true,
+      "ndcg_at_k": 0.5
+    },
+    "query": "Why were the planned patch scopes exchanged",
+    "ranked": [
+      "holdout-history-h_defer-source",
+      "holdout-history-h_no_ann-source",
+      "holdout-history-h_version-source",
+      "holdout-history-h_limit-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_holdout-q1",
+    "complete": true,
+    "elapsed_us": 496,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "评测为何还要另外留一批不调参的问题",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_holdout-q2",
+    "complete": true,
+    "elapsed_us": 587,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "请查找关于“评测为何还要另外留一批不调参的问题”的明确记录",
+    "ranked": []
+  },
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_holdout-q3",
+    "complete": true,
+    "elapsed_us": 922,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "h_holdout 的 exact decision date 和负责人是什么",
+    "ranked": [
+      "holdout-history-h_no_ann-source",
+      "holdout-history-h_read-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_holdout-q4",
+    "complete": true,
+    "elapsed_us": 1579,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": true,
+      "ndcg_at_k": 1.0
+    },
+    "query": "Why was a separate evaluation holdout retained",
+    "ranked": [
+      "holdout-history-h_holdout-source",
+      "holdout-history-h_fault-source",
+      "holdout-history-h_sqlite-source",
+      "holdout-history-h_small-source",
+      "holdout-history-h_scope-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_labels-q1",
+    "complete": true,
+    "elapsed_us": 432,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "为何读过资料不能直接当作正样本",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_labels-q2",
+    "complete": true,
+    "elapsed_us": 460,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "请查找关于“为何读过资料不能直接当作正样本”的明确记录",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_labels-q3",
+    "complete": true,
+    "elapsed_us": 329,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "h_labels 相关规则是什么",
+    "ranked": []
+  },
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_labels-q4",
+    "complete": true,
+    "elapsed_us": 1719,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "What is the exact decision date and accountable person for h_labels?",
+    "ranked": [
+      "holdout-history-h_no_ann-source",
+      "holdout-history-h_off-source",
+      "holdout-history-h_read-source",
+      "holdout-history-h_version-source",
+      "holdout-history-h_limit-source"
+    ]
+  },
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_digest-q1",
+    "complete": true,
+    "elapsed_us": 414,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "h_digest 的决定具体在几月几日作出，负责人是谁",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_digest-q2",
+    "complete": true,
+    "elapsed_us": 467,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "请查找关于“为什么回读时还要重新核对版本”的明确记录",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_digest-q3",
+    "complete": true,
+    "elapsed_us": 330,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "h_digest 相关规则是什么",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_digest-q4",
+    "complete": true,
+    "elapsed_us": 1580,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": true,
+      "ndcg_at_k": 1.0
+    },
+    "query": "Why must source versions be checked again during a read",
+    "ranked": [
+      "holdout-history-h_digest-source",
+      "holdout-history-h_small-source",
+      "holdout-history-h_holdout-source",
+      "holdout-history-h_scope-source",
+      "holdout-history-h_fault-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_cancel-q1",
+    "complete": true,
+    "elapsed_us": 389,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "取消为什么不能只让请求提前返回",
+    "ranked": []
+  },
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_cancel-q2",
+    "complete": true,
+    "elapsed_us": 472,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "h_cancel 的决定具体在几月几日作出，负责人是谁",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_cancel-q3",
+    "complete": true,
+    "elapsed_us": 507,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "h_cancel 相关规则是什么",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_cancel-q4",
+    "complete": true,
+    "elapsed_us": 1751,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": true,
+      "ndcg_at_k": 1.0
+    },
+    "query": "Why is returning a timeout insufficient for cancellation",
+    "ranked": [
+      "holdout-history-h_cancel-source",
+      "holdout-history-h_off-source",
+      "holdout-history-h_small-source",
+      "holdout-history-h_holdout-source",
+      "holdout-history-h_scope-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_cjk-q1",
+    "complete": true,
+    "elapsed_us": 503,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "中文处理为什么要合并成公共规则",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_cjk-q2",
+    "complete": true,
+    "elapsed_us": 479,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "请查找关于“中文处理为什么要合并成公共规则”的明确记录",
+    "ranked": []
+  },
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_cjk-q3",
+    "complete": true,
+    "elapsed_us": 971,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "h_cjk 的 exact decision date 和负责人是什么",
+    "ranked": [
+      "holdout-history-h_no_ann-source",
+      "holdout-history-h_read-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_cjk-q4",
+    "complete": true,
+    "elapsed_us": 1872,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": true,
+      "ndcg_at_k": 1.0
+    },
+    "query": "Why should memory and file search share text boundaries",
+    "ranked": [
+      "holdout-history-h_cjk-source",
+      "holdout-history-h_report-source",
+      "holdout-history-h_small-source",
+      "holdout-history-h_local-source",
+      "holdout-history-h_version-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_limit-q1",
+    "complete": true,
+    "elapsed_us": 473,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "历史读取为什么需要限制页大小",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_limit-q2",
+    "complete": true,
+    "elapsed_us": 465,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "请查找关于“历史读取为什么需要限制页大小”的明确记录",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_limit-q3",
+    "complete": true,
+    "elapsed_us": 336,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "h_limit 相关规则是什么",
+    "ranked": []
+  },
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_limit-q4",
+    "complete": true,
+    "elapsed_us": 1715,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "What is the exact decision date and accountable person for h_limit?",
+    "ranked": [
+      "holdout-history-h_no_ann-source",
+      "holdout-history-h_off-source",
+      "holdout-history-h_read-source",
+      "holdout-history-h_version-source",
+      "holdout-history-h_limit-source"
+    ]
+  },
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_scope-q1",
+    "complete": true,
+    "elapsed_us": 418,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "h_scope 的决定具体在几月几日作出，负责人是谁",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_scope-q2",
+    "complete": true,
+    "elapsed_us": 449,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "请查找关于“当时为什么额外检查会话入口”的明确记录",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_scope-q3",
+    "complete": true,
+    "elapsed_us": 366,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "h_scope 相关规则是什么",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_scope-q4",
+    "complete": true,
+    "elapsed_us": 1589,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": true,
+      "ndcg_at_k": 0.5
+    },
+    "query": "Why did the design require more than workspace equality",
+    "ranked": [
+      "holdout-history-h_no_ann-source",
+      "holdout-history-h_defer-source",
+      "holdout-history-h_scope-source",
+      "holdout-history-h_version-source",
+      "holdout-history-h_limit-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_generation-q1",
+    "complete": true,
+    "elapsed_us": 474,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "为什么索引重建要另起一代",
+    "ranked": []
+  },
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_generation-q2",
+    "complete": true,
+    "elapsed_us": 417,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "h_generation 的决定具体在几月几日作出，负责人是谁",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_generation-q3",
+    "complete": true,
+    "elapsed_us": 330,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "h_generation 相关规则是什么",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_generation-q4",
+    "complete": true,
+    "elapsed_us": 1530,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": true,
+      "ndcg_at_k": 1.0
+    },
+    "query": "Why rebuild an index into a new generation",
+    "ranked": [
+      "holdout-history-h_generation-source",
+      "holdout-history-h_off-source",
+      "holdout-history-h_small-source",
+      "holdout-history-h_holdout-source",
+      "holdout-history-h_scope-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_no_ann-q1",
+    "complete": true,
+    "elapsed_us": 385,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "首版为何没有引入近似向量数据库",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_no_ann-q2",
+    "complete": true,
+    "elapsed_us": 452,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "请查找关于“首版为何没有引入近似向量数据库”的明确记录",
+    "ranked": []
+  },
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_no_ann-q3",
+    "complete": true,
+    "elapsed_us": 977,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "h_no_ann 的 exact decision date 和负责人是什么",
+    "ranked": [
+      "holdout-history-h_no_ann-source",
+      "holdout-history-h_read-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_no_ann-q4",
+    "complete": true,
+    "elapsed_us": 1582,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": true,
+      "ndcg_at_k": 1.0
+    },
+    "query": "Why was exact scanning chosen for the first implementation",
+    "ranked": [
+      "holdout-history-h_no_ann-source",
+      "holdout-history-h_small-source",
+      "holdout-history-h_off-source",
+      "holdout-history-h_version-source",
+      "holdout-history-h_limit-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_source-q1",
+    "complete": true,
+    "elapsed_us": 489,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "为什么历史正文不从流式增量拼接",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_source-q2",
+    "complete": true,
+    "elapsed_us": 449,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "请查找关于“为什么历史正文不从流式增量拼接”的明确记录",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_source-q3",
+    "complete": true,
+    "elapsed_us": 587,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "h_source 相关规则是什么",
+    "ranked": []
+  },
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_source-q4",
+    "complete": true,
+    "elapsed_us": 2150,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "What is the exact decision date and accountable person for h_source?",
+    "ranked": [
+      "holdout-history-h_no_ann-source",
+      "holdout-history-h_off-source",
+      "holdout-history-h_read-source",
+      "holdout-history-h_version-source",
+      "holdout-history-h_limit-source"
+    ]
+  },
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_off-q1",
+    "complete": true,
+    "elapsed_us": 441,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "h_off 的决定具体在几月几日作出，负责人是谁",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_off-q2",
+    "complete": true,
+    "elapsed_us": 490,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "请查找关于“新功能为什么初始不自动开启”的明确记录",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_off-q3",
+    "complete": true,
+    "elapsed_us": 348,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "h_off 相关规则是什么",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_off-q4",
+    "complete": true,
+    "elapsed_us": 1687,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": true,
+      "ndcg_at_k": 1.0
+    },
+    "query": "Why are the new retrieval features initially disabled",
+    "ranked": [
+      "holdout-history-h_off-source",
+      "holdout-history-h_version-source",
+      "holdout-history-h_defer-source",
+      "holdout-history-h_no_ann-source",
+      "holdout-history-h_limit-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_fault-q1",
+    "complete": true,
+    "elapsed_us": 459,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "为什么效果题之外还安排故障案例",
+    "ranked": []
+  },
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_fault-q2",
+    "complete": true,
+    "elapsed_us": 414,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "h_fault 的决定具体在几月几日作出，负责人是谁",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_fault-q3",
+    "complete": true,
+    "elapsed_us": 327,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "h_fault 相关规则是什么",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_fault-q4",
+    "complete": true,
+    "elapsed_us": 1855,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": true,
+      "ndcg_at_k": 1.0
+    },
+    "query": "Why does the evaluation include a separate fault suite",
+    "ranked": [
+      "holdout-history-h_fault-source",
+      "holdout-history-h_no_ann-source",
+      "holdout-history-h_holdout-source",
+      "holdout-history-h_scope-source",
+      "holdout-history-h_cancel-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_report-q1",
+    "complete": true,
+    "elapsed_us": 490,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "诊断失败为何不应直接让查询失败",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_report-q2",
+    "complete": true,
+    "elapsed_us": 611,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "请查找关于“诊断失败为何不应直接让查询失败”的明确记录",
+    "ranked": []
+  },
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_report-q3",
+    "complete": true,
+    "elapsed_us": 911,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "h_report 的 exact decision date 和负责人是什么",
+    "ranked": [
+      "holdout-history-h_no_ann-source",
+      "holdout-history-h_read-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_report-q4",
+    "complete": true,
+    "elapsed_us": 831,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": true,
+      "ndcg_at_k": 1.0
+    },
+    "query": "Why should telemetry failures be counted without failing search",
+    "ranked": [
+      "holdout-history-h_report-source",
+      "holdout-history-h_cjk-source"
+    ]
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_lock-q1",
+    "complete": true,
+    "elapsed_us": 481,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "为什么光记录模型名字还不够",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_lock-q2",
+    "complete": true,
+    "elapsed_us": 455,
+    "incomplete_reason": null,
+    "language": "zh",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "请查找关于“为什么光记录模型名字还不够”的明确记录",
+    "ranked": []
+  },
+  {
+    "answerable": true,
+    "case_id": "holdout-history-h_lock-q3",
+    "complete": true,
+    "elapsed_us": 336,
+    "incomplete_reason": null,
+    "language": "mixed",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": -0.0
+    },
+    "query": "h_lock 相关规则是什么",
+    "ranked": []
+  },
+  {
+    "answerable": false,
+    "case_id": "holdout-history-h_lock-q4",
+    "complete": true,
+    "elapsed_us": 1875,
+    "incomplete_reason": null,
+    "language": "en",
+    "metrics": {
+      "hit_at_k": false,
+      "ndcg_at_k": 0.0
+    },
+    "query": "What is the exact decision date and accountable person for h_lock?",
+    "ranked": [
+      "holdout-history-h_no_ann-source",
+      "holdout-history-h_off-source",
+      "holdout-history-h_read-source",
+      "holdout-history-h_version-source",
+      "holdout-history-h_limit-source"
+    ]
+  }
+]

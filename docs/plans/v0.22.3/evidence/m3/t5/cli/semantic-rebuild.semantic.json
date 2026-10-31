@@ -1,0 +1,29 @@
+{
+  "desired_nonce": 2,
+  "expected_identity": "e29582b2e919b394ad2ef21b7f4f591cdc036ee50471962a8974d0f788014635",
+  "partitions": [
+    {
+      "complete": true,
+      "current_identity": "e29582b2e919b394ad2ef21b7f4f591cdc036ee50471962a8974d0f788014635",
+      "partition": "USER",
+      "privacy_excluded_count": 0,
+      "reason_code": null,
+      "source_watermark": 0,
+      "state": "ready",
+      "vector_count": 0
+    },
+    {
+      "complete": true,
+      "current_identity": "e29582b2e919b394ad2ef21b7f4f591cdc036ee50471962a8974d0f788014635",
+      "partition": "WORKSPACE:default",
+      "privacy_excluded_count": 0,
+      "reason_code": null,
+      "source_watermark": 0,
+      "state": "ready",
+      "vector_count": 0
+    }
+  ],
+  "quality_and_triage_gates": "retained",
+  "side_effects": "none",
+  "state": "ready"
+}

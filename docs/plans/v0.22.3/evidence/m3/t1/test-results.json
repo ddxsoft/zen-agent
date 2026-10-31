@@ -1,0 +1,277 @@
+{
+  "date": "2026-10-30",
+  "task": "M3-T1",
+  "platform": "Windows; PowerShell",
+  "base_commit": "2b690ca18cd519b19d2f721742e170f1bc80214a",
+  "committed": false,
+  "build_environment": {
+    "CARGO_TARGET_DIR": "C:\\Users\\ddxso\\.codex\\visualizations\\2026\\10\\29\\01a18581-9510-7021-a2cd-cc618291d0d4\\zen-v0223\\build",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "CARGO_INCREMENTAL": "0",
+    "TEMP": "E:\\taiyi-soft\\zen-agent\\target\\v0223-eval\\tmp",
+    "TMP": "same as TEMP",
+    "local_embeddings_feature": "Build-cache reuse for adapters/App/service; does not enable runtime semantics or feedback.",
+    "execution": "Sequential. Service tests run in the normal Windows environment with the authorized local-test permission override."
+  },
+  "final": [
+    {
+      "log": "domain-final.log",
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-domain --test v0223_knowledge_feedback_contract --test retrieval_text_smoke",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "test_names": [
+        "fts_input_is_generated_from_literals_not_operators",
+        "literal_boundaries_and_cjk",
+        "normalization_preserves_identifiers_and_unicode",
+        "chinese_workspace_identity_remains_compatible_with_existing_retrieval_scope",
+        "correctness_requires_explicit_known_source_version_but_usefulness_can_scope_search",
+        "feedback_wire_rejects_origin_scope_eval_and_free_text_fields",
+        "ids_versions_and_windows_have_explicit_bounds_and_no_path_payloads",
+        "reason_codes_are_known_enums_not_arbitrary_private_diagnostics"
+      ]
+    },
+    {
+      "log": "adapters-final.log",
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-adapters --features local-embeddings --test v0223_knowledge_feedback_store --test v0223_history_store --test sqlite_runtime_event_store_smoke",
+      "passed": 55,
+      "failed": 0,
+      "ignored": 0,
+      "test_names": [
+        "bounded_legacy_replay_rejects_unrepresentable_limit",
+        "replay_materialization_is_selected_ordered_deduplicated_and_session_scoped",
+        "replay_metadata_uses_utf8_octets_target_cursor_order_and_limit",
+        "skill_turn_evidence_marks_bad_json_unavailable",
+        "skill_turn_evidence_rejects_oversized_body_before_materialization",
+        "skill_turn_invalid_latest_binding_does_not_fall_back_to_older_prompt",
+        "skill_turn_latest_prompt_anchors_the_window_without_returning_prompt_text",
+        "skill_turn_page_caps_rows_and_total_materialized_bytes",
+        "sqlite_runtime_event_store_batches_first_matching_event_per_session",
+        "sqlite_runtime_event_store_reallocates_stale_sequence_instead_of_unique_fail",
+        "sqlite_runtime_event_store_round_trips_policy_budget_and_sandbox_events",
+        "sqlite_runtime_event_store_round_trips_streaming_event_kinds",
+        "sqlite_runtime_event_store_round_trips_tool_outcome_payload_after_reopen",
+        "sqlite_runtime_events_after_cursor_are_ordered_empty_at_latest_and_empty_beyond_latest",
+        "history_projection_backfills_100k_old_events_without_missing_pages",
+        "history_projection_checkpoint_survives_late_timestamps_and_vacuum",
+        "history_projection_indexes_only_visible_final_messages_with_stable_ids",
+        "history_projection_page_obeys_source_byte_budget",
+        "history_projection_reclaims_retired_generations_in_bounded_pages",
+        "history_projection_rolls_back_messages_fts_and_checkpoint_together",
+        "history_projection_skips_poison_and_secret_sources_without_stalling",
+        "history_readiness_does_not_advertise_a_missing_fts_backend",
+        "history_reindex_is_idempotent_and_preserves_active_generation_until_complete",
+        "read_tests::history_read_cursors_bind_anchor_filters_scope_and_index_watermark",
+        "read_tests::history_read_large_neighbors_make_progress_within_source_page_budget",
+        "read_tests::history_read_pages_unicode_and_json_escaping_without_gaps",
+        "read_tests::history_read_receipts_are_private_and_rechecked_at_return_boundary",
+        "read_tests::history_read_rejects_changed_deleted_and_oversized_anchor_sources",
+        "read_tests::history_read_sensitive_neighbor_is_reported_without_cached_body",
+        "read_tests::history_read_uses_visible_neighbors_and_source_order_with_zero_and_ten_bounds",
+        "search_tests::history_search_chinese_mixed_identifiers_and_operators_are_literal",
+        "search_tests::history_search_cursors_bind_scope_query_and_index_watermark",
+        "search_tests::history_search_excerpt_is_a_late_unicode_source_slice",
+        "search_tests::history_search_filters_before_topk_and_deduplicates_only_event_ids",
+        "search_tests::history_search_filters_role_time_and_retains_distinct_sources",
+        "search_tests::history_search_reports_index_lag_fts_unavailable_and_enforces_json_budget",
+        "search_tests::history_search_rereads_authority_and_never_returns_deleted_or_modified_sources",
+        "search_tests::history_search_reserves_half_source_budget_for_return_boundary_revalidation",
+        "changed_policy_or_event_payload_cannot_be_replayed_as_the_original_event",
+        "chinese_workspace_statistics_and_drop_counter_are_isolated",
+        "consuming_requires_verified_fetch_and_citing_requires_that_successful_request",
+        "duplicate_model_request_and_completion_count_once_without_becoming_user_truth",
+        "event_id_collision_cannot_hide_behind_a_separate_semantic_duplicate",
+        "feedback_owner_and_source_binding_cannot_be_forged",
+        "feedback_schema_is_metadata_only_and_additive",
+        "no_result_and_failure_denominators_do_not_mix_with_source_use",
+        "old_version_labels_stay_old_and_unknown_version_rejects_correctness",
+        "request_id_retries_are_idempotent_conflicts_are_explicit_and_origins_separate",
+        "retention_tests::actual_profile_capacity_rejects_diagnostics_counts_drops_and_preserves_explicit_error",
+        "retention_tests::concurrent_explicit_retries_return_one_receipt_and_one_sample",
+        "retention_tests::explicit_full_disk_fault_is_error_and_rolls_back_while_diagnostics_record_drop",
+        "retention_tests::interrupted_prune_rolls_back_then_resumes_at_most_500_total_rows",
+        "retention_tests::raw_queries_notes_and_absolute_paths_are_rejected_before_storage",
+        "retention_tests::report_is_scoped_top_twenty_versioned_groups_and_bounded_json",
+        "retention_tests::ttl_bounds_reopen_and_shorter_retention_apply_to_existing_records"
+      ]
+    },
+    {
+      "log": "app-final.log",
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-app --features local-embeddings --test v0223_knowledge_feedback --test v0221_knowledge_tools --test v0221_retrieval_runtime --test v0221_retrieval_audit",
+      "passed": 33,
+      "failed": 0,
+      "ignored": 0,
+      "test_names": [
+        "abandoned_or_expired_prepared_references_cannot_publish_and_other_handles_survive",
+        "actual_changed_file_none_is_reference_unavailable_new_search_can_fetch",
+        "actual_search_reference_fetch_preserves_identity_and_limits_output",
+        "backend_cannot_substitute_any_reference_identity_or_return_oversized_document",
+        "current_reference_trust_policy_is_checked_before_backend_fetch",
+        "expired_tool_deadline_has_zero_search_and_future_deadline_is_capped_at_five_seconds",
+        "explicit_out_of_scope_and_unknown_backend_fail_without_silent_intersection",
+        "explicit_remote_or_external_capability_is_unsupported_default_uses_local_only",
+        "forged_workspace_root_or_unknown_session_cannot_use_real_retriever",
+        "invalid_tool_input_is_rejected_before_real_backend",
+        "issued_handle_rechecks_disabled_removed_unsupported_and_trust_before_fetch",
+        "knowledge_fetch_expired_deadline_and_invalid_parameters_never_fetch",
+        "knowledge_fetch_projection_preserves_full_digest_with_utf8_and_json_budget",
+        "projection_publishes_only_retained_hits_and_drop_rolls_back_its_own_handles",
+        "random_other_scope_expired_and_restart_handles_have_zero_fetch",
+        "real_filesystem_tool_query_preserves_chinese_english_and_source_filters",
+        "reference_store_global_count_and_metadata_byte_limits_evict_before_growth",
+        "reference_store_has_fixed_ttl_session_lru_and_revocation",
+        "typed_resource_changed_is_preserved_without_guessing_error_strings",
+        "failed_fetch_receipt_revokes_only_the_new_snapshot_and_cursor",
+        "real_tool_events_carry_bounded_retrieval_evidence_without_source_or_secret",
+        "required_audit_failure_prevents_dispatch_and_post_dispatch_failure_never_retries",
+        "secret_resolution_failure_is_typed_and_conservatively_charged_without_http",
+        "configured_filesystem_knowledge_executes_through_original_tool_lifecycle",
+        "credential_scope_changes_after_approval_request_fail_before_dispatch",
+        "default_runtime_exposes_no_callable_retrieval_tools",
+        "denied_web_approval_never_resolves_secret_or_dispatches",
+        "expired_or_changed_original_binding_never_dispatches",
+        "web_requires_original_approval_and_dispatches_real_http_exactly_once",
+        "agent_entry_fixes_origin_and_local_user_entry_counts_separately",
+        "default_off_and_disabled_service_retains_previously_stored_user_data",
+        "explicit_service_write_failure_is_reported_without_success_receipt",
+        "report_workspace_comes_from_trusted_owner_and_rejects_invalid_window"
+      ]
+    },
+    {
+      "log": "history-product-final.log",
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-service --features local-embeddings --test v0223_history_product",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "test_names": [
+        "history_product_empty_search_returns_no_evidence_without_invented_reasons",
+        "history_product_legacy_profile_keeps_tools_disabled",
+        "history_product_missing_reason_preserves_only_original_evidence",
+        "history_product_permission_tightening_invalidates_previously_issued_reference",
+        "history_product_real_grpc_search_read_feeds_original_evidence_to_next_model_request",
+        "history_product_required_audit_failures_prevent_evidence_delivery",
+        "history_product_restricted_session_hides_tools"
+      ]
+    },
+    {
+      "log": "existing-product-final.log",
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-service --features local-embeddings --test v0221_retrieval_product actual_grpc_",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "test_names": [
+        "actual_grpc_model_knowledge_chain_fetches_the_issued_filesystem_reference",
+        "actual_grpc_model_web_chain_uses_result_urls_and_snapshot_cursors"
+      ]
+    }
+  ],
+  "total_passed_executions": 105,
+  "distinct_test_names": 105,
+  "failed": 0,
+  "ignored": 0,
+  "red": [
+    {
+      "log": "schema-red.log",
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-adapters --features local-embeddings --test v0223_knowledge_feedback_store feedback_schema_is_metadata_only_and_additive",
+      "observed_behavior": "five metadata tables absent",
+      "passed": 0,
+      "failed": 1,
+      "final_source_snapshot": false
+    },
+    {
+      "log": "store-red.log",
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-adapters --features local-embeddings --test v0223_knowledge_feedback_store",
+      "observed_behavior": "store unimplemented/schema absent",
+      "passed": 0,
+      "failed": 7,
+      "final_source_snapshot": false
+    },
+    {
+      "log": "retention-red.log",
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-adapters --features local-embeddings --test v0223_knowledge_feedback_store",
+      "observed_behavior": "shortened retention did not affect existing rows",
+      "passed": 13,
+      "failed": 1,
+      "final_source_snapshot": false
+    },
+    {
+      "log": "service-red.log",
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-app --features local-embeddings --test v0223_knowledge_feedback",
+      "observed_behavior": "internal service unimplemented",
+      "passed": 0,
+      "failed": 3,
+      "final_source_snapshot": false
+    },
+    {
+      "log": "workspace-red.log",
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-domain --test v0223_knowledge_feedback_contract",
+      "observed_behavior": "existing UTF-8 workspace identity rejected",
+      "passed": 4,
+      "failed": 1,
+      "final_source_snapshot": false
+    },
+    {
+      "log": "replay-red.log",
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-adapters --features local-embeddings --test v0223_knowledge_feedback_store event_id_collision_cannot_hide_behind_a_separate_semantic_duplicate",
+      "observed_behavior": "semantic duplicate concealed another event ID collision",
+      "passed": 0,
+      "failed": 1,
+      "final_source_snapshot": false
+    },
+    {
+      "log": "dropped-red.log",
+      "command": "cargo test --locked --offline -j 1 -p zen-agent-adapters --features local-embeddings --test v0223_knowledge_feedback_store actual_profile_capacity_rejects_diagnostics_counts_drops_and_preserves_explicit_error",
+      "observed_behavior": "profile fallback not incremented independently of workspace counter allocation",
+      "passed": 0,
+      "failed": 1,
+      "final_source_snapshot": false
+    }
+  ],
+  "known_warning": "One unused user_feedback method diagnostic; trusted T3 caller is not implemented. Preserved in logs, not a warning-free build.",
+  "manual_review": {
+    "method": "Sequential in-workspace review of T1 plan, contracts, SQL constraints/transactions, owner/version/origin binding, idempotency, report/prune bounds, tests and remaining T2/T3 boundaries; no subagent.",
+    "fixed_counterexamples": [
+      "UTF-8 workspace compatibility",
+      "event ID conflict hidden by semantic duplicate",
+      "independent profile fallback dropped counter at full capacity",
+      "shortened retention applies to existing rows"
+    ],
+    "unresolved_critical_t1_findings": 0
+  },
+  "previous_m2_archives": [
+    {
+      "manifest": "docs/plans/v0.22.3/evidence/m2/evidence-sha256.json",
+      "sha256": "5ba7f65c7df22e4696dfcc370119a2172c82e962b5f87ecb36c59d9d72a5d2a0",
+      "verified_entries": 11
+    },
+    {
+      "manifest": "docs/plans/v0.22.3/evidence/m2/t3/SHA256SUMS.json",
+      "sha256": "a575b9b71bf40f5e2d3f0abc32b15bfb9a35dff41d205da39a5ae0937574c36e",
+      "verified_entries": 13
+    },
+    {
+      "manifest": "docs/plans/v0.22.3/evidence/m2/t4/SHA256SUMS.json",
+      "sha256": "3e30283e2a898d84a09c73908f47d2c9b7828b6b2b1dbf2f3e847e108f59e783",
+      "verified_entries": 14
+    },
+    {
+      "manifest": "docs/plans/v0.22.3/evidence/m2/t5/SHA256SUMS.json",
+      "sha256": "db84c8afd163672c0c14d2dbff4b5e8229e2c681da719dcb0183fa4525e0c232",
+      "verified_entries": 22
+    }
+  ],
+  "frozen_non_rust_bindings_unchanged": 7,
+  "m3_t1_engineering_verified": true,
+  "m3_tracking_connected": false,
+  "m3_product_complete": false,
+  "implementation_complete": false,
+  "release_ready": false,
+  "limits": [
+    "No M3 tracking hooks, model tools, trusted local feedback RPC/CLI, production config or maintenance composition yet (T2/T3).",
+    "100,000 actual metadata rows constructed by SQL fixture, not 100,000 API calls or a throughput qualification.",
+    "SQLite RAISE(ABORT) write/prune fault injection, not physical disk exhaustion, power-loss or crash qualification.",
+    "Service regressions cover existing history and knowledge gRPC paths, not a completed M3 feedback product.",
+    "Prior history80 quality gap remains; no new history80/model-answer/240-item quality run or Linux M3 qualification this round."
+  ]
+}

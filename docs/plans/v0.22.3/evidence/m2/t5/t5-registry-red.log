@@ -1,0 +1,19 @@
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+    Finished `test` profile [unoptimized] target(s) in 41.39s
+     Running tests\tool_registry_smoke.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\tool_registry_smoke-12f4cfa31bd31bab.exe)
+
+running 1 test
+
+thread 'history_tools_are_default_disabled_with_strict_schemas_and_bounded_evidence' (31696) panicked at crates\zen-agent-adapters\tests\tool_registry_smoke.rs:29:51:
+history tool registered
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test history_tools_are_default_disabled_with_strict_schemas_and_bounded_evidence ... FAILED
+
+failures:
+
+failures:
+    history_tools_are_default_disabled_with_strict_schemas_and_bounded_evidence
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 26 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p zen-agent-adapters --test tool_registry_smoke`

@@ -473,28 +473,36 @@ async fn index_cancellation_and_corruption_keep_lexical_channel_usable() -> Resu
             .replace('\\', "/")
     );
     let raw = sqlx::SqlitePool::connect(&url).await?;
-    sqlx::query("UPDATE semantic_memory_vectors SET vector_f32le=zeroblob(1536)")
-        .execute(&raw)
-        .await?;
-    let fusion =
-        execute_recall_fusion(store.as_ref(), Some(index.as_ref()), query("target"), true).await;
-    let batch = fusion
-        .channel_batches
-        .iter()
-        .find(|b| b.channel == RecallChannel::Vector)
-        .unwrap();
-    assert_eq!(
-        batch.degraded_reason,
-        Some(RecallChannelDegradedReason::SemanticIndexCorrupt)
-    );
-    assert!(fusion
-        .candidates
-        .iter()
-        .any(|c| c.record.memory_id == source.memory_id));
-    assert!(fusion.candidates.iter().all(|c| c
-        .channel_scores
-        .iter()
-        .all(|s| s.channel != RecallChannel::Vector)));
+    for blob in [vec![0_u8; 1536], vec![0_u8; 1532], {
+        let mut bytes = vec![0_u8; 1536];
+        bytes[..4].copy_from_slice(&f32::NAN.to_le_bytes());
+        bytes
+    }] {
+        sqlx::query("UPDATE semantic_memory_vectors SET vector_f32le=?")
+            .bind(blob)
+            .execute(&raw)
+            .await?;
+        let fusion =
+            execute_recall_fusion(store.as_ref(), Some(index.as_ref()), query("target"), true)
+                .await;
+        let batch = fusion
+            .channel_batches
+            .iter()
+            .find(|b| b.channel == RecallChannel::Vector)
+            .unwrap();
+        assert_eq!(
+            batch.degraded_reason,
+            Some(RecallChannelDegradedReason::SemanticIndexCorrupt)
+        );
+        assert!(fusion
+            .candidates
+            .iter()
+            .any(|c| c.record.memory_id == source.memory_id));
+        assert!(fusion.candidates.iter().all(|c| c
+            .channel_scores
+            .iter()
+            .all(|s| s.channel != RecallChannel::Vector)));
+    }
     Ok(())
 }
 #[tokio::test]

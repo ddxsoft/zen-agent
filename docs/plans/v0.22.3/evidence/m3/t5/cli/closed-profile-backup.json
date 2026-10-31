@@ -1,0 +1,7 @@
+{
+  "created_after_child_exit": true,
+  "sqlite_bytes": 2072576,
+  "sqlite_sha256": "361c474b8c671cdd418d7a0aad0bac9bdc923f8291ef982b7a6d502ab2a2c7d7",
+  "profile_includes_wal_shm_if_present": true,
+  "profile_copy_not_online_backup": true
+}

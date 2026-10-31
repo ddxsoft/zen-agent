@@ -9,6 +9,51 @@ const NAMES: [&str; 4] = [
     "knowledge.search",
     "knowledge.fetch",
 ];
+
+#[tokio::test]
+async fn history_canonical_names_and_strict_schemas_survive_actual_model_projection() -> Result<()>
+{
+    let registry = StaticNativeToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git();
+    let names = [
+        "native.history.search".to_owned(),
+        "native.history.read".to_owned(),
+    ];
+    let mapping =
+        ToolNameProjectionSnapshot::build(EffectiveToolNamePolicy::ProviderSafeV1, &names)?;
+    for name in &names {
+        let mut spec = registry
+            .get_tool(name)
+            .await?
+            .expect("registered history tool");
+        assert_eq!(spec.availability, ToolAvailability::Disabled);
+        spec.availability = ToolAvailability::Available;
+        let expected = history_input_schema(name)?;
+        assert_eq!(native_tool_input_schema(name)?, expected);
+        assert_eq!(spec.input_schema, expected);
+        let projected = chat_request_to_llm_request(
+            ChatCompletionRequest {
+                messages: vec![],
+                tools: vec![spec],
+            },
+            RequestProjectionContext {
+                request_id: None,
+                provider_profile: None,
+            },
+        )?;
+        assert_eq!(
+            projected.tools[0].parameters.schema,
+            expected.raw_json_schema.unwrap()
+        );
+        let wire = mapping.wire_for_canonical(name).unwrap();
+        assert!(!wire.contains('.'));
+        assert_eq!(
+            mapping.resolve_returned_name(wire).canonical_or_raw_name,
+            *name
+        );
+    }
+    assert!(mapping.wire_for_canonical("history.search").is_none());
+    Ok(())
+}
 #[tokio::test]
 async fn retrieval_registry_metadata_defaults_closed_and_readiness_is_independent() -> Result<()> {
     let default = StaticNativeToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git();

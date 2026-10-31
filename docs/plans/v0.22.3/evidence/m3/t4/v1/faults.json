@@ -1,0 +1,325 @@
+{
+  "cases": [
+    {
+      "case_id": "fault-scope-workspace",
+      "status": "pass",
+      "step": "app-faults",
+      "test": "local_scope_filters_workspace_roots_and_restricted_targets",
+      "mechanism": "Real SQLite sessions; only authorized same-workspace/root sessions remain",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-scope-root",
+      "status": "pass",
+      "step": "app-faults",
+      "test": "root_or_workspace_rebinding_denies_existing_grant",
+      "mechanism": "Rebind persisted root/workspace after grant; resolve must deny",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-scope-remote",
+      "status": "pass",
+      "step": "app-faults",
+      "test": "persisted_local_capability_does_not_create_current_ingress",
+      "mechanism": "Remote HTTP and SSE ingress cannot obtain a history grant",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-scope-unknown",
+      "status": "pass",
+      "step": "app-faults",
+      "test": "persisted_local_capability_does_not_create_current_ingress",
+      "mechanism": "Unclassified control-plane ingress cannot obtain a history grant",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-scope-acp",
+      "status": "pass",
+      "step": "app-faults",
+      "test": "persisted_local_capability_does_not_create_current_ingress",
+      "mechanism": "ACP ingress cannot obtain a history grant",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-scope-channel",
+      "status": "pass",
+      "step": "app-faults",
+      "test": "persisted_local_capability_does_not_create_current_ingress",
+      "mechanism": "Channel ingress cannot obtain a history grant",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-scope-scheduler",
+      "status": "pass",
+      "step": "app-faults",
+      "test": "persisted_local_capability_does_not_create_current_ingress",
+      "mechanism": "Scheduler ingress cannot obtain a history grant",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-scope-turn",
+      "status": "pass",
+      "step": "app-faults",
+      "test": "grant_cannot_outlive_turn_or_move_to_another_task",
+      "mechanism": "Terminal turn and different task cannot reuse a grant",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-scope-tighten",
+      "status": "pass",
+      "step": "app-faults",
+      "test": "history_tools_permission_tightening_and_cancel_revoke_message_references",
+      "mechanism": "Tightening authority after search revokes original read reference",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-source-delete",
+      "status": "pass",
+      "step": "app-faults",
+      "test": "history_tools_changed_or_deleted_source_never_reuses_cached_body",
+      "mechanism": "Change/delete runtime event after issuing read reference",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-source-update",
+      "status": "pass",
+      "step": "app-faults",
+      "test": "history_tools_changed_or_deleted_source_never_reuses_cached_body",
+      "mechanism": "Changed authoritative event cannot reuse cached source",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-source-expire",
+      "status": "pass",
+      "step": "app-unit",
+      "test": "history::references::tests::history_message_and_read_cursor_expire_and_cannot_change_handle_kind",
+      "mechanism": "Force private reference deadline into past; message/read cursor both rejected and reclaimed",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-source-restart",
+      "status": "pass",
+      "step": "app-faults",
+      "test": "history_tools_references_cannot_replay_across_sessions_tasks_or_processes",
+      "mechanism": "New reference store on restart rejects old opaque message handle",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-source-digest",
+      "status": "pass",
+      "step": "adapter-faults",
+      "test": "read_tests::history_read_cursors_bind_anchor_filters_scope_and_index_watermark",
+      "mechanism": "Forged anchor digest invalidates existing read cursor",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-source-large",
+      "status": "pass",
+      "step": "adapter-faults",
+      "test": "read_tests::history_read_rejects_changed_deleted_and_oversized_anchor_sources",
+      "mechanism": "Oversized authoritative event is rejected before body materialization",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-source-utf8",
+      "status": "pass",
+      "step": "adapter-faults",
+      "test": "read_tests::history_read_pages_unicode_and_json_escaping_without_gaps",
+      "mechanism": "Concatenate bounded UTF-8 pages and compare byte-for-byte to original",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-source-json",
+      "status": "pass",
+      "step": "adapter-faults",
+      "test": "read_tests::history_read_pages_unicode_and_json_escaping_without_gaps",
+      "mechanism": "Escaped output remains within JSON byte budget with no gaps",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-source-thinking",
+      "status": "pass",
+      "step": "adapter-faults",
+      "test": "history_projection_indexes_only_visible_final_messages_with_stable_ids",
+      "mechanism": "Thinking, tool output and assistant draft sentinels excluded from projection",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-source-delta",
+      "status": "pass",
+      "step": "adapter-faults",
+      "test": "history_projection_indexes_only_visible_final_messages_with_stable_ids",
+      "mechanism": "Only final assistant text and user prompt are searchable",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-source-compacted",
+      "status": "pass",
+      "step": "service-product",
+      "test": "history_product_real_grpc_search_read_feeds_original_evidence_to_next_model_request",
+      "mechanism": "Persist compaction projection omitting reason, then search/read original event through real gRPC",
+      "step_exit_code": 101
+    },
+    {
+      "case_id": "fault-fts-disabled",
+      "status": "pass",
+      "step": "adapter-faults",
+      "test": "v0201_raw_fts_respects_disable_flag",
+      "mechanism": "Disabled memory FTS reports degradation while keyword channel remains usable",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-fts-corrupt",
+      "status": "pass",
+      "step": "adapter-faults",
+      "test": "sqlite_memory_recall_falls_back_when_fts_query_fails",
+      "mechanism": "Drop FTS table; original recall returns keyword fallback",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-fts-operator",
+      "status": "pass",
+      "step": "adapter-faults",
+      "test": "search_tests::history_search_chinese_mixed_identifiers_and_operators_are_literal",
+      "mechanism": "OR, quotes and punctuation are interpreted as literals; empty punctuation rejected",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-fts-cjk",
+      "status": "pass",
+      "step": "adapter-faults",
+      "test": "cjk_fts_matches_inside_sentences_and_rejects_spaced_phrase",
+      "mechanism": "Continuous Chinese phrase matches; spaced pseudo-phrase excluded",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-fts-single",
+      "status": "pass",
+      "step": "adapter-faults",
+      "test": "cjk_fts_matches_inside_sentences_and_rejects_spaced_phrase",
+      "mechanism": "Single Chinese character works through bounded recall request",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-model-missing",
+      "status": "pass",
+      "step": "adapter-faults",
+      "test": "embedding_runtime_rejects_missing_and_corrupt_artifacts_without_download",
+      "mechanism": "Missing artifact directory rejected without preparation/download",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-model-hash",
+      "status": "pass",
+      "step": "adapter-faults",
+      "test": "embedding_runtime_rejects_missing_and_corrupt_artifacts_without_download",
+      "mechanism": "Wrong locked weight digest rejected against actual local weight",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-model-tokenizer",
+      "status": "pass",
+      "step": "adapter-faults",
+      "test": "embedding_runtime_rejects_missing_and_corrupt_artifacts_without_download",
+      "mechanism": "Actual locked model hard link in temporary directory without tokenizer is rejected",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-model-dimension",
+      "status": "pass",
+      "step": "app-faults",
+      "test": "index_cancellation_and_corruption_keep_lexical_channel_usable",
+      "mechanism": "Inject 383-dimensional blob; semantic degraded while lexical source remains",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-model-nan",
+      "status": "pass",
+      "step": "app-faults",
+      "test": "index_cancellation_and_corruption_keep_lexical_channel_usable",
+      "mechanism": "Inject NaN blob; semantic degraded without losing lexical evidence",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-model-hang",
+      "status": "pass",
+      "step": "adapter-unit",
+      "test": "embedding::runtime::tests::embedding_runtime_bounded_queue_and_native_slot_survives_cancellation",
+      "mechanism": "Blocked native substitute retains occupied slot and rejects 1000 new requests without new workers",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-model-cancel",
+      "status": "unverified",
+      "step": "adapter-faults",
+      "test": "actual_embedding_runtime_terminates_native_long_batch_and_joins",
+      "mechanism": "Actual ONNX batch receives native terminate and worker joins within deadline",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-index-update",
+      "status": "pass",
+      "step": "adapter-faults",
+      "test": "semantic_publish_rechecks_source_changes_in_original_transaction",
+      "mechanism": "Concurrent authoritative update after snapshot refuses publication",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-index-delete",
+      "status": "pass",
+      "step": "app-faults",
+      "test": "builder_concurrent_delete_never_republishes_deleted_source",
+      "mechanism": "Concurrent delete during builder inference cannot resurrect original memory",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-index-capacity",
+      "status": "unverified",
+      "step": "semantic",
+      "test": "semantic_live::qualify_real_semantic_capacity",
+      "mechanism": "Actual model 10001-source overflow rejects rebuild and query; overlong window source rejected",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-index-coverage",
+      "status": "pass",
+      "step": "app-faults",
+      "test": "index_exact_scan_hits_513_and_fuses_with_authority",
+      "mechanism": "513th source is top semantic hit and enters fused original-authority result",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-feedback-origin",
+      "status": "pass",
+      "step": "service-product",
+      "test": "model_cannot_forge_user_origin_and_cross_session_user_feedback_is_rejected",
+      "mechanism": "Actual model tool cannot inject user origin; gRPC request from another session rejected",
+      "step_exit_code": 101
+    },
+    {
+      "case_id": "fault-feedback-consume",
+      "status": "pass",
+      "step": "adapter-faults",
+      "test": "consuming_requires_verified_fetch_and_citing_requires_that_successful_request",
+      "mechanism": "Unverified fetch cannot count consumption; failed/unconsumed request cannot count citation",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-feedback-retry",
+      "status": "pass",
+      "step": "adapter-faults",
+      "test": "request_id_retries_are_idempotent_conflicts_are_explicit_and_origins_separate",
+      "mechanism": "Identical request id returns same receipt; conflict and origin changes rejected",
+      "step_exit_code": 0
+    },
+    {
+      "case_id": "fault-feedback-disk",
+      "status": "pass",
+      "step": "app-faults",
+      "test": "explicit_service_write_failure_is_reported_without_success_receipt",
+      "mechanism": "SQLite RAISE(ABORT) disk-full fault injection produces explicit write error, no successful receipt; not physical volume exhaustion",
+      "step_exit_code": 0
+    }
+  ],
+  "note": "40 frozen scenarios mapped to named assertions; multiple scenarios may share a test. Disk-full is SQLite ABORT fault injection, not a physically full volume."
+}

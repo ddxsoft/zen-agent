@@ -1,0 +1,19 @@
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+    Finished `test` profile [unoptimized] target(s) in 3.76s
+     Running tests\v0223_history_store.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_history_store-96a7fe5a92cff6ad.exe)
+
+running 1 test
+test read_tests::history_read_receipts_are_private_and_rechecked_at_return_boundary ... FAILED
+
+failures:
+
+---- read_tests::history_read_receipts_are_private_and_rechecked_at_return_boundary stdout ----
+Error: history.source_verification_unavailable
+
+
+failures:
+    read_tests::history_read_receipts_are_private_and_rechecked_at_return_boundary
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.21s
+
+error: test failed, to rerun pass `-p zen-agent-adapters --test v0223_history_store`

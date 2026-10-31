@@ -8,12 +8,16 @@ use zen_agent_ports::ToolExecutionContext;
 
 pub(crate) struct RetrievalRuntime {
     web: Option<crate::RuntimeWebRetrievalDeps>,
+    history: Option<crate::RuntimeHistoryDeps>,
+    sessions: Option<Arc<dyn zen_agent_ports::SessionStorePort>>,
     credits: super::budget::WebCreditBudget,
     concurrency: super::budget::WebConcurrency,
     pub(crate) prompt_guard: Arc<dyn zen_agent_ports::PromptGuardPort>,
     pub(crate) snapshots: super::snapshots::WebSnapshotStore,
     pub(crate) knowledge: Arc<KnowledgeService>,
     pub(crate) references: super::knowledge_references::KnowledgeReferenceStore,
+    pub(crate) knowledge_use_tracker: Option<Arc<crate::KnowledgeUseTracker>>,
+    pub(crate) knowledge_feedback: Option<crate::RuntimeKnowledgeFeedbackDeps>,
 }
 #[derive(Clone)]
 pub(crate) struct RetrievalState {
@@ -53,19 +57,46 @@ impl RetrievalState {
     }
 }
 impl RetrievalRuntime {
+    pub(crate) fn with_knowledge_feedback(
+        mut self,
+        deps: Option<crate::RuntimeKnowledgeFeedbackDeps>,
+    ) -> Self {
+        self.knowledge_feedback = deps;
+        self
+    }
+    pub(crate) fn with_knowledge_use_tracker(
+        mut self,
+        tracker: Option<Arc<crate::KnowledgeUseTracker>>,
+    ) -> Self {
+        self.knowledge_use_tracker = tracker;
+        self
+    }
     pub(crate) fn new(
         knowledge: Arc<KnowledgeService>,
         prompt_guard: Arc<dyn zen_agent_ports::PromptGuardPort>,
     ) -> Self {
         Self {
             web: None,
+            history: None,
+            sessions: None,
             credits: super::budget::WebCreditBudget::new(20, 200),
             concurrency: Default::default(),
             prompt_guard,
             snapshots: Default::default(),
             knowledge,
             references: Default::default(),
+            knowledge_use_tracker: None,
+            knowledge_feedback: None,
         }
+    }
+    pub(crate) fn with_history(
+        mut self,
+        history: Option<crate::RuntimeHistoryDeps>,
+        sessions: Arc<dyn zen_agent_ports::SessionStorePort>,
+    ) -> Self {
+        self.history = history;
+        self.sessions = Some(sessions);
+        self
     }
     pub(crate) fn with_web_deps(mut self, web: Option<crate::RuntimeWebRetrievalDeps>) -> Self {
         if let Some(deps) = &web {
@@ -115,6 +146,22 @@ impl RetrievalRuntime {
 
 #[async_trait::async_trait]
 pub(crate) trait RetrievalToolRuntime: Send + Sync {
+    fn feedback_availability(&self) -> zen_agent_domain::ToolAvailability;
+    fn delivered_knowledge_result(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        task: &zen_agent_domain::TaskRecord,
+        name: &str,
+        input: &str,
+        provider_tool: &str,
+        output: &str,
+    );
+    async fn history_availability(
+        &self,
+        _turn: Option<&crate::session::cancellation::TurnExecutionContext>,
+    ) -> zen_agent_domain::ToolAvailability {
+        zen_agent_domain::ToolAvailability::Disabled
+    }
     fn rollback_result(
         &self,
         context: &ToolExecutionContext,
@@ -142,6 +189,7 @@ pub(crate) trait RetrievalToolRuntime: Send + Sync {
         tool_call_id: &str,
         web_binding: Option<&super::admission::WebApprovalBinding>,
         turn_context: Option<&crate::session::cancellation::TurnExecutionContext>,
+        policy_revision: &str,
     ) -> anyhow::Result<zen_agent_ports::ToolExecutionResult>;
 }
 
@@ -153,6 +201,37 @@ fn safe_error(error: anyhow::Error) -> RetrievalError {
 
 #[async_trait::async_trait]
 impl RetrievalToolRuntime for RetrievalRuntime {
+    fn feedback_availability(&self) -> zen_agent_domain::ToolAvailability {
+        if self
+            .knowledge_feedback
+            .as_ref()
+            .is_some_and(|d| d.enabled())
+        {
+            zen_agent_domain::ToolAvailability::Available
+        } else {
+            zen_agent_domain::ToolAvailability::Disabled
+        }
+    }
+    fn delivered_knowledge_result(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        task: &zen_agent_domain::TaskRecord,
+        name: &str,
+        input: &str,
+        provider_tool: &str,
+        output: &str,
+    ) {
+        self.track_knowledge_delivery(session, task, name, input, provider_tool, output);
+    }
+    async fn history_availability(
+        &self,
+        turn: Option<&crate::session::cancellation::TurnExecutionContext>,
+    ) -> zen_agent_domain::ToolAvailability {
+        match (&self.history, &self.sessions) {
+            (Some(deps), Some(sessions)) => deps.availability(sessions.clone(), turn).await,
+            _ => zen_agent_domain::ToolAvailability::Disabled,
+        }
+    }
     fn rollback_result(
         &self,
         context: &ToolExecutionContext,
@@ -160,6 +239,12 @@ impl RetrievalToolRuntime for RetrievalRuntime {
         input: &str,
         output: &str,
     ) {
+        if name.starts_with("native.history.") {
+            if let Some(deps) = &self.history {
+                deps.rollback(context, output);
+            }
+            return;
+        }
         let Ok(scope) = super::snapshots::RetrievalScope::from_context(context) else {
             return;
         };
@@ -252,13 +337,36 @@ impl RetrievalToolRuntime for RetrievalRuntime {
     async fn execute_retrieval_tool(
         &self,
         request: zen_agent_ports::ToolExecutionRequest,
-        _tool_call_id: &str,
+        tool_call_id: &str,
         binding: Option<&super::admission::WebApprovalBinding>,
         turn: Option<&crate::session::cancellation::TurnExecutionContext>,
+        policy_revision: &str,
     ) -> anyhow::Result<zen_agent_ports::ToolExecutionResult> {
         use super::contract::{parse_retrieval_input, RetrievalToolInput};
         use zen_agent_domain::*;
         use zen_agent_ports::ToolExecutionResult;
+        if matches!(
+            request.tool_name.as_str(),
+            "knowledge.feedback" | "knowledge.usage_report"
+        ) {
+            return Ok(self.execute_feedback_tool(request, turn).await);
+        }
+        if matches!(
+            request.tool_name.as_str(),
+            "native.history.search" | "native.history.read"
+        ) {
+            return Ok(match (&self.history, &self.sessions) {
+                (Some(deps), Some(sessions)) => {
+                    deps.execute(sessions.clone(), self.prompt_guard.clone(), request, turn)
+                        .await
+                }
+                _ => ToolExecutionResult::failed_with_evidence(
+                    "history.disabled",
+                    serde_json::json!({"state":"failed","reason_code":"history.disabled"})
+                        .to_string(),
+                ),
+            });
+        }
         let now = OffsetDateTime::now_utc();
         let cancel = turn.map(|t| t.cancellation_token()).unwrap_or_default();
         let deadline = now
@@ -269,6 +377,13 @@ impl RetrievalToolRuntime for RetrievalRuntime {
             );
         let mut dispatched = false;
         let mut charged = 0;
+        let search_id = (request.tool_name == "knowledge.search"
+            && self
+                .knowledge_use_tracker
+                .as_ref()
+                .is_some_and(|t| t.enabled()))
+        .then(|| uuid::Uuid::new_v4().to_string());
+        let mut knowledge_dispatched = false;
         let work = async {
             super::guard::ensure_active(deadline, &cancel)?;
             let input = parse_retrieval_input(&request.tool_name, &request.input_json)?;
@@ -286,8 +401,16 @@ impl RetrievalToolRuntime for RetrievalRuntime {
                     {
                         return Err(RetrievalError::new("knowledge.scope_denied"));
                     }
-                    self.search_projected(&request.context, input, deadline, &cancel, now)
-                        .await
+                    knowledge_dispatched = true;
+                    self.search_projected_tracked(
+                        &request.context,
+                        input,
+                        deadline,
+                        &cancel,
+                        now,
+                        search_id.as_deref(),
+                    )
+                    .await
                 }
                 RetrievalToolInput::KnowledgeFetch(input) => {
                     if !request
@@ -297,9 +420,12 @@ impl RetrievalToolRuntime for RetrievalRuntime {
                     {
                         return Err(RetrievalError::new("knowledge.scope_denied"));
                     }
+                    knowledge_dispatched = true;
                     self.fetch_guarded(&request.context, input, deadline, &cancel, now)
                         .await
                 }
+                RetrievalToolInput::KnowledgeFeedback(_)
+                | RetrievalToolInput::KnowledgeUsage(_) => unreachable!("feedback routed above"),
                 input => {
                     let deps = self
                         .web
@@ -392,15 +518,29 @@ impl RetrievalToolRuntime for RetrievalRuntime {
         };
         let remaining: std::time::Duration = (deadline - now).try_into().unwrap_or_default();
         let outcome = tokio::select! { biased; _=cancel.cancelled()=>Err(RetrievalError::new("retrieval.cancelled")), result=tokio::time::timeout(remaining, work)=>result.unwrap_or_else(|_|Err(RetrievalError::new("web.timeout"))) };
-        match outcome {
+        let mut result=match outcome {
             Ok(mut value) if value["state"] == "failed" => {
                 let code = if value["guard_blocked_count"].as_u64().unwrap_or(0)>0 { "retrieval.content_blocked" } else { "web.extract_failed" };
                 value["reason_code"] = serde_json::json!(code);
                 value["dispatched"] = serde_json::json!(dispatched);
-                Ok(ToolExecutionResult::failed_with_evidence(code.to_owned(), value.to_string()))
+                ToolExecutionResult::failed_with_evidence(code.to_owned(), value.to_string())
             }
-            Ok(value) => Ok(ToolExecutionResult::succeeded(value.to_string())),
-            Err(error) => Ok(ToolExecutionResult::failed_with_evidence(error.reason_code().to_owned(), serde_json::json!({"state":"failed","reason_code":error.reason_code(),"dispatched":dispatched,"usage":{"budget_charged_credits":charged,"provider_reported_credits":error.credit_evidence().map(|c|c.1),"accounting":"conservative"},"retryable":error.retryable(),"retry_after_secs":error.retry_after_secs()}).to_string())),
+            Ok(value) => ToolExecutionResult::succeeded(value.to_string()),
+            Err(error) => ToolExecutionResult::failed_with_evidence(error.reason_code().to_owned(), serde_json::json!({"state":"failed","reason_code":error.reason_code(),"dispatched":dispatched,"usage":{"budget_charged_credits":charged,"provider_reported_credits":error.credit_evidence().map(|c|c.1),"accounting":"conservative"},"retryable":error.retryable(),"retry_after_secs":error.retry_after_secs()}).to_string()),
+        };
+        if knowledge_dispatched {
+            self.track_knowledge_outcome(
+                &request.context,
+                turn,
+                tool_call_id,
+                policy_revision,
+                &request.tool_name,
+                &request.input_json,
+                search_id.as_deref(),
+                &mut result,
+            )
+            .await;
         }
+        Ok(result)
     }
 }

@@ -1,0 +1,73 @@
+    Finished `test` profile [unoptimized] target(s) in 1.83s
+     Running tests\sqlite_runtime_event_store_smoke.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\sqlite_runtime_event_store_smoke-5f6f58678f5e6484.exe)
+
+running 14 tests
+test bounded_legacy_replay_rejects_unrepresentable_limit ... ok
+test replay_materialization_is_selected_ordered_deduplicated_and_session_scoped ... ok
+test replay_metadata_uses_utf8_octets_target_cursor_order_and_limit ... ok
+test skill_turn_evidence_marks_bad_json_unavailable ... ok
+test skill_turn_evidence_rejects_oversized_body_before_materialization ... ok
+test skill_turn_invalid_latest_binding_does_not_fall_back_to_older_prompt ... ok
+test skill_turn_latest_prompt_anchors_the_window_without_returning_prompt_text ... ok
+test skill_turn_page_caps_rows_and_total_materialized_bytes ... ok
+test sqlite_runtime_event_store_batches_first_matching_event_per_session ... ok
+test sqlite_runtime_event_store_reallocates_stale_sequence_instead_of_unique_fail ... ok
+test sqlite_runtime_event_store_round_trips_policy_budget_and_sandbox_events ... ok
+test sqlite_runtime_event_store_round_trips_streaming_event_kinds ... ok
+test sqlite_runtime_event_store_round_trips_tool_outcome_payload_after_reopen ... ok
+test sqlite_runtime_events_after_cursor_are_ordered_empty_at_latest_and_empty_beyond_latest ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.36s
+
+     Running tests\v0223_history_store.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_history_store-96a7fe5a92cff6ad.exe)
+
+running 24 tests
+test history_projection_backfills_100k_old_events_without_missing_pages ... ok
+test history_projection_checkpoint_survives_late_timestamps_and_vacuum ... ok
+test history_projection_indexes_only_visible_final_messages_with_stable_ids ... ok
+test history_projection_page_obeys_source_byte_budget ... ok
+test history_projection_reclaims_retired_generations_in_bounded_pages ... ok
+test history_projection_rolls_back_messages_fts_and_checkpoint_together ... ok
+test history_projection_skips_poison_and_secret_sources_without_stalling ... ok
+test history_readiness_does_not_advertise_a_missing_fts_backend ... ok
+test history_reindex_is_idempotent_and_preserves_active_generation_until_complete ... ok
+test read_tests::history_read_cursors_bind_anchor_filters_scope_and_index_watermark ... ok
+test read_tests::history_read_large_neighbors_make_progress_within_source_page_budget ... ok
+test read_tests::history_read_pages_unicode_and_json_escaping_without_gaps ... ok
+test read_tests::history_read_receipts_are_private_and_rechecked_at_return_boundary ... ok
+test read_tests::history_read_rejects_changed_deleted_and_oversized_anchor_sources ... ok
+test read_tests::history_read_sensitive_neighbor_is_reported_without_cached_body ... ok
+test read_tests::history_read_uses_visible_neighbors_and_source_order_with_zero_and_ten_bounds ... ok
+test search_tests::history_search_chinese_mixed_identifiers_and_operators_are_literal ... ok
+test search_tests::history_search_cursors_bind_scope_query_and_index_watermark ... ok
+test search_tests::history_search_excerpt_is_a_late_unicode_source_slice ... ok
+test search_tests::history_search_filters_before_topk_and_deduplicates_only_event_ids ... ok
+test search_tests::history_search_filters_role_time_and_retains_distinct_sources ... ok
+test search_tests::history_search_reports_index_lag_fts_unavailable_and_enforces_json_budget ... ok
+test search_tests::history_search_rereads_authority_and_never_returns_deleted_or_modified_sources ... ok
+test search_tests::history_search_reserves_half_source_budget_for_return_boundary_revalidation ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.43s
+
+     Running tests\v0223_knowledge_feedback_store.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_knowledge_feedback_store-695841ec6c0dba5f.exe)
+
+running 17 tests
+test changed_policy_or_event_payload_cannot_be_replayed_as_the_original_event ... ok
+test chinese_workspace_statistics_and_drop_counter_are_isolated ... ok
+test consuming_requires_verified_fetch_and_citing_requires_that_successful_request ... ok
+test duplicate_model_request_and_completion_count_once_without_becoming_user_truth ... ok
+test event_id_collision_cannot_hide_behind_a_separate_semantic_duplicate ... ok
+test feedback_owner_and_source_binding_cannot_be_forged ... ok
+test feedback_schema_is_metadata_only_and_additive ... ok
+test no_result_and_failure_denominators_do_not_mix_with_source_use ... ok
+test old_version_labels_stay_old_and_unknown_version_rejects_correctness ... ok
+test request_id_retries_are_idempotent_conflicts_are_explicit_and_origins_separate ... ok
+test retention_tests::actual_profile_capacity_rejects_diagnostics_counts_drops_and_preserves_explicit_error ... ok
+test retention_tests::concurrent_explicit_retries_return_one_receipt_and_one_sample ... ok
+test retention_tests::explicit_full_disk_fault_is_error_and_rolls_back_while_diagnostics_record_drop ... ok
+test retention_tests::interrupted_prune_rolls_back_then_resumes_at_most_500_total_rows ... ok
+test retention_tests::raw_queries_notes_and_absolute_paths_are_rejected_before_storage ... ok
+test retention_tests::report_is_scoped_top_twenty_versioned_groups_and_bounded_json ... ok
+test retention_tests::ttl_bounds_reopen_and_shorter_retention_apply_to_existing_records ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.78s

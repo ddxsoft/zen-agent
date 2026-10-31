@@ -1,4 +1,6 @@
-use zen_agent_domain::{is_retrieval_cjk, normalize_retrieval_text, retrieval_fragments};
+use zen_agent_domain::{
+    is_retrieval_cjk, normalize_retrieval_text, retrieval_fragments, retrieval_query_fragments,
+};
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Term {
@@ -12,7 +14,7 @@ pub(super) struct QueryTerms {
 
 impl QueryTerms {
     pub(super) fn parse(query: &str) -> Self {
-        let mut terms: Vec<_> = retrieval_fragments(query)
+        let mut terms: Vec<_> = retrieval_query_fragments(query)
             .into_iter()
             .map(|word| {
                 if word.chars().all(is_retrieval_cjk) {

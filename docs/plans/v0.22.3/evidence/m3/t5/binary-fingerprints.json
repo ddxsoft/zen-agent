@@ -1,0 +1,42 @@
+{
+  "head": "2b690ca18cd519b19d2f721742e170f1bc80214a",
+  "dirty_source_binding": "237de8a0a9c9dafd2faeff23c229408688df226cf6b6c5666dec74155f2bec62",
+  "binaries_before_rehearsal": {
+    "zen-agent-service.exe": {
+      "sha256": "d190d1a6365510014775d9f3d82a45a64986591a81de13e50ff0c8e8d7de0978",
+      "bytes": 97745408
+    },
+    "zen.exe": {
+      "sha256": "8ccc5bced06152bdebf274860bf4c9e9c1f743759cf841e282248f5e53fa4f51",
+      "bytes": 32939520
+    }
+  },
+  "binaries_after_product_tests": {
+    "zen-agent-service.exe": {
+      "sha256": "c1cc32cbf0ab613bb6bb9624f8b2a5b86fb8f75fcbe7c28064d273bf519f3745",
+      "bytes": 97750528
+    },
+    "zen.exe": {
+      "sha256": "8ccc5bced06152bdebf274860bf4c9e9c1f743759cf841e282248f5e53fa4f51",
+      "bytes": 32939520
+    }
+  },
+  "unchanged": false,
+  "note": "CLI observations bind to the pre-rehearsal fingerprints. Product tests subsequently rebuilt the service binary; preserve the later identity separately. Source binding remains unchanged.",
+  "named_compatible_binary": {
+    "commit": "2b690ca18cd519b19d2f721742e170f1bc80214a",
+    "binary": "<BUILD_ROOT>\\compat-2b690ca1-bin\\zen-agent-service.exe",
+    "sha256": "5813f4c3b5ed79a374d810c8da2c6e3cff0b533ef623810471facf91de07c569",
+    "source_archive_sha256": "404cfcc02043ccf44e880017ec69797bc445619cdb5d892fb664619cab95522a",
+    "source_paths": [
+      "Cargo.toml",
+      "Cargo.lock",
+      ".cargo",
+      "crates",
+      "bins",
+      "packaging"
+    ],
+    "command": "cargo build --locked --offline -j1 -p zen-agent-service --features local-embeddings",
+    "exit_code": 0
+  }
+}

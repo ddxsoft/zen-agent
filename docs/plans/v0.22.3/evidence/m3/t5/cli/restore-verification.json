@@ -1,0 +1,27 @@
+{
+  "before": {
+    "memories": {
+      "rows": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "runtime_events": {
+      "rows": 99,
+      "sha256": "3e926003d69b845d528bfb338c620a8d84784b48dffa389b5fabb263db739cfc"
+    }
+  },
+  "after": {
+    "memories": {
+      "rows": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "runtime_events": {
+      "rows": 99,
+      "sha256": "3e926003d69b845d528bfb338c620a8d84784b48dffa389b5fabb263db739cfc"
+    }
+  },
+  "passed": true,
+  "restored_into_separate_profile": true,
+  "current_binary_only": true,
+  "named_old_binary_evidence": "retrieval-repair/v2/migration.json",
+  "user_services_untouched": true
+}

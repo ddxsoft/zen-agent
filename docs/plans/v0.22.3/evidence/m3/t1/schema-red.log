@@ -1,0 +1,24 @@
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+    Finished `test` profile [unoptimized] target(s) in 4.78s
+     Running tests\v0223_knowledge_feedback_store.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_knowledge_feedback_store-695841ec6c0dba5f.exe)
+
+running 1 test
+test feedback_schema_is_metadata_only_and_additive ... FAILED
+
+failures:
+
+---- feedback_schema_is_metadata_only_and_additive stdout ----
+
+thread 'feedback_schema_is_metadata_only_and_additive' (35924) panicked at crates\zen-agent-adapters\tests\v0223_knowledge_feedback_store.rs:12:5:
+assertion `left == right` failed: all five scoped feedback tables must exist
+  left: 0
+ right: 5
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    feedback_schema_is_metadata_only_and_additive
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+error: test failed, to rerun pass `-p zen-agent-adapters --test v0223_knowledge_feedback_store`

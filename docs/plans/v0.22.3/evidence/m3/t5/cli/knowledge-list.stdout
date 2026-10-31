@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "data": {
+    "backends": [
+      {
+        "adapter_kind": "filesystem",
+        "allow_local_process": false,
+        "allow_network": false,
+        "backend_id": "docs",
+        "capabilities": {
+          "citations": true,
+          "fetch": true,
+          "freshness": true,
+          "hybrid": false,
+          "keyword": true,
+          "max_query_bytes": 4096,
+          "max_result_bytes": 262144,
+          "max_result_count": 50,
+          "max_top_k": 50,
+          "metadata_filter": false,
+          "vector": false
+        },
+        "display_name": "Rehearsal documents",
+        "enabled": true,
+        "latest_check": null,
+        "location_label": "filesystem:authorized-root",
+        "prompt_retrieval": "disabled",
+        "required": false,
+        "source": {
+          "backend_id": "docs",
+          "enabled": true,
+          "final_source": true,
+          "prompt_retrieval": "disabled",
+          "reason_code": "knowledge.backend.check_ready",
+          "required": false,
+          "shadowed_sources": [],
+          "source_label": ".zen-agent/knowledge/docs.toml",
+          "source_scope": "workspace",
+          "state": "valid"
+        },
+        "source_scope": "workspace"
+      }
+    ],
+    "invalid_sources": [],
+    "sources": [
+      {
+        "backend_id": "docs",
+        "enabled": true,
+        "final_source": true,
+        "prompt_retrieval": "disabled",
+        "reason_code": "knowledge.backend.check_ready",
+        "required": false,
+        "shadowed_sources": [],
+        "source_label": ".zen-agent/knowledge/docs.toml",
+        "source_scope": "workspace",
+        "state": "valid"
+      }
+    ],
+    "validation_errors": []
+  }
+}

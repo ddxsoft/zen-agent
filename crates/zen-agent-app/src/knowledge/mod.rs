@@ -1,6 +1,11 @@
 mod context_projection;
 mod coordinator;
 mod diagnostics;
+mod feedback;
+pub(crate) use feedback::tracking;
+pub use feedback::KnowledgeFeedbackService;
+pub use feedback::RuntimeKnowledgeFeedbackDeps;
+pub use feedback::{KnowledgeTrackingDiagnostics, KnowledgeUseTracker};
 mod ranking;
 
 pub(crate) use context_projection::{project_guarded_knowledge_hits, KnowledgeContextProjection};

@@ -1,0 +1,22 @@
+   Compiling zen-agent-domain v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-domain)
+   Compiling zen-agent-ports v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-ports)
+   Compiling zen-agent-core v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-core)
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+    Finished `test` profile [unoptimized] target(s) in 1m 06s
+     Running tests\v0223_knowledge_feedback_store.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_knowledge_feedback_store-695841ec6c0dba5f.exe)
+
+running 1 test
+test trusted_user_lookup_restores_original_turn_only_for_retained_same_session_search ... FAILED
+
+failures:
+
+---- trusted_user_lookup_restores_original_turn_only_for_retained_same_session_search stdout ----
+Error: knowledge.feedback_search_unavailable
+
+
+failures:
+    trusted_user_lookup_restores_original_turn_only_for_retained_same_session_search
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.28s
+
+error: test failed, to rerun pass `-p zen-agent-adapters --test v0223_knowledge_feedback_store`

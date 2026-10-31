@@ -1,0 +1,16 @@
+{
+  "commit": "2b690ca18cd519b19d2f721742e170f1bc80214a",
+  "binary": "C:\\Users\\ddxso\\.codex\\visualizations\\2026\\10\\29\\01a18581-9510-7021-a2cd-cc618291d0d4\\zen-v0223\\compat-2b690ca1-bin\\zen-agent-service.exe",
+  "sha256": "5813f4c3b5ed79a374d810c8da2c6e3cff0b533ef623810471facf91de07c569",
+  "source_archive_sha256": "404cfcc02043ccf44e880017ec69797bc445619cdb5d892fb664619cab95522a",
+  "source_paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    ".cargo",
+    "crates",
+    "bins",
+    "packaging"
+  ],
+  "command": "cargo build --locked --offline -j1 -p zen-agent-service --features local-embeddings",
+  "exit_code": 0
+}

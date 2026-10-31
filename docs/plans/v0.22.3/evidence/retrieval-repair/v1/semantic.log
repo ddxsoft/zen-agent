@@ -1,0 +1,13 @@
+    Finished `test` profile [unoptimized] target(s) in 0.57s
+     Running tests\v0223_retrieval_eval.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_retrieval_eval-11618eea1aebd657.exe)
+
+running 3 tests
+test semantic_live::capture_real_semantic_qualification ... semantic synonym Hit@5=0.867; nDCG gain=0.430; exact regressions=0
+ok
+test semantic_live::qualify_real_legacy_memory_corpus ... ok
+test semantic_live::qualify_real_semantic_capacity ... capacity 1000: p95=52.824ms rebuild=6936ms
+capacity 10000: p95=450.823ms rebuild=72899ms
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 241.84s
+

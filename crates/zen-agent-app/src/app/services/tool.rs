@@ -859,10 +859,17 @@ impl ToolService {
             .retrieval
             .availability(&self.deps.workspace_root, None)
             .await;
+        let history = self.deps.retrieval.history_availability(None).await;
         for tool in &mut registry_tools {
             match tool.name.as_str() {
                 "native.web.search" | "native.web.fetch" => tool.availability = web.clone(),
                 "knowledge.search" | "knowledge.fetch" => tool.availability = knowledge.clone(),
+                "knowledge.feedback" | "knowledge.usage_report" => {
+                    tool.availability = self.deps.retrieval.feedback_availability()
+                }
+                "native.history.search" | "native.history.read" => {
+                    tool.availability = history.clone()
+                }
                 _ => {}
             }
         }
@@ -935,6 +942,7 @@ impl ToolService {
     async fn registered_tools_for_session(
         &self,
         session: &zen_agent_domain::SessionRecord,
+        turn: Option<&TurnExecutionContext>,
     ) -> Result<Vec<ToolSpec>> {
         let mut tools = self.list_registry_tools_merged().await?;
         if self.is_mobile_session(session).await? {
@@ -959,10 +967,17 @@ impl ToolService {
             .retrieval
             .availability(&session.authorization_root, Some(&context))
             .await;
+        let history = self.deps.retrieval.history_availability(turn).await;
         for tool in &mut tools {
             match tool.name.as_str() {
                 "native.web.search" | "native.web.fetch" => tool.availability = web.clone(),
                 "knowledge.search" | "knowledge.fetch" => tool.availability = knowledge.clone(),
+                "knowledge.feedback" | "knowledge.usage_report" => {
+                    tool.availability = self.deps.retrieval.feedback_availability()
+                }
+                "native.history.search" | "native.history.read" => {
+                    tool.availability = history.clone()
+                }
                 _ => {}
             }
         }
@@ -1017,9 +1032,10 @@ impl ToolService {
         &self,
         session: &zen_agent_domain::SessionRecord,
         tool_name: &str,
+        turn: Option<&TurnExecutionContext>,
     ) -> Result<Option<ToolSpec>> {
         Ok(self
-            .registered_tools_for_session(session)
+            .registered_tools_for_session(session, turn)
             .await?
             .into_iter()
             .find(|tool| tool.name == tool_name))
@@ -1067,9 +1083,10 @@ impl ToolService {
         &self,
         session: &zen_agent_domain::SessionRecord,
         mode: PromptExecutionMode,
+        turn: Option<&TurnExecutionContext>,
     ) -> Result<VisibleToolResolution> {
         Ok(resolve_visible_tools(
-            self.registered_tools_for_session(session).await?,
+            self.registered_tools_for_session(session, turn).await?,
             VisibleToolResolverContext {
                 prompt_mode: match mode {
                     PromptExecutionMode::Normal => VisibleToolPromptMode::Normal,
@@ -1250,7 +1267,11 @@ impl ToolService {
         input.turn_context.checkpoint()?;
         if self.is_mobile_session(&input.session).await? {
             let registered = self
-                .resolve_registered_tool(&input.session, &input.tool_call.tool_name)
+                .resolve_registered_tool(
+                    &input.session,
+                    &input.tool_call.tool_name,
+                    Some(&input.turn_context),
+                )
                 .await?;
             if !registered
                 .as_ref()
@@ -1327,7 +1348,11 @@ impl ToolService {
         approval_source: zen_agent_domain::ApprovalSource,
     ) -> Result<ToolCallExecutionOutcome> {
         let registered_tool = self
-            .resolve_registered_tool(&session, &tool_prompt.requested_tool_name)
+            .resolve_registered_tool(
+                &session,
+                &tool_prompt.requested_tool_name,
+                turn_context.as_ref(),
+            )
             .await?;
         if self.is_mobile_session(&session).await?
             && !registered_tool
@@ -1981,7 +2006,11 @@ impl ToolService {
         }
 
         let Some(tool_spec) = self
-            .resolve_registered_tool(&session, &tool_prompt.requested_tool_name)
+            .resolve_registered_tool(
+                &session,
+                &tool_prompt.requested_tool_name,
+                turn_context.as_ref(),
+            )
             .await?
         else {
             let transition = self.mark_tool_failed(
@@ -2245,7 +2274,14 @@ impl ToolService {
             };
             if matches!(
                 request.tool_name.as_str(),
-                "native.web.search" | "native.web.fetch" | "knowledge.search" | "knowledge.fetch"
+                "native.web.search"
+                    | "native.web.fetch"
+                    | "knowledge.search"
+                    | "knowledge.fetch"
+                    | "knowledge.feedback"
+                    | "knowledge.usage_report"
+                    | "native.history.search"
+                    | "native.history.read"
             ) {
                 (
                     self.deps
@@ -2255,6 +2291,10 @@ impl ToolService {
                             &tool_call.tool_call_id.0.to_string(),
                             web_approval_binding.as_ref(),
                             turn_context.as_ref(),
+                            &format!(
+                                "{:x}",
+                                Sha256::digest(serde_json::to_vec(&policy_decision)?)
+                            ),
                         )
                         .await,
                     Vec::new(),
@@ -2614,6 +2654,17 @@ impl ToolService {
             )
             .await?;
 
+        self.deps.retrieval.delivered_knowledge_result(
+            &session,
+            &waiting_task,
+            &tool_call.tool_name,
+            &tool_call.input_json,
+            tool_prompt
+                .provider_tool_call_id
+                .as_deref()
+                .unwrap_or(&tool_call.tool_call_id.0.to_string()),
+            &execution.output_json,
+        );
         Ok(RegisteredToolExecutionResult::Executed(
             RegisteredToolExecutionOutcome {
                 task: waiting_task,

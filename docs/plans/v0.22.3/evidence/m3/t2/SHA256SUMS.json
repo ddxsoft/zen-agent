@@ -1,0 +1,17 @@
+{
+  "adapters-final.log": "17efea07cee773b11e0bf58f6a06082b30e90e48fe837aecd5dec9d20ccc3a30",
+  "app-final.log": "33e1c60666893ac65dd31ace6e7d0e93f9f161a0235d37b22eecf76b228978ed",
+  "domain-final.log": "c6d13948eb77b91c0699e1bf15bc4e7c466d92a297c3db1c8c17a3cecbc90300",
+  "existing-product-final.log": "4bfbeac813f4bff8313761b9112ac32775ee8ef9c4b8549cce79e5bf760a6686",
+  "history-product-final.log": "5dd5cd1bc3cbb6bdfa4a907c25a106320007074d92611a07e500cccbe1b8dd19",
+  "indented-red.log": "7d62b62aaa27a08ca25f36060b5f7bdb550b207cf87e83f0f76b2ce5462599ad",
+  "quoted-red.log": "e88506811e79e5c4533778b17ffaa0cd0cedcfdb855776f5561658172bfa9ae7",
+  "README.md": "0f07d0ef6e232d5bc73a91b1c3de5565d8a017ba6399403f0ba51a58a9c15119",
+  "receipt-red.log": "77ab7d329ed387669faf80e07debe8b57bfe035aaf8838dc2b0358811300b72c",
+  "runtime-red.log": "0e9dd8336a7e7f8cc277a002f40b2adb602cb2969d9d3c546b5be952acadd7f0",
+  "source-state.json": "c5fedf2674129496b5c229f99382dacfe3d310ed5e41a7c52e5c41c25e5b10f0",
+  "static-checks.json": "1ca96a6c156357be38f1a9dbab68c37e50383d819bf8e9c693abce1a112c6d34",
+  "test-results.json": "03b0ec2d3c6df12eaa7aefd1cec77bc86b8c5072126eddef8dbd46367dc101b2",
+  "timeout-red.log": "649623b6bcf0301bbe34733b232ba38f02ab1b62835c782ac1199c3d00299a1d",
+  "tracker-red.log": "bca0b7a97f3728118ea49cf6548fd60ff510659095474918daa85acc6a427192"
+}

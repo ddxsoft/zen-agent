@@ -1,0 +1,269 @@
+{
+  "date": "2026-10-31",
+  "stage": "M3-T4",
+  "automatic_components_complete": true,
+  "component_executions_passed": 249,
+  "unique_passing_test_names": 235,
+  "duplicate_name_executions": 14,
+  "components_failed": 0,
+  "components_ignored": 0,
+  "original_qualification": {
+    "exit_code": 101,
+    "failed": 1,
+    "ignored": 0,
+    "reason": "answer_quality unverified"
+  },
+  "recheck": {
+    "before_results_sha256": "693068aa3f2f9a158ddb5208ee18f0300b919cf7fc2980357c3e34ede28adc53",
+    "after_results_sha256": "693068aa3f2f9a158ddb5208ee18f0300b919cf7fc2980357c3e34ede28adc53",
+    "unchanged": true,
+    "expected_reason": "answer_quality unverified; no independent review supplied",
+    "error": "qualification.recheck_failed_or_unverified"
+  },
+  "fault_scenarios_passed": 40,
+  "fault_scenarios_are_not_distinct_tests": true,
+  "retrieval": {
+    "memory": {
+      "measured": 80,
+      "answerable": 60,
+      "hits_at_5": 54,
+      "mean_ndcg_at_5": 0.7775176769103324,
+      "unanswerable": 20,
+      "unanswerable_nonempty_retrieval_not_answer_errors": 20,
+      "languages": {
+        "en": {
+          "hits": 12,
+          "cases": 15
+        },
+        "mixed": {
+          "hits": 15,
+          "cases": 15
+        },
+        "zh": {
+          "hits": 27,
+          "cases": 30
+        }
+      }
+    },
+    "file": {
+      "measured": 80,
+      "answerable": 60,
+      "hits_at_5": 29,
+      "mean_ndcg_at_5": 0.4626976584523819,
+      "unanswerable": 20,
+      "unanswerable_nonempty_retrieval_not_answer_errors": 20,
+      "languages": {
+        "en": {
+          "hits": 14,
+          "cases": 15
+        },
+        "mixed": {
+          "hits": 15,
+          "cases": 15
+        },
+        "zh": {
+          "hits": 0,
+          "cases": 30
+        }
+      }
+    },
+    "history": {
+      "measured": 80,
+      "answerable": 60,
+      "hits_at_5": 14,
+      "mean_ndcg_at_5": 0.20833333333333334,
+      "unanswerable": 20,
+      "unanswerable_nonempty_retrieval_not_answer_errors": 10,
+      "languages": {
+        "en": {
+          "hits": 14,
+          "cases": 15
+        },
+        "mixed": {
+          "hits": 0,
+          "cases": 15
+        },
+        "zh": {
+          "hits": 0,
+          "cases": 30
+        }
+      }
+    }
+  },
+  "components": [
+    {
+      "name": "lexical",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-app --features local-embeddings --test v0223_retrieval_eval capture_real_lexical_baseline -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T22:31:40.3066499+00:00",
+      "elapsed_ms": 9283.9202,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    {
+      "name": "semantic",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-app --features local-embeddings --test v0223_retrieval_eval semantic_live:: -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T22:31:49.5981341+00:00",
+      "elapsed_ms": 253653.7853,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 3,
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0
+    },
+    {
+      "name": "history-holdout",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-app --features local-embeddings --test v0223_retrieval_eval history_eval:: -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T22:36:03.2528933+00:00",
+      "elapsed_ms": 1074.2099,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    {
+      "name": "history-performance",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-app --features local-embeddings --test v0223_retrieval_eval history_performance:: -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T22:36:04.3277511+00:00",
+      "elapsed_ms": 25819.7075,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    {
+      "name": "acceptance-counterexamples",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-app --features local-embeddings --test v0223_retrieval_eval acceptance:: -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T22:36:30.1481425+00:00",
+      "elapsed_ms": 635.8968,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 3,
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0
+    },
+    {
+      "name": "frozen-inputs",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-app --features local-embeddings --test v0223_retrieval_eval frozen_ -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T22:36:30.7847825+00:00",
+      "elapsed_ms": 973.4803,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 4,
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0
+    },
+    {
+      "name": "domain",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-domain --test retrieval_text_smoke -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T22:36:31.7589508+00:00",
+      "elapsed_ms": 413.3339,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 3,
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0
+    },
+    {
+      "name": "adapter-unit",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-adapters --features local-embeddings --lib embedding:: -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T22:36:32.1730022+00:00",
+      "elapsed_ms": 763.859,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 3,
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0
+    },
+    {
+      "name": "app-unit",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-app --features local-embeddings --lib history::references:: -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T22:36:32.9375170+00:00",
+      "elapsed_ms": 1433.0146,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 5,
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0
+    },
+    {
+      "name": "adapter-faults",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-adapters --features local-embeddings --test sqlite_memory_runtime_smoke --test v0223_lexical_adapters --test v0223_embedding_runtime --test v0223_semantic_store --test v0223_history_store --test v0223_knowledge_feedback_store --test v0223_feedback_tools -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T22:36:34.3743616+00:00",
+      "elapsed_ms": 132655.8638,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 116,
+      "passed": 116,
+      "failed": 0,
+      "ignored": 0
+    },
+    {
+      "name": "app-faults",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-app --features local-embeddings --test v0223_semantic_memory --test v0223_history_access --test v0223_history_tools --test v0223_knowledge_use_tracking --test v0223_knowledge_feedback -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T22:38:47.0319426+00:00",
+      "elapsed_ms": 35400.1132,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 89,
+      "passed": 89,
+      "failed": 0,
+      "ignored": 0
+    },
+    {
+      "name": "service-product",
+      "command": "cargo test --locked --offline -j1 -p zen-agent-service --features local-embeddings --test v0223_history_product --test v0223_knowledge_feedback_product --test v0223_memory_product --test v0223_retrieval_product -- --nocapture --test-threads=1",
+      "started_at": "2026-10-30T22:39:22.4377349+00:00",
+      "elapsed_ms": 90313.1942,
+      "exit_code": 0,
+      "parse_complete": true,
+      "discovered": 20,
+      "passed": 20,
+      "failed": 0,
+      "ignored": 0
+    }
+  ],
+  "duplicated_names": {
+    "history_eval::history_frozen_holdout_80_actual_sqlite_search": 2,
+    "acceptance::acceptance_frozen_boundaries_and_counterexamples": 2,
+    "history_references::tests::history_cursor_capacity_does_not_evict_live_pages": 2,
+    "history_references::tests::history_cursor_global_count_and_bytes_bound_all_sessions": 2,
+    "history_references::tests::history_cursor_prepare_rollback_commit_and_ttl": 2,
+    "history_references::tests::history_message_and_read_cursor_expire_and_cannot_change_handle_kind": 2,
+    "history_references::tests::history_message_batch_and_read_cursor_share_capacity_and_roll_back_atomically": 2,
+    "turn_cancellation::tests::cancel_input_bounds_request_id_and_sanitizes_reason": 2,
+    "turn_cancellation::tests::clear_session_allows_register_after_turn_busy": 2,
+    "turn_cancellation::tests::duplicate_cancel_request_is_stable_and_second_request_is_already_cancelling": 2,
+    "turn_cancellation::tests::phase_guard_delays_quiescence_until_drop": 2,
+    "turn_cancellation::tests::registry_enforces_one_active_turn_per_session": 2,
+    "turn_cancellation::tests::terminal_cache_is_bounded_and_preserves_late_cancel_metadata": 2,
+    "turn_cancellation::tests::wrong_session_binding_does_not_cancel_the_real_turn": 2
+  },
+  "qualification_passed": false,
+  "implementation_complete": false,
+  "release_ready": false,
+  "limitations": [
+    "No independent human review of all 240 actual answer traces; user said to finish automatic validation first.",
+    "File Chinese and history Chinese/mixed holdout quality gaps remain; nonempty retrieval does not measure answer correctness.",
+    "SQL ABORT is write-failure injection, not a physically full volume or power loss.",
+    "Performance is isolated store/index APIs with selected queries; no end-to-end chat or gRPC SLA.",
+    "First load/query uses uncontrolled OS file cache, not a cold-machine benchmark.",
+    "History bounded-body behavior is a code contract, not measured disk I/O.",
+    "Production tool-chain chat is deterministic script; embedding retrieval uses actual locked local inference.",
+    "Compatibility is only named baseline 2b690ca1/current database pair; other binaries require pre-upgrade backup.",
+    "No new Linux M3, cross-host deployment, process firewall isolation, paid chat or whole-workspace/release qualification."
+  ]
+}

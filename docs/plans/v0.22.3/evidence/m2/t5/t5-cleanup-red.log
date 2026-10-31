@@ -1,0 +1,24 @@
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+    Finished `test` profile [unoptimized] target(s) in 35.57s
+     Running tests\v0223_history_store.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_history_store-7c0caee7732d851a.exe)
+
+running 1 test
+test history_projection_reclaims_retired_generations_in_bounded_pages ... FAILED
+
+failures:
+
+---- history_projection_reclaims_retired_generations_in_bounded_pages stdout ----
+
+thread 'history_projection_reclaims_retired_generations_in_bounded_pages' (24392) panicked at crates\zen-agent-adapters\tests\v0223_history_store.rs:82:5:
+assertion `left == right` failed: completed retired generations must be reclaimed by bounded projection maintenance
+  left: 12
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    history_projection_reclaims_retired_generations_in_bounded_pages
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.23s
+
+error: test failed, to rerun pass `-p zen-agent-adapters --test v0223_history_store`

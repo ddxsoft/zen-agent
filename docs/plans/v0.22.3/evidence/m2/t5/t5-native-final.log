@@ -1,0 +1,10 @@
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+    Finished `test` profile [unoptimized] target(s) in 3.13s
+     Running tests\native_tool_executor_smoke.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\native_tool_executor_smoke-0d797ba16b65841f.exe)
+
+running 3 tests
+test retrieval_compaction_preserves_complete_bounded_json_even_with_small_context_budget ... ok
+test retrieval_compaction_rejects_invalid_or_unbounded_json ... ok
+test retrieval_tools_require_session_runtime_instead_of_native_fallback ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 0.01s

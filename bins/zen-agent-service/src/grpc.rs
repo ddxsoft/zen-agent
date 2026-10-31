@@ -627,7 +627,9 @@ impl ChatModelPort for SwitchableChatModel {
 #[derive(Clone)]
 pub struct ControlPlaneGrpc {
     semantic_memory: Option<Arc<crate::memory_retrieval::SemanticMemorySupervisor>>,
+    history_evidence: Option<Arc<crate::history_evidence::HistoryEvidenceSupervisor>>,
     pub(crate) mobile_setup: Option<Arc<crate::mobile::PreparedMobile>>,
+    knowledge_feedback: Option<Arc<crate::knowledge_feedback::KnowledgeFeedbackSupervisor>>,
     control_plane_listener: std::net::SocketAddr,
     shell: ServiceShellAppService,
     app: ZenAgentApp,
@@ -754,6 +756,25 @@ impl ControlPlaneGrpc {
         model: Arc<dyn ChatModelPort>,
     ) -> Result<Self> {
         Self::new_with_test_overrides(config, None, None, Some((web, model))).await
+    }
+
+    #[doc(hidden)]
+    pub fn history_supervisor_for_test(
+        &self,
+    ) -> Option<Arc<crate::history_evidence::HistoryEvidenceSupervisor>> {
+        self.history_evidence.clone()
+    }
+
+    #[doc(hidden)]
+    pub fn semantic_supervisor_for_test(
+        &self,
+    ) -> Option<Arc<crate::memory_retrieval::SemanticMemorySupervisor>> {
+        self.semantic_memory.clone()
+    }
+
+    #[doc(hidden)]
+    pub fn retrieval_store_for_test(&self) -> SqliteRuntimeStateStore {
+        self.provider_profiles.clone()
     }
 
     pub(crate) async fn new_with_test_overrides(
@@ -1002,6 +1023,15 @@ impl ControlPlaneGrpc {
         let semantic_memory =
             crate::memory_retrieval::prepare(config.clone(), provider_profiles.clone()).await;
         app_builder = semantic_memory.apply(app_builder);
+        let history_evidence =
+            crate::history_evidence::prepare(&config.history_evidence, provider_profiles.clone());
+        app_builder = history_evidence.apply(app_builder);
+        let knowledge_feedback = crate::knowledge_feedback::prepare(
+            &config.knowledge_feedback,
+            provider_profiles.clone(),
+        )
+        .await;
+        app_builder = knowledge_feedback.apply(app_builder);
         if let Some(mobile) = &mobile_setup {
             app_builder = app_builder
                 .with_result_admission(mobile.bindings.clone(), mobile.admission.clone());
@@ -1056,6 +1086,8 @@ impl ControlPlaneGrpc {
 
         Ok(Self {
             semantic_memory: semantic_memory.start(),
+            history_evidence: history_evidence.start(),
+            knowledge_feedback: knowledge_feedback.start(),
             mobile_setup,
             shell: ServiceShellAppService::for_phase4_ready(),
             control_plane_listener: config.bind_address,
@@ -5550,6 +5582,22 @@ impl MemoryEvidenceControl for ControlPlaneGrpc {
 
 #[tonic::async_trait]
 impl KnowledgeControl for ControlPlaneGrpc {
+    async fn record_knowledge_feedback(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::RecordKnowledgeFeedbackRequest>,
+    ) -> Result<
+        tonic::Response<zen_agent_proto::control::RecordKnowledgeFeedbackReply>,
+        tonic::Status,
+    > {
+        crate::knowledge_feedback_rpc::record(&self.app, self.control_plane_listener, request).await
+    }
+    async fn get_knowledge_usage(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::GetKnowledgeUsageRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::GetKnowledgeUsageReply>, tonic::Status>
+    {
+        crate::knowledge_feedback_rpc::usage(&self.app, self.control_plane_listener, request).await
+    }
     async fn list_knowledge_backends(
         &self,
         _request: tonic::Request<ListKnowledgeBackendsRequest>,
@@ -7391,6 +7439,8 @@ where
     let session_skill_cleanup_stop_for_shutdown = session_skill_cleanup_stop_tx.clone();
     let app_for_shutdown_release = grpc.app.clone();
     let semantic_for_shutdown = grpc.semantic_memory.clone();
+    let history_for_shutdown = grpc.history_evidence.clone();
+    let feedback_for_shutdown = grpc.knowledge_feedback.clone();
     let stopping = tokio_util::sync::CancellationToken::new();
     let mut http_task = if let (Some(c), Some(state)) = (&config.mobile_http, composition.state()) {
         let http_listener = TcpListener::bind(c.listen_address).await?;
@@ -7435,11 +7485,15 @@ where
     let (server_result, drain_result) = tokio::select! {
         result=&mut server => {
             if let Some(semantic)=&semantic_for_shutdown {semantic.stop();}
+            if let Some(history)=&history_for_shutdown {history.stop();}
+            if let Some(feedback)=&feedback_for_shutdown {feedback.stop();}
             composition.stop_ingress(); stopping.cancel();
             (result, composition.drain_mobile().await)
         }
         _=&mut shutdown => {
             if let Some(semantic)=&semantic_for_shutdown {semantic.stop();}
+            if let Some(history)=&history_for_shutdown {history.stop();}
+            if let Some(feedback)=&feedback_for_shutdown {feedback.stop();}
             composition.stop_ingress(); stopping.cancel();
             let deadline=composition.shutdown_deadline();
             let (drain, result)=tokio::join!(composition.drain_mobile(),tokio::time::timeout_at(deadline,&mut server));
@@ -7447,6 +7501,16 @@ where
         }
     };
     scheduler_stop_for_shutdown.stop();
+    if let Some(feedback) = &feedback_for_shutdown {
+        if feedback.shutdown().await.is_err() {
+            tracing::warn!(reason_code = "knowledge.feedback_shutdown_unterminated");
+        }
+    }
+    if let Some(history) = &history_for_shutdown {
+        if history.shutdown().await.is_err() {
+            tracing::warn!(reason_code = "history.shutdown_unterminated");
+        }
+    }
     if let Some(semantic) = &semantic_for_shutdown {
         if semantic.shutdown().await.is_err() {
             tracing::warn!(reason_code = "semantic.shutdown_unterminated");

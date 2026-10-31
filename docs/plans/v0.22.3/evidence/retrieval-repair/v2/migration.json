@@ -1,0 +1,28 @@
+{
+  "after_compatible_reopen": {
+    "event_sha256": "2c0fb7d7e6666c923fd109af40f7797cd77b2dcdea01abbc158da5eb2f65f3f1",
+    "events": 201,
+    "fact_sha256": "39b623167d7018b43d98787e1ce63502293be67b188beaf948d2d9468c78cea9",
+    "facts": 2
+  },
+  "after_upgrade": {
+    "event_sha256": "2c0fb7d7e6666c923fd109af40f7797cd77b2dcdea01abbc158da5eb2f65f3f1",
+    "events": 201,
+    "fact_sha256": "39b623167d7018b43d98787e1ce63502293be67b188beaf948d2d9468c78cea9",
+    "facts": 2
+  },
+  "baseline_binary_sha256": "5813f4c3b5ed79a374d810c8da2c6e3cff0b533ef623810471facf91de07c569",
+  "baseline_commit": "2b690ca18cd519b19d2f721742e170f1bc80214a",
+  "before": {
+    "event_sha256": "2c0fb7d7e6666c923fd109af40f7797cd77b2dcdea01abbc158da5eb2f65f3f1",
+    "events": 201,
+    "fact_sha256": "39b623167d7018b43d98787e1ce63502293be67b188beaf948d2d9468c78cea9",
+    "facts": 2
+  },
+  "disabled_before_reopen": true,
+  "history_new_ready": true,
+  "history_restart_mid_build": true,
+  "passed": true,
+  "scope": "Only this verified baseline/current database pair; other older binaries require a pre-upgrade backup. Child services used isolated profiles and were terminated by their own test handles.",
+  "semantic_actual_new_ready": true
+}

@@ -1,0 +1,15 @@
+    Finished `test` profile [unoptimized] target(s) in 0.66s
+     Running tests\v0223_retrieval_eval.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_retrieval_eval-11618eea1aebd657.exe)
+
+running 1 test
+Error: release gates not met: [GateCheck { gate: "actual_model", status: "pass", detail: "Actual local inference and recorded identity digest required" }, GateCheck { gate: "frozen_240", status: "pass", detail: "measured=240, skipped=0, synonyms=30" }, GateCheck { gate: "memory_synonym", status: "pass", detail: "semantic=0.8666666666666667, lexical=0.3333333333333333; minimum=0.80 and strictly better" }, GateCheck { gate: "memory_ndcg", status: "pass", detail: "gain=0.4296607011324819, minimum=0.05" }, GateCheck { gate: "critical_exact", status: "pass", detail: "regressions=0" }, GateCheck { gate: "unauthorized", status: "unverified", detail: "observed=None" }, GateCheck { gate: "resurrection", status: "unverified", detail: "observed=None" }, GateCheck { gate: "faults_40", status: "fail", detail: "executed=38, failed=2" }, GateCheck { gate: "memory_1k", status: "pass", detail: "warmup>=20, samples>=100, p95_limit_ms=Some(500.0), actual=[Performance { dataset: \"memory_1k\", warmup: 20, samples: 100, p95_ms: 51.437 }]" }, GateCheck { gate: "memory_10k", status: "pass", detail: "warmup>=20, samples>=100, p95_limit_ms=None, actual=[Performance { dataset: \"memory_10k\", warmup: 20, samples: 100, p95_ms: 452.539 }]" }, GateCheck { gate: "history_100k", status: "pass", detail: "warmup>=20, samples>=100, p95_limit_ms=Some(300.0), actual=[Performance { dataset: \"history_100k\", warmup: 20, samples: 100, p95_ms: 0.749 }]" }, GateCheck { gate: "legacy", status: "pass", detail: "Original v0201 cases must run without critical regression" }, GateCheck { gate: "product", status: "unverified", detail: "Real production composition tool chain must run" }, GateCheck { gate: "execution", status: "fail", detail: "Every qualification component must execute without failures, skips or empty test discovery" }, GateCheck { gate: "migration", status: "pass", detail: "Actual compatible baseline binary must reopen upgraded database with unchanged facts/events" }, GateCheck { gate: "answer_quality", status: "unverified", detail: "Independent review of all 240 answer traces; wrong confident answers <=3/60, fabricated history reasons=0; retrieval nonempty is not an answer error" }]
+test qualification_report::write_combined_qualification ... FAILED
+
+failures:
+
+failures:
+    qualification_report::write_combined_qualification
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.06s
+
+error: test failed, to rerun pass `-p zen-agent-app --test v0223_retrieval_eval`

@@ -534,6 +534,10 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
             "native.web.fetch",
             "knowledge.search",
             "knowledge.fetch",
+            "native.history.search",
+            "native.history.read",
+            "knowledge.feedback",
+            "knowledge.usage_report",
             "native.fs.edit",
             "native.fs.patch",
             "native.git.status",
@@ -567,6 +571,10 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
             "native.web.fetch",
             "knowledge.search",
             "knowledge.fetch",
+            "native.history.search",
+            "native.history.read",
+            "knowledge.feedback",
+            "knowledge.usage_report",
             "native.fs.edit",
             "native.fs.patch",
             "native.git.status",
@@ -621,7 +629,7 @@ async fn runtime_registry_uses_composite_registry_without_normal_conflicts() -> 
     assert!(conflicts.is_empty());
 
     let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
-    assert_eq!(tools.len(), 21);
+    assert_eq!(tools.len(), 25);
     assert!(tools
         .iter()
         .any(|tool| tool.source.as_str() == "static_builtin"));
@@ -699,7 +707,7 @@ async fn runtime_exposes_tool_diagnostics_with_visibility_and_metadata() -> Resu
 
     let diagnostics = service.diagnostics().inspect_tool_diagnostics().await?;
 
-    assert_eq!(diagnostics.registered_tool_count, 21);
+    assert_eq!(diagnostics.registered_tool_count, 25);
     assert_eq!(diagnostics.visible_tool_count, 11);
     assert_eq!(diagnostics.conflict_count, 0);
     assert_eq!(
@@ -708,6 +716,7 @@ async fn runtime_exposes_tool_diagnostics_with_visibility_and_metadata() -> Resu
             "core",
             "filesystem",
             "git",
+            "history",
             "knowledge",
             "legacy",
             "memory",
@@ -721,6 +730,20 @@ async fn runtime_exposes_tool_diagnostics_with_visibility_and_metadata() -> Resu
         .iter()
         .find(|tool| tool.name == "native.fs.read")
         .expect("filesystem read diagnostics");
+    for name in [
+        "native.history.search",
+        "native.history.read",
+        "knowledge.feedback",
+        "knowledge.usage_report",
+    ] {
+        let history = diagnostics
+            .tools
+            .iter()
+            .find(|t| t.name == name)
+            .expect("registered history diagnostics");
+        assert!(!history.model_visible);
+        assert_eq!(history.availability, "disabled");
+    }
     assert_eq!(fs_read.category, "filesystem");
     assert_eq!(fs_read.permission_level, "read");
     assert_eq!(fs_read.toolset, "filesystem");
@@ -785,7 +808,7 @@ async fn runtime_can_resolve_visible_mcp_tools_from_composite_registry() -> Resu
 
     let diagnostics = service.diagnostics().inspect_tool_diagnostics().await?;
 
-    assert_eq!(diagnostics.registered_tool_count, 13);
+    assert_eq!(diagnostics.registered_tool_count, 17);
     let mcp = diagnostics
         .tools
         .iter()

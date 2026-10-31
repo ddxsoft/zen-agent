@@ -1,0 +1,9 @@
+   Compiling zen-agent-service v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-service)
+error[E0433]: failed to resolve: there are too many leading `super` keywords
+   --> bins\zen-agent-service\tests\v0223_retrieval_product.rs:130:5
+    |
+130 | pub(super) fn output(name: &str, value: &Value) -> Result<()> {
+    |     ^^^^^ there are too many leading `super` keywords
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `zen-agent-service` (test "v0223_retrieval_product") due to 1 previous error

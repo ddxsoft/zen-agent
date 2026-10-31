@@ -169,6 +169,17 @@ fn embedding_runtime_rejects_missing_and_corrupt_artifacts_without_download() ->
     assert!(corrupt
         .to_string()
         .contains("semantic.artifact_digest_mismatch"));
+    // A complete locked weight file with no tokenizer must fail locally too.
+    // This temporary hard link is created beside the model for same-volume support.
+    let missing_tokenizer = tempfile::tempdir_in(model_root().parent().unwrap())?;
+    std::fs::hard_link(
+        model_root().join("model.onnx"),
+        missing_tokenizer.path().join("model.onnx"),
+    )?;
+    let missing = LocalOnnxEmbedding::load(missing_tokenizer.path(), &lock_path())
+        .err()
+        .expect("missing tokenizer rejected");
+    assert!(missing.to_string().contains("semantic.artifact_missing"));
     Ok(())
 }
 

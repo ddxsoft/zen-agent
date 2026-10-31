@@ -1,0 +1,110 @@
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+warning: unused import: `feedback::tracking`
+ --> crates\zen-agent-app\src\knowledge\mod.rs:7:16
+  |
+7 | pub(crate) use feedback::tracking;
+  |                ^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `user_feedback` is never used
+  --> crates\zen-agent-app\src\knowledge\feedback\service.rs:30:25
+   |
+11 | impl KnowledgeFeedbackService {
+   | ----------------------------- method in this implementation
+...
+30 |     pub(crate) async fn user_feedback(
+   |                         ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_BYTES` is never used
+  --> crates\zen-agent-app\src\knowledge\feedback\tracking.rs:17:7
+   |
+17 | const MAX_BYTES: usize = 8 * 1024 * 1024;
+   |       ^^^^^^^^^
+
+warning: function `text_digest` is never used
+  --> crates\zen-agent-app\src\knowledge\feedback\tracking.rs:52:15
+   |
+52 | pub(crate) fn text_digest(text: &str) -> String {
+   |               ^^^^^^^^^^^
+
+warning: methods `bind_reference`, `search_for_reference`, `delivered`, `references_in_request`, and `cited_in_answer` are never used
+   --> crates\zen-agent-app\src\knowledge\feedback\tracking.rs:167:19
+    |
+ 55 | impl KnowledgeUseTracker {
+    | ------------------------ methods in this implementation
+...
+167 |     pub(crate) fn bind_reference(
+    |                   ^^^^^^^^^^^^^^
+...
+247 |     pub(crate) fn search_for_reference(
+    |                   ^^^^^^^^^^^^^^^^^^^^
+...
+296 |     pub(crate) fn delivered(
+    |                   ^^^^^^^^^
+...
+322 |     pub(crate) fn references_in_request(
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+...
+426 |     pub(crate) async fn cited_in_answer(
+    |                         ^^^^^^^^^^^^^^^
+
+warning: function `citation_uri` is never used
+   --> crates\zen-agent-app\src\knowledge\feedback\tracking.rs:494:4
+    |
+494 | fn citation_uri(r: &KnowledgeReference) -> String {
+    |    ^^^^^^^^^^^^
+
+warning: function `citation_targets` is never used
+   --> crates\zen-agent-app\src\knowledge\feedback\tracking.rs:511:4
+    |
+511 | fn citation_targets(text: &str) -> BTreeSet<String> {
+    |    ^^^^^^^^^^^^^^^^
+
+warning: `zen-agent-app` (lib) generated 7 warnings (run `cargo fix --lib -p zen-agent-app` to apply 1 suggestion)
+warning: struct `KnowledgeTrackingDiagnostics` is never constructed
+  --> crates\zen-agent-app\tests\..\src\knowledge\feedback\tracking.rs:40:12
+   |
+40 | pub struct KnowledgeTrackingDiagnostics {
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: methods `diagnostics` and `search_for_reference` are never used
+   --> crates\zen-agent-app\tests\..\src\knowledge\feedback\tracking.rs:86:12
+    |
+ 55 | impl KnowledgeUseTracker {
+    | ------------------------ methods in this implementation
+...
+ 86 |     pub fn diagnostics(&self) -> KnowledgeTrackingDiagnostics {
+    |            ^^^^^^^^^^^
+...
+247 |     pub(crate) fn search_for_reference(
+    |                   ^^^^^^^^^^^^^^^^^^^^
+
+warning: `zen-agent-app` (test "v0223_knowledge_use_tracking") generated 2 warnings
+    Finished `test` profile [unoptimized] target(s) in 59.56s
+     Running tests\v0223_knowledge_use_tracking.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_knowledge_use_tracking-5f55fec7be69f6e5.exe)
+
+running 1 test
+test actual_runtime_chain_records_fetch_consumption_and_persisted_final_citation ... FAILED
+
+failures:
+
+---- actual_runtime_chain_records_fetch_consumption_and_persisted_final_citation stdout ----
+
+thread 'actual_runtime_chain_records_fetch_consumption_and_persisted_final_citation' (41996) panicked at crates\zen-agent-app\tests\v0223_knowledge_use_tracking.rs:33:5:
+assertion `left == right` failed
+  left: (0, 0, 0, 0)
+ right: (1, 1, 1, 1)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    actual_runtime_chain_records_fetch_consumption_and_persisted_final_citation
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.72s
+
+error: test failed, to rerun pass `-p zen-agent-app --test v0223_knowledge_use_tracking`

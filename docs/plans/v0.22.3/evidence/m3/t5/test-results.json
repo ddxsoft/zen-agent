@@ -1,0 +1,90 @@
+{
+  "task_id": "M3-T5",
+  "documentation_and_rehearsal_complete": true,
+  "committed": false,
+  "implementation_complete": false,
+  "release_ready": false,
+  "answer_quality": "unverified",
+  "build": {
+    "exit_code": 0,
+    "command": "cargo build --locked --offline -j1 -p zen-agent-service -p zen-agent-cli"
+  },
+  "product_tests": {
+    "command": "cargo test --locked --offline -j1 -p zen-agent-service --features local-embeddings --test v0223_memory_product --test v0223_history_product --test v0223_knowledge_feedback_product --test v0223_retrieval_product -- --nocapture --test-threads=1",
+    "exit_code": 0,
+    "passed": 20,
+    "failed": 0,
+    "ignored": 0,
+    "subset_of_prior_279_executions": true
+  },
+  "cli": {
+    "native_commands": 42,
+    "exit_zero": 38,
+    "feedback_disabled_exit_six": 4,
+    "own_child_starts": 14,
+    "own_child_stops": 14,
+    "local_model_requests": 7,
+    "helper_attempts": [
+      {
+        "attempt": "initial readiness helper",
+        "helper_exit_code": 1,
+        "cause": "Incorrectly read checks at root instead of data.checks; native readiness command exited zero. Repeated in rehearsal-v2."
+      },
+      {
+        "attempt": "semantic helper",
+        "helper_exit_code": 1,
+        "cause": "Final feedback-disabled command correctly returned six; helper expected one. Prior semantic assertions passed. Follow-up feedback-disabled-confirmed expected six and passed."
+      }
+    ],
+    "expected_nonzero_commands_are_not_product_failures": true,
+    "observed_product_assertion_failures": 0,
+    "graceful_shutdown_claimed_by_cli": false,
+    "idle_interrupt_only": true
+  },
+  "backup_restore": {
+    "before": {
+      "memories": {
+        "rows": 0,
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      "runtime_events": {
+        "rows": 99,
+        "sha256": "3e926003d69b845d528bfb338c620a8d84784b48dffa389b5fabb263db739cfc"
+      }
+    },
+    "after": {
+      "memories": {
+        "rows": 0,
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      "runtime_events": {
+        "rows": 99,
+        "sha256": "3e926003d69b845d528bfb338c620a8d84784b48dffa389b5fabb263db739cfc"
+      }
+    },
+    "passed": true,
+    "restored_into_separate_profile": true,
+    "current_binary_only": true,
+    "named_old_binary_evidence": "retrieval-repair/v2/migration.json",
+    "user_services_untouched": true
+  },
+  "constraints": {
+    "live_profile_unchanged": true,
+    "prior_evidence_files_unchanged": 328,
+    "bound_source_files_unchanged": 1842,
+    "source_binding_sha256": "237de8a0a9c9dafd2faeff23c229408688df226cf6b6c5666dec74155f2bec62",
+    "cargo_lock_unchanged": true,
+    "model_files_reverified": 9,
+    "model_bytes": 500624134,
+    "head": "2b690ca18cd519b19d2f721742e170f1bc80214a",
+    "branch": "master"
+  },
+  "limitations": [
+    "240-question effect/performance tests not rerun; immutable repair-v2 evidence remains authoritative.",
+    "Independent answer review absent; automated useful label and temporary workspace admission are not human approval.",
+    "One Windows symlink subassertion group remains skipped in prior repair-v2 evidence.",
+    "CLI has no individual feedback delete command or dedicated extraction of tool search receipts.",
+    "Rehearsal uses empty memory; nonempty recall and two-memory/201-event named-binary migration covered by the fresh product suite.",
+    "No new Windows process network-denial experiment or native cancellation latency measurement."
+  ]
+}

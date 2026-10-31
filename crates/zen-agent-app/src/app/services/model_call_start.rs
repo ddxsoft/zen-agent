@@ -16,6 +16,7 @@ pub(crate) struct ModelCallStartInput {
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
     pub prompt_mode: PromptExecutionMode,
+    pub turn_context: crate::session::cancellation::TurnExecutionContext,
 }
 
 pub(crate) struct ModelCallStartOutcome {
@@ -39,6 +40,7 @@ pub(crate) trait ModelCallStartRuntimePort: Sync {
         &self,
         prompt_mode: PromptExecutionMode,
         session: &SessionRecord,
+        turn: &crate::session::cancellation::TurnExecutionContext,
     ) -> Result<VisibleToolResolution>;
 
     async fn transition_task_failed_with_runtime_effects(
@@ -65,10 +67,11 @@ impl ModelCallStartService {
             session,
             executing_task,
             prompt_mode,
+            turn_context,
         } = input;
         let (metadata, model_supports_tools) = runtime.model_call_capabilities();
         let visible_tool_resolution = runtime
-            .resolve_model_call_visible_tools(prompt_mode, &session)
+            .resolve_model_call_visible_tools(prompt_mode, &session, &turn_context)
             .await?;
         if ModelCallStartOrchestrator::requires_tool_capability(
             &visible_tool_resolution,

@@ -1,0 +1,153 @@
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+    Finished `test` profile [unoptimized] target(s) in 7.31s
+     Running tests\native_tool_executor_smoke.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\native_tool_executor_smoke-0d797ba16b65841f.exe)
+
+running 31 tests
+test builtin_tool_output_compactor_prunes_skill_discovery_without_raw_prefix ... ok
+test builtin_tool_output_compactor_summarizes_filesystem_glob_output ... ok
+test builtin_tool_output_compactor_summarizes_filesystem_grep_output ... ok
+test builtin_tool_output_compactor_summarizes_filesystem_list_output ... ok
+test builtin_tool_output_compactor_summarizes_native_fs_edit_outcome ... ok
+test builtin_tool_output_compactor_summarizes_native_fs_patch_outcome ... ok
+test builtin_tool_output_compactor_summarizes_verbose_shell_output ... ok
+test native_echo_tool_returns_structured_json_output ... ok
+test native_fs_edit_rejects_missing_filesystem_write_capability ... ok
+test native_fs_edit_replaces_exact_text_and_returns_mutation_outcome ... ok
+test native_fs_edit_reports_missing_old_text_without_writing ... ok
+test native_fs_patch_applies_strict_patch_and_returns_mutation_outcome ... ok
+test native_fs_patch_rejects_missing_filesystem_write_capability ... ok
+test native_fs_patch_reports_context_mismatch_without_writing ... ok
+test native_fs_read_reads_workspace_relative_file ... ok
+test native_fs_read_truncates_large_file ... ok
+test native_fs_tools_reject_workspace_escape_paths ... ok
+test native_fs_write_writes_workspace_relative_file ... ok
+test native_git_diff_fails_closed_before_pathspec_validation ... ok
+test native_git_status_fails_closed_before_repository_discovery ... ok
+test native_git_status_fails_closed_without_verified_process_backend ... ok
+test native_shell_classifier_detects_destructive_and_network_commands ... ok
+test native_shell_classifier_detects_interactive_and_long_running_commands ... ok
+test native_shell_classifier_marks_simple_commands_safe ... ok
+test native_shell_run_is_unavailable_without_typed_bridge ... ok
+test retrieval_compaction_preserves_complete_bounded_json_even_with_small_context_budget ... ok
+test retrieval_compaction_rejects_invalid_or_unbounded_json ... ok
+test retrieval_tools_require_session_runtime_instead_of_native_fallback ... ok
+test workspace_binding_native_fs_edit_and_patch_use_working_directory ... ok
+test workspace_binding_native_fs_read_uses_working_directory_and_authorization_root ... ok
+test workspace_binding_native_git_still_fails_closed_without_process_backend ... ok
+
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests\sqlite_runtime_event_store_smoke.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\sqlite_runtime_event_store_smoke-5f6f58678f5e6484.exe)
+
+running 14 tests
+test bounded_legacy_replay_rejects_unrepresentable_limit ... ok
+test replay_materialization_is_selected_ordered_deduplicated_and_session_scoped ... ok
+test replay_metadata_uses_utf8_octets_target_cursor_order_and_limit ... ok
+test skill_turn_evidence_marks_bad_json_unavailable ... ok
+test skill_turn_evidence_rejects_oversized_body_before_materialization ... ok
+test skill_turn_invalid_latest_binding_does_not_fall_back_to_older_prompt ... ok
+test skill_turn_latest_prompt_anchors_the_window_without_returning_prompt_text ... ok
+test skill_turn_page_caps_rows_and_total_materialized_bytes ... ok
+test sqlite_runtime_event_store_batches_first_matching_event_per_session ... ok
+test sqlite_runtime_event_store_reallocates_stale_sequence_instead_of_unique_fail ... ok
+test sqlite_runtime_event_store_round_trips_policy_budget_and_sandbox_events ... ok
+test sqlite_runtime_event_store_round_trips_streaming_event_kinds ... ok
+test sqlite_runtime_event_store_round_trips_tool_outcome_payload_after_reopen ... ok
+test sqlite_runtime_events_after_cursor_are_ordered_empty_at_latest_and_empty_beyond_latest ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.08s
+
+     Running tests\tool_registry_smoke.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\tool_registry_smoke-db4338647ec12efa.exe)
+
+running 27 tests
+test composite_registry_conflicts_hide_duplicate_mcp_tools ... ok
+test composite_registry_conflicts_hide_duplicate_skill_executable_tool ... ok
+test composite_registry_merges_mcp_source_with_static_sources ... ok
+test composite_registry_merges_skill_executable_source_with_static_sources ... ok
+test composite_registry_merges_static_native_and_legacy_sources ... ok
+test composite_registry_preserves_metadata_query_behavior ... ok
+test composite_registry_records_duplicate_name_conflicts_deterministically ... ok
+test composite_registry_records_duplicate_names_within_one_source ... ok
+test high_frequency_query_behavior_is_unchanged ... ok
+test history_tools_are_default_disabled_with_strict_schemas_and_bounded_evidence ... ok
+test mcp_registry_discovery_redacts_sensitive_fixture_values ... ok
+test mcp_registry_discovery_rejects_invalid_signature ... ok
+test mcp_registry_discovery_rejects_manifest_or_artifact_digest_mismatch ... ok
+test mcp_registry_discovery_rejects_unknown_publisher_key ... ok
+test runtime_declared_plugin_registry_projects_setup_needed_availability ... ok
+test skill_discovery_specs_are_registered_default_off_and_test_gated ... ok
+test skill_executable_registry_excludes_trust_blocked_source ... ok
+test skill_executable_source_projects_tool_spec_metadata ... ok
+test static_native_and_legacy_sources_are_separate_queryable_registries ... ok
+test static_registry_compatibility_wrapper_uses_composite_sources ... ok
+test static_registry_exposes_v0_5_5_metadata_for_existing_tools ... ok
+test static_registry_filters_by_metadata_query_fields ... ok
+test static_registry_lists_canonical_p4_m3_tools ... ok
+test static_registry_no_longer_resolves_retired_echo_alias ... ok
+test v0_6_7_m1_coder_tool_placeholders_are_registered ... ok
+test v0_6_7_m2_native_fs_edit_is_available ... ok
+test v0_6_7_m3_patch_is_available_and_readonly_git_needs_backend ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests\v0223_feedback_tools.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_feedback_tools-3aea78cdf4c47d9d.exe)
+
+running 2 tests
+test feedback_schemas_offer_no_origin_workspace_or_free_text_authority ... ok
+test feedback_write_and_report_read_use_original_governance_and_bounded_compaction ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\v0223_history_store.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_history_store-96a7fe5a92cff6ad.exe)
+
+running 24 tests
+test history_projection_backfills_100k_old_events_without_missing_pages ... ok
+test history_projection_checkpoint_survives_late_timestamps_and_vacuum ... ok
+test history_projection_indexes_only_visible_final_messages_with_stable_ids ... ok
+test history_projection_page_obeys_source_byte_budget ... ok
+test history_projection_reclaims_retired_generations_in_bounded_pages ... ok
+test history_projection_rolls_back_messages_fts_and_checkpoint_together ... ok
+test history_projection_skips_poison_and_secret_sources_without_stalling ... ok
+test history_readiness_does_not_advertise_a_missing_fts_backend ... ok
+test history_reindex_is_idempotent_and_preserves_active_generation_until_complete ... ok
+test read_tests::history_read_cursors_bind_anchor_filters_scope_and_index_watermark ... ok
+test read_tests::history_read_large_neighbors_make_progress_within_source_page_budget ... ok
+test read_tests::history_read_pages_unicode_and_json_escaping_without_gaps ... ok
+test read_tests::history_read_receipts_are_private_and_rechecked_at_return_boundary ... ok
+test read_tests::history_read_rejects_changed_deleted_and_oversized_anchor_sources ... ok
+test read_tests::history_read_sensitive_neighbor_is_reported_without_cached_body ... ok
+test read_tests::history_read_uses_visible_neighbors_and_source_order_with_zero_and_ten_bounds ... ok
+test search_tests::history_search_chinese_mixed_identifiers_and_operators_are_literal ... ok
+test search_tests::history_search_cursors_bind_scope_query_and_index_watermark ... ok
+test search_tests::history_search_excerpt_is_a_late_unicode_source_slice ... ok
+test search_tests::history_search_filters_before_topk_and_deduplicates_only_event_ids ... ok
+test search_tests::history_search_filters_role_time_and_retains_distinct_sources ... ok
+test search_tests::history_search_reports_index_lag_fts_unavailable_and_enforces_json_budget ... ok
+test search_tests::history_search_rereads_authority_and_never_returns_deleted_or_modified_sources ... ok
+test search_tests::history_search_reserves_half_source_budget_for_return_boundary_revalidation ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 42.62s
+
+     Running tests\v0223_knowledge_feedback_store.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_knowledge_feedback_store-695841ec6c0dba5f.exe)
+
+running 18 tests
+test changed_policy_or_event_payload_cannot_be_replayed_as_the_original_event ... ok
+test chinese_workspace_statistics_and_drop_counter_are_isolated ... ok
+test consuming_requires_verified_fetch_and_citing_requires_that_successful_request ... ok
+test duplicate_model_request_and_completion_count_once_without_becoming_user_truth ... ok
+test event_id_collision_cannot_hide_behind_a_separate_semantic_duplicate ... ok
+test feedback_owner_and_source_binding_cannot_be_forged ... ok
+test feedback_schema_is_metadata_only_and_additive ... ok
+test no_result_and_failure_denominators_do_not_mix_with_source_use ... ok
+test old_version_labels_stay_old_and_unknown_version_rejects_correctness ... ok
+test request_id_retries_are_idempotent_conflicts_are_explicit_and_origins_separate ... ok
+test retention_tests::actual_profile_capacity_rejects_diagnostics_counts_drops_and_preserves_explicit_error ... ok
+test retention_tests::concurrent_explicit_retries_return_one_receipt_and_one_sample ... ok
+test retention_tests::explicit_full_disk_fault_is_error_and_rolls_back_while_diagnostics_record_drop ... ok
+test retention_tests::interrupted_prune_rolls_back_then_resumes_at_most_500_total_rows ... ok
+test retention_tests::raw_queries_notes_and_absolute_paths_are_rejected_before_storage ... ok
+test retention_tests::report_is_scoped_top_twenty_versioned_groups_and_bounded_json ... ok
+test retention_tests::ttl_bounds_reopen_and_shorter_retention_apply_to_existing_records ... ok
+test trusted_user_lookup_restores_original_turn_only_for_retained_same_session_search ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.89s

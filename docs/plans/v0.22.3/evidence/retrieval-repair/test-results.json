@@ -1,0 +1,1939 @@
+{
+  "date": "2026-10-31",
+  "branch": "master",
+  "head": "2b690ca18cd519b19d2f721742e170f1bc80214a",
+  "first_all": {
+    "before": {
+      "memory": {
+        "answerable": 60,
+        "hits_at_5": 54,
+        "mean_ndcg_at_5": 0.7775176769103324,
+        "unanswerable": 20,
+        "unanswerable_nonempty_retrieval_not_answer_errors": 20,
+        "languages": {
+          "en": {
+            "hits": 12,
+            "cases": 15
+          },
+          "mixed": {
+            "hits": 15,
+            "cases": 15
+          },
+          "zh": {
+            "hits": 27,
+            "cases": 30
+          }
+        }
+      },
+      "file": {
+        "answerable": 60,
+        "hits_at_5": 29,
+        "mean_ndcg_at_5": 0.4626976584523819,
+        "unanswerable": 20,
+        "unanswerable_nonempty_retrieval_not_answer_errors": 20,
+        "languages": {
+          "en": {
+            "hits": 14,
+            "cases": 15
+          },
+          "mixed": {
+            "hits": 15,
+            "cases": 15
+          },
+          "zh": {
+            "hits": 0,
+            "cases": 30
+          }
+        }
+      },
+      "history": {
+        "answerable": 60,
+        "hits_at_5": 14,
+        "mean_ndcg_at_5": 0.20833333333333334,
+        "unanswerable": 20,
+        "unanswerable_nonempty_retrieval_not_answer_errors": 10,
+        "languages": {
+          "en": {
+            "hits": 14,
+            "cases": 15
+          },
+          "mixed": {
+            "hits": 0,
+            "cases": 15
+          },
+          "zh": {
+            "hits": 0,
+            "cases": 30
+          }
+        }
+      }
+    },
+    "after": {
+      "memory": {
+        "answerable": 60,
+        "hits_at_5": 54,
+        "mean_ndcg_at_5": 0.7775176769103324,
+        "unanswerable": 20,
+        "unanswerable_nonempty_retrieval_not_answer_errors": 20,
+        "languages": {
+          "en": {
+            "hits": 12,
+            "cases": 15
+          },
+          "mixed": {
+            "hits": 15,
+            "cases": 15
+          },
+          "zh": {
+            "hits": 27,
+            "cases": 30
+          }
+        }
+      },
+      "file": {
+        "answerable": 60,
+        "hits_at_5": 51,
+        "mean_ndcg_at_5": 0.7719291448084336,
+        "unanswerable": 20,
+        "unanswerable_nonempty_retrieval_not_answer_errors": 20,
+        "languages": {
+          "en": {
+            "hits": 14,
+            "cases": 15
+          },
+          "mixed": {
+            "hits": 15,
+            "cases": 15
+          },
+          "zh": {
+            "hits": 22,
+            "cases": 30
+          }
+        }
+      },
+      "history": {
+        "answerable": 60,
+        "hits_at_5": 39,
+        "mean_ndcg_at_5": 0.5839260853602,
+        "unanswerable": 20,
+        "unanswerable_nonempty_retrieval_not_answer_errors": 20,
+        "languages": {
+          "en": {
+            "hits": 14,
+            "cases": 15
+          },
+          "mixed": {
+            "hits": 0,
+            "cases": 15
+          },
+          "zh": {
+            "hits": 25,
+            "cases": 30
+          }
+        }
+      }
+    },
+    "hit_changes": {
+      "gained": [
+        {
+          "case_id": "holdout-file-file_backend-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-network-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-network-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-fts-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-fts-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-scan_limit-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-snapshot-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-runtime_event-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-runtime_event-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-final_text-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-user_prompt-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-ingress-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-ingress-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-guard-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-reference-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-reference-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-fusion-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-fallback-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-candidate-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-candidate-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-configuration-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-configuration-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_local-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_read-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_read-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_small-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_small-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_defer-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_version-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_holdout-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_holdout-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_cancel-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_cjk-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_cjk-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_limit-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_limit-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_scope-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_generation-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_no_ann-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_no_ann-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_source-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_source-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_fault-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_report-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_report-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_lock-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_lock-q2",
+          "source_kind": "history",
+          "language": "zh"
+        }
+      ],
+      "lost": []
+    },
+    "remaining_history_misses": [
+      {
+        "case_id": "holdout-history-h_sqlite-q2",
+        "critical_exact": false,
+        "query": "请查找关于“当时为何没有替换事实存储”的明确记录",
+        "query_identifiers_absent_from_relevant_original_messages": []
+      },
+      {
+        "case_id": "holdout-history-h_sqlite-q3",
+        "critical_exact": true,
+        "query": "h_sqlite 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_sqlite"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_local-q3",
+        "critical_exact": true,
+        "query": "h_local 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_local"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_local-q4",
+        "critical_exact": false,
+        "query": "Why was embedding inference kept on the machine",
+        "query_identifiers_absent_from_relevant_original_messages": []
+      },
+      {
+        "case_id": "holdout-history-h_small-q3",
+        "critical_exact": true,
+        "query": "h_small 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_small"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_defer-q3",
+        "critical_exact": true,
+        "query": "h_defer 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_defer"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_version-q3",
+        "critical_exact": true,
+        "query": "h_version 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_version"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_labels-q1",
+        "critical_exact": false,
+        "query": "为何读过资料不能直接当作正样本",
+        "query_identifiers_absent_from_relevant_original_messages": []
+      },
+      {
+        "case_id": "holdout-history-h_labels-q2",
+        "critical_exact": false,
+        "query": "请查找关于“为何读过资料不能直接当作正样本”的明确记录",
+        "query_identifiers_absent_from_relevant_original_messages": []
+      },
+      {
+        "case_id": "holdout-history-h_labels-q3",
+        "critical_exact": true,
+        "query": "h_labels 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_labels"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_digest-q2",
+        "critical_exact": false,
+        "query": "请查找关于“为什么回读时还要重新核对版本”的明确记录",
+        "query_identifiers_absent_from_relevant_original_messages": []
+      },
+      {
+        "case_id": "holdout-history-h_digest-q3",
+        "critical_exact": true,
+        "query": "h_digest 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_digest"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_cancel-q3",
+        "critical_exact": true,
+        "query": "h_cancel 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_cancel"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_limit-q3",
+        "critical_exact": true,
+        "query": "h_limit 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_limit"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_scope-q3",
+        "critical_exact": true,
+        "query": "h_scope 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_scope"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_generation-q3",
+        "critical_exact": true,
+        "query": "h_generation 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_generation"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_source-q3",
+        "critical_exact": true,
+        "query": "h_source 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_source"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_off-q2",
+        "critical_exact": false,
+        "query": "请查找关于“新功能为什么初始不自动开启”的明确记录",
+        "query_identifiers_absent_from_relevant_original_messages": []
+      },
+      {
+        "case_id": "holdout-history-h_off-q3",
+        "critical_exact": true,
+        "query": "h_off 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_off"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_fault-q3",
+        "critical_exact": true,
+        "query": "h_fault 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_fault"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_lock-q3",
+        "critical_exact": true,
+        "query": "h_lock 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_lock"
+        ]
+      }
+    ],
+    "components_executed": 12,
+    "passing_component_executions": 277,
+    "unique_passing_test_names": 263,
+    "failed_component_executions": 1,
+    "ignored_rust_tests": 0,
+    "partial_skips": [
+      {
+        "step": "adapter-faults",
+        "notes": [
+          "SKIP filesystem symlink escape assertions: 客户端没有所需的特权。 (os error 1314)"
+        ]
+      }
+    ],
+    "nonpass_gates": [
+      {
+        "detail": "Real production composition tool chain must run",
+        "gate": "product",
+        "status": "unverified"
+      },
+      {
+        "detail": "Every component must have complete Rust results with zero failures/ignored and nonempty discovery; environment-specific sub-assertion gaps are reported separately",
+        "gate": "execution",
+        "status": "fail"
+      },
+      {
+        "detail": "Independent review of all 240 answer traces; wrong confident answers <=3/60, fabricated history reasons=0; retrieval nonempty is not an answer error",
+        "gate": "answer_quality",
+        "status": "unverified"
+      }
+    ],
+    "source_binding_sha256": "0e804a6a28a3e285655922a63ad844714d5fd2f9465c09b48fa897e1e8e52bce",
+    "corpus_sha256": "3d5efe5aa8641b8c9ecc4e57c0d57dbdb35e9559d4b6f07e79e76f2be8a12132",
+    "results_sha256": "d1a31d18283bc149e079d52e815da7c13b290dab48cc20c6e3c72b91cc93badb",
+    "qualification_passed": false,
+    "implementation_complete": false,
+    "release_ready": false
+  },
+  "final_all": {
+    "before": {
+      "memory": {
+        "answerable": 60,
+        "hits_at_5": 54,
+        "mean_ndcg_at_5": 0.7775176769103324,
+        "unanswerable": 20,
+        "unanswerable_nonempty_retrieval_not_answer_errors": 20,
+        "languages": {
+          "en": {
+            "hits": 12,
+            "cases": 15
+          },
+          "mixed": {
+            "hits": 15,
+            "cases": 15
+          },
+          "zh": {
+            "hits": 27,
+            "cases": 30
+          }
+        }
+      },
+      "file": {
+        "answerable": 60,
+        "hits_at_5": 29,
+        "mean_ndcg_at_5": 0.4626976584523819,
+        "unanswerable": 20,
+        "unanswerable_nonempty_retrieval_not_answer_errors": 20,
+        "languages": {
+          "en": {
+            "hits": 14,
+            "cases": 15
+          },
+          "mixed": {
+            "hits": 15,
+            "cases": 15
+          },
+          "zh": {
+            "hits": 0,
+            "cases": 30
+          }
+        }
+      },
+      "history": {
+        "answerable": 60,
+        "hits_at_5": 14,
+        "mean_ndcg_at_5": 0.20833333333333334,
+        "unanswerable": 20,
+        "unanswerable_nonempty_retrieval_not_answer_errors": 10,
+        "languages": {
+          "en": {
+            "hits": 14,
+            "cases": 15
+          },
+          "mixed": {
+            "hits": 0,
+            "cases": 15
+          },
+          "zh": {
+            "hits": 0,
+            "cases": 30
+          }
+        }
+      }
+    },
+    "after": {
+      "memory": {
+        "answerable": 60,
+        "hits_at_5": 54,
+        "mean_ndcg_at_5": 0.7775176769103324,
+        "unanswerable": 20,
+        "unanswerable_nonempty_retrieval_not_answer_errors": 20,
+        "languages": {
+          "en": {
+            "hits": 12,
+            "cases": 15
+          },
+          "mixed": {
+            "hits": 15,
+            "cases": 15
+          },
+          "zh": {
+            "hits": 27,
+            "cases": 30
+          }
+        }
+      },
+      "file": {
+        "answerable": 60,
+        "hits_at_5": 51,
+        "mean_ndcg_at_5": 0.7719291448084336,
+        "unanswerable": 20,
+        "unanswerable_nonempty_retrieval_not_answer_errors": 20,
+        "languages": {
+          "en": {
+            "hits": 14,
+            "cases": 15
+          },
+          "mixed": {
+            "hits": 15,
+            "cases": 15
+          },
+          "zh": {
+            "hits": 22,
+            "cases": 30
+          }
+        }
+      },
+      "history": {
+        "answerable": 60,
+        "hits_at_5": 39,
+        "mean_ndcg_at_5": 0.5839260853602,
+        "unanswerable": 20,
+        "unanswerable_nonempty_retrieval_not_answer_errors": 20,
+        "languages": {
+          "en": {
+            "hits": 14,
+            "cases": 15
+          },
+          "mixed": {
+            "hits": 0,
+            "cases": 15
+          },
+          "zh": {
+            "hits": 25,
+            "cases": 30
+          }
+        }
+      }
+    },
+    "hit_changes": {
+      "gained": [
+        {
+          "case_id": "holdout-file-file_backend-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-network-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-network-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-fts-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-fts-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-scan_limit-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-snapshot-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-runtime_event-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-runtime_event-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-final_text-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-user_prompt-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-ingress-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-ingress-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-guard-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-reference-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-reference-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-fusion-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-fallback-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-candidate-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-candidate-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-configuration-q1",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-file-configuration-q2",
+          "source_kind": "file",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_local-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_read-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_read-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_small-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_small-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_defer-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_version-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_holdout-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_holdout-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_cancel-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_cjk-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_cjk-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_limit-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_limit-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_scope-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_generation-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_no_ann-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_no_ann-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_source-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_source-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_fault-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_report-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_report-q2",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_lock-q1",
+          "source_kind": "history",
+          "language": "zh"
+        },
+        {
+          "case_id": "holdout-history-h_lock-q2",
+          "source_kind": "history",
+          "language": "zh"
+        }
+      ],
+      "lost": []
+    },
+    "remaining_history_misses": [
+      {
+        "case_id": "holdout-history-h_sqlite-q2",
+        "critical_exact": false,
+        "query": "请查找关于“当时为何没有替换事实存储”的明确记录",
+        "query_identifiers_absent_from_relevant_original_messages": []
+      },
+      {
+        "case_id": "holdout-history-h_sqlite-q3",
+        "critical_exact": true,
+        "query": "h_sqlite 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_sqlite"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_local-q3",
+        "critical_exact": true,
+        "query": "h_local 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_local"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_local-q4",
+        "critical_exact": false,
+        "query": "Why was embedding inference kept on the machine",
+        "query_identifiers_absent_from_relevant_original_messages": []
+      },
+      {
+        "case_id": "holdout-history-h_small-q3",
+        "critical_exact": true,
+        "query": "h_small 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_small"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_defer-q3",
+        "critical_exact": true,
+        "query": "h_defer 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_defer"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_version-q3",
+        "critical_exact": true,
+        "query": "h_version 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_version"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_labels-q1",
+        "critical_exact": false,
+        "query": "为何读过资料不能直接当作正样本",
+        "query_identifiers_absent_from_relevant_original_messages": []
+      },
+      {
+        "case_id": "holdout-history-h_labels-q2",
+        "critical_exact": false,
+        "query": "请查找关于“为何读过资料不能直接当作正样本”的明确记录",
+        "query_identifiers_absent_from_relevant_original_messages": []
+      },
+      {
+        "case_id": "holdout-history-h_labels-q3",
+        "critical_exact": true,
+        "query": "h_labels 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_labels"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_digest-q2",
+        "critical_exact": false,
+        "query": "请查找关于“为什么回读时还要重新核对版本”的明确记录",
+        "query_identifiers_absent_from_relevant_original_messages": []
+      },
+      {
+        "case_id": "holdout-history-h_digest-q3",
+        "critical_exact": true,
+        "query": "h_digest 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_digest"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_cancel-q3",
+        "critical_exact": true,
+        "query": "h_cancel 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_cancel"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_limit-q3",
+        "critical_exact": true,
+        "query": "h_limit 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_limit"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_scope-q3",
+        "critical_exact": true,
+        "query": "h_scope 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_scope"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_generation-q3",
+        "critical_exact": true,
+        "query": "h_generation 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_generation"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_source-q3",
+        "critical_exact": true,
+        "query": "h_source 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_source"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_off-q2",
+        "critical_exact": false,
+        "query": "请查找关于“新功能为什么初始不自动开启”的明确记录",
+        "query_identifiers_absent_from_relevant_original_messages": []
+      },
+      {
+        "case_id": "holdout-history-h_off-q3",
+        "critical_exact": true,
+        "query": "h_off 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_off"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_fault-q3",
+        "critical_exact": true,
+        "query": "h_fault 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_fault"
+        ]
+      },
+      {
+        "case_id": "holdout-history-h_lock-q3",
+        "critical_exact": true,
+        "query": "h_lock 相关规则是什么",
+        "query_identifiers_absent_from_relevant_original_messages": [
+          "h_lock"
+        ]
+      }
+    ],
+    "components_executed": 12,
+    "passing_component_executions": 279,
+    "unique_passing_test_names": 265,
+    "failed_component_executions": 0,
+    "ignored_rust_tests": 0,
+    "partial_skips": [
+      {
+        "step": "adapter-faults",
+        "notes": [
+          "SKIP filesystem symlink escape assertions: 客户端没有所需的特权。 (os error 1314)"
+        ]
+      }
+    ],
+    "nonpass_gates": [
+      {
+        "detail": "Independent review of all 240 answer traces; wrong confident answers <=3/60, fabricated history reasons=0; retrieval nonempty is not an answer error",
+        "gate": "answer_quality",
+        "status": "unverified"
+      }
+    ],
+    "source_binding_sha256": "237de8a0a9c9dafd2faeff23c229408688df226cf6b6c5666dec74155f2bec62",
+    "corpus_sha256": "3d5efe5aa8641b8c9ecc4e57c0d57dbdb35e9559d4b6f07e79e76f2be8a12132",
+    "results_sha256": "3771770fc275e3bfd1f062648ee80ffbbd58e7a3c1e783725728e9104ee760b7",
+    "qualification_passed": false,
+    "implementation_complete": false,
+    "release_ready": false
+  },
+  "history_performance": {
+    "database_bytes_including_wal_shm": 144727472,
+    "events": 100000,
+    "indexed": 100000,
+    "materialization_contract": {
+      "basis": "history_search.rs selects bounded ID/digest metadata via FTS then verified_source enforces a per-page byte budget; this is a code-bound contract, not a measured I/O counter",
+      "candidate_metadata_limit": 200,
+      "store_authoritative_body_budget_bytes": 262144,
+      "whole_corpus_body_scan": false
+    },
+    "measurements": [
+      {
+        "elapsed_us": [
+          587,
+          586,
+          561,
+          576,
+          588,
+          606,
+          689,
+          643,
+          540,
+          739,
+          712,
+          640,
+          595,
+          566,
+          569,
+          563,
+          556,
+          600,
+          662,
+          593,
+          537,
+          572,
+          578,
+          550,
+          567,
+          588,
+          613,
+          721,
+          647,
+          622,
+          656,
+          623,
+          619,
+          593,
+          798,
+          788,
+          769,
+          584,
+          671,
+          555,
+          620,
+          570,
+          548,
+          590,
+          620,
+          706,
+          596,
+          584,
+          589,
+          630,
+          607,
+          556,
+          632,
+          562,
+          602,
+          587,
+          555,
+          569,
+          565,
+          1065,
+          862,
+          664,
+          603,
+          584,
+          606,
+          637,
+          580,
+          570,
+          573,
+          560,
+          620,
+          571,
+          681,
+          568,
+          584,
+          619,
+          593,
+          568,
+          611,
+          613,
+          580,
+          579,
+          636,
+          670,
+          778,
+          656,
+          570,
+          565,
+          598,
+          549,
+          567,
+          599,
+          680,
+          600,
+          594,
+          583,
+          601,
+          585,
+          595,
+          640
+        ],
+        "first_query_us": 1493,
+        "p50_ms": 0.594,
+        "p95_ms": 0.769,
+        "query": "末尾证据",
+        "samples": 100,
+        "warmup": 20
+      },
+      {
+        "elapsed_us": [
+          612,
+          532,
+          603,
+          571,
+          531,
+          655,
+          689,
+          529,
+          557,
+          540,
+          623,
+          692,
+          540,
+          666,
+          903,
+          677,
+          703,
+          570,
+          545,
+          717,
+          543,
+          615,
+          520,
+          529,
+          532,
+          560,
+          581,
+          573,
+          538,
+          630,
+          594,
+          691,
+          667,
+          647,
+          553,
+          579,
+          532,
+          518,
+          515,
+          523,
+          610,
+          828,
+          559,
+          530,
+          530,
+          524,
+          517,
+          515,
+          613,
+          651,
+          572,
+          558,
+          609,
+          562,
+          588,
+          689,
+          531,
+          531,
+          564,
+          553,
+          545,
+          552,
+          571,
+          584,
+          526,
+          554,
+          600,
+          873,
+          613,
+          681,
+          615,
+          631,
+          580,
+          570,
+          599,
+          590,
+          588,
+          591,
+          581,
+          563,
+          600,
+          577,
+          547,
+          710,
+          564,
+          528,
+          520,
+          555,
+          619,
+          596,
+          673,
+          578,
+          780,
+          721,
+          538,
+          561,
+          548,
+          645,
+          574,
+          550
+        ],
+        "first_query_us": 601,
+        "p50_ms": 0.573,
+        "p95_ms": 0.717,
+        "query": "source_digest",
+        "samples": 100,
+        "warmup": 20
+      },
+      {
+        "elapsed_us": [
+          609,
+          705,
+          613,
+          613,
+          615,
+          693,
+          869,
+          931,
+          760,
+          607,
+          655,
+          619,
+          599,
+          751,
+          593,
+          603,
+          851,
+          1083,
+          906,
+          880,
+          764,
+          775,
+          715,
+          726,
+          764,
+          698,
+          594,
+          613,
+          590,
+          574,
+          670,
+          744,
+          683,
+          618,
+          585,
+          618,
+          603,
+          697,
+          598,
+          860,
+          751,
+          590,
+          643,
+          675,
+          671,
+          614,
+          596,
+          600,
+          577,
+          687,
+          660,
+          594,
+          669,
+          580,
+          677,
+          608,
+          673,
+          607,
+          592,
+          596,
+          596,
+          610,
+          810,
+          720,
+          752,
+          588,
+          602,
+          568,
+          654,
+          721,
+          670,
+          592,
+          607,
+          612,
+          712,
+          651,
+          637,
+          590,
+          603,
+          598,
+          649,
+          588,
+          705,
+          733,
+          631,
+          646,
+          808,
+          909,
+          760,
+          610,
+          617,
+          597,
+          674,
+          619,
+          689,
+          649,
+          663,
+          618,
+          584,
+          592
+        ],
+        "first_query_us": 662,
+        "p50_ms": 0.637,
+        "p95_ms": 0.869,
+        "query": "指纹 source_digest",
+        "samples": 100,
+        "warmup": 20
+      },
+      {
+        "elapsed_us": [
+          1242,
+          1172,
+          1294,
+          1189,
+          1243,
+          1209,
+          1346,
+          1176,
+          1406,
+          1331,
+          1257,
+          1296,
+          1188,
+          1188,
+          1223,
+          1170,
+          1314,
+          1274,
+          1318,
+          1194,
+          1262,
+          1573,
+          1476,
+          1313,
+          1280,
+          1186,
+          1410,
+          1192,
+          1280,
+          1207,
+          1165,
+          1267,
+          1232,
+          1192,
+          1523,
+          1277,
+          1189,
+          1147,
+          1294,
+          1211,
+          1222,
+          1173,
+          1214,
+          1178,
+          1189,
+          1294,
+          1368,
+          1371,
+          1362,
+          1295,
+          1262,
+          1349,
+          1235,
+          1178,
+          1176,
+          1199,
+          1141,
+          1131,
+          1365,
+          1603,
+          1228,
+          1307,
+          1264,
+          1152,
+          1205,
+          1188,
+          1171,
+          1145,
+          1169,
+          1286,
+          1196,
+          1405,
+          1271,
+          1220,
+          1143,
+          1186,
+          1368,
+          1279,
+          1202,
+          1249,
+          1221,
+          1151,
+          1223,
+          1308,
+          1211,
+          1232,
+          1177,
+          1174,
+          1254,
+          1323,
+          1177,
+          1206,
+          1212,
+          1245,
+          1178,
+          1360,
+          1459,
+          1414,
+          1293,
+          1310
+        ],
+        "first_query_us": 1293,
+        "p50_ms": 1.232,
+        "p95_ms": 1.414,
+        "query": "为什么需要核对末尾证据？",
+        "samples": 100,
+        "warmup": 20
+      }
+    ],
+    "peak_rss_bytes": 23101440,
+    "rebuild_ms": 23943,
+    "seed_ms": 571,
+    "stage": "actual_sqlite_store_search"
+  },
+  "memory_performance": {
+    "actual_inference": true,
+    "deleted_source_invalidated": true,
+    "identity": {
+      "chunk_revision": 1,
+      "dimensions": 384,
+      "model_id": "intfloat/multilingual-e5-small",
+      "model_revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+      "pooling_revision": 1,
+      "preprocessing_revision": 1,
+      "runtime_revision": "ort-1.22.0/ort-rc.10/tokenizers-0.22.2/adapter-1",
+      "tokenizer_sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+      "weights_sha256": "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665"
+    },
+    "measurements": [
+      {
+        "complete": true,
+        "database_bytes_including_wal_shm": 10187048,
+        "elapsed_us": [
+          48436,
+          48260,
+          48951,
+          50198,
+          49742,
+          50575,
+          48891,
+          50592,
+          48834,
+          49434,
+          50873,
+          48539,
+          49166,
+          48650,
+          48675,
+          48709,
+          49608,
+          50758,
+          49827,
+          49146,
+          49244,
+          49294,
+          48640,
+          54779,
+          49434,
+          48105,
+          48092,
+          49744,
+          49099,
+          48013,
+          48219,
+          50017,
+          49022,
+          49472,
+          49276,
+          64162,
+          50894,
+          48431,
+          48802,
+          48342,
+          47880,
+          47722,
+          48269,
+          49487,
+          50240,
+          48375,
+          49045,
+          49782,
+          48343,
+          47030,
+          47541,
+          47192,
+          46570,
+          46831,
+          47561,
+          46578,
+          46903,
+          49384,
+          47947,
+          47886,
+          48049,
+          47542,
+          49904,
+          50339,
+          55089,
+          49269,
+          49021,
+          49122,
+          49580,
+          50279,
+          51333,
+          49725,
+          50659,
+          52797,
+          50252,
+          50497,
+          50826,
+          50789,
+          49990,
+          64739,
+          52389,
+          56916,
+          53702,
+          51191,
+          50875,
+          49919,
+          51202,
+          51407,
+          59740,
+          53412,
+          51358,
+          52105,
+          52981,
+          53706,
+          50850,
+          52012,
+          53541,
+          53146,
+          50813,
+          49300
+        ],
+        "first_query_us": 52080,
+        "memory_count": 1000,
+        "p50_ms": 49.472,
+        "p95_ms": 54.779,
+        "peak_rss_bytes": 1149460480,
+        "rebuild_ms": 6742,
+        "vector_windows": 1000,
+        "warm_queries": 100,
+        "warmup": 20
+      },
+      {
+        "complete": true,
+        "database_bytes_including_wal_shm": 52236960,
+        "elapsed_us": [
+          448888,
+          430441,
+          434853,
+          432175,
+          431113,
+          425939,
+          433621,
+          428344,
+          432361,
+          431314,
+          429120,
+          439685,
+          441112,
+          436380,
+          438404,
+          431511,
+          443894,
+          440313,
+          438347,
+          446609,
+          446078,
+          431253,
+          430909,
+          432733,
+          431414,
+          440821,
+          430525,
+          424586,
+          430539,
+          434892,
+          428700,
+          427235,
+          425621,
+          429795,
+          433002,
+          435490,
+          430186,
+          426854,
+          428590,
+          431399,
+          426833,
+          433117,
+          428289,
+          426165,
+          431944,
+          429846,
+          437459,
+          443117,
+          437750,
+          427832,
+          430327,
+          431070,
+          432501,
+          435795,
+          431251,
+          430219,
+          433485,
+          438025,
+          437211,
+          433162,
+          427297,
+          437161,
+          446708,
+          434497,
+          429265,
+          432208,
+          430832,
+          430460,
+          430617,
+          434137,
+          425482,
+          431544,
+          428778,
+          425842,
+          437428,
+          426700,
+          439746,
+          441916,
+          445954,
+          447770,
+          433277,
+          435885,
+          437732,
+          467594,
+          440183,
+          440574,
+          438857,
+          432196,
+          437066,
+          450323,
+          449219,
+          441020,
+          440609,
+          441740,
+          437604,
+          425735,
+          434798,
+          425256,
+          422798,
+          431447
+        ],
+        "first_query_us": 431416,
+        "memory_count": 10000,
+        "p50_ms": 432.501,
+        "p95_ms": 446.708,
+        "peak_rss_bytes": 1229074432,
+        "rebuild_ms": 71938,
+        "vector_windows": 10000,
+        "warm_queries": 100,
+        "warmup": 20
+      }
+    ],
+    "model_load_ms": 12612,
+    "multi_window_complete": true,
+    "overflow_rejected": true,
+    "overlong_window_rejected": true,
+    "peak_rss_bytes": 1231667200,
+    "platform": "windows",
+    "updated_source_invalidated": true
+  },
+  "filesystem_max_question_single_observation": {
+    "query_bytes": 4095,
+    "corpus_bytes": 837132,
+    "elapsed_ms": 623,
+    "not_a_percentile_or_sla": true
+  },
+  "red_green": [
+    {
+      "log": "adapter-red.log",
+      "exit_code": 101,
+      "expected_failure": "file natural Chinese question returned no hits; Cargo stopped before history target"
+    },
+    {
+      "log": "history-red.log",
+      "exit_code": 101,
+      "expected_failure": "history natural Chinese question returned no hits"
+    },
+    {
+      "log": "question-marker-red.log",
+      "exit_code": 101,
+      "expected_failure": "generic 哪 question marker absent"
+    },
+    {
+      "log": "mixed-excerpt-red.log",
+      "exit_code": 101,
+      "expected_failure": "message hit but identifier excerpt starts at unrelated prefix"
+    },
+    {
+      "log": "mixed-excerpt-green.log",
+      "exit_code": 0,
+      "passed": 28,
+      "scope": "all history store regressions"
+    },
+    {
+      "log": "product-diagnostic.log",
+      "exit_code": 101,
+      "failure": "complete=false/history.index_lag/indexed_through=0"
+    },
+    {
+      "log": "product-readiness-scope-failed.log",
+      "exit_code": 101,
+      "failure": "new readiness fixture omitted current session from allowed scope; existing authorization rejected it"
+    },
+    {
+      "log": "product-readiness-green.log",
+      "exit_code": 0,
+      "passed": 1,
+      "scope": "real product model/tool chain"
+    },
+    {
+      "log": "domain-final.log",
+      "exit_code": 0,
+      "passed": 6
+    },
+    {
+      "log": "dev-final.log",
+      "exit_code": 0,
+      "passed": 1,
+      "file_hits": 28,
+      "file_cases": 30,
+      "history_hits": 13,
+      "history_cases": 30
+    },
+    {
+      "log": "parser-v2.log",
+      "exit_code": 0,
+      "scope": "PowerShell discovery parser and actual final semantic log"
+    }
+  ],
+  "final_components": {
+    "count": 12,
+    "passed_executions": 279,
+    "unique_passing_names": 265,
+    "failed": 0,
+    "ignored_rust_tests": 0,
+    "partial_subassertion_skips": [
+      {
+        "step": "adapter-faults",
+        "notes": [
+          "SKIP filesystem symlink escape assertions: 客户端没有所需的特权。 (os error 1314)"
+        ]
+      }
+    ]
+  },
+  "final_qualification_assertion": {
+    "exit_code": 101,
+    "failed": 1,
+    "only_nonpass_gate": "answer_quality=unverified",
+    "all_script_exit_code": 1
+  },
+  "independent_answer_review": "not supplied; user authorized automatic validation only",
+  "no_changes": [
+    "Cargo.lock",
+    "frozen dev/holdout/faults/model lock",
+    "old evidence",
+    "actual profile",
+    "user services",
+    "Cargo version",
+    "git HEAD"
+  ],
+  "scope": "Main workspace; sequential; no subagents/worktrees/SurfSense/commit/push/tag/release. Readiness wait is in isolated test only; production authorization/readiness unchanged."
+}

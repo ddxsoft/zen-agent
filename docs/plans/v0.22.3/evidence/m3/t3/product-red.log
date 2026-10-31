@@ -1,0 +1,45 @@
+   Compiling zen-agent-domain v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-domain)
+   Compiling zen-agent-core v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-core)
+   Compiling zen-agent-proto v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-proto)
+   Compiling zen-agent-ports v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-ports)
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+   Compiling zen-agent-channel-composition v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-channel-composition)
+   Compiling zen-agent-client v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-client)
+   Compiling zen-agent-presentation v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-presentation)
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+   Compiling zen-agent-llm-bridge v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-llm-bridge)
+   Compiling zen-agent-http v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-http)
+   Compiling zen-agent-tui-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-tui-app)
+   Compiling zen-agent-tui v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-tui)
+   Compiling zen-agent-service v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-service)
+   Compiling zen-agent-cli v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-cli)
+   Compiling zen-agent-channeld v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-channeld)
+    Finished `test` profile [unoptimized] target(s) in 4m 15s
+     Running tests\v0223_knowledge_feedback_product.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_knowledge_feedback_product-dd86f73d3d94a2a6.exe)
+
+running 4 tests
+test actual_model_observation_and_local_user_feedback_remain_separate_across_versions ... FAILED
+test disabled_feedback_collects_nothing_and_explicit_entries_return_error ... ok
+test explicit_write_failure_returns_error_without_adding_feedback_rows ... FAILED
+test model_cannot_forge_user_origin_and_cross_session_user_feedback_is_rejected ... FAILED
+
+failures:
+
+---- actual_model_observation_and_local_user_feedback_remain_separate_across_versions stdout ----
+Error: RPC failed (UNIMPLEMENTED): knowledge.feedback_not_ready
+
+---- explicit_write_failure_returns_error_without_adding_feedback_rows stdout ----
+Error: RPC failed (INTERNAL): knowledge.feedback_store_unavailable
+
+---- model_cannot_forge_user_origin_and_cross_session_user_feedback_is_rejected stdout ----
+Error: RPC failed (INTERNAL): knowledge.feedback_invalid_input
+
+
+failures:
+    actual_model_observation_and_local_user_feedback_remain_separate_across_versions
+    explicit_write_failure_returns_error_without_adding_feedback_rows
+    model_cannot_forge_user_origin_and_cross_session_user_feedback_is_rejected
+
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.70s
+
+error: test failed, to rerun pass `-p zen-agent-service --test v0223_knowledge_feedback_product`

@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "data": {
+    "text": "memory quality: workspace=default active=0 archived=0 deposition_pending=0 deposition_accepted=0 deposition_skipped=0 deposition_rejected=0 committed_importance=0 skipped_deposition_rate=0.00% recall_zero_match_rate=0.00% recall_degraded_rate=0.00% recall_keyword_fallback_rate=0.00% recall_high_confidence_rate=0.00% vector_candidate_readiness=insufficient advisory_notes: vector_candidate_readiness is advisory and does not enable vector behavior; paraphrase_miss_proxy is not semantic labeling "
+  }
+}

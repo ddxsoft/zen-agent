@@ -1,0 +1,60 @@
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+    Finished `test` profile [unoptimized] target(s) in 3.59s
+     Running tests\sqlite_runtime_event_store_smoke.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\sqlite_runtime_event_store_smoke-5f6f58678f5e6484.exe)
+
+running 14 tests
+test bounded_legacy_replay_rejects_unrepresentable_limit ... ok
+test replay_materialization_is_selected_ordered_deduplicated_and_session_scoped ... ok
+test replay_metadata_uses_utf8_octets_target_cursor_order_and_limit ... ok
+test skill_turn_evidence_marks_bad_json_unavailable ... ok
+test skill_turn_evidence_rejects_oversized_body_before_materialization ... ok
+test skill_turn_invalid_latest_binding_does_not_fall_back_to_older_prompt ... ok
+test skill_turn_latest_prompt_anchors_the_window_without_returning_prompt_text ... ok
+test skill_turn_page_caps_rows_and_total_materialized_bytes ... ok
+test sqlite_runtime_event_store_batches_first_matching_event_per_session ... ok
+test sqlite_runtime_event_store_reallocates_stale_sequence_instead_of_unique_fail ... ok
+test sqlite_runtime_event_store_round_trips_policy_budget_and_sandbox_events ... ok
+test sqlite_runtime_event_store_round_trips_streaming_event_kinds ... ok
+test sqlite_runtime_event_store_round_trips_tool_outcome_payload_after_reopen ... ok
+test sqlite_runtime_events_after_cursor_are_ordered_empty_at_latest_and_empty_beyond_latest ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.17s
+
+     Running tests\v0223_history_store.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_history_store-96a7fe5a92cff6ad.exe)
+
+running 15 tests
+test history_projection_backfills_100k_old_events_without_missing_pages ... ok
+test history_projection_checkpoint_survives_late_timestamps_and_vacuum ... ok
+test history_projection_indexes_only_visible_final_messages_with_stable_ids ... ok
+test history_projection_page_obeys_source_byte_budget ... ok
+test history_projection_rolls_back_messages_fts_and_checkpoint_together ... ok
+test history_projection_skips_poison_and_secret_sources_without_stalling ... ok
+test history_reindex_is_idempotent_and_preserves_active_generation_until_complete ... ok
+test search_tests::history_search_chinese_mixed_identifiers_and_operators_are_literal ... ok
+test search_tests::history_search_cursors_bind_scope_query_and_index_watermark ... ok
+test search_tests::history_search_excerpt_is_a_late_unicode_source_slice ... ok
+test search_tests::history_search_filters_before_topk_and_deduplicates_only_event_ids ... ok
+test search_tests::history_search_filters_role_time_and_retains_distinct_sources ... ok
+test search_tests::history_search_reports_index_lag_fts_unavailable_and_enforces_json_budget ... ok
+test search_tests::history_search_rereads_authority_and_never_returns_deleted_or_modified_sources ... ok
+test search_tests::history_search_reserves_half_source_budget_for_return_boundary_revalidation ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.07s
+
+     Running tests\v0223_semantic_store.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\v0223_semantic_store-ac99202be3acb648.exe)
+
+running 12 tests
+test semantic_active_rejects_missing_vectors_and_replace_invalidation ... ok
+test semantic_corrupt_blob_is_rejected_without_losing_authoritative_fact ... ok
+test semantic_keyset_pages_include_source_513_without_copying_fact_text ... ok
+test semantic_publish_rechecks_source_changes_in_original_transaction ... ok
+test semantic_publish_rejects_missing_snapshot_source ... ok
+test semantic_raw_update_delete_and_rollback_share_fact_transactions ... ok
+test semantic_read_lease_blocks_retirement_until_release_and_cleanup_is_bounded ... ok
+test semantic_restart_recovers_abandoned_staging_and_preserves_active ... ok
+test semantic_scope_move_invalidates_old_partition_and_indexes_user_once ... ok
+test semantic_source_pages_obey_byte_budget_and_reject_oversized_source ... ok
+test semantic_source_snapshot_and_generation_are_partitioned ... ok
+test semantic_store_rejects_invalid_vectors_and_incomplete_coverage ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.97s

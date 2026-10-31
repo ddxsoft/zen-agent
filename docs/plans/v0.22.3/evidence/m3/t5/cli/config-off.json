@@ -1,0 +1,60 @@
+{
+  "bind_address": "127.0.0.1:<PORT>",
+  "database_url": null,
+  "workspace_root": "<BUILD_ROOT>\\m3-t5-rehearsal-v2",
+  "background_scheduler": null,
+  "scheduler": {
+    "enabled": false
+  },
+  "channel_delivery_ticker": null,
+  "channel_streaming": null,
+  "memory_deposition": null,
+  "max_model_tool_turns": null,
+  "llm_compaction": null,
+  "llm_compaction_breaker": null,
+  "semantic_fold": null,
+  "calibration_rollout": null,
+  "chat_model": {
+    "provider": "stub",
+    "base_url": null,
+    "model": null,
+    "api_key_env": "OPENAI_API_KEY",
+    "timeout_secs": 30,
+    "stream_idle_timeout_secs": 30,
+    "reliability": null,
+    "tool_name_policy": null,
+    "capabilities": {
+      "streaming": true,
+      "tool_calls": true,
+      "max_context_units": 128000,
+      "unsupported_feature_reason": null
+    },
+    "models": [
+      {
+        "model": "stub",
+        "display_name": "Stub",
+        "max_context_units": 128000,
+        "supports_tools": true,
+        "supports_streaming": true,
+        "timeout_secs": null,
+        "stream_idle_timeout_secs": null,
+        "tool_calls_unsupported_reason": null,
+        "streaming_unsupported_reason": null
+      }
+    ]
+  },
+  "semantic_memory": {
+    "enabled": false,
+    "artifact_dir": "<REPO_ROOT>\\target\\v0223-model",
+    "identity_manifest": "<REPO_ROOT>\\packaging\\embeddings\\v0.22.3\\model-lock.json",
+    "rebuild_nonce": 0
+  },
+  "history_evidence": {
+    "enabled": false,
+    "reindex_nonce": 0
+  },
+  "knowledge_feedback": {
+    "enabled": false,
+    "retention_days": 30
+  }
+}

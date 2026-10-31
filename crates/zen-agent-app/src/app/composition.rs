@@ -271,6 +271,9 @@ pub(crate) struct RuntimeOptions {
     pub session_skill_maintenance_policy: crate::SessionSkillMaintenancePolicy,
     pub knowledge: Option<crate::RuntimeKnowledgeDeps>,
     pub web_retrieval: Option<crate::RuntimeWebRetrievalDeps>,
+    pub history_deps: Option<crate::RuntimeHistoryDeps>,
+    pub knowledge_use_tracker: Option<Arc<crate::KnowledgeUseTracker>>,
+    pub knowledge_feedback: Option<crate::RuntimeKnowledgeFeedbackDeps>,
     pub retrieval_state: Option<crate::retrieval::runtime::RetrievalState>,
     pub session_skill_deps: Option<crate::RuntimeSessionSkillDeps>,
     /// Optional pre-opened runtime state store (shared pool). Prefer this in
@@ -812,7 +815,10 @@ impl RuntimeServices {
                     handles.prompt_guard.clone(),
                 )
                 .with_state(options.retrieval_state.clone().unwrap_or_default())
-                .with_web_deps(options.web_retrieval.clone()),
+                .with_web_deps(options.web_retrieval.clone())
+                .with_knowledge_use_tracker(options.knowledge_use_tracker.clone())
+                .with_knowledge_feedback(options.knowledge_feedback.clone())
+                .with_history(options.history_deps.clone(), handles.sessions.clone()),
             ),
             readonly_git_runtime: options.readonly_git_runtime.clone(),
             registry: handles.tool_registry.clone(),
@@ -1019,6 +1025,9 @@ pub(crate) struct RuntimeArchitecture {
 
 #[allow(dead_code)]
 impl RuntimeArchitecture {
+    pub(crate) fn feedback_sessions(&self) -> Arc<dyn SessionStorePort> {
+        self.handles.sessions.clone()
+    }
     pub(crate) fn retrieval_state(&self) -> crate::retrieval::runtime::RetrievalState {
         self.options.retrieval_state.clone().unwrap_or_default()
     }

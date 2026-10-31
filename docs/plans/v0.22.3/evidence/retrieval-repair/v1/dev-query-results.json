@@ -1,0 +1,1079 @@
+{
+  "query_revision": 1,
+  "results": [
+    {
+      "case_id": "dev-file-f_tokio-q1",
+      "hit_at_5": true,
+      "query": "异步任务采用哪个运行时",
+      "query_terms": [
+        "异步任务采用哪个运行时",
+        "异步",
+        "步任",
+        "任务",
+        "务采",
+        "采用",
+        "用哪",
+        "哪个",
+        "个运",
+        "运行",
+        "行时"
+      ],
+      "ranked": [
+        "dev-file-f_tokio-source",
+        "dev-file-f_little-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_tokio-q2",
+      "hit_at_5": true,
+      "query": "f_tokio 的约定是什么",
+      "query_terms": [
+        "f_tokio",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [
+        "dev-file-f_tokio-source",
+        "dev-file-f_tokio-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_tokio-q3",
+      "hit_at_5": true,
+      "query": "Which runtime coordinates asynchronous tasks",
+      "query_terms": [
+        "which",
+        "runtime",
+        "coordinates",
+        "asynchronous",
+        "tasks"
+      ],
+      "ranked": [
+        "dev-file-f_tokio-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_serde-q1",
+      "hit_at_5": true,
+      "query": "结构化输出采用什么序列化库",
+      "query_terms": [
+        "结构化输出采用什么序列化库",
+        "结构",
+        "构化",
+        "化输",
+        "输出",
+        "出采",
+        "采用",
+        "用什",
+        "什么",
+        "么序",
+        "序列",
+        "列化",
+        "化库"
+      ],
+      "ranked": [
+        "dev-file-f_serde-source",
+        "dev-file-f_little-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_serde-q2",
+      "hit_at_5": true,
+      "query": "f_serde 的约定是什么",
+      "query_terms": [
+        "f_serde",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [
+        "dev-file-f_serde-source",
+        "dev-file-f_serde-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_serde-q3",
+      "hit_at_5": true,
+      "query": "Which library serializes JSON",
+      "query_terms": [
+        "which",
+        "library",
+        "serializes",
+        "json"
+      ],
+      "ranked": [
+        "dev-file-f_serde-source",
+        "dev-file-f_serde-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_sha-q1",
+      "hit_at_5": true,
+      "query": "文件身份摘要用哪种算法",
+      "query_terms": [
+        "文件身份摘要用哪种算法",
+        "文件",
+        "件身",
+        "身份",
+        "份摘",
+        "摘要",
+        "要用",
+        "用哪",
+        "哪种",
+        "种算",
+        "算法"
+      ],
+      "ranked": [
+        "dev-file-f_sha-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_sha-q2",
+      "hit_at_5": true,
+      "query": "f_sha 的约定是什么",
+      "query_terms": [
+        "f_sha",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [
+        "dev-file-f_sha-source",
+        "dev-file-f_sha-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_sha-q3",
+      "hit_at_5": false,
+      "query": "Which digest identifies files",
+      "query_terms": [
+        "which",
+        "digest",
+        "identifies",
+        "files"
+      ],
+      "ranked": [],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_uuid-q1",
+      "hit_at_5": true,
+      "query": "消息标识使用什么格式",
+      "query_terms": [
+        "消息标识使用什么格式",
+        "消息",
+        "息标",
+        "标识",
+        "识使",
+        "使用",
+        "用什",
+        "什么",
+        "么格",
+        "格式"
+      ],
+      "ranked": [
+        "dev-file-f_uuid-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_uuid-q2",
+      "hit_at_5": true,
+      "query": "f_uuid 的约定是什么",
+      "query_terms": [
+        "f_uuid",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [
+        "dev-file-f_uuid-source",
+        "dev-file-f_uuid-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_uuid-q3",
+      "hit_at_5": true,
+      "query": "What identifies a message",
+      "query_terms": [
+        "what",
+        "identifies",
+        "a",
+        "message"
+      ],
+      "ranked": [
+        "dev-file-f_uuid-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_sqlx-q1",
+      "hit_at_5": true,
+      "query": "数据库连接由哪个库提供",
+      "query_terms": [
+        "数据库连接由哪个库提供",
+        "数据",
+        "据库",
+        "库连",
+        "连接",
+        "接由",
+        "由哪",
+        "哪个",
+        "个库",
+        "库提",
+        "提供"
+      ],
+      "ranked": [
+        "dev-file-f_sqlx-source",
+        "dev-file-f_serde-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_sqlx-q2",
+      "hit_at_5": true,
+      "query": "f_sqlx 的约定是什么",
+      "query_terms": [
+        "f_sqlx",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [
+        "dev-file-f_sqlx-source",
+        "dev-file-f_sqlx-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_sqlx-q3",
+      "hit_at_5": true,
+      "query": "Which library manages SQLite access",
+      "query_terms": [
+        "which",
+        "library",
+        "manages",
+        "sqlite",
+        "access"
+      ],
+      "ranked": [
+        "dev-file-f_sqlx-source",
+        "dev-file-f_sqlx-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_clap-q1",
+      "hit_at_5": true,
+      "query": "命令行参数由谁解析",
+      "query_terms": [
+        "命令行参数由谁解析",
+        "命令",
+        "令行",
+        "行参",
+        "参数",
+        "数由",
+        "由谁",
+        "谁解",
+        "解析"
+      ],
+      "ranked": [
+        "dev-file-f_clap-source",
+        "dev-file-f_lock-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_clap-q2",
+      "hit_at_5": true,
+      "query": "f_clap 的约定是什么",
+      "query_terms": [
+        "f_clap",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [
+        "dev-file-f_clap-source",
+        "dev-file-f_clap-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_clap-q3",
+      "hit_at_5": true,
+      "query": "Which library parses CLI arguments",
+      "query_terms": [
+        "which",
+        "library",
+        "parses",
+        "cli",
+        "arguments"
+      ],
+      "ranked": [
+        "dev-file-f_clap-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_time-q1",
+      "hit_at_5": true,
+      "query": "时间戳采用什么时间基准",
+      "query_terms": [
+        "时间戳采用什么时间基准",
+        "时间",
+        "间戳",
+        "戳采",
+        "采用",
+        "用什",
+        "什么",
+        "么时",
+        "间基",
+        "基准"
+      ],
+      "ranked": [
+        "dev-file-f_time-source",
+        "dev-file-f_little-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_time-q2",
+      "hit_at_5": true,
+      "query": "f_time 的约定是什么",
+      "query_terms": [
+        "f_time",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [
+        "dev-file-f_time-source",
+        "dev-file-f_time-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_time-q3",
+      "hit_at_5": true,
+      "query": "Which time basis do timestamps use",
+      "query_terms": [
+        "which",
+        "time",
+        "basis",
+        "do",
+        "timestamps",
+        "use"
+      ],
+      "ranked": [
+        "dev-file-f_time-source",
+        "dev-file-f_little-source",
+        "dev-file-f_time-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_utf8-q1",
+      "hit_at_5": false,
+      "query": "字符串采用哪种编码",
+      "query_terms": [
+        "字符串采用哪种编码",
+        "字符",
+        "符串",
+        "串采",
+        "采用",
+        "用哪",
+        "哪种",
+        "种编",
+        "编码"
+      ],
+      "ranked": [
+        "dev-file-f_little-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_utf8-q2",
+      "hit_at_5": true,
+      "query": "f_utf8 的约定是什么",
+      "query_terms": [
+        "f_utf8",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [
+        "dev-file-f_utf8-source",
+        "dev-file-f_utf8-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_utf8-q3",
+      "hit_at_5": true,
+      "query": "Which encoding does a Rust String contain",
+      "query_terms": [
+        "which",
+        "encoding",
+        "does",
+        "a",
+        "rust",
+        "string",
+        "contain"
+      ],
+      "ranked": [
+        "dev-file-f_utf8-source",
+        "dev-file-f_utf8-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_little-q1",
+      "hit_at_5": true,
+      "query": "向量字节采用什么布局",
+      "query_terms": [
+        "向量字节采用什么布局",
+        "向量",
+        "量字",
+        "字节",
+        "节采",
+        "采用",
+        "用什",
+        "什么",
+        "么布",
+        "布局"
+      ],
+      "ranked": [
+        "dev-file-f_little-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_little-q2",
+      "hit_at_5": true,
+      "query": "f_little 的约定是什么",
+      "query_terms": [
+        "f_little",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [
+        "dev-file-f_little-source",
+        "dev-file-f_little-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_little-q3",
+      "hit_at_5": true,
+      "query": "How are vector values encoded",
+      "query_terms": [
+        "how",
+        "are",
+        "vector",
+        "values",
+        "encoded"
+      ],
+      "ranked": [
+        "dev-file-f_little-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_lock-q1",
+      "hit_at_5": true,
+      "query": "依赖版本保存在哪份文件",
+      "query_terms": [
+        "依赖版本保存在哪份文件",
+        "依赖",
+        "赖版",
+        "版本",
+        "本保",
+        "保存",
+        "存在",
+        "在哪",
+        "哪份",
+        "份文",
+        "文件"
+      ],
+      "ranked": [
+        "dev-file-f_lock-source",
+        "dev-file-f_sha-source",
+        "dev-file-f_time-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_lock-q2",
+      "hit_at_5": true,
+      "query": "f_lock 的约定是什么",
+      "query_terms": [
+        "f_lock",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [
+        "dev-file-f_lock-source",
+        "dev-file-f_lock-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-file-f_lock-q3",
+      "hit_at_5": true,
+      "query": "Which file records resolved dependencies",
+      "query_terms": [
+        "which",
+        "file",
+        "records",
+        "resolved",
+        "dependencies"
+      ],
+      "ranked": [
+        "dev-file-f_lock-source"
+      ],
+      "source_kind": "file"
+    },
+    {
+      "case_id": "dev-history-d_batch-q1",
+      "hit_at_5": false,
+      "query": "为何分批执行",
+      "query_terms": [
+        "为何分批执行",
+        "为何",
+        "何分",
+        "分批",
+        "批执",
+        "执行"
+      ],
+      "ranked": [],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_batch-q2",
+      "hit_at_5": false,
+      "query": "d_batch 的约定是什么",
+      "query_terms": [
+        "d_batch",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_batch-q3",
+      "hit_at_5": true,
+      "query": "Why were small batches selected",
+      "query_terms": [
+        "why",
+        "were",
+        "small",
+        "batches",
+        "selected"
+      ],
+      "ranked": [
+        "dev-history-d_batch-source"
+      ],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_atomic-q1",
+      "hit_at_5": true,
+      "query": "为何缩短事务",
+      "query_terms": [
+        "为何缩短事务",
+        "为何",
+        "何缩",
+        "缩短",
+        "短事",
+        "事务"
+      ],
+      "ranked": [
+        "dev-history-d_atomic-source"
+      ],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_atomic-q2",
+      "hit_at_5": false,
+      "query": "d_atomic 的约定是什么",
+      "query_terms": [
+        "d_atomic",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_atomic-q3",
+      "hit_at_5": true,
+      "query": "Why use short transactions",
+      "query_terms": [
+        "why",
+        "use",
+        "short",
+        "transactions"
+      ],
+      "ranked": [
+        "dev-history-d_atomic-source"
+      ],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_ids-q1",
+      "hit_at_5": false,
+      "query": "为何不能每次重排标识",
+      "query_terms": [
+        "为何不能每次重排标识",
+        "为何",
+        "何不",
+        "不能",
+        "能每",
+        "每次",
+        "次重",
+        "重排",
+        "排标",
+        "标识"
+      ],
+      "ranked": [],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_ids-q2",
+      "hit_at_5": false,
+      "query": "d_ids 的约定是什么",
+      "query_terms": [
+        "d_ids",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_ids-q3",
+      "hit_at_5": true,
+      "query": "Why are stable identifiers necessary",
+      "query_terms": [
+        "why",
+        "are",
+        "stable",
+        "identifiers",
+        "necessary"
+      ],
+      "ranked": [
+        "dev-history-d_ids-source"
+      ],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_default-q1",
+      "hit_at_5": true,
+      "query": "为何给新增字段默认值",
+      "query_terms": [
+        "为何给新增字段默认值",
+        "为何",
+        "何给",
+        "给新",
+        "新增",
+        "增字",
+        "字段",
+        "段默",
+        "默认",
+        "认值"
+      ],
+      "ranked": [
+        "dev-history-d_default-source"
+      ],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_default-q2",
+      "hit_at_5": false,
+      "query": "d_default 的约定是什么",
+      "query_terms": [
+        "d_default",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_default-q3",
+      "hit_at_5": true,
+      "query": "Why do new configuration fields have defaults",
+      "query_terms": [
+        "why",
+        "do",
+        "new",
+        "configuration",
+        "fields",
+        "have",
+        "defaults"
+      ],
+      "ranked": [
+        "dev-history-d_default-source"
+      ],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_bind-q1",
+      "hit_at_5": true,
+      "query": "为何不用字符串拼接查询",
+      "query_terms": [
+        "为何不用字符串拼接查询",
+        "为何",
+        "何不",
+        "不用",
+        "用字",
+        "字符",
+        "符串",
+        "串拼",
+        "拼接",
+        "接查",
+        "查询"
+      ],
+      "ranked": [
+        "dev-history-d_bind-source"
+      ],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_bind-q2",
+      "hit_at_5": false,
+      "query": "d_bind 的约定是什么",
+      "query_terms": [
+        "d_bind",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_bind-q3",
+      "hit_at_5": true,
+      "query": "Why bind query parameters",
+      "query_terms": [
+        "why",
+        "bind",
+        "query",
+        "parameters"
+      ],
+      "ranked": [
+        "dev-history-d_bind-source"
+      ],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_masks-q1",
+      "hit_at_5": false,
+      "query": "为何池化需要掩码",
+      "query_terms": [
+        "为何池化需要掩码",
+        "为何",
+        "何池",
+        "池化",
+        "化需",
+        "需要",
+        "要掩",
+        "掩码"
+      ],
+      "ranked": [],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_masks-q2",
+      "hit_at_5": false,
+      "query": "d_masks 的约定是什么",
+      "query_terms": [
+        "d_masks",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_masks-q3",
+      "hit_at_5": true,
+      "query": "Why does pooling need a mask",
+      "query_terms": [
+        "why",
+        "does",
+        "pooling",
+        "need",
+        "a",
+        "mask"
+      ],
+      "ranked": [
+        "dev-history-d_masks-source",
+        "dev-history-d_nonce-source"
+      ],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_norm-q1",
+      "hit_at_5": true,
+      "query": "为何统一向量长度",
+      "query_terms": [
+        "为何统一向量长度",
+        "为何",
+        "何统",
+        "统一",
+        "一向",
+        "向量",
+        "量长",
+        "长度"
+      ],
+      "ranked": [
+        "dev-history-d_norm-source"
+      ],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_norm-q2",
+      "hit_at_5": false,
+      "query": "d_norm 的约定是什么",
+      "query_terms": [
+        "d_norm",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_norm-q3",
+      "hit_at_5": false,
+      "query": "Why normalize embeddings",
+      "query_terms": [
+        "why",
+        "normalize",
+        "embeddings"
+      ],
+      "ranked": [],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_lru-q1",
+      "hit_at_5": false,
+      "query": "为何限制句柄数量",
+      "query_terms": [
+        "为何限制句柄数量",
+        "为何",
+        "何限",
+        "限制",
+        "制句",
+        "句柄",
+        "柄数",
+        "数量"
+      ],
+      "ranked": [],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_lru-q2",
+      "hit_at_5": false,
+      "query": "d_lru 的约定是什么",
+      "query_terms": [
+        "d_lru",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_lru-q3",
+      "hit_at_5": true,
+      "query": "Why limit reference counts",
+      "query_terms": [
+        "why",
+        "limit",
+        "reference",
+        "counts"
+      ],
+      "ranked": [
+        "dev-history-d_batch-source",
+        "dev-history-d_lru-source"
+      ],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_nonce-q1",
+      "hit_at_5": true,
+      "query": "为何增加重建序号",
+      "query_terms": [
+        "为何增加重建序号",
+        "为何",
+        "何增",
+        "增加",
+        "加重",
+        "重建",
+        "建序",
+        "序号"
+      ],
+      "ranked": [
+        "dev-history-d_nonce-source"
+      ],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_nonce-q2",
+      "hit_at_5": false,
+      "query": "d_nonce 的约定是什么",
+      "query_terms": [
+        "d_nonce",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_nonce-q3",
+      "hit_at_5": true,
+      "query": "Why add a rebuild nonce",
+      "query_terms": [
+        "why",
+        "add",
+        "a",
+        "rebuild",
+        "nonce"
+      ],
+      "ranked": [
+        "dev-history-d_nonce-source"
+      ],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_secret-q1",
+      "hit_at_5": false,
+      "query": "为何需要内容脱敏",
+      "query_terms": [
+        "为何需要内容脱敏",
+        "为何",
+        "何需",
+        "需要",
+        "要内",
+        "内容",
+        "容脱",
+        "脱敏"
+      ],
+      "ranked": [],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_secret-q2",
+      "hit_at_5": false,
+      "query": "d_secret 的约定是什么",
+      "query_terms": [
+        "d_secret",
+        "的约定是什么",
+        "的约",
+        "约定",
+        "定是",
+        "是什",
+        "什么"
+      ],
+      "ranked": [],
+      "source_kind": "history"
+    },
+    {
+      "case_id": "dev-history-d_secret-q3",
+      "hit_at_5": false,
+      "query": "Why filter sensitive content",
+      "query_terms": [
+        "why",
+        "filter",
+        "sensitive",
+        "content"
+      ],
+      "ranked": [],
+      "source_kind": "history"
+    }
+  ],
+  "split": "dev"
+}

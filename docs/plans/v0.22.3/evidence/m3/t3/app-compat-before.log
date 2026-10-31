@@ -1,0 +1,103 @@
+   Compiling zen-agent-ports v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-ports)
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+   Compiling zen-agent-channel-composition v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-channel-composition)
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+    Finished `test` profile [unoptimized] target(s) in 4m 29s
+     Running tests\model_attempt_stream_smoke.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\model_attempt_stream_smoke-8d8562d74af96792.exe)
+
+running 4 tests
+test completed_callable_tool_is_retained_when_stream_fails_afterward ... ok
+test completed_unknown_tool_name_is_not_retained_as_attempt_evidence ... ok
+test stream_failure_reports_committed_text_and_incomplete_tool_fragment ... ok
+test stream_idle_timeout_is_normalized_and_has_empty_attempt_evidence ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
+
+     Running tests\model_reliability_runtime_smoke.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\model_reliability_runtime_smoke-d40666641e8e28c2.exe)
+
+running 17 tests
+test envelope_invalid_records_guard_evidence_and_never_calls_provider ... ok
+test failing_fallback_stops_after_two_route_attempts_at_the_five_attempt_total_ceiling ... ok
+test fallback_route_rebuilds_envelope_plan_estimate_and_guard ... ok
+test fallback_selects_a_request_scoped_route_without_mutating_primary_metadata ... ok
+test fallback_skips_a_route_that_cannot_serve_visible_tools ... ok
+test fallback_skips_an_incompatible_route_and_selects_the_next_compatible_route ... ok
+test final_guard_recomputes_for_smaller_fallback_route ... ok
+test planned_second_tool_loop_request_can_be_blocked_after_safe_first_request ... ok
+test retry_after_is_clamped_by_the_policy_max_delay ... ok
+test retry_and_reactive_attempts_receive_distinct_guard_evidence ... ok
+test retry_attempts_each_record_exactly_one_final_guard_decision ... ok
+test retry_disabled_stops_after_the_first_attempt ... ok
+test retry_exhaustion_stops_at_the_total_attempt_budget ... ok
+test retry_sequence_is_identical_after_a_successful_tool_result ... ok
+test shadow_on_off_preserves_guarded_legacy_request_bytes ... ok
+test submit_prompt_final_guard_blocks_oversize_when_reduction_disabled ... ok
+test terminal_retry_exhaustion_emits_one_failed_event_before_task_state ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.64s
+
+     Running tests\tool_registry_runtime_smoke.rs (C:\Users\ddxso\.codex\visualizations\2026\10\29\01a18581-9510-7021-a2cd-cc618291d0d4\zen-v0223\build\debug\deps\tool_registry_runtime_smoke-c271aae24751c712.exe)
+
+running 36 tests
+test current_mcp_snapshot_tool_executes_through_the_runtime_mcp_client ... ok
+test delegated_child_visible_tools_are_parent_subset ... ok
+test mcp_catalog_projects_mutation_tools_as_hidden_until_granted ... ok
+test mcp_operator_attest_makes_missing_readonly_hint_model_visible ... ok
+test mcp_registry_discover_creates_only_verified_candidate ... ok
+test mcp_registry_inspect_returns_redacted_candidate_metadata ... ok
+test mcp_snapshot_projects_exact_allowlisted_current_tools ... ok
+test mcp_sse_read_only_tool_requires_exact_allowlist ... ok
+test mcp_transport_visibility_exposes_trusted_ready_read_only_http_tool ... ok
+test mcp_transport_visibility_hides_trust_blocked_http_tool ... ok
+test memory_recall_on_demand_is_registered_visible_and_requires_approval ... ok
+test on_demand_recall_uses_service_owned_importance_breakdown ... ok
+test plugin_executable_runtime_ready_is_model_visible_with_runtime_evidence ... ok
+test plugin_executable_runtime_setup_needed_is_not_model_visible ... ok
+test readonly_git_is_hidden_without_verified_process_runtime ... ok
+test remote_catalog_entries_and_staged_proposals_are_not_model_visible_tools ... ok
+test runtime_can_resolve_visible_mcp_tools_from_composite_registry ... FAILED
+test runtime_exposes_tool_diagnostics_with_visibility_and_metadata ... FAILED
+test runtime_mcp_diagnostics_reports_conflicted_tools_without_model_visibility ... ok
+test runtime_plugin_diagnostics_explain_conflict_owners ... ok
+test runtime_plugin_diagnostics_explain_source_manifest_visibility_and_next_action ... ok
+test runtime_registry_exposes_catalog_visible_plugin_executable_tool ... ok
+test runtime_registry_exposes_existing_tool_metadata_without_behavior_change ... ok
+test runtime_registry_hides_conflicted_plugin_executable_tool ... ok
+test runtime_registry_hides_skill_executable_tool_until_explicit_enable ... ok
+test runtime_registry_registers_skill_executable_tool_when_explicitly_enabled ... ok
+test runtime_registry_uses_composite_registry_without_normal_conflicts ... ok
+test runtime_resolves_catalog_visible_plugin_executable_tool_for_model ... ok
+test runtime_resolves_visible_tools_from_composite_registry ... ok
+test runtime_setup_needed_mcp_catalog_tool_is_not_model_visible ... ok
+test skill_discovery_tools_are_hidden_by_default_and_visible_only_with_test_gate ... ok
+test skill_executable_runtime_setup_needed_is_not_model_visible ... ok
+test submit_prompt_executes_registered_native_tool_without_echo_hardcoding ... ok
+test submit_prompt_marks_task_failed_when_tool_is_not_registered ... ok
+test submit_prompt_routes_legacy_tool_through_policy_approval_before_execution ... ok
+test visible_tools_preserve_existing_high_frequency_subset ... ok
+
+failures:
+
+---- runtime_can_resolve_visible_mcp_tools_from_composite_registry stdout ----
+
+thread 'runtime_can_resolve_visible_mcp_tools_from_composite_registry' (20472) panicked at crates\zen-agent-app\tests\tool_registry_runtime_smoke.rs:811:5:
+assertion `left == right` failed
+  left: 17
+ right: 15
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- runtime_exposes_tool_diagnostics_with_visibility_and_metadata stdout ----
+
+thread 'runtime_exposes_tool_diagnostics_with_visibility_and_metadata' (43944) panicked at crates\zen-agent-app\tests\tool_registry_runtime_smoke.rs:710:5:
+assertion `left == right` failed
+  left: 25
+ right: 23
+
+
+failures:
+    runtime_can_resolve_visible_mcp_tools_from_composite_registry
+    runtime_exposes_tool_diagnostics_with_visibility_and_metadata
+
+test result: FAILED. 34 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.62s
+
+error: test failed, to rerun pass `-p zen-agent-app --test tool_registry_runtime_smoke`
