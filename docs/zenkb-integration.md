@@ -30,3 +30,5 @@ cargo test --locked -p zen-agent-service --test zenkb_product -- --ignored --tes
 该六项测试需要编排器提供仅本机的 M4_CONTROL_ENDPOINT 和临时 M4_CONTROL_TOKEN；缺环境明确失败，普通构建中的 ignored 不计为 passed。只替换生成模型，真实 service、session、adapter、KB、guard、回注仍执行。详见 KB 的 `docs/operations/zen-integration.md`。
 
 当前 M4 是获准先行的工程实现。M3 质量仍为 NO_GO，正式 M4/v1.0 保持 HOLD_M3_QUALITY；不据此宣布 Zen v0.22.3 资格通过。
+
+本轮工程验证记录见 `docs/zenkb-integration-verification.md`。最终功能复跑通过，但冷模型和热态 e2e-08 均出现过 500ms 超时；超时按原策略降级或阻断。热态功能通过不代表时延稳定性已合格。
