@@ -1331,6 +1331,10 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             &input.prompt_context.replay_events,
             input.prompt_context.through_sequence_no,
         );
+        let knowledge_deadline = time::OffsetDateTime::now_utc()
+            + time::Duration::milliseconds(
+                crate::app::services::knowledge::PROMPT_KNOWLEDGE_TIMEOUT_MILLIS,
+            );
         let prompt_context_future = self.build_prompt_context_snapshot_from_loaded_context(
             &input.session,
             input.prompt_context.clone(),
@@ -1338,6 +1342,8 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             &input.skill_resolution,
             input.channel_evidence_snapshot.clone(),
             pressure_input,
+            knowledge_deadline,
+            input.turn_context.cancellation_token(),
         );
         let prompt_context_snapshot = tokio::select! {
             biased;

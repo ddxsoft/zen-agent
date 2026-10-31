@@ -778,7 +778,12 @@ impl PromptContextSources for PromptContextService {
                 match knowledge {
                     Some(service) => {
                         service
-                            .search_prompt_automatic(knowledge_session_id, knowledge_prompt_text)
+                            .search_prompt_automatic(
+                                knowledge_session_id,
+                                knowledge_prompt_text,
+                                input.knowledge_deadline,
+                                input.knowledge_cancellation.clone(),
+                            )
                             .await
                     }
                     None => Ok(Default::default()),
@@ -1622,6 +1627,9 @@ mod tests {
         let loaded = <PromptContextService as PromptContextSources>::load(
             &service,
             PromptContextSourceRequest {
+                knowledge_deadline: time::OffsetDateTime::now_utc()
+                    + time::Duration::milliseconds(500),
+                knowledge_cancellation: tokio_util::sync::CancellationToken::new(),
                 workspace_id: "workspace-1".to_string(),
                 session_id: session_id.0.to_string(),
                 active_goal_id: None,
@@ -2255,6 +2263,9 @@ mod tests {
         let loaded = <PromptContextService as PromptContextSources>::load(
             &service,
             PromptContextSourceRequest {
+                knowledge_deadline: time::OffsetDateTime::now_utc()
+                    + time::Duration::milliseconds(500),
+                knowledge_cancellation: tokio_util::sync::CancellationToken::new(),
                 workspace_id: "workspace-1".to_string(),
                 session_id: session_id.clone().0.to_string(),
                 active_goal_id: None,
@@ -2317,6 +2328,9 @@ mod tests {
         let loaded = <PromptContextService as PromptContextSources>::load(
             &service,
             PromptContextSourceRequest {
+                knowledge_deadline: time::OffsetDateTime::now_utc()
+                    + time::Duration::milliseconds(500),
+                knowledge_cancellation: tokio_util::sync::CancellationToken::new(),
                 workspace_id: "workspace-1".to_string(),
                 session_id: session_id.0.to_string(),
                 active_goal_id: None,
@@ -2361,6 +2375,9 @@ mod tests {
         let loaded = <PromptContextService as PromptContextSources>::load(
             &service,
             PromptContextSourceRequest {
+                knowledge_deadline: time::OffsetDateTime::now_utc()
+                    + time::Duration::milliseconds(500),
+                knowledge_cancellation: tokio_util::sync::CancellationToken::new(),
                 workspace_id: "workspace-1".to_string(),
                 session_id: session_id.0.to_string(),
                 active_goal_id: None,
@@ -2408,6 +2425,9 @@ mod tests {
         let loaded = <PromptContextService as PromptContextSources>::load(
             &service,
             PromptContextSourceRequest {
+                knowledge_deadline: time::OffsetDateTime::now_utc()
+                    + time::Duration::milliseconds(500),
+                knowledge_cancellation: tokio_util::sync::CancellationToken::new(),
                 workspace_id: "workspace-1".to_string(),
                 session_id: session_id.clone().0.to_string(),
                 active_goal_id: None,
@@ -2475,6 +2495,9 @@ mod tests {
         let loaded = <PromptContextService as PromptContextSources>::load(
             &service,
             PromptContextSourceRequest {
+                knowledge_deadline: time::OffsetDateTime::now_utc()
+                    + time::Duration::milliseconds(500),
+                knowledge_cancellation: tokio_util::sync::CancellationToken::new(),
                 workspace_id: "workspace-1".to_string(),
                 session_id: session_id.clone().0.to_string(),
                 active_goal_id: Some("goal-1".to_string()),
@@ -2513,6 +2536,9 @@ mod tests {
         let loaded = <PromptContextService as PromptContextSources>::load(
             &service,
             PromptContextSourceRequest {
+                knowledge_deadline: time::OffsetDateTime::now_utc()
+                    + time::Duration::milliseconds(500),
+                knowledge_cancellation: tokio_util::sync::CancellationToken::new(),
                 workspace_id: "workspace-1".to_string(),
                 session_id: session_id.0.to_string(),
                 active_goal_id: None,
@@ -2553,6 +2579,9 @@ mod tests {
         let loaded = <PromptContextService as PromptContextSources>::load(
             &service,
             PromptContextSourceRequest {
+                knowledge_deadline: time::OffsetDateTime::now_utc()
+                    + time::Duration::milliseconds(500),
+                knowledge_cancellation: tokio_util::sync::CancellationToken::new(),
                 workspace_id: "workspace-1".to_string(),
                 session_id: session_id.0.to_string(),
                 active_goal_id: None,

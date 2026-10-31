@@ -163,7 +163,21 @@ pub struct ContextFinalGuardEvaluatedPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeRetrievalBackendEvidence {
+    pub backend_id: crate::KnowledgeBackendId,
+    pub adapter_kind: crate::KnowledgeAdapterKind,
+    pub backend_request_id: Option<String>,
+    pub state: crate::KnowledgeSearchState,
+    pub reason_code: crate::KnowledgeReasonCode,
+    pub latency_bucket: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnowledgeRetrievalCompletedPayload {
+    #[serde(default)]
+    pub backend_diagnostics: Vec<KnowledgeRetrievalBackendEvidence>,
+    #[serde(default)]
+    pub rendered_bytes: u32,
     pub selected_backend_ids: Vec<String>,
     pub state: String,
     pub reason_codes: Vec<String>,
@@ -1076,6 +1090,8 @@ mod tests {
             "KnowledgeRetrievalCompleted"
         );
         let payload = KnowledgeRetrievalCompletedPayload {
+            backend_diagnostics: Vec::new(),
+            rendered_bytes: 0,
             selected_backend_ids: vec!["docs".to_owned()],
             state: "ready".to_owned(),
             reason_codes: vec!["search_ready".to_owned()],
@@ -1094,5 +1110,15 @@ mod tests {
         let encoded = serde_json::to_string(&payload).unwrap();
         let decoded: KnowledgeRetrievalCompletedPayload = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, payload);
+        let mut legacy: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("backend_diagnostics");
+        legacy.as_object_mut().unwrap().remove("rendered_bytes");
+        assert_eq!(
+            serde_json::from_value::<KnowledgeRetrievalCompletedPayload>(legacy).unwrap(),
+            payload
+        );
     }
 }

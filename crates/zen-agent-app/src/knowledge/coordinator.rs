@@ -38,6 +38,7 @@ pub enum KnowledgeCoordinatorErrorKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnowledgeCoordinatorError {
+    pub diagnostics: Option<KnowledgeAggregateDiagnostics>,
     pub kind: KnowledgeCoordinatorErrorKind,
     pub backend_id: Option<KnowledgeBackendId>,
     pub reason_code: KnowledgeReasonCode,
@@ -197,17 +198,18 @@ impl KnowledgeCoordinator {
                 break;
             }
         }
-        if let Some(error) = required_failure {
-            return Err(error);
-        }
-
-        Ok(fold_outcomes(
+        let result = fold_outcomes(
             configured.len(),
             outcomes,
             self.hit_policy.as_ref(),
             &request.query,
             started.elapsed(),
-        ))
+        );
+        if let Some(mut error) = required_failure {
+            error.diagnostics = Some(result.diagnostics);
+            return Err(error);
+        }
+        Ok(result)
     }
 
     async fn select_descriptors(
@@ -238,6 +240,7 @@ impl KnowledgeCoordinator {
                 _ => KnowledgeReasonCode::BackendNotFound,
             };
             return Err(KnowledgeCoordinatorError {
+                diagnostics: None,
                 kind: KnowledgeCoordinatorErrorKind::SelectionRejected,
                 backend_id: Some(backend_id.clone()),
                 reason_code,
@@ -285,6 +288,7 @@ impl KnowledgeCoordinator {
                 query.deadline,
             )
             .map_err(|_| KnowledgeCoordinatorError {
+                diagnostics: None,
                 kind: KnowledgeCoordinatorErrorKind::SelectionRejected,
                 backend_id: Some(descriptor.backend_id.clone()),
                 reason_code: KnowledgeReasonCode::BackendInvalidConfig,
@@ -514,6 +518,7 @@ fn count_state(diagnostics: &[KnowledgeBackendDiagnostic], state: KnowledgeSearc
 
 fn registry_error() -> KnowledgeCoordinatorError {
     KnowledgeCoordinatorError {
+        diagnostics: None,
         kind: KnowledgeCoordinatorErrorKind::RegistryUnavailable,
         backend_id: None,
         reason_code: KnowledgeReasonCode::BackendFailed,
@@ -525,6 +530,7 @@ fn required_error(
     reason_code: KnowledgeReasonCode,
 ) -> KnowledgeCoordinatorError {
     KnowledgeCoordinatorError {
+        diagnostics: None,
         kind: KnowledgeCoordinatorErrorKind::RequiredBackendFailed,
         backend_id: Some(descriptor.backend_id.clone()),
         reason_code,

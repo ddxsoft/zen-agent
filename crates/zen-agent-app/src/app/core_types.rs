@@ -528,6 +528,8 @@ pub(crate) struct ApprovedOutputContinuation {
 
 #[derive(Debug, Clone)]
 pub(crate) struct PromptContextSourceRequest {
+    pub knowledge_deadline: time::OffsetDateTime,
+    pub knowledge_cancellation: tokio_util::sync::CancellationToken,
     pub workspace_id: String,
     pub session_id: String,
     pub active_goal_id: Option<String>,

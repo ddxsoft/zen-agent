@@ -244,6 +244,7 @@ impl RuntimeKnowledgeDeps {
 /// via `build_runtime_architecture`; later milestones can fold `.with_*()` state here.
 #[derive(Clone, Default)]
 pub struct RuntimeDependencyConfig {
+    prompt_guard: Option<Arc<dyn zen_agent_ports::PromptGuardPort>>,
     result_admission: Option<crate::mobile_access::dispatch::ResultAdmissionConfig>,
     database_url: Option<String>,
     workspace_root: Option<PathBuf>,
@@ -419,6 +420,12 @@ impl RuntimeBuilder {
         policy: crate::SessionSkillMaintenancePolicy,
     ) -> Self {
         self.config.session_skill_maintenance_policy = Some(policy);
+        self
+    }
+
+    /// Host-supplied guard; omission preserves the built-in guard for every path.
+    pub fn with_prompt_guard(mut self, guard: Arc<dyn zen_agent_ports::PromptGuardPort>) -> Self {
+        self.config.prompt_guard = Some(guard);
         self
     }
 
@@ -1129,6 +1136,7 @@ impl RuntimeBuilder {
 
     fn runtime_options(self) -> RuntimeOptions {
         RuntimeOptions {
+            prompt_guard: self.config.prompt_guard,
             result_admission: self.config.result_admission,
             credential_pool: self.config.credential_pool,
             mcp_client: self.config.mcp_client,
@@ -1706,7 +1714,10 @@ where
             frontier_runtime_policy,
             tool_registry: Arc::new(tool_registry.clone()),
             tool_executor: Arc::new(tool_executor.clone()),
-            prompt_guard: Arc::new(prompt_guard.clone()),
+            prompt_guard: runtime_options
+                .prompt_guard
+                .clone()
+                .unwrap_or_else(|| Arc::new(prompt_guard.clone())),
             tool_output_compactor: Arc::new(tool_output_compactor.clone()),
             chat_model: Arc::new(chat_model.clone()),
             policy: Arc::new(policy_evaluator.clone()),

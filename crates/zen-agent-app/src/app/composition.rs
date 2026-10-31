@@ -204,6 +204,7 @@ pub(crate) type McpPkceCallbackSessionStore =
 
 #[derive(Clone, Default)]
 pub(crate) struct RuntimeOptions {
+    pub prompt_guard: Option<Arc<dyn zen_agent_ports::PromptGuardPort>>,
     pub result_admission: Option<crate::mobile_access::dispatch::ResultAdmissionConfig>,
     pub readonly_git_runtime: Option<Arc<super::readonly_git_runtime::ReadonlyGitRuntime>>,
     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
@@ -1666,6 +1667,11 @@ impl RuntimeArchitecture {
             Vec::new(),
             None,
             pressure_input,
+            time::OffsetDateTime::now_utc()
+                + time::Duration::milliseconds(
+                    crate::app::services::knowledge::PROMPT_KNOWLEDGE_TIMEOUT_MILLIS,
+                ),
+            tokio_util::sync::CancellationToken::new(),
         )
         .await
     }
@@ -5389,6 +5395,8 @@ impl RuntimeArchitecture {
         skill_resolution: &SkillAttachmentResolution,
         channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
         pressure_input: PromptPressureInput,
+        knowledge_deadline: time::OffsetDateTime,
+        knowledge_cancellation: tokio_util::sync::CancellationToken,
     ) -> anyhow::Result<crate::session::context_service::PromptContextSnapshot> {
         let skill_blocks = skill_resolution
             .attached
@@ -5402,6 +5410,8 @@ impl RuntimeArchitecture {
             skill_blocks,
             channel_evidence,
             pressure_input,
+            knowledge_deadline,
+            knowledge_cancellation,
         )
         .await
     }
@@ -5414,6 +5424,8 @@ impl RuntimeArchitecture {
         skill_blocks: Vec<SkillContextBlock>,
         channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
         pressure_input: PromptPressureInput,
+        knowledge_deadline: time::OffsetDateTime,
+        knowledge_cancellation: tokio_util::sync::CancellationToken,
     ) -> anyhow::Result<crate::session::context_service::PromptContextSnapshot> {
         self.apply_optional_llm_compaction_to_prompt_context(session, &mut prompt_context)
             .await?;
@@ -5423,6 +5435,8 @@ impl RuntimeArchitecture {
             .map(|goal| goal.goal_id.0.to_string());
         let prompt_context_source_result = self
             .load_prompt_context(PromptContextSourceRequest {
+                knowledge_deadline,
+                knowledge_cancellation,
                 workspace_id: session.workspace_id.clone(),
                 session_id: session.session_id.0.to_string(),
                 active_goal_id,

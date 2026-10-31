@@ -99,10 +99,11 @@ impl ChatModelPort for Script {
                 }
             }
             _ => ChatCompletionOutcome::FinalAssistantMessage {
-                assistant_message: ModelMessage::assistant(format!(
-                    "依据已读取旧版 [source: {}]。",
-                    state.1
-                )),
+                assistant_message: ModelMessage::assistant(if state.1.is_empty() {
+                    "自动上下文已检查。".into()
+                } else {
+                    format!("依据已读取旧版 [source: {}]。", state.1)
+                }),
             },
         };
         state.0 += 1;
@@ -119,12 +120,21 @@ pub struct Fixture {
 }
 impl Fixture {
     pub async fn start() -> Result<Self> {
+        Self::start_options("disabled", false, true, None).await
+    }
+    pub async fn start_options(
+        mode: &str,
+        required: bool,
+        tools: bool,
+        guard: Option<Arc<dyn PromptGuardPort>>,
+    ) -> Result<Self> {
         let http = http::HttpCase::start().await?;
         let p = http.profile_path().join("knowledge/kb.toml");
         let text = std::fs::read_to_string(&p)?.replace(
             "prompt_retrieval = \"automatic\"",
-            "prompt_retrieval = \"disabled\"",
+            &format!("prompt_retrieval = \"{mode}\""),
         );
+        let text = text.replace("required = false", &format!("required = {required}"));
         std::fs::write(p, text)?;
         let root = http.scope().authorization_root().to_path_buf();
         let report = zen_agent_adapters::load_knowledge_backend_configs_with_dependencies(
@@ -142,7 +152,10 @@ impl Fixture {
         let tracker = Arc::new(KnowledgeUseTracker::new(http.trust.clone()));
         tracker.set_enabled(true).await;
         let model = Script::default();
-        let app = RuntimeBuilder::sqlite_defaults()
+        if !tools {
+            model.0.lock().unwrap().0 = 3;
+        }
+        let builder = RuntimeBuilder::sqlite_defaults()
             .with_database_url(format!(
                 "sqlite://{}?mode=rwc",
                 http.profile_path()
@@ -155,9 +168,13 @@ impl Fixture {
             .with_sqlite_runtime_state_store((*http.trust).clone())
             .with_credential_pool(http.credentials.clone())
             .with_knowledge_deps(deps)
-            .with_knowledge_use_tracker(tracker)
-            .build_with_chat_model(model.clone())
-            .await?;
+            .with_knowledge_use_tracker(tracker);
+        let builder = if let Some(guard) = guard {
+            builder.with_prompt_guard(guard)
+        } else {
+            builder
+        };
+        let app = builder.build_with_chat_model(model.clone()).await?;
         let mut contexts = Vec::new();
         for _ in 0..2 {
             let s = app.session().start_session().await?;
