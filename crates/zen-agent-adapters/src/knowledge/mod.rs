@@ -6,7 +6,8 @@ mod filesystem_terms;
 mod registry;
 
 pub use config::{
-    load_knowledge_backend_configs, KnowledgeConfigLoadReport, KnowledgeConfigSourceEvidence,
+    load_knowledge_backend_configs, load_knowledge_backend_configs_with_dependencies,
+    KnowledgeConfigLoadReport, KnowledgeConfigSourceEvidence,
 };
 pub use filesystem::{
     filesystem_knowledge_capabilities, FilesystemKnowledgeBackendChecker,

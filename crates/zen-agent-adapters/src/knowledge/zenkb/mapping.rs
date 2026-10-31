@@ -157,3 +157,40 @@ pub(crate) fn map_search(
     )?;
     Ok(result)
 }
+
+pub(crate) fn validate_resolved(
+    reference: &KnowledgeReference,
+    binding: &ZenKbBinding,
+    response: super::ZenKbResolveResponse,
+) -> Result<KnowledgeDocument> {
+    use sha2::{Digest, Sha256};
+    if response.truncated || response.text.len() > 65536 {
+        return Err(failure(KnowledgeBackendFailureKind::ResponseLimit));
+    }
+    let changed = || anyhow::Error::from(KnowledgeFetchError::ResourceChanged);
+    if reference != &binding.reference
+        || response.validate().is_err()
+        || response.citation != binding.citation
+        || response.chunk_set_id != binding.chunk_set_id
+        || response.text.is_empty()
+        || !response.neighbors.is_empty()
+        || response.locator.end_char - response.locator.start_char
+            != response.text.chars().count() as u64
+        || format!("{:x}", Sha256::digest(response.text.as_bytes())) != binding.citation.text_hash
+    {
+        return Err(changed());
+    }
+    Ok(KnowledgeDocument {
+        citation: KnowledgeCitation {
+            reference: reference.clone(),
+            title: KnowledgeTitle::new(response.document_id.to_string())?,
+        },
+        content: KnowledgeDocumentContent::new(response.text).map_err(|_| changed())?,
+        content_type: Some(KnowledgeContentType::new("text/plain; charset=utf-8")?),
+        freshness: KnowledgeFreshness { updated_at: None },
+        metadata: KnowledgeMetadata::try_from_iter([(
+            "superseded",
+            response.superseded.to_string(),
+        )])?,
+    })
+}

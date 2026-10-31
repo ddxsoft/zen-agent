@@ -104,17 +104,18 @@ pub use filesystem_broker::FilesystemWorkspaceOutputBroker;
 #[cfg(feature = "full")]
 pub use knowledge::{
     filesystem_knowledge_capabilities, filesystem_knowledge_registration,
-    load_knowledge_backend_configs, load_knowledge_credential_definitions, parse_zenkb_configs,
-    validate_zenkb_contract_version, validate_zenkb_endpoint, EmptyKnowledgeBackendRegistry,
-    FilesystemKnowledgeBackendChecker, FilesystemKnowledgeRetriever,
-    KnowledgeBackendCheckRegistration, KnowledgeBackendRegistration, KnowledgeConfigLoadReport,
-    KnowledgeConfigSourceEvidence, ParsedZenKbConfigs, StaticKnowledgeBackendChecker,
-    StaticKnowledgeBackendRegistry, ValidatedZenKbConfig, ZenKbCapabilities, ZenKbCapabilityState,
-    ZenKbCitation, ZenKbCollection, ZenKbCollectionPage, ZenKbCollectionState, ZenKbErrorCode,
-    ZenKbErrorDetail, ZenKbErrorEnvelope, ZenKbKnowledgeBackendChecker, ZenKbKnowledgeRetriever,
-    ZenKbLocator, ZenKbNeighbor, ZenKbProfileAuthorizations, ZenKbRankingMethod,
-    ZenKbResolveResponse, ZenKbSearchFilters, ZenKbSearchHit, ZenKbSearchRequest,
-    ZenKbSearchResponse, ZenKbSearchStatus, ZenKbTransport, ZenKbWarning,
+    load_knowledge_backend_configs, load_knowledge_backend_configs_with_dependencies,
+    load_knowledge_credential_definitions, parse_zenkb_configs, validate_zenkb_contract_version,
+    validate_zenkb_endpoint, EmptyKnowledgeBackendRegistry, FilesystemKnowledgeBackendChecker,
+    FilesystemKnowledgeRetriever, KnowledgeBackendCheckRegistration, KnowledgeBackendRegistration,
+    KnowledgeConfigLoadReport, KnowledgeConfigSourceEvidence, ParsedZenKbConfigs,
+    StaticKnowledgeBackendChecker, StaticKnowledgeBackendRegistry, ValidatedZenKbConfig,
+    ZenKbCapabilities, ZenKbCapabilityState, ZenKbCitation, ZenKbCollection, ZenKbCollectionPage,
+    ZenKbCollectionState, ZenKbErrorCode, ZenKbErrorDetail, ZenKbErrorEnvelope,
+    ZenKbKnowledgeBackendChecker, ZenKbKnowledgeRetriever, ZenKbLocator, ZenKbNeighbor,
+    ZenKbProfileAuthorizations, ZenKbRankingMethod, ZenKbResolveResponse, ZenKbSearchFilters,
+    ZenKbSearchHit, ZenKbSearchRequest, ZenKbSearchResponse, ZenKbSearchStatus, ZenKbTransport,
+    ZenKbWarning,
 };
 #[cfg(feature = "full")]
 pub use llm::{AnthropicCompatibleChatModel, OpenAiCompatibleChatModel, StubChatModel};

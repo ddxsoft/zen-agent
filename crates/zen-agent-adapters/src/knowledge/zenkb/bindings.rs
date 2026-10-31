@@ -96,6 +96,7 @@ pub(crate) struct ZenKbBindingStore {
     state: Mutex<State>,
 }
 impl ZenKbBindingStore {
+    #[cfg(test)]
     pub(crate) fn remember(
         &self,
         reference: KnowledgeReference,
@@ -192,6 +193,7 @@ impl ZenKbBindingStore {
         entry.last_used = tick;
         Ok(entry.binding.clone())
     }
+    #[cfg(test)]
     pub(crate) fn clear(&self) {
         if let Ok(mut state) = self.state.lock() {
             *state = State::default();

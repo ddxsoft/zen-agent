@@ -176,3 +176,50 @@ impl ZenKbKnowledgeRetriever {
         Ok(mapped)
     }
 }
+
+#[async_trait::async_trait]
+impl zen_agent_ports::KnowledgeRetrieverPort for ZenKbKnowledgeRetriever {
+    async fn capabilities(&self) -> Result<KnowledgeBackendCapabilities> {
+        ZenKbKnowledgeRetriever::capabilities(self).await
+    }
+    async fn search(
+        &self,
+        query: zen_agent_domain::KnowledgeQuery,
+    ) -> Result<zen_agent_domain::KnowledgeSearchResult> {
+        ZenKbKnowledgeRetriever::search(self, query).await
+    }
+    async fn fetch(
+        &self,
+        reference: zen_agent_domain::KnowledgeReference,
+    ) -> Result<Option<zen_agent_domain::KnowledgeDocument>> {
+        self.fetch_with_request(zen_agent_ports::KnowledgeFetchRequest {
+            reference,
+            deadline: time::OffsetDateTime::now_utc() + time::Duration::seconds(5),
+        })
+        .await
+    }
+    async fn fetch_with_request(
+        &self,
+        request: zen_agent_ports::KnowledgeFetchRequest,
+    ) -> Result<Option<zen_agent_domain::KnowledgeDocument>> {
+        if !self.config.policy.enabled {
+            return Err(transport::failure(KnowledgeBackendFailureKind::ScopeDenied));
+        }
+        let budget = transport::RequestBudget::new(request.deadline)?;
+        let binding = self
+            .bindings
+            .lookup(&request.reference, time::OffsetDateTime::now_utc())?;
+        let caps = self.transport.capabilities_in(budget).await?;
+        let Some(response) = self
+            .transport
+            .resolve_in(&binding.citation.reference, &caps, budget)
+            .await?
+        else {
+            return Ok(None);
+        };
+        budget.remaining()?;
+        let document = mapping::validate_resolved(&request.reference, &binding, response)?;
+        budget.remaining()?;
+        Ok(Some(document))
+    }
+}

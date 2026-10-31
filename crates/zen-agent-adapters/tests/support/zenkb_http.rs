@@ -165,6 +165,26 @@ pub struct HttpCase {
     retriever: Arc<ZenKbKnowledgeRetriever>,
 }
 impl HttpCase {
+    pub async fn prime_search(&self) -> Result<KnowledgeReference> {
+        Ok(self
+            .retriever()
+            .search(self.query())
+            .await?
+            .hits
+            .remove(0)
+            .citation
+            .reference)
+    }
+    pub fn fetch_request(&self, reference: KnowledgeReference) -> KnowledgeFetchRequest {
+        KnowledgeFetchRequest {
+            reference,
+            deadline: self.deadline(),
+        }
+    }
+    pub fn profile_path(&self) -> std::path::PathBuf {
+        self.root.path().join("profile")
+    }
+
     pub async fn start() -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;

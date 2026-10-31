@@ -5,6 +5,10 @@ use std::{
     sync::Arc,
 };
 
+use super::zenkb::{
+    parse_zenkb_configs, ParsedZenKbConfigs, ZenKbKnowledgeBackendChecker, ZenKbKnowledgeRetriever,
+    ZenKbProfileAuthorizations,
+};
 use anyhow::{anyhow, Result};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -15,7 +19,9 @@ use zen_agent_domain::{
     KnowledgeBackendSourceScope, KnowledgePromptRetrievalPolicy, KnowledgeReasonCode,
     KnowledgeReasonMessage, KnowledgeStaticValidationError, KnowledgeTitle,
 };
-use zen_agent_ports::KnowledgeBackendCheckPort;
+use zen_agent_ports::{
+    CredentialPoolPort, ExternalSourceTrustPolicyStorePort, KnowledgeBackendCheckPort,
+};
 
 use super::{
     filesystem::{
@@ -44,6 +50,7 @@ pub struct KnowledgeConfigSourceEvidence {
 
 #[derive(Clone)]
 pub struct KnowledgeConfigLoadReport {
+    pub zenkb_authorizations: ZenKbProfileAuthorizations,
     pub registrations: Vec<KnowledgeBackendRegistration>,
     pub checker: Arc<dyn KnowledgeBackendCheckPort>,
     pub source_evidence: Vec<KnowledgeConfigSourceEvidence>,
@@ -93,6 +100,35 @@ pub fn load_knowledge_backend_configs(
     profile_dir: &Path,
     workspace_root: &Path,
 ) -> Result<KnowledgeConfigLoadReport> {
+    load_configs(profile_dir, workspace_root, None)
+}
+pub fn load_knowledge_backend_configs_with_dependencies(
+    profile_dir: &Path,
+    workspace_root: &Path,
+    credentials: Arc<dyn CredentialPoolPort>,
+    trust: Arc<dyn ExternalSourceTrustPolicyStorePort>,
+) -> Result<KnowledgeConfigLoadReport> {
+    load_configs(profile_dir, workspace_root, Some((credentials, trust)))
+}
+type Dependencies = (
+    Arc<dyn CredentialPoolPort>,
+    Arc<dyn ExternalSourceTrustPolicyStorePort>,
+);
+struct HttpContext {
+    parsed: ParsedZenKbConfigs,
+    dependencies: Option<Dependencies>,
+    same_config_directory: bool,
+}
+fn load_configs(
+    profile_dir: &Path,
+    workspace_root: &Path,
+    dependencies: Option<Dependencies>,
+) -> Result<KnowledgeConfigLoadReport> {
+    let mut http = HttpContext {
+        parsed: parse_zenkb_configs(profile_dir, workspace_root)?,
+        dependencies,
+        same_config_directory: false,
+    };
     let workspace_root = fs::canonicalize(workspace_root)
         .map_err(|_| anyhow!("knowledge workspace root is unavailable"))?;
     if !workspace_root.is_dir() {
@@ -103,6 +139,7 @@ pub fn load_knowledge_backend_configs(
     let same_config_directory = profile_knowledge_dir.exists()
         && workspace_knowledge_dir.exists()
         && fs::canonicalize(&profile_knowledge_dir)? == fs::canonicalize(&workspace_knowledge_dir)?;
+    http.same_config_directory = same_config_directory;
     let mut attempts = if same_config_directory {
         Vec::new()
     } else {
@@ -111,6 +148,7 @@ pub fn load_knowledge_backend_configs(
             KnowledgeBackendSourceScope::Profile,
             "profile/knowledge",
             &workspace_root,
+            &http,
         )?
     };
     let profile_len = attempts.len();
@@ -119,6 +157,7 @@ pub fn load_knowledge_backend_configs(
         KnowledgeBackendSourceScope::Workspace,
         ".zen-agent/knowledge",
         &workspace_root,
+        &http,
     )?);
 
     invalidate_same_scope_duplicates(&mut attempts[..profile_len]);
@@ -189,6 +228,7 @@ pub fn load_knowledge_backend_configs(
         .collect();
 
     Ok(KnowledgeConfigLoadReport {
+        zenkb_authorizations: http.parsed.profile_authorizations,
         registrations,
         checker: Arc::new(StaticKnowledgeBackendChecker::new(check_registrations)),
         source_evidence,
@@ -202,6 +242,7 @@ fn load_scope(
     source_scope: KnowledgeBackendSourceScope,
     source_prefix: &str,
     workspace_root: &Path,
+    http: &HttpContext,
 ) -> Result<Vec<ConfigAttempt>> {
     if !directory.exists() {
         return Ok(Vec::new());
@@ -225,7 +266,7 @@ fn load_scope(
             let source_label = format!("{source_prefix}/{file_name}");
             match fs::read_to_string(&path) {
                 Ok(contents) => {
-                    parse_attempt(&contents, source_scope, source_label, workspace_root)
+                    parse_attempt(&contents, source_scope, source_label, workspace_root, http)
                 }
                 Err(_) => invalid_attempt(None, source_scope, source_label, None, None, None),
             }
@@ -238,6 +279,7 @@ fn parse_attempt(
     source_scope: KnowledgeBackendSourceScope,
     source_label: String,
     workspace_root: &Path,
+    http: &HttpContext,
 ) -> ConfigAttempt {
     let raw_value = toml::from_str::<toml::Value>(contents).ok();
     let backend_id = raw_value
@@ -258,6 +300,133 @@ fn parse_attempt(
         .and_then(|value| value.get("prompt_retrieval"))
         .and_then(toml::Value::as_str)
         .and_then(parse_prompt_retrieval);
+    let is_http = raw_value
+        .as_ref()
+        .and_then(|v| v.get("adapter_kind"))
+        .and_then(toml::Value::as_str)
+        == Some("zenkb_http");
+    if is_http {
+        let source_label = if http.same_config_directory {
+            source_label.replacen(".zen-agent/knowledge/", "profile/knowledge/", 1)
+        } else {
+            source_label
+        };
+        let source_scope = if http.same_config_directory {
+            KnowledgeBackendSourceScope::Profile
+        } else {
+            source_scope
+        };
+        let mut attempt = invalid_attempt(
+            backend_id.clone(),
+            source_scope,
+            source_label.clone(),
+            enabled,
+            required,
+            prompt_retrieval,
+        );
+        let Some(id) = backend_id else { return attempt };
+        let evidence = http
+            .parsed
+            .source_evidence
+            .iter()
+            .find(|e| e.source_label == source_label);
+        if let Some(e) = evidence {
+            attempt.evidence = e.clone();
+            if e.state == "shadowed" {
+                attempt.validation_error = None;
+            }
+        }
+        let Some(cfg) = http
+            .parsed
+            .effective
+            .get(&id)
+            .filter(|_| evidence.is_some_and(|e| e.final_source))
+        else {
+            return attempt;
+        };
+        let Some((credentials, trust)) = &http.dependencies else {
+            attempt.evidence.reason_code = KnowledgeReasonCode::BackendCredentialMissing;
+            if let Some(e) = &mut attempt.validation_error {
+                e.reason_code = KnowledgeReasonCode::BackendCredentialMissing;
+            }
+            return attempt;
+        };
+        let descriptor =
+            zen_agent_domain::KnowledgeUri::new(cfg.endpoint.to_string()).and_then(|endpoint| {
+                KnowledgeBackendDescriptor::new(
+                    id.clone(),
+                    cfg.display_name.clone(),
+                    KnowledgeAdapterKind::new("zenkb_http").expect("static adapter kind"),
+                    cfg.policy.clone(),
+                    KnowledgeBackendLocation::Endpoint(endpoint),
+                    cfg.source_scope,
+                    vec![cfg.credential_ref.clone()],
+                    Some(cfg.trust_policy_ref.clone()),
+                    KnowledgeBackendAccessPolicy {
+                        allow_network: true,
+                        allow_local_process: false,
+                    },
+                    KnowledgeBackendCapabilities::new(
+                        true,
+                        true,
+                        true,
+                        false,
+                        true,
+                        false,
+                        true,
+                        cfg.max_query_bytes,
+                        cfg.max_top_k,
+                        cfg.max_result_count,
+                        cfg.max_result_bytes,
+                    )
+                    .expect("validated limits"),
+                )
+            });
+        let built = (|| -> Result<_> {
+            Ok((
+                descriptor?,
+                ZenKbKnowledgeRetriever::new(
+                    cfg.clone(),
+                    workspace_root.to_path_buf(),
+                    credentials.clone(),
+                    trust.clone(),
+                )?,
+                ZenKbKnowledgeBackendChecker::new(
+                    cfg.clone(),
+                    workspace_root.to_path_buf(),
+                    credentials.clone(),
+                    trust.clone(),
+                )?,
+            ))
+        })();
+        if let Ok((descriptor, retriever, checker)) = built {
+            attempt.registration = Some(KnowledgeBackendRegistration {
+                descriptor,
+                retriever: Arc::new(retriever),
+            });
+            attempt.check_registration = Some(KnowledgeBackendCheckRegistration {
+                backend_id: id,
+                checker: Arc::new(checker),
+            });
+            attempt.validation_error = None;
+        }
+        return attempt;
+    }
+    // A workspace file cannot change a profile HTTP authorization into a filesystem backend.
+    if source_scope == KnowledgeBackendSourceScope::Workspace
+        && backend_id
+            .as_ref()
+            .is_some_and(|id| http.parsed.profile_authorizations.contains_key(id))
+    {
+        return invalid_attempt(
+            backend_id,
+            source_scope,
+            source_label,
+            enabled,
+            required,
+            prompt_retrieval,
+        );
+    }
     let raw = match toml::from_str::<RawKnowledgeBackendConfig>(contents) {
         Ok(raw) => raw,
         Err(_) => {
