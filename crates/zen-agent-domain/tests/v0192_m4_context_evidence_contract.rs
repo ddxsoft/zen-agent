@@ -118,8 +118,18 @@ fn reason_catalog_matches_pre_m4_enums() {
                     .filter(|r| {
                         !matches!(
                             r,
+                            // This catalog freezes v0.19.2; additive reasons are
+                            // covered by the exhaustive canonical round-trip below.
                             RecallChannelDegradedReason::FtsDisabled
                                 | RecallChannelDegradedReason::FtsIndexNotReady
+                                | RecallChannelDegradedReason::SemanticDisabled
+                                | RecallChannelDegradedReason::SemanticModelNotReady
+                                | RecallChannelDegradedReason::SemanticIdentityMismatch
+                                | RecallChannelDegradedReason::SemanticIndexIncomplete
+                                | RecallChannelDegradedReason::SemanticCapacityExceeded
+                                | RecallChannelDegradedReason::SemanticCancelled
+                                | RecallChannelDegradedReason::SemanticIndexCorrupt
+                                | RecallChannelDegradedReason::SemanticPrivacyDenied
                         )
                     })
                     .map(RecallChannelDegradedReason::as_str),

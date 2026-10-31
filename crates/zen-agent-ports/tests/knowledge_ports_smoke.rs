@@ -310,9 +310,9 @@ fn knowledge_port_trait_shapes_are_frozen() {
         .find("pub enum KnowledgeDescriptorLookup")
         .expect("descriptor lookup");
     let retriever = &source[retriever_start..retriever_end];
-    assert_eq!(retriever.matches("async fn ").count(), 3);
-    for method in ["capabilities", "search", "fetch"] {
-        assert_eq!(retriever.matches(&format!("async fn {method}")).count(), 1);
+    assert_eq!(retriever.matches("async fn ").count(), 4);
+    for method in ["capabilities", "search", "fetch", "fetch_with_request"] {
+        assert_eq!(retriever.matches(&format!("async fn {method}(")).count(), 1);
     }
 
     let registry_start = source

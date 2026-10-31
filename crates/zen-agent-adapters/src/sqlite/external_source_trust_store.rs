@@ -242,6 +242,7 @@ fn parse_source_kind(value: &str) -> Result<ExternalSourceKind> {
         "plugin" => Ok(ExternalSourceKind::Plugin),
         "channel" => Ok(ExternalSourceKind::Channel),
         "hook" => Ok(ExternalSourceKind::Hook),
+        "knowledge" => Ok(ExternalSourceKind::Knowledge),
         _ => Err(anyhow!("unknown external source kind: {value}")),
     }
 }
@@ -253,6 +254,7 @@ fn parse_credential_scope(value: &str) -> Result<CredentialScope> {
         "plugin" => Ok(CredentialScope::Plugin),
         "channel" => Ok(CredentialScope::Channel),
         "workspace" => Ok(CredentialScope::Workspace),
+        "knowledge" => Ok(CredentialScope::Knowledge),
         _ => Err(anyhow!("unknown credential scope: {value}")),
     }
 }

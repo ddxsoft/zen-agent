@@ -72,3 +72,43 @@ fn temp_sqlite_database_url(prefix: &str) -> String {
     ));
     format!("sqlite://{}?mode=rwc", path.display())
 }
+
+#[tokio::test]
+async fn knowledge_scope_roundtrips_through_serde_and_reopened_sqlite() -> Result<()> {
+    let kind = ExternalSourceKind::Knowledge;
+    let scope = CredentialScope::Knowledge;
+    assert_eq!(kind.as_str(), "knowledge");
+    assert_eq!(scope.as_str(), "knowledge");
+    assert_eq!(
+        serde_json::from_str::<ExternalSourceKind>(&serde_json::to_string(&kind)?)?,
+        kind
+    );
+    assert_eq!(
+        serde_json::from_str::<CredentialScope>(&serde_json::to_string(&scope)?)?,
+        scope
+    );
+    let directory = tempfile::tempdir()?;
+    let database_url = format!(
+        "sqlite://{}?mode=rwc",
+        directory.path().join("trust.sqlite").display()
+    );
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let mut configured = policy(kind, "zenkb-local", scope)?;
+    configured.allowed_transports = vec![SourceTransport::Http];
+    configured.allow_network_egress = true;
+    let expected_id = configured.policy_id.clone();
+    store.upsert_trust_policy(configured).await?;
+    drop(store);
+    let reopened = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let loaded = reopened
+        .get_trust_policy_for_source(kind, &ExternalSourceId::new("zenkb-local")?)
+        .await?
+        .expect("persisted knowledge policy");
+    assert_eq!(loaded.policy_id, expected_id);
+    assert_eq!(loaded.source_kind, kind);
+    assert_eq!(loaded.allowed_credential_scopes, vec![scope]);
+    assert_eq!(loaded.allowed_transports, vec![SourceTransport::Http]);
+    assert!(loaded.allow_network_egress);
+    assert!(!loaded.allow_local_process);
+    Ok(())
+}

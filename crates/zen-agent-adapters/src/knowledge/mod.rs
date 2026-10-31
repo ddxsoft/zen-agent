@@ -17,3 +17,12 @@ pub use registry::{
     KnowledgeBackendCheckRegistration, KnowledgeBackendRegistration, StaticKnowledgeBackendChecker,
     StaticKnowledgeBackendRegistry,
 };
+
+mod zenkb;
+pub use zenkb::{
+    validate_zenkb_contract_version, ZenKbCapabilities, ZenKbCapabilityState, ZenKbCitation,
+    ZenKbCollection, ZenKbCollectionPage, ZenKbCollectionState, ZenKbErrorCode, ZenKbErrorDetail,
+    ZenKbErrorEnvelope, ZenKbLocator, ZenKbNeighbor, ZenKbRankingMethod, ZenKbResolveResponse,
+    ZenKbSearchFilters, ZenKbSearchHit, ZenKbSearchRequest, ZenKbSearchResponse, ZenKbSearchStatus,
+    ZenKbWarning,
+};

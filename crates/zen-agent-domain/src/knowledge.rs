@@ -866,3 +866,106 @@ fn validate_bounded_visible_text(value: &str, label: &str, max_bytes: usize) -> 
     }
     Ok(())
 }
+
+/// Safe, typed evidence from remote knowledge adapters. Never retains response bodies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KnowledgeBackendFailureKind {
+    CredentialMissing,
+    Authentication,
+    ScopeDenied,
+    IndexNotReady,
+    CapacityExceeded,
+    ModelUnavailable,
+    BackendUnavailable,
+    Timeout,
+    IncompatibleContract,
+    InstanceMismatch,
+    InvalidResponse,
+    ResponseLimit,
+    UnsupportedFilter,
+    BindingUnavailable,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct KnowledgeBackendFailure {
+    pub kind: KnowledgeBackendFailureKind,
+    pub http_status: Option<u16>,
+    pub remote_code: Option<String>,
+    pub request_id: Option<String>,
+}
+impl KnowledgeBackendFailure {
+    pub fn new(kind: KnowledgeBackendFailureKind) -> Self {
+        Self {
+            kind,
+            http_status: None,
+            remote_code: None,
+            request_id: None,
+        }
+    }
+    pub fn with_remote_context(mut self, status: u16, code: &str, request_id: &str) -> Self {
+        self.http_status = Some(status);
+        self.remote_code = Self::allowed_code(code).then(|| code.to_owned());
+        self.request_id = Self::allowed_request_id(request_id).then(|| request_id.to_owned());
+        self
+    }
+    fn allowed_code(code: &str) -> bool {
+        matches!(
+            code,
+            "authentication_required"
+                | "scope_denied"
+                | "resource_unavailable"
+                | "index_not_ready"
+                | "citation_mismatch"
+                | "invalid_request"
+                | "capacity_exceeded"
+                | "model_unavailable"
+                | "backend_unavailable"
+                | "deadline_exceeded"
+        )
+    }
+    fn allowed_request_id(id: &str) -> bool {
+        !id.is_empty()
+            && id.len() <= 64
+            && id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+    }
+    pub fn reason_code(&self) -> KnowledgeReasonCode {
+        use KnowledgeBackendFailureKind::*;
+        match self.kind {
+            CredentialMissing | Authentication => KnowledgeReasonCode::BackendCredentialMissing,
+            ScopeDenied => KnowledgeReasonCode::BackendTrustBlocked,
+            Timeout => KnowledgeReasonCode::BackendTimeout,
+            ResponseLimit => KnowledgeReasonCode::BackendResponseLimitExceeded,
+            _ => KnowledgeReasonCode::BackendFailed,
+        }
+    }
+}
+impl fmt::Debug for KnowledgeBackendFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KnowledgeBackendFailure")
+            .field("kind", &self.kind)
+            .field("http_status", &self.http_status)
+            .field(
+                "remote_code",
+                &self
+                    .remote_code
+                    .as_deref()
+                    .filter(|s| Self::allowed_code(s)),
+            )
+            .field(
+                "request_id",
+                &self
+                    .request_id
+                    .as_deref()
+                    .filter(|s| Self::allowed_request_id(s)),
+            )
+            .finish()
+    }
+}
+impl fmt::Display for KnowledgeBackendFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self, f)
+    }
+}
+impl std::error::Error for KnowledgeBackendFailure {}

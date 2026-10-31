@@ -46,6 +46,7 @@ pub enum ExternalSourceKind {
     Channel,
     Hook,
     Registry,
+    Knowledge,
 }
 
 impl ExternalSourceKind {
@@ -57,6 +58,7 @@ impl ExternalSourceKind {
             Self::Channel => "channel",
             Self::Hook => "hook",
             Self::Registry => "registry",
+            Self::Knowledge => "knowledge",
         }
     }
 }

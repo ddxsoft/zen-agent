@@ -8,6 +8,13 @@ use zen_agent_domain::{
     KnowledgeRequestScope, KnowledgeSearchResult, KnowledgeStaticValidationError,
 };
 
+/// Deadline for this fetch operation; existing adapters retain their fetch implementation.
+#[derive(Debug, Clone)]
+pub struct KnowledgeFetchRequest {
+    pub reference: KnowledgeReference,
+    pub deadline: time::OffsetDateTime,
+}
+
 #[async_trait]
 pub trait KnowledgeRetrieverPort: Send + Sync {
     async fn capabilities(&self) -> Result<KnowledgeBackendCapabilities>;
@@ -15,6 +22,13 @@ pub trait KnowledgeRetrieverPort: Send + Sync {
     async fn search(&self, query: KnowledgeQuery) -> Result<KnowledgeSearchResult>;
 
     async fn fetch(&self, reference: KnowledgeReference) -> Result<Option<KnowledgeDocument>>;
+
+    async fn fetch_with_request(
+        &self,
+        request: KnowledgeFetchRequest,
+    ) -> Result<Option<KnowledgeDocument>> {
+        self.fetch(request.reference).await
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

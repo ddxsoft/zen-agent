@@ -74,8 +74,8 @@ mod workspace_reduction_policy_store;
 use zen_agent_domain::WorkspaceId;
 
 pub use knowledge::{
-    KnowledgeBackendRegistryPort, KnowledgeDescriptorLookup, KnowledgeRetrieverLookup,
-    KnowledgeRetrieverPort,
+    KnowledgeBackendRegistryPort, KnowledgeDescriptorLookup, KnowledgeFetchRequest,
+    KnowledgeRetrieverLookup, KnowledgeRetrieverPort,
 };
 pub use knowledge_check_store::{
     KnowledgeBackendCheckPort, KnowledgeCheckEvidence, KnowledgeCheckLatencyBucket,
