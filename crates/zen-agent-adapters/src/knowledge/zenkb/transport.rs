@@ -240,7 +240,10 @@ impl ZenKbTransport {
         self.json(Method::POST, "citations/resolve", None, Some(&body), budget)
             .await
     }
-    async fn authorized_client(&self, budget: RequestBudget) -> Result<(Client, HeaderValue)> {
+    pub(crate) async fn check_authorization(&self, budget: RequestBudget) -> Result<()> {
+        budget.run(self.authorization_metadata()).await
+    }
+    async fn authorization_metadata(&self) -> Result<()> {
         if !self.config.policy.enabled {
             return Err(failure(Kind::ScopeDenied));
         }
@@ -286,6 +289,13 @@ impl ZenKbTransport {
         {
             return Err(failure(Kind::ScopeDenied));
         }
+        Ok(())
+    }
+    async fn authorized_client(&self, budget: RequestBudget) -> Result<(Client, HeaderValue)> {
+        self.check_authorization(budget).await?;
+        let lookup = CredentialLookupRequest {
+            credential_ref: self.config.credential_ref.clone(),
+        };
         let secret = self
             .credentials
             .resolve_secret(lookup)

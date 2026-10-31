@@ -275,6 +275,16 @@ impl KnowledgeService {
                     selected.push(id);
                 }
             }
+            for id in &selected {
+                let descriptor = self.tool_descriptor(&scope, id).await?;
+                if descriptor.adapter_kind.as_str() == "zenkb_http"
+                    && !context
+                        .sandbox_profile
+                        .allows(zen_agent_domain::SandboxCapability::Network)
+                {
+                    return Err(tool_error("knowledge.scope_denied"));
+                }
+            }
             // Empty selection must not let the coordinator reselect unsupported backends.
             let scope = KnowledgeRequestScope::from_trusted_context(
                 scope.workspace_id().clone(),
@@ -320,6 +330,13 @@ impl KnowledgeService {
             let d = self.tool_descriptor(&scope, &reference.backend_id).await?;
             if !tool_backend_supported(&d) {
                 return Err(tool_error("knowledge.backend_unsupported"));
+            }
+            if d.adapter_kind.as_str() == "zenkb_http"
+                && !context
+                    .sandbox_profile
+                    .allows(zen_agent_domain::SandboxCapability::Network)
+            {
+                return Err(tool_error("knowledge.scope_denied"));
             }
             if !d.policy.enabled
                 || !self
@@ -429,10 +446,34 @@ impl KnowledgeService {
             return false;
         };
         for d in descriptors {
+            if d.adapter_kind.as_str() == "zenkb_http"
+                && context.is_some_and(|c| {
+                    !c.sandbox_profile
+                        .allows(zen_agent_domain::SandboxCapability::Network)
+                })
+            {
+                continue;
+            }
             if d.policy.enabled
                 && scope.allowed_backend_ids().contains(&d.backend_id)
                 && tool_backend_supported(&d)
-                && matches!(&d.location, KnowledgeBackendLocation::FilesystemRoot(path) if std::fs::canonicalize(path).ok().zip(std::fs::canonicalize(scope.authorization_root()).ok()).is_some_and(|(path, root)| path.starts_with(root)))
+                && match &d.location {
+                    KnowledgeBackendLocation::FilesystemRoot(path) => std::fs::canonicalize(path)
+                        .ok()
+                        .zip(std::fs::canonicalize(scope.authorization_root()).ok())
+                        .is_some_and(|(path, root)| path.starts_with(root)),
+                    KnowledgeBackendLocation::Endpoint(_) => match self
+                        .deps
+                        .registry
+                        .resolve_retriever(&scope, &d.backend_id)
+                        .await
+                    {
+                        Ok(zen_agent_ports::KnowledgeRetrieverLookup::Found(r)) => {
+                            r.capabilities().await.is_ok()
+                        }
+                        _ => false,
+                    },
+                }
                 && matches!(
                     self.deps
                         .registry
@@ -1041,11 +1082,18 @@ fn tool_remaining(
     left.try_into().map_err(|_| tool_error("knowledge.timeout"))
 }
 fn tool_backend_supported(d: &zen_agent_domain::KnowledgeBackendDescriptor) -> bool {
-    matches!(d.location, KnowledgeBackendLocation::FilesystemRoot(_))
+    let filesystem = matches!(d.location, KnowledgeBackendLocation::FilesystemRoot(_))
         && d.adapter_kind.as_str() == "filesystem"
         && !d.access_policy.allow_network
         && !d.access_policy.allow_local_process
-        && d.credential_refs.is_empty()
+        && d.credential_refs.is_empty();
+    let http = matches!(d.location, KnowledgeBackendLocation::Endpoint(_))
+        && d.adapter_kind.as_str() == "zenkb_http"
+        && d.access_policy.allow_network
+        && !d.access_policy.allow_local_process
+        && d.credential_refs.len() == 1
+        && d.trust_policy_id.is_some();
+    (filesystem || http)
         && d.capabilities.keyword
         && d.capabilities.fetch
         && d.capabilities.citations

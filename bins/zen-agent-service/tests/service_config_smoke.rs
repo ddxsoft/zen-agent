@@ -287,8 +287,13 @@ prompt_retrieval = "automatic"
         .await?,
     );
 
-    let knowledge =
-        zen_agent_service::config::load_service_knowledge_runtime(&config, check_store)?;
+    let knowledge = zen_agent_service::config::load_service_knowledge_runtime(
+        &config,
+        check_store.clone(),
+        std::sync::Arc::new(zen_agent_adapters::LocalCredentialPool::new(vec![])),
+        check_store,
+    )?
+    .deps;
 
     assert_eq!(
         knowledge

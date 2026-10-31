@@ -16,6 +16,15 @@ pub struct SandboxProfile {
 }
 
 impl SandboxProfile {
+    pub fn knowledge_configured() -> Self {
+        Self {
+            name: "KNOWLEDGE_CONFIGURED".to_owned(),
+            capabilities: vec![
+                SandboxCapability::FilesystemRead,
+                SandboxCapability::Network,
+            ],
+        }
+    }
     pub fn web_retrieval() -> Self {
         Self {
             name: "WEB_RETRIEVAL".to_owned(),

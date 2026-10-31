@@ -16,6 +16,7 @@ impl StaticSandboxProfileCatalog {
 impl SandboxProfileCatalogPort for StaticSandboxProfileCatalog {
     async fn get_sandbox_profile(&self, name: &str) -> Result<SandboxProfile> {
         match name {
+            "KNOWLEDGE_CONFIGURED" => Ok(SandboxProfile::knowledge_configured()),
             "WEB_RETRIEVAL" => Ok(SandboxProfile::web_retrieval()),
             "NO_EXTERNAL_ACCESS" => Ok(SandboxProfile::no_external_access()),
             "WORKSPACE_READ" => Ok(SandboxProfile::filesystem_read()),

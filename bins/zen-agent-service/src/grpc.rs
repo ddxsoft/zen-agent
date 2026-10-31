@@ -636,6 +636,7 @@ pub struct ControlPlaneGrpc {
     compatibility: CompatibilityAppService<StaticCompatibilityCatalog>,
     provider_state: SwitchableChatModel,
     provider_profiles: SqliteRuntimeStateStore,
+    zenkb_authorizations: zen_agent_adapters::ZenKbProfileAuthorizations,
     channel_delivery_ticker_enabled: bool,
     channel_delivery_worker_holder_id: String,
     latest_runtime_bootstrap: Arc<RwLock<BTreeMap<String, RuntimeBootstrapEvidence>>>,
@@ -804,10 +805,6 @@ impl ControlPlaneGrpc {
             (None, None) => SqliteRuntimeStateStore::connect(&config.database_url).await?,
             _ => anyhow::bail!("sandbox and approval profiles must be configured together"),
         };
-        let knowledge_deps = crate::config::load_service_knowledge_runtime(
-            config,
-            Arc::new(provider_profiles.clone()),
-        )?;
         seed_default_provider_profile(&provider_profiles, &initial_status).await?;
         seed_default_provider_trust_policy(&provider_profiles).await?;
         let provider_state = SwitchableChatModel::new(
@@ -922,6 +919,15 @@ impl ControlPlaneGrpc {
             Arc::new(provider_profiles.clone()),
             Arc::new(provider_profiles.clone()),
         )?);
+        let crate::config::ServiceKnowledgeRuntime {
+            deps: knowledge_deps,
+            zenkb_authorizations,
+        } = crate::config::load_service_knowledge_runtime(
+            config,
+            Arc::new(provider_profiles.clone()),
+            credential_pool.clone(),
+            Arc::new(provider_profiles.clone()),
+        )?;
         let http_client = Arc::new(McpHttpClient::new(
             mcp_report
                 .configs
@@ -1095,6 +1101,7 @@ impl ControlPlaneGrpc {
             compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),
             provider_state,
             provider_profiles,
+            zenkb_authorizations,
             channel_delivery_ticker_enabled: config.channel_delivery_ticker_enabled,
             channel_delivery_worker_holder_id: config.channel_delivery_worker_holder_id.clone(),
             latest_runtime_bootstrap: Arc::new(RwLock::new(BTreeMap::new())),
@@ -6229,12 +6236,17 @@ impl DiagnosticsControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<UpsertExternalSourceTrustPolicyRequest>,
     ) -> Result<tonic::Response<UpsertExternalSourceTrustPolicyReply>, tonic::Status> {
-        let policy = self.build_mcp_trust_policy(request.into_inner()).await?;
+        let request = request.into_inner();
+        let policy = if request.source_kind == "knowledge" {
+            crate::knowledge_policy::build_zenkb_trust_policy(request, &self.zenkb_authorizations)?
+        } else {
+            self.build_mcp_trust_policy(request).await?
+        };
         let policy = self
             .provider_profiles
             .upsert_trust_policy(policy)
             .await
-            .map_err(|_| tonic::Status::invalid_argument("mcp.trust.policy_invalid"))?;
+            .map_err(|_| tonic::Status::invalid_argument("external_source.trust.policy_invalid"))?;
         Ok(tonic::Response::new(UpsertExternalSourceTrustPolicyReply {
             policy: Some(map_external_source_trust_policy_snapshot(&policy)),
         }))

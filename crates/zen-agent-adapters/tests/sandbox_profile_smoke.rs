@@ -29,3 +29,20 @@ async fn p4_m4_sandbox_catalog_exposes_workspace_profiles() -> Result<()> {
     assert!(!shell.allows(SandboxCapability::Network));
     Ok(())
 }
+
+#[tokio::test]
+async fn configured_knowledge_declares_read_and_network_but_no_write_or_process() -> Result<()> {
+    let profile = StaticSandboxProfileCatalog::for_p4_m4()
+        .get_sandbox_profile("KNOWLEDGE_CONFIGURED")
+        .await?;
+    assert_eq!(
+        profile,
+        zen_agent_domain::SandboxProfile::knowledge_configured()
+    );
+    assert!(profile.allows(SandboxCapability::Network));
+    assert!(profile.allows(SandboxCapability::FilesystemRead));
+    assert!(!profile.allows(SandboxCapability::FilesystemWrite));
+    assert!(!profile.allows(SandboxCapability::LocalProcess));
+    assert!(!zen_agent_domain::SandboxProfile::filesystem_read().allows(SandboxCapability::Network));
+    Ok(())
+}

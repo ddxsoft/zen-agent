@@ -125,23 +125,59 @@ fn resolve_mobile_http(
     }))
 }
 
-struct ValidatedFilesystemKnowledgeHitPolicy;
+struct ConfiguredKnowledgeHitPolicy {
+    authorizations: zen_agent_adapters::ZenKbProfileAuthorizations,
+}
+impl ConfiguredKnowledgeHitPolicy {
+    fn decision(
+        &self,
+        d: &KnowledgeBackendDescriptor,
+        r: &zen_agent_domain::KnowledgeReference,
+    ) -> KnowledgeHitPolicyDecision {
+        if d.adapter_kind.as_str() == "filesystem" {
+            return validated_filesystem_hit_decision(d);
+        }
+        let valid=self.authorizations.get(&d.backend_id).is_some_and(|a| {
+            d.adapter_kind.as_str()=="zenkb_http"
+            && r.backend_id==d.backend_id
+            && a.collection_ids.iter().any(|id|id.to_string()==r.source_id.as_str())
+            && matches!(&d.location,KnowledgeBackendLocation::Endpoint(uri) if uri.as_str()==a.endpoint.as_str())
+            && d.access_policy.allow_network && !d.access_policy.allow_local_process
+            && d.credential_refs==[a.credential_ref.clone()]
+            && d.trust_policy_id.as_ref()==Some(&a.trust_policy_ref)
+            && d.capabilities.fetch && d.capabilities.citations
+            && d.capabilities.max_query_bytes<=a.max_query_bytes
+            && d.capabilities.max_top_k<=a.max_top_k
+            && d.capabilities.max_result_count<=a.max_result_count
+            && d.capabilities.max_result_bytes<=a.max_result_bytes
+        });
+        if valid {
+            KnowledgeHitPolicyDecision::Allow {
+                trust_tier: KnowledgeTrustTier::Unverified,
+            }
+        } else {
+            KnowledgeHitPolicyDecision::Block {
+                reason_code: KnowledgeReasonCode::BackendTrustBlocked,
+            }
+        }
+    }
+}
 
-impl KnowledgeHitPolicy for ValidatedFilesystemKnowledgeHitPolicy {
+impl KnowledgeHitPolicy for ConfiguredKnowledgeHitPolicy {
     fn authorize_reference(
         &self,
         descriptor: &KnowledgeBackendDescriptor,
-        _reference: &zen_agent_domain::KnowledgeReference,
+        reference: &zen_agent_domain::KnowledgeReference,
     ) -> KnowledgeHitPolicyDecision {
-        validated_filesystem_hit_decision(descriptor)
+        self.decision(descriptor, reference)
     }
 
     fn evaluate(
         &self,
         descriptor: &KnowledgeBackendDescriptor,
-        _hit: &KnowledgeHit,
+        hit: &KnowledgeHit,
     ) -> KnowledgeHitPolicyDecision {
-        validated_filesystem_hit_decision(descriptor)
+        self.decision(descriptor, &hit.citation.reference)
     }
 }
 
@@ -167,13 +203,21 @@ fn validated_filesystem_hit_decision(
     }
 }
 
+pub struct ServiceKnowledgeRuntime {
+    pub deps: RuntimeKnowledgeDeps,
+    pub zenkb_authorizations: zen_agent_adapters::ZenKbProfileAuthorizations,
+}
 pub fn load_service_knowledge_runtime(
     config: &ResolvedServiceConfig,
     check_store: Arc<dyn KnowledgeCheckStorePort>,
-) -> Result<RuntimeKnowledgeDeps> {
-    let report = zen_agent_adapters::load_knowledge_backend_configs(
+    credentials: Arc<dyn zen_agent_ports::CredentialPoolPort>,
+    trust_store: Arc<dyn zen_agent_ports::ExternalSourceTrustPolicyStorePort>,
+) -> Result<ServiceKnowledgeRuntime> {
+    let report = zen_agent_adapters::load_knowledge_backend_configs_with_dependencies(
         &config.profile_dir,
         &config.workspace_root,
+        credentials,
+        trust_store,
     )?;
     let registry: Arc<dyn zen_agent_ports::KnowledgeBackendRegistryPort> =
         Arc::new(zen_agent_adapters::StaticKnowledgeBackendRegistry::new(
@@ -182,7 +226,9 @@ pub fn load_service_knowledge_runtime(
         ));
     let coordinator = Arc::new(KnowledgeCoordinator::new(
         registry.clone(),
-        Arc::new(ValidatedFilesystemKnowledgeHitPolicy),
+        Arc::new(ConfiguredKnowledgeHitPolicy {
+            authorizations: report.zenkb_authorizations.clone(),
+        }),
     ));
     let catalog = KnowledgeOperatorCatalogInput {
         sources: report
@@ -203,14 +249,18 @@ pub fn load_service_knowledge_runtime(
             .collect(),
         validation_errors: report.validation_errors,
     };
-    RuntimeKnowledgeDeps::new(registry, coordinator, report.allowed_backend_ids)?
+    let deps = RuntimeKnowledgeDeps::new(registry, coordinator, report.allowed_backend_ids)?
         .with_operator_deps(RuntimeKnowledgeOperatorDeps {
             checker: report.checker,
             check_store,
             catalog: Arc::new(catalog),
             workspace_id: zen_agent_app::build_bootstrap_workspace(),
             authorization_root: std::fs::canonicalize(&config.workspace_root)?,
-        })
+        })?;
+    Ok(ServiceKnowledgeRuntime {
+        deps,
+        zenkb_authorizations: report.zenkb_authorizations,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2221,5 +2271,72 @@ mod channel_delivery_ticker_config_tests {
         assert_eq!(default_channel_stream_update_interval_ms(), 1_500);
         assert_eq!(default_channel_stream_min_chars_delta(), 48);
         assert_eq!(default_channel_stream_edit_failure_threshold(), 2);
+    }
+}
+
+#[cfg(test)]
+mod zenkb_hit_policy_tests {
+    use super::*;
+    use zen_agent_domain::*;
+    #[tokio::test]
+    async fn http_hit_policy_uses_profile_anchor_and_unverified_tier() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let profile = temp.path().join("profile");
+        std::fs::create_dir_all(profile.join("knowledge"))?;
+        std::fs::write(
+            profile.join("knowledge/kb.toml"),
+            include_str!("../../../examples/knowledge/zenkb.toml"),
+        )?;
+        let store = Arc::new(
+            zen_agent_adapters::SqliteRuntimeStateStore::connect(&format!(
+                "sqlite://{}?mode=rwc",
+                temp.path().join("trust.sqlite").display()
+            ))
+            .await?,
+        );
+        let report = zen_agent_adapters::load_knowledge_backend_configs_with_dependencies(
+            &profile,
+            temp.path(),
+            Arc::new(zen_agent_adapters::LocalCredentialPool::new(vec![])),
+            store,
+        )?;
+        let d = report.registrations[0].descriptor.clone();
+        let a = report.zenkb_authorizations.values().next().unwrap();
+        let r = KnowledgeReference {
+            backend_id: d.backend_id.clone(),
+            source_id: KnowledgeSourceId::new(a.collection_ids[0].to_string())?,
+            document_id: KnowledgeDocumentId::new("doc")?,
+            chunk_id: None,
+            uri: None,
+            content_digest: None,
+        };
+        let policy = ConfiguredKnowledgeHitPolicy {
+            authorizations: report.zenkb_authorizations,
+        };
+        assert_eq!(
+            policy.authorize_reference(&d, &r),
+            KnowledgeHitPolicyDecision::Allow {
+                trust_tier: KnowledgeTrustTier::Unverified
+            }
+        );
+        for mode in 0..5 {
+            let mut changed = d.clone();
+            match mode {
+                0 => {
+                    changed.location = KnowledgeBackendLocation::Endpoint(KnowledgeUri::new(
+                        "http://127.0.0.1:9999/api/v1",
+                    )?)
+                }
+                1 => changed.credential_refs.clear(),
+                2 => changed.trust_policy_id = None,
+                3 => changed.access_policy.allow_local_process = true,
+                _ => changed.capabilities.max_top_k = 21,
+            };
+            assert!(matches!(
+                policy.authorize_reference(&changed, &r),
+                KnowledgeHitPolicyDecision::Block { .. }
+            ));
+        }
+        Ok(())
     }
 }

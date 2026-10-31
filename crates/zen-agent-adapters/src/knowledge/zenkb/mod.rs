@@ -48,6 +48,12 @@ impl ZenKbKnowledgeRetriever {
         })
     }
     pub async fn capabilities(&self) -> Result<KnowledgeBackendCapabilities> {
+        // Current permission readiness without reading a secret, DNS or HTTP.
+        self.transport
+            .check_authorization(transport::RequestBudget::new(
+                time::OffsetDateTime::now_utc() + time::Duration::seconds(5),
+            )?)
+            .await?;
         KnowledgeBackendCapabilities::new(
             true,
             true,

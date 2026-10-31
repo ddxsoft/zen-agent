@@ -8,6 +8,7 @@ pub mod http;
 pub mod integration_test;
 pub mod knowledge_feedback;
 mod knowledge_feedback_rpc;
+pub mod knowledge_policy;
 #[doc(hidden)]
 pub mod m6_approval_count;
 pub mod memory_retrieval;
