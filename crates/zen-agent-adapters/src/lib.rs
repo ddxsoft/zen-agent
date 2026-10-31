@@ -104,13 +104,15 @@ pub use filesystem_broker::FilesystemWorkspaceOutputBroker;
 #[cfg(feature = "full")]
 pub use knowledge::{
     filesystem_knowledge_capabilities, filesystem_knowledge_registration,
-    load_knowledge_backend_configs, validate_zenkb_contract_version, EmptyKnowledgeBackendRegistry,
+    load_knowledge_backend_configs, load_knowledge_credential_definitions, parse_zenkb_configs,
+    validate_zenkb_contract_version, validate_zenkb_endpoint, EmptyKnowledgeBackendRegistry,
     FilesystemKnowledgeBackendChecker, FilesystemKnowledgeRetriever,
     KnowledgeBackendCheckRegistration, KnowledgeBackendRegistration, KnowledgeConfigLoadReport,
-    KnowledgeConfigSourceEvidence, StaticKnowledgeBackendChecker, StaticKnowledgeBackendRegistry,
-    ZenKbCapabilities, ZenKbCapabilityState, ZenKbCitation, ZenKbCollection, ZenKbCollectionPage,
-    ZenKbCollectionState, ZenKbErrorCode, ZenKbErrorDetail, ZenKbErrorEnvelope, ZenKbLocator,
-    ZenKbNeighbor, ZenKbRankingMethod, ZenKbResolveResponse, ZenKbSearchFilters, ZenKbSearchHit,
+    KnowledgeConfigSourceEvidence, ParsedZenKbConfigs, StaticKnowledgeBackendChecker,
+    StaticKnowledgeBackendRegistry, ValidatedZenKbConfig, ZenKbCapabilities, ZenKbCapabilityState,
+    ZenKbCitation, ZenKbCollection, ZenKbCollectionPage, ZenKbCollectionState, ZenKbErrorCode,
+    ZenKbErrorDetail, ZenKbErrorEnvelope, ZenKbLocator, ZenKbNeighbor, ZenKbProfileAuthorizations,
+    ZenKbRankingMethod, ZenKbResolveResponse, ZenKbSearchFilters, ZenKbSearchHit,
     ZenKbSearchRequest, ZenKbSearchResponse, ZenKbSearchStatus, ZenKbWarning,
 };
 #[cfg(feature = "full")]

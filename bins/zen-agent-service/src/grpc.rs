@@ -12290,6 +12290,10 @@ pub fn map_local_ecosystem_snapshot_for_test(
 #[path = "web_credential_tests.rs"]
 mod v0221_web_credentials;
 
+#[cfg(test)]
+#[path = "zenkb_credential_tests.rs"]
+mod m4_zenkb_credentials;
+
 fn credential_pool_from_config(
     config: &ResolvedServiceConfig,
     mcp_configs: &[McpServerConfig],
@@ -12347,12 +12351,41 @@ fn credential_pool_from_config(
             "TAVILY_API_KEY",
         ));
     }
-    let pool = LocalCredentialPool::new(definitions);
-    if let Some(web) = config.web_retrieval.as_ref().filter(|web| web.enabled) {
-        pool.with_provider_env_api_key(CredentialReference::new(web.credential_ref.clone())?)
-    } else {
-        Ok(pool)
+    let knowledge_definitions =
+        zen_agent_adapters::load_knowledge_credential_definitions(&config.profile_dir)?;
+    let knowledge_refs = knowledge_definitions
+        .iter()
+        .map(|d| d.credential_ref.clone())
+        .collect::<Vec<_>>();
+    for definition in knowledge_definitions {
+        if definitions
+            .iter()
+            .any(|d| d.credential_ref == definition.credential_ref)
+            || mcp_configs.iter().any(|mcp| {
+                mcp.oauth_registration.is_some()
+                    && definition.credential_ref.as_str() == format!("mcp.oauth.{}", mcp.server_id)
+            })
+        {
+            anyhow::bail!("knowledge.credential_reference_conflict");
+        }
+        definitions.push(definition);
     }
+    // Cross-source collisions must not select whichever definition happened to be first.
+    let mut unique_refs = std::collections::BTreeSet::new();
+    for definition in &definitions {
+        if !unique_refs.insert(definition.credential_ref.as_str()) {
+            anyhow::bail!("credential.reference_conflict");
+        }
+    }
+    let mut pool = LocalCredentialPool::new(definitions);
+    for reference in knowledge_refs {
+        pool = pool.with_knowledge_env_bearer_token(reference)?;
+    }
+    if let Some(web) = config.web_retrieval.as_ref().filter(|web| web.enabled) {
+        pool =
+            pool.with_provider_env_api_key(CredentialReference::new(web.credential_ref.clone())?)?;
+    }
+    Ok(pool)
 }
 
 fn map_mcp_runtime_diagnostics_snapshot(

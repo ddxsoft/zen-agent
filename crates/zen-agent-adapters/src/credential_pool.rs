@@ -112,6 +112,7 @@ impl CredentialDefinition {
 pub struct LocalCredentialPool {
     definitions: Vec<CredentialDefinition>,
     provider_env_api_key: Option<CredentialReference>,
+    knowledge_env_bearer_tokens: std::collections::BTreeSet<String>,
     mcp_authorization_store: Option<Arc<dyn McpAuthorizationStorePort>>,
     mcp_oauth_token_store: Option<Arc<dyn McpOAuthTokenStorePort>>,
 }
@@ -142,6 +143,30 @@ impl LocalCredentialPool {
         Ok(self)
     }
 
+    /// Opt in one unique Knowledge/Env/BearerToken definition; all other scopes retain their rules.
+    pub fn with_knowledge_env_bearer_token(
+        mut self,
+        reference: CredentialReference,
+    ) -> Result<Self> {
+        let mut matches = self
+            .definitions
+            .iter()
+            .filter(|d| d.credential_ref == reference);
+        let valid = matches.next().is_some_and(|d| {
+            d.scope == CredentialScope::Knowledge
+                && d.source == CredentialSource::Env
+                && d.kind == CredentialKind::BearerToken
+                && !d.disabled
+                && d.env_key.as_ref().is_some_and(|key| !key.is_empty())
+        });
+        if !valid || matches.next().is_some() {
+            bail!("credential.knowledge_env_reference_rejected");
+        }
+        self.knowledge_env_bearer_tokens
+            .insert(reference.as_str().to_owned());
+        Ok(self)
+    }
+
     pub fn empty() -> Self {
         Self::default()
     }
@@ -150,6 +175,7 @@ impl LocalCredentialPool {
         Self {
             definitions,
             provider_env_api_key: None,
+            knowledge_env_bearer_tokens: Default::default(),
             mcp_authorization_store: None,
             mcp_oauth_token_store: None,
         }
@@ -163,6 +189,7 @@ impl LocalCredentialPool {
         Self {
             definitions,
             provider_env_api_key: None,
+            knowledge_env_bearer_tokens: Default::default(),
             mcp_authorization_store: Some(mcp_authorization_store),
             mcp_oauth_token_store: Some(mcp_oauth_token_store),
         }
@@ -262,6 +289,9 @@ impl CredentialPoolPort for LocalCredentialPool {
 
         if definition.scope != CredentialScope::Mcp
             && self.provider_env_api_key.as_ref() != Some(&credential_ref)
+            && !self
+                .knowledge_env_bearer_tokens
+                .contains(credential_ref.as_str())
         {
             bail!(
                 "mcp.operator.credential.missing: {}",
