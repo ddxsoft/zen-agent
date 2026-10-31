@@ -960,7 +960,7 @@ impl ToolService {
             task_id: "readiness".into(),
             authorization_root: session.authorization_root.clone(),
             working_directory: session.working_directory.clone(),
-            sandbox_profile: zen_agent_domain::SandboxProfile::filesystem_read(),
+            sandbox_profile: zen_agent_domain::SandboxProfile::knowledge_configured(),
         };
         let (web, knowledge) = self
             .deps

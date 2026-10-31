@@ -30,6 +30,9 @@ impl KnowledgeLatencyBucket {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct KnowledgeBackendDiagnostic {
+    pub adapter_kind: zen_agent_domain::KnowledgeAdapterKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backend_request_id: Option<String>,
     pub backend_id: KnowledgeBackendId,
     pub state: KnowledgeSearchState,
     pub reason_code: KnowledgeReasonCode,

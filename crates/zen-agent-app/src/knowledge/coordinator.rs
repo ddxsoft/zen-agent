@@ -71,6 +71,7 @@ struct ResolvedBackend {
 }
 
 struct BackendOutcome {
+    backend_request_id: Option<String>,
     descriptor: KnowledgeBackendDescriptor,
     state: KnowledgeSearchState,
     reason_code: KnowledgeReasonCode,
@@ -158,6 +159,7 @@ impl KnowledgeCoordinator {
                                 ));
                             }
                             outcomes.push(BackendOutcome {
+                                backend_request_id: None,
                                 descriptor: descriptor.clone(),
                                 state: KnowledgeSearchState::Timeout,
                                 reason_code: KnowledgeReasonCode::BackendTimeout,
@@ -316,6 +318,7 @@ async fn run_backend(backend: ResolvedBackend) -> BackendOutcome {
             );
             let candidate_count = if retain_hits { result.hits.len() } else { 0 };
             BackendOutcome {
+                backend_request_id: result.diagnostics.backend_request_id,
                 descriptor,
                 state,
                 reason_code,
@@ -324,7 +327,15 @@ async fn run_backend(backend: ResolvedBackend) -> BackendOutcome {
                 elapsed: started.elapsed(),
             }
         }
-        Err(error) => failed_outcome(descriptor, classify_error(&error), started.elapsed()),
+        Err(error) => {
+            let mut outcome = failed_outcome(descriptor, classify_error(&error), started.elapsed());
+            outcome.backend_request_id = error
+                .downcast_ref::<zen_agent_domain::KnowledgeBackendFailure>()
+                .and_then(|f| f.request_id.as_ref())
+                .filter(|s| zen_agent_domain::KnowledgeBackendFailure::allowed_request_id(s))
+                .cloned();
+            outcome
+        }
     }
 }
 
@@ -341,6 +352,8 @@ fn fold_outcomes(
     let mut backend_diagnostics = outcomes
         .iter()
         .map(|outcome| KnowledgeBackendDiagnostic {
+            adapter_kind: outcome.descriptor.adapter_kind.clone(),
+            backend_request_id: outcome.backend_request_id.clone(),
             backend_id: outcome.descriptor.backend_id.clone(),
             state: outcome.state,
             reason_code: outcome.reason_code,
@@ -469,6 +482,7 @@ fn failed_outcome(
     elapsed: Duration,
 ) -> BackendOutcome {
     BackendOutcome {
+        backend_request_id: None,
         descriptor,
         state: if reason_code == KnowledgeReasonCode::BackendTimeout {
             KnowledgeSearchState::Timeout

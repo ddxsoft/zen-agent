@@ -63,6 +63,7 @@ fn sample_result() -> Result<KnowledgeSearchResult> {
     KnowledgeSearchResult::new(
         vec![sample_hit()?],
         KnowledgeSearchDiagnostics {
+            backend_request_id: None,
             state: KnowledgeSearchState::Ready,
             reason_code: KnowledgeReasonCode::SearchReady,
             message: None,

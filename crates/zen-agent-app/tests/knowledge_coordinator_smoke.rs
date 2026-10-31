@@ -226,6 +226,7 @@ fn result(state: KnowledgeSearchState, hits: Vec<KnowledgeHit>) -> KnowledgeSear
     KnowledgeSearchResult::new(
         hits.clone(),
         KnowledgeSearchDiagnostics {
+            backend_request_id: None,
             state,
             reason_code,
             message: None,

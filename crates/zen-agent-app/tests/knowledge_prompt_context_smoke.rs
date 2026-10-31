@@ -134,6 +134,7 @@ fn result_with_excerpt(excerpt: &str) -> KnowledgeSearchResult {
     KnowledgeSearchResult::new(
         vec![hit],
         KnowledgeSearchDiagnostics {
+            backend_request_id: None,
             state: KnowledgeSearchState::Ready,
             reason_code: KnowledgeReasonCode::SearchReady,
             message: None,

@@ -84,7 +84,7 @@ impl RetrievalRuntime {
         let work = async {
             let scope = RetrievalScope::from_context(context)?;
             let reference = self.references.resolve(&scope, &input.reference_id, now)?;
-            let doc = self
+            let (doc, adapter_kind) = self
                 .knowledge
                 .fetch_for_tool(context, reference, deadline)
                 .await?;
@@ -92,7 +92,7 @@ impl RetrievalRuntime {
                 .guard(context)
                 .document(doc, deadline, cancellation)
                 .await?;
-            let value = guarded.project(input.max_bytes, input.max_output_bytes)?;
+            let value = guarded.project(input.max_bytes, input.max_output_bytes, &adapter_kind)?;
             ensure_active(deadline, cancellation)?;
             Ok(value)
         };

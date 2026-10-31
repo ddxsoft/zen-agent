@@ -518,6 +518,8 @@ impl RetrievalToolRuntime for RetrievalRuntime {
         };
         let remaining: std::time::Duration = (deadline - now).try_into().unwrap_or_default();
         let outcome = tokio::select! { biased; _=cancel.cancelled()=>Err(RetrievalError::new("retrieval.cancelled")), result=tokio::time::timeout(remaining, work)=>result.unwrap_or_else(|_|Err(RetrievalError::new("web.timeout"))) };
+        let knowledge_failure = outcome.as_ref().err().and_then(|e| e.knowledge_backend()).map(|(id, kind, request_id)|
+            serde_json::json!({"backend_id":id,"adapter_kind":kind,"backend_request_id":request_id}));
         let mut result=match outcome {
             Ok(mut value) if value["state"] == "failed" => {
                 let code = if value["guard_blocked_count"].as_u64().unwrap_or(0)>0 { "retrieval.content_blocked" } else { "web.extract_failed" };
@@ -526,7 +528,7 @@ impl RetrievalToolRuntime for RetrievalRuntime {
                 ToolExecutionResult::failed_with_evidence(code.to_owned(), value.to_string())
             }
             Ok(value) => ToolExecutionResult::succeeded(value.to_string()),
-            Err(error) => ToolExecutionResult::failed_with_evidence(error.reason_code().to_owned(), serde_json::json!({"state":"failed","reason_code":error.reason_code(),"dispatched":dispatched,"usage":{"budget_charged_credits":charged,"provider_reported_credits":error.credit_evidence().map(|c|c.1),"accounting":"conservative"},"retryable":error.retryable(),"retry_after_secs":error.retry_after_secs()}).to_string()),
+            Err(error) => ToolExecutionResult::failed_with_evidence(error.reason_code().to_owned(), serde_json::json!({"state":"failed","reason_code":error.reason_code(),"dispatched":dispatched,"usage":{"budget_charged_credits":charged,"provider_reported_credits":error.credit_evidence().map(|c|c.1),"accounting":"conservative"},"retryable":error.retryable(),"retry_after_secs":error.retry_after_secs(),"knowledge_backend":knowledge_failure}).to_string()),
         };
         if knowledge_dispatched {
             self.track_knowledge_outcome(

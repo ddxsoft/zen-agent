@@ -194,14 +194,27 @@ pub(crate) fn project_knowledge_search_with_guard(
     }
     Ok(PreparedKnowledgeProjection { value, lease })
 }
-fn fetch_value(d: &KnowledgeDocument, n: usize, output: bool) -> Value {
+fn fetch_value(
+    d: &KnowledgeDocument,
+    n: usize,
+    output: bool,
+    adapter_kind: Option<&KnowledgeAdapterKind>,
+) -> Value {
     let truncated = n < d.content.as_str().len();
-    json!({"state":if truncated{"partial"}else{"ready"},"citation":d.citation,"content":&d.content.as_str()[..n],"content_type":d.content_type,"freshness":d.freshness,"metadata":d.metadata,"returned_bytes":n,"content_truncated":truncated,"partial_reason":if output{Some("output_limit")}else if truncated{Some("content_limit")}else{None}})
+    json!({"adapter_kind":adapter_kind,"state":if truncated{"partial"}else{"ready"},"citation":d.citation,"content":&d.content.as_str()[..n],"content_type":d.content_type,"freshness":d.freshness,"metadata":d.metadata,"returned_bytes":n,"content_truncated":truncated,"partial_reason":if output{Some("output_limit")}else if truncated{Some("content_limit")}else{None}})
 }
 pub fn project_knowledge_fetch(
     document: &KnowledgeDocument,
     max_bytes: usize,
     budget: usize,
+) -> Result<Value, RetrievalError> {
+    project_knowledge_fetch_with_backend(document, max_bytes, budget, None)
+}
+pub(crate) fn project_knowledge_fetch_with_backend(
+    document: &KnowledgeDocument,
+    max_bytes: usize,
+    budget: usize,
+    adapter_kind: Option<&KnowledgeAdapterKind>,
 ) -> Result<Value, RetrievalError> {
     validate_output_bytes(budget)?;
     if !(4..=32768).contains(&max_bytes) {
@@ -210,7 +223,7 @@ pub fn project_knowledge_fetch(
     validate_document(document)?;
     let text = document.content.as_str();
     let full = prefix(text, max_bytes);
-    let v = fetch_value(document, full, false);
+    let v = fetch_value(document, full, false, adapter_kind);
     if size(&v)? <= budget {
         return Ok(v);
     }
@@ -218,7 +231,7 @@ pub fn project_knowledge_fetch(
     while low < high {
         let mid = low + (high - low).div_ceil(2);
         let n = prefix(text, mid);
-        if size(&fetch_value(document, n, true))? <= budget {
+        if size(&fetch_value(document, n, true, adapter_kind))? <= budget {
             low = mid;
         } else {
             high = mid - 1;
@@ -228,7 +241,7 @@ pub fn project_knowledge_fetch(
     if n == 0 {
         return Err(small());
     }
-    let v = fetch_value(document, n, true);
+    let v = fetch_value(document, n, true, adapter_kind);
     if size(&v)? > budget {
         return Err(small());
     }

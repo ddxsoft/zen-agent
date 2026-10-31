@@ -305,6 +305,7 @@ fn timeout_result() -> Result<KnowledgeSearchResult> {
     KnowledgeSearchResult::new(
         Vec::new(),
         KnowledgeSearchDiagnostics {
+            backend_request_id: None,
             state: KnowledgeSearchState::Timeout,
             reason_code: KnowledgeReasonCode::BackendTimeout,
             message: None,
@@ -366,6 +367,7 @@ impl KnowledgeRetrieverPort for FilesystemKnowledgeRetriever {
         KnowledgeSearchResult::new(
             ranked.hits,
             KnowledgeSearchDiagnostics {
+                backend_request_id: None,
                 state,
                 reason_code,
                 message,

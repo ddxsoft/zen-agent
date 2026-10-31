@@ -1,0 +1,199 @@
+#![allow(dead_code)]
+#[path = "../../../zen-agent-adapters/tests/support/zenkb_http.rs"]
+pub mod http;
+use anyhow::Result;
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+use zen_agent_app::retrieval_test_support::KnowledgeToolHarness;
+use zen_agent_app::{
+    KnowledgeCoordinator, KnowledgeHitPolicy, KnowledgeHitPolicyDecision, KnowledgeTrustTier,
+    KnowledgeUseTracker, RuntimeBuilder, RuntimeKnowledgeDeps, ZenAgentApp,
+};
+use zen_agent_domain::*;
+use zen_agent_ports::*;
+pub const QUERY: &str = "QUERY_PRIVATE_ZK2048";
+struct Allow;
+impl KnowledgeHitPolicy for Allow {
+    fn evaluate(
+        &self,
+        d: &KnowledgeBackendDescriptor,
+        h: &KnowledgeHit,
+    ) -> KnowledgeHitPolicyDecision {
+        self.authorize_reference(d, &h.citation.reference)
+    }
+    fn authorize_reference(
+        &self,
+        d: &KnowledgeBackendDescriptor,
+        r: &KnowledgeReference,
+    ) -> KnowledgeHitPolicyDecision {
+        if d.backend_id == r.backend_id && d.adapter_kind.as_str() == "zenkb_http" {
+            KnowledgeHitPolicyDecision::Allow {
+                trust_tier: KnowledgeTrustTier::Unverified,
+            }
+        } else {
+            KnowledgeHitPolicyDecision::Block {
+                reason_code: KnowledgeReasonCode::BackendTrustBlocked,
+            }
+        }
+    }
+}
+#[derive(Clone, Default)]
+pub struct Script(pub Arc<Mutex<(usize, String, Vec<ChatCompletionRequest>)>>);
+#[async_trait::async_trait]
+impl ChatModelPort for Script {
+    fn cancellation_safety(&self) -> ExecutionCancellationSafety {
+        ExecutionCancellationSafety::Cooperative
+    }
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: "m4-script".into(),
+            model: "evidence-chain".into(),
+            streaming_state: "unsupported".into(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "supported".into(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: Some(131072),
+        }
+    }
+    fn max_context_units(&self) -> Option<u32> {
+        Some(131072)
+    }
+    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        let mut state = self.0.lock().unwrap();
+        let last = request
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == ModelMessageRole::Tool)
+            .map(|m| serde_json::from_str::<Value>(&m.content))
+            .transpose()?;
+        state.2.push(request);
+        let outcome = match state.0 {
+            0 => ChatCompletionOutcome::ToolCalls {
+                tool_calls: vec![ModelToolCall {
+                    tool_call_id: "m4-search".into(),
+                    tool_name: "knowledge.search".into(),
+                    arguments_json: json!({"query":QUERY,"backend_ids":["zenkb-local"],"top_k":1})
+                        .to_string(),
+                }],
+            },
+            1 => {
+                let payload = last.unwrap();
+                state.1 = payload["hits"][0]["reference_id"]
+                    .as_str()
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "search did not issue a handle: state={} reason={} hits={}",
+                            payload["state"],
+                            payload["reason_code"],
+                            payload["hits"].as_array().map_or(0, Vec::len)
+                        )
+                    })?
+                    .into();
+                ChatCompletionOutcome::ToolCalls {
+                    tool_calls: vec![ModelToolCall {
+                        tool_call_id: "m4-fetch".into(),
+                        tool_name: "knowledge.fetch".into(),
+                        arguments_json: json!({"reference_id":state.1}).to_string(),
+                    }],
+                }
+            }
+            _ => ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant(format!(
+                    "依据已读取旧版 [source: {}]。",
+                    state.1
+                )),
+            },
+        };
+        state.0 += 1;
+        Ok(ChatCompletionResult { outcome })
+    }
+}
+pub struct Fixture {
+    pub http: http::HttpCase,
+    pub app: ZenAgentApp,
+    pub harness: Arc<KnowledgeToolHarness>,
+    pub model: Script,
+    pub a: ToolExecutionContext,
+    pub b: ToolExecutionContext,
+}
+impl Fixture {
+    pub async fn start() -> Result<Self> {
+        let http = http::HttpCase::start().await?;
+        let p = http.profile_path().join("knowledge/kb.toml");
+        let text = std::fs::read_to_string(&p)?.replace(
+            "prompt_retrieval = \"automatic\"",
+            "prompt_retrieval = \"disabled\"",
+        );
+        std::fs::write(p, text)?;
+        let root = http.scope().authorization_root().to_path_buf();
+        let report = zen_agent_adapters::load_knowledge_backend_configs_with_dependencies(
+            &http.profile_path(),
+            &root,
+            http.credentials.clone(),
+            http.trust.clone(),
+        )?;
+        let registry = Arc::new(zen_agent_adapters::StaticKnowledgeBackendRegistry::new(
+            report.registrations,
+            report.validation_errors,
+        ));
+        let coordinator = Arc::new(KnowledgeCoordinator::new(registry.clone(), Arc::new(Allow)));
+        let deps = RuntimeKnowledgeDeps::new(registry, coordinator, report.allowed_backend_ids)?;
+        let tracker = Arc::new(KnowledgeUseTracker::new(http.trust.clone()));
+        tracker.set_enabled(true).await;
+        let model = Script::default();
+        let app = RuntimeBuilder::sqlite_defaults()
+            .with_database_url(format!(
+                "sqlite://{}?mode=rwc",
+                http.profile_path()
+                    .parent()
+                    .unwrap()
+                    .join("trust.sqlite")
+                    .display()
+            ))
+            .with_workspace_root(root)
+            .with_sqlite_runtime_state_store((*http.trust).clone())
+            .with_credential_pool(http.credentials.clone())
+            .with_knowledge_deps(deps)
+            .with_knowledge_use_tracker(tracker)
+            .build_with_chat_model(model.clone())
+            .await?;
+        let mut contexts = Vec::new();
+        for _ in 0..2 {
+            let s = app.session().start_session().await?;
+            contexts.push(ToolExecutionContext {
+                workspace_id: s.workspace_id,
+                session_id: s.session_id,
+                task_id: uuid::Uuid::new_v4().to_string(),
+                authorization_root: s.authorization_root,
+                working_directory: s.working_directory,
+                sandbox_profile: SandboxProfile::knowledge_configured(),
+            });
+        }
+        let harness = Arc::new(KnowledgeToolHarness::new(&app));
+        Ok(Self {
+            http,
+            app,
+            harness,
+            model,
+            a: contexts.remove(0),
+            b: contexts.remove(0),
+        })
+    }
+    pub async fn search(&self) -> Result<Value> {
+        let now = time::OffsetDateTime::now_utc();
+        Ok(self
+            .harness
+            .search_projected(
+                &self.a,
+                &json!({"query":QUERY}).to_string(),
+                self.http.deadline(),
+                &tokio_util::sync::CancellationToken::new(),
+                now,
+            )
+            .await?)
+    }
+    pub async fn close(self) -> Result<()> {
+        self.http.close().await
+    }
+}

@@ -91,8 +91,14 @@ impl GuardedDocument {
         &self,
         max: usize,
         budget: usize,
+        adapter_kind: &zen_agent_domain::KnowledgeAdapterKind,
     ) -> Result<serde_json::Value, RetrievalError> {
-        knowledge_projection::project_knowledge_fetch(&self.document, max, budget)
+        knowledge_projection::project_knowledge_fetch_with_backend(
+            &self.document,
+            max,
+            budget,
+            Some(adapter_kind),
+        )
     }
 }
 fn error(code: &'static str) -> RetrievalError {

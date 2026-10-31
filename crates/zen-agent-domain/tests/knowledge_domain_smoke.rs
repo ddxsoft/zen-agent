@@ -310,6 +310,7 @@ fn diagnostics(
     returned_count: usize,
 ) -> KnowledgeSearchDiagnostics {
     KnowledgeSearchDiagnostics {
+        backend_request_id: None,
         state,
         reason_code,
         message: None,

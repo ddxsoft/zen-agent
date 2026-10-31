@@ -121,6 +121,8 @@ pub(crate) fn map_search(
     let mut result = KnowledgeSearchResult {
         hits: prepared.iter().map(|(hit, _)| hit.clone()).collect(),
         diagnostics: KnowledgeSearchDiagnostics {
+            backend_request_id: KnowledgeBackendFailure::allowed_request_id(&response.request_id)
+                .then(|| response.request_id.clone()),
             state,
             reason_code,
             message: None,
@@ -188,9 +190,12 @@ pub(crate) fn validate_resolved(
         content: KnowledgeDocumentContent::new(response.text).map_err(|_| changed())?,
         content_type: Some(KnowledgeContentType::new("text/plain; charset=utf-8")?),
         freshness: KnowledgeFreshness { updated_at: None },
-        metadata: KnowledgeMetadata::try_from_iter([(
-            "superseded",
-            response.superseded.to_string(),
-        )])?,
+        metadata: KnowledgeMetadata::try_from_iter({
+            let mut fields = vec![("superseded", response.superseded.to_string())];
+            if KnowledgeBackendFailure::allowed_request_id(&response.request_id) {
+                fields.push(("backend_request_id", response.request_id));
+            }
+            fields
+        })?,
     })
 }

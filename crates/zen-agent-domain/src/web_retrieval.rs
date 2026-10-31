@@ -201,6 +201,11 @@ pub struct WebExtractResult {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetrievalError {
+    knowledge_backend: Option<(
+        crate::KnowledgeBackendId,
+        crate::KnowledgeAdapterKind,
+        Option<String>,
+    )>,
     reason_code: String,
     retryable: bool,
     dispatched: bool,
@@ -208,6 +213,30 @@ pub struct RetrievalError {
     credit_evidence: Option<(u32, u32)>,
 }
 impl RetrievalError {
+    pub fn with_knowledge_backend(
+        mut self,
+        id: crate::KnowledgeBackendId,
+        kind: crate::KnowledgeAdapterKind,
+        request_id: Option<&str>,
+    ) -> Self {
+        self.knowledge_backend = Some((
+            id,
+            kind,
+            request_id
+                .filter(|s| crate::KnowledgeBackendFailure::allowed_request_id(s))
+                .map(str::to_owned),
+        ));
+        self
+    }
+    pub fn knowledge_backend(
+        &self,
+    ) -> Option<&(
+        crate::KnowledgeBackendId,
+        crate::KnowledgeAdapterKind,
+        Option<String>,
+    )> {
+        self.knowledge_backend.as_ref()
+    }
     pub fn retry_after_secs(&self) -> Option<u32> {
         self.retry_after_secs
     }
@@ -225,6 +254,7 @@ impl RetrievalError {
     }
     pub fn new(code: &str) -> Self {
         Self {
+            knowledge_backend: None,
             reason_code: code.to_owned(),
             retryable: false,
             dispatched: false,

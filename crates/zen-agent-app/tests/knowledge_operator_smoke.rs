@@ -147,6 +147,7 @@ impl KnowledgeRetrieverPort for ZeroMatchRetriever {
         Ok(KnowledgeSearchResult::new(
             Vec::new(),
             KnowledgeSearchDiagnostics {
+                backend_request_id: None,
                 state: KnowledgeSearchState::ZeroMatch,
                 reason_code: KnowledgeReasonCode::SearchZeroMatch,
                 message: None,

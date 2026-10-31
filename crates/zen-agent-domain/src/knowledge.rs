@@ -491,6 +491,9 @@ pub enum KnowledgeSearchState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnowledgeSearchDiagnostics {
+    /// Safe correlation only; never a provider reference or response message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_request_id: Option<String>,
     pub state: KnowledgeSearchState,
     pub reason_code: KnowledgeReasonCode,
     pub message: Option<KnowledgeReasonMessage>,
@@ -696,6 +699,13 @@ impl KnowledgeSearchResult {
             return Err(anyhow!(
                 "knowledge search result exceeds {MAX_KNOWLEDGE_RESULT_BYTES} bytes"
             ));
+        }
+        if diagnostics
+            .backend_request_id
+            .as_deref()
+            .is_some_and(|s| !KnowledgeBackendFailure::allowed_request_id(s))
+        {
+            return Err(anyhow!("invalid knowledge correlation identifier"));
         }
         if diagnostics.returned_count != hits.len() {
             return Err(anyhow!(
@@ -923,7 +933,7 @@ impl KnowledgeBackendFailure {
                 | "deadline_exceeded"
         )
     }
-    fn allowed_request_id(id: &str) -> bool {
+    pub fn allowed_request_id(id: &str) -> bool {
         !id.is_empty()
             && id.len() <= 64
             && id

@@ -323,7 +323,13 @@ impl KnowledgeService {
         context: &zen_agent_ports::ToolExecutionContext,
         reference: zen_agent_domain::KnowledgeReference,
         deadline: OffsetDateTime,
-    ) -> Result<zen_agent_domain::KnowledgeDocument, zen_agent_domain::RetrievalError> {
+    ) -> Result<
+        (
+            zen_agent_domain::KnowledgeDocument,
+            zen_agent_domain::KnowledgeAdapterKind,
+        ),
+        zen_agent_domain::RetrievalError,
+    > {
         let deadline = deadline.min(OffsetDateTime::now_utc() + time::Duration::seconds(5));
         tokio::time::timeout(tool_remaining(deadline)?, async {
             let scope = self.tool_scope(context).await?;
@@ -357,23 +363,46 @@ impl KnowledgeService {
                 _ => return Err(tool_error("knowledge.backend_unavailable")),
             };
             let document = retriever
-                .fetch(reference.clone())
+                .fetch_with_request(zen_agent_ports::KnowledgeFetchRequest {
+                    reference: reference.clone(),
+                    deadline,
+                })
                 .await
                 .map_err(|e| {
-                    if e.downcast_ref::<zen_agent_domain::KnowledgeFetchError>()
-                        == Some(&zen_agent_domain::KnowledgeFetchError::ResourceChanged)
+                    use zen_agent_domain::{
+                        KnowledgeBackendFailure, KnowledgeBackendFailureKind as K,
+                        KnowledgeFetchError,
+                    };
+                    let reason = if e.downcast_ref::<KnowledgeFetchError>()
+                        == Some(&KnowledgeFetchError::ResourceChanged)
                     {
-                        tool_error("knowledge.resource_changed")
+                        "knowledge.resource_changed"
+                    } else if let Some(f) = e.downcast_ref::<KnowledgeBackendFailure>() {
+                        match f.kind {
+                            K::Timeout => "knowledge.timeout",
+                            K::ScopeDenied | K::Authentication | K::CredentialMissing => {
+                                "knowledge.scope_denied"
+                            }
+                            K::BindingUnavailable => "knowledge.reference_unavailable",
+                            K::ResponseLimit => "knowledge.backend_response_limit",
+                            _ => "knowledge.backend_unavailable",
+                        }
                     } else {
-                        tool_error("knowledge.backend_unavailable")
-                    }
+                        "knowledge.backend_unavailable"
+                    };
+                    tool_error(reason).with_knowledge_backend(
+                        d.backend_id.clone(),
+                        d.adapter_kind.clone(),
+                        e.downcast_ref::<KnowledgeBackendFailure>()
+                            .and_then(|f| f.request_id.as_deref()),
+                    )
                 })?
                 .ok_or_else(|| tool_error("knowledge.reference_unavailable"))?;
             if document.citation.reference != reference {
                 return Err(tool_error("knowledge.resource_changed"));
             }
             crate::retrieval::knowledge_projection::validate_document(&document)?;
-            Ok(document)
+            Ok((document, d.adapter_kind))
         })
         .await
         .map_err(|_| tool_error("knowledge.timeout"))?

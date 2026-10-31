@@ -27,6 +27,9 @@ pub(crate) struct RetrievalAuditEvidence {
     returned_bytes: usize,
     truncated: bool,
     reason_code: Option<String>,
+    state: Option<String>,
+    elapsed_millis: u64,
+    backends: Vec<Value>,
 }
 pub(crate) fn event_payload(
     tool: &zen_agent_domain::ToolCallRecord,
@@ -69,6 +72,38 @@ pub(crate) fn event_payload(
         .as_u64()
         .and_then(|n| u32::try_from(n).ok())
         .unwrap_or(0);
+    let knowledge = matches!(
+        tool.tool_name.as_str(),
+        "knowledge.search" | "knowledge.fetch"
+    );
+    // Only trusted execution results supply provenance. Model arguments never do.
+    let mut backends = value["diagnostics"]["backend_diagnostics"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if knowledge && tool.tool_name == "knowledge.fetch" {
+        if let Some(failure) = value.get("knowledge_backend").filter(|v| v.is_object()) {
+            backends.push(failure.clone());
+        } else if value["citation"]["reference"]["backend_id"].is_string() {
+            backends.push(json!({"backend_id":value["citation"]["reference"]["backend_id"],"adapter_kind":value["adapter_kind"].as_str().unwrap_or("knowledge"),"backend_request_id":if value["adapter_kind"] == "zenkb_http" {value["metadata"]["backend_request_id"].clone()} else {Value::Null}}));
+        }
+    }
+    let kinds = backends
+        .iter()
+        .filter_map(|v| v["adapter_kind"].as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    let knowledge_provider = if kinds.len() == 1 {
+        kinds.iter().next().copied().unwrap_or("knowledge")
+    } else if kinds.is_empty() {
+        "knowledge"
+    } else {
+        "mixed"
+    };
+    let request_id = if knowledge && backends.len() == 1 {
+        backends[0]["backend_request_id"].as_str()
+    } else {
+        value["provider_request_id"].as_str()
+    };
     let evidence = RetrievalAuditEvidence {
         provider: if web {
             "tavily"
@@ -80,28 +115,64 @@ pub(crate) fn event_payload(
         } else if tool.tool_name.starts_with("native.history.") {
             "local_history"
         } else {
-            "filesystem"
+            knowledge_provider
         }
         .into(),
         input_digest: format!("{:x}", Sha256::digest(&digest_bytes)),
-        dispatched: value["dispatched"].as_bool().unwrap_or(web && charged > 0),
+        dispatched: value["dispatched"].as_bool().unwrap_or(web && charged > 0)
+            || (knowledge
+                && backends
+                    .iter()
+                    .any(|b| b["backend_request_id"].as_str().is_some())),
         budget_charged_credits: charged,
         provider_reported_credits: value["usage"]["provider_reported_credits"]
             .as_u64()
             .and_then(|n| u32::try_from(n).ok()),
-        provider_request_id: value["provider_request_id"].as_str().map(|s| {
-            let mut n = s.len().min(128);
-            while !s.is_char_boundary(n) {
-                n -= 1;
-            }
-            s[..n].to_owned()
-        }),
+        provider_request_id: if knowledge {
+            request_id
+                .filter(|s| zen_agent_domain::KnowledgeBackendFailure::allowed_request_id(s))
+                .map(str::to_owned)
+        } else {
+            request_id.map(|s| {
+                let mut end = s.len().min(128);
+                while !s.is_char_boundary(end) {
+                    end -= 1;
+                }
+                s[..end].to_owned()
+            })
+        },
+        state: value["state"].as_str().map(str::to_owned),
+        elapsed_millis: u64::try_from(
+            (tool.updated_at - tool.created_at)
+                .whole_milliseconds()
+                .max(0),
+        )
+        .unwrap_or(u64::MAX),
+        backends: if knowledge { backends } else { Vec::new() },
         returned_bytes: output.map_or(0, str::len),
         truncated: value["truncated"].as_bool().unwrap_or(false)
             || value["content_truncated"].as_bool().unwrap_or(false),
         reason_code: value["reason_code"].as_str().map(str::to_owned),
     };
     let mut payload: Value = serde_json::from_str(&payload)?;
+    if knowledge {
+        // Runtime receipts retain metadata, not the model's question or evidence body.
+        if let Some(fields) = payload.as_object_mut() {
+            let has_output = fields.contains_key("output_json");
+            for key in [
+                "input_json",
+                "input_projection_json",
+                "output_json",
+                "output_projection_json",
+            ] {
+                fields.remove(key);
+            }
+            if has_output {
+                fields.insert("output_json".into(), json!(json!({"state":value["state"],"reason_code":value["reason_code"],"redacted":true,"returned_bytes":output.map_or(0,str::len)}).to_string()));
+                fields.insert("output_projection_json".into(), Value::Null);
+            }
+        }
+    }
     payload["retrieval_evidence"] = serde_json::to_value(evidence)?;
     Ok(payload.to_string())
 }
