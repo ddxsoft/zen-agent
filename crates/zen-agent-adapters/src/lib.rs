@@ -111,9 +111,10 @@ pub use knowledge::{
     KnowledgeConfigSourceEvidence, ParsedZenKbConfigs, StaticKnowledgeBackendChecker,
     StaticKnowledgeBackendRegistry, ValidatedZenKbConfig, ZenKbCapabilities, ZenKbCapabilityState,
     ZenKbCitation, ZenKbCollection, ZenKbCollectionPage, ZenKbCollectionState, ZenKbErrorCode,
-    ZenKbErrorDetail, ZenKbErrorEnvelope, ZenKbLocator, ZenKbNeighbor, ZenKbProfileAuthorizations,
-    ZenKbRankingMethod, ZenKbResolveResponse, ZenKbSearchFilters, ZenKbSearchHit,
-    ZenKbSearchRequest, ZenKbSearchResponse, ZenKbSearchStatus, ZenKbWarning,
+    ZenKbErrorDetail, ZenKbErrorEnvelope, ZenKbKnowledgeBackendChecker, ZenKbKnowledgeRetriever,
+    ZenKbLocator, ZenKbNeighbor, ZenKbProfileAuthorizations, ZenKbRankingMethod,
+    ZenKbResolveResponse, ZenKbSearchFilters, ZenKbSearchHit, ZenKbSearchRequest,
+    ZenKbSearchResponse, ZenKbSearchStatus, ZenKbTransport, ZenKbWarning,
 };
 #[cfg(feature = "full")]
 pub use llm::{AnthropicCompatibleChatModel, OpenAiCompatibleChatModel, StubChatModel};

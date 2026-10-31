@@ -31,3 +31,5 @@ pub use zenkb::{
     load_knowledge_credential_definitions, parse_zenkb_configs, validate_zenkb_endpoint,
     ParsedZenKbConfigs, ValidatedZenKbConfig, ZenKbProfileAuthorizations,
 };
+
+pub use zenkb::{ZenKbKnowledgeBackendChecker, ZenKbKnowledgeRetriever, ZenKbTransport};
