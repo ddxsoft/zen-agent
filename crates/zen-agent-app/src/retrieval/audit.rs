@@ -81,10 +81,12 @@ pub(crate) fn event_payload(
         .as_array()
         .cloned()
         .unwrap_or_default();
-    if knowledge && tool.tool_name == "knowledge.fetch" {
+    if knowledge {
         if let Some(failure) = value.get("knowledge_backend").filter(|v| v.is_object()) {
             backends.push(failure.clone());
-        } else if value["citation"]["reference"]["backend_id"].is_string() {
+        } else if tool.tool_name == "knowledge.fetch"
+            && value["citation"]["reference"]["backend_id"].is_string()
+        {
             backends.push(json!({"backend_id":value["citation"]["reference"]["backend_id"],"adapter_kind":value["adapter_kind"].as_str().unwrap_or("knowledge"),"backend_request_id":if value["adapter_kind"] == "zenkb_http" {value["metadata"]["backend_request_id"].clone()} else {Value::Null}}));
         }
     }

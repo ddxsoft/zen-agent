@@ -330,7 +330,28 @@ impl KnowledgeService {
                 },
             )
             .await
-            .map_err(|_| tool_error("knowledge.backend_unavailable"))
+            .map_err(|error| {
+                let failure = tool_error(crate::retrieval::contract::knowledge_failure_reason(
+                    error.reason_code,
+                ));
+                let backend = error.diagnostics.as_ref().and_then(|d| {
+                    d.backend_diagnostics.iter().find(|d| {
+                        error
+                            .backend_id
+                            .as_ref()
+                            .is_none_or(|id| id == &d.backend_id)
+                    })
+                });
+                if let Some(backend) = backend {
+                    failure.with_knowledge_backend(
+                        backend.backend_id.clone(),
+                        backend.adapter_kind.clone(),
+                        backend.backend_request_id.as_deref(),
+                    )
+                } else {
+                    failure
+                }
+            })
         })
         .await
         .map_err(|_| tool_error("knowledge.timeout"))?

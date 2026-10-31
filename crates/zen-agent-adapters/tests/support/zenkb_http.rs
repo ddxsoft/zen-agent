@@ -161,7 +161,8 @@ pub struct HttpCase {
     root: tempfile::TempDir,
     state: Arc<HttpState>,
     shutdown: CancellationToken,
-    server: JoinHandle<Result<()>>,
+    server: Option<JoinHandle<Result<()>>>,
+    address: std::net::SocketAddr,
     retriever: Arc<ZenKbKnowledgeRetriever>,
 }
 impl HttpCase {
@@ -222,21 +223,7 @@ impl HttpCase {
             count: AtomicUsize::new(0),
         });
         let shutdown = CancellationToken::new();
-        let server_state = state.clone();
-        let stop = shutdown.clone();
-        let server = tokio::spawn(async move {
-            let mut connections = JoinSet::new();
-            loop {
-                tokio::select! {
-                    _=stop.cancelled()=>break,
-                    accepted=listener.accept()=>{let (stream,_)=accepted?;let state=server_state.clone();connections.spawn(async move{let _=serve(stream,state).await;});},
-                    _=connections.join_next(),if !connections.is_empty()=>{}
-                }
-            }
-            connections.abort_all();
-            while connections.join_next().await.is_some() {}
-            Ok(())
-        });
+        let server = spawn_listener(listener, state.clone(), shutdown.clone());
         let retriever = Arc::new(ZenKbKnowledgeRetriever::new(
             config.clone(),
             workspace,
@@ -251,7 +238,8 @@ impl HttpCase {
             root,
             state,
             shutdown,
-            server,
+            server: Some(server),
+            address,
         })
     }
     pub fn transport(&self) -> ZenKbTransport {
@@ -366,10 +354,26 @@ impl HttpCase {
     pub fn resolve_fixture(&self) -> Value {
         resolve_fixture()
     }
-    pub async fn close(self) -> Result<()> {
+    pub async fn stop(&mut self) -> Result<()> {
         self.shutdown.cancel();
-        self.server.await??;
+        if let Some(server) = self.server.take() {
+            server.await??;
+        }
         Ok(())
+    }
+    pub async fn restart(&mut self) -> Result<()> {
+        anyhow::ensure!(self.server.is_none(), "fixture listener still running");
+        let listener = TcpListener::bind(self.address).await?;
+        self.shutdown = CancellationToken::new();
+        self.server = Some(spawn_listener(
+            listener,
+            self.state.clone(),
+            self.shutdown.clone(),
+        ));
+        Ok(())
+    }
+    pub async fn close(mut self) -> Result<()> {
+        self.stop().await
     }
 }
 pub fn trusted_policy(config: &ValidatedZenKbConfig) -> Result<ExternalSourceTrustPolicy> {
@@ -515,4 +519,24 @@ async fn serve(mut stream: TcpStream, state: Arc<HttpState>) -> Result<()> {
     }
     stream.shutdown().await?;
     Ok(())
+}
+
+fn spawn_listener(
+    listener: TcpListener,
+    server_state: Arc<HttpState>,
+    stop: CancellationToken,
+) -> JoinHandle<Result<()>> {
+    tokio::spawn(async move {
+        let mut connections = JoinSet::new();
+        loop {
+            tokio::select! {
+                _=stop.cancelled()=>break,
+                accepted=listener.accept()=>{let (stream,_)=accepted?;let state=server_state.clone();connections.spawn(async move{let _=serve(stream,state).await;});},
+                _=connections.join_next(),if !connections.is_empty()=>{}
+            }
+        }
+        connections.abort_all();
+        while connections.join_next().await.is_some() {}
+        Ok(())
+    })
 }

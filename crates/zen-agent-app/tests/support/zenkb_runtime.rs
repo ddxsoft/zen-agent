@@ -4,6 +4,7 @@ pub mod http;
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
+use zen_agent_adapters::{KnowledgeBackendRegistration, StaticKnowledgeBackendRegistry};
 use zen_agent_app::retrieval_test_support::KnowledgeToolHarness;
 use zen_agent_app::{
     KnowledgeCoordinator, KnowledgeHitPolicy, KnowledgeHitPolicyDecision, KnowledgeTrustTier,
@@ -26,9 +27,15 @@ impl KnowledgeHitPolicy for Allow {
         d: &KnowledgeBackendDescriptor,
         r: &KnowledgeReference,
     ) -> KnowledgeHitPolicyDecision {
-        if d.backend_id == r.backend_id && d.adapter_kind.as_str() == "zenkb_http" {
+        if d.backend_id == r.backend_id
+            && matches!(d.adapter_kind.as_str(), "zenkb_http" | "filesystem")
+        {
             KnowledgeHitPolicyDecision::Allow {
-                trust_tier: KnowledgeTrustTier::Unverified,
+                trust_tier: if d.adapter_kind.as_str() == "filesystem" {
+                    KnowledgeTrustTier::Reviewed
+                } else {
+                    KnowledgeTrustTier::Unverified
+                },
             }
         } else {
             KnowledgeHitPolicyDecision::Block {
@@ -73,8 +80,7 @@ impl ChatModelPort for Script {
                 tool_calls: vec![ModelToolCall {
                     tool_call_id: "m4-search".into(),
                     tool_name: "knowledge.search".into(),
-                    arguments_json: json!({"query":QUERY,"backend_ids":["zenkb-local"],"top_k":1})
-                        .to_string(),
+                    arguments_json: json!({"query":QUERY,"backend_ids":[],"top_k":1}).to_string(),
                 }],
             },
             1 => {
@@ -117,6 +123,8 @@ pub struct Fixture {
     pub model: Script,
     pub a: ToolExecutionContext,
     pub b: ToolExecutionContext,
+    pub registry: Arc<MutableRegistry>,
+    pub registrations: Vec<KnowledgeBackendRegistration>,
 }
 impl Fixture {
     pub async fn start() -> Result<Self> {
@@ -128,6 +136,22 @@ impl Fixture {
         tools: bool,
         guard: Option<Arc<dyn PromptGuardPort>>,
     ) -> Result<Self> {
+        Self::start_config(mode, required, tools, guard, false, None).await
+    }
+    pub async fn start_mixed(required: bool, tools: bool) -> Result<Self> {
+        Self::start_config("disabled", required, tools, None, true, None).await
+    }
+    pub async fn start_identity(id: &str, instance: &str) -> Result<Self> {
+        Self::start_config("disabled", false, false, None, false, Some((id, instance))).await
+    }
+    async fn start_config(
+        mode: &str,
+        required: bool,
+        tools: bool,
+        guard: Option<Arc<dyn PromptGuardPort>>,
+        mixed: bool,
+        identity: Option<(&str, &str)>,
+    ) -> Result<Self> {
         let http = http::HttpCase::start().await?;
         let p = http.profile_path().join("knowledge/kb.toml");
         let text = std::fs::read_to_string(&p)?.replace(
@@ -135,20 +159,65 @@ impl Fixture {
             &format!("prompt_retrieval = \"{mode}\""),
         );
         let text = text.replace("required = false", &format!("required = {required}"));
+        let text = if let Some((id, instance)) = identity {
+            text.replace("zenkb-local", id)
+                .replace(http::INSTANCE, instance)
+                .replace(
+                    "33333333-3333-4333-8333-333333333333",
+                    "99999999-9999-4999-8999-999999999999",
+                )
+        } else {
+            text
+        };
         std::fs::write(p, text)?;
         let root = http.scope().authorization_root().to_path_buf();
+        if mixed {
+            std::fs::create_dir_all(root.join(".zen-agent/knowledge"))?;
+            std::fs::create_dir_all(root.join("docs"))?;
+            std::fs::write(
+                root.join("docs/evidence.md"),
+                format!("# Local evidence\n{QUERY} FS_PRIVATE_CONTENT_2048"),
+            )?;
+            std::fs::write(
+                root.join(".zen-agent/knowledge/fs.toml"),
+                r#"backend_id = "fs-docs"
+display_name = "File docs"
+adapter_kind = "filesystem"
+root = "docs"
+enabled = true
+required = false
+prompt_retrieval = "disabled"
+credential_refs = []
+allow_network = false
+allow_local_process = false
+max_query_bytes = 4096
+max_top_k = 8
+max_result_count = 8
+max_result_bytes = 65536
+"#,
+            )?;
+        }
+        for config in zen_agent_adapters::parse_zenkb_configs(&http.profile_path(), &root)?
+            .effective
+            .into_values()
+        {
+            http.trust
+                .upsert_trust_policy(http::trusted_policy(&config)?)
+                .await?;
+        }
         let report = zen_agent_adapters::load_knowledge_backend_configs_with_dependencies(
             &http.profile_path(),
             &root,
             http.credentials.clone(),
             http.trust.clone(),
         )?;
-        let registry = Arc::new(zen_agent_adapters::StaticKnowledgeBackendRegistry::new(
-            report.registrations,
-            report.validation_errors,
-        ));
+        let registrations = report.registrations.clone();
+        let registry = Arc::new(MutableRegistry(Mutex::new(Arc::new(
+            StaticKnowledgeBackendRegistry::new(report.registrations, report.validation_errors),
+        ))));
         let coordinator = Arc::new(KnowledgeCoordinator::new(registry.clone(), Arc::new(Allow)));
-        let deps = RuntimeKnowledgeDeps::new(registry, coordinator, report.allowed_backend_ids)?;
+        let deps =
+            RuntimeKnowledgeDeps::new(registry.clone(), coordinator, report.allowed_backend_ids)?;
         let tracker = Arc::new(KnowledgeUseTracker::new(http.trust.clone()));
         tracker.set_enabled(true).await;
         let model = Script::default();
@@ -195,6 +264,8 @@ impl Fixture {
             model,
             a: contexts.remove(0),
             b: contexts.remove(0),
+            registry,
+            registrations,
         })
     }
     pub async fn search(&self) -> Result<Value> {
@@ -212,5 +283,54 @@ impl Fixture {
     }
     pub async fn close(self) -> Result<()> {
         self.http.close().await
+    }
+}
+
+pub struct MutableRegistry(pub Mutex<Arc<StaticKnowledgeBackendRegistry>>);
+#[async_trait::async_trait]
+impl KnowledgeBackendRegistryPort for MutableRegistry {
+    async fn list_descriptors(
+        &self,
+        s: &KnowledgeRequestScope,
+    ) -> Result<Vec<KnowledgeBackendDescriptor>> {
+        let r = self.0.lock().unwrap().clone();
+        r.list_descriptors(s).await
+    }
+    async fn inspect_descriptor(
+        &self,
+        s: &KnowledgeRequestScope,
+        id: &KnowledgeBackendId,
+    ) -> Result<KnowledgeDescriptorLookup> {
+        let r = self.0.lock().unwrap().clone();
+        r.inspect_descriptor(s, id).await
+    }
+    async fn resolve_workspace_descriptors(
+        &self,
+        s: &KnowledgeRequestScope,
+    ) -> Result<Vec<KnowledgeBackendDescriptor>> {
+        let r = self.0.lock().unwrap().clone();
+        r.resolve_workspace_descriptors(s).await
+    }
+    async fn resolve_retriever(
+        &self,
+        s: &KnowledgeRequestScope,
+        id: &KnowledgeBackendId,
+    ) -> Result<KnowledgeRetrieverLookup> {
+        let r = self.0.lock().unwrap().clone();
+        r.resolve_retriever(s, id).await
+    }
+    async fn static_validation_errors(
+        &self,
+        s: &KnowledgeRequestScope,
+    ) -> Result<Vec<KnowledgeStaticValidationError>> {
+        let r = self.0.lock().unwrap().clone();
+        r.static_validation_errors(s).await
+    }
+}
+
+impl MutableRegistry {
+    pub fn replace(&self, registrations: Vec<KnowledgeBackendRegistration>) {
+        *self.0.lock().unwrap() =
+            Arc::new(StaticKnowledgeBackendRegistry::new(registrations, vec![]));
     }
 }

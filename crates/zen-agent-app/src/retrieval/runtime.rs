@@ -522,7 +522,15 @@ impl RetrievalToolRuntime for RetrievalRuntime {
             serde_json::json!({"backend_id":id,"adapter_kind":kind,"backend_request_id":request_id}));
         let mut result=match outcome {
             Ok(mut value) if value["state"] == "failed" => {
-                let code = if value["guard_blocked_count"].as_u64().unwrap_or(0)>0 { "retrieval.content_blocked" } else { "web.extract_failed" };
+                let code = if value["guard_blocked_count"].as_u64().unwrap_or(0)>0 {
+                    "retrieval.content_blocked"
+                } else if request.tool_name == "knowledge.search" {
+                    let reason = value["diagnostics"]["backend_diagnostics"].as_array()
+                        .and_then(|items| items.iter().find(|item| !matches!(item["state"].as_str(),Some("Ready"|"ZeroMatch"))))
+                        .and_then(|item|serde_json::from_value(item["reason_code"].clone()).ok())
+                        .unwrap_or(zen_agent_domain::KnowledgeReasonCode::BackendFailed);
+                    super::contract::knowledge_failure_reason(reason)
+                } else { "web.extract_failed" };
                 value["reason_code"] = serde_json::json!(code);
                 value["dispatched"] = serde_json::json!(dispatched);
                 ToolExecutionResult::failed_with_evidence(code.to_owned(), value.to_string())

@@ -297,3 +297,15 @@ mod tests {
         assert!(!err.dispatched());
     }
 }
+
+pub(crate) fn knowledge_failure_reason(
+    reason: zen_agent_domain::KnowledgeReasonCode,
+) -> &'static str {
+    use zen_agent_domain::KnowledgeReasonCode as R;
+    match reason {
+        R::BackendTimeout => "knowledge.timeout",
+        R::BackendTrustBlocked | R::BackendCredentialMissing => "knowledge.scope_denied",
+        R::BackendResponseLimitExceeded => "knowledge.backend_response_limit",
+        _ => "knowledge.backend_unavailable",
+    }
+}
