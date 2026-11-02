@@ -23,7 +23,7 @@ fn kind(error: &anyhow::Error) -> Kind {
 async fn checker_accepts_compatible_contract_and_visible_collection_without_worker() -> Result<()> {
     let case = HttpCase::start().await?;
     let mut caps = case.capabilities_fixture();
-    caps["contract_version"] = json!("1.1");
+    caps["contract_version"] = json!("2.1");
     caps["new_optional"] = json!(true);
     caps["readiness"]["worker"] =
         json!({"implemented":true,"ready":false,"reason":"worker_unavailable"});
@@ -42,7 +42,7 @@ async fn checker_accepts_compatible_contract_and_visible_collection_without_work
 async fn checker_stops_at_wrong_instance_version_or_missing_capability() -> Result<()> {
     for (field, value) in [
         ("instance_id", json!("99999999-9999-4999-8999-999999999999")),
-        ("contract_version", json!("2.0")),
+        ("contract_version", json!("1.0")),
         ("contract_version", json!("")),
         ("features", json!({})),
     ] {

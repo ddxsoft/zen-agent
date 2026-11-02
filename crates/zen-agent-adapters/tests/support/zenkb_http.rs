@@ -16,7 +16,7 @@ pub fn citation() -> Value {
 }
 pub fn search_fixture() -> Value {
     let c = citation();
-    json!({"request_id":"fixture-search","index_generation":CHUNK_SET,"status":"ok","duration_ms":1.0,"warnings":[],"truncated":false,"hits":[{"collection_id":COLLECTION,"document_id":DOCUMENT,"revision_id":REVISION,"chunk_set_id":CHUNK_SET,"chunk_id":CHUNK,"title":"质保说明","text":TEXT,"text_hash":c["text_hash"],"locator":locator(),"citation":c,"rank":1,"ranking_method":"rrf","semantic_score":0.8,"lexical_score":0.5,"fusion_score":0.03,"truncated":false}]})
+    json!({"request_id":"fixture-search","index_generation":CHUNK_SET,"status":"ok","duration_ms":1.0,"warnings":[],"truncated":false,"hits":[{"collection_id":COLLECTION,"document_id":DOCUMENT,"revision_id":REVISION,"chunk_set_id":CHUNK_SET,"chunk_id":CHUNK,"title":"质保说明","text":TEXT,"text_hash":c["text_hash"],"locator":locator(),"citation":c,"rank":1,"ranking_method":"qwen3_reranker","rerank_score":3.5,"semantic_score":0.8,"lexical_score":0.5,"fusion_score":0.03,"truncated":false}]})
 }
 pub fn resolve_fixture() -> Value {
     let c = citation();
@@ -24,7 +24,7 @@ pub fn resolve_fixture() -> Value {
 }
 pub fn capabilities_fixture() -> Value {
     let ready = json!({"implemented":true,"ready":true,"reason":null});
-    json!({"request_id":"fixture-capabilities","service_name":"ZenKB","service_version":"0.1.0.dev0","contract_version":"1.0","instance_id":INSTANCE,"features":{"search":ready,"citations":ready,"collections":ready,"client_authentication":ready},"limits":{"query_bytes":4096,"max_top_k":30,"search_text_bytes":262144,"search_response_bytes":524288,"max_fetch_bytes":65536,"max_deadline_ms":30000},"index_generation":CHUNK_SET,"embedding_profile_id":REVISION,"readiness":{"retrieval":ready,"management":ready},"diagnostics":{}})
+    json!({"request_id":"fixture-capabilities","service_name":"ZenKB","service_version":"0.1.0.dev0","contract_version":"2.0","instance_id":INSTANCE,"features":{"search":ready,"citations":ready,"collections":ready,"client_authentication":ready},"limits":{"query_bytes":4096,"max_top_k":30,"search_text_bytes":262144,"search_response_bytes":524288,"max_fetch_bytes":65536,"max_deadline_ms":30000},"index_generation":CHUNK_SET,"embedding_profile_id":REVISION,"readiness":{"retrieval":ready,"management":ready},"diagnostics":{}})
 }
 
 use anyhow::{bail, Result};

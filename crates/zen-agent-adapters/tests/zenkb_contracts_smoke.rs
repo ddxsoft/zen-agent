@@ -9,13 +9,13 @@ use zen_agent_domain::{KnowledgeBackendFailure, KnowledgeBackendFailureKind, Kno
 
 #[test]
 fn accepts_minor_versions_and_rejects_other_contracts() {
-    for version in ["1.0", "1.1", "1.23"] {
+    for version in ["2.0", "2.1", "2.23"] {
         assert!(
             validate_zenkb_contract_version(version).is_ok(),
             "{version}"
         );
     }
-    for version in ["", "2.0", "v1", "1", "1.0.0", "1.-1", "1.a", "1."] {
+    for version in ["", "1.0", "v2", "2", "2.0.0", "2.-1", "2.a", "2."] {
         assert!(
             validate_zenkb_contract_version(version).is_err(),
             "{version}"
@@ -38,6 +38,12 @@ fn reads_real_wire_fields_and_ignores_additive_optional_fields() -> anyhow::Resu
 }
 #[test]
 fn missing_required_fields_and_wrong_enums_are_rejected() {
+    let mut missing_score = support::search_fixture();
+    missing_score["hits"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("rerank_score");
+    assert!(serde_json::from_value::<ZenKbSearchResponse>(missing_score).is_err());
     for field in [
         "request_id",
         "index_generation",

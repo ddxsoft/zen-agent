@@ -28,6 +28,46 @@ pub(crate) const PROMPT_KNOWLEDGE_TOKEN_BUDGET: usize = 1_024;
 pub(crate) const PROMPT_KNOWLEDGE_RENDERED_BYTES: usize = 4_096;
 pub(crate) const PROMPT_KNOWLEDGE_TIMEOUT_MILLIS: i64 = 500;
 
+// Explicit personal-profile opt-in; shorter caller deadlines always win.
+fn qwen_budget_enabled() -> bool {
+    std::env::var("ZENKB_SEARCH_BUDGET_MS").as_deref() == Ok("15000")
+}
+fn search_deadline(
+    upstream: OffsetDateTime,
+    started: OffsetDateTime,
+    default_ms: i64,
+    zenkb_only: bool,
+    enabled: bool,
+) -> OffsetDateTime {
+    upstream.min(
+        started
+            + time::Duration::milliseconds(if enabled && zenkb_only {
+                15000
+            } else {
+                default_ms
+            }),
+    )
+}
+fn prompt_timeout() -> KnowledgeServiceError {
+    service_error_with_reason(
+        KnowledgeServiceErrorKind::CheckUnavailable,
+        None,
+        KnowledgeReasonCode::BackendTimeout,
+    )
+}
+fn prompt_active(
+    cancellation: &tokio_util::sync::CancellationToken,
+    deadline: OffsetDateTime,
+) -> Result<(), KnowledgeServiceError> {
+    if cancellation.is_cancelled() {
+        Err(service_error(KnowledgeServiceErrorKind::Cancelled))
+    } else if OffsetDateTime::now_utc() >= deadline {
+        Err(prompt_timeout())
+    } else {
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct KnowledgeServiceDeps {
     pub sessions: Arc<dyn SessionRuntimeReader>,
@@ -261,48 +301,58 @@ impl KnowledgeService {
         deadline: OffsetDateTime,
     ) -> Result<KnowledgeSearchResponse, zen_agent_domain::RetrievalError> {
         input.validate()?;
-        let deadline = deadline.min(OffsetDateTime::now_utc() + time::Duration::seconds(5));
-        let remaining = tool_remaining(deadline)?;
-        tokio::time::timeout(remaining, async {
-            let scope = self.tool_scope(context).await?;
-            let mut selected = Vec::new();
-            if input.backend_ids.is_empty() {
-                let descriptors = self
-                    .deps
-                    .registry
-                    .list_descriptors(&scope)
-                    .await
-                    .map_err(|_| tool_error("knowledge.backend_unavailable"))?;
-                for descriptor in descriptors {
-                    if scope.allowed_backend_ids().contains(&descriptor.backend_id)
-                        && tool_backend_supported(&descriptor)
+        let started = OffsetDateTime::now_utc();
+        let initial_deadline = deadline.min(started + time::Duration::seconds(5));
+        // Scope/selection must finish within the original budget, even with opt-in.
+        let (scope, selected, zenkb_only) =
+            tokio::time::timeout(tool_remaining(initial_deadline)?, async {
+                let scope = self.tool_scope(context).await?;
+                let mut selected = Vec::new();
+                if input.backend_ids.is_empty() {
+                    let descriptors = self
+                        .deps
+                        .registry
+                        .list_descriptors(&scope)
+                        .await
+                        .map_err(|_| tool_error("knowledge.backend_unavailable"))?;
+                    for descriptor in descriptors {
+                        if scope.allowed_backend_ids().contains(&descriptor.backend_id)
+                            && tool_backend_supported(&descriptor)
+                        {
+                            selected.push(descriptor.backend_id);
+                        }
+                    }
+                    selected.sort();
+                    selected.dedup();
+                } else {
+                    for raw in &input.backend_ids {
+                        let id = KnowledgeBackendId::new(raw.clone())
+                            .map_err(|_| zen_agent_domain::invalid_argument())?;
+                        let descriptor = self.tool_descriptor(&scope, &id).await?;
+                        if !tool_backend_supported(&descriptor) {
+                            return Err(tool_error("knowledge.backend_unsupported"));
+                        }
+                        selected.push(id);
+                    }
+                }
+                let mut zenkb_only = !selected.is_empty();
+                for id in &selected {
+                    let descriptor = self.tool_descriptor(&scope, id).await?;
+                    zenkb_only &= descriptor.adapter_kind.as_str() == "zenkb_http";
+                    if descriptor.adapter_kind.as_str() == "zenkb_http"
+                        && !context
+                            .sandbox_profile
+                            .allows(zen_agent_domain::SandboxCapability::Network)
                     {
-                        selected.push(descriptor.backend_id);
+                        return Err(tool_error("knowledge.scope_denied"));
                     }
                 }
-                selected.sort();
-                selected.dedup();
-            } else {
-                for raw in &input.backend_ids {
-                    let id = KnowledgeBackendId::new(raw.clone())
-                        .map_err(|_| zen_agent_domain::invalid_argument())?;
-                    let descriptor = self.tool_descriptor(&scope, &id).await?;
-                    if !tool_backend_supported(&descriptor) {
-                        return Err(tool_error("knowledge.backend_unsupported"));
-                    }
-                    selected.push(id);
-                }
-            }
-            for id in &selected {
-                let descriptor = self.tool_descriptor(&scope, id).await?;
-                if descriptor.adapter_kind.as_str() == "zenkb_http"
-                    && !context
-                        .sandbox_profile
-                        .allows(zen_agent_domain::SandboxCapability::Network)
-                {
-                    return Err(tool_error("knowledge.scope_denied"));
-                }
-            }
+                Ok::<_, zen_agent_domain::RetrievalError>((scope, selected, zenkb_only))
+            })
+            .await
+            .map_err(|_| tool_error("knowledge.timeout"))??;
+        let deadline = search_deadline(deadline, started, 5000, zenkb_only, qwen_budget_enabled());
+        tokio::time::timeout(tool_remaining(deadline)?, async {
             // Empty selection must not let the coordinator reselect unsupported backends.
             let scope = KnowledgeRequestScope::from_trusted_context(
                 scope.workspace_id().clone(),
@@ -991,9 +1041,22 @@ impl KnowledgeService {
         deadline: OffsetDateTime,
         cancellation: tokio_util::sync::CancellationToken,
     ) -> Result<KnowledgePromptOutcome, KnowledgeServiceError> {
-        let deadline = deadline.min(
-            OffsetDateTime::now_utc()
-                + time::Duration::milliseconds(PROMPT_KNOWLEDGE_TIMEOUT_MILLIS),
+        let started = OffsetDateTime::now_utc();
+        let upstream_deadline = deadline;
+        let enabled = qwen_budget_enabled();
+        let initial_deadline = search_deadline(
+            deadline,
+            started,
+            PROMPT_KNOWLEDGE_TIMEOUT_MILLIS,
+            false,
+            enabled,
+        );
+        let deadline = search_deadline(
+            deadline,
+            started,
+            PROMPT_KNOWLEDGE_TIMEOUT_MILLIS,
+            true,
+            enabled,
         );
         let remaining: std::time::Duration = (deadline - OffsetDateTime::now_utc())
             .try_into()
@@ -1001,34 +1064,34 @@ impl KnowledgeService {
         let mut audit_selected = Vec::new();
         let mut required_id = None;
         let mut last_diagnostics = None;
-        let ensure_active = || {
-            if cancellation.is_cancelled() {
-                Err(service_error(KnowledgeServiceErrorKind::Cancelled))
-            } else if OffsetDateTime::now_utc() >= deadline {
-                Err(service_error_with_reason(
-                    KnowledgeServiceErrorKind::CheckUnavailable,
-                    None,
-                    KnowledgeReasonCode::BackendTimeout,
-                ))
-            } else {
-                Ok(())
-            }
-        };
+        let ensure_active = || prompt_active(&cancellation, initial_deadline);
         let outcome = {
             let work = async {
                 ensure_active()?;
                 if prompt_text.trim().is_empty() {
                     return Ok(KnowledgePromptOutcome::default());
                 }
-                let scope = self
-                    .resolve_scope(&session_id, KnowledgeRequestOrigin::Prompt)
-                    .await?;
-                let descriptors = self
-                    .deps
-                    .registry
-                    .list_descriptors(&scope)
-                    .await
-                    .map_err(|_| service_error(KnowledgeServiceErrorKind::RegistryUnavailable))?;
+                let (scope, descriptors) = tokio::time::timeout(
+                    (initial_deadline - OffsetDateTime::now_utc())
+                        .try_into()
+                        .unwrap_or_default(),
+                    async {
+                        let scope = self
+                            .resolve_scope(&session_id, KnowledgeRequestOrigin::Prompt)
+                            .await?;
+                        let descriptors = self
+                            .deps
+                            .registry
+                            .list_descriptors(&scope)
+                            .await
+                            .map_err(|_| {
+                                service_error(KnowledgeServiceErrorKind::RegistryUnavailable)
+                            })?;
+                        Ok::<_, KnowledgeServiceError>((scope, descriptors))
+                    },
+                )
+                .await
+                .map_err(|_| prompt_timeout())??;
                 let mut selected = descriptors
                     .into_iter()
                     .filter(|descriptor| {
@@ -1041,120 +1104,143 @@ impl KnowledgeService {
                 if selected.is_empty() {
                     return Ok(KnowledgePromptOutcome::default());
                 }
-                let selected_ids = selected
-                    .iter()
-                    .map(|descriptor| descriptor.backend_id.clone())
-                    .collect::<Vec<_>>();
-                audit_selected = selected_ids.clone();
-                required_id = selected
-                    .iter()
-                    .find(|d| d.policy.required)
-                    .map(|d| d.backend_id.clone());
-                ensure_active()?;
-                let response = match self
-                    .search(KnowledgeSearchRequest {
-                        session_id: session_id.clone(),
-                        query_text: prompt_text,
-                        backend_ids: selected_ids.clone(),
-                        source_ids: Vec::new(),
-                        metadata_filter: KnowledgeMetadata::empty(),
-                        top_k: PROMPT_KNOWLEDGE_TOP_K,
-                        token_budget: PROMPT_KNOWLEDGE_TOKEN_BUDGET,
-                        deadline,
-                        origin: KnowledgeRequestOrigin::Prompt,
-                    })
-                    .await
-                {
-                    Ok(response) => response,
-                    Err(error)
-                        if error.kind == KnowledgeServiceErrorKind::RequiredBackendUnavailable =>
-                    {
-                        return Ok(KnowledgePromptOutcome {
-                            attempted: true,
-                            selected_backend_ids: selected_ids,
-                            diagnostics: error.diagnostics,
-                            required_blocker: Some(KnowledgeRequiredBlocker {
-                                backend_id: error.backend_id,
-                                reason_code: error.reason_code,
-                            }),
-                            ..KnowledgePromptOutcome::default()
-                        });
-                    }
-                    Err(error) => {
-                        return Ok(KnowledgePromptOutcome {
-                            attempted: true,
-                            selected_backend_ids: selected_ids,
-                            diagnostics: error.diagnostics,
-                            failure_reason_code: Some(error.reason_code),
-                            ..KnowledgePromptOutcome::default()
-                        });
-                    }
-                };
-
-                last_diagnostics = Some(response.diagnostics.clone());
-                ensure_active()?;
-                let mut guarded_hits = Vec::new();
-                let mut blocked_backend_ids = BTreeSet::new();
-                for hit in response.hits {
-                    let source_text =
-                        format!("{}\n{}", hit.citation.title.as_str(), hit.excerpt.as_str());
-                    let verdict = self
-                        .deps
-                        .prompt_guard
-                        .evaluate_prompt(PromptGuardRequest {
-                            workspace_id: scope.workspace_id().0.clone(),
-                            session_id: Some(session_id.0.to_string()),
-                            task_id: None,
-                            source_kind: PromptGuardSourceKind::ToolResultReentry,
-                            source_text,
-                        })
-                        .await;
+                let deadline = search_deadline(
+                    upstream_deadline,
+                    started,
+                    PROMPT_KNOWLEDGE_TIMEOUT_MILLIS,
+                    selected
+                        .iter()
+                        .all(|d| d.adapter_kind.as_str() == "zenkb_http"),
+                    enabled,
+                );
+                // Keep the original whole-request limit for non-ZenKB/mixed selections.
+                let bounded_work = async {
+                    let ensure_active = || prompt_active(&cancellation, deadline);
+                    let selected_ids = selected
+                        .iter()
+                        .map(|descriptor| descriptor.backend_id.clone())
+                        .collect::<Vec<_>>();
+                    audit_selected = selected_ids.clone();
+                    required_id = selected
+                        .iter()
+                        .find(|d| d.policy.required)
+                        .map(|d| d.backend_id.clone());
                     ensure_active()?;
-                    if verdict
-                        .as_ref()
-                        .is_ok_and(|verdict| verdict.outcome == PromptGuardVerdictOutcome::Allow)
+                    let response = match self
+                        .search(KnowledgeSearchRequest {
+                            session_id: session_id.clone(),
+                            query_text: prompt_text,
+                            backend_ids: selected_ids.clone(),
+                            source_ids: Vec::new(),
+                            metadata_filter: KnowledgeMetadata::empty(),
+                            top_k: PROMPT_KNOWLEDGE_TOP_K,
+                            token_budget: PROMPT_KNOWLEDGE_TOKEN_BUDGET,
+                            deadline,
+                            origin: KnowledgeRequestOrigin::Prompt,
+                        })
+                        .await
                     {
-                        guarded_hits.push(hit);
-                    } else {
-                        blocked_backend_ids.insert(hit.citation.reference.backend_id);
+                        Ok(response) => response,
+                        Err(error)
+                            if error.kind
+                                == KnowledgeServiceErrorKind::RequiredBackendUnavailable =>
+                        {
+                            return Ok(KnowledgePromptOutcome {
+                                attempted: true,
+                                selected_backend_ids: selected_ids,
+                                diagnostics: error.diagnostics,
+                                required_blocker: Some(KnowledgeRequiredBlocker {
+                                    backend_id: error.backend_id,
+                                    reason_code: error.reason_code,
+                                }),
+                                ..KnowledgePromptOutcome::default()
+                            });
+                        }
+                        Err(error) => {
+                            return Ok(KnowledgePromptOutcome {
+                                attempted: true,
+                                selected_backend_ids: selected_ids,
+                                diagnostics: error.diagnostics,
+                                failure_reason_code: Some(error.reason_code),
+                                ..KnowledgePromptOutcome::default()
+                            });
+                        }
+                    };
+
+                    last_diagnostics = Some(response.diagnostics.clone());
+                    ensure_active()?;
+                    let mut guarded_hits = Vec::new();
+                    let mut blocked_backend_ids = BTreeSet::new();
+                    for hit in response.hits {
+                        let source_text =
+                            format!("{}\n{}", hit.citation.title.as_str(), hit.excerpt.as_str());
+                        let verdict = self
+                            .deps
+                            .prompt_guard
+                            .evaluate_prompt(PromptGuardRequest {
+                                workspace_id: scope.workspace_id().0.clone(),
+                                session_id: Some(session_id.0.to_string()),
+                                task_id: None,
+                                source_kind: PromptGuardSourceKind::ToolResultReentry,
+                                source_text,
+                            })
+                            .await;
+                        ensure_active()?;
+                        if verdict.as_ref().is_ok_and(|verdict| {
+                            verdict.outcome == PromptGuardVerdictOutcome::Allow
+                        }) {
+                            guarded_hits.push(hit);
+                        } else {
+                            blocked_backend_ids.insert(hit.citation.reference.backend_id);
+                        }
                     }
-                }
-                for descriptor in &selected {
-                    if descriptor.policy.required
-                        && blocked_backend_ids.contains(&descriptor.backend_id)
-                        && !guarded_hits
-                            .iter()
-                            .any(|hit| hit.citation.reference.backend_id == descriptor.backend_id)
-                    {
-                        return Ok(KnowledgePromptOutcome {
-                            attempted: true,
-                            selected_backend_ids: selected_ids,
-                            diagnostics: Some(response.diagnostics),
-                            projection: KnowledgeContextProjection {
-                                guard_blocked_count: blocked_backend_ids.len(),
-                                ..KnowledgeContextProjection::default()
-                            },
-                            required_blocker: Some(KnowledgeRequiredBlocker {
-                                backend_id: Some(descriptor.backend_id.clone()),
-                                reason_code: KnowledgeReasonCode::BackendTrustBlocked,
-                            }),
-                            ..KnowledgePromptOutcome::default()
-                        });
+                    for descriptor in &selected {
+                        if descriptor.policy.required
+                            && blocked_backend_ids.contains(&descriptor.backend_id)
+                            && !guarded_hits.iter().any(|hit| {
+                                hit.citation.reference.backend_id == descriptor.backend_id
+                            })
+                        {
+                            return Ok(KnowledgePromptOutcome {
+                                attempted: true,
+                                selected_backend_ids: selected_ids,
+                                diagnostics: Some(response.diagnostics),
+                                projection: KnowledgeContextProjection {
+                                    guard_blocked_count: blocked_backend_ids.len(),
+                                    ..KnowledgeContextProjection::default()
+                                },
+                                required_blocker: Some(KnowledgeRequiredBlocker {
+                                    backend_id: Some(descriptor.backend_id.clone()),
+                                    reason_code: KnowledgeReasonCode::BackendTrustBlocked,
+                                }),
+                                ..KnowledgePromptOutcome::default()
+                            });
+                        }
                     }
-                }
-                let mut projection =
-                    project_guarded_knowledge_hits(&guarded_hits, PROMPT_KNOWLEDGE_RENDERED_BYTES);
-                projection.guard_blocked_count = blocked_backend_ids.len();
-                ensure_active()?;
-                Ok(KnowledgePromptOutcome {
-                    attempted: true,
-                    selected_backend_ids: selected_ids,
-                    projection,
-                    diagnostics: Some(response.diagnostics),
-                    required_blocker: None,
-                    failure_reason_code: (!blocked_backend_ids.is_empty())
-                        .then_some(KnowledgeReasonCode::BackendTrustBlocked),
-                })
+                    let mut projection = project_guarded_knowledge_hits(
+                        &guarded_hits,
+                        PROMPT_KNOWLEDGE_RENDERED_BYTES,
+                    );
+                    projection.guard_blocked_count = blocked_backend_ids.len();
+                    ensure_active()?;
+                    Ok(KnowledgePromptOutcome {
+                        attempted: true,
+                        selected_backend_ids: selected_ids,
+                        projection,
+                        diagnostics: Some(response.diagnostics),
+                        required_blocker: None,
+                        failure_reason_code: (!blocked_backend_ids.is_empty())
+                            .then_some(KnowledgeReasonCode::BackendTrustBlocked),
+                    })
+                };
+                tokio::time::timeout(
+                    (deadline - OffsetDateTime::now_utc())
+                        .try_into()
+                        .unwrap_or_default(),
+                    bounded_work,
+                )
+                .await
+                .unwrap_or_else(|_| Err(prompt_timeout()))
             };
             tokio::select! {biased;
                 _=cancellation.cancelled()=>Err(service_error(KnowledgeServiceErrorKind::Cancelled)),
@@ -1340,6 +1426,31 @@ mod tests {
     use super::{
         KnowledgeSearchRequest, KnowledgeService, KnowledgeServiceDeps, KnowledgeServiceErrorKind,
     };
+
+    #[test]
+    fn qwen_budget_requires_explicit_zenkb_selection_and_keeps_upstream_deadline() {
+        let start = OffsetDateTime::now_utc();
+        let upstream = start + Duration::seconds(30);
+        for default_ms in [500, 5000] {
+            assert_eq!(
+                super::search_deadline(upstream, start, default_ms, true, true),
+                start + Duration::seconds(15)
+            );
+            assert_eq!(
+                super::search_deadline(upstream, start, default_ms, false, true),
+                start + Duration::milliseconds(default_ms)
+            );
+            assert_eq!(
+                super::search_deadline(upstream, start, default_ms, true, false),
+                start + Duration::milliseconds(default_ms)
+            );
+            let short = start + Duration::milliseconds(100);
+            assert_eq!(
+                super::search_deadline(short, start, default_ms, true, true),
+                short
+            );
+        }
+    }
 
     #[derive(Clone)]
     struct StaticSessionReader {

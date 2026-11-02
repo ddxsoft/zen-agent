@@ -28,7 +28,7 @@ fn one() -> u8 {
 }
 pub fn validate_contract_version(version: &str) -> Validation {
     let valid = version.split_once('.').is_some_and(|(major, minor)| {
-        major == "1"
+        major == "2"
             && !minor.is_empty()
             && minor.len() <= 10
             && minor.bytes().all(|c| c.is_ascii_digit())
@@ -193,7 +193,7 @@ pub enum ZenKbSearchStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ZenKbRankingMethod {
-    Rrf,
+    Qwen3Reranker,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ZenKbWarning {
@@ -214,6 +214,7 @@ pub struct ZenKbSearchHit {
     pub citation: ZenKbCitation,
     pub rank: u32,
     pub ranking_method: ZenKbRankingMethod,
+    pub rerank_score: f64,
     pub semantic_score: Option<f64>,
     pub lexical_score: Option<f64>,
     pub fusion_score: Option<f64>,
@@ -225,6 +226,7 @@ impl ZenKbSearchHit {
         self.citation.validate()?;
         require(
             self.rank > 0
+                && self.rerank_score.is_finite()
                 && hash_valid(&self.text_hash)
                 && [self.semantic_score, self.lexical_score, self.fusion_score]
                     .into_iter()

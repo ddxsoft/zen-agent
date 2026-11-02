@@ -63,7 +63,8 @@ pub(crate) fn map_search(
                 hit.citation.instance_id.to_string(),
             ),
             ("revision_id".into(), hit.revision_id.to_string()),
-            ("ranking_method".into(), "rrf".into()),
+            ("ranking_method".into(), "qwen3_reranker".into()),
+            ("rerank_score".into(), hit.rerank_score.to_string()),
             ("title_truncated".into(), title_truncated.to_string()),
             (
                 "excerpt_truncated".into(),
