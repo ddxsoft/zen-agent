@@ -32,6 +32,15 @@ pub(crate) const PROMPT_KNOWLEDGE_TIMEOUT_MILLIS: i64 = 500;
 fn qwen_budget_enabled() -> bool {
     std::env::var("ZENKB_SEARCH_BUDGET_MS").as_deref() == Ok("15000")
 }
+// Reserve the opted-in search window at the caller; source selection below
+// still has 500 ms, and mixed sources keep the default search deadline.
+pub(crate) fn prompt_knowledge_timeout_millis() -> i64 {
+    if qwen_budget_enabled() {
+        15000
+    } else {
+        PROMPT_KNOWLEDGE_TIMEOUT_MILLIS
+    }
+}
 fn search_deadline(
     upstream: OffsetDateTime,
     started: OffsetDateTime,

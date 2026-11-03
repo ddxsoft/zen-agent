@@ -7,7 +7,9 @@ use support::*;
 
 async fn automatic_once() -> Result<serde_json::Value> {
     let f = Case::start(0, "automatic", false, false).await?;
+    let started = std::time::Instant::now();
     f.submit().await?;
+    let elapsed_ms = started.elapsed().as_millis();
     let seen = f.model.0.lock().unwrap().2.clone();
     ensure!(seen.len() == 1, "automatic_model_dispatch_count");
     let text = seen[0]
@@ -38,7 +40,7 @@ async fn automatic_once() -> Result<serde_json::Value> {
         audit["backend_diagnostics"][0]["backend_request_id"].is_string(),
         "automatic_request_correlation"
     );
-    let checks = json!({"model_requests":seen.len(),"guarded_context":true,"safe_audit":audit,"input_sha256":format!("{:x}",Sha256::digest(QUERY.as_bytes())),"model_messages_sha256":format!("{:x}",Sha256::digest(text.as_bytes())),"instance_id":f.info["instance_id"],"collection_id":f.info["collection_id"]});
+    let checks = json!({"model_requests":seen.len(),"elapsed_ms":elapsed_ms,"guarded_context":true,"safe_audit":audit,"input_sha256":format!("{:x}",Sha256::digest(QUERY.as_bytes())),"model_messages_sha256":format!("{:x}",Sha256::digest(text.as_bytes())),"instance_id":f.info["instance_id"],"collection_id":f.info["collection_id"]});
     f.stop().await?;
     Ok(checks)
 }
@@ -46,15 +48,20 @@ async fn automatic_once() -> Result<serde_json::Value> {
 #[tokio::test]
 #[ignore = "requires isolated real ZenKB processes"]
 async fn real_automatic_retrieval_reaches_prompt() -> Result<()> {
-    // Each independent service/session gets one 500ms attempt. No retry of a
-    // failed turn and no previous model context can satisfy this assertion.
+    // Each independent service/session gets one attempt, using the explicitly
+    // selected product budget. Failed turns are never retried.
+    let budget = if std::env::var("ZENKB_SEARCH_BUDGET_MS").as_deref() == Ok("15000") {
+        15000
+    } else {
+        500
+    };
     let mut attempts = Vec::new();
     for _ in 0..3 {
         attempts.push(automatic_once().await?);
     }
     report(
         "real_automatic_retrieval_reaches_prompt",
-        json!({"attempts":attempts,"all_fresh_sessions":true,"deadline_ms_per_turn":500}),
+        json!({"attempts":attempts,"all_fresh_sessions":true,"deadline_ms_per_turn":budget,"generation_model":"scripted"}),
     )
     .await
 }
@@ -68,6 +75,14 @@ async fn real_search_fetch_reentry_preserves_reference() -> Result<()> {
     ensure!(seen.len() == 3, "model_search_fetch_reentry_count");
     let search = tool_output(&seen[1], "knowledge.search")?;
     let fetch = tool_output(&seen[2], "knowledge.fetch")?;
+    ensure!(
+        search.to_string().len() <= 65536 && fetch.to_string().len() <= 65536,
+        "final_tool_json_budget"
+    );
+    ensure!(
+        fetch["content"].as_str().is_some_and(|s| s.len() <= 32768),
+        "fetch_text_budget"
+    );
     ensure!(
         search["hits"][0]["citation"]["reference"] == fetch["citation"]["reference"],
         "reference_changed_during_fetch"

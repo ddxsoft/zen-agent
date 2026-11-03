@@ -1333,7 +1333,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         );
         let knowledge_deadline = time::OffsetDateTime::now_utc()
             + time::Duration::milliseconds(
-                crate::app::services::knowledge::PROMPT_KNOWLEDGE_TIMEOUT_MILLIS,
+                crate::app::services::knowledge::prompt_knowledge_timeout_millis(),
             );
         let prompt_context_future = self.build_prompt_context_snapshot_from_loaded_context(
             &input.session,

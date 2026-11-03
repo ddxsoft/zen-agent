@@ -8,6 +8,61 @@ use std::sync::{
 use support::{http, Fixture};
 use zen_agent_domain::*;
 use zen_agent_ports::*;
+
+struct QwenBudgetEnv(Option<std::ffi::OsString>);
+impl Drop for QwenBudgetEnv {
+    fn drop(&mut self) {
+        if let Some(value) = &self.0 {
+            std::env::set_var("ZENKB_SEARCH_BUDGET_MS", value);
+        } else {
+            std::env::remove_var("ZENKB_SEARCH_BUDGET_MS");
+        }
+    }
+}
+struct DelayedKnowledgeGuard;
+#[async_trait::async_trait]
+impl PromptGuardPort for DelayedKnowledgeGuard {
+    async fn evaluate_prompt(&self, r: PromptGuardRequest) -> Result<PromptGuardVerdict> {
+        if r.source_kind != PromptGuardSourceKind::ToolResultReentry {
+            return zen_agent_adapters::BuiltinPromptInjectionGuard
+                .evaluate_prompt(r)
+                .await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(650)).await;
+        PromptGuardVerdict::allow(r.source_kind, "owned delayed knowledge guard")
+    }
+}
+
+#[tokio::test]
+async fn explicit_qwen_budget_reaches_real_turn() -> Result<()> {
+    let _env = QwenBudgetEnv(std::env::var_os("ZENKB_SEARCH_BUDGET_MS"));
+    std::env::set_var("ZENKB_SEARCH_BUDGET_MS", "15000");
+    let f = Fixture::start_options(
+        "automatic",
+        false,
+        false,
+        Some(Arc::new(DelayedKnowledgeGuard)),
+    )
+    .await?;
+    f.app
+        .session()
+        .submit_prompt(f.a.session_id.clone(), "质保维修".into())
+        .await?;
+    assert!(
+        messages(&f).contains("[Retrieved Knowledge]"),
+        "explicit budget was clamped before real turn"
+    );
+    let requests = f.http.requests();
+    let searches = requests
+        .iter()
+        .filter(|r| r.path == "/api/v1/search")
+        .collect::<Vec<_>>();
+    assert_eq!(searches.len(), 1);
+    assert!(searches.iter().all(|r| r.body["deadline_ms"]
+        .as_u64()
+        .is_some_and(|ms| ms > 10000 && ms <= 15000)));
+    f.close().await
+}
 fn messages(f: &Fixture) -> String {
     f.model
         .0

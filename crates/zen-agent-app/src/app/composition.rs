@@ -1669,7 +1669,7 @@ impl RuntimeArchitecture {
             pressure_input,
             time::OffsetDateTime::now_utc()
                 + time::Duration::milliseconds(
-                    crate::app::services::knowledge::PROMPT_KNOWLEDGE_TIMEOUT_MILLIS,
+                    crate::app::services::knowledge::prompt_knowledge_timeout_millis(),
                 ),
             tokio_util::sync::CancellationToken::new(),
         )
