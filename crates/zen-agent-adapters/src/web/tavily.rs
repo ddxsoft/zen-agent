@@ -88,8 +88,11 @@ impl WebRetrievalPort for TavilyWebRetrieval {
 
 fn search_body(input: &WebSearchInput) -> Value {
     let mut body = json!({"query":input.query,"max_results":input.max_results,"search_depth":input.search_depth,"topic":input.topic,
-        "include_domains":input.include_domains,"exclude_domains":input.exclude_domains,"include_domains_mode":"restrict",
+        "include_domains":input.include_domains,"exclude_domains":input.exclude_domains,
         "auto_parameters":false,"include_answer":false,"include_raw_content":false,"include_images":false,"include_usage":true});
+    if !input.include_domains.is_empty() {
+        body["include_domains_mode"] = json!("restrict");
+    }
     if let Some(value) = input.time_range {
         body["time_range"] = json!(value);
     }

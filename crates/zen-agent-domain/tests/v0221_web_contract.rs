@@ -130,3 +130,29 @@ fn web_citation_digest_accepts_only_exact_lowercase_sha256_without_changing_lega
         serde_json::json!(format!("sha256:{hex}"))
     );
 }
+
+#[test]
+fn disabled_advanced_is_not_offered_in_model_visible_web_schemas() {
+    for (name, field) in [
+        ("native.web.search", "search_depth"),
+        ("native.web.fetch", "extract_depth"),
+    ] {
+        let mut tool = zen_agent_domain::ToolSpec::native(
+            name,
+            "web",
+            zen_agent_domain::retrieval_input_schema(name).unwrap(),
+        );
+        zen_agent_domain::apply_web_depth_policy(&mut tool, false);
+        let schema = tool.input_schema.raw_json_schema.as_ref().unwrap();
+        assert_eq!(
+            schema["properties"][field]["enum"],
+            serde_json::json!(["basic"])
+        );
+        assert_eq!(schema["properties"][field]["default"], "basic");
+        zen_agent_domain::apply_web_depth_policy(&mut tool, true);
+        assert_eq!(
+            tool.input_schema.raw_json_schema.as_ref().unwrap()["properties"][field]["enum"],
+            serde_json::json!(["basic", "advanced"])
+        );
+    }
+}

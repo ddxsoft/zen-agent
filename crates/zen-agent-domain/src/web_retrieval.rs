@@ -415,3 +415,22 @@ fn parse_date(raw: &str) -> Result<time::Date, RetrievalError> {
     )
     .map_err(|_| invalid_argument())
 }
+
+/// Narrow model-visible web options to the enabled runtime policy.
+pub fn apply_web_depth_policy(tool: &mut crate::ToolSpec, allow_advanced: bool) {
+    let field = match tool.name.as_str() {
+        "native.web.search" => "search_depth",
+        "native.web.fetch" => "extract_depth",
+        _ => return,
+    };
+    // Regenerate from the canonical schema so repeated projection is idempotent.
+    tool.input_schema = retrieval_input_schema(&tool.name).expect("known web tool schema");
+    if !allow_advanced {
+        if let Some(schema) = tool.input_schema.raw_json_schema.as_mut() {
+            schema["properties"][field]["enum"] = serde_json::json!(["basic"]);
+            schema["properties"][field]["description"] = serde_json::json!(
+                "Advanced mode is disabled for this service. Use basic or omit this field."
+            );
+        }
+    }
+}

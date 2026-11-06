@@ -1178,7 +1178,7 @@ impl MemoryRecallToolRuntime for MemoryService {
                 return Ok(MemoryOnDemandRecallProjection {
                     state: "degraded".to_owned(),
                     reason: "validation_failed".to_owned(),
-                    summary: None,
+                    summary: Some("Memory recall was not executed: invalid arguments. Retry with nonblank query_text (1..512 characters), nonempty scopes containing only USER, WORKSPACE, or SESSION (case-sensitive), limit 1..20, and optional char_budget 1..8192 and min_score 0..4294967295. SESSION requires a valid current session.".to_owned()),
                     citations: Vec::new(),
                     rendered_chars: 0,
                     adapter_path: "unknown".to_owned(),

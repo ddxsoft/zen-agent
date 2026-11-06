@@ -368,6 +368,11 @@ where
                     session_id,
                     applied_sequence,
                     ..
+                }
+                | EffectResult::ApprovalResponseFailed {
+                    session_id,
+                    applied_sequence,
+                    ..
                 } if self.state.session.selected_session_id.as_deref()
                     == Some(session_id.as_str()) =>
                 {

@@ -150,6 +150,13 @@ pub enum EffectResult {
         blocks: Vec<ConversationBlock>,
         applied_sequence: u64,
     },
+    ApprovalResponseFailed {
+        session_id: String,
+        approval_request_id: String,
+        decision: ApprovalDecision,
+        blocks: Vec<ConversationBlock>,
+        applied_sequence: u64,
+    },
     ScopeCancelled,
     StatusSnapshotFetched(Vec<StatusBlock>),
     StatusSkillCatalogFetched(Vec<StatusBlock>),

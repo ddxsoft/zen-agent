@@ -337,7 +337,7 @@ async fn denied_policy_tool_approval_does_not_execute_tool_and_records_outcome()
 }
 
 #[tokio::test]
-async fn native_shell_approval_contains_safety_context() -> Result<()> {
+async fn native_write_approval_contains_safety_context() -> Result<()> {
     let workspace = unique_workspace("approval-shell-safety")?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace.clone())
@@ -348,7 +348,8 @@ async fn native_shell_approval_contains_safety_context() -> Result<()> {
         .session()
         .submit_prompt(
             started.session_id.clone(),
-            "tool:native.shell.run {\"command\":\"cargo test -q\"}".to_owned(),
+            r#"tool:native.fs.write {"path":"note.txt","content":"private test content"}"#
+                .to_owned(),
         )
         .await?;
 
@@ -362,7 +363,7 @@ async fn native_shell_approval_contains_safety_context() -> Result<()> {
         .operator_explanation
         .as_deref()
         .unwrap_or("")
-        .contains("cargo test -q"));
+        .contains("private test content"));
     Ok(())
 }
 
@@ -457,7 +458,7 @@ async fn executor_failed_tool_records_failed_outcome_contract() -> Result<()> {
 }
 
 #[tokio::test]
-async fn approved_shell_timeout_records_tool_failed_contract() -> Result<()> {
+async fn unconfigured_shell_rejects_long_running_commands() -> Result<()> {
     let workspace = unique_workspace("shell-timeout-contract")?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace)
@@ -470,25 +471,22 @@ async fn approved_shell_timeout_records_tool_failed_contract() -> Result<()> {
         "sleep 10"
     };
 
-    let waiting = service
+    let err = service
         .session()
         .submit_prompt(
             started.session_id.clone(),
             format!("tool:native.shell.run {{\"command\":\"{command}\"}}"),
         )
-        .await?;
-    let err = service
-        .task()
-        .respond_approval(
-            waiting.approval_request_id.expect("approval id"),
-            "approve".to_owned(),
-            "ok".to_owned(),
-        )
         .await
-        .expect_err("host shell must not execute");
-    assert!(err
-        .to_string()
-        .contains("approval.execution_admission_denied"));
+        .expect_err("unconfigured host shell must not request approval");
+    assert!(err.to_string().contains("sandbox.backend_unavailable"));
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    assert!(!events
+        .iter()
+        .any(|e| e.event_kind == "ApprovalRequired" || e.event_kind == "ToolCallStarted"));
     Ok(())
 }
 
@@ -808,7 +806,7 @@ async fn native_fs_patch_denied_approval_does_not_write() -> Result<()> {
 }
 
 #[tokio::test]
-async fn native_shell_run_requires_approval_then_returns_structured_output() -> Result<()> {
+async fn unconfigured_shell_cannot_create_a_legacy_approval() -> Result<()> {
     let workspace = unique_workspace("approval-shell")?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace.clone())
@@ -821,27 +819,22 @@ async fn native_shell_run_requires_approval_then_returns_structured_output() -> 
         "pwd"
     };
 
-    let waiting = service
+    let err = service
         .session()
         .submit_prompt(
             started.session_id.clone(),
             format!("tool:native.shell.run {{\"command\":\"{command}\"}}"),
         )
-        .await?;
-
-    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
-    let err = service
-        .task()
-        .respond_approval(
-            waiting.approval_request_id.expect("approval id"),
-            "approve".to_owned(),
-            "ok".to_owned(),
-        )
         .await
-        .expect_err("host shell must not execute");
-    assert!(err
-        .to_string()
-        .contains("approval.execution_admission_denied"));
+        .expect_err("unconfigured host shell must not request approval");
+    assert!(err.to_string().contains("sandbox.backend_unavailable"));
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    assert!(!events
+        .iter()
+        .any(|e| e.event_kind == "ApprovalRequired" || e.event_kind == "ToolCallStarted"));
     Ok(())
 }
 
@@ -890,7 +883,7 @@ async fn approval_events_share_runtime_cursor_with_task_and_tool_events() -> Res
 }
 
 #[tokio::test]
-async fn remembered_approval_reuses_exact_pattern_without_prompting() -> Result<()> {
+async fn unconfigured_shell_cannot_create_a_remembered_approval() -> Result<()> {
     let workspace = unique_workspace("remembered-approval")?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace)
@@ -899,32 +892,18 @@ async fn remembered_approval_reuses_exact_pattern_without_prompting() -> Result<
     let started = service.session().start_session().await?;
     let prompt = "tool:native.shell.run {\"command\":\"echo hello\"}".to_owned();
 
-    let waiting = service
+    let err = service
         .session()
         .submit_prompt(started.session_id.clone(), prompt.clone())
-        .await?;
-    let approval_id = waiting.approval_request_id.expect("approval id");
-    let err = service
-        .task()
-        .respond_approval_with_options(
-            approval_id,
-            "approve".to_owned(),
-            "remember this exact shell command".to_owned(),
-            zen_agent_app::RespondApprovalOptions {
-                remember_for_profile: true,
-                ..zen_agent_app::RespondApprovalOptions::default()
-            },
-        )
         .await
-        .expect_err("host shell must not execute");
-    assert!(err
-        .to_string()
-        .contains("approval.execution_admission_denied"));
+        .expect_err("unconfigured shell cannot create a remembered approval");
+    assert!(err.to_string().contains("sandbox.backend_unavailable"));
+    assert!(service.task().list_remembered_approvals().await?.is_empty());
     Ok(())
 }
 
 #[tokio::test]
-async fn remembered_approval_collision_falls_back_to_manual_approval() -> Result<()> {
+async fn unconfigured_shell_remembered_collision_cannot_enable_execution() -> Result<()> {
     let workspace = unique_workspace("remembered-collision")?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace)
@@ -943,23 +922,22 @@ async fn remembered_approval_collision_falls_back_to_manual_approval() -> Result
         .await?;
 
     let started = service.session().start_session().await?;
-    let waiting = service
+    let err = service
         .session()
         .submit_prompt(
-            started.session_id,
+            started.session_id.clone(),
             "tool:native.shell.run {\"command\":\"echo hello\"}".to_owned(),
         )
-        .await?;
-
-    assert_eq!(waiting.approval_request_state.as_deref(), Some("PENDING"));
+        .await
+        .expect_err("remembered decisions cannot enable an absent execution backend");
+    assert!(err.to_string().contains("sandbox.backend_unavailable"));
     let events = service
         .session()
-        .list_runtime_events_after(waiting.session_id, 0)
+        .list_runtime_events_after(started.session_id, 0)
         .await?;
-    assert!(events.iter().any(|event| {
-        event.event_kind == "ApprovalRememberedDecisionRejected"
-            && event.payload_json.contains("collision")
-    }));
+    assert!(!events
+        .iter()
+        .any(|e| e.event_kind == "ApprovalRequired" || e.event_kind == "ToolCallStarted"));
     Ok(())
 }
 

@@ -264,3 +264,25 @@ async fn unsafe_urls_advanced_and_canonical_duplicates_are_rejected() {
     .is_err());
     assert_eq!(pool.lookups.load(Ordering::SeqCst), 0);
 }
+#[tokio::test]
+async fn disabled_advanced_reports_actionable_reason_without_resolving_credentials() {
+    let pool = Arc::new(MetadataPool::ready());
+    for (tool, input) in [
+        (
+            "native.web.search",
+            r#"{"query":"Rust","search_depth":"advanced"}"#,
+        ),
+        (
+            "native.web.fetch",
+            r#"{"urls":["https://docs.rs/"],"extract_depth":"advanced"}"#,
+        ),
+    ] {
+        let error = check_web_admission(Some(profile()), pool.clone(), context(), tool, input)
+            .await
+            .unwrap_err();
+        assert_eq!(error.reason_code(), "web.advanced_disabled");
+        assert!(!error.dispatched());
+    }
+    assert_eq!(pool.lookups.load(Ordering::SeqCst), 0);
+    assert_eq!(pool.secrets.load(Ordering::SeqCst), 0);
+}

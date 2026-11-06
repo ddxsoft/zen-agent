@@ -4479,25 +4479,44 @@ impl ApprovalControl for ControlPlaneGrpc {
         )
         .unwrap_or_else(|_| zen_agent_app::TrustedIngressContext::unclassified_control_plane());
         let request = request.into_inner();
-        let reply = self
-            .app
-            .task()
-            .respond_approval_from_ingress(
-                request.approval_request_id,
-                request.decision,
-                request.note,
-                zen_agent_app::RespondApprovalOptions {
-                    remember_for_profile: request.remember_for_profile,
-                    requested_scope: parse_requested_approval_scope(request.approval_scope)?,
-                    session_id: optional_non_blank(request.session_id),
-                    turn_id: optional_non_blank(request.turn_id),
-                    tool_call_id: optional_non_blank(request.tool_call_id),
-                    request_id: optional_non_blank(request.request_id),
-                },
-                ingress,
-            )
-            .await
-            .map_err(map_approval_error)?;
+        let requested_scope = parse_requested_approval_scope(request.approval_scope)?;
+        let app = self.app.clone();
+        // Approval resolution also runs the accepted tool/model continuation.
+        // Own it independently of this RPC: a client deadline or disconnect must
+        // not drop execution after the decision has already been persisted.
+        // Awaiting the handle preserves terminal replies for connected callers;
+        // dropping the handle leaves the server-owned operation running.
+        let reply = tokio::spawn(async move {
+            let approval_request_id = request.approval_request_id;
+            let result = app
+                .task()
+                .respond_approval_from_ingress(
+                    approval_request_id.clone(),
+                    request.decision,
+                    request.note,
+                    zen_agent_app::RespondApprovalOptions {
+                        remember_for_profile: request.remember_for_profile,
+                        requested_scope,
+                        session_id: optional_non_blank(request.session_id),
+                        turn_id: optional_non_blank(request.turn_id),
+                        tool_call_id: optional_non_blank(request.tool_call_id),
+                        request_id: optional_non_blank(request.request_id),
+                    },
+                    ingress,
+                )
+                .await;
+            if result.is_err() {
+                tracing::warn!(
+                    %approval_request_id,
+                    reason_code = "approval.continuation_failed",
+                    "approval operation ended with an error"
+                );
+            }
+            result
+        })
+        .await
+        .map_err(|_| tonic::Status::internal("approval.continuation_worker_failed"))?
+        .map_err(map_approval_error)?;
 
         Ok(tonic::Response::new(RespondApprovalReply {
             approval_request_id: reply.approval_request_id,
@@ -8506,20 +8525,35 @@ async fn submit_prompt_with_ingress(
 ) -> Result<tonic::Response<SubmitPromptReply>, tonic::Status> {
     let turn_id = (!request.turn_id.is_empty()).then_some(request.turn_id);
     let applied_skills = request.skill_names.clone();
-    let reply = service
-        .app
-        .session()
-        .submit_prompt_from_ingress(
-            zen_agent_app::SubmitPromptInput {
-                session_id: request.session_id,
-                turn_id,
-                prompt_text: request.prompt_text,
-                skill_names: request.skill_names,
-            },
-            ingress,
-        )
-        .await
-        .map_err(map_submit_prompt_error)?;
+    let app = service.app.clone();
+    // Initial execution has the same lifetime requirement as an approved
+    // continuation: accepting a prompt must not bind its task to an RPC waiter.
+    let reply = tokio::spawn(async move {
+        let session_id = request.session_id;
+        let result = app
+            .session()
+            .submit_prompt_from_ingress(
+                zen_agent_app::SubmitPromptInput {
+                    session_id: session_id.clone(),
+                    turn_id,
+                    prompt_text: request.prompt_text,
+                    skill_names: request.skill_names,
+                },
+                ingress,
+            )
+            .await;
+        if result.is_err() {
+            tracing::warn!(
+                %session_id,
+                reason_code = "prompt.execution_failed",
+                "prompt operation ended with an error"
+            );
+        }
+        result
+    })
+    .await
+    .map_err(|_| tonic::Status::internal("prompt.execution_worker_failed"))?
+    .map_err(map_submit_prompt_error)?;
 
     Ok(tonic::Response::new(SubmitPromptReply {
         session_id: reply.session_id,

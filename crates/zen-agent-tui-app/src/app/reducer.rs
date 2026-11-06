@@ -431,6 +431,12 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             approval_request_id,
             decision,
             ..
+        }
+        | EffectResult::ApprovalResponseFailed {
+            session_id,
+            approval_request_id,
+            decision,
+            ..
         } => {
             state.session.selected_session_id.as_deref() == Some(session_id.as_str())
                 && state
@@ -699,6 +705,35 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             }
             state.dirty.overlay = true;
             state.dirty.context = true;
+            state.dirty.status_bar = true;
+        }
+        EffectResult::ApprovalResponseFailed {
+            blocks,
+            applied_sequence,
+            decision,
+            ..
+        } => {
+            if let Some(approval) = state.approval.as_mut() {
+                approval.posture = ApprovalPosture::Failed { decision };
+            }
+            replace_session_projection(
+                state,
+                blocks,
+                applied_sequence,
+                ProjectionReplaceMode::PreserveViewport,
+            );
+            state.notifications.push(AppNotice {
+                code: AppNoticeCode::EffectFailed(EffectFailureCode::ApprovalFailed),
+            });
+            // Keep the safe approval context available for retry while exposing
+            // the persisted continuation failure in the conversation.
+            if matches!(
+                state.overlay.map(|overlay| overlay.kind),
+                Some(OverlayKind::Approval | OverlayKind::Confirmation)
+            ) {
+                state.overlay = None;
+            }
+            state.dirty.overlay = true;
             state.dirty.status_bar = true;
         }
         EffectResult::ScopeCancelled => {}

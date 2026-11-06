@@ -4476,8 +4476,8 @@ impl RuntimeArchitecture {
             .max()
             .unwrap_or(0)
             + 1;
-        let event = match self
-            .append_task_state_changed_event(
+        if previous_state != failed_task.lifecycle_state.as_str() {
+            self.append_task_state_changed_event(
                 &failed_task.session_id,
                 &mut next_sequence_no,
                 &failed_task.task_id,
@@ -4485,14 +4485,34 @@ impl RuntimeArchitecture {
                 failed_task.lifecycle_state.as_str(),
                 reason,
             )
-            .await
-        {
-            Ok(event) => event,
-            Err(error) => {
-                turn_context.quarantine();
-                return Err(error);
+            .await?;
+        }
+        // A task transition alone is not an assistant terminal in transcript
+        // replay. Publish a safe explanation before releasing the turn.
+        let display_message = match reason {
+            "sandbox.backend_unavailable" | "approval.execution_admission_denied" => {
+                "命令执行环境尚未就绪，本次命令未执行。请配置执行环境，或使用已配置的网页检索工具。"
             }
+            "web.advanced_disabled" => "高级网页检索尚未启用，本次请求未完成。请使用普通检索。",
+            _ => "工具执行失败，本次请求未能完成。请查看工具或服务状态后重试。",
         };
+        let event = self
+            .append_runtime_event(
+                &failed_task.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::AssistantTurnFailed,
+                serde_json::to_string(&zen_agent_domain::AssistantTurnFailedPayload {
+                    task_id: failed_task.task_id.0.to_string(),
+                    turn_id: failed_task.turn_id.clone(),
+                    category: "execution".to_owned(),
+                    exhausted: true,
+                    recovery_path: "tool_execution".to_owned(),
+                    provider: String::new(),
+                    model: String::new(),
+                    display_message: display_message.to_owned(),
+                })?,
+            )
+            .await?;
         turn_context.persist_terminal(event.sequence_no as u64)
     }
 
@@ -4621,18 +4641,17 @@ impl RuntimeArchitecture {
                     .await?
                 }
             };
-            match terminal_sequence {
-                Some(sequence) => turn_context.persist_terminal(sequence),
-                None => {
-                    self.persist_failed_turn_terminal_event(
-                        &turn_context,
-                        &previous_state,
-                        &failed_task,
-                        &message,
-                    )
-                    .await
-                }
-            }
+            self.persist_failed_turn_terminal_event(
+                &turn_context,
+                if terminal_sequence.is_some() {
+                    failed_task.lifecycle_state.as_str()
+                } else {
+                    &previous_state
+                },
+                &failed_task,
+                &message,
+            )
+            .await
         }
         .await;
         if let Err(error) = result {

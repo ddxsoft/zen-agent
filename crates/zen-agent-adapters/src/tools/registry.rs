@@ -408,13 +408,24 @@ impl StaticNativeToolRegistry {
         let mut memory_recall = ToolSpec::native(
             "memory.recall_on_demand",
             "Recall bounded sanitized memory metadata for the current task.",
-            ToolInputSchema::object(vec![
-                ("query_text".to_owned(), "string".to_owned()),
-                ("scopes".to_owned(), "array".to_owned()),
-                ("limit".to_owned(), "integer".to_owned()),
-                ("min_score".to_owned(), "integer".to_owned()),
-                ("char_budget".to_owned(), "integer".to_owned()),
-            ]),
+            ToolInputSchema::from_json_schema(serde_json::json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["query_text", "scopes", "limit"],
+                "properties": {
+                    "query_text": {"type": "string", "minLength": 1, "maxLength": 512},
+                    "scopes": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {"type": "string", "enum": ["USER", "WORKSPACE", "SESSION"]},
+                        "description": "Case-sensitive memory scopes. SESSION refers to the current session."
+                    },
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "min_score": {"type": "integer", "minimum": 0, "maximum": u32::MAX},
+                    "char_budget": {"type": "integer", "minimum": 1, "maximum": 8192}
+                }
+            }))
+            .expect("static bounded memory recall schema"),
         )
         .with_category(ToolCategory::Memory)
         .with_permission_level(ToolPermissionLevel::Read)

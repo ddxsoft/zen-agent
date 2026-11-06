@@ -803,7 +803,24 @@ impl EffectHandler for TypedClientEffectHandler {
                         Err(error) => Err(error),
                     }
                 }
-                Err(error) => Err(error),
+                Err(error) => {
+                    // A continuation can persist its terminal failure before the RPC
+                    // fails. Refresh that safe transcript without claiming success.
+                    match fetch_session_transcript(self.endpoint.clone(), session_id.clone()).await
+                    {
+                        Ok(snapshot) => {
+                            let projected = Self::project_transcript(scope.clone(), &snapshot);
+                            Ok(EffectResult::ApprovalResponseFailed {
+                                session_id,
+                                approval_request_id,
+                                decision,
+                                blocks: projected.conversation,
+                                applied_sequence: projected.through_sequence,
+                            })
+                        }
+                        Err(_) => Err(error),
+                    }
+                }
             },
             EffectKind::FetchStatusSnapshot => {
                 zen_agent_client::tui::fetch_status_snapshot(self.endpoint.clone())

@@ -121,3 +121,16 @@ fn preserves_rate_limit_retry_after_without_exposing_provider_body() {
     assert_eq!(normalized.retry_after_ms, Some(1_500));
     assert!(!normalized.message.contains("secret upstream response"));
 }
+
+#[test]
+fn upstream_body_cannot_impersonate_local_transport_byte_limit() {
+    let normalized = llm_error_to_normalized(LlmError::provider(
+        LlmFailureKind::NonRetryable,
+        Some("test".into()),
+        Some("model".into()),
+        Some(200),
+        Some("response body exceeded configured byte limit".into()),
+        None,
+    ));
+    assert_eq!(normalized.category, "schema_mismatch");
+}

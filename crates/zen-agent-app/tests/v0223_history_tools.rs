@@ -279,6 +279,130 @@ async fn wait_ready(deps: &history_runtime::RuntimeHistoryDeps) -> Result<()> {
 }
 
 #[tokio::test]
+async fn history_runtime_changed_page_size_returns_recoverable_unavailability() -> Result<()> {
+    let f = fixture().await?;
+    for _ in 0..3 {
+        f.store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: f.target.session_id.clone(),
+                sequence_no: 0,
+                event_kind: RuntimeEventKind::UserPromptSubmitted,
+                payload_json: serde_json::json!({"prompt_text":"pagination evidence"}).to_string(),
+                recorded_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+    }
+    let deps = history_runtime::RuntimeHistoryDeps::new(
+        f.store.clone(),
+        zen_agent_core::HistoryEvidenceConfig {
+            enabled: true,
+            reindex_nonce: 2,
+        },
+    );
+    let stop = tokio_util::sync::CancellationToken::new();
+    let worker = tokio::spawn({
+        let deps = deps.clone();
+        let stop = stop.clone();
+        async move { deps.run(stop).await }
+    });
+    wait_ready(&deps).await?;
+    let guard = Arc::new(zen_agent_adapters::BuiltinPromptInjectionGuard);
+    let first = deps
+        .execute(
+            f.store.clone(),
+            guard.clone(),
+            tool_request(
+                &f,
+                "native.history.search",
+                serde_json::json!({"query":"pagination", "limit":1}),
+            ),
+            Some(&f.context),
+        )
+        .await;
+    let first: serde_json::Value = serde_json::from_str(&first.output_json)?;
+    let cursor = first["next_cursor"]
+        .as_str()
+        .expect("first page has a continuation");
+    let changed = deps
+        .execute(
+            f.store.clone(),
+            guard.clone(),
+            tool_request(
+                &f,
+                "native.history.search",
+                serde_json::json!({"query":"pagination", "limit":2, "cursor":cursor}),
+            ),
+            Some(&f.context),
+        )
+        .await;
+    assert!(
+        matches!(
+            changed.status,
+            zen_agent_ports::ToolExecutionStatus::Succeeded
+        ),
+        "a rejected continuation must reach the model for correction: {changed:?}"
+    );
+    let unavailable: serde_json::Value = serde_json::from_str(&changed.output_json)?;
+    assert_eq!(unavailable["state"], "unavailable");
+    assert_eq!(unavailable["reason_code"], "history.cursor_query_mismatch");
+    assert_eq!(unavailable["retryable"], true);
+    assert!(unavailable["message"].as_str().unwrap().contains("limit"));
+    assert!(
+        unavailable.get("hits").is_none(),
+        "failed binding must release no evidence"
+    );
+    let corrected = deps
+        .execute(
+            f.store.clone(),
+            guard.clone(),
+            tool_request(
+                &f,
+                "native.history.search",
+                serde_json::json!({"query":"pagination", "limit":1, "cursor":cursor}),
+            ),
+            Some(&f.context),
+        )
+        .await;
+    assert!(matches!(
+        corrected.status,
+        zen_agent_ports::ToolExecutionStatus::Succeeded
+    ));
+    let corrected: serde_json::Value = serde_json::from_str(&corrected.output_json)?;
+    assert_eq!(corrected["hits"].as_array().unwrap().len(), 1);
+    assert_ne!(
+        first["hits"][0]["anchor"]["event_id"],
+        corrected["hits"][0]["anchor"]["event_id"]
+    );
+    // Unknown handles remain terminal and disclose no evidence.
+    for name in ["native.history.search", "native.history.read"] {
+        let args = if name.ends_with("search") {
+            serde_json::json!({"query":"pagination", "cursor":"unknown"})
+        } else {
+            serde_json::json!({"reference":"unknown"})
+        };
+        let result = deps
+            .execute(
+                f.store.clone(),
+                guard.clone(),
+                tool_request(&f, name, args),
+                Some(&f.context),
+            )
+            .await;
+        assert!(matches!(
+            result.status,
+            zen_agent_ports::ToolExecutionStatus::Failed { .. }
+        ));
+        let value: serde_json::Value = serde_json::from_str(&result.output_json)?;
+        assert_eq!(value["state"], "failed");
+        assert!(value.get("hits").is_none() && value.get("messages").is_none());
+    }
+    stop.cancel();
+    worker.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn history_runtime_readiness_requires_actual_grant_and_rechecks_current_authority(
 ) -> Result<()> {
     let f = fixture().await?;

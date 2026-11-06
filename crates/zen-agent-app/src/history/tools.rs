@@ -218,6 +218,18 @@ impl RuntimeHistoryDeps {
         };
         match outcome {
             Ok(output) => ToolExecutionResult::succeeded(output),
+            // A valid, same-owner Search handle with different query arguments
+            // is a correctable model request, not a broken execution. Keep the
+            // binding intact and return no evidence from the rejected page.
+            Err(error) if error.to_string() == "history.cursor_query_mismatch" => {
+                ToolExecutionResult::succeeded(serde_json::json!({
+                    "state":"unavailable",
+                    "reason_code":"history.cursor_query_mismatch",
+                    "content_kind":"history_evidence",
+                    "retryable":true,
+                    "message":"The search cursor is bound to its original query, filters and limit. Retry with all those arguments unchanged, or start a new search without a cursor. This result contains no historical evidence and does not mean there are no matches."
+                }).to_string())
+            }
             Err(error) => {
                 let code = error.to_string();
                 let code = if (code.starts_with("history.") || code.starts_with("retrieval."))

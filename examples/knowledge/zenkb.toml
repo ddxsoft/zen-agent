@@ -1,5 +1,5 @@
 # Replace the instance, collection and trust IDs with values from your installation.
-# Current ZenKB contract: 2.x. Before starting Zen service, explicitly set
+# Supported ZenKB contracts: 2.x and 3.x. Before starting Zen service, explicitly set
 # ZENKB_SEARCH_BUDGET_MS=15000 for the single local Qwen search path.
 # Only selections consisting entirely of ZenKB get this budget; shorter callers win.
 backend_id = "zenkb-local"

@@ -16,6 +16,8 @@ pub const HISTORY_SOURCE_PAGE_BYTES: usize = 512 * 1024;
 pub fn history_input_schema(name: &str) -> Result<crate::ToolInputSchema> {
     use serde_json::json;
     let handle = json!({"type":"string","minLength":1,"maxLength":256,"description":"Opaque issued handle, maximum 256 UTF-8 bytes."});
+    let search_cursor = json!({"type":"string","minLength":1,"maxLength":256,"description":"Opaque next_cursor from this turn, maximum 256 UTF-8 bytes. When paging, keep query, all filters and limit unchanged. To change any argument, start a new search without cursor."});
+    let read_cursor = json!({"type":"string","minLength":1,"maxLength":256,"description":"Opaque next_cursor from this turn, maximum 256 UTF-8 bytes. When paging, keep reference, before and after unchanged. To change them, start a new read without cursor."});
     let neighbors = json!({"type":"integer","minimum":0,"maximum":10,"default":3});
     let (properties, required) = match name {
         "native.history.search" => (
@@ -24,12 +26,12 @@ pub fn history_input_schema(name: &str) -> Result<crate::ToolInputSchema> {
                 "session_id":{"type":"string","format":"uuid","description":"Optional filter within the authorized sessions; grants no access."},
                 "after":{"type":"string","format":"date-time"},"before":{"type":"string","format":"date-time"},
                 "role":{"type":"string","enum":["user","assistant"]},
-                "limit":{"type":"integer","minimum":1,"maximum":20,"default":5},"cursor":handle
+                "limit":{"type":"integer","minimum":1,"maximum":20,"default":5},"cursor":search_cursor
             }),
             json!(["query"]),
         ),
         "native.history.read" => (
-            json!({"reference":handle,"before":neighbors,"after":neighbors,"cursor":handle}),
+            json!({"reference":handle,"before":neighbors,"after":neighbors,"cursor":read_cursor}),
             json!(["reference"]),
         ),
         _ => anyhow::bail!("history.unknown_tool"),

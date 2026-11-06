@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use taiyi_llm_adapters::{
-    AnthropicDriver, AnthropicDriverConfig, OpenAiCompatibleDriver, OpenAiCompatibleDriverConfig,
-    StaticDriver,
+    AnthropicDriver, AnthropicDriverConfig, HttpTransportPolicy, OpenAiCompatibleDriver,
+    OpenAiCompatibleDriverConfig, StaticDriver,
 };
 use taiyi_llm_config::{LlmProviderConfig, LlmProviderKind};
 use taiyi_llm_core::{LlmDriver, LlmError};
@@ -15,6 +15,9 @@ use taiyi_llm_reliable::{
 
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 const DEFAULT_RESPONSE_EXCERPT_CHARS: usize = 2_048;
+// SSE framing, per-chunk usage and hidden reasoning count toward the transport
+// budget too. Keep long, valid streams bounded without the SDK's 1 MiB cutoff.
+const OPENAI_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct ZenAgentTaiyiDriverFactory {
@@ -80,19 +83,24 @@ impl LlmDriverFactory for ZenAgentTaiyiDriverFactory {
         })?;
 
         match provider.kind {
-            LlmProviderKind::OpenAiCompatible => Ok(Arc::new(OpenAiCompatibleDriver::new(
-                OpenAiCompatibleDriverConfig {
-                    provider_id: provider.id.clone(),
-                    base_url: provider
-                        .endpoint
-                        .clone()
-                        .unwrap_or_else(|| "https://api.openai.com/v1".to_owned()),
-                    model: route.model.clone(),
-                    api_key: self.resolve_api_key(route, provider)?,
-                    timeout_ms: self.timeout_ms,
-                    response_excerpt_chars: self.response_excerpt_chars,
-                },
-            ))),
+            LlmProviderKind::OpenAiCompatible => {
+                Ok(Arc::new(OpenAiCompatibleDriver::new_with_transport_policy(
+                    OpenAiCompatibleDriverConfig {
+                        provider_id: provider.id.clone(),
+                        base_url: provider
+                            .endpoint
+                            .clone()
+                            .unwrap_or_else(|| "https://api.openai.com/v1".to_owned()),
+                        model: route.model.clone(),
+                        api_key: self.resolve_api_key(route, provider)?,
+                        timeout_ms: self.timeout_ms,
+                        response_excerpt_chars: self.response_excerpt_chars,
+                    },
+                    HttpTransportPolicy {
+                        max_response_bytes: OPENAI_RESPONSE_BYTES,
+                    },
+                )))
+            }
             LlmProviderKind::Anthropic => {
                 Ok(Arc::new(AnthropicDriver::new(AnthropicDriverConfig {
                     provider_id: provider.id.clone(),

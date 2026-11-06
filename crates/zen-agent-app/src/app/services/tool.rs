@@ -850,6 +850,18 @@ impl ToolService {
         Ok(self.merged_registry_tools_and_conflicts().await?.1)
     }
 
+    async fn shell_execution_ready(&self) -> bool {
+        match (
+            &self.deps.sandbox_process_bridge,
+            &self.deps.scoped_approval_handoff,
+        ) {
+            (Some(bridge), Some(handoff)) => {
+                bridge.is_ready() && handoff.effect_gate_ready().await.unwrap_or(false)
+            }
+            _ => false,
+        }
+    }
+
     async fn merged_registry_tools_and_conflicts(
         &self,
     ) -> Result<(Vec<ToolSpec>, Vec<ToolRegistryConflict>)> {
@@ -860,9 +872,19 @@ impl ToolService {
             .availability(&self.deps.workspace_root, None)
             .await;
         let history = self.deps.retrieval.history_availability(None).await;
+        let shell_ready = self.shell_execution_ready().await;
         for tool in &mut registry_tools {
             match tool.name.as_str() {
-                "native.web.search" | "native.web.fetch" => tool.availability = web.clone(),
+                "native.shell.run"
+                    if !shell_ready
+                        && tool.availability == zen_agent_domain::ToolAvailability::Available =>
+                {
+                    tool.availability = zen_agent_domain::ToolAvailability::SetupNeeded;
+                }
+                "native.web.search" | "native.web.fetch" => {
+                    tool.availability = web.clone();
+                    self.deps.retrieval.configure_web_tool(tool);
+                }
                 "knowledge.search" | "knowledge.fetch" => tool.availability = knowledge.clone(),
                 "knowledge.feedback" | "knowledge.usage_report" => {
                     tool.availability = self.deps.retrieval.feedback_availability()
@@ -970,7 +992,10 @@ impl ToolService {
         let history = self.deps.retrieval.history_availability(turn).await;
         for tool in &mut tools {
             match tool.name.as_str() {
-                "native.web.search" | "native.web.fetch" => tool.availability = web.clone(),
+                "native.web.search" | "native.web.fetch" => {
+                    tool.availability = web.clone();
+                    self.deps.retrieval.configure_web_tool(tool);
+                }
                 "knowledge.search" | "knowledge.fetch" => tool.availability = knowledge.clone(),
                 "knowledge.feedback" | "knowledge.usage_report" => {
                     tool.availability = self.deps.retrieval.feedback_availability()
@@ -1362,6 +1387,36 @@ impl ToolService {
                 .unwrap_or(false)
         {
             return Err(anyhow::anyhow!("remote.tool.not_allowed"));
+        }
+        if tool_prompt.requested_tool_name == "native.shell.run"
+            && !self.shell_execution_ready().await
+        {
+            // Approval cannot make an absent typed process runtime executable.
+            // Reject before creating a legacy approval or starting a tool.
+            let mut next_sequence_no = sequence_start;
+            self.append_non_executed_tool_outcome(
+                &session.session_id,
+                &mut next_sequence_no,
+                &executing_task.task_id,
+                &executing_task.turn_id,
+                tool_prompt.requested_tool_name,
+                ToolRuntimeOutcome::Rejected,
+                ToolRuntimeContractKind::ToolFailed,
+                "sandbox.backend_unavailable",
+                "Command execution is unavailable; configure a verified execution backend or use the configured web tools.",
+                "sandbox.backend_unavailable",
+            )
+            .await?;
+            let transition = self.mark_tool_failed(
+                &session.session_id,
+                executing_task,
+                "sandbox.backend_unavailable".to_owned(),
+                &mut next_sequence_no,
+            );
+            return Ok(ToolCallExecutionOutcome::Failed(self.tool_failure_outcome(
+                "sandbox.backend_unavailable",
+                vec![transition],
+            )));
         }
         if tool_prompt.requested_tool_name == "native.shell.run" {
             if let Ok((_, false)) = shell_command_and_repeat_intent(&tool_prompt.input_json) {
@@ -3812,7 +3867,7 @@ fn degraded_memory_recall_projection(reason: &str) -> MemoryOnDemandRecallProjec
     MemoryOnDemandRecallProjection {
         state: "degraded".to_owned(),
         reason: reason.to_owned(),
-        summary: None,
+        summary: (reason == "validation_failed").then(|| "Memory recall was not executed: invalid arguments. Retry with nonblank query_text (1..512 characters), nonempty scopes containing only USER, WORKSPACE, or SESSION (case-sensitive), limit 1..20, and optional char_budget 1..8192 and min_score 0..4294967295. SESSION requires a valid current session.".to_owned()),
         citations: Vec::new(),
         rendered_chars: 0,
         adapter_path: "unknown".to_owned(),

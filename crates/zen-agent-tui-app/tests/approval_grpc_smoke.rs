@@ -38,6 +38,7 @@ const REQUEST_ID: &str = "approval-request-42";
 #[derive(Clone, Default)]
 struct ApprovalGrpcService {
     requests: Arc<Mutex<Vec<RespondApprovalRequest>>>,
+    fail_response: bool,
 }
 
 #[tonic::async_trait]
@@ -48,6 +49,9 @@ impl ApprovalControl for ApprovalGrpcService {
     ) -> Result<Response<RespondApprovalReply>, Status> {
         let request = request.into_inner();
         self.requests.lock().unwrap().push(request.clone());
+        if self.fail_response {
+            return Err(Status::internal("private transport detail"));
+        }
         Ok(Response::new(RespondApprovalReply {
             approval_request_id: request.approval_request_id,
             approval_state: request.decision,
@@ -86,8 +90,18 @@ impl SessionControl for ApprovalGrpcService {
             items: vec![TranscriptItem {
                 sequence_no: 7,
                 role: "assistant".to_owned(),
-                text: "approval resolved".to_owned(),
-                source_event_type: "AssistantMessage".to_owned(),
+                text: if self.fail_response {
+                    "Assistant turn failed: tool execution failed"
+                } else {
+                    "approval resolved"
+                }
+                .to_owned(),
+                source_event_type: if self.fail_response {
+                    "AssistantTurnFailed"
+                } else {
+                    "AssistantMessage"
+                }
+                .to_owned(),
                 recorded_at: "2026-08-09T00:00:00Z".to_owned(),
             }],
             runtime_event_count: 7,
@@ -172,9 +186,16 @@ struct GrpcFixture {
 
 impl GrpcFixture {
     async fn start() -> Result<Self, Box<dyn Error>> {
+        Self::start_with_failure(false).await
+    }
+
+    async fn start_with_failure(fail_response: bool) -> Result<Self, Box<dyn Error>> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let endpoint = format!("http://{}", listener.local_addr()?);
-        let service = ApprovalGrpcService::default();
+        let service = ApprovalGrpcService {
+            fail_response,
+            ..Default::default()
+        };
         let requests = service.requests.clone();
         let server = tokio::spawn(async move {
             Server::builder()
@@ -422,4 +443,33 @@ fn success_reconciles_projection_and_closes_overlay() {
     assert!(state.approval.is_none());
     assert!(state.overlay.is_none());
     assert!(state.validate().is_ok());
+}
+
+#[tokio::test]
+async fn failed_approval_refreshes_persisted_failure_without_claiming_success(
+) -> Result<(), Box<dyn Error>> {
+    let fixture = GrpcFixture::start_with_failure(true).await?;
+    let mut state = selected_state();
+    let effect = submit(&mut state);
+    let completion = fixture
+        .respond(effect.id.0, ApprovalDecision::Approve)
+        .await;
+    assert!(!matches!(
+        completion.result,
+        EffectResult::ApprovalResponded { .. }
+    ));
+    assert!(!format!("{:?}", completion.result).contains("private transport detail"));
+    reduce(&mut state, Action::EffectCompleted(completion));
+    assert_eq!(state.conversation.applied_sequence, 7);
+    assert!(
+        format!("{:?}", state.conversation.scrollback.store.blocks())
+            .contains("Assistant turn failed: tool execution failed")
+    );
+    assert!(matches!(
+        state.approval.as_ref().unwrap().posture,
+        ApprovalPosture::Failed { .. }
+    ));
+    assert!(state.overlay.is_none(), "persisted failure must be visible");
+    assert!(!format!("{:?}", state.notifications).contains("ApprovalOnceApplied"));
+    Ok(())
 }

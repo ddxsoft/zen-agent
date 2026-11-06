@@ -218,6 +218,7 @@ impl HistoryReferenceStore {
     ) -> Result<String> {
         match self.resolve(owner, handle)? {
             Handle::Search { binding, backend } if binding == query_digest(query)? => Ok(backend),
+            Handle::Search { .. } => anyhow::bail!("history.cursor_query_mismatch"),
             _ => anyhow::bail!("history.reference_unavailable"),
         }
     }

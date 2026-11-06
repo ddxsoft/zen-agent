@@ -28,7 +28,7 @@ fn one() -> u8 {
 }
 pub fn validate_contract_version(version: &str) -> Validation {
     let valid = version.split_once('.').is_some_and(|(major, minor)| {
-        major == "2"
+        matches!(major, "2" | "3")
             && !minor.is_empty()
             && minor.len() <= 10
             && minor.bytes().all(|c| c.is_ascii_digit())
@@ -194,6 +194,53 @@ pub enum ZenKbSearchStatus {
 #[serde(rename_all = "snake_case")]
 pub enum ZenKbRankingMethod {
     Qwen3Reranker,
+    Rrf,
+    ModelRerank,
+}
+impl ZenKbRankingMethod {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Qwen3Reranker => "qwen3_reranker",
+            Self::Rrf => "rrf",
+            Self::ModelRerank => "model_rerank",
+        }
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ZenKbRerankerIdentity {
+    pub source: String,
+    pub model_name: String,
+    pub protocol: String,
+    pub adapter_version: String,
+    pub score_kind: String,
+    pub model_id: Option<Uuid>,
+    pub model_revision_id: Option<Uuid>,
+    pub model_revision: Option<u64>,
+    pub connection_id: Option<Uuid>,
+    pub connection_revision: Option<u64>,
+    pub upstream_revision: Option<String>,
+    pub mutable_remote: bool,
+    pub native_manifest_hash: Option<String>,
+}
+impl ZenKbRerankerIdentity {
+    fn validate(&self) -> Validation {
+        require(
+            matches!(self.source.as_str(), "catalog" | "legacy_qwen")
+                && !self.model_name.is_empty()
+                && !self.adapter_version.is_empty()
+                && matches!(
+                    (self.protocol.as_str(), self.score_kind.as_str()),
+                    ("qwen_native", "qwen_logit_margin")
+                        | ("cohere_rerank", "cohere_relevance_score")
+                )
+                && self.model_revision != Some(0)
+                && self.connection_revision != Some(0)
+                && self
+                    .native_manifest_hash
+                    .as_ref()
+                    .map_or(true, |v| hash_valid(v)),
+        )
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ZenKbWarning {
@@ -214,7 +261,9 @@ pub struct ZenKbSearchHit {
     pub citation: ZenKbCitation,
     pub rank: u32,
     pub ranking_method: ZenKbRankingMethod,
-    pub rerank_score: f64,
+    #[serde(deserialize_with = "Option::<f64>::deserialize")]
+    pub rerank_score: Option<f64>,
+    pub reranker: Option<ZenKbRerankerIdentity>,
     pub semantic_score: Option<f64>,
     pub lexical_score: Option<f64>,
     pub fusion_score: Option<f64>,
@@ -224,9 +273,21 @@ impl ZenKbSearchHit {
     pub fn validate(&self) -> Validation {
         self.locator.validate()?;
         self.citation.validate()?;
+        if let Some(identity) = &self.reranker {
+            identity.validate()?;
+        }
+        require(match self.ranking_method {
+            ZenKbRankingMethod::Rrf => self.rerank_score.is_none() && self.reranker.is_none(),
+            ZenKbRankingMethod::ModelRerank => {
+                self.rerank_score.is_some() && self.reranker.is_some()
+            }
+            ZenKbRankingMethod::Qwen3Reranker => {
+                self.rerank_score.is_some() && self.reranker.is_none()
+            }
+        })?;
         require(
             self.rank > 0
-                && self.rerank_score.is_finite()
+                && self.rerank_score.map_or(true, f64::is_finite)
                 && hash_valid(&self.text_hash)
                 && [self.semantic_score, self.lexical_score, self.fusion_score]
                     .into_iter()
@@ -252,6 +313,8 @@ pub struct ZenKbSearchResponse {
     pub warnings: Vec<ZenKbWarning>,
     pub truncated: bool,
     pub hits: Vec<ZenKbSearchHit>,
+    pub ranking_method: Option<ZenKbRankingMethod>,
+    pub reranker: Option<ZenKbRerankerIdentity>,
 }
 impl ZenKbSearchResponse {
     pub fn validate(&self) -> Validation {
@@ -261,10 +324,31 @@ impl ZenKbSearchResponse {
             ZenKbSearchStatus::NoMatch => self.hits.is_empty(),
             ZenKbSearchStatus::Degraded => !self.warnings.is_empty(),
         })?;
+        if let Some(method) = self.ranking_method {
+            require(match method {
+                ZenKbRankingMethod::Rrf => self.reranker.is_none(),
+                ZenKbRankingMethod::ModelRerank => self.reranker.is_some(),
+                ZenKbRankingMethod::Qwen3Reranker => false,
+            })?;
+            if let Some(identity) = &self.reranker {
+                identity.validate()?;
+            }
+        } else {
+            require(
+                self.reranker.is_none()
+                    && self
+                        .hits
+                        .iter()
+                        .all(|h| h.ranking_method == ZenKbRankingMethod::Qwen3Reranker),
+            )?;
+        }
         let mut seen = BTreeSet::new();
         let mut rank = 0;
         for hit in &self.hits {
             hit.validate()?;
+            if let Some(method) = self.ranking_method {
+                require(hit.ranking_method == method && hit.reranker == self.reranker)?;
+            }
             require(
                 hit.rank > rank
                     && seen.insert((

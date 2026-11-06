@@ -116,6 +116,136 @@ async fn history_product_real_grpc_search_read_feeds_original_evidence_to_next_m
     .await
 }
 
+struct PagingCorrectionModel(Mutex<(usize, Option<String>)>);
+
+#[async_trait::async_trait]
+impl ChatModelPort for PagingCorrectionModel {
+    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        let mut state = self.0.lock().unwrap();
+        let output = request
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == ModelMessageRole::Tool)
+            .map(|m| serde_json::from_str::<serde_json::Value>(&m.content))
+            .transpose()?;
+        let input = match state.0 {
+            0 => json!({"query":"paging-sentinel", "limit":1}),
+            1 => {
+                state.1 = Some(
+                    output.as_ref().unwrap()["next_cursor"]
+                        .as_str()
+                        .expect("search continuation")
+                        .into(),
+                );
+                json!({"query":"paging-sentinel", "limit":2, "cursor":state.1})
+            }
+            2 => {
+                let output = output.as_ref().unwrap();
+                assert_eq!(output["state"], "unavailable");
+                assert_eq!(output["reason_code"], "history.cursor_query_mismatch");
+                assert!(output.get("hits").is_none());
+                json!({"query":"paging-sentinel", "limit":1, "cursor":state.1})
+            }
+            3 => {
+                assert_eq!(
+                    output.as_ref().unwrap()["hits"].as_array().unwrap().len(),
+                    1
+                );
+                return Ok(ChatCompletionResult {
+                    outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                        assistant_message: ModelMessage::assistant(
+                            "history-pagination-corrected-and-completed",
+                        ),
+                    },
+                });
+            }
+            _ => anyhow::bail!("unexpected extra model call"),
+        };
+        state.0 += 1;
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::ToolCalls {
+                tool_calls: vec![ModelToolCall {
+                    tool_call_id: format!("paging-{}", state.0),
+                    tool_name: "native.history.search".into(),
+                    arguments_json: input.to_string(),
+                }],
+            },
+        })
+    }
+    fn provider_label(&self) -> String {
+        "local-paging-regression".into()
+    }
+    fn model_label(&self) -> String {
+        "scripted-correction".into()
+    }
+    fn max_context_units(&self) -> Option<u32> {
+        Some(131072)
+    }
+}
+
+#[tokio::test]
+async fn history_product_model_can_correct_page_size_and_finish() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(dir.path())?;
+    let mut config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
+    config.workspace_root = dir.path().into();
+    config.database_url = format!("sqlite://{}", dir.path().join("runtime.sqlite3").display());
+    config.sandbox = None;
+    config.approval = None;
+    config.history_evidence = zen_agent_core::HistoryEvidenceConfig {
+        enabled: true,
+        reindex_nonce: 9,
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    config.bind_address = listener.local_addr()?;
+    let service = product_server::OwnedProductService::start(
+        &config,
+        listener,
+        None,
+        Arc::new(PagingCorrectionModel(Mutex::new((0, None)))),
+    )
+    .await?;
+    let session_id = SessionId(uuid::Uuid::parse_str(&service.session)?);
+    for _ in 0..3 {
+        service
+            .store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(uuid::Uuid::new_v4()),
+                session_id: session_id.clone(),
+                sequence_no: 0,
+                event_kind: RuntimeEventKind::UserPromptSubmitted,
+                payload_json: json!({"prompt_text":"paging-sentinel historical briefing"})
+                    .to_string(),
+                recorded_at: time::OffsetDateTime::now_utc(),
+            })
+            .await?;
+    }
+    // Drain the small synthetic history through the real store before submitting.
+    while service.store.project_page(100).await?.has_more {}
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    let result = zen_agent_client::submit_prompt(
+        service.endpoint.clone(),
+        service.session.clone(),
+        "Find earlier briefings".into(),
+    )
+    .await;
+    assert!(
+        result.is_ok(),
+        "a correctable paging error must not terminate the turn: {result:?}"
+    );
+    let result = result?;
+    assert_eq!(result.task_lifecycle_state, "COMPLETED");
+    let events = service.store.list_session_events(&session_id).await?;
+    assert!(events.iter().any(|event| event.event_kind
+        == RuntimeEventKind::AssistantTurnCompleted
+        && event
+            .payload_json
+            .contains("history-pagination-corrected-and-completed")));
+    service.stop().await
+}
+
 #[tokio::test]
 async fn history_product_missing_reason_preserves_only_original_evidence() -> Result<()> {
     exercise("decision-sentinel：决定采用方案A。", true, None, None).await

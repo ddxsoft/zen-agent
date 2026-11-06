@@ -291,3 +291,38 @@ async fn current_raw_response_limit_is_enforced_before_reading_the_body() -> Res
     assert_eq!(case.request_count(), 2);
     case.close().await
 }
+#[tokio::test]
+async fn contract_three_ranking_metadata_matches_actual_backend() -> Result<()> {
+    for method in ["rrf", "model_rerank"] {
+        let case = HttpCase::start().await?;
+        let mut payload = case.search_fixture();
+        let identity = if method == "rrf" {
+            json!(null)
+        } else {
+            json!({"source":"catalog","model_name":"cohere-test","protocol":"cohere_rerank","adapter_version":"1","score_kind":"cohere_relevance_score","model_id":support::DOCUMENT,"model_revision_id":support::REVISION,"model_revision":2,"mutable_remote":true})
+        };
+        payload["ranking_method"] = json!(method);
+        payload["reranker"] = identity.clone();
+        payload["hits"][0]["ranking_method"] = json!(method);
+        payload["hits"][0]["reranker"] = identity;
+        payload["hits"][0]["rerank_score"] = if method == "rrf" {
+            json!(null)
+        } else {
+            json!(0.75)
+        };
+        case.enqueue_search(200, payload);
+        let result = case.retriever().search(case.query()).await?;
+        let metadata = result.hits[0].metadata.as_map();
+        assert_eq!(metadata["ranking_method"], method);
+        assert_eq!(
+            metadata.contains_key("rerank_score"),
+            method == "model_rerank"
+        );
+        if method == "model_rerank" {
+            assert_eq!(metadata["reranker_model_name"], "cohere-test");
+            assert_eq!(metadata["reranker_model_revision"], "2");
+        }
+        case.close().await?;
+    }
+    Ok(())
+}

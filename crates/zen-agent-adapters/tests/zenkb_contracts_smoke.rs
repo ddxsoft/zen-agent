@@ -186,3 +186,32 @@ fn optional_wire_defaults_match_the_published_openapi_contract() -> anyhow::Resu
     assert_eq!(resolved.citation.schema_version, 1);
     Ok(())
 }
+#[test]
+fn contract_three_rrf_and_model_identity_are_validated() -> anyhow::Result<()> {
+    assert!(validate_zenkb_contract_version("3.0").is_ok());
+    assert!(validate_zenkb_contract_version("4.0").is_err());
+    let mut wire = support::search_fixture();
+    wire["ranking_method"] = json!("rrf");
+    wire["reranker"] = json!(null);
+    wire["hits"][0]["ranking_method"] = json!("rrf");
+    wire["hits"][0]["rerank_score"] = json!(null);
+    wire["hits"][0]["reranker"] = json!(null);
+    serde_json::from_value::<ZenKbSearchResponse>(wire.clone())?.validate()?;
+    let mut invalid = wire.clone();
+    invalid["hits"][0]["rerank_score"] = json!(0.5);
+    assert!(serde_json::from_value::<ZenKbSearchResponse>(invalid)?
+        .validate()
+        .is_err());
+    let identity = json!({"source":"catalog","model_name":"test-model","protocol":"cohere_rerank","adapter_version":"1","score_kind":"cohere_relevance_score","model_id":support::DOCUMENT,"model_revision_id":support::REVISION,"model_revision":1,"mutable_remote":true});
+    wire["ranking_method"] = json!("model_rerank");
+    wire["reranker"] = identity.clone();
+    wire["hits"][0]["ranking_method"] = json!("model_rerank");
+    wire["hits"][0]["reranker"] = identity;
+    wire["hits"][0]["rerank_score"] = json!(0.7);
+    serde_json::from_value::<ZenKbSearchResponse>(wire.clone())?.validate()?;
+    wire["hits"][0]["reranker"]["model_revision"] = json!(2);
+    assert!(serde_json::from_value::<ZenKbSearchResponse>(wire)?
+        .validate()
+        .is_err());
+    Ok(())
+}

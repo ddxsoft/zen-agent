@@ -1,6 +1,26 @@
 use zen_agent_domain::{HistoryRead, HistoryRole, HistorySearch};
 
 #[test]
+fn history_cursor_schema_documents_bound_pagination_arguments() {
+    for name in ["native.history.search", "native.history.read"] {
+        let schema = zen_agent_domain::history_input_schema(name)
+            .unwrap()
+            .raw_json_schema
+            .unwrap();
+        let description = schema["properties"]["cursor"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(description.contains("unchanged"), "{description}");
+        let bound = if name.ends_with("search") {
+            "limit"
+        } else {
+            "before"
+        };
+        assert!(description.contains(bound), "{description}");
+    }
+}
+
+#[test]
 fn history_search_defaults_and_literal_query_survive() {
     let query: HistorySearch =
         serde_json::from_str(r#"{"query":"中文 OR source_digest"}"#).unwrap();

@@ -102,13 +102,22 @@ pub(crate) fn tool_runtime_contract_output_json(
     .to_string()
 }
 
+fn tool_failure_message(error: &str) -> &'static str {
+    match error {
+        "web.advanced_disabled" => {
+            "Advanced web search/extraction is disabled. Use basic or omit the depth parameter."
+        }
+        _ => "tool execution failed",
+    }
+}
+
 pub(crate) fn tool_failed_output_json(error: impl Into<String>) -> String {
     let error = error.into();
     tool_runtime_contract_output_json(
         ToolRuntimeContractKind::ToolFailed,
         error.clone(),
-        "tool execution failed",
-        error,
+        tool_failure_message(&error),
+        error.clone(),
         false,
     )
 }
@@ -126,7 +135,7 @@ pub(crate) fn tool_failed_output_json_with_evidence(
         json!(ToolRuntimeContractKind::ToolFailed.as_str()),
     );
     object.insert("error".to_owned(), json!(error.clone()));
-    object.insert("message".to_owned(), json!("tool execution failed"));
+    object.insert("message".to_owned(), json!(tool_failure_message(&error)));
     object.insert("reason".to_owned(), json!(error));
     object.insert("not_executed".to_owned(), json!(false));
     object.insert("tool_visible".to_owned(), json!(true));
@@ -273,5 +282,23 @@ mod tests {
         assert!(!projection.is_empty());
         serde_json::from_str::<serde_json::Value>(&projection)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod web_depth_failure_tests {
+    #[test]
+    fn advanced_disabled_has_actionable_message_in_both_failure_paths() {
+        for output in [
+            super::tool_failed_output_json("web.advanced_disabled"),
+            super::tool_failed_output_json_with_evidence(
+                "web.advanced_disabled",
+                r#"{"dispatched":false}"#,
+            ),
+        ] {
+            let value: serde_json::Value = serde_json::from_str(&output).unwrap();
+            assert_eq!(value["reason"], "web.advanced_disabled");
+            assert!(value["message"].as_str().unwrap().contains("Use basic"));
+        }
     }
 }

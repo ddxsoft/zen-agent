@@ -146,6 +146,7 @@ impl RetrievalRuntime {
 
 #[async_trait::async_trait]
 pub(crate) trait RetrievalToolRuntime: Send + Sync {
+    fn configure_web_tool(&self, tool: &mut zen_agent_domain::ToolSpec);
     fn feedback_availability(&self) -> zen_agent_domain::ToolAvailability;
     fn delivered_knowledge_result(
         &self,
@@ -201,6 +202,15 @@ fn safe_error(error: anyhow::Error) -> RetrievalError {
 
 #[async_trait::async_trait]
 impl RetrievalToolRuntime for RetrievalRuntime {
+    fn configure_web_tool(&self, tool: &mut zen_agent_domain::ToolSpec) {
+        zen_agent_domain::apply_web_depth_policy(
+            tool,
+            self.web
+                .as_ref()
+                .is_some_and(|d| d.config.profile().allow_advanced),
+        );
+    }
+
     fn feedback_availability(&self) -> zen_agent_domain::ToolAvailability {
         if self
             .knowledge_feedback

@@ -1396,6 +1396,47 @@ async fn on_demand_recall_zero_match_is_skipped_not_error() -> Result<()> {
 }
 
 #[tokio::test]
+async fn on_demand_recall_validation_failure_explains_contract_without_echoing_input() -> Result<()>
+{
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    for scope in ["task", "session", "profile", "token=private-scope"] {
+        let mut input = on_demand_recall_input("token=private-query");
+        input.scopes = vec![scope.to_owned()];
+        let projection = service
+            .memory()
+            .recall_memory_on_demand_for_test(input)
+            .await?;
+        assert_eq!(projection.state, "degraded");
+        assert_eq!(projection.reason, "validation_failed");
+        assert_eq!(
+            projection.degraded_reason.as_deref(),
+            Some("validation_failed")
+        );
+        assert!(projection.citations.is_empty());
+        assert_eq!(projection.selected_count, 0);
+        assert!(projection.zero_match_bucket.is_none());
+        let summary = projection
+            .summary
+            .as_deref()
+            .expect("actionable validation summary");
+        for expected in ["USER", "WORKSPACE", "SESSION", "512", "20", "8192"] {
+            assert!(
+                summary.contains(expected),
+                "missing contract detail: {expected}"
+            );
+        }
+        assert!(summary.contains("not executed"));
+        let serialized = serde_json::to_string(&projection)?;
+        assert!(!serialized.contains("private-query"));
+        assert!(!serialized.contains("private-scope"));
+        assert!(!serialized.contains("no_matches"));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn on_demand_recall_store_failure_is_degraded_not_raw_error() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_memory_recall_failing()

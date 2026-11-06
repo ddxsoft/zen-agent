@@ -63,15 +63,28 @@ pub(crate) fn map_search(
                 hit.citation.instance_id.to_string(),
             ),
             ("revision_id".into(), hit.revision_id.to_string()),
-            ("ranking_method".into(), "qwen3_reranker".into()),
-            ("rerank_score".into(), hit.rerank_score.to_string()),
+            ("ranking_method".into(), hit.ranking_method.as_str().into()),
             ("title_truncated".into(), title_truncated.to_string()),
             (
                 "excerpt_truncated".into(),
                 (excerpt_truncated || hit.truncated).to_string(),
             ),
         ];
+        if let Some(identity) = &hit.reranker {
+            if let serde_json::Value::Object(fields) = serde_json::to_value(identity)? {
+                for (key, value) in fields {
+                    if !value.is_null() {
+                        let value = value
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| value.to_string());
+                        metadata.push((format!("reranker_{key}"), value));
+                    }
+                }
+            }
+        }
         for (key, score) in [
+            ("rerank_score", hit.rerank_score),
             ("semantic_score", hit.semantic_score),
             ("lexical_score", hit.lexical_score),
             ("fusion_score", hit.fusion_score),

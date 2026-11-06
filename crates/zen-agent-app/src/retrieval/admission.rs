@@ -59,7 +59,7 @@ impl WebAdmission {
                 let normalized = input.clone().normalized()?;
                 let advanced = normalized.search_depth == SearchDepth::Advanced;
                 if advanced && !profile.allow_advanced {
-                    return Err(zen_agent_domain::invalid_argument());
+                    return Err(RetrievalError::new("web.advanced_disabled"));
                 }
                 (
                     RetrievalToolInput::WebSearch(normalized),
@@ -75,7 +75,7 @@ impl WebAdmission {
                 let mut extract = extract.clone();
                 let advanced = extract.extract_depth == ExtractDepth::Advanced;
                 if advanced && !profile.allow_advanced {
-                    return Err(zen_agent_domain::invalid_argument());
+                    return Err(RetrievalError::new("web.advanced_disabled"));
                 }
                 extract.urls = extract
                     .urls

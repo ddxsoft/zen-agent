@@ -18,6 +18,21 @@ pub fn llm_error_to_normalized(error: LlmError) -> NormalizedProviderError {
             retry_after_ms,
             ..
         } => {
+            // The pinned adapter uses this typed local transport error for its
+            // cumulative byte budget. Never infer it from an upstream body.
+            let response_limit = matches!(&kind, LlmFailureKind::NonRetryable)
+                && source
+                    .as_deref()
+                    .and_then(|source| source.downcast_ref::<std::io::Error>())
+                    .is_some_and(|source| {
+                        source.kind() == std::io::ErrorKind::InvalidData
+                            && source.to_string() == "response body exceeded configured byte limit"
+                    });
+            if response_limit {
+                return NormalizedProviderError::unknown(
+                    "provider response exceeded the configured byte limit",
+                );
+            }
             let timeout_hint = source
                 .as_deref()
                 .and_then(|source| source.downcast_ref::<reqwest::Error>())

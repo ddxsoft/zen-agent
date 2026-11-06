@@ -286,3 +286,14 @@ async fn malformed_usage_is_failure_without_retries_or_raw_response_echo() {
         assert_eq!(fixture.request_count(), 1);
     }
 }
+#[tokio::test]
+async fn unrestricted_search_omits_domain_restriction_mode() {
+    let fixture = TavilyFixture::start(vec![FixtureResponse::json(json!({"results":[]}))]).unwrap();
+    let mut input = input();
+    input.include_domains.clear();
+    adapter(&fixture).search(request(input)).await.unwrap();
+    assert!(fixture.requests()[0]
+        .body
+        .get("include_domains_mode")
+        .is_none());
+}
