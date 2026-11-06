@@ -130,9 +130,9 @@ impl ChatLayout {
         match self.mode {
             ChatLayoutMode::Wide => {
                 let [sessions, conversation, context] = Layout::horizontal([
-                    Constraint::Percentage(24),
+                    Constraint::Percentage(18),
                     Constraint::Min(1),
-                    Constraint::Percentage(28),
+                    Constraint::Percentage(20),
                 ])
                 .areas(center);
                 self.sessions = non_empty(sessions);

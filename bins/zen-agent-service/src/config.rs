@@ -909,7 +909,7 @@ pub fn resolve_service_config(
     };
     let skill_daily_use_ui_enabled = match env::var("ZEN_AGENT_SKILL_DAILY_USE_UI_ENABLED") {
         Ok(raw) => parse_bool("ZEN_AGENT_SKILL_DAILY_USE_UI_ENABLED", &raw)?,
-        Err(env::VarError::NotPresent) => false,
+        Err(env::VarError::NotPresent) => true,
         Err(_) => {
             return Err(anyhow!(
                 "ZEN_AGENT_SKILL_DAILY_USE_UI_ENABLED is not valid Unicode"

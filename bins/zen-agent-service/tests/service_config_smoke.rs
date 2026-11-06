@@ -1690,13 +1690,13 @@ fn daily_skill_invalid_flag_is_rejected_by_config_loader() -> anyhow::Result<()>
 }
 
 #[test]
-fn daily_skill_flag_defaults_off_and_parses_explicit_values() -> anyhow::Result<()> {
+fn daily_skill_flag_defaults_on_and_parses_explicit_values() -> anyhow::Result<()> {
     let _guard = env_lock();
     clear_service_env();
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     assert!(
-        !zen_agent_service::config::resolve_service_config(
+        zen_agent_service::config::resolve_service_config(
             None,
             None,
             Some(layout.profile_dir.clone())

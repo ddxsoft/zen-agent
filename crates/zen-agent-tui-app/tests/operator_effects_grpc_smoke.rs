@@ -366,6 +366,10 @@ async fn skills_effect_uses_real_typed_grpc_and_returns_safe_rows() {
     match completion.result {
         EffectResult::SkillsFetched(data) => {
             assert!(!data.summary.is_empty());
+            assert!(
+                data.rows.iter().all(|row| row.intents.is_empty()),
+                "compatibility catalogs must be read-only"
+            );
             let rendered = format!("{data:?}");
             assert!(!rendered.contains("SKILL.md"));
             assert!(!rendered.contains("human_summary"));

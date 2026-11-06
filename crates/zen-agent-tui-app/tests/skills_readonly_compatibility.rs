@@ -1,0 +1,160 @@
+use zen_agent_presentation::{BlockId, BlockMeta, CollapsePosture, Sensitivity, StatusBlock};
+use zen_agent_tui_app::app::*;
+use zen_agent_tui_app::effect::EffectKind;
+
+fn compatibility_state() -> AppState {
+    let mut state = AppState::default();
+    state.session.selected_session_id = Some("session-1".into());
+    state.route = Route::WorkView(WorkViewKind::Skills);
+    state.skills_view.data = LoadState::Ready(SkillsViewData {
+        usage: None,
+        summary: vec![],
+        // A cached old-page action must not reactivate its writable UI.
+        rows: vec![OperatorRow {
+            block: StatusBlock {
+                meta: BlockMeta {
+                    id: BlockId("skill.demo".into()),
+                    revision: 1,
+                    stream_key: None,
+                    sequence_no: None,
+                    occurred_at: None,
+                    sensitivity: Sensitivity::OperatorSafe,
+                    collapse: CollapsePosture::Expanded,
+                },
+                category: "skill",
+                state: "attached".into(),
+                summary: "demo".into(),
+                fields: vec![],
+                reason_codes: vec![],
+            },
+            intents: vec![PendingOperatorMutation {
+                intent: OperatorMutation::Skill(SkillMutationIntent::Detach {
+                    session_id: "session-1".into(),
+                    skill_name: "skill.demo".into(),
+                    expected_revision: 3,
+                }),
+                summary_code: "operator.skill.detach",
+            }],
+        }],
+    });
+    state
+}
+
+#[test]
+fn compatibility_enter_only_opens_details_even_with_cached_write_intents() {
+    let mut state = compatibility_state();
+    for _ in 0..3 {
+        let result = reduce(&mut state, Action::Operator(OperatorAction::Activate));
+        assert!(result.effects.is_empty());
+        assert!(
+            state.confirmation.is_none(),
+            "the legacy writable page must be removed"
+        );
+        assert!(state.skill_review.is_none());
+    }
+    assert!(state.skills_view.detail_open);
+}
+
+#[test]
+fn compatibility_x_never_submits_removal() {
+    let mut state = compatibility_state();
+    let result = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::InsertText("x".into())),
+    );
+    assert!(result.effects.is_empty());
+    assert!(state.confirmation.is_none());
+}
+
+fn with_usage(state: &mut AppState, enabled: bool, use_skill: bool) {
+    use zen_agent_client::*;
+    if let LoadState::Ready(data) = &mut state.skills_view.data {
+        data.usage = Some(SessionSkillUsageSnapshot {
+            session_id: "session-1".into(),
+            revision: Some(3),
+            daily_use_ui_enabled: enabled,
+            catalog_available: true,
+            selection_available: true,
+            sources_available: true,
+            evidence_available: true,
+            last_turn_id: None,
+            items: vec![SkillUsageItemSnapshot {
+                skill_name: "skill.demo".into(),
+                display_name: "demo".into(),
+                purpose: "safe".into(),
+                admission: SkillUsageAdmission::Ready,
+                selection: SkillUsageSelection::None,
+                last_turn: SkillUsageLastTurn::NoTurn,
+                last_turn_reason_codes: vec![],
+                sources: vec![],
+                reason_codes: vec![],
+                missing_requirement_names: vec![],
+                primary_action: if use_skill {
+                    SkillUsageAction::Use
+                } else {
+                    SkillUsageAction::Remove
+                },
+                removal_available: !use_skill,
+                truncated: false,
+                omitted_count: 0,
+            }],
+            next_page_token: None,
+            generated_at_unix_secs: 0,
+            truncated: false,
+            omitted_count: 0,
+        });
+        if use_skill {
+            data.rows[0].intents[0].intent = OperatorMutation::Skill(SkillMutationIntent::Attach {
+                session_id: "session-1".into(),
+                skill_name: "skill.demo".into(),
+                expected_revision: 3,
+            });
+        }
+    }
+}
+
+#[test]
+fn explicitly_disabled_daily_ui_is_read_only() {
+    let mut state = compatibility_state();
+    with_usage(&mut state, false, false);
+    for action in [
+        Action::Operator(OperatorAction::Activate),
+        Action::Operator(OperatorAction::Activate),
+        Action::Composer(ComposerAction::InsertText("x".into())),
+    ] {
+        assert!(reduce(&mut state, action).effects.is_empty());
+        assert!(state.confirmation.is_none());
+    }
+}
+
+#[test]
+fn daily_ui_enter_prepares_review_instead_of_direct_attachment() {
+    let mut state = compatibility_state();
+    with_usage(&mut state, true, true);
+    let result = reduce(&mut state, Action::Operator(OperatorAction::Activate));
+    assert_eq!(result.effects.len(), 1);
+    assert!(
+        matches!(&result.effects[0].kind, EffectKind::PrepareSkillUse { skill_name } if skill_name == "skill.demo")
+    );
+    assert!(state.skill_review.is_some());
+    assert!(state.confirmation.is_none());
+}
+
+#[test]
+fn daily_ui_enter_and_x_remove_once() {
+    for action in [
+        Action::Operator(OperatorAction::Activate),
+        Action::Composer(ComposerAction::InsertText("x".into())),
+    ] {
+        let mut state = compatibility_state();
+        with_usage(&mut state, true, false);
+        let result = reduce(&mut state, action.clone());
+        assert_eq!(result.effects.len(), 1);
+        assert!(
+            matches!(&result.effects[0].kind, EffectKind::ExecuteOperatorMutation { pending }
+            if matches!(&pending.intent, OperatorMutation::Skill(SkillMutationIntent::Detach { expected_revision: 3, .. })))
+        );
+        assert!(state.confirmation.is_none());
+        assert!(reduce(&mut state, action).effects.is_empty());
+    }
+}

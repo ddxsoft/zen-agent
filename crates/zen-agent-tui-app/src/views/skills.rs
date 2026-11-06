@@ -111,6 +111,15 @@ fn skill_lines(
             ))
         })
         .collect::<Vec<_>>();
+    if !data
+        .usage
+        .as_ref()
+        .is_some_and(|usage| usage.daily_use_ui_enabled)
+    {
+        lines.push(Line::from(
+            "Read-only compatibility: update or enable the service skills UI to use/remove skills.",
+        ));
+    }
     if let Some(usage) = &data.usage {
         lines.push(Line::from(if usage.daily_use_ui_enabled {
             "Enter: use/remove | x: remove session attachment | d: details | r: refresh"

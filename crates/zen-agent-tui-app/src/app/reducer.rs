@@ -2376,10 +2376,8 @@ fn activate_skill(state: &mut AppState) -> Reduction {
         state.dirty.work_view = true;
         return Reduction::changed(vec![]);
     }
-    let Some(pending) = pending else {
-        return Reduction::unchanged();
-    };
-    request_operator_mutation(state, pending.intent)
+    // Compatibility pages expose details only; writes use the daily skill UI.
+    Reduction::unchanged()
 }
 
 fn issue_mcp_fetch(state: &mut AppState) -> Reduction {

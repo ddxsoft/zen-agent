@@ -525,4 +525,6 @@ fn daily_skill_disabled_ui_hides_new_default_action_hint() {
         "disabled and legacy fallback pages must not advertise new write actions"
     );
     assert!(rendered.contains("read-only details"));
+    assert!(rendered.contains("Read-only compatibility:"));
+    assert!(rendered.contains("update or enable the service skills UI"));
 }

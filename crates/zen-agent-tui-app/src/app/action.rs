@@ -174,22 +174,10 @@ pub enum SkillMutationIntent {
         skill_name: String,
         expected_revision: u64,
     },
-    ResolveProposal {
-        session_id: String,
-        proposal_id: String,
-        accept: bool,
-        expected_revision: u64,
-    },
     Detach {
         session_id: String,
         skill_name: String,
         expected_revision: u64,
-    },
-    RecordFeedback {
-        workspace_id: String,
-        skill_name: String,
-        lifecycle_version_id: Option<String>,
-        choice: zen_agent_client::ExplicitSkillFeedbackChoice,
     },
 }
 

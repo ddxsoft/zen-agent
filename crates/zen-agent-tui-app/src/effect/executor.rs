@@ -944,98 +944,9 @@ impl EffectHandler for TypedClientEffectHandler {
                         let mut statuses = status_blocks(document).into_iter();
                         let summary = statuses.next().into_iter().collect();
                         let rows = statuses
-                            .zip(catalog.entries.iter())
-                            .map(|(block, entry)| {
-                                let mut intents = Vec::new();
-                                if let (Some(session_id), Some(current)) =
-                                    (scope.session_id.as_ref(), session_state.as_ref())
-                                {
-                                    if current.active.iter().any(|item| {
-                                        item.stable_skill_name == entry.identity.stable_name
-                                    }) {
-                                        intents.push(PendingOperatorMutation {
-                                            intent: OperatorMutation::Skill(
-                                                SkillMutationIntent::Detach {
-                                                    session_id: session_id.clone(),
-                                                    skill_name: entry.identity.stable_name.clone(),
-                                                    expected_revision: current.revision,
-                                                },
-                                            ),
-                                            summary_code: "operator.skill.detach",
-                                        });
-                                    } else if entry.is_attachable {
-                                        intents.push(PendingOperatorMutation {
-                                            intent: OperatorMutation::Skill(
-                                                SkillMutationIntent::Attach {
-                                                    session_id: session_id.clone(),
-                                                    skill_name: entry.identity.stable_name.clone(),
-                                                    expected_revision: current.revision,
-                                                },
-                                            ),
-                                            summary_code: "operator.skill.attach",
-                                        });
-                                    }
-                                    for proposal in current.pending.iter().filter(|proposal| {
-                                        proposal.stable_skill_name == entry.identity.stable_name
-                                    }) {
-                                        for accept in [true, false] {
-                                            intents.push(PendingOperatorMutation {
-                                                intent: OperatorMutation::Skill(
-                                                    SkillMutationIntent::ResolveProposal {
-                                                        session_id: session_id.clone(),
-                                                        proposal_id: proposal.proposal_id.clone(),
-                                                        accept,
-                                                        expected_revision: current.revision,
-                                                    },
-                                                ),
-                                                summary_code: if accept {
-                                                    "operator.skill.proposal.accept"
-                                                } else {
-                                                    "operator.skill.proposal.reject"
-                                                },
-                                            });
-                                        }
-                                    }
-                                }
-                                let lifecycle_version_id = preview
-                                    .as_ref()
-                                    .filter(|value| {
-                                        value.content_identity.stable_skill_name
-                                            == entry.identity.stable_name
-                                    })
-                                    .and_then(|value| {
-                                        value.content_identity.lifecycle_version_id.clone()
-                                    });
-                                for (choice, summary_code) in [
-                                    (
-                                        zen_agent_client::ExplicitSkillFeedbackChoice::Helpful,
-                                        "operator.skill.feedback.helpful",
-                                    ),
-                                    (
-                                        zen_agent_client::ExplicitSkillFeedbackChoice::Unhelpful,
-                                        "operator.skill.feedback.unhelpful",
-                                    ),
-                                    (
-                                        zen_agent_client::ExplicitSkillFeedbackChoice::NeedsReview,
-                                        "operator.skill.feedback.needs_review",
-                                    ),
-                                ] {
-                                    intents.push(PendingOperatorMutation {
-                                        intent: OperatorMutation::Skill(
-                                            SkillMutationIntent::RecordFeedback {
-                                                workspace_id: catalog.scope.workspace_id.clone(),
-                                                skill_name: entry.identity.stable_name.clone(),
-                                                lifecycle_version_id: lifecycle_version_id.clone(),
-                                                choice,
-                                            },
-                                        ),
-                                        summary_code,
-                                    });
-                                }
-                                if usage.as_ref().is_some_and(|value| !value.catalog_available) {
-                                    intents.clear();
-                                }
-                                OperatorRow { block, intents }
+                            .map(|block| OperatorRow {
+                                block,
+                                intents: Vec::new(),
                             })
                             .collect();
                         Ok(EffectResult::SkillsFetched(SkillsViewData {
@@ -1280,42 +1191,14 @@ impl EffectHandler for TypedClientEffectHandler {
                         intent: pending.intent,
                     })
                 }
-                OperatorMutation::Skill(SkillMutationIntent::Attach {
-                    session_id,
-                    skill_name,
-                    expected_revision,
-                }) => zen_agent_client::skill::attach_session_skill(
-                    self.endpoint.clone(),
-                    zen_agent_client::skill::AttachSessionSkillRequest {
-                        session_id,
-                        skill_name,
-                        expected_revision,
-                        operator_source: "operator_tui".to_owned(),
-                    },
-                )
-                .await
-                .map(|_| EffectResult::OperatorMutationApplied {
-                    intent: pending.intent,
-                }),
-                OperatorMutation::Skill(SkillMutationIntent::ResolveProposal {
-                    session_id,
-                    proposal_id,
-                    accept,
-                    expected_revision,
-                }) => zen_agent_client::skill::resolve_skill_attachment_proposal(
-                    self.endpoint.clone(),
-                    zen_agent_client::skill::ResolveSkillAttachmentProposalRequest {
-                        session_id,
-                        proposal_id,
-                        decision: if accept { "accept" } else { "reject" }.to_owned(),
-                        expected_revision,
-                        operator_source: "operator_tui".to_owned(),
-                    },
-                )
-                .await
-                .map(|_| EffectResult::OperatorMutationApplied {
-                    intent: pending.intent,
-                }),
+                // Attach is a row marker; reviewed attachment uses ConfirmSkillUse.
+                OperatorMutation::Skill(SkillMutationIntent::Attach { .. }) => {
+                    return Some(EffectCompletion {
+                        id,
+                        scope,
+                        result: EffectResult::Failed(EffectFailureCode::OperatorMutationFailed),
+                    });
+                }
                 OperatorMutation::Skill(SkillMutationIntent::Detach {
                     session_id,
                     skill_name,
@@ -1333,39 +1216,6 @@ impl EffectHandler for TypedClientEffectHandler {
                 .map(|_| EffectResult::OperatorMutationApplied {
                     intent: pending.intent,
                 }),
-                OperatorMutation::Skill(SkillMutationIntent::RecordFeedback {
-                    workspace_id,
-                    skill_name,
-                    lifecycle_version_id,
-                    choice,
-                }) => {
-                    let Ok(occurred_at) = time::OffsetDateTime::now_utc()
-                        .format(&time::format_description::well_known::Rfc3339)
-                    else {
-                        return Some(EffectCompletion {
-                            id,
-                            scope,
-                            result: EffectResult::Failed(EffectFailureCode::OperatorMutationFailed),
-                        });
-                    };
-                    zen_agent_client::record_explicit_skill_feedback(
-                        self.endpoint.clone(),
-                        zen_agent_client::RecordExplicitSkillFeedbackRequest {
-                            workspace_id,
-                            request_id: uuid::Uuid::new_v4().to_string(),
-                            stable_skill_name: skill_name,
-                            lifecycle_version_id,
-                            session_id: scope.session_id.clone(),
-                            task_id: None,
-                            choice,
-                            occurred_at,
-                        },
-                    )
-                    .await
-                    .map(|_| EffectResult::OperatorMutationApplied {
-                        intent: pending.intent,
-                    })
-                }
                 OperatorMutation::Mcp(McpMutationIntent::SetEnabled {
                     server_id,
                     enabled,
