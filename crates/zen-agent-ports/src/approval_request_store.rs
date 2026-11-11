@@ -37,6 +37,15 @@ pub trait LegacyApprovalHistoryReader: Send + Sync {
         &self,
         profile_id: &str,
     ) -> Result<Vec<RememberedApprovalDecision>>;
+    async fn list_fail_closed_denied_approvals_needing_completion(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<ApprovalRequestRecord>>;
+
+    async fn list_legacy_inactive_denied_approvals_needing_completion(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<ApprovalRequestRecord>>;
 }
 
 #[async_trait]

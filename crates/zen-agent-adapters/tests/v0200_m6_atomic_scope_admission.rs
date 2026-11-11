@@ -504,7 +504,10 @@ fn presentation_enforces_revision_utf8_field_and_serialized_aggregate_ceilings()
     changed.schema_revision = 2;
     assert!(changed.validate().is_err());
     let mut changed = request.summary.clone();
-    changed.execution_summary.safe_action = "汉".repeat(342);
+    let field_limit = zen_agent_domain::MAX_APPROVAL_SUMMARY_FIELD_BYTES;
+    changed.execution_summary.safe_action = "x".repeat(field_limit);
+    assert!(changed.validate().is_ok());
+    changed.execution_summary.safe_action = "汉".repeat(field_limit / "汉".len() + 1);
     assert!(changed.validate().is_err());
     let mut changed = request.summary;
     let escaped = zen_agent_domain::RedactedApprovalSummary::new(

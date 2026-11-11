@@ -500,7 +500,7 @@ pub struct SqliteLegacyApprovalHistory {
 }
 
 impl SqliteLegacyApprovalHistory {
-    pub(crate) fn from_store(store: &SqliteRuntimeStateStore) -> Self {
+    pub fn from_store(store: &SqliteRuntimeStateStore) -> Self {
         Self {
             pool: store.pool.clone(),
         }
@@ -580,6 +580,56 @@ impl LegacyApprovalHistoryReader for SqliteLegacyApprovalHistory {
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter().map(map_remembered_approval_row).collect()
+    }
+    async fn list_fail_closed_denied_approvals_needing_completion(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<ApprovalRequestRecord>> {
+        if v0200_authority_epoch_active(&self.pool).await? {
+            return Ok(Vec::new());
+        }
+        ensure_approval_batch_limit(limit)?;
+        let rows = sqlx::query(
+            r#"
+            SELECT a.approval_request_id, a.task_id, a.session_id, a.requested_action, a.reason, a.safety_context_json, a.approval_pattern_key, a.operator_explanation, a.approval_state, a.resolution_note, a.created_at, a.updated_at, a.resolved_at, COALESCE(a.tool_call_id, '') AS tool_call_id, COALESCE(NULLIF(a.approval_source, ''), 'EXISTING_CLIENT') AS approval_source, a.expires_at
+            FROM approval_requests a
+            INNER JOIN tasks t ON t.task_id = a.task_id
+            WHERE a.approval_state = 'DENIED'
+              AND a.approval_source = 'ACP_V0150_FAIL_CLOSED'
+              AND t.lifecycle_state = 'WAITING_APPROVAL'
+            ORDER BY a.resolved_at ASC, a.approval_request_id ASC
+            LIMIT ?1
+            "#,
+        )
+        .bind(limit as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(map_approval_request_row).collect()
+    }
+
+    async fn list_legacy_inactive_denied_approvals_needing_completion(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<ApprovalRequestRecord>> {
+        // Not epoch-gated: these rows are already DENIED by migration. Reading
+        // them only lets reconciliation terminate the still-waiting task.
+        ensure_approval_batch_limit(limit)?;
+        let rows = sqlx::query(
+            r#"
+            SELECT a.approval_request_id, a.task_id, a.session_id, a.requested_action, a.reason, a.safety_context_json, a.approval_pattern_key, a.operator_explanation, a.approval_state, a.resolution_note, a.created_at, a.updated_at, a.resolved_at, COALESCE(a.tool_call_id, '') AS tool_call_id, COALESCE(NULLIF(a.approval_source, ''), 'EXISTING_CLIENT') AS approval_source, a.expires_at
+            FROM approval_requests a
+            INNER JOIN tasks t ON t.task_id = a.task_id
+            WHERE a.approval_state = 'DENIED'
+              AND a.resolution_note = 'v0200_legacy_inactive'
+              AND t.lifecycle_state = 'WAITING_APPROVAL'
+            ORDER BY a.updated_at ASC, a.approval_request_id ASC
+            LIMIT ?1
+            "#,
+        )
+        .bind(limit as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(map_approval_request_row).collect()
     }
 }
 

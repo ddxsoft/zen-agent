@@ -2,11 +2,11 @@ mod approval_authority_store;
 mod approval_migration;
 mod approval_request_store;
 pub use approval_authority_store::SqliteApprovalAuthorityStore;
-pub use approval_request_store::SqliteLegacyApprovalHistory;
 pub use approval_migration::{
     create_v0192_deauthorized_rollback_copy, migrate_approval_authority_v0200,
     ApprovalMigrationKind, ApprovalMigrationOutcome,
 };
+pub use approval_request_store::SqliteLegacyApprovalHistory;
 mod autonomy_store;
 mod background_job_store;
 mod budget_ledger;
@@ -102,6 +102,18 @@ impl SqliteRuntimeStateStore {
         memory_migration::migrate_memory_reliability_v1(&authority.pool, backup).await?;
         schema::apply_schema(&authority.pool).await?;
         memory_migration::migrate_memory_reliability_v1(&authority.pool, None).await?;
+        let store = Self {
+            pool: authority.pool.clone(),
+            fts_recall_enabled: true,
+            frontier_fault: Arc::new(AtomicU8::new(0)),
+        };
+        store.ensure_memory_fts_backfill_scheduled().await?;
+        Ok(store)
+    }
+
+    /// Fresh in-memory runtime and authority sharing the same SQLite pool.
+    pub async fn connect_in_memory_with_authority(ttl: ApprovalTtlPolicy) -> Result<Self> {
+        let authority = SqliteApprovalAuthorityStore::connect_in_memory(ttl).await?;
         let store = Self {
             pool: authority.pool.clone(),
             fts_recall_enabled: true,

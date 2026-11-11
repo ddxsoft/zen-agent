@@ -5,7 +5,7 @@ use zen_agent_ports::SandboxProfileCatalogPort;
 
 #[tokio::test]
 async fn p4_m4_sandbox_catalog_exposes_workspace_profiles() -> Result<()> {
-    let catalog = StaticSandboxProfileCatalog::for_p4_m4();
+    let catalog = StaticSandboxProfileCatalog::standard();
     let profile = catalog.get_sandbox_profile("NO_EXTERNAL_ACCESS").await?;
     let read = catalog.get_sandbox_profile("WORKSPACE_READ").await?;
     let write = catalog.get_sandbox_profile("WORKSPACE_WRITE").await?;
@@ -32,7 +32,7 @@ async fn p4_m4_sandbox_catalog_exposes_workspace_profiles() -> Result<()> {
 
 #[tokio::test]
 async fn configured_knowledge_declares_read_and_network_but_no_write_or_process() -> Result<()> {
-    let profile = StaticSandboxProfileCatalog::for_p4_m4()
+    let profile = StaticSandboxProfileCatalog::standard()
         .get_sandbox_profile("KNOWLEDGE_CONFIGURED")
         .await?;
     assert_eq!(

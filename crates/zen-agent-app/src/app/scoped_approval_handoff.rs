@@ -982,6 +982,38 @@ impl ScopedApprovalHandoff {
         }
     }
 
+    /// Scheduled approvals confirm a task only; execution remains subject to
+    /// the scheduler's action gate. They share the prompt Once transaction.
+    pub(crate) async fn admit_scheduled_confirmation(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        task: &zen_agent_domain::TaskRecord,
+        requested_action: &str,
+        request_id: ScopedApprovalRequestId,
+        now: OffsetDateTime,
+    ) -> Result<String> {
+        let mut record = prompt_request_record(
+            session,
+            task,
+            requested_action,
+            &TrustedIngressContext::scheduler(),
+            now,
+            &self.ttl_policy,
+        )?;
+        record.request_id = request_id;
+        // Scheduler ingress is restricted to Once, but human review uses the
+        // configured request TTL rather than the ACP transport's short window.
+        record.expires_at = now + Duration::seconds(self.ttl_policy.request_ttl_seconds() as i64);
+        record
+            .reason_codes
+            .insert("scheduled_automation".to_owned());
+        match self.authority.create_scoped_request(record).await? {
+            CreateScopedApprovalOutcome::Created(record)
+            | CreateScopedApprovalOutcome::Duplicate(record) => Ok(record.request_id.to_string()),
+            CreateScopedApprovalOutcome::Conflict => bail!("approval.request.conflict"),
+        }
+    }
+
     /// Expired bindingless prompts and policy-tool requests, bounded by `limit`,
     /// for the shared Once expiry sweep.
     pub(crate) async fn list_expired_once_requests(
@@ -1520,10 +1552,8 @@ pub(crate) const fn lifecycle_label(state: ApprovalRequestLifecycle) -> &'static
     }
 }
 
-
 const PROMPT_REQUEST_ID_NAMESPACE: Uuid = Uuid::from_u128(0x2f7c6b41_8d59_5e04_9c1a_7b3e5d2f8a96);
-const PROMPT_TOOL_CALL_ID_NAMESPACE: Uuid =
-    Uuid::from_u128(0x6b1d9e37_2f4c_5a82_b7d0_41e9c6a38f52);
+const PROMPT_TOOL_CALL_ID_NAMESPACE: Uuid = Uuid::from_u128(0x6b1d9e37_2f4c_5a82_b7d0_41e9c6a38f52);
 const PROMPT_POLICY_REVISION: &str = "approval-prompt-once-v1";
 
 /// Build the server-authoritative scoped record for an explicit `approval:`
@@ -1555,11 +1585,8 @@ fn prompt_request_record(
     let request_id = ScopedApprovalRequestId::parse(
         &Uuid::new_v5(&PROMPT_REQUEST_ID_NAMESPACE, digest_material.as_bytes()).to_string(),
     )?;
-    let tool_call_id = Uuid::new_v5(
-        &PROMPT_TOOL_CALL_ID_NAMESPACE,
-        digest_material.as_bytes(),
-    )
-    .to_string();
+    let tool_call_id =
+        Uuid::new_v5(&PROMPT_TOOL_CALL_ID_NAMESPACE, digest_material.as_bytes()).to_string();
     let record = ScopedApprovalRequestRecord {
         request_id,
         requested_execution_id: zen_agent_domain::ExecutionIdentity::new(),
@@ -1606,7 +1633,7 @@ fn prompt_request_record(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::sandbox_execution::tests::output_broker::{
         fixture as output_fixture, ScriptedOutputBroker,
@@ -1778,7 +1805,7 @@ mod tests {
         CapabilitySet::new(controls)
     }
 
-    fn plan(
+    pub(crate) fn plan(
         execution_id: ExecutionIdentity,
         origin: ExecutionOrigin,
         backend: BackendKind,
@@ -1838,7 +1865,10 @@ mod tests {
         )
     }
 
-    fn input(plan: Arc<SandboxExecutionPlan>, now: OffsetDateTime) -> ScopedApprovalHandoffInput {
+    pub(crate) fn input(
+        plan: Arc<SandboxExecutionPlan>,
+        now: OffsetDateTime,
+    ) -> ScopedApprovalHandoffInput {
         let exec = SandboxExecRequest::new(
             vec!["/usr/bin/tool".to_owned(), "check".to_owned()],
             Vec::new(),

@@ -126,8 +126,7 @@ use async_trait::async_trait;
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use uuid::Uuid;
 use zen_agent_domain::{
-    scheduled_action_uuid, ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState,
-    ApprovalSafetyContext, AutonomyActionKind, AutonomyLevel,
+    scheduled_action_uuid, AutonomyActionKind, AutonomyLevel,
     CalibrationObservationDegradedPayload, CalibrationPolicyV1, ChannelDeliverySourceEvidence,
     ChannelPromptEvidenceRecordedPayload, CompressionLayer, ContextBudgetPolicy,
     ContextBudgetPolicyOverride, ContextGuardState, ContextReductionPolicy, DelegationScopeId,
@@ -147,15 +146,16 @@ use zen_agent_domain::{
 };
 use zen_agent_domain::{SessionRecord, TaskRecord};
 use zen_agent_ports::{
-    ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    CalibrationStorePort, CanaryPromotionStorePort, ChannelDeliveryGovernanceStatePort,
-    ChannelPairingStorePort, ChannelStorePort, ChannelTraceStorePort, ChannelTransportRegistryPort,
+    AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort, CalibrationStorePort,
+    CanaryPromotionStorePort, ChannelDeliveryGovernanceStatePort, ChannelPairingStorePort,
+    ChannelStorePort, ChannelTraceStorePort, ChannelTransportRegistryPort,
     ChatModelCapabilityMetadata, ChatModelPort, ContextGuardStorePort, ContextProjectionStorePort,
     CredentialPoolPort, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
     ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort,
     GatewayBindingStorePort, HookLifecycleObservationRequest, HookLifecycleObserverPort,
-    HookRegistryPort, LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort,
-    McpConfigStorePort, McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
+    HookRegistryPort, LearningIntentStorePort, LegacyApprovalHistoryReader,
+    McpAuthorizationStorePort, McpClientPort, McpConfigStorePort,
+    McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
     McpOAuthPkceCallbackSessionPort, McpOAuthTokenStorePort, McpOperatorStorePort,
     McpRegistryStorePort, McpToolGrantStorePort, MemoryDepositionStorePort,
@@ -451,7 +451,7 @@ pub(crate) struct RuntimeDependencyHandles {
     pub task_graphs: Arc<dyn TaskGraphRuntimeStore>,
     pub task_events: Arc<dyn TaskEventStorePort>,
     pub tool_calls: Arc<dyn ToolCallStorePort>,
-    pub approvals: Arc<dyn ApprovalRequestStorePort>,
+    pub approvals: Arc<dyn LegacyApprovalHistoryReader>,
     pub background_jobs: Arc<dyn BackgroundJobStorePort>,
     pub memories: Arc<dyn MemoryStorePort>,
     pub memory_vector_index: Option<Arc<dyn zen_agent_ports::MemoryVectorIndexPort>>,
@@ -2531,46 +2531,18 @@ impl RuntimeArchitecture {
         now: time::OffsetDateTime,
     ) -> anyhow::Result<String> {
         let dedupe_key = &context.action_identity;
+        let scoped = self
+            .options()
+            .scoped_approval_handoff
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("approval.authority_unavailable"))?;
+        let request_id = zen_agent_domain::ScopedApprovalRequestId::parse(
+            &scheduled_action_uuid(dedupe_key, "approval-request").to_string(),
+        )?;
+        if let Some(existing) = scoped.get_scoped_request(&request_id.to_string()).await? {
+            return Ok(existing.request_id.to_string());
+        }
         let task_id = TaskId(scheduled_action_uuid(dedupe_key, "approval-task"));
-        let approval_request_id =
-            ApprovalRequestId(scheduled_action_uuid(dedupe_key, "approval-request"));
-        if let Some(existing) = self
-            .handles
-            .approvals
-            .get_approval_request(&approval_request_id)
-            .await?
-        {
-            return Ok(existing.approval_request_id.0.to_string());
-        }
-        if self.handles.tasks.get_task(&task_id).await?.is_none() {
-            let created = self
-                .handles
-                .tasks
-                .create_task(TaskRecord {
-                    task_id: task_id.clone(),
-                    session_id: follow_up.session_id.clone(),
-                    turn_id: String::new(),
-                    workspace_id: schedule_intent
-                        .map(|intent| intent.workspace_id.clone())
-                        .unwrap_or_else(|| crate::build_bootstrap_workspace().0),
-                    input_text: format!(
-                        "scheduled automation approval: goal={} follow_up={} trigger={} run={}",
-                        goal.goal_id.0,
-                        follow_up.follow_up_task_id.0,
-                        trigger.watch_trigger_id.0,
-                        trigger.run_count
-                    ),
-                    lifecycle_state: TaskLifecycleState::WaitingApproval,
-                    created_at: now,
-                    updated_at: now,
-                })
-                .await;
-            if let Err(error) = created {
-                if self.handles.tasks.get_task(&task_id).await?.is_none() {
-                    return Err(error);
-                }
-            }
-        }
         let requested_action = serde_json::json!({
             "kind": "scheduled_automation",
             "dedupe_key": dedupe_key,
@@ -2578,85 +2550,38 @@ impl RuntimeArchitecture {
             "follow_up_task_id": follow_up.follow_up_task_id.0.to_string(),
             "watch_trigger_id": trigger.watch_trigger_id.0.to_string(),
             "trigger_run_count": trigger.run_count,
-            "schedule_intent_id": schedule_intent
-                .map(|intent| intent.schedule_intent_id.0.to_string())
-                .unwrap_or_default(),
-            "target_action": schedule_intent
-                .map(|intent| intent.target_action.as_str())
-                .unwrap_or("OBSERVE_ONLY"),
-            "target_channel_id": schedule_intent
-                .and_then(|intent| intent.target_channel_id.clone())
-                .unwrap_or_default(),
-            "allowed_tools": schedule_intent
-                .map(|intent| intent.allowed_tools.clone())
-                .unwrap_or_default(),
-        })
-        .to_string();
-        let approval = self
+            "schedule_intent_id": schedule_intent.map(|i| i.schedule_intent_id.0.to_string()),
+            "target_action": schedule_intent.map(|i| i.target_action.as_str()).unwrap_or("OBSERVE_ONLY"),
+            "target_channel_id": schedule_intent.and_then(|i| i.target_channel_id.clone()),
+            "allowed_tools": schedule_intent.map(|i| i.allowed_tools.clone()).unwrap_or_default(),
+        }).to_string();
+        let session = self
             .handles
-            .approvals
-            .create_approval_request(ApprovalRequestRecord {
-                approval_request_id: approval_request_id.clone(),
-                task_id,
-                session_id: follow_up.session_id.clone(),
-                tool_call_id: String::new(),
-                source: zen_agent_domain::ApprovalSource::ExistingClient,
-                expires_at: None,
-                requested_action,
-                reason: "scheduled automation requires operator approval".to_owned(),
-                safety_context: Some(ApprovalSafetyContext {
-                    command: None,
-                    path: None,
-                    workspace_root: Some(self.workspace_root.to_string_lossy().to_string()),
-                    authorization_root: Some(
-                        self.workspace_root.to_string_lossy().to_string(),
-                    ),
-                    working_directory: Some(
-                        self.workspace_root.to_string_lossy().to_string(),
-                    ),
-                    sandbox_profile_name: "scheduled-automation-approval".to_owned(),
-                    estimated_tool_units: 0,
-                    risk_reason: format!(
-                        "kind=scheduled_automation schedule_intent={} scheduler_gate={} prompt_guard={}",
-                        schedule_intent
-                            .map(|intent| intent.schedule_intent_id.0.to_string())
-                            .unwrap_or_default(),
-                        trigger.scheduler_gate_policy.as_str(),
-                        schedule_intent
-                            .map(|intent| intent.prompt_guard_verdict.as_str())
-                            .unwrap_or("ALLOW")
-                    ),
-                    pattern_key: format!("scheduled_automation:{dedupe_key}"),
-                    operator_explanation: format!(
-                        "Scheduled automation for goal {} requires approval before action.",
-                        goal.goal_id.0
-                    ),
-                }),
-                approval_pattern_key: Some(format!("scheduled_automation:{dedupe_key}")),
-                operator_explanation: Some(
-                    "Review the scheduled automation run before any external action.".to_owned(),
-                ),
-                approval_state: ApprovalRequestState::Pending,
-                resolution_note: None,
-                created_at: now,
-                updated_at: now,
-                resolved_at: None,
-            })
-            .await;
-        match approval {
-            Ok(approval) => Ok(approval.approval_request_id.0.to_string()),
-            Err(error) => {
-                if let Some(existing) = self
-                    .handles
-                    .approvals
-                    .get_approval_request(&approval_request_id)
+            .sessions
+            .get_session(&follow_up.session_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("scheduled approval session missing"))?;
+        let task = match self.handles.tasks.get_task(&task_id).await? {
+            Some(task) => task,
+            None => {
+                self.handles
+                    .tasks
+                    .create_task(TaskRecord {
+                        task_id,
+                        session_id: follow_up.session_id.clone(),
+                        turn_id: scheduled_action_uuid(dedupe_key, "approval-turn").to_string(),
+                        workspace_id: session.workspace_id.clone(),
+                        input_text: format!("approval:{requested_action}"),
+                        lifecycle_state: TaskLifecycleState::WaitingApproval,
+                        created_at: now,
+                        updated_at: now,
+                    })
                     .await?
-                {
-                    return Ok(existing.approval_request_id.0.to_string());
-                }
-                Err(error)
             }
-        }
+        };
+        scoped
+            .admit_scheduled_confirmation(&session, &task, &requested_action, request_id, now)
+            .await
     }
 
     pub(crate) async fn execute_scoped_scheduled_tool_execution(
@@ -3990,10 +3915,24 @@ impl RuntimeArchitecture {
         pattern_key: String,
         note: String,
     ) -> anyhow::Result<()> {
-        self.services
-            .task
-            .remember_approval_decision_for_test(pattern_key, note)
-            .await
+        let store = self
+            .options()
+            .sqlite_runtime_state_store
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("legacy fixture store unavailable"))?;
+        zen_agent_ports::ApprovalRequestStorePort::remember_approval_decision(
+            store,
+            zen_agent_domain::RememberedApprovalDecision {
+                remembered_approval_id: Uuid::new_v4().to_string(),
+                profile_id: "local".to_owned(),
+                pattern_key,
+                decision: "APPROVED".to_owned(),
+                note,
+                created_at: time::OffsetDateTime::now_utc(),
+            },
+        )
+        .await?;
+        Ok(())
     }
 
     pub(crate) async fn list_remembered_approvals(
@@ -5746,24 +5685,11 @@ impl RuntimeArchitecture {
         approval_source: zen_agent_domain::ApprovalSource,
         ingress: crate::session::api::TrustedIngressContext,
     ) -> anyhow::Result<SubmitPromptResult> {
-        // Profiles that install the fenced authority use the single ledger.
-        // A non-fenced profile (e.g. the default local profile with approval
-        // disabled) has no authority to converge to, so it keeps the previous
-        // legacy confirmation behavior rather than failing closed on a prompt
-        // that never authorized a tool anyway.
-        let Some(scoped) = self.options().scoped_approval_handoff.clone() else {
-            return self
-                .create_legacy_prompt_approval_request(
-                    session,
-                    sequence_start,
-                    prompt_text,
-                    executing_task,
-                    task_events,
-                    requested_action,
-                    approval_source,
-                )
-                .await;
-        };
+        let scoped = self
+            .options()
+            .scoped_approval_handoff
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("approval.authority_unavailable"))?;
         let mut next_sequence_no = sequence_start;
         let now = time::OffsetDateTime::now_utc();
         let snapshot = scoped
@@ -5785,9 +5711,8 @@ impl RuntimeArchitecture {
             .await?;
         // The record identifies the request as `approval.prompt`; surface the
         // operator-facing action text the user is confirming.
-        let mut event = crate::app::scoped_approval_handoff::scoped_approval_required_projection(
-            &record,
-        );
+        let mut event =
+            crate::app::scoped_approval_handoff::scoped_approval_required_projection(&record);
         event.requested_action = requested_action.clone();
         event.reason = format!("approval required for prompt: {prompt_text}");
         event.operator_explanation = requested_action.clone();
@@ -5811,84 +5736,6 @@ impl RuntimeArchitecture {
             task_lifecycle_state: waiting_task.lifecycle_state.as_str().to_owned(),
             approval_request_id: Some(record.request_id.to_string()),
             approval_request_state: Some(snapshot.approval_state),
-            background_job_id: None,
-            background_job_state: None,
-        })
-    }
-
-    /// Legacy confirmation for profiles with no fenced approval authority.
-    /// This restores the pre-M0 behavior only where the single-track ledger is
-    /// not installed; it never becomes a second authorization source when the
-    /// authority is present (that path is taken above).
-    async fn create_legacy_prompt_approval_request(
-        &self,
-        session: SessionRecord,
-        sequence_start: i64,
-        prompt_text: String,
-        executing_task: TaskRecord,
-        mut task_events: Vec<TaskEventRecord>,
-        requested_action: String,
-        approval_source: zen_agent_domain::ApprovalSource,
-    ) -> anyhow::Result<SubmitPromptResult> {
-        let mut next_sequence_no = sequence_start;
-        let now = time::OffsetDateTime::now_utc();
-        let expires_at = (approval_source == zen_agent_domain::ApprovalSource::AcpV0150FailClosed)
-            .then_some(now + time::Duration::seconds(60));
-        let approval = self
-            .handles
-            .approvals
-            .create_approval_request(ApprovalRequestRecord {
-                approval_request_id: ApprovalRequestId(Uuid::new_v4()),
-                task_id: executing_task.task_id.clone(),
-                session_id: session.session_id.clone(),
-                tool_call_id: Uuid::new_v4().to_string(),
-                source: approval_source,
-                expires_at,
-                requested_action: requested_action.clone(),
-                reason: format!("approval required for prompt: {prompt_text}"),
-                safety_context: None,
-                approval_pattern_key: None,
-                operator_explanation: None,
-                approval_state: ApprovalRequestState::Pending,
-                resolution_note: None,
-                created_at: now,
-                updated_at: now,
-                resolved_at: None,
-            })
-            .await?;
-        let waiting_task = self
-            .transition_task_and_record_runtime_event(
-                &session.session_id,
-                executing_task,
-                TaskLifecycleState::WaitingApproval,
-                "approval requested",
-                &mut task_events,
-                &mut next_sequence_no,
-            )
-            .await?;
-        let approval_event = self
-            .append_runtime_event(
-                &session.session_id,
-                &mut next_sequence_no,
-                RuntimeEventKind::ApprovalRequired,
-                serde_json::to_string(&PromptExecutionWorkflow::approval_required_payload(
-                    &approval,
-                    &waiting_task,
-                ))?,
-            )
-            .await?;
-        Ok(SubmitPromptResult {
-            session_id: session.session_id.0.to_string(),
-            turn_id: waiting_task.turn_id.clone(),
-            lifecycle_state: session.lifecycle_state.as_str().to_owned(),
-            workspace_id: session.workspace_id,
-            assistant_text: String::new(),
-            runtime_event_count: (next_sequence_no - 1) as usize,
-            last_event_type: Some(approval_event.event_kind.as_str().to_owned()),
-            task_id: waiting_task.task_id.0.to_string(),
-            task_lifecycle_state: waiting_task.lifecycle_state.as_str().to_owned(),
-            approval_request_id: Some(approval.approval_request_id.0.to_string()),
-            approval_request_state: Some(approval.approval_state.as_str().to_owned()),
             background_job_id: None,
             background_job_state: None,
         })

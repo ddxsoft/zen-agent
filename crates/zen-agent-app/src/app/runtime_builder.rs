@@ -24,15 +24,15 @@ use zen_agent_domain::{
     RecallRolloutPolicy, SemanticFoldRuntimeConfig, WorkspaceId, MAX_KNOWLEDGE_ALLOWED_BACKENDS,
 };
 use zen_agent_ports::{
-    ApprovalAuthorityStorePort, ApprovalRequestStorePort, AutonomyStorePort,
-    BackgroundJobStorePort, BudgetLedgerPort, CalibrationStorePort, CanaryPromotionStorePort,
-    ChannelDeliveryGovernanceStatePort, ChannelPairingStorePort, ChannelStorePort,
-    ChannelTraceStorePort, ChannelTransportRegistryPort, ChatModelPort, ContextGuardStorePort,
-    ContextProjectionStorePort, CredentialPoolPort, ExecutableSourceLifecycleStorePort,
-    ExperienceRecordStorePort, ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort,
-    GatewayBindingStorePort, HookLifecycleObserverPort, HookRegistryPort,
-    KnowledgeBackendCheckPort, KnowledgeBackendRegistryPort, KnowledgeCheckStorePort,
-    LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort, McpConfigStorePort,
+    ApprovalAuthorityStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
+    CalibrationStorePort, CanaryPromotionStorePort, ChannelDeliveryGovernanceStatePort,
+    ChannelPairingStorePort, ChannelStorePort, ChannelTraceStorePort, ChannelTransportRegistryPort,
+    ChatModelPort, ContextGuardStorePort, ContextProjectionStorePort, CredentialPoolPort,
+    ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
+    ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObserverPort,
+    HookRegistryPort, KnowledgeBackendCheckPort, KnowledgeBackendRegistryPort,
+    KnowledgeCheckStorePort, LearningIntentStorePort, LegacyApprovalHistoryReader,
+    McpAuthorizationStorePort, McpClientPort, McpConfigStorePort,
     McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
     McpOAuthTokenStorePort, McpOperatorStorePort, McpRegistryStorePort, McpToolGrantStorePort,
@@ -1357,7 +1357,27 @@ where
     std::fs::create_dir_all(&workspace_root)?;
     let store = match runtime_options.sqlite_runtime_state_store.clone() {
         Some(store) => store,
-        None => SqliteRuntimeStateStore::connect(database_url).await?,
+        None if runtime_options.scoped_approval_handoff.is_some()
+            || runtime_options.policy_tool_approval_handoff.is_some() =>
+        {
+            // Explicit test adapters own their approval ledger.
+            SqliteRuntimeStateStore::connect(database_url).await?
+        }
+        None => {
+            let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+            if database_url == "sqlite::memory:" {
+                SqliteRuntimeStateStore::connect_in_memory_with_authority(ttl).await?
+            } else {
+                let path = database_url
+                    .strip_prefix("sqlite://")
+                    .filter(|p| !p.is_empty() && !p.contains(['?', '#']))
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("approval requires a plain sqlite:// filesystem path")
+                    })?;
+                SqliteRuntimeStateStore::connect_v0200_fenced(std::path::Path::new(path), ttl)
+                    .await?
+            }
+        }
     };
     let tool_executor = match runtime_options.mcp_client.clone() {
         Some(mcp_client) => {
@@ -1483,16 +1503,14 @@ where
     store
         .backfill_session_workspace_bindings(&workspace_root)
         .await?;
-    // Install the single approval authority from the fenced store when the
-    // caller did not inject handoffs. This makes explicit prompts and policy
-    // tools work without a Docker/sandbox bootstrap, and never falls back to
-    // the retired legacy approval port. A non-fenced store has no v0200
-    // authority, so assembly is skipped and prompt creation fails closed.
+    // Install authority independently of Docker. A supplied non-fenced store
+    // without an explicit test authority is rejected rather than downgraded.
     if runtime_options.scoped_approval_handoff.is_none()
         && runtime_options.policy_tool_approval_handoff.is_none()
     {
         let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
-        if let Ok(authority) = store.v0200_approval_authority_store(ttl.clone()).await {
+        {
+            let authority = store.v0200_approval_authority_store(ttl.clone()).await?;
             let authority: Arc<dyn zen_agent_ports::ApprovalAuthorityStorePort> =
                 Arc::new(authority);
             runtime_options.scoped_approval_handoff = Some(Arc::new(
@@ -1501,9 +1519,8 @@ where
                     ttl.clone(),
                 ),
             ));
-            runtime_options.policy_tool_approval_handoff = Some(Arc::new(
-                PolicyToolApprovalHandoff::new(authority, ttl),
-            ));
+            runtime_options.policy_tool_approval_handoff =
+                Some(Arc::new(PolicyToolApprovalHandoff::new(authority, ttl)));
         }
     }
     if runtime_options.external_source_trust_policy_store.is_none() {
@@ -1554,7 +1571,7 @@ where
         &store,
         &store,
         &store,
-        &store,
+        &zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(&store),
         &store,
         &store,
         &store,
@@ -1566,11 +1583,11 @@ where
         &BuiltinToolOutputCompactor,
         &chat_model,
         &RuntimeToolPolicy {
-            inner: StaticPersonalPolicyEvaluator::for_p4_m4(),
+            inner: StaticPersonalPolicyEvaluator::new(),
             admit_constrained_fixture: runtime_options.constrained_process_descriptor.is_some(),
         },
         &store,
-        &StaticSandboxProfileCatalog::for_p4_m4(),
+        &StaticSandboxProfileCatalog::standard(),
         &extension_catalog,
         &store,
         &store,
@@ -1716,7 +1733,7 @@ where
     T: TaskStorePort + TaskGraphStorePort + TaskDelegationPlanStorePort + Clone + 'static,
     TE: TaskEventStorePort + Clone + 'static,
     TC: ToolCallStorePort + Clone + 'static,
-    AR: ApprovalRequestStorePort + Clone + 'static,
+    AR: LegacyApprovalHistoryReader + Clone + 'static,
     BJ: BackgroundJobStorePort + Clone + 'static,
     N: MemoryStorePort + MemoryEvidenceStorePort + MemoryDepositionStorePort + Clone + 'static,
     CG: ContextGuardStorePort + Clone + 'static,

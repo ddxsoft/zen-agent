@@ -1,3 +1,6 @@
+#[path = "support/m6_approval_count.rs"]
+mod m6_approval_count;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -6,6 +9,7 @@ use std::{
 };
 
 use anyhow::{bail, ensure, Context, Result};
+use m6_approval_count::parse_approval_count_corpus;
 use sha2::{Digest, Sha256};
 use zen_agent_app::ConstrainedProcessDescriptorRegistrationForTest;
 use zen_agent_client::{
@@ -16,7 +20,6 @@ use zen_agent_domain::SecurityDigest;
 use zen_agent_proto::control::{
     session_control_client::SessionControlClient, GetSessionReply, GetSessionRequest,
 };
-use zen_agent_service::m6_approval_count::parse_approval_count_corpus;
 
 const OBSERVATION_SCHEMA: &str = "v0.20.0-m6-product-observation-v1";
 const IMAGE_PATTERN: &str = r"^[^@\s]+@sha256:[0-9a-f]{64}$";

@@ -440,7 +440,11 @@ pub async fn approve_readonly_http_mcp(profile_dir: PathBuf, server_id: &str) ->
     );
     let store = match (&config.sandbox, &config.approval) {
         (None, None) => {
-            zen_agent_adapters::SqliteRuntimeStateStore::connect(&config.database_url).await?
+            zen_agent_adapters::SqliteRuntimeStateStore::connect_v0200_fenced(
+                &crate::grpc::sqlite_database_path(&config.database_url)?,
+                ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+            )
+            .await?
         }
         (Some(_), Some(a)) => {
             zen_agent_adapters::SqliteRuntimeStateStore::connect_v0200_fenced(

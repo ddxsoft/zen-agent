@@ -8,17 +8,17 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::build_mcp_mutation_preview;
 use zen_agent_domain::{
-    suggested_exact_tool_names, BudgetChargeId, BudgetChargeRecord,
-    BudgetChargedPayload, LocalEcosystemSnapshot, McpApprovalBinding, McpApprovalBindingDigest,
-    McpApprovalBindingInput, McpServerId, McpToolRiskClass,
-    ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecisionOutcome,
-    PolicyDecisionRecordedPayload, RuntimeEventKind, SandboxProfileSelectedPayload, TaskId,
-    ToolBackend, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
-    ToolCallRequestedPayload, ToolCallStartedPayload, ToolPermissionLevel, ToolRuntimeContractKind,
-    ToolRuntimeOutcome, ToolSource, ToolSpec, WorkspaceId, VISIBLE_TOOL_NAME_LIST_CAP,
+    suggested_exact_tool_names, BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload,
+    LocalEcosystemSnapshot, McpApprovalBinding, McpApprovalBindingDigest, McpApprovalBindingInput,
+    McpServerId, McpToolRiskClass, ModelMessage, ModelToolCall, PersonalBudgetLimit,
+    PolicyDecisionOutcome, PolicyDecisionRecordedPayload, RuntimeEventKind,
+    SandboxProfileSelectedPayload, TaskId, ToolBackend, ToolCallCompletedPayload, ToolCallId,
+    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
+    ToolPermissionLevel, ToolRuntimeContractKind, ToolRuntimeOutcome, ToolSource, ToolSpec,
+    WorkspaceId, VISIBLE_TOOL_NAME_LIST_CAP,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, BudgetLedgerPort, BudgetUsageQuery, ExecutionCancellationSafety,
+    BudgetLedgerPort, BudgetUsageQuery, ExecutionCancellationSafety, LegacyApprovalHistoryReader,
     McpToolGrantStorePort, PolicyEvaluatorPort, SandboxProfileCatalogPort, SessionStorePort,
     ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult,
     ToolExecutorPort, ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort,
@@ -124,7 +124,7 @@ pub(crate) struct ToolServiceDeps {
     pub sandbox_profiles: Arc<dyn SandboxProfileCatalogPort>,
     pub budget: Arc<dyn BudgetLedgerPort>,
     pub output_compactor: Arc<dyn ToolOutputCompactorPort>,
-    pub approval_requests: Arc<dyn ApprovalRequestStorePort>,
+    pub approval_requests: Arc<dyn LegacyApprovalHistoryReader>,
     pub mcp_tool_grants: Option<Arc<dyn McpToolGrantStorePort>>,
     pub workspace_root: PathBuf,
     pub local_approval_profile_id: String,

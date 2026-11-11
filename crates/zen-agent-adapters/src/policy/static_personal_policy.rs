@@ -7,8 +7,13 @@ use zen_agent_ports::PolicyEvaluatorPort;
 pub struct StaticPersonalPolicyEvaluator;
 
 impl StaticPersonalPolicyEvaluator {
-    pub fn for_p4_m4() -> Self {
+    pub fn new() -> Self {
         Self
+    }
+
+    #[deprecated(note = "use StaticPersonalPolicyEvaluator::new()")]
+    pub fn for_p4_m4() -> Self {
+        Self::new()
     }
 }
 

@@ -1,6 +1,9 @@
+#[path = "support/m6_approval_count.rs"]
+mod m6_approval_count;
+
 use std::collections::BTreeMap;
 
-use zen_agent_service::m6_approval_count::{
+use m6_approval_count::{
     count_scoped_approval_observations, parse_approval_count_corpus, ApprovalCountObservation,
 };
 

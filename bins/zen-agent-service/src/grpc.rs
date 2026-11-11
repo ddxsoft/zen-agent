@@ -802,7 +802,13 @@ impl ControlPlaneGrpc {
                 )
                 .await?
             }
-            (None, None) => SqliteRuntimeStateStore::connect(&config.database_url).await?,
+            (None, None) => {
+                SqliteRuntimeStateStore::connect_v0200_fenced(
+                    &sqlite_database_path(&config.database_url)?,
+                    ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+                )
+                .await?
+            }
             _ => anyhow::bail!("sandbox and approval profiles must be configured together"),
         };
         seed_default_provider_profile(&provider_profiles, &initial_status).await?;

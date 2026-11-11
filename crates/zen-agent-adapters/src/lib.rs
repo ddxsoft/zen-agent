@@ -243,3 +243,6 @@ impl WorkspacePort for InMemoryWorkspacePort {
 pub mod document_delivery;
 #[cfg(feature = "full")]
 pub mod mobile_access;
+
+/// Read-only historical approvals for runtime composition.
+pub use sqlite::SqliteLegacyApprovalHistory;

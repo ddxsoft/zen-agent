@@ -5,7 +5,7 @@ use zen_agent_ports::{PolicyEvaluatorPort, PromptGuardPort, PromptGuardRequest};
 
 #[tokio::test]
 async fn static_personal_policy_allows_native_echo_and_requires_legacy_approval() -> Result<()> {
-    let evaluator = StaticPersonalPolicyEvaluator::for_p4_m4();
+    let evaluator = StaticPersonalPolicyEvaluator::new();
 
     let native = evaluator
         .evaluate_tool_request(test_request("native.echo"))
@@ -68,7 +68,7 @@ async fn static_personal_policy_allows_native_echo_and_requires_legacy_approval(
 
 #[tokio::test]
 async fn static_personal_policy_requires_mcp_risk_metadata_for_allow() -> Result<()> {
-    let evaluator = StaticPersonalPolicyEvaluator::for_p4_m4();
+    let evaluator = StaticPersonalPolicyEvaluator::new();
 
     let missing = evaluator
         .evaluate_tool_request(test_request("mcp.docs.apply_patch"))
@@ -97,7 +97,7 @@ async fn static_personal_policy_requires_mcp_risk_metadata_for_allow() -> Result
 #[tokio::test]
 async fn read_only_filesystem_list_and_glob_are_allowed_with_workspace_read_sandbox() -> Result<()>
 {
-    let evaluator = StaticPersonalPolicyEvaluator::for_p4_m4();
+    let evaluator = StaticPersonalPolicyEvaluator::new();
 
     let list = evaluator
         .evaluate_tool_request(test_request("native.fs.list"))

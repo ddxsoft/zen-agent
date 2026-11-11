@@ -122,12 +122,10 @@ impl MemoryAwareZenAgentApp {
 }
 
 impl RuntimeTestBuilder {
-    async fn in_memory_policy_handoff() -> Result<
-        (
-            Arc<PolicyToolApprovalHandoff>,
-            Arc<crate::app::scoped_approval_handoff::ScopedApprovalHandoff>,
-        ),
-    > {
+    async fn in_memory_policy_handoff() -> Result<(
+        Arc<PolicyToolApprovalHandoff>,
+        Arc<crate::app::scoped_approval_handoff::ScopedApprovalHandoff>,
+    )> {
         let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
         let authority = Arc::new(
             zen_agent_adapters::SqliteApprovalAuthorityStore::connect_in_memory_for_test(
@@ -136,10 +134,13 @@ impl RuntimeTestBuilder {
             .await?,
         );
         Ok((
-            Arc::new(PolicyToolApprovalHandoff::new(authority.clone(), ttl.clone())),
-            Arc::new(crate::app::scoped_approval_handoff::ScopedApprovalHandoff::new(
-                authority, ttl,
+            Arc::new(PolicyToolApprovalHandoff::new(
+                authority.clone(),
+                ttl.clone(),
             )),
+            Arc::new(
+                crate::app::scoped_approval_handoff::ScopedApprovalHandoff::new(authority, ttl),
+            ),
         ))
     }
     pub fn with_result_admission(
@@ -335,8 +336,7 @@ impl RuntimeTestBuilder {
         if let Some(deps) = knowledge {
             builder = builder.with_knowledge_deps(deps);
         }
-        let builder = builder
-            .with_in_memory_approved_handoffs_for_test().await?;
+        let builder = builder.with_in_memory_approved_handoffs_for_test().await?;
         let app = builder.build().await?;
         Ok(RuntimeTestContext {
             app,
@@ -441,8 +441,7 @@ impl RuntimeTestBuilder {
         if let Some(deps) = knowledge {
             builder = builder.with_knowledge_deps(deps);
         }
-        let builder = builder
-            .with_in_memory_approved_handoffs_for_test().await?;
+        let builder = builder.with_in_memory_approved_handoffs_for_test().await?;
         let app = builder.build_with_chat_model(chat_model).await?;
         Ok(RuntimeTestContext {
             app,
@@ -821,7 +820,15 @@ Use this fixture only for runtime setup-needed smoke tests.
 
     pub async fn build_mcp_operator(self) -> Result<ZenAgentApp> {
         let (database_url, workspace_root) = self.fixture_locations();
-        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect_v0200_fenced(
+            std::path::Path::new(
+                database_url
+                    .strip_prefix("sqlite://")
+                    .expect("fixture sqlite path"),
+            ),
+            zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+        )
+        .await?;
         store
             .upsert_trust_policy(stdio_mcp_trust_policy_for_test(
                 "00000000-0000-0000-0000-000000000730",
@@ -831,6 +838,7 @@ Use this fixture only for runtime setup-needed smoke tests.
         let mcp_client = fake_docs_mcp_client().await?;
         RuntimeBuilder::sqlite_defaults()
             .with_database_url(database_url)
+            .with_sqlite_runtime_state_store(store.clone())
             .with_workspace_root(workspace_root)
             .with_mcp_client(mcp_client)
             .with_external_source_trust_policy_store(std::sync::Arc::new(store.clone()))
@@ -874,12 +882,21 @@ Use this fixture only for runtime setup-needed smoke tests.
         trust_policies: Vec<ExternalSourceTrustPolicy>,
     ) -> Result<(ZenAgentApp, zen_agent_adapters::SqliteRuntimeStateStore)> {
         let (database_url, workspace_root) = self.fixture_locations();
-        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect_v0200_fenced(
+            std::path::Path::new(
+                database_url
+                    .strip_prefix("sqlite://")
+                    .expect("fixture sqlite path"),
+            ),
+            zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+        )
+        .await?;
         for policy in trust_policies {
             store.upsert_trust_policy(policy).await?;
         }
         let app = RuntimeBuilder::sqlite_defaults()
             .with_database_url(database_url)
+            .with_sqlite_runtime_state_store(store.clone())
             .with_workspace_root(workspace_root)
             .with_mcp_client(mcp_client)
             .with_external_source_trust_policy_store(Arc::new(store.clone()))
@@ -941,7 +958,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             &store,
             &store,
             &store,
-            &store,
+            &zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(&store),
             &store,
             &store,
             &store,
@@ -1001,7 +1018,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             &store,
             &store,
             &store,
-            &store,
+            &zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(&store),
             &store,
             &memory_store,
             &store,
@@ -1066,7 +1083,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             &store,
             &store,
             &store,
-            &store,
+            &zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(&store),
             &store,
             &memory_store,
             &store,
@@ -1124,7 +1141,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             &store,
             &store,
             &store,
-            &store,
+            &zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(&store),
             &store,
             &memory_store,
             &store,
@@ -1179,7 +1196,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             &store,
             &store,
             &store,
-            &store,
+            &zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(&store),
             &store,
             &memory_store,
             &store,
@@ -1234,7 +1251,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             &store,
             &store,
             &store,
-            &store,
+            &zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(&store),
             &store,
             &store,
             &store,

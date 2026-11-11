@@ -7,8 +7,13 @@ use zen_agent_ports::SandboxProfileCatalogPort;
 pub struct StaticSandboxProfileCatalog;
 
 impl StaticSandboxProfileCatalog {
-    pub fn for_p4_m4() -> Self {
+    pub fn standard() -> Self {
         Self
+    }
+
+    #[deprecated(note = "use StaticSandboxProfileCatalog::standard()")]
+    pub fn for_p4_m4() -> Self {
+        Self::standard()
     }
 }
 

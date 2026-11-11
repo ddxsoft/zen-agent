@@ -11,8 +11,8 @@ use zen_agent_domain::{
     SessionSkillStateRestoredPayload, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, BackgroundJobStorePort, ContextGuardStorePort,
-    ContextProjectionStorePort, RuntimeEventStorePort, SessionListQuery,
+    BackgroundJobStorePort, ContextGuardStorePort, ContextProjectionStorePort,
+    LegacyApprovalHistoryReader, RuntimeEventStorePort, SessionListQuery,
     SessionSkillStateStorePort, SessionStorePort, TaskStorePort,
 };
 
@@ -47,7 +47,7 @@ pub(crate) struct SessionServiceDeps {
     pub context_projections: Arc<dyn ContextProjectionStorePort>,
     pub context_guard: Arc<dyn ContextGuardStorePort>,
     pub tasks: Arc<dyn TaskStorePort>,
-    pub approvals: Arc<dyn ApprovalRequestStorePort>,
+    pub approvals: Arc<dyn LegacyApprovalHistoryReader>,
     pub scoped_approvals: Option<Arc<ScopedApprovalHandoff>>,
     pub background_jobs: Arc<dyn BackgroundJobStorePort>,
     pub session_skill_states: Arc<dyn SessionSkillStateStorePort>,
@@ -865,7 +865,9 @@ mod tests {
                 context_projections: Arc::new(store.clone()),
                 context_guard: Arc::new(store.clone()),
                 tasks: Arc::new(store.clone()),
-                approvals: Arc::new(store.clone()),
+                approvals: Arc::new(zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(
+                    &store,
+                )),
                 scoped_approvals: None,
                 background_jobs: Arc::new(store.clone()),
                 session_skill_states: Arc::new(store),

@@ -251,6 +251,20 @@ async fn scoped_auto_action_requires_draft_response_delegation() -> anyhow::Resu
 
 #[tokio::test]
 async fn ask_before_action_scheduled_automation_creates_approval_request() -> anyhow::Result<()> {
+    scheduled_confirmation_lifecycle("approve").await
+}
+
+#[tokio::test]
+async fn scheduled_approval_denial_never_dispatches() -> anyhow::Result<()> {
+    scheduled_confirmation_lifecycle("deny").await
+}
+
+#[tokio::test]
+async fn scheduled_approval_expiry_never_dispatches() -> anyhow::Result<()> {
+    scheduled_confirmation_lifecycle("expire").await
+}
+
+async fn scheduled_confirmation_lifecycle(decision: &str) -> anyhow::Result<()> {
     let db_url = temp_sqlite_database_url("m6-ask-before-scheduled");
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
@@ -333,16 +347,87 @@ async fn ask_before_action_scheduled_automation_creates_approval_request() -> an
     );
     let approval = service
         .task()
-        .get_approval_request(approval_id)
+        .get_approval_request(approval_id.clone())
         .await?
         .expect("approval");
     assert_eq!(approval.approval_state, "PENDING");
-    assert_eq!(approval.requested_action, "legacy approval");
-    assert!(approval.safety_context.is_none());
-    assert_eq!(
-        approval.operator_explanation.as_deref(),
-        Some("Legacy approval; raw details are storage-only.")
+    assert!(
+        approval.sandbox_approval.is_some(),
+        "scheduled approvals must use scoped Once authority"
     );
+    assert!(approval.safety_context.is_none());
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let approval_session_id: String =
+        sqlx::query_scalar("SELECT session_id FROM tasks WHERE task_id=?")
+            .bind(&approval.task_id)
+            .fetch_one(&pool)
+            .await?;
+    let legacy_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM approval_requests")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(
+        legacy_count, 0,
+        "schedule must not write Legacy authorization"
+    );
+    if decision == "expire" {
+        let result = service
+            .task()
+            .expire_pending_approvals(zen_agent_app::ExpirePendingApprovalsInput {
+                now: OffsetDateTime::now_utc() + Duration::hours(1),
+                limit: 100,
+            })
+            .await?;
+        assert_eq!(result.expired_count, 1);
+        assert!(service
+            .task()
+            .respond_approval(approval_id.clone(), "approve".into(), "late".into())
+            .await
+            .is_err());
+    } else {
+        let result = service
+            .task()
+            .respond_approval(approval_id.clone(), decision.into(), "review".into())
+            .await?;
+        assert_ne!(result.task_lifecycle_state, "WAITING_APPROVAL");
+        let before = service
+            .session()
+            .list_runtime_events_after(approval_session_id.clone(), 0)
+            .await?
+            .len();
+        let _ = service
+            .task()
+            .respond_approval(approval_id.clone(), decision.into(), "repeat".into())
+            .await;
+        let after = service
+            .session()
+            .list_runtime_events_after(approval_session_id.clone(), 0)
+            .await?
+            .len();
+        assert_eq!(
+            before, after,
+            "repeated callback must not repeat completion"
+        );
+    }
+    let state = service
+        .task()
+        .get_approval_request(approval_id)
+        .await?
+        .expect("request");
+    assert_eq!(
+        state.approval_state,
+        match decision {
+            "approve" => "CONSUMED",
+            "deny" => "DENIED",
+            _ => "EXPIRED",
+        }
+    );
+    let calls: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tool_calls WHERE task_id=?")
+        .bind(&approval.task_id)
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(calls, 0);
+
     Ok(())
 }
 

@@ -46,8 +46,8 @@ async fn write_legacy_seed(path: &Path) -> Result<()> {
 }
 
 #[tokio::test]
-async fn legacy_pending_task_is_terminated_and_explicit_retry_creates_new_once_request() -> Result<()>
-{
+async fn legacy_pending_task_is_terminated_and_explicit_retry_creates_new_once_request(
+) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let workspace = temp.path().join("workspace");
     std::fs::create_dir_all(&workspace)?;
@@ -167,44 +167,60 @@ async fn legacy_pending_task_is_terminated_and_explicit_retry_creates_new_once_r
     Ok(())
 }
 
-/// A non-fenced (default local profile) runtime has no scoped authority. An
-/// explicit `approval:` prompt must still reach WAITING_APPROVAL using the
-/// legacy confirmation path instead of failing closed.
+/// A default local profile fences its SQLite store and confirms explicit
+/// prompts through the same scoped Once authority without Docker.
 #[tokio::test]
-async fn non_fenced_default_runtime_still_serves_explicit_prompt() -> Result<()> {
+async fn default_runtime_fences_store_and_serves_scoped_explicit_prompt() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let workspace = temp.path().join("workspace");
     std::fs::create_dir_all(&workspace)?;
     let database = temp.path().join("state.sqlite3");
-    // Plain RuntimeBuilder over a non-fenced store (no approval_authority_metadata_v1).
+    // The default builder fences a new database before creating approvals.
     let app = RuntimeBuilder::sqlite_defaults()
         .with_database_url(sqlite_url(&database))
         .with_workspace_root(workspace)
         .build()
         .await?;
+    assert_default_prompt_uses_scoped_once(app).await
+}
+
+#[tokio::test]
+async fn default_memory_runtime_serves_scoped_explicit_prompt() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let app = RuntimeBuilder::sqlite_defaults()
+        .with_database_url("sqlite::memory:")
+        .with_workspace_root(temp.path().join("workspace"))
+        .build()
+        .await?;
+    assert_default_prompt_uses_scoped_once(app).await
+}
+
+async fn assert_default_prompt_uses_scoped_once(app: zen_agent_app::ZenAgentApp) -> Result<()> {
     let session = app.session().start_session().await?;
     let waiting = app
         .session()
-        .submit_prompt(session.session_id.clone(), "approval:deploy prod".to_owned())
+        .submit_prompt(
+            session.session_id.clone(),
+            "approval:deploy prod".to_owned(),
+        )
         .await?;
     assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
-    let approval_id = waiting.approval_request_id.clone().expect("prompt approval id");
+    let approval_id = waiting
+        .approval_request_id
+        .clone()
+        .expect("prompt approval id");
     let snapshot = app
         .task()
         .get_approval_request(approval_id.clone())
         .await?
         .expect("prompt approval visible");
     assert_eq!(snapshot.approval_state, "PENDING");
-    // Legacy rows keep the documented redacted projection (raw details stay
-    // storage-only); the point is the prompt still waits instead of erroring.
-    assert_eq!(snapshot.requested_action, "legacy approval");
+    // Default prompts use the same scoped ledger and human-facing action.
+    assert_eq!(snapshot.requested_action, "deploy prod");
+    assert!(snapshot.sandbox_approval.is_some());
     let decided = app
         .task()
-        .respond_approval(
-            approval_id,
-            "approve".to_owned(),
-            "ok".to_owned(),
-        )
+        .respond_approval(approval_id, "approve".to_owned(), "ok".to_owned())
         .await?;
     assert_ne!(decided.task_lifecycle_state, "WAITING_APPROVAL");
     Ok(())

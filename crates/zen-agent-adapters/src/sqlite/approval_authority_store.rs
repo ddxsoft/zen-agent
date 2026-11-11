@@ -27,11 +27,10 @@ use zen_agent_ports::{
     ApprovalAuthorityStorePort, ApprovalDecision, BeginExecutionIntentCommand,
     BeginExecutionIntentOutcome, BreakerMutationOutcome, ConsumePolicyToolOutcome,
     ConsumePromptOutcome, CreateScopedApprovalOutcome, DecideScopedApprovalCommand,
-    DecideScopedApprovalOutcome,
-    EffectAdmissionOutcome, EffectAdmissionSnapshot, GrantRevocationOutcome,
-    OpenAuditBreakerCommand, PendingBrokeredOutputBinding, RepairAuditBreakerCommand,
-    ReusableGrantOutcome, ReusableGrantQuery, RevokeGrantCommand, TransitionScopedRequestCommand,
-    TransitionScopedRequestOutcome,
+    DecideScopedApprovalOutcome, EffectAdmissionOutcome, EffectAdmissionSnapshot,
+    GrantRevocationOutcome, OpenAuditBreakerCommand, PendingBrokeredOutputBinding,
+    RepairAuditBreakerCommand, ReusableGrantOutcome, ReusableGrantQuery, RevokeGrantCommand,
+    TransitionScopedRequestCommand, TransitionScopedRequestOutcome,
 };
 
 const LOCAL_AUDIT_HEALTH_UNKNOWN: u8 = 0;
@@ -82,6 +81,11 @@ impl SqliteApprovalAuthorityStore {
     /// the real SQLite adapter instead of a hand-written double.
     #[doc(hidden)]
     pub async fn connect_in_memory_for_test(ttl_policy: ApprovalTtlPolicy) -> Result<Self> {
+        Self::connect_in_memory(ttl_policy).await
+    }
+
+    /// A fresh volatile authority. Persistent profiles must use connection fencing.
+    pub async fn connect_in_memory(ttl_policy: ApprovalTtlPolicy) -> Result<Self> {
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
