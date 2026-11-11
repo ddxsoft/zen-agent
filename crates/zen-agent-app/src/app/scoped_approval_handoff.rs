@@ -1497,6 +1497,19 @@ pub(crate) fn with_operator_shell_command(
     event
 }
 
+pub(crate) const fn lifecycle_label(state: ApprovalRequestLifecycle) -> &'static str {
+    match state {
+        ApprovalRequestLifecycle::Pending => "PENDING",
+        ApprovalRequestLifecycle::Approved => "APPROVED",
+        ApprovalRequestLifecycle::Denied => "DENIED",
+        ApprovalRequestLifecycle::Expired => "EXPIRED",
+        ApprovalRequestLifecycle::Stale => "STALE",
+        ApprovalRequestLifecycle::Orphaned => "ORPHANED",
+        ApprovalRequestLifecycle::Consumed => "CONSUMED",
+    }
+}
+
+
 const PROMPT_REQUEST_ID_NAMESPACE: Uuid = Uuid::from_u128(0x2f7c6b41_8d59_5e04_9c1a_7b3e5d2f8a96);
 const PROMPT_TOOL_CALL_ID_NAMESPACE: Uuid =
     Uuid::from_u128(0x6b1d9e37_2f4c_5a82_b7d0_41e9c6a38f52);
@@ -1579,18 +1592,6 @@ fn prompt_request_record(
     };
     record.validate(ttl_policy)?;
     Ok(record)
-}
-
-pub(crate) const fn lifecycle_label(state: ApprovalRequestLifecycle) -> &'static str {
-    match state {
-        ApprovalRequestLifecycle::Pending => "PENDING",
-        ApprovalRequestLifecycle::Approved => "APPROVED",
-        ApprovalRequestLifecycle::Denied => "DENIED",
-        ApprovalRequestLifecycle::Expired => "EXPIRED",
-        ApprovalRequestLifecycle::Stale => "STALE",
-        ApprovalRequestLifecycle::Orphaned => "ORPHANED",
-        ApprovalRequestLifecycle::Consumed => "CONSUMED",
-    }
 }
 
 #[cfg(test)]
