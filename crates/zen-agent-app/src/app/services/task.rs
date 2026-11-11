@@ -2549,7 +2549,23 @@ impl TaskService {
             if let Some(scoped) = &self.deps.scoped_approvals {
                 scoped.discard_turn(session_id, turn_id)?;
             }
-            if let Some(approval) = self
+            // Deny the scoped prompt/policy request on the single authority; only
+            // fall back to the legacy table for genuine historical rows.
+            let scoped_denied = match &self.deps.scoped_approvals {
+                Some(scoped) => scoped
+                    .deny_pending_for_task(&task.task_id, reason, OffsetDateTime::now_utc())
+                    .await?,
+                None => None,
+            };
+            if let Some(denied) = scoped_denied {
+                self.append_scoped_approval_resolved_event(
+                    &denied,
+                    &task,
+                    &mut next_sequence_no,
+                    reason.to_owned(),
+                )
+                .await?;
+            } else if let Some(approval) = self
                 .deps
                 .approvals
                 .get_latest_approval_for_task(&task.task_id)
