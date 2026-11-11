@@ -65,3 +65,16 @@ Windows / PowerShell 7 / Rust MSVC。Cargo 缓存使用工作区 `.dsh-target`�
 T4 计数解析器目标编译成功，实际执行 4 passed / 0 failed / 0 ignored；日志 `.dsh-work/m0-v0200_m6_product_approval_count-build.log`、`-test.log`。本次 runner 总退出码为 1，原因是其累计 JSON 仍包含早先服务 protocol/deadline 编译磁盘失败；本次 count 行的 build_exit/test_exit 均为 0。未将累计 runner 退出码作为全部服务测试通过的依据。
 
 最终边界：T3/T4 本轮代码与直接相关验证已完成；完整 M0 验收未完成。保留未执行的服务/全目标及 Docker 验收项，不启动后续里程碑。
+
+## M0 代码审评整改（2026-11-12）
+
+按四项审评意见完成修复：
+
+1. Pending/Approved policy 请求在未到期、任务仍 WaitingApproval 且 session/turn/workspace/路径与持久 binding 匹配时，允许恢复 turn 上下文；终态任务不恢复。
+2. 新 policy ToolCall ID 纳入 provider_tool_call_id；同一调用重试保留原执行 ID、ToolCall ID、创建时间和 expiry，不延长 TTL，兼容既有请求。
+3. 恢复查询同时覆盖 ToolCall 已终态但任务未结算，以及 CONSUMED 后尚无 ToolCall 的窗口；终态调用不会被改写，任务可继续完成失败结算，不自动重派。
+4. 启动对账内部循环读取批次直至清空，保留每批 limit，完整结算后再次运行返回 0。
+
+只执行三个定向行为用例（`m0_review` 过滤器）：初次 0 passed / 3 failed，分别复现 request_conflict、turn.terminal_lost、批次只处理 1 条；修复后 3 passed / 0 failed / 278 filtered out。恢复用例以 limit=1 处理三个真实审批，覆盖运行中调用、已拒绝调用和缺失调用，断言所有任务 Failed、再次对账为 0、无文件副作用；标识用例验证同一调用幂等及不同调用独立；重启用例验证持久请求重启后批准才写文件。
+
+命令：`cargo rustc -p zen-agent-app --lib --profile test -- -C debuginfo=0 -C link-arg=/DEBUG:NONE`，随后执行对应 `zen_agent_app-*.exe m0_review --test-threads=1 --nocapture`。日志 `.dsh-work/m0-review-red-build.log`、`m0-review-red-test.log`、`m0-review-green-build.log`、`m0-review-green-test.log`。未重跑整库或广泛集成测试；Docker 真机及完整 M0 出口状态保持待验收。

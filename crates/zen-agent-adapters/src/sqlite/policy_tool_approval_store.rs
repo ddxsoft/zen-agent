@@ -222,8 +222,11 @@ pub(super) async fn list_consumed_policy_tool_requests_without_terminal_call(
     let rows = sqlx::query(
         "SELECT r.* FROM scoped_approval_requests_v1 r \
          JOIN policy_tool_bindings b ON b.request_id = r.request_id \
-         JOIN tool_calls t ON t.tool_call_id = r.tool_call_id \
-         WHERE r.lifecycle_state='CONSUMED' AND t.lifecycle_state IN ('REQUESTED','RUNNING') \
+         JOIN tasks task ON task.task_id = r.task_id \
+         LEFT JOIN tool_calls t ON t.tool_call_id = r.tool_call_id \
+         WHERE r.lifecycle_state='CONSUMED' \
+           AND (t.lifecycle_state IN ('REQUESTED','RUNNING') \
+                OR task.lifecycle_state IN ('WAITING_APPROVAL','EXECUTING','PLANNED')) \
          ORDER BY r.updated_at, r.request_id LIMIT ?",
     )
     .bind(i64::try_from(limit)?)

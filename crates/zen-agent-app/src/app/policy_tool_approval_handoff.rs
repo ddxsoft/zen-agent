@@ -125,7 +125,7 @@ impl PolicyToolApprovalHandoff {
             &execution_plan_digest,
             None,
         )?;
-        let record = ScopedApprovalRequestRecord {
+        let mut record = ScopedApprovalRequestRecord {
             request_id,
             requested_execution_id: ExecutionIdentity::new(),
             task_id: input.task.task_id.clone(),
@@ -160,6 +160,19 @@ impl PolicyToolApprovalHandoff {
             created_at: now,
             updated_at: now,
         };
+        // Re-admission keeps the original identity and TTL; it must not extend
+        // approval lifetime or conflict because a retry generated new times.
+        if let Some(existing) = self
+            .authority
+            .get_scoped_request(&record.request_id)
+            .await?
+        {
+            record.requested_execution_id = existing.requested_execution_id;
+            record.tool_call_id = existing.tool_call_id;
+            record.created_at = existing.created_at;
+            record.updated_at = existing.created_at;
+            record.expires_at = existing.expires_at;
+        }
         record.validate(&self.ttl_policy)?;
         let record = match self
             .authority
@@ -295,12 +308,13 @@ fn deterministic_request_id(
 
 fn deterministic_tool_call_id(input: &PolicyToolApprovalRequest) -> Result<String> {
     let material = format!(
-        "v1\n{}\n{}\n{}\n{}\n{}",
+        "v2\n{}\n{}\n{}\n{}\n{}\n{}",
         input.session.session_id.0,
         input.task.task_id.0,
         input.task.turn_id,
         input.tool_name,
-        input.input_json
+        input.input_json,
+        input.provider_tool_call_id.as_deref().unwrap_or_default()
     );
     Ok(Uuid::new_v5(&TOOL_CALL_ID_NAMESPACE, material.as_bytes()).to_string())
 }

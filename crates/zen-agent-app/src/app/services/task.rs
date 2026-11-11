@@ -129,7 +129,41 @@ impl TaskService {
             let request_id = zen_agent_domain::ScopedApprovalRequestId::parse(approval_request_id)?;
             if let Some(record) = policy.get_request(&request_id).await? {
                 if record.reason_codes.contains("policy_tool_once") {
-                    return Ok((record.session_id, record.turn_id, None));
+                    let task = self
+                        .deps
+                        .tasks
+                        .get_task(&record.task_id)
+                        .await?
+                        .ok_or_else(|| anyhow!("approval.policy_tool.task_missing"))?;
+                    let binding = policy
+                        .get_binding(&record.request_id)
+                        .await?
+                        .ok_or_else(|| anyhow!("approval.policy_tool.binding_missing"))?;
+                    let session = self
+                        .deps
+                        .sessions
+                        .get_session(&record.session_id)
+                        .await?
+                        .ok_or_else(|| anyhow!("approval.policy_tool.session_missing"))?;
+                    let recoverable = matches!(
+                        record.state,
+                        zen_agent_domain::ApprovalRequestLifecycle::Pending
+                            | zen_agent_domain::ApprovalRequestLifecycle::Approved
+                    ) && record.expires_at > OffsetDateTime::now_utc()
+                        && task.lifecycle_state == TaskLifecycleState::WaitingApproval
+                        && task.session_id == record.session_id
+                        && task.turn_id == record.turn_id
+                        && task.workspace_id == session.workspace_id
+                        && binding.workspace_id == session.workspace_id
+                        && binding.authorization_root
+                            == std::path::PathBuf::from(&session.authorization_root)
+                        && binding.working_directory
+                            == std::path::PathBuf::from(&session.working_directory);
+                    return Ok((
+                        record.session_id,
+                        record.turn_id,
+                        recoverable.then_some(task.task_id),
+                    ));
                 }
             }
         }
@@ -236,59 +270,67 @@ impl TaskService {
         Ok((task.session_id, task.turn_id, None))
     }
 
-    /// Startup reconciliation for policy approvals that were consumed but
-    /// never produced a terminal ToolCall (crash between consume and dispatch).
+    /// Drain consumed policy approvals with an unfinished ToolCall or task.
+    /// A terminal call does not prove task settlement completed before a crash.
     pub(crate) async fn reconcile_policy_tool_claims(&self, limit: usize) -> Result<u64> {
         let Some(policy) = self.deps.policy_tool_approvals.as_ref() else {
             return Ok(0);
         };
         let mut reconciled = 0u64;
-        for request in policy.list_without_terminal_call(limit).await? {
-            let tool_call_id =
-                zen_agent_domain::ToolCallId(uuid::Uuid::parse_str(&request.tool_call_id)?);
-            if let Some(mut call) = self.deps.tool_calls.get_tool_call(&tool_call_id).await? {
-                let next = match call.lifecycle_state {
-                    ToolCallLifecycleState::Requested => ToolCallLifecycleState::Denied,
-                    ToolCallLifecycleState::Running => ToolCallLifecycleState::Failed,
-                    _ => continue,
+        loop {
+            let batch = policy.list_without_terminal_call(limit).await?;
+            if batch.is_empty() {
+                break;
+            }
+            for request in batch {
+                let tool_call_id =
+                    zen_agent_domain::ToolCallId(uuid::Uuid::parse_str(&request.tool_call_id)?);
+                if let Some(mut call) = self.deps.tool_calls.get_tool_call(&tool_call_id).await? {
+                    let next = match call.lifecycle_state {
+                        ToolCallLifecycleState::Requested => Some(ToolCallLifecycleState::Denied),
+                        ToolCallLifecycleState::Running => Some(ToolCallLifecycleState::Failed),
+                        _ => None,
+                    };
+                    if let Some(next) = next {
+                        let not_executed = next == ToolCallLifecycleState::Denied;
+                        call.lifecycle_state = next;
+                        call.output_json = Some(
+                            serde_json::json!({
+                                "contract_kind": "tool_failed",
+                                "status": "AMBIGUOUS",
+                                "not_executed": not_executed,
+                                "reason_code": "policy_tool_execution_ambiguous",
+                            })
+                            .to_string(),
+                        );
+                        call.updated_at = OffsetDateTime::now_utc();
+                        self.deps.tool_calls.update_tool_call(call).await?;
+                    }
+                }
+                let Some(task) = self.deps.tasks.get_task(&request.task_id).await? else {
+                    continue;
                 };
-                let not_executed = next == ToolCallLifecycleState::Denied;
-                call.lifecycle_state = next;
-                call.output_json = Some(
-                    serde_json::json!({
-                        "contract_kind": "tool_failed",
-                        "status": "AMBIGUOUS",
-                        "not_executed": not_executed,
-                        "reason_code": "policy_tool_execution_ambiguous",
-                    })
-                    .to_string(),
-                );
-                call.updated_at = OffsetDateTime::now_utc();
-                self.deps.tool_calls.update_tool_call(call).await?;
-            }
-            let Some(task) = self.deps.tasks.get_task(&request.task_id).await? else {
-                continue;
-            };
-            if matches!(
-                task.lifecycle_state,
-                TaskLifecycleState::Completed
-                    | TaskLifecycleState::Failed
-                    | TaskLifecycleState::Canceled
-            ) {
+                if matches!(
+                    task.lifecycle_state,
+                    TaskLifecycleState::Completed
+                        | TaskLifecycleState::Failed
+                        | TaskLifecycleState::Canceled
+                ) {
+                    reconciled += 1;
+                    continue;
+                }
+                let mut next_sequence_no =
+                    self.deps.journal.list(&request.session_id).await?.len() as i64 + 1;
+                self.transition_record_and_runtime_event(
+                    &request.session_id,
+                    task,
+                    TaskLifecycleState::Failed,
+                    "policy_tool_execution_ambiguous",
+                    &mut next_sequence_no,
+                )
+                .await?;
                 reconciled += 1;
-                continue;
             }
-            let mut next_sequence_no =
-                self.deps.journal.list(&request.session_id).await?.len() as i64 + 1;
-            self.transition_record_and_runtime_event(
-                &request.session_id,
-                task,
-                TaskLifecycleState::Failed,
-                "policy_tool_execution_ambiguous",
-                &mut next_sequence_no,
-            )
-            .await?;
-            reconciled += 1;
         }
         Ok(reconciled)
     }
@@ -5145,6 +5187,199 @@ mod pending_output_process_tests {
             .list_live_output_bindings(10, now + time::Duration::seconds(2))
             .await?
             .is_empty());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod m0_review_recovery_tests {
+    use super::*;
+    use zen_agent_adapters::SqliteRuntimeStateStore;
+
+    #[tokio::test]
+    async fn m0_review_distinct_model_calls_have_independent_requests() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let url = format!("sqlite://{}", dir.path().join("runtime.db").display());
+        let app = crate::RuntimeBuilder::sqlite_defaults()
+            .with_database_url(url.clone())
+            .with_workspace_root(dir.path().join("workspace"))
+            .build()
+            .await?;
+        let started = app.session().start_session().await?;
+        let pending = app
+            .session()
+            .submit_prompt(started.session_id.clone(), "approval:test".into())
+            .await?;
+        let store = SqliteRuntimeStateStore::connect_v0200_fenced(
+            &dir.path().join("runtime.db"),
+            zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+        )
+        .await?;
+        let mut input = PolicyToolApprovalRequest {
+            session: store
+                .get_session(&zen_agent_domain::SessionId(Uuid::parse_str(
+                    &started.session_id,
+                )?))
+                .await?
+                .unwrap(),
+            task: store
+                .get_task(&TaskId(Uuid::parse_str(&pending.task_id)?))
+                .await?
+                .unwrap(),
+            ingress: crate::TrustedIngressContext::local_loopback_control_plane(
+                "127.0.0.1:50051".parse()?,
+                Some("127.0.0.1:50052".parse()?),
+            )?,
+            tool_name: "native.fs.write".into(),
+            input_json: r#"{"path":"note.txt","content":"same"}"#.into(),
+            provider_tool_call_id: Some("call-1".into()),
+            policy_decision: zen_agent_domain::PolicyDecision {
+                tool_name: "native.fs.write".into(),
+                outcome: zen_agent_domain::PolicyDecisionOutcome::RequireApproval,
+                reason: "review".into(),
+                sandbox_profile_name: "WORKSPACE_WRITE".into(),
+                estimated_tool_units: 1,
+                risk_reason: None,
+                approval_pattern_key: None,
+            },
+            sequence_start: 1,
+            completion_mode: "model_turn_loop".into(),
+            approval_source: zen_agent_domain::ApprovalSource::ExistingClient,
+            web_approval_binding: None,
+            mcp_approval_binding_digest: None,
+            mcp_preview_summary_json: None,
+            mcp_input_digest: None,
+            mcp_approval_expires_at: None,
+        };
+        let policy = app
+            .architecture()
+            .task_service()
+            .deps
+            .policy_tool_approvals
+            .as_ref()
+            .unwrap();
+        let first = policy.admit(input.clone()).await?.record;
+        let retried = policy.admit(input.clone()).await?.record;
+        assert_eq!(first.request_id, retried.request_id);
+        input.provider_tool_call_id = Some("call-2".into());
+        let second = policy.admit(input).await?.record;
+        assert_ne!(first.tool_call_id, second.tool_call_id);
+        assert_ne!(first.request_id, second.request_id);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn m0_review_pending_policy_can_resume_after_restart() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let url = format!("sqlite://{}", dir.path().join("runtime.db").display());
+        let build = || {
+            crate::RuntimeBuilder::sqlite_defaults()
+                .with_database_url(url.clone())
+                .with_workspace_root(dir.path().join("workspace"))
+        };
+        let app = build().build().await?;
+        let session = app.session().start_session().await?;
+        let pending = app
+            .session()
+            .submit_prompt(
+                session.session_id,
+                r#"tool:native.fs.write {"path":"note.txt","content":"approved"}"#.into(),
+            )
+            .await?;
+        let id = pending.approval_request_id.unwrap();
+        drop(app);
+        let restarted = build().build().await?;
+        restarted
+            .task()
+            .respond_approval(id, "approve".into(), "once".into())
+            .await?;
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("workspace/note.txt"))?,
+            "approved"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn m0_review_recovery_drains_batches_and_finishes_interrupted_task() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let url = format!("sqlite://{}", dir.path().join("runtime.db").display());
+        let app = crate::RuntimeBuilder::sqlite_defaults()
+            .with_database_url(url.clone())
+            .with_workspace_root(dir.path().join("workspace"))
+            .build()
+            .await?;
+        let service = app.architecture().task_service();
+        let policy = service.deps.policy_tool_approvals.as_ref().unwrap();
+        let store = SqliteRuntimeStateStore::connect_v0200_fenced(
+            &dir.path().join("runtime.db"),
+            zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+        )
+        .await?;
+        let mut tasks = Vec::new();
+        for index in 0..3 {
+            let session = app.session().start_session().await?;
+            let pending = app
+                .session()
+                .submit_prompt(
+                    session.session_id,
+                    r#"tool:native.fs.write {"path":"note.txt","content":"blocked"}"#.into(),
+                )
+                .await?;
+            let id = zen_agent_domain::ScopedApprovalRequestId::parse(
+                &pending.approval_request_id.unwrap(),
+            )?;
+            let record = policy.get_request(&id).await?.unwrap();
+            let now = OffsetDateTime::now_utc();
+            let resolved = match policy
+                .decide(
+                    &record,
+                    ApprovalDecision::Approve,
+                    zen_agent_domain::ApprovalScope::Once,
+                    "local".into(),
+                    "once".into(),
+                    now,
+                )
+                .await?
+            {
+                DecideScopedApprovalOutcome::Resolved(r) => r,
+                _ => bail!("decision failed"),
+            };
+            policy.consume(&id, resolved.updated_at, now).await?;
+            if index != 2 {
+                store
+                    .create_tool_call(zen_agent_domain::ToolCallRecord {
+                        tool_call_id: zen_agent_domain::ToolCallId(Uuid::parse_str(
+                            &record.tool_call_id,
+                        )?),
+                        task_id: record.task_id.clone(),
+                        session_id: record.session_id.clone(),
+                        tool_name: record.tool_name,
+                        input_json: "{}".into(),
+                        lifecycle_state: if index == 0 {
+                            ToolCallLifecycleState::Denied
+                        } else {
+                            ToolCallLifecycleState::Running
+                        },
+                        output_json: Some(
+                            r#"{"reason_code":"policy_tool_execution_ambiguous"}"#.into(),
+                        ),
+                        created_at: now,
+                        updated_at: now,
+                    })
+                    .await?;
+            }
+            tasks.push(record.task_id);
+        }
+        assert_eq!(service.reconcile_policy_tool_claims(1).await?, 3);
+        for task in tasks {
+            assert_eq!(
+                store.get_task(&task).await?.unwrap().lifecycle_state,
+                TaskLifecycleState::Failed
+            );
+        }
+        assert_eq!(service.reconcile_policy_tool_claims(1).await?, 0);
+        assert!(!dir.path().join("workspace/note.txt").exists());
         Ok(())
     }
 }
