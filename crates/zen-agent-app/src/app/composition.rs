@@ -5739,22 +5739,33 @@ impl RuntimeArchitecture {
         &self,
         session: SessionRecord,
         sequence_start: i64,
-        _prompt_text: String,
+        prompt_text: String,
         executing_task: TaskRecord,
         mut task_events: Vec<TaskEventRecord>,
         requested_action: String,
-        _approval_source: zen_agent_domain::ApprovalSource,
+        approval_source: zen_agent_domain::ApprovalSource,
         ingress: crate::session::api::TrustedIngressContext,
     ) -> anyhow::Result<SubmitPromptResult> {
+        // Profiles that install the fenced authority use the single ledger.
+        // A non-fenced profile (e.g. the default local profile with approval
+        // disabled) has no authority to converge to, so it keeps the previous
+        // legacy confirmation behavior rather than failing closed on a prompt
+        // that never authorized a tool anyway.
+        let Some(scoped) = self.options().scoped_approval_handoff.clone() else {
+            return self
+                .create_legacy_prompt_approval_request(
+                    session,
+                    sequence_start,
+                    prompt_text,
+                    executing_task,
+                    task_events,
+                    requested_action,
+                    approval_source,
+                )
+                .await;
+        };
         let mut next_sequence_no = sequence_start;
         let now = time::OffsetDateTime::now_utc();
-        // The explicit prompt is a bindingless Once request on the single
-        // authority. It never writes the legacy approval table.
-        let scoped = self
-            .options()
-            .scoped_approval_handoff
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("approval.prompt.authority_unavailable"))?;
         let snapshot = scoped
             .admit_prompt(&session, &executing_task, &requested_action, &ingress, now)
             .await?;
@@ -5772,16 +5783,20 @@ impl RuntimeArchitecture {
                 &mut next_sequence_no,
             )
             .await?;
+        // The record identifies the request as `approval.prompt`; surface the
+        // operator-facing action text the user is confirming.
+        let mut event = crate::app::scoped_approval_handoff::scoped_approval_required_projection(
+            &record,
+        );
+        event.requested_action = requested_action.clone();
+        event.reason = format!("approval required for prompt: {prompt_text}");
+        event.operator_explanation = requested_action.clone();
         let approval_event = self
             .append_runtime_event(
                 &session.session_id,
                 &mut next_sequence_no,
                 RuntimeEventKind::ApprovalRequired,
-                serde_json::to_string(
-                    &crate::app::scoped_approval_handoff::scoped_approval_required_projection(
-                        &record,
-                    ),
-                )?,
+                serde_json::to_string(&event)?,
             )
             .await?;
         Ok(SubmitPromptResult {
@@ -5796,6 +5811,84 @@ impl RuntimeArchitecture {
             task_lifecycle_state: waiting_task.lifecycle_state.as_str().to_owned(),
             approval_request_id: Some(record.request_id.to_string()),
             approval_request_state: Some(snapshot.approval_state),
+            background_job_id: None,
+            background_job_state: None,
+        })
+    }
+
+    /// Legacy confirmation for profiles with no fenced approval authority.
+    /// This restores the pre-M0 behavior only where the single-track ledger is
+    /// not installed; it never becomes a second authorization source when the
+    /// authority is present (that path is taken above).
+    async fn create_legacy_prompt_approval_request(
+        &self,
+        session: SessionRecord,
+        sequence_start: i64,
+        prompt_text: String,
+        executing_task: TaskRecord,
+        mut task_events: Vec<TaskEventRecord>,
+        requested_action: String,
+        approval_source: zen_agent_domain::ApprovalSource,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        let mut next_sequence_no = sequence_start;
+        let now = time::OffsetDateTime::now_utc();
+        let expires_at = (approval_source == zen_agent_domain::ApprovalSource::AcpV0150FailClosed)
+            .then_some(now + time::Duration::seconds(60));
+        let approval = self
+            .handles
+            .approvals
+            .create_approval_request(ApprovalRequestRecord {
+                approval_request_id: ApprovalRequestId(Uuid::new_v4()),
+                task_id: executing_task.task_id.clone(),
+                session_id: session.session_id.clone(),
+                tool_call_id: Uuid::new_v4().to_string(),
+                source: approval_source,
+                expires_at,
+                requested_action: requested_action.clone(),
+                reason: format!("approval required for prompt: {prompt_text}"),
+                safety_context: None,
+                approval_pattern_key: None,
+                operator_explanation: None,
+                approval_state: ApprovalRequestState::Pending,
+                resolution_note: None,
+                created_at: now,
+                updated_at: now,
+                resolved_at: None,
+            })
+            .await?;
+        let waiting_task = self
+            .transition_task_and_record_runtime_event(
+                &session.session_id,
+                executing_task,
+                TaskLifecycleState::WaitingApproval,
+                "approval requested",
+                &mut task_events,
+                &mut next_sequence_no,
+            )
+            .await?;
+        let approval_event = self
+            .append_runtime_event(
+                &session.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::ApprovalRequired,
+                serde_json::to_string(&PromptExecutionWorkflow::approval_required_payload(
+                    &approval,
+                    &waiting_task,
+                ))?,
+            )
+            .await?;
+        Ok(SubmitPromptResult {
+            session_id: session.session_id.0.to_string(),
+            turn_id: waiting_task.turn_id.clone(),
+            lifecycle_state: session.lifecycle_state.as_str().to_owned(),
+            workspace_id: session.workspace_id,
+            assistant_text: String::new(),
+            runtime_event_count: (next_sequence_no - 1) as usize,
+            last_event_type: Some(approval_event.event_kind.as_str().to_owned()),
+            task_id: waiting_task.task_id.0.to_string(),
+            task_lifecycle_state: waiting_task.lifecycle_state.as_str().to_owned(),
+            approval_request_id: Some(approval.approval_request_id.0.to_string()),
+            approval_request_state: Some(approval.approval_state.as_str().to_owned()),
             background_job_id: None,
             background_job_state: None,
         })

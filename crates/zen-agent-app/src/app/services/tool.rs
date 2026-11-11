@@ -8,9 +8,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::build_mcp_mutation_preview;
 use zen_agent_domain::{
-    suggested_exact_tool_names, ApprovalRequestId, BudgetChargeId, BudgetChargeRecord,
+    suggested_exact_tool_names, BudgetChargeId, BudgetChargeRecord,
     BudgetChargedPayload, LocalEcosystemSnapshot, McpApprovalBinding, McpApprovalBindingDigest,
-    McpApprovalBindingInput, McpApprovalConsumeOutcome, McpServerId, McpToolRiskClass,
+    McpApprovalBindingInput, McpServerId, McpToolRiskClass,
     ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecisionOutcome,
     PolicyDecisionRecordedPayload, RuntimeEventKind, SandboxProfileSelectedPayload, TaskId,
     ToolBackend, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,

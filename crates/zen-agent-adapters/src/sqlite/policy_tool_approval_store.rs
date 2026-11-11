@@ -176,6 +176,21 @@ pub(super) async fn consume_prompt_request(
                 reason_code: "approval.prompt.binding_present".to_owned(),
             });
         }
+        // Only an actual explicit prompt may be consumed through this bindingless
+        // path; document/process requests are approved and settled elsewhere.
+        let tool_name: Option<String> = sqlx::query_scalar(
+            "SELECT tool_name FROM scoped_approval_requests_v1 WHERE request_id = ?",
+        )
+        .bind(command.request_id.to_string())
+        .fetch_optional(&mut *connection)
+        .await?;
+        if let Some(tool_name) = tool_name {
+            if tool_name != "approval.prompt" {
+                return Ok(ConsumePromptOutcome::Rejected {
+                    reason_code: "approval.prompt.tool_mismatch".to_owned(),
+                });
+            }
+        }
         let outcome = consume_scoped_once(
             &mut connection,
             &command.request_id,
@@ -234,6 +249,28 @@ pub(super) async fn list_expired_scoped_requests(
          ORDER BY r.expires_at, r.request_id LIMIT ?",
     )
     .bind(format_timestamp(now)?)
+    .bind(i64::try_from(limit)?)
+    .fetch_all(&store.pool)
+    .await?;
+    rows.into_iter()
+        .map(|row| map_scoped_request_row(row, &store.ttl_policy))
+        .collect()
+}
+
+pub(super) async fn list_expired_once_requests_needing_finalization(
+    store: &SqliteApprovalAuthorityStore,
+    limit: usize,
+) -> Result<Vec<ScopedApprovalRequestRecord>> {
+    validate_recovery_candidate_limit(limit)?;
+    let rows = sqlx::query(
+        "SELECT r.* FROM scoped_approval_requests_v1 r \
+         JOIN tasks t ON t.task_id = r.task_id \
+         WHERE r.lifecycle_state = 'EXPIRED' \
+           AND t.lifecycle_state = 'WAITING_APPROVAL' \
+           AND (EXISTS (SELECT 1 FROM policy_tool_bindings b WHERE b.request_id = r.request_id) \
+                OR r.tool_name = 'approval.prompt') \
+         ORDER BY r.expires_at, r.request_id LIMIT ?",
+    )
     .bind(i64::try_from(limit)?)
     .fetch_all(&store.pool)
     .await?;

@@ -426,6 +426,16 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
         super::policy_tool_approval_store::list_expired_scoped_requests(self, limit, now).await
     }
 
+    async fn list_expired_once_requests_needing_finalization(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<ScopedApprovalRequestRecord>> {
+        super::policy_tool_approval_store::list_expired_once_requests_needing_finalization(
+            self, limit,
+        )
+        .await
+    }
+
     async fn decide_scoped_request(
         &self,
         command: DecideScopedApprovalCommand,

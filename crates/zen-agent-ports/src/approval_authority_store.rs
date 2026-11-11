@@ -453,6 +453,15 @@ pub trait ApprovalAuthorityStorePort: Send + Sync {
     ) -> Result<Vec<ScopedApprovalRequestRecord>> {
         bail!("policy tool approval requires the fenced approval authority store")
     }
+    /// Already-EXPIRED policy/prompt Once requests whose task is still
+    /// `WaitingApproval`. Used to settle tasks when a prior sweep transitioned a
+    /// request to EXPIRED but crashed before finalizing the task.
+    async fn list_expired_once_requests_needing_finalization(
+        &self,
+        _limit: usize,
+    ) -> Result<Vec<ScopedApprovalRequestRecord>> {
+        Ok(Vec::new())
+    }
     async fn decide_scoped_request(
         &self,
         command: DecideScopedApprovalCommand,

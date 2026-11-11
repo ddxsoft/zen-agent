@@ -994,6 +994,17 @@ impl ScopedApprovalHandoff {
             .await
     }
 
+    /// Already-EXPIRED policy/prompt requests whose task is still waiting, for
+    /// settling a task left behind by a partially completed sweep.
+    pub(crate) async fn list_expired_once_needing_finalization(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<ScopedApprovalRequestRecord>> {
+        self.authority
+            .list_expired_once_requests_needing_finalization(limit)
+            .await
+    }
+
     /// Fail-closed terminate a still-pending Once request without consuming it.
     pub(crate) async fn expire_once_request(
         &self,

@@ -400,6 +400,17 @@ impl TaskService {
         if let Some(scoped) = &self.deps.scoped_approvals {
             if let Some(record) = scoped.get_scoped_request(&approval_request_id).await? {
                 let mut projection = scoped_compatibility_projection(&record);
+                if record.tool_name == "approval.prompt" {
+                    // Surface the human-facing action the operator confirmed.
+                    if let Some(task) = self.deps.tasks.get_task(&record.task_id).await? {
+                        if let Some(action) =
+                            crate::task::workflow::approvals::parse_approval_prompt(&task.input_text)
+                        {
+                            projection.requested_action = action.clone();
+                            projection.operator_explanation = Some(action);
+                        }
+                    }
+                }
                 if record.tool_name == "native.shell.run" {
                     let events = self.deps.journal.list(&record.session_id).await?;
                     if let Some(command) = matching_shell_approval_command(
@@ -857,6 +868,12 @@ impl TaskService {
                     && selected_scope == zen_agent_domain::ApprovalScope::Once
                 {
                     (record, false)
+                } else if record.tool_name == "approval.prompt"
+                    && record.effective_scope == Some(zen_agent_domain::ApprovalScope::Once)
+                {
+                    // A prompt has no side effects; a retried approve after a
+                    // completed consume is idempotent rather than a hard error.
+                    (record, false)
                 } else {
                     anyhow::ensure!(
                         record.tool_name == crate::sandbox_execution::BROKERED_OUTPUT_TOOL_NAME
@@ -1167,12 +1184,28 @@ impl TaskService {
                 }
                 match scoped.expire_once_request(&request, input.now).await {
                     Ok(true) => result.expired_count += 1,
-                    Ok(false) => continue,
+                    // AlreadyExpired/Conflict: still try to settle the task below
+                    // so a prior partial sweep cannot strand it in WAITING_APPROVAL.
+                    Ok(false) => {}
                     Err(_) => {
                         result.failed_count += 1;
                         continue;
                     }
                 }
+                // Finalize is idempotent (guarded by the ApprovalResolved scan),
+                // so it is safe to attempt even when the transition was no-op.
+                match self.finalize_expired_once_request(&request, input.now).await {
+                    Ok(true) => result.completed_count += 1,
+                    Ok(false) => {}
+                    Err(_) => result.failed_count += 1,
+                }
+            }
+            // Pick up requests that a prior sweep already moved to EXPIRED but
+            // whose task it never settled (crash between transition and finalize).
+            for request in scoped
+                .list_expired_once_needing_finalization(input.limit)
+                .await?
+            {
                 match self.finalize_expired_once_request(&request, input.now).await {
                     Ok(true) => result.completed_count += 1,
                     Ok(false) => {}

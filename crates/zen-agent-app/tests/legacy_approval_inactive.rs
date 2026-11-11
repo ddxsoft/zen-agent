@@ -166,3 +166,46 @@ async fn legacy_pending_task_is_terminated_and_explicit_retry_creates_new_once_r
     );
     Ok(())
 }
+
+/// A non-fenced (default local profile) runtime has no scoped authority. An
+/// explicit `approval:` prompt must still reach WAITING_APPROVAL using the
+/// legacy confirmation path instead of failing closed.
+#[tokio::test]
+async fn non_fenced_default_runtime_still_serves_explicit_prompt() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace)?;
+    let database = temp.path().join("state.sqlite3");
+    // Plain RuntimeBuilder over a non-fenced store (no approval_authority_metadata_v1).
+    let app = RuntimeBuilder::sqlite_defaults()
+        .with_database_url(sqlite_url(&database))
+        .with_workspace_root(workspace)
+        .build()
+        .await?;
+    let session = app.session().start_session().await?;
+    let waiting = app
+        .session()
+        .submit_prompt(session.session_id.clone(), "approval:deploy prod".to_owned())
+        .await?;
+    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
+    let approval_id = waiting.approval_request_id.clone().expect("prompt approval id");
+    let snapshot = app
+        .task()
+        .get_approval_request(approval_id.clone())
+        .await?
+        .expect("prompt approval visible");
+    assert_eq!(snapshot.approval_state, "PENDING");
+    // Legacy rows keep the documented redacted projection (raw details stay
+    // storage-only); the point is the prompt still waits instead of erroring.
+    assert_eq!(snapshot.requested_action, "legacy approval");
+    let decided = app
+        .task()
+        .respond_approval(
+            approval_id,
+            "approve".to_owned(),
+            "ok".to_owned(),
+        )
+        .await?;
+    assert_ne!(decided.task_lifecycle_state, "WAITING_APPROVAL");
+    Ok(())
+}
