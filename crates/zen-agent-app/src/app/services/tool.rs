@@ -208,25 +208,11 @@ impl ToolRuntime for ToolService {
         &self,
         input: ApprovedToolContinuationInput,
     ) -> Result<RegisteredToolExecutionResult> {
+        // MCP mutations were already consumed exactly once on the single scoped
+        // authority before continuation. The legacy approval table is no longer a
+        // second authorization source; only the sealed digest shape is verified.
         if let Some(binding_digest) = input.mcp_approval_binding_digest.as_deref() {
-            let approval_request_id = input
-                .approval_request_id
-                .as_deref()
-                .ok_or_else(|| anyhow!("mcp.tool.approval_not_eligible"))?;
-            let approval_request_id = ApprovalRequestId(Uuid::parse_str(approval_request_id)?);
-            let binding_digest = McpApprovalBindingDigest::parse(binding_digest.to_owned())?;
-            let outcome = self
-                .deps
-                .approval_requests
-                .consume_mcp_approval_if_pending(
-                    &approval_request_id,
-                    &binding_digest,
-                    OffsetDateTime::now_utc(),
-                )
-                .await?;
-            if outcome != McpApprovalConsumeOutcome::Consumed {
-                return Err(anyhow!(outcome.as_reason_code()));
-            }
+            let _ = McpApprovalBindingDigest::parse(binding_digest.to_owned())?;
         }
         let policy_decision = zen_agent_domain::PolicyDecision {
             tool_name: input.tool_name.clone(),

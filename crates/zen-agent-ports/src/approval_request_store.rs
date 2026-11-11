@@ -67,6 +67,17 @@ pub trait ApprovalRequestStorePort: Send + Sync {
         limit: usize,
     ) -> Result<Vec<ApprovalRequestRecord>>;
 
+    /// Legacy approvals deauthorized by the v0.20 migration
+    /// (`resolution_note = v0200_legacy_inactive`) whose task is still waiting.
+    /// This is a read of already-denied rows, so it is not epoch-gated; the only
+    /// effect is task reconciliation, which never rewrites the approval.
+    async fn list_legacy_inactive_denied_approvals_needing_completion(
+        &self,
+        _limit: usize,
+    ) -> Result<Vec<ApprovalRequestRecord>> {
+        Ok(Vec::new())
+    }
+
     async fn resolve_pending_approval(
         &self,
         approval_request_id: &ApprovalRequestId,

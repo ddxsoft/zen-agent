@@ -1403,7 +1403,69 @@ impl TaskService {
                 Err(_) => result.failed_count += 1,
             }
         }
+        // Legacy approvals deauthorized by migration are already DENIED; only
+        // terminate their still-waiting task so it never lingers in
+        // WAITING_APPROVAL. The approval row itself is left untouched.
+        let legacy_inactive = self
+            .deps
+            .approvals
+            .list_legacy_inactive_denied_approvals_needing_completion(input.limit)
+            .await?;
+        for approval in legacy_inactive {
+            match self.finalize_legacy_inactive_denial(approval).await {
+                Ok(true) => result.completed_count += 1,
+                Ok(false) => {}
+                Err(_) => result.failed_count += 1,
+            }
+        }
         Ok(result)
+    }
+
+    /// Terminate a task still waiting on a migrated-away legacy approval. The
+    /// approval stays DENIED/`v0200_legacy_inactive`; a user must explicitly
+    /// retry to obtain a fresh Once request.
+    async fn finalize_legacy_inactive_denial(
+        &self,
+        approval: ApprovalRequestRecord,
+    ) -> Result<bool> {
+        let Some(task) = self.deps.tasks.get_task(&approval.task_id).await? else {
+            return Ok(false);
+        };
+        if task.lifecycle_state != TaskLifecycleState::WaitingApproval {
+            return Ok(false);
+        }
+        let events = self.deps.journal.list(&approval.session_id).await?;
+        let mut next_sequence_no = events
+            .iter()
+            .map(|event| event.sequence_no)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let already_recorded = events.iter().any(|event| {
+            event.event_kind == RuntimeEventKind::ApprovalResolved
+                && serde_json::from_str::<ApprovalResolvedPayload>(&event.payload_json)
+                    .is_ok_and(|payload| {
+                        payload.approval_request_id == approval.approval_request_id.0.to_string()
+                    })
+        });
+        if !already_recorded {
+            self.append_approval_resolved_event(
+                &approval,
+                &task,
+                &mut next_sequence_no,
+                "v0200_legacy_inactive".to_owned(),
+            )
+            .await?;
+        }
+        let resolution = self.approval_resolution_from_record(
+            approval,
+            task,
+            next_sequence_no,
+            String::new(),
+            None,
+        )?;
+        self.complete_approval_denied(resolution).await?;
+        Ok(true)
     }
 
     async fn finalize_fail_closed_denial(&self, approval: ApprovalRequestRecord) -> Result<bool> {

@@ -1483,6 +1483,29 @@ where
     store
         .backfill_session_workspace_bindings(&workspace_root)
         .await?;
+    // Install the single approval authority from the fenced store when the
+    // caller did not inject handoffs. This makes explicit prompts and policy
+    // tools work without a Docker/sandbox bootstrap, and never falls back to
+    // the retired legacy approval port. A non-fenced store has no v0200
+    // authority, so assembly is skipped and prompt creation fails closed.
+    if runtime_options.scoped_approval_handoff.is_none()
+        && runtime_options.policy_tool_approval_handoff.is_none()
+    {
+        let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        if let Ok(authority) = store.v0200_approval_authority_store(ttl.clone()).await {
+            let authority: Arc<dyn zen_agent_ports::ApprovalAuthorityStorePort> =
+                Arc::new(authority);
+            runtime_options.scoped_approval_handoff = Some(Arc::new(
+                crate::app::scoped_approval_handoff::ScopedApprovalHandoff::new(
+                    authority.clone(),
+                    ttl.clone(),
+                ),
+            ));
+            runtime_options.policy_tool_approval_handoff = Some(Arc::new(
+                PolicyToolApprovalHandoff::new(authority, ttl),
+            ));
+        }
+    }
     if runtime_options.external_source_trust_policy_store.is_none() {
         runtime_options.external_source_trust_policy_store = Some(Arc::new(store.clone()));
     }
