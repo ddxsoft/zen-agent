@@ -1,3 +1,15 @@
+//! Startup approval authority migration and SQLite connection fencing.
+//!
+//! CONTRACT (v0.23 M0): `migrate_approval_authority_v0200` is actively invoked by
+//! `SqliteRuntimeStateStore::connect_v0200_fenced` to guarantee legacy-to-authority
+//! conversion and epoch fencing before runtime startup. Do NOT delete this module
+//! while supported baselines still upgrade through `connect_v0200_fenced`.
+//!
+//! The migration converts v0.19.2 legacy rows into read-only history, moves remembered
+//! grants into `legacy_remembered_approval_audit_v1`, and refuses unknown epochs,
+//! malformed schemas, layout collisions, or backup hash mismatches before opening
+//! the fenced runtime.
+
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};

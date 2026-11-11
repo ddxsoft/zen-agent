@@ -4,7 +4,7 @@ use std::str::FromStr;
 use anyhow::Result;
 use sha2::{Digest, Sha256};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
-use sqlx::Row;
+use sqlx::{Row, SqlitePool};
 use tempfile::TempDir;
 use zen_agent_adapters::{
     create_v0192_deauthorized_rollback_copy, migrate_approval_authority_v0200,
@@ -174,5 +174,85 @@ async fn rollback_copy_is_explicit_non_overwriting_and_deauthorized() -> Result<
             .await
             .is_err()
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn fenced_runtime_store_is_idempotent_and_blocks_legacy_runtime_writes() -> Result<()> {
+    use zen_agent_domain::{ApprovalRequestId, ApprovalRequestState};
+    use zen_agent_ports::ApprovalRequestStorePort;
+
+    let temp = TempDir::new()?;
+    let configured = temp.path().join("fenced.sqlite3");
+    write_fixture(&configured).await?;
+
+    let store_first =
+        SqliteRuntimeStateStore::connect_v0200_fenced(&configured, ttl_policy()?).await?;
+    drop(store_first);
+
+    // Re-entering connect_v0200_fenced must succeed idempotently.
+    let store = SqliteRuntimeStateStore::connect_v0200_fenced(&configured, ttl_policy()?).await?;
+
+    let old_id = ApprovalRequestId(uuid::Uuid::parse_str(
+        "20000000-0000-0000-0000-000000000192",
+    )?);
+    let historical = store
+        .get_approval_request(&old_id)
+        .await?
+        .expect("legacy history");
+    assert_eq!(historical.approval_state, ApprovalRequestState::Denied);
+    assert_eq!(
+        historical.resolution_note.as_deref(),
+        Some("v0200_legacy_inactive")
+    );
+
+    let mut new_request = historical.clone();
+    new_request.approval_request_id = ApprovalRequestId(uuid::Uuid::new_v4());
+    new_request.approval_state = ApprovalRequestState::Pending;
+    let create_err = store
+        .create_approval_request(new_request)
+        .await
+        .expect_err("legacy runtime create must be fenced");
+    assert!(create_err
+        .to_string()
+        .contains("approval.legacy_authority_inactive"));
+
+    let remember_err = ApprovalRequestStorePort::remember_approval_decision(
+        &store,
+        zen_agent_domain::RememberedApprovalDecision {
+            remembered_approval_id: "rem-1".to_owned(),
+            profile_id: "default".to_owned(),
+            pattern_key: "tool:native.fs.write".to_owned(),
+            decision: "APPROVED".to_owned(),
+            note: "test".to_owned(),
+            created_at: time::OffsetDateTime::now_utc(),
+        },
+    )
+    .await
+    .expect_err("legacy remembered grant must be fenced");
+    assert!(remember_err
+        .to_string()
+        .contains("approval.legacy_authority_inactive"));
+    assert_eq!(
+        store
+            .get_approval_request(&old_id)
+            .await?
+            .unwrap()
+            .resolution_note,
+        historical.resolution_note
+    );
+
+    let pool = SqlitePool::connect(&sqlite_url(&configured.join("runtime-v0200.sqlite3"))).await?;
+    let remembered: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM remembered_approval_decisions")
+        .fetch_one(&pool)
+        .await?;
+    let audit: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM legacy_remembered_approval_audit_v1")
+        .fetch_one(&pool)
+        .await?;
+    let history: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM approval_requests")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!((remembered, audit, history), (0, 2, 2));
+    pool.close().await;
     Ok(())
 }
