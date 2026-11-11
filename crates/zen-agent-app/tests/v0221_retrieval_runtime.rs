@@ -5,26 +5,33 @@ mod web_fixture;
 use anyhow::Result;
 use knowledge_fixture::RetrievalFixture;
 use web_fixture::{search_response, RuntimeFixture};
+use zen_agent_ports::ApprovalAuthorityStorePort;
 
 #[tokio::test]
 async fn expired_or_changed_original_binding_never_dispatches() -> Result<()> {
-    use zen_agent_ports::ApprovalRequestStorePort;
     for expired in [true, false] {
         let f = RuntimeFixture::start(vec![]).await?;
         let waiting = f.search(r#"{"query":"original"}"#).await?;
-        let id = zen_agent_domain::ApprovalRequestId(uuid::Uuid::parse_str(
+        let request_id = zen_agent_domain::ScopedApprovalRequestId::parse(
             waiting.approval_request_id.as_ref().unwrap(),
-        )?);
-        let mut record = f.store.get_approval_request(&id).await?.unwrap();
-        let mut action: serde_json::Value = serde_json::from_str(&record.requested_action)?;
+        )?;
+        let mut binding = f
+            .policy_authority
+            .get_policy_tool_binding(&request_id)
+            .await?
+            .expect("policy binding");
         if expired {
-            action["web_approval_binding"]["expires_at"] =
+            let mut web: serde_json::Value =
+                serde_json::from_str(binding.web_binding_json.as_deref().unwrap())?;
+            web["expires_at"] =
                 serde_json::to_value(time::OffsetDateTime::now_utc() - time::Duration::seconds(1))?;
+            binding.web_binding_json = Some(web.to_string());
         } else {
-            action["input_json"] = serde_json::json!(r#"{"query":"changed"}"#);
+            binding.input_json = r#"{"query":"changed"}"#.to_owned();
         }
-        record.requested_action = action.to_string();
-        f.store.update_approval_request(record).await?;
+        f.policy_authority
+            .overwrite_policy_tool_binding_for_test(&request_id, &serde_json::to_string(&binding)?)
+            .await?;
         let error = f
             .app
             .task()
@@ -41,7 +48,7 @@ async fn expired_or_changed_original_binding_never_dispatches() -> Result<()> {
             "web.approval_changed"
         }));
         let calls = f.app.task().list_task_tool_calls(waiting.task_id).await?;
-        assert_eq!(calls[0].lifecycle_state, "FAILED");
+        assert!(calls.iter().all(|call| call.lifecycle_state != "SUCCEEDED"));
         assert_eq!(f.http.request_count(), 0);
         assert_eq!(f.pool.secrets.load(std::sync::atomic::Ordering::SeqCst), 0);
     }

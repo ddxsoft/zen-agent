@@ -386,7 +386,9 @@ impl RuntimeBuilder {
     /// Test-only: install an in-memory scoped approval authority so policy
     /// approvals work without a fenced database directory.
     #[doc(hidden)]
-    pub async fn with_in_memory_policy_approval_for_test(mut self) -> anyhow::Result<Self> {
+    pub async fn with_in_memory_policy_approval_for_test(
+        mut self,
+    ) -> anyhow::Result<(Self, Arc<zen_agent_adapters::SqliteApprovalAuthorityStore>)> {
         let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
         let authority = Arc::new(
             zen_agent_adapters::SqliteApprovalAuthorityStore::connect_in_memory_for_test(
@@ -394,9 +396,10 @@ impl RuntimeBuilder {
             )
             .await?,
         );
-        self.config.policy_tool_approval_handoff_for_test =
-            Some(Arc::new(PolicyToolApprovalHandoff::new(authority, ttl)));
-        Ok(self)
+        self.config.policy_tool_approval_handoff_for_test = Some(Arc::new(
+            PolicyToolApprovalHandoff::new(authority.clone(), ttl),
+        ));
+        Ok((self, authority))
     }
 
     #[doc(hidden)]
@@ -1499,7 +1502,7 @@ where
             None => Arc::new(tool_executor),
         },
     );
-    Ok(build_runtime_architecture(
+    let architecture = build_runtime_architecture(
         &store,
         &store,
         &store,
@@ -1536,7 +1539,12 @@ where
         SkillAttachmentPolicySource::default(),
         runtime_options,
         None,
-    ))
+    );
+    architecture
+        .task_service()
+        .reconcile_policy_tool_claims(256)
+        .await?;
+    Ok(architecture)
 }
 
 fn unique_database_url() -> String {

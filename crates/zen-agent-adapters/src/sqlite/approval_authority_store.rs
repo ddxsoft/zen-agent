@@ -86,6 +86,9 @@ impl SqliteApprovalAuthorityStore {
             .connect("sqlite::memory:")
             .await?;
         super::schema::apply_v0200_authority_schema(&pool).await?;
+        // The fenced production store also carries runtime tables such as
+        // tool_calls; apply them so startup reconciliation queries can run.
+        super::schema::apply_schema(&pool).await?;
         let now = format_timestamp(OffsetDateTime::now_utc())?;
         sqlx::query(
             "INSERT OR REPLACE INTO approval_authority_metadata_v1(singleton, schema_revision, runtime_epoch, migration_state, upgraded_at) VALUES (1, 1, ?, 'COMPLETE', ?)",
@@ -101,6 +104,27 @@ impl SqliteApprovalAuthorityStore {
         .execute(&pool)
         .await?;
         Ok(Self::from_fenced_pool(pool, ttl_policy))
+    }
+
+    /// Test-only: replace the sealed replay input so tests can prove that a
+    /// drifted or expired binding is rejected before dispatch.
+    #[doc(hidden)]
+    pub async fn overwrite_policy_tool_binding_for_test(
+        &self,
+        request_id: &ScopedApprovalRequestId,
+        binding_json: &str,
+    ) -> Result<()> {
+        let changed =
+            sqlx::query("UPDATE policy_tool_bindings SET binding_json = ? WHERE request_id = ?")
+                .bind(binding_json)
+                .bind(request_id.to_string())
+                .execute(&self.pool)
+                .await?;
+        anyhow::ensure!(
+            changed.rows_affected() == 1,
+            "policy tool binding not found for test overwrite"
+        );
+        Ok(())
     }
 }
 

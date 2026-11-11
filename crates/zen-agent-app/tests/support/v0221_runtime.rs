@@ -83,6 +83,7 @@ pub struct RuntimeFixture {
     pub http: http::TavilyFixture,
     pub pool: Arc<RuntimePool>,
     pub store: SqliteRuntimeStateStore,
+    pub policy_authority: Arc<zen_agent_adapters::SqliteApprovalAuthorityStore>,
     pub temp: tempfile::TempDir,
     pub session: String,
 }
@@ -105,21 +106,21 @@ impl RuntimeFixture {
                 .replace('\\', "/")
         ))
         .await?;
-        let app = RuntimeBuilder::sqlite_defaults()
+        let (builder, policy_authority) = RuntimeBuilder::sqlite_defaults()
             .with_workspace_root(temp.path().to_path_buf())
             .with_sqlite_runtime_state_store(store.clone())
             .with_credential_pool(pool.clone())
             .with_web_retrieval_deps(RuntimeWebRetrievalDeps::new(config, port, pool.clone()))
             .with_in_memory_policy_approval_for_test()
-            .await?
-            .build()
             .await?;
+        let app = builder.build().await?;
         let session = app.session().start_session().await?.session_id;
         Ok(Self {
             app,
             http,
             pool,
             store,
+            policy_authority,
             temp,
             session,
         })

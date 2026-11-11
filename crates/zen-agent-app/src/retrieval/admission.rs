@@ -144,6 +144,32 @@ fn digest(value: &impl serde::Serialize) -> Result<String, RetrievalError> {
     let bytes = serde_json::to_vec(value).map_err(|_| zen_agent_domain::invalid_argument())?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
+/// Revalidates the persisted web binding before a scoped policy approval is
+/// consumed. The binding is server-sealed, so an expired or drifted input must
+/// fail before any network dispatch.
+pub(crate) fn verify_policy_web_binding(
+    tool_name: &str,
+    input_json: &str,
+    binding_json: Option<&str>,
+    now: time::OffsetDateTime,
+) -> anyhow::Result<()> {
+    let Some(raw) = binding_json else {
+        return Ok(());
+    };
+    let binding: WebApprovalBinding =
+        serde_json::from_str(raw).map_err(|_| anyhow::anyhow!("web.approval_changed"))?;
+    if binding.expires_at <= now || binding.expires_at > now + time::Duration::minutes(15) {
+        anyhow::bail!("web.approval_expired");
+    }
+    let input = crate::retrieval::contract::parse_retrieval_input(tool_name, input_json)
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    let current = digest(&input).map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    if current != binding.input_digest {
+        anyhow::bail!("web.approval_changed");
+    }
+    Ok(())
+}
+
 impl AdmittedWebInput {
     pub(crate) fn binding(&self, now: time::OffsetDateTime) -> WebApprovalBinding {
         WebApprovalBinding {

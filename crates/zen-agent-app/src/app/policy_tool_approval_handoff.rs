@@ -89,6 +89,15 @@ impl PolicyToolApprovalHandoff {
             .map(|record| scoped_compatibility_projection(&record)))
     }
 
+    pub(crate) async fn list_without_terminal_call(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<ScopedApprovalRequestRecord>> {
+        self.authority
+            .list_consumed_policy_tool_requests_without_terminal_call(limit)
+            .await
+    }
+
     pub(crate) async fn current_breaker_epoch(&self) -> Result<u64> {
         Ok(self.authority.load_effect_admission().await?.epoch)
     }

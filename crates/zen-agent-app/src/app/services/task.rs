@@ -238,6 +238,63 @@ impl TaskService {
         Ok((task.session_id, task.turn_id, None))
     }
 
+    /// Startup reconciliation for policy approvals that were consumed but
+    /// never produced a terminal ToolCall (crash between consume and dispatch).
+    pub(crate) async fn reconcile_policy_tool_claims(&self, limit: usize) -> Result<u64> {
+        let Some(policy) = self.deps.policy_tool_approvals.as_ref() else {
+            return Ok(0);
+        };
+        let mut reconciled = 0u64;
+        for request in policy.list_without_terminal_call(limit).await? {
+            let tool_call_id =
+                zen_agent_domain::ToolCallId(uuid::Uuid::parse_str(&request.tool_call_id)?);
+            if let Some(mut call) = self.deps.tool_calls.get_tool_call(&tool_call_id).await? {
+                let next = match call.lifecycle_state {
+                    ToolCallLifecycleState::Requested => ToolCallLifecycleState::Denied,
+                    ToolCallLifecycleState::Running => ToolCallLifecycleState::Failed,
+                    _ => continue,
+                };
+                let not_executed = next == ToolCallLifecycleState::Denied;
+                call.lifecycle_state = next;
+                call.output_json = Some(
+                    serde_json::json!({
+                        "contract_kind": "tool_failed",
+                        "status": "AMBIGUOUS",
+                        "not_executed": not_executed,
+                        "reason_code": "policy_tool_execution_ambiguous",
+                    })
+                    .to_string(),
+                );
+                call.updated_at = OffsetDateTime::now_utc();
+                self.deps.tool_calls.update_tool_call(call).await?;
+            }
+            let Some(task) = self.deps.tasks.get_task(&request.task_id).await? else {
+                continue;
+            };
+            if matches!(
+                task.lifecycle_state,
+                TaskLifecycleState::Completed
+                    | TaskLifecycleState::Failed
+                    | TaskLifecycleState::Canceled
+            ) {
+                reconciled += 1;
+                continue;
+            }
+            let mut next_sequence_no =
+                self.deps.journal.list(&request.session_id).await?.len() as i64 + 1;
+            self.transition_record_and_runtime_event(
+                &request.session_id,
+                task,
+                TaskLifecycleState::Failed,
+                "policy_tool_execution_ambiguous",
+                &mut next_sequence_no,
+            )
+            .await?;
+            reconciled += 1;
+        }
+        Ok(reconciled)
+    }
+
     pub(crate) fn new(deps: TaskServiceDeps) -> Self {
         Self {
             deps,
@@ -852,6 +909,14 @@ impl TaskService {
             }
         }
         if is_policy_tool && decision == ApprovalDecision::Approve {
+            if let Some(binding) = &policy_binding {
+                crate::retrieval::admission::verify_policy_web_binding(
+                    &resolved.tool_name,
+                    &binding.input_json,
+                    binding.web_binding_json.as_deref(),
+                    now,
+                )?;
+            }
             anyhow::ensure!(
                 selected_scope == zen_agent_domain::ApprovalScope::Once,
                 "approval.policy_tool.once_required"
