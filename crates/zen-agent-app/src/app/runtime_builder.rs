@@ -383,6 +383,22 @@ impl RuntimeBuilder {
         self
     }
 
+    /// Test-only: install an in-memory scoped approval authority so policy
+    /// approvals work without a fenced database directory.
+    #[doc(hidden)]
+    pub async fn with_in_memory_policy_approval_for_test(mut self) -> anyhow::Result<Self> {
+        let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        let authority = Arc::new(
+            zen_agent_adapters::SqliteApprovalAuthorityStore::connect_in_memory_for_test(
+                ttl.clone(),
+            )
+            .await?,
+        );
+        self.config.policy_tool_approval_handoff_for_test =
+            Some(Arc::new(PolicyToolApprovalHandoff::new(authority, ttl)));
+        Ok(self)
+    }
+
     #[doc(hidden)]
     #[allow(dead_code)]
     pub(crate) fn with_sandbox_process_bridge_for_test(

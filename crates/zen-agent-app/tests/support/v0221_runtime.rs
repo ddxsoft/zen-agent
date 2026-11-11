@@ -110,6 +110,8 @@ impl RuntimeFixture {
             .with_sqlite_runtime_state_store(store.clone())
             .with_credential_pool(pool.clone())
             .with_web_retrieval_deps(RuntimeWebRetrievalDeps::new(config, port, pool.clone()))
+            .with_in_memory_policy_approval_for_test()
+            .await?
             .build()
             .await?;
         let session = app.session().start_session().await?.session_id;
