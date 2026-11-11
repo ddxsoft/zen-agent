@@ -25,11 +25,11 @@ use zen_agent_domain::{
 use zen_agent_ports::{
     validate_recovery_candidate_limit, AdvanceExecutionCommand, AdvanceExecutionOutcome,
     ApprovalAuthorityStorePort, ApprovalDecision, BeginExecutionIntentCommand,
-    BeginExecutionIntentOutcome, BreakerMutationOutcome, CreateScopedApprovalOutcome,
-    DecideScopedApprovalCommand, DecideScopedApprovalOutcome, EffectAdmissionOutcome,
-    EffectAdmissionSnapshot, GrantRevocationOutcome, OpenAuditBreakerCommand,
-    PendingBrokeredOutputBinding, RepairAuditBreakerCommand, ReusableGrantOutcome,
-    ReusableGrantQuery, RevokeGrantCommand, TransitionScopedRequestCommand,
+    BeginExecutionIntentOutcome, BreakerMutationOutcome, ConsumePolicyToolOutcome,
+    CreateScopedApprovalOutcome, DecideScopedApprovalCommand, DecideScopedApprovalOutcome,
+    EffectAdmissionOutcome, EffectAdmissionSnapshot, GrantRevocationOutcome,
+    OpenAuditBreakerCommand, PendingBrokeredOutputBinding, RepairAuditBreakerCommand,
+    ReusableGrantOutcome, ReusableGrantQuery, RevokeGrantCommand, TransitionScopedRequestCommand,
     TransitionScopedRequestOutcome,
 };
 
@@ -84,6 +84,12 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
     ) -> Result<CreateScopedApprovalOutcome> {
         if request.tool_name == "brokered.output.apply" {
             bail!("brokered output request requires an atomic candidate binding");
+        }
+        if request
+            .reason_codes
+            .contains(zen_agent_domain::POLICY_TOOL_ONCE_REASON_CODE)
+        {
+            bail!("policy tool request requires an atomic replay-input binding");
         }
         request.validate(&self.ttl_policy)?;
         if request.state != ApprovalRequestLifecycle::Pending
@@ -304,6 +310,60 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
         .await?;
         row.map(|row| map_scoped_request_row(row, &self.ttl_policy))
             .transpose()
+    }
+
+    async fn get_latest_scoped_request_for_session(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<ScopedApprovalRequestRecord>> {
+        let row = sqlx::query(
+            "SELECT * FROM scoped_approval_requests_v1 WHERE session_id = ? ORDER BY created_at DESC, request_id DESC LIMIT 1",
+        )
+        .bind(session_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(|row| map_scoped_request_row(row, &self.ttl_policy))
+            .transpose()
+    }
+
+    async fn create_policy_tool_request(
+        &self,
+        request: ScopedApprovalRequestRecord,
+        binding: zen_agent_domain::PolicyToolReplayInput,
+    ) -> Result<CreateScopedApprovalOutcome> {
+        super::policy_tool_approval_store::create_policy_tool_request(self, request, binding).await
+    }
+
+    async fn get_policy_tool_binding(
+        &self,
+        request_id: &ScopedApprovalRequestId,
+    ) -> Result<Option<zen_agent_domain::PolicyToolReplayInput>> {
+        super::policy_tool_approval_store::get_policy_tool_binding(self, request_id).await
+    }
+
+    async fn consume_policy_tool_request(
+        &self,
+        command: zen_agent_domain::ConsumePolicyToolCommand,
+    ) -> Result<ConsumePolicyToolOutcome> {
+        super::policy_tool_approval_store::consume_policy_tool_request(self, command).await
+    }
+
+    async fn list_consumed_policy_tool_requests_without_terminal_call(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<ScopedApprovalRequestRecord>> {
+        super::policy_tool_approval_store::list_consumed_policy_tool_requests_without_terminal_call(
+            self, limit,
+        )
+        .await
+    }
+
+    async fn list_expired_scoped_requests(
+        &self,
+        limit: usize,
+        now: OffsetDateTime,
+    ) -> Result<Vec<ScopedApprovalRequestRecord>> {
+        super::policy_tool_approval_store::list_expired_scoped_requests(self, limit, now).await
     }
 
     async fn decide_scoped_request(
@@ -1177,6 +1237,90 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
     }
 }
 
+pub(super) enum ScopedOnceConsumeOutcome {
+    Consumed,
+    AlreadyConsumed,
+    Expired,
+    Rejected { reason_code: &'static str },
+}
+
+/// Atomically consumes an approved Once scoped request inside an existing
+/// `BEGIN IMMEDIATE` transaction. Both the policy-tool consume path and the
+/// bindingless explicit-approval-prompt path reuse this helper so the expiry,
+/// compare-and-swap, and audit sequence can never diverge.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn consume_scoped_once(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    request_id: &ScopedApprovalRequestId,
+    expected_updated_at: OffsetDateTime,
+    expected_breaker_epoch: u64,
+    now: OffsetDateTime,
+    ttl_policy: &ApprovalTtlPolicy,
+    require_policy_binding: bool,
+) -> Result<ScopedOnceConsumeOutcome> {
+    let Some(row) = sqlx::query("SELECT * FROM scoped_approval_requests_v1 WHERE request_id = ?")
+        .bind(request_id.to_string())
+        .fetch_optional(&mut **connection)
+        .await?
+    else {
+        return Ok(ScopedOnceConsumeOutcome::Rejected {
+            reason_code: "approval.consume.request_missing",
+        });
+    };
+    let current = map_scoped_request_row(row, ttl_policy)?;
+    if current.state == ApprovalRequestLifecycle::Consumed {
+        return Ok(ScopedOnceConsumeOutcome::AlreadyConsumed);
+    }
+    if current.state != ApprovalRequestLifecycle::Approved {
+        return Ok(ScopedOnceConsumeOutcome::Rejected {
+            reason_code: "approval.consume.not_approved",
+        });
+    }
+    if current.effective_scope != Some(ApprovalScope::Once) {
+        return Ok(ScopedOnceConsumeOutcome::Rejected {
+            reason_code: "approval.consume.once_required",
+        });
+    }
+    if require_policy_binding
+        && !super::policy_tool_approval_store::policy_binding_exists(connection, request_id).await?
+    {
+        return Ok(ScopedOnceConsumeOutcome::Rejected {
+            reason_code: "approval.policy_tool.binding_missing",
+        });
+    }
+    if now >= current.expires_at {
+        return Ok(ScopedOnceConsumeOutcome::Expired);
+    }
+    if current.updated_at != expected_updated_at {
+        return Ok(ScopedOnceConsumeOutcome::Rejected {
+            reason_code: "approval.consume.conflict",
+        });
+    }
+    let admission = load_effect_snapshot(connection, now).await?;
+    if admission.health != AuditBreakerHealth::Closed || admission.epoch != expected_breaker_epoch {
+        return Ok(ScopedOnceConsumeOutcome::Rejected {
+            reason_code: "approval.consume.audit_unavailable",
+        });
+    }
+    let changed = sqlx::query(
+        "UPDATE scoped_approval_requests_v1 SET lifecycle_state='CONSUMED', updated_at=? \
+         WHERE request_id=? AND lifecycle_state='APPROVED' AND updated_at=?",
+    )
+    .bind(format_timestamp(now)?)
+    .bind(request_id.to_string())
+    .bind(format_timestamp(expected_updated_at)?)
+    .execute(&mut **connection)
+    .await?;
+    if changed.rows_affected() != 1 {
+        return Ok(ScopedOnceConsumeOutcome::Rejected {
+            reason_code: "approval.consume.conflict",
+        });
+    }
+    let sequence = next_approval_sequence(connection, request_id).await?;
+    insert_approval_event(connection, request_id, sequence, "CONSUMED", now).await?;
+    Ok(ScopedOnceConsumeOutcome::Consumed)
+}
+
 fn execution_authority_ids(
     authority: &zen_agent_ports::ExecutionAuthority,
 ) -> (&ScopedApprovalRequestId, Option<&ApprovalGrantId>) {
@@ -1464,7 +1608,7 @@ fn execution_event_label(value: ExecutionAuditState) -> Result<&'static str> {
     }
 }
 
-async fn finish_transaction<T>(
+pub(super) async fn finish_transaction<T>(
     connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
     result: Result<T>,
 ) -> Result<T> {
@@ -1480,7 +1624,7 @@ async fn finish_transaction<T>(
     }
 }
 
-async fn insert_request(
+pub(super) async fn insert_request(
     connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
     request: &ScopedApprovalRequestRecord,
 ) -> Result<()> {
@@ -1598,7 +1742,7 @@ fn map_pending_output_binding_row(
     )
 }
 
-async fn insert_approval_event(
+pub(super) async fn insert_approval_event(
     connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
     request_id: &ScopedApprovalRequestId,
     sequence_no: i64,
@@ -1630,7 +1774,7 @@ async fn next_approval_sequence(
     .await?)
 }
 
-async fn load_request_row(
+pub(super) async fn load_request_row(
     connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
     request_id: &ScopedApprovalRequestId,
 ) -> Result<sqlx::sqlite::SqliteRow> {
@@ -1687,7 +1831,7 @@ async fn insert_grant(
     Ok(())
 }
 
-fn same_request_binding(
+pub(super) fn same_request_binding(
     existing: &ScopedApprovalRequestRecord,
     request: &ScopedApprovalRequestRecord,
 ) -> bool {
@@ -1726,7 +1870,7 @@ fn validate_operator_text(label: &str, value: &str, max_bytes: usize) -> Result<
     Ok(())
 }
 
-fn format_timestamp(value: OffsetDateTime) -> Result<String> {
+pub(super) fn format_timestamp(value: OffsetDateTime) -> Result<String> {
     Ok(value.format(&Rfc3339)?)
 }
 

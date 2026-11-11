@@ -43,6 +43,7 @@ mod mcp_tool_grant_store;
 mod memory_fts_v2;
 mod memory_migration;
 mod memory_store;
+mod policy_tool_approval_store;
 mod profile_store;
 mod provider_check_store;
 mod provider_profile_store;

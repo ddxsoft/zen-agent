@@ -37,6 +37,7 @@ mod memory;
 mod memory_recall;
 mod model_reliability;
 mod policy;
+mod policy_tool_approval;
 mod profile;
 mod provider_error;
 mod provider_profile;
@@ -394,6 +395,10 @@ pub use model_reliability::{
 pub use policy::{
     PolicyDecision, PolicyDecisionOutcome, PromptGuardReasonCode, PromptGuardSourceKind,
     PromptGuardVerdict, PromptGuardVerdictOutcome, ToolPolicyRequest,
+};
+pub use policy_tool_approval::{
+    ConsumePolicyToolCommand, PolicyToolReplayInput, MAX_POLICY_TOOL_BINDING_BYTES,
+    MAX_POLICY_TOOL_INPUT_BYTES, POLICY_TOOL_ONCE_REASON_CODE,
 };
 pub use profile::{
     ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope, ProfileFactState,

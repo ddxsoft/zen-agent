@@ -136,6 +136,16 @@ impl PendingBrokeredOutputBinding {
     }
 }
 
+/// Outcome of atomically consuming an approved policy tool request. Only
+/// `Consumed` carries the persisted replay input and may be dispatched.
+#[derive(Clone)]
+pub enum ConsumePolicyToolOutcome {
+    Consumed(zen_agent_domain::PolicyToolReplayInput),
+    AlreadyConsumed,
+    Expired,
+    Rejected { reason_code: String },
+}
+
 #[derive(Debug, Clone)]
 pub struct DecideScopedApprovalCommand {
     pub request_id: ScopedApprovalRequestId,
@@ -380,6 +390,46 @@ pub trait ApprovalAuthorityStorePort: Send + Sync {
         _task_id: &TaskId,
     ) -> Result<Option<ScopedApprovalRequestRecord>> {
         Ok(None)
+    }
+    async fn get_latest_scoped_request_for_session(
+        &self,
+        _session_id: &SessionId,
+    ) -> Result<Option<ScopedApprovalRequestRecord>> {
+        Ok(None)
+    }
+    async fn create_policy_tool_request(
+        &self,
+        _request: ScopedApprovalRequestRecord,
+        _binding: zen_agent_domain::PolicyToolReplayInput,
+    ) -> Result<CreateScopedApprovalOutcome> {
+        bail!("policy tool approval requires the fenced approval authority store")
+    }
+    async fn get_policy_tool_binding(
+        &self,
+        _request_id: &ScopedApprovalRequestId,
+    ) -> Result<Option<zen_agent_domain::PolicyToolReplayInput>> {
+        bail!("policy tool approval requires the fenced approval authority store")
+    }
+    async fn consume_policy_tool_request(
+        &self,
+        _command: zen_agent_domain::ConsumePolicyToolCommand,
+    ) -> Result<ConsumePolicyToolOutcome> {
+        Ok(ConsumePolicyToolOutcome::Rejected {
+            reason_code: "approval.policy_tool.unsupported".to_owned(),
+        })
+    }
+    async fn list_consumed_policy_tool_requests_without_terminal_call(
+        &self,
+        _limit: usize,
+    ) -> Result<Vec<ScopedApprovalRequestRecord>> {
+        bail!("policy tool approval requires the fenced approval authority store")
+    }
+    async fn list_expired_scoped_requests(
+        &self,
+        _limit: usize,
+        _now: OffsetDateTime,
+    ) -> Result<Vec<ScopedApprovalRequestRecord>> {
+        bail!("policy tool approval requires the fenced approval authority store")
     }
     async fn decide_scoped_request(
         &self,

@@ -4107,6 +4107,12 @@ pub(crate) async fn apply_v0200_authority_schema(pool: &SqlitePool) -> Result<()
             FOREIGN KEY(request_id) REFERENCES scoped_approval_requests_v1(request_id)
         );
 
+        CREATE TABLE IF NOT EXISTS policy_tool_bindings (
+            request_id TEXT PRIMARY KEY REFERENCES scoped_approval_requests_v1(request_id),
+            binding_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS approval_grants_v1 (
             grant_id TEXT PRIMARY KEY,
             source_request_id TEXT NOT NULL UNIQUE,
