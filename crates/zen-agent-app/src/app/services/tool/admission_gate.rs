@@ -859,9 +859,6 @@ impl ToolService {
                                 RegisteredToolCallAppOutcome::WaitingApproval(approval),
                             ))
                         }
-                        PolicyToolApprovalOutcome::RememberedApproved { .. } => {
-                            Err(anyhow!("approval.scoped_remembered_authority_forbidden"))
-                        }
                     }
                 }
             };
@@ -907,9 +904,6 @@ impl ToolService {
                             Ok(ToolCallExecutionOutcome::Completed(
                                 RegisteredToolCallAppOutcome::WaitingApproval(approval),
                             ))
-                        }
-                        PolicyToolApprovalOutcome::RememberedApproved { .. } => {
-                            Err(anyhow!("approval.scoped_remembered_authority_forbidden"))
                         }
                     }
                 }
@@ -987,6 +981,12 @@ impl ToolService {
                 .approvals
                 .request_policy_tool_approval(PolicyToolApprovalRequest {
                     web_approval_binding,
+                    ingress: crate::session::api::TrustedIngressContext::from_session_restriction(
+                        self.deps
+                            .sessions
+                            .session_authority_restriction(&session.session_id)
+                            .await?,
+                    ),
                     session: session.clone(),
                     task: executing_task.clone(),
                     tool_name: tool_prompt.requested_tool_name.clone(),
@@ -1003,28 +1003,6 @@ impl ToolService {
                 })
                 .await?
             {
-                PolicyToolApprovalOutcome::RememberedApproved {
-                    pattern_key: _,
-                    next_sequence_no,
-                } => {
-                    let outcome = self
-                        .execute_allowed_tool_request(
-                            turn_context,
-                            session,
-                            executing_task,
-                            tool_prompt,
-                            zen_agent_domain::PolicyDecision {
-                                outcome: PolicyDecisionOutcome::Allow,
-                                ..policy_decision
-                            },
-                            next_sequence_no,
-                            None,
-                            None,
-                            None,
-                        )
-                        .await?;
-                    Ok(self.tool_execution_result_to_call_outcome(outcome))
-                }
                 PolicyToolApprovalOutcome::WaitingApproval(approval) => {
                     Ok(ToolCallExecutionOutcome::Completed(
                         RegisteredToolCallAppOutcome::WaitingApproval(approval),

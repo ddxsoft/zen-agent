@@ -55,6 +55,7 @@ use crate::{
         constrained_process_tool_spec_for_test, ConstrainedProcessDescriptor,
         ConstrainedProcessDescriptorRegistration,
     },
+    app::policy_tool_approval_handoff::PolicyToolApprovalHandoff,
     app::runtime::ZenAgentApp,
     app::sandbox_process_bootstrap::{
         install_recovered_bridge, is_windows_reparse, load_or_create_service_identity,
@@ -306,6 +307,8 @@ pub struct RuntimeDependencyConfig {
     #[allow(dead_code)]
     scoped_approval_handoff_for_test: Option<Arc<ScopedApprovalHandoff>>,
     #[allow(dead_code)]
+    policy_tool_approval_handoff_for_test: Option<Arc<PolicyToolApprovalHandoff>>,
+    #[allow(dead_code)]
     sandbox_process_bridge_for_test:
         Option<Arc<crate::app::sandbox_process_bridge::SandboxProcessBridge>>,
 }
@@ -367,6 +370,16 @@ impl RuntimeBuilder {
         handoff: Arc<ScopedApprovalHandoff>,
     ) -> Self {
         self.config.scoped_approval_handoff_for_test = Some(handoff);
+        self
+    }
+
+    #[doc(hidden)]
+    #[allow(dead_code)]
+    pub(crate) fn with_policy_tool_approval_handoff_for_test(
+        mut self,
+        handoff: Arc<PolicyToolApprovalHandoff>,
+    ) -> Self {
+        self.config.policy_tool_approval_handoff_for_test = Some(handoff);
         self
     }
 
@@ -870,6 +883,9 @@ impl RuntimeBuilder {
         if let Some(handoff) = self.config.scoped_approval_handoff_for_test.clone() {
             runtime_options.scoped_approval_handoff = Some(handoff);
         }
+        if let Some(handoff) = self.config.policy_tool_approval_handoff_for_test.clone() {
+            runtime_options.policy_tool_approval_handoff = Some(handoff);
+        }
         if let Some(bridge) = self.config.sandbox_process_bridge_for_test.clone() {
             runtime_options.sandbox_process_bridge = Some(bridge);
         }
@@ -926,8 +942,11 @@ impl RuntimeBuilder {
         // fails. The process bridge is an executor; it is not the authority.
         runtime_options.scoped_approval_handoff = Some(Arc::new(ScopedApprovalHandoff::new(
             authority.clone(),
-            ttl_policy,
+            ttl_policy.clone(),
         )));
+        runtime_options.policy_tool_approval_handoff = Some(Arc::new(
+            PolicyToolApprovalHandoff::new(authority.clone(), ttl_policy),
+        ));
         let pending_intents = match authority.list_recovery_candidates(1).await {
             Ok(candidates) => !candidates.is_empty(),
             Err(error) => {

@@ -218,6 +218,8 @@ pub(crate) struct RuntimeOptions {
     >,
     pub sandbox_readiness_provider: Arc<crate::readiness::snapshot::SandboxReadinessProvider>,
     pub scoped_approval_handoff: Option<Arc<ScopedApprovalHandoff>>,
+    pub policy_tool_approval_handoff:
+        Option<Arc<super::policy_tool_approval_handoff::PolicyToolApprovalHandoff>>,
     pub constrained_process_descriptor: Option<Arc<ConstrainedProcessDescriptor>>,
     pub credential_pool: Option<Arc<dyn CredentialPoolPort>>,
     pub mcp_client: Option<Arc<dyn McpClientPort>>,
@@ -675,6 +677,7 @@ impl RuntimeServices {
             task_events: handles.task_events.clone(),
             approvals: handles.approvals.clone(),
             scoped_approvals: options.scoped_approval_handoff.clone(),
+            policy_tool_approvals: options.policy_tool_approval_handoff.clone(),
             sandbox_process_bridge: options.sandbox_process_bridge.clone(),
             tool_calls: handles.tool_calls.clone(),
             sessions: handles.sessions.clone(),

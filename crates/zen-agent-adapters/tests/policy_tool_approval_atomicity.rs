@@ -168,11 +168,14 @@ fn policy_fixture(
         workspace_id: "workspace-1".to_owned(),
         authorization_root: root.to_path_buf(),
         working_directory: root.join("workspace"),
+        sandbox_profile_name: "restricted".to_owned(),
+        estimated_tool_units: 1,
         completion_mode: "tool_prompt".to_owned(),
         input_json: r#"{"content":"approved","path":"note.txt"}"#.to_owned(),
         provider_tool_call_id: Some(request.tool_call_id.clone()),
         web_binding_json: None,
         mcp_binding_json: None,
+        mcp_approval_binding_digest: None,
     };
     (request, binding)
 }

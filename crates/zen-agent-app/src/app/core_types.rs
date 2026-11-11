@@ -432,6 +432,7 @@ pub(crate) struct ApprovedToolContinuationInput {
 #[derive(Debug, Clone)]
 pub(crate) struct PolicyToolApprovalRequest {
     pub web_approval_binding: Option<crate::retrieval::admission::WebApprovalBinding>,
+    pub ingress: crate::session::api::TrustedIngressContext,
     pub session: SessionRecord,
     pub task: TaskRecord,
     pub tool_name: String,
@@ -449,10 +450,6 @@ pub(crate) struct PolicyToolApprovalRequest {
 
 #[derive(Debug, Clone)]
 pub(crate) enum PolicyToolApprovalOutcome {
-    RememberedApproved {
-        pattern_key: String,
-        next_sequence_no: i64,
-    },
     WaitingApproval(ApprovalRequestSnapshot),
 }
 

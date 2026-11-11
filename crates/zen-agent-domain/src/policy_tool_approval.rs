@@ -11,23 +11,27 @@ use crate::ScopedApprovalRequestId;
 pub const POLICY_TOOL_ONCE_REASON_CODE: &str = "policy_tool_once";
 pub const MAX_POLICY_TOOL_INPUT_BYTES: usize = 1024 * 1024;
 pub const MAX_POLICY_TOOL_BINDING_BYTES: usize = 64 * 1024;
+pub const MAX_POLICY_TOOL_ESTIMATED_UNITS: u32 = 100_000;
 
 /// Server-sealed input needed to rebuild one non-process tool execution after a
-/// restart. The ToolCall record may cross-check these values but is never an
-/// authorization input source. This type intentionally has no `Debug`
-/// implementation so the raw input cannot reach projections, logs, or audit
-/// plaintext.
+/// restart: the exact input plus the policy facts that produced it. The
+/// ToolCall record may cross-check these values but is never an authorization
+/// input source. This type intentionally has no `Debug` implementation so the
+/// raw input cannot reach projections, logs, or audit plaintext.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PolicyToolReplayInput {
     pub workspace_id: String,
     pub authorization_root: PathBuf,
     pub working_directory: PathBuf,
+    pub sandbox_profile_name: String,
+    pub estimated_tool_units: u32,
     pub completion_mode: String,
     pub input_json: String,
     pub provider_tool_call_id: Option<String>,
     pub web_binding_json: Option<String>,
     pub mcp_binding_json: Option<String>,
+    pub mcp_approval_binding_digest: Option<String>,
 }
 
 impl PolicyToolReplayInput {
@@ -43,6 +47,16 @@ impl PolicyToolReplayInput {
         validate_absolute_path("working directory", &self.working_directory)?;
         if !self.working_directory.starts_with(&self.authorization_root) {
             bail!("policy tool replay working directory escapes the authorization root");
+        }
+        if self.sandbox_profile_name.is_empty()
+            || self.sandbox_profile_name.len() > 128
+            || self.sandbox_profile_name.trim() != self.sandbox_profile_name
+            || self.sandbox_profile_name.chars().any(char::is_control)
+        {
+            bail!("policy tool replay sandbox profile name is invalid");
+        }
+        if self.estimated_tool_units > MAX_POLICY_TOOL_ESTIMATED_UNITS {
+            bail!("policy tool replay estimated units exceed the ceiling");
         }
         if !matches!(
             self.completion_mode.as_str(),
@@ -69,6 +83,11 @@ impl PolicyToolReplayInput {
                 || provider_tool_call_id.chars().any(char::is_control)
             {
                 bail!("policy tool replay provider tool call identity is invalid");
+            }
+        }
+        if let Some(digest) = &self.mcp_approval_binding_digest {
+            if digest.is_empty() || digest.len() > 256 || digest.chars().any(char::is_control) {
+                bail!("policy tool replay MCP approval binding digest is invalid");
             }
         }
         Ok(())

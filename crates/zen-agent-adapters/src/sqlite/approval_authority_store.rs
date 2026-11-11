@@ -74,6 +74,34 @@ impl SqliteApprovalAuthorityStore {
             local_audit_health: Arc::new(AtomicU8::new(LOCAL_AUDIT_HEALTH_UNKNOWN)),
         }
     }
+
+    /// Test-only in-memory authority used by runtimes that do not own a fenced
+    /// database directory. It applies the same v0200 authority schema and
+    /// metadata contract as a fenced store, so policy approval tests exercise
+    /// the real SQLite adapter instead of a hand-written double.
+    #[doc(hidden)]
+    pub async fn connect_in_memory_for_test(ttl_policy: ApprovalTtlPolicy) -> Result<Self> {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await?;
+        super::schema::apply_v0200_authority_schema(&pool).await?;
+        let now = format_timestamp(OffsetDateTime::now_utc())?;
+        sqlx::query(
+            "INSERT OR REPLACE INTO approval_authority_metadata_v1(singleton, schema_revision, runtime_epoch, migration_state, upgraded_at) VALUES (1, 1, ?, 'COMPLETE', ?)",
+        )
+        .bind(zen_agent_domain::APPROVAL_AUTHORITY_RUNTIME_EPOCH)
+        .bind(&now)
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "INSERT OR REPLACE INTO effect_audit_breaker_v1(singleton, breaker_state, epoch, reason_code, updated_at) VALUES (1, 'CLOSED', 0, NULL, ?)",
+        )
+        .bind(&now)
+        .execute(&pool)
+        .await?;
+        Ok(Self::from_fenced_pool(pool, ttl_policy))
+    }
 }
 
 #[async_trait]

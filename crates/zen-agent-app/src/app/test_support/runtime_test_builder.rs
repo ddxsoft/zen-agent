@@ -3,10 +3,10 @@ use std::{collections::BTreeMap, ops::Deref, path::PathBuf, sync::Arc};
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    CalibrationRolloutPolicy, ChatCompletionRequest, ContextBudgetPolicy, ContextReductionPolicy,
-    ExternalSourceTrustPolicy, FrontierRuntimeMode, LlmCompactionPolicy, ManagedRuntimeConfig,
-    ManagedRuntimeKind, ManagedRuntimeReasonCode, MemoryDepositionPolicy, ModelMessage,
-    RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
+    ApprovalTtlPolicy, CalibrationRolloutPolicy, ChatCompletionRequest, ContextBudgetPolicy,
+    ContextReductionPolicy, ExternalSourceTrustPolicy, FrontierRuntimeMode, LlmCompactionPolicy,
+    ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode, MemoryDepositionPolicy,
+    ModelMessage, RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
     RuntimeSideEffectMode, SemanticFoldRuntimeConfig,
 };
 use zen_agent_ports::{
@@ -16,7 +16,8 @@ use zen_agent_ports::{
 
 use crate::{
     app::{
-        composition::RuntimeOptions, runtime_builder::build_runtime_architecture,
+        composition::RuntimeOptions, policy_tool_approval_handoff::PolicyToolApprovalHandoff,
+        runtime_builder::build_runtime_architecture,
         runtime_builder::build_sqlite_runtime_architecture_with_tooling,
     },
     memory::workflow::retrieval::RecordingChatModel,
@@ -121,6 +122,16 @@ impl MemoryAwareZenAgentApp {
 }
 
 impl RuntimeTestBuilder {
+    async fn in_memory_policy_handoff() -> Result<Arc<PolicyToolApprovalHandoff>> {
+        let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        let authority = Arc::new(
+            zen_agent_adapters::SqliteApprovalAuthorityStore::connect_in_memory_for_test(
+                ttl.clone(),
+            )
+            .await?,
+        );
+        Ok(Arc::new(PolicyToolApprovalHandoff::new(authority, ttl)))
+    }
     pub fn with_result_admission(
         mut self,
         bindings: Arc<dyn zen_agent_ports::mobile_access::BindingRegistryPort>,
@@ -314,6 +325,8 @@ impl RuntimeTestBuilder {
         if let Some(deps) = knowledge {
             builder = builder.with_knowledge_deps(deps);
         }
+        let builder = builder
+            .with_policy_tool_approval_handoff_for_test(Self::in_memory_policy_handoff().await?);
         let app = builder.build().await?;
         Ok(RuntimeTestContext {
             app,
@@ -418,6 +431,8 @@ impl RuntimeTestBuilder {
         if let Some(deps) = knowledge {
             builder = builder.with_knowledge_deps(deps);
         }
+        let builder = builder
+            .with_policy_tool_approval_handoff_for_test(Self::in_memory_policy_handoff().await?);
         let app = builder.build_with_chat_model(chat_model).await?;
         Ok(RuntimeTestContext {
             app,

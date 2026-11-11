@@ -766,9 +766,6 @@ impl ToolService {
                 PolicyToolApprovalOutcome::WaitingApproval(approval) => {
                     Ok(RegisteredToolExecutionResult::WaitingApproval(approval))
                 }
-                PolicyToolApprovalOutcome::RememberedApproved { .. } => {
-                    Err(anyhow!("approval.scoped_remembered_authority_forbidden"))
-                }
             };
         }
 

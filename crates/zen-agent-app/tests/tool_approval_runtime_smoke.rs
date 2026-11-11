@@ -19,6 +19,17 @@ fn assert_legacy_redacted_public_approval(approval: &zen_agent_app::ApprovalRequ
     );
 }
 
+fn assert_scoped_policy_approval(
+    approval: &zen_agent_app::ApprovalRequestSnapshot,
+    expected_tool: &str,
+) {
+    assert_eq!(approval.requested_action, expected_tool);
+    assert!(approval.safety_context.is_none());
+    assert!(approval.sandbox_approval.is_some());
+    assert_eq!(approval.approval_pattern_key, None);
+    assert!(approval.reason.contains("policy_tool_once"));
+}
+
 #[tokio::test]
 async fn tool_prompt_persists_policy_gated_approval_before_tool_activity() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
@@ -358,7 +369,7 @@ async fn native_write_approval_contains_safety_context() -> Result<()> {
         .get_approval_request(waiting.approval_request_id.expect("approval id"))
         .await?
         .expect("approval");
-    assert_legacy_redacted_public_approval(&approval);
+    assert_scoped_policy_approval(&approval, "native.fs.write");
     assert!(!approval
         .operator_explanation
         .as_deref()
@@ -433,7 +444,11 @@ async fn executor_failed_tool_records_failed_outcome_contract() -> Result<()> {
         )
         .await
         .expect_err("write without create_dirs should fail");
-    assert!(err.to_string().contains("parent directory does not exist"));
+    assert!(
+        err.to_string().contains("fs.io_error")
+            || err.to_string().contains("parent directory does not exist"),
+        "executor error was: {err}"
+    );
 
     let events = service
         .session()
@@ -647,7 +662,7 @@ async fn native_fs_edit_approval_contains_diff_and_rollback_safety_context() -> 
         .get_approval_request(waiting.approval_request_id.clone().expect("approval id"))
         .await?
         .expect("approval");
-    assert_legacy_redacted_public_approval(&approval);
+    assert_scoped_policy_approval(&approval, "native.fs.edit");
     assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
     let explanation = approval.operator_explanation.as_deref().unwrap_or("");
     assert!(!explanation.contains("alpha"));
@@ -741,7 +756,7 @@ async fn native_fs_patch_approval_contains_patch_digest_and_rollback_context() -
         .get_approval_request(waiting.approval_request_id.clone().expect("approval id"))
         .await?
         .expect("approval");
-    assert_legacy_redacted_public_approval(&approval);
+    assert_scoped_policy_approval(&approval, "native.fs.patch");
     assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
     let explanation = approval.operator_explanation.as_deref().unwrap_or("");
     assert!(!explanation.contains("alpha"));
