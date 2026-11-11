@@ -1869,7 +1869,7 @@ fn session_runtime_domain_impls_does_not_own_tool_replay_compaction_glue() {
 
 #[test]
 fn tool_service_owns_registry_conflict_listing() {
-    let service = app_source("app/services/tool.rs");
+    let service = app_source("app/services/tool/catalog_resolver.rs");
     assert!(
         service.contains("pub(crate) async fn list_registry_conflicts"),
         "ToolService must own list_registry_conflicts"
@@ -2989,6 +2989,7 @@ fn runtime_side_effects_boundary_replaces_core_runtime_observers_in_core_service
     );
 
     let tool_service = app_source("app/services/tool.rs");
+    let tool_outcome = app_source("app/services/tool/container_dispatcher/outcome.rs");
     assert!(
         tool_service.contains("RuntimeSideEffects"),
         "ToolService must depend on RuntimeSideEffects"
@@ -2998,7 +2999,7 @@ fn runtime_side_effects_boundary_replaces_core_runtime_observers_in_core_service
         "ToolService must not keep the legacy CoreRuntimeObservers boundary"
     );
     assert!(
-        tool_service.contains("on_post_tool_use"),
+        tool_outcome.contains("on_post_tool_use"),
         "ToolService must call staged post-tool side effects through RuntimeSideEffects"
     );
 }
@@ -3017,13 +3018,15 @@ fn tool_execution_outcomes_expose_task_transition_recommendations() {
     );
 
     let tool_service = app_source("app/services/tool.rs");
+    let tool_outcome = app_source("app/services/tool/container_dispatcher/outcome.rs");
     assert!(
-        tool_service.contains("recommended_task_transition: Some(")
-            && tool_service.contains("TaskTransitionRecommendation::tool_execution_finished()"),
+        tool_outcome.contains("recommended_task_transition: Some(")
+            && tool_outcome.contains("TaskTransitionRecommendation::tool_execution_finished()"),
         "ToolService must populate transition recommendations in executed outcomes"
     );
+    let tool_service_all = format!("{tool_service}\n{tool_outcome}");
     assert!(
-        !tool_service.contains(
+        !tool_service_all.contains(
             "transition_task_and_record_runtime_event(\n                &session.session_id,\n                waiting_task,\n                TaskLifecycleState::Executing"
         ),
         "ToolService success path must not directly apply the final executing transition"
