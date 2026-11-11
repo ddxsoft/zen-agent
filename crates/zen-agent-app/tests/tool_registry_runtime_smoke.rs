@@ -195,9 +195,13 @@ async fn memory_recall_on_demand_is_registered_visible_and_requires_approval() -
     assert_eq!(recall.toolset, "memory");
     assert!(recall.requires_approval_hint);
     assert!(recall.required_sandbox_capabilities.is_empty());
-    for field in ["query_text", "scopes", "limit", "min_score", "char_budget"] {
+    for field in ["query_text", "scopes", "limit"] {
         assert!(recall.input_schema.requires_field(field), "missing {field}");
     }
+    // min_score and char_budget are optional bounded inputs with server defaults.
+    let schema_json = format!("{:?}", recall.input_schema);
+    assert!(schema_json.contains("min_score"));
+    assert!(schema_json.contains("char_budget"));
 
     let visible = service.list_visible_tools_for_model().await?;
     assert_eq!(
@@ -659,7 +663,6 @@ async fn runtime_resolves_visible_tools_from_composite_registry() -> Result<()> 
             "native.fs.list",
             "native.fs.glob",
             "native.fs.grep",
-            "native.shell.run",
             "native.fs.edit",
             "native.fs.patch",
             "memory.recall_on_demand",
@@ -691,7 +694,6 @@ async fn visible_tools_preserve_existing_high_frequency_subset() -> Result<()> {
             "native.fs.list",
             "native.fs.glob",
             "native.fs.grep",
-            "native.shell.run",
             "native.fs.edit",
             "native.fs.patch",
         ]
@@ -708,7 +710,7 @@ async fn runtime_exposes_tool_diagnostics_with_visibility_and_metadata() -> Resu
     let diagnostics = service.diagnostics().inspect_tool_diagnostics().await?;
 
     assert_eq!(diagnostics.registered_tool_count, 25);
-    assert_eq!(diagnostics.visible_tool_count, 11);
+    assert_eq!(diagnostics.visible_tool_count, 10);
     assert_eq!(diagnostics.conflict_count, 0);
     assert_eq!(
         diagnostics.toolsets,
