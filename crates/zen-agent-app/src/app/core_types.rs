@@ -266,6 +266,9 @@ pub(crate) struct PreparedPromptSubmit {
     pub channel_evidence_snapshot: Option<ChannelPromptEvidenceSnapshot>,
     pub prompt_mode: PromptExecutionMode,
     pub approval_source: zen_agent_domain::ApprovalSource,
+    /// Server-authoritative ingress that created this submit; used to derive
+    /// the approval origin for explicit `approval:` prompts.
+    pub ingress: crate::session::api::TrustedIngressContext,
 }
 
 #[derive(Debug, Clone)]
@@ -296,6 +299,7 @@ pub(crate) struct PreparedInlinePromptSubmit {
     pub channel_evidence_snapshot: Option<ChannelPromptEvidenceSnapshot>,
     pub prompt_mode: PromptExecutionMode,
     pub approval_source: zen_agent_domain::ApprovalSource,
+    pub ingress: crate::session::api::TrustedIngressContext,
 }
 
 #[derive(Debug, Clone)]

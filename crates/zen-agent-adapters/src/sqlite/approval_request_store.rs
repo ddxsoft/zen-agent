@@ -7,7 +7,9 @@ use zen_agent_domain::{
     ApprovalSource, McpApprovalBindingDigest, McpApprovalConsumeOutcome,
     RememberedApprovalDecision, SessionId, TaskId,
 };
-use zen_agent_ports::{ApprovalRequestStorePort, ApprovalResolutionAttempt};
+use zen_agent_ports::{
+    ApprovalRequestStorePort, ApprovalResolutionAttempt, LegacyApprovalHistoryReader,
+};
 
 use super::session_store::{format_timestamp, parse_timestamp};
 use super::SqliteRuntimeStateStore;
@@ -461,6 +463,99 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
 enum V0200AuthorityFootprint {
     Absent,
     ActiveOrUncertain,
+}
+
+/// Read-only history over the legacy `approval_requests` table. This type has no
+/// write surface and never fences out queries, so historical approvals stay
+/// inspectable after the runtime authority takes over. It is a distinct type
+/// (not the mutable store) so no write capability can leak through it.
+#[derive(Debug, Clone)]
+pub struct SqliteLegacyApprovalHistory {
+    pool: sqlx::SqlitePool,
+}
+
+impl SqliteLegacyApprovalHistory {
+    pub(crate) fn from_store(store: &SqliteRuntimeStateStore) -> Self {
+        Self {
+            pool: store.pool.clone(),
+        }
+    }
+}
+
+#[async_trait]
+impl LegacyApprovalHistoryReader for SqliteLegacyApprovalHistory {
+    async fn get_approval_request(
+        &self,
+        approval_request_id: &ApprovalRequestId,
+    ) -> Result<Option<ApprovalRequestRecord>> {
+        let row = sqlx::query(
+            r#"
+            SELECT approval_request_id, task_id, session_id, requested_action, reason, safety_context_json, approval_pattern_key, operator_explanation, approval_state, resolution_note, created_at, updated_at, resolved_at, COALESCE(tool_call_id, '') AS tool_call_id, COALESCE(NULLIF(approval_source, ''), 'EXISTING_CLIENT') AS approval_source, expires_at
+            FROM approval_requests
+            WHERE approval_request_id = ?1
+            "#,
+        )
+        .bind(approval_request_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_approval_request_row).transpose()
+    }
+
+    async fn get_latest_approval_for_task(
+        &self,
+        task_id: &TaskId,
+    ) -> Result<Option<ApprovalRequestRecord>> {
+        let row = sqlx::query(
+            r#"
+            SELECT approval_request_id, task_id, session_id, requested_action, reason, safety_context_json, approval_pattern_key, operator_explanation, approval_state, resolution_note, created_at, updated_at, resolved_at, COALESCE(tool_call_id, '') AS tool_call_id, COALESCE(NULLIF(approval_source, ''), 'EXISTING_CLIENT') AS approval_source, expires_at
+            FROM approval_requests
+            WHERE task_id = ?1
+            ORDER BY updated_at DESC, approval_request_id DESC
+            LIMIT 1
+            "#,
+        )
+        .bind(task_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_approval_request_row).transpose()
+    }
+
+    async fn get_latest_approval_for_session(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<ApprovalRequestRecord>> {
+        let row = sqlx::query(
+            r#"
+            SELECT approval_request_id, task_id, session_id, requested_action, reason, safety_context_json, approval_pattern_key, operator_explanation, approval_state, resolution_note, created_at, updated_at, resolved_at, COALESCE(tool_call_id, '') AS tool_call_id, COALESCE(NULLIF(approval_source, ''), 'EXISTING_CLIENT') AS approval_source, expires_at
+            FROM approval_requests
+            WHERE session_id = ?1
+            ORDER BY updated_at DESC, approval_request_id DESC
+            LIMIT 1
+            "#,
+        )
+        .bind(session_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_approval_request_row).transpose()
+    }
+
+    async fn list_remembered_approval_decisions(
+        &self,
+        profile_id: &str,
+    ) -> Result<Vec<RememberedApprovalDecision>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT remembered_approval_id, profile_id, pattern_key, decision, note, created_at
+            FROM remembered_approval_decisions
+            WHERE profile_id = ?1
+            ORDER BY created_at DESC, remembered_approval_id DESC
+            "#,
+        )
+        .bind(profile_id)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(map_remembered_approval_row).collect()
+    }
 }
 
 async fn v0200_authority_footprint(pool: &sqlx::SqlitePool) -> Result<V0200AuthorityFootprint> {

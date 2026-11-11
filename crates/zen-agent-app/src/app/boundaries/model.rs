@@ -1318,6 +1318,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             task_events,
             requested_action,
             input.approval_source,
+            input.ingress,
         )
         .await
     }

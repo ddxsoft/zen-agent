@@ -402,6 +402,29 @@ impl RuntimeBuilder {
         Ok((self, authority))
     }
 
+    /// Test-only: install one in-memory scoped approval authority shared by the
+    /// policy-tool and scoped handoffs so explicit prompts and policy tools both
+    /// exercise the real single-track ledger.
+    #[doc(hidden)]
+    pub(crate) async fn with_in_memory_approved_handoffs_for_test(
+        mut self,
+    ) -> anyhow::Result<Self> {
+        let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        let authority = Arc::new(
+            zen_agent_adapters::SqliteApprovalAuthorityStore::connect_in_memory_for_test(
+                ttl.clone(),
+            )
+            .await?,
+        );
+        self.config.policy_tool_approval_handoff_for_test = Some(Arc::new(
+            PolicyToolApprovalHandoff::new(authority.clone(), ttl.clone()),
+        ));
+        self.config.scoped_approval_handoff_for_test = Some(Arc::new(
+            crate::app::scoped_approval_handoff::ScopedApprovalHandoff::new(authority, ttl),
+        ));
+        Ok(self)
+    }
+
     #[doc(hidden)]
     #[allow(dead_code)]
     pub(crate) fn with_sandbox_process_bridge_for_test(

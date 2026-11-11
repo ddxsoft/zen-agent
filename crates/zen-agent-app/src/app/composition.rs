@@ -5739,38 +5739,29 @@ impl RuntimeArchitecture {
         &self,
         session: SessionRecord,
         sequence_start: i64,
-        prompt_text: String,
+        _prompt_text: String,
         executing_task: TaskRecord,
         mut task_events: Vec<TaskEventRecord>,
         requested_action: String,
-        approval_source: zen_agent_domain::ApprovalSource,
+        _approval_source: zen_agent_domain::ApprovalSource,
+        ingress: crate::session::api::TrustedIngressContext,
     ) -> anyhow::Result<SubmitPromptResult> {
         let mut next_sequence_no = sequence_start;
         let now = time::OffsetDateTime::now_utc();
-        let expires_at = (approval_source == zen_agent_domain::ApprovalSource::AcpV0150FailClosed)
-            .then_some(now + time::Duration::seconds(60));
-        let approval = self
-            .handles
-            .approvals
-            .create_approval_request(ApprovalRequestRecord {
-                approval_request_id: ApprovalRequestId(Uuid::new_v4()),
-                task_id: executing_task.task_id.clone(),
-                session_id: session.session_id.clone(),
-                tool_call_id: Uuid::new_v4().to_string(),
-                source: approval_source,
-                expires_at,
-                requested_action: requested_action.clone(),
-                reason: format!("approval required for prompt: {prompt_text}"),
-                safety_context: None,
-                approval_pattern_key: None,
-                operator_explanation: None,
-                approval_state: ApprovalRequestState::Pending,
-                resolution_note: None,
-                created_at: now,
-                updated_at: now,
-                resolved_at: None,
-            })
+        // The explicit prompt is a bindingless Once request on the single
+        // authority. It never writes the legacy approval table.
+        let scoped = self
+            .options()
+            .scoped_approval_handoff
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("approval.prompt.authority_unavailable"))?;
+        let snapshot = scoped
+            .admit_prompt(&session, &executing_task, &requested_action, &ingress, now)
             .await?;
+        let record = scoped
+            .get_scoped_request(&snapshot.approval_request_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("approval.prompt.request_missing"))?;
         let waiting_task = self
             .transition_task_and_record_runtime_event(
                 &session.session_id,
@@ -5786,10 +5777,11 @@ impl RuntimeArchitecture {
                 &session.session_id,
                 &mut next_sequence_no,
                 RuntimeEventKind::ApprovalRequired,
-                serde_json::to_string(&PromptExecutionWorkflow::approval_required_payload(
-                    &approval,
-                    &waiting_task,
-                ))?,
+                serde_json::to_string(
+                    &crate::app::scoped_approval_handoff::scoped_approval_required_projection(
+                        &record,
+                    ),
+                )?,
             )
             .await?;
         Ok(SubmitPromptResult {
@@ -5802,8 +5794,8 @@ impl RuntimeArchitecture {
             last_event_type: Some(approval_event.event_kind.as_str().to_owned()),
             task_id: waiting_task.task_id.0.to_string(),
             task_lifecycle_state: waiting_task.lifecycle_state.as_str().to_owned(),
-            approval_request_id: Some(approval.approval_request_id.0.to_string()),
-            approval_request_state: Some(approval.approval_state.as_str().to_owned()),
+            approval_request_id: Some(record.request_id.to_string()),
+            approval_request_state: Some(snapshot.approval_state),
             background_job_id: None,
             background_job_state: None,
         })

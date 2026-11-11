@@ -12,6 +12,33 @@ pub enum ApprovalResolutionAttempt {
     ExpiredPending(ApprovalRequestRecord),
 }
 
+/// Read-only view over legacy `approval_requests` history. It intentionally
+/// exposes no create/update/resolve/remember/consume path, so production
+/// composition can surface historical approvals without re-opening the retired
+/// legacy authorization port.
+#[async_trait]
+pub trait LegacyApprovalHistoryReader: Send + Sync {
+    async fn get_approval_request(
+        &self,
+        approval_request_id: &ApprovalRequestId,
+    ) -> Result<Option<ApprovalRequestRecord>>;
+
+    async fn get_latest_approval_for_task(
+        &self,
+        task_id: &TaskId,
+    ) -> Result<Option<ApprovalRequestRecord>>;
+
+    async fn get_latest_approval_for_session(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<ApprovalRequestRecord>>;
+
+    async fn list_remembered_approval_decisions(
+        &self,
+        profile_id: &str,
+    ) -> Result<Vec<RememberedApprovalDecision>>;
+}
+
 #[async_trait]
 pub trait ApprovalRequestStorePort: Send + Sync {
     async fn create_approval_request(

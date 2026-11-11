@@ -954,6 +954,127 @@ impl ScopedApprovalHandoff {
             .map(scoped_compatibility_projection))
     }
 
+    /// Create a bindingless Once scoped request for an explicit `approval:`
+    /// prompt. The prompt authorizes nothing beyond confirming its own task; it
+    /// never carries a policy replay binding and never dispatches a tool.
+    pub(crate) async fn admit_prompt(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        task: &zen_agent_domain::TaskRecord,
+        requested_action: &str,
+        ingress: &TrustedIngressContext,
+        now: OffsetDateTime,
+    ) -> Result<ApprovalRequestSnapshot> {
+        let record = prompt_request_record(
+            session,
+            task,
+            requested_action,
+            ingress,
+            now,
+            &self.ttl_policy,
+        )?;
+        match self.authority.create_scoped_request(record).await? {
+            CreateScopedApprovalOutcome::Created(record)
+            | CreateScopedApprovalOutcome::Duplicate(record) => {
+                Ok(scoped_compatibility_projection(&record))
+            }
+            CreateScopedApprovalOutcome::Conflict => bail!("approval.request.conflict"),
+        }
+    }
+
+    /// Expired bindingless prompts and policy-tool requests, bounded by `limit`,
+    /// for the shared Once expiry sweep.
+    pub(crate) async fn list_expired_once_requests(
+        &self,
+        limit: usize,
+        now: OffsetDateTime,
+    ) -> Result<Vec<ScopedApprovalRequestRecord>> {
+        self.authority
+            .list_expired_scoped_requests(limit, now)
+            .await
+    }
+
+    /// Fail-closed terminate a still-pending Once request without consuming it.
+    pub(crate) async fn expire_once_request(
+        &self,
+        record: &ScopedApprovalRequestRecord,
+        now: OffsetDateTime,
+    ) -> Result<bool> {
+        match self
+            .authority
+            .transition_scoped_request(TransitionScopedRequestCommand {
+                request_id: record.request_id.clone(),
+                expected_state: record.state,
+                expected_updated_at: record.updated_at,
+                next_state: ApprovalRequestLifecycle::Expired,
+                reason_code: "approval_expired_fail_closed".to_owned(),
+                now,
+            })
+            .await?
+        {
+            TransitionScopedRequestOutcome::Transitioned(_) => Ok(true),
+            TransitionScopedRequestOutcome::AlreadyApplied(_)
+            | TransitionScopedRequestOutcome::Conflict
+            | TransitionScopedRequestOutcome::IllegalTransition => Ok(false),
+        }
+    }
+
+    /// Deny a still-pending scoped request for a task that is being canceled.
+    /// Returns the transitioned record when a Pending request was closed.
+    pub(crate) async fn deny_pending_for_task(
+        &self,
+        task_id: &TaskId,
+        note: &str,
+        now: OffsetDateTime,
+    ) -> Result<Option<ScopedApprovalRequestRecord>> {
+        let Some(record) = self
+            .authority
+            .get_latest_scoped_request_for_task(task_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        if record.state != ApprovalRequestLifecycle::Pending {
+            return Ok(None);
+        }
+        match self
+            .authority
+            .transition_scoped_request(TransitionScopedRequestCommand {
+                request_id: record.request_id.clone(),
+                expected_state: ApprovalRequestLifecycle::Pending,
+                expected_updated_at: record.updated_at,
+                next_state: ApprovalRequestLifecycle::Denied,
+                reason_code: "approval_canceled".to_owned(),
+                now,
+            })
+            .await?
+        {
+            TransitionScopedRequestOutcome::Transitioned(record) => Ok(Some(record)),
+            TransitionScopedRequestOutcome::AlreadyApplied(_)
+            | TransitionScopedRequestOutcome::Conflict
+            | TransitionScopedRequestOutcome::IllegalTransition => Ok(None),
+        }
+    }
+
+    /// Consume an approved bindingless prompt exactly once via the shared Once
+    /// transaction. There is no replay input and no tool dispatch follows.
+    pub(crate) async fn consume_prompt(
+        &self,
+        request_id: &ScopedApprovalRequestId,
+        expected_updated_at: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<zen_agent_ports::ConsumePromptOutcome> {
+        let expected_breaker_epoch = self.current_breaker_epoch().await?;
+        self.authority
+            .consume_prompt_request(zen_agent_domain::ConsumePolicyToolCommand {
+                request_id: request_id.clone(),
+                expected_updated_at,
+                expected_breaker_epoch,
+                now,
+            })
+            .await
+    }
+
     pub(crate) async fn latest_projection_for_task(
         &self,
         task_id: &TaskId,
@@ -1017,9 +1138,14 @@ impl ScopedApprovalHandoff {
             );
         }
         let ingress = ingress.with_session_restriction(session_restriction);
-        let origin = ingress
-            .origin()
-            .ok_or_else(|| anyhow!("approval.ingress.unclassified"))?;
+        // An explicit prompt's origin is fixed by the server when the request is
+        // created; an unclassified control-plane confirmation therefore uses the
+        // recorded origin instead of letting the caller assert one.
+        let origin = match ingress.origin() {
+            Some(origin) => origin,
+            None if record.tool_name == "approval.prompt" => record.origin,
+            None => bail!("approval.ingress.unclassified"),
+        };
         let actor = format!("{}:control-plane", origin.as_str());
         self.authority
             .decide_scoped_request(DecideScopedApprovalCommand {
@@ -1296,7 +1422,12 @@ pub(crate) fn scoped_compatibility_projection(
             .cloned()
             .collect::<Vec<_>>()
             .join(","),
-        resolution_note: record.decision_note.clone(),
+        // Expiry transitions do not carry an operator note; surface the stable
+        // fail-closed reason so clients show why the request ended.
+        resolution_note: record.decision_note.clone().or_else(|| {
+            (record.state == ApprovalRequestLifecycle::Expired)
+                .then(|| "approval_expired_fail_closed".to_owned())
+        }),
         safety_context: None,
         approval_pattern_key: None,
         operator_explanation: Some(record.summary.execution_summary.safe_action.clone()),
@@ -1364,6 +1495,90 @@ pub(crate) fn with_operator_shell_command(
     };
     event.command = Some(command);
     event
+}
+
+const PROMPT_REQUEST_ID_NAMESPACE: Uuid = Uuid::from_u128(0x2f7c6b41_8d59_5e04_9c1a_7b3e5d2f8a96);
+const PROMPT_TOOL_CALL_ID_NAMESPACE: Uuid =
+    Uuid::from_u128(0x6b1d9e37_2f4c_5a82_b7d0_41e9c6a38f52);
+const PROMPT_POLICY_REVISION: &str = "approval-prompt-once-v1";
+
+/// Build the server-authoritative scoped record for an explicit `approval:`
+/// prompt. The digest binds the task, turn, and exact requested action; there
+/// is no policy binding and the request is Once-only.
+fn prompt_request_record(
+    session: &zen_agent_domain::SessionRecord,
+    task: &zen_agent_domain::TaskRecord,
+    requested_action: &str,
+    ingress: &TrustedIngressContext,
+    now: OffsetDateTime,
+    ttl_policy: &ApprovalTtlPolicy,
+) -> Result<ScopedApprovalRequestRecord> {
+    let requested_action = requested_action.trim();
+    if requested_action.is_empty() {
+        bail!("approval.prompt.requested_action_empty");
+    }
+    let origin = ingress
+        .origin()
+        .unwrap_or(ExecutionOrigin::LocalInteractive);
+    let digest_material = format!(
+        "v1\n{}\n{}\n{}\n{}",
+        session.session_id.0, task.task_id.0, task.turn_id, requested_action
+    );
+    let execution_plan_digest = zen_agent_domain::domain_digest(
+        "zen-agent/approval-prompt-plan/v1",
+        digest_material.as_bytes(),
+    )?;
+    let request_id = ScopedApprovalRequestId::parse(
+        &Uuid::new_v5(&PROMPT_REQUEST_ID_NAMESPACE, digest_material.as_bytes()).to_string(),
+    )?;
+    let tool_call_id = Uuid::new_v5(
+        &PROMPT_TOOL_CALL_ID_NAMESPACE,
+        digest_material.as_bytes(),
+    )
+    .to_string();
+    let record = ScopedApprovalRequestRecord {
+        request_id,
+        requested_execution_id: zen_agent_domain::ExecutionIdentity::new(),
+        task_id: task.task_id.clone(),
+        session_id: session.session_id.clone(),
+        turn_id: task.turn_id.clone(),
+        tool_call_id,
+        origin,
+        operator_routing_identity: ingress.approval_source().as_str().to_owned(),
+        tool_name: "approval.prompt".to_owned(),
+        tool_descriptor_digest: execution_plan_digest.clone(),
+        risk_classes: BTreeSet::from([RiskClass::Read]),
+        reason_codes: BTreeSet::from(["approval_prompt".to_owned()]),
+        summary: ApprovalPresentationV1::from_exact_binding(
+            "approval.prompt",
+            &execution_plan_digest,
+            None,
+        )?,
+        backend: BackendKind::BrokeredInProcess,
+        execution_plan_digest,
+        candidate_grant_scope_digest: None,
+        candidate_grant_scope_json: None,
+        requested_scope: ApprovalScope::Once,
+        legal_scopes: BTreeSet::from([ApprovalScope::Once]),
+        effective_scope: None,
+        policy_revision: PROMPT_POLICY_REVISION.to_owned(),
+        state: ApprovalRequestLifecycle::Pending,
+        // ACP fail-closed ingress keeps its short confirmation window; other
+        // ingress uses the normal request TTL.
+        expires_at: if ingress.approval_source()
+            == zen_agent_domain::ApprovalSource::AcpV0150FailClosed
+        {
+            now + Duration::seconds(60)
+        } else {
+            now + Duration::seconds(ttl_policy.request_ttl_seconds() as i64)
+        },
+        decision_actor: None,
+        decision_note: None,
+        created_at: now,
+        updated_at: now,
+    };
+    record.validate(ttl_policy)?;
+    Ok(record)
 }
 
 pub(crate) const fn lifecycle_label(state: ApprovalRequestLifecycle) -> &'static str {

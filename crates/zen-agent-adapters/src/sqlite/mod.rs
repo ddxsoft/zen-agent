@@ -2,6 +2,7 @@ mod approval_authority_store;
 mod approval_migration;
 mod approval_request_store;
 pub use approval_authority_store::SqliteApprovalAuthorityStore;
+pub use approval_request_store::SqliteLegacyApprovalHistory;
 pub use approval_migration::{
     create_v0192_deauthorized_rollback_copy, migrate_approval_authority_v0200,
     ApprovalMigrationKind, ApprovalMigrationOutcome,

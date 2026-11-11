@@ -122,7 +122,12 @@ impl MemoryAwareZenAgentApp {
 }
 
 impl RuntimeTestBuilder {
-    async fn in_memory_policy_handoff() -> Result<Arc<PolicyToolApprovalHandoff>> {
+    async fn in_memory_policy_handoff() -> Result<
+        (
+            Arc<PolicyToolApprovalHandoff>,
+            Arc<crate::app::scoped_approval_handoff::ScopedApprovalHandoff>,
+        ),
+    > {
         let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
         let authority = Arc::new(
             zen_agent_adapters::SqliteApprovalAuthorityStore::connect_in_memory_for_test(
@@ -130,7 +135,12 @@ impl RuntimeTestBuilder {
             )
             .await?,
         );
-        Ok(Arc::new(PolicyToolApprovalHandoff::new(authority, ttl)))
+        Ok((
+            Arc::new(PolicyToolApprovalHandoff::new(authority.clone(), ttl.clone())),
+            Arc::new(crate::app::scoped_approval_handoff::ScopedApprovalHandoff::new(
+                authority, ttl,
+            )),
+        ))
     }
     pub fn with_result_admission(
         mut self,
@@ -326,7 +336,7 @@ impl RuntimeTestBuilder {
             builder = builder.with_knowledge_deps(deps);
         }
         let builder = builder
-            .with_policy_tool_approval_handoff_for_test(Self::in_memory_policy_handoff().await?);
+            .with_in_memory_approved_handoffs_for_test().await?;
         let app = builder.build().await?;
         Ok(RuntimeTestContext {
             app,
@@ -432,7 +442,7 @@ impl RuntimeTestBuilder {
             builder = builder.with_knowledge_deps(deps);
         }
         let builder = builder
-            .with_policy_tool_approval_handoff_for_test(Self::in_memory_policy_handoff().await?);
+            .with_in_memory_approved_handoffs_for_test().await?;
         let app = builder.build_with_chat_model(chat_model).await?;
         Ok(RuntimeTestContext {
             app,

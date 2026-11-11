@@ -8,7 +8,8 @@ use zen_agent_domain::{
     ScopedApprovalRequestRecord, POLICY_TOOL_ONCE_REASON_CODE,
 };
 use zen_agent_ports::{
-    validate_recovery_candidate_limit, ConsumePolicyToolOutcome, CreateScopedApprovalOutcome,
+    validate_recovery_candidate_limit, ConsumePolicyToolOutcome, ConsumePromptOutcome,
+    CreateScopedApprovalOutcome,
 };
 
 use super::approval_authority_store::{
@@ -153,6 +154,45 @@ pub(super) async fn consume_policy_tool_request(
                     reason_code: reason_code.to_owned(),
                 }
             }
+        })
+    }
+    .await;
+    finish_transaction(&mut connection, result).await
+}
+
+pub(super) async fn consume_prompt_request(
+    store: &SqliteApprovalAuthorityStore,
+    command: zen_agent_domain::ConsumePolicyToolCommand,
+) -> Result<ConsumePromptOutcome> {
+    let mut connection = store.pool.acquire().await?;
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut *connection)
+        .await?;
+    let result = async {
+        // A policy binding means this request must go through the sealed
+        // replay-input consume path; the prompt path carries no replay input.
+        if policy_binding_exists(&mut connection, &command.request_id).await? {
+            return Ok(ConsumePromptOutcome::Rejected {
+                reason_code: "approval.prompt.binding_present".to_owned(),
+            });
+        }
+        let outcome = consume_scoped_once(
+            &mut connection,
+            &command.request_id,
+            command.expected_updated_at,
+            command.expected_breaker_epoch,
+            command.now,
+            &store.ttl_policy,
+            false,
+        )
+        .await?;
+        Ok(match outcome {
+            ScopedOnceConsumeOutcome::Consumed => ConsumePromptOutcome::Consumed,
+            ScopedOnceConsumeOutcome::AlreadyConsumed => ConsumePromptOutcome::AlreadyConsumed,
+            ScopedOnceConsumeOutcome::Expired => ConsumePromptOutcome::Expired,
+            ScopedOnceConsumeOutcome::Rejected { reason_code } => ConsumePromptOutcome::Rejected {
+                reason_code: reason_code.to_owned(),
+            },
         })
     }
     .await;

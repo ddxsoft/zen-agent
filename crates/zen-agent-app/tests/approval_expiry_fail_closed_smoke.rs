@@ -74,7 +74,9 @@ async fn expiry_denies_only_acp_approvals_and_is_idempotent() -> Result<()> {
         .get_approval_request(acp_required.approval_request_id)
         .await?
         .expect("stored ACP approval");
-    assert_eq!(acp_approval.approval_state, "DENIED");
+    // The explicit prompt is a scoped Once request: expiry terminates it as
+    // EXPIRED on the single ledger (not a legacy DENIED row) and cancels the task.
+    assert_eq!(acp_approval.approval_state, "EXPIRED");
     assert_eq!(
         acp_approval.resolution_note.as_deref(),
         Some("approval_expired_fail_closed")
@@ -86,6 +88,8 @@ async fn expiry_denies_only_acp_approvals_and_is_idempotent() -> Result<()> {
         .expect("task");
     assert_eq!(acp_task.lifecycle_state, "CANCELED");
 
+    // A second prompt on another session must independently remain PENDING
+    // until its own TTL elapses.
     let legacy_approval = app
         .task()
         .get_approval_request(legacy_required.approval_request_id)

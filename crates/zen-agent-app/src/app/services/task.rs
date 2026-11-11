@@ -728,6 +728,7 @@ impl TaskService {
         turn_context: Option<crate::session::cancellation::TurnExecutionContext>,
     ) -> Result<ApprovalResponseResolution> {
         let is_document = record.tool_name == "document.export";
+        let is_prompt = record.tool_name == "approval.prompt";
         let policy_binding = match self.deps.policy_tool_approvals.as_ref() {
             Some(handoff) => handoff.get_binding(&record.request_id).await?,
             None => None,
@@ -951,7 +952,45 @@ impl TaskService {
         let projection = scoped_compatibility_projection(&resolved);
         let is_brokered_output =
             resolved.tool_name == crate::sandbox_execution::BROKERED_OUTPUT_TOOL_NAME;
-        let scoped_process_continuation = if is_policy_tool || is_brokered_output || is_document {
+        // Explicit prompts consume Once (no replay input) then complete the task
+        // confirmation; they never dispatch a tool or resume a sandbox process.
+        let mut prompt_consumed = false;
+        if is_prompt {
+            match decision {
+                ApprovalDecision::Approve => {
+                    anyhow::ensure!(
+                        selected_scope == zen_agent_domain::ApprovalScope::Once,
+                        "approval.prompt.once_required"
+                    );
+                    if resolved.state == zen_agent_domain::ApprovalRequestLifecycle::Approved {
+                        match scoped.consume_prompt(&resolved.request_id, resolved.updated_at, now).await? {
+                            zen_agent_ports::ConsumePromptOutcome::Consumed => {
+                                prompt_consumed = true;
+                            }
+                            zen_agent_ports::ConsumePromptOutcome::AlreadyConsumed => {
+                                bail!("approval.request.conflict")
+                            }
+                            zen_agent_ports::ConsumePromptOutcome::Expired => {
+                                bail!("approval.request.expired")
+                            }
+                            zen_agent_ports::ConsumePromptOutcome::Rejected { reason_code } => {
+                                bail!(reason_code)
+                            }
+                        }
+                    } else if resolved.state
+                        == zen_agent_domain::ApprovalRequestLifecycle::Consumed
+                    {
+                        prompt_consumed = true;
+                    }
+                }
+                ApprovalDecision::Deny => {}
+            }
+        }
+        let scoped_process_continuation = if is_policy_tool
+            || is_brokered_output
+            || is_document
+            || is_prompt
+        {
             None
         } else if resolved.state == zen_agent_domain::ApprovalRequestLifecycle::Approved {
             Some(
@@ -963,6 +1002,14 @@ impl TaskService {
             scoped.discard_registered(&resolved.request_id.to_string())?;
             None
         };
+        let requested_action = if is_prompt {
+            // The scoped record identifies the request as `approval.prompt`;
+            // surface the human-facing action text the operator confirmed.
+            crate::task::workflow::approvals::parse_approval_prompt(&task.input_text)
+                .unwrap_or(projection.requested_action.clone())
+        } else {
+            projection.requested_action.clone()
+        };
         Ok(ApprovalResponseResolution {
             document_export: is_document,
             turn_context: if is_document { None } else { turn_context },
@@ -972,6 +1019,7 @@ impl TaskService {
             approval_source,
             approval_state: if (is_policy_tool || is_brokered_output || is_document)
                 && resolved.state == zen_agent_domain::ApprovalRequestLifecycle::Consumed
+                || (is_prompt && prompt_consumed)
             {
                 "APPROVED".to_owned()
             } else {
@@ -980,7 +1028,7 @@ impl TaskService {
             effective_scope: selected_scope,
             task,
             session_id,
-            requested_action: projection.requested_action,
+            requested_action,
             resolution_note: resolved.decision_note.unwrap_or_default(),
             policy_tool_action,
             scoped_process_continuation,
@@ -1100,17 +1148,43 @@ impl TaskService {
         input: ExpirePendingApprovalsInput,
     ) -> Result<ApprovalExpirySweepResult> {
         validate_approval_expiry_limit(input.limit)?;
+        let mut result = ApprovalExpirySweepResult::default();
         if let Some(scoped) = &self.deps.scoped_approvals {
             scoped
                 .expire_readonly_git_views(input.now, input.limit)
                 .await?;
+            // Policy-tool and explicit-prompt Once requests share one sweep so
+            // an expired request can never linger in PENDING/APPROVED and be
+            // consumed later. Process/output/document keep their own paths.
+            for request in scoped
+                .list_expired_once_requests(input.limit, input.now)
+                .await?
+            {
+                if request.tool_name == crate::sandbox_execution::BROKERED_OUTPUT_TOOL_NAME
+                    || request.tool_name == "document.export"
+                {
+                    continue;
+                }
+                match scoped.expire_once_request(&request, input.now).await {
+                    Ok(true) => result.expired_count += 1,
+                    Ok(false) => continue,
+                    Err(_) => {
+                        result.failed_count += 1;
+                        continue;
+                    }
+                }
+                match self.finalize_expired_once_request(&request, input.now).await {
+                    Ok(true) => result.completed_count += 1,
+                    Ok(false) => {}
+                    Err(_) => result.failed_count += 1,
+                }
+            }
         }
         let due = self
             .deps
             .approvals
             .list_expired_pending_approvals(input.now, input.limit)
             .await?;
-        let mut result = ApprovalExpirySweepResult::default();
         for approval in due {
             match self
                 .deps
@@ -1180,6 +1254,68 @@ impl TaskService {
             }
         }
         Ok(result)
+    }
+
+    /// Close out a task still waiting on an expired Once prompt/policy request.
+    /// The request is already EXPIRED; this only reconciles the task and emits
+    /// one ApprovalResolved event, never re-dispatching or restoring authority.
+    async fn finalize_expired_once_request(
+        &self,
+        request: &ScopedApprovalRequestRecord,
+        now: OffsetDateTime,
+    ) -> Result<bool> {
+        let Some(task) = self.deps.tasks.get_task(&request.task_id).await? else {
+            return Ok(false);
+        };
+        if task.lifecycle_state != TaskLifecycleState::WaitingApproval {
+            return Ok(false);
+        }
+        let events = self.deps.journal.list(&request.session_id).await?;
+        let mut next_sequence_no = events
+            .iter()
+            .map(|event| event.sequence_no)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let already_recorded = events.iter().any(|event| {
+            event.event_kind == RuntimeEventKind::ApprovalResolved
+                && serde_json::from_str::<ApprovalResolvedPayload>(&event.payload_json)
+                    .is_ok_and(|payload| {
+                        payload.approval_request_id == request.request_id.to_string()
+                    })
+        });
+        if !already_recorded {
+            let mut expired = request.clone();
+            expired.state = zen_agent_domain::ApprovalRequestLifecycle::Expired;
+            self.append_scoped_approval_resolved_event(
+                &expired,
+                &task,
+                &mut next_sequence_no,
+                "approval_expired_fail_closed".to_owned(),
+            )
+            .await?;
+        }
+        let resolution = ApprovalResponseResolution {
+            document_export: false,
+            turn_context: None,
+            approval_request_id: request.request_id.to_string(),
+            tool_call_id: request.tool_call_id.clone(),
+            request_id: String::new(),
+            approval_source: zen_agent_domain::ApprovalSource::ExistingClient,
+            approval_state: "DENIED".to_owned(),
+            effective_scope: zen_agent_domain::ApprovalScope::Once,
+            task,
+            session_id: request.session_id.clone(),
+            requested_action: scoped_compatibility_projection(request).requested_action,
+            resolution_note: "approval_expired_fail_closed".to_owned(),
+            policy_tool_action: None,
+            scoped_process_continuation: None,
+            scoped_output_request_id: None,
+            next_sequence_no,
+        };
+        let _ = now;
+        self.complete_approval_denied(resolution).await?;
+        Ok(true)
     }
 
     async fn finalize_expired_output_request(
@@ -2252,7 +2388,23 @@ impl TaskService {
             if let Some(scoped) = &self.deps.scoped_approvals {
                 scoped.discard_turn(&task.session_id, &task.turn_id)?;
             }
-            if let Some(mut approval) = self
+            // A scoped prompt/policy request is denied on the single authority;
+            // the legacy table is only consulted for genuine historical rows.
+            let scoped_denied = match &self.deps.scoped_approvals {
+                Some(scoped) => scoped
+                    .deny_pending_for_task(&task.task_id, &note, OffsetDateTime::now_utc())
+                    .await?,
+                None => None,
+            };
+            if let Some(denied) = scoped_denied {
+                self.append_scoped_approval_resolved_event(
+                    &denied,
+                    &task,
+                    &mut next_sequence_no,
+                    note.clone(),
+                )
+                .await?;
+            } else if let Some(mut approval) = self
                 .deps
                 .approvals
                 .get_latest_approval_for_task(&task.task_id)

@@ -146,6 +146,17 @@ pub enum ConsumePolicyToolOutcome {
     Rejected { reason_code: String },
 }
 
+/// Outcome of atomically consuming an approved, bindingless explicit
+/// `approval:` prompt. There is no replay input: the prompt authorizes nothing
+/// beyond completing its own task confirmation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConsumePromptOutcome {
+    Consumed,
+    AlreadyConsumed,
+    Expired,
+    Rejected { reason_code: String },
+}
+
 #[derive(Debug, Clone)]
 pub struct DecideScopedApprovalCommand {
     pub request_id: ScopedApprovalRequestId,
@@ -416,6 +427,17 @@ pub trait ApprovalAuthorityStorePort: Send + Sync {
     ) -> Result<ConsumePolicyToolOutcome> {
         Ok(ConsumePolicyToolOutcome::Rejected {
             reason_code: "approval.policy_tool.unsupported".to_owned(),
+        })
+    }
+    /// Consume an approved bindingless explicit `approval:` prompt exactly once.
+    /// Shares the same atomic Once transaction as policy tool consumption but
+    /// carries no replay input and refuses binding-backed requests.
+    async fn consume_prompt_request(
+        &self,
+        _command: zen_agent_domain::ConsumePolicyToolCommand,
+    ) -> Result<ConsumePromptOutcome> {
+        Ok(ConsumePromptOutcome::Rejected {
+            reason_code: "approval.prompt.unsupported".to_owned(),
         })
     }
     async fn list_consumed_policy_tool_requests_without_terminal_call(

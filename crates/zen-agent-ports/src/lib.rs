@@ -86,13 +86,16 @@ pub use approval_authority_store::{
     validate_recovery_candidate_limit, AdvanceExecutionCommand, AdvanceExecutionOutcome,
     ApprovalAuthorityStorePort, ApprovalDecision, BeginExecutionIntentCommand,
     BeginExecutionIntentOutcome, BreakerMutationOutcome, ConsumePolicyToolOutcome,
-    CreateScopedApprovalOutcome, DecideScopedApprovalCommand, DecideScopedApprovalOutcome,
+    ConsumePromptOutcome, CreateScopedApprovalOutcome, DecideScopedApprovalCommand,
+    DecideScopedApprovalOutcome,
     EffectAdmissionOutcome, EffectAdmissionSnapshot, ExecutionAuthority, GrantRevocationOutcome,
     OpenAuditBreakerCommand, PendingBrokeredOutputBinding, RepairAuditBreakerCommand,
     ReusableGrantOutcome, ReusableGrantQuery, RevokeGrantCommand, TransitionScopedRequestCommand,
     TransitionScopedRequestOutcome, MAX_RECOVERY_CANDIDATE_LIMIT,
 };
-pub use approval_request_store::{ApprovalRequestStorePort, ApprovalResolutionAttempt};
+pub use approval_request_store::{
+    ApprovalRequestStorePort, ApprovalResolutionAttempt, LegacyApprovalHistoryReader,
+};
 pub use autonomy_store::AutonomyStorePort;
 pub use background_job_store::{
     BackgroundJobClaimRequest, BackgroundJobCompletionRequest, BackgroundJobFailureRequest,

@@ -26,7 +26,8 @@ use zen_agent_ports::{
     validate_recovery_candidate_limit, AdvanceExecutionCommand, AdvanceExecutionOutcome,
     ApprovalAuthorityStorePort, ApprovalDecision, BeginExecutionIntentCommand,
     BeginExecutionIntentOutcome, BreakerMutationOutcome, ConsumePolicyToolOutcome,
-    CreateScopedApprovalOutcome, DecideScopedApprovalCommand, DecideScopedApprovalOutcome,
+    ConsumePromptOutcome, CreateScopedApprovalOutcome, DecideScopedApprovalCommand,
+    DecideScopedApprovalOutcome,
     EffectAdmissionOutcome, EffectAdmissionSnapshot, GrantRevocationOutcome,
     OpenAuditBreakerCommand, PendingBrokeredOutputBinding, RepairAuditBreakerCommand,
     ReusableGrantOutcome, ReusableGrantQuery, RevokeGrantCommand, TransitionScopedRequestCommand,
@@ -398,6 +399,13 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
         command: zen_agent_domain::ConsumePolicyToolCommand,
     ) -> Result<ConsumePolicyToolOutcome> {
         super::policy_tool_approval_store::consume_policy_tool_request(self, command).await
+    }
+
+    async fn consume_prompt_request(
+        &self,
+        command: zen_agent_domain::ConsumePolicyToolCommand,
+    ) -> Result<ConsumePromptOutcome> {
+        super::policy_tool_approval_store::consume_prompt_request(self, command).await
     }
 
     async fn list_consumed_policy_tool_requests_without_terminal_call(

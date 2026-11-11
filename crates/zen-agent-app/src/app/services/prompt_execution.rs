@@ -361,6 +361,7 @@ impl PromptExecutionEngine {
                     channel_evidence_snapshot: None,
                     prompt_mode: crate::app::core_types::PromptExecutionMode::Normal,
                     approval_source,
+                    ingress: prepared_session.ingress.clone(),
                 },
             }))
         }
@@ -531,6 +532,7 @@ impl PromptExecutionEngine {
                 channel_evidence_snapshot,
                 prompt_mode,
                 approval_source: ApprovalSource::ExistingClient,
+                ingress: crate::session::api::TrustedIngressContext::unclassified(),
             },
         )
         .await
@@ -756,6 +758,7 @@ impl PromptExecutionEngine {
             channel_evidence_snapshot: input.channel_evidence_snapshot,
             prompt_mode: input.prompt_mode,
             approval_source: input.approval_source,
+            ingress: input.ingress,
         })
     }
 

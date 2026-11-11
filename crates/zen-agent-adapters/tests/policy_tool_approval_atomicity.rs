@@ -23,9 +23,10 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalAuthorityStorePort, ApprovalDecision, BeginExecutionIntentCommand,
-    BeginExecutionIntentOutcome, ConsumePolicyToolOutcome, CreateScopedApprovalOutcome,
-    DecideScopedApprovalCommand, DecideScopedApprovalOutcome, ExecutionAuthority,
-    PendingBrokeredOutputBinding, TransitionScopedRequestCommand, TransitionScopedRequestOutcome,
+    BeginExecutionIntentOutcome, ConsumePolicyToolOutcome, ConsumePromptOutcome,
+    CreateScopedApprovalOutcome, DecideScopedApprovalCommand, DecideScopedApprovalOutcome,
+    ExecutionAuthority, PendingBrokeredOutputBinding, TransitionScopedRequestCommand,
+    TransitionScopedRequestOutcome,
 };
 
 struct TestStore {
@@ -876,5 +877,164 @@ async fn current_fenced_upgrade_preserves_existing_authority() -> Result<()> {
     .await
     .is_err());
     drop(reopened);
+    Ok(())
+}
+
+#[tokio::test]
+async fn bindingless_prompt_consume_shares_once_transaction_without_replay_input() -> Result<()> {
+    let harness = TestStore::new().await?;
+    let now = OffsetDateTime::UNIX_EPOCH + Duration::hours(2);
+    let prompt = scoped_request_fixture(
+        "approval.prompt",
+        [RiskClass::Read].into_iter().collect(),
+        ["approval_prompt".to_owned()].into_iter().collect(),
+        now,
+        now + Duration::minutes(10),
+    );
+    harness
+        .store
+        .create_scoped_request(prompt.clone())
+        .await?;
+    let approved = approve(&harness.store, &prompt, now + Duration::seconds(1)).await?;
+
+    // A bindingless prompt consume returns no replay input and flips state Once.
+    let first = harness
+        .store
+        .consume_prompt_request(consume_command(&approved, 0, now + Duration::seconds(2)))
+        .await?;
+    assert!(
+        matches!(first, ConsumePromptOutcome::Consumed),
+        "unexpected prompt consume outcome: {first:?}"
+    );
+    let consumed = observed_state(&harness.store, &approved.request_id).await?;
+    assert_eq!(consumed.state, ApprovalRequestLifecycle::Consumed);
+    let pool = harness.pool().await?;
+    assert_eq!(
+        request_audit_count(&pool, &approved.request_id.to_string(), "CONSUMED").await?,
+        1
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM policy_tool_bindings")
+            .fetch_one(&pool)
+            .await?,
+        0
+    );
+
+    // Re-consuming is idempotent and never appends a second audit record.
+    let second = harness
+        .store
+        .consume_prompt_request(consume_command(&consumed, 0, now + Duration::seconds(3)))
+        .await?;
+    assert!(matches!(second, ConsumePromptOutcome::AlreadyConsumed));
+    assert_eq!(
+        request_audit_count(&pool, &approved.request_id.to_string(), "CONSUMED").await?,
+        1
+    );
+
+    // The generic transition path still refuses to fabricate CONSUMED, even for
+    // a prompt that has not been consumed yet.
+    let fresh = scoped_request_fixture(
+        "approval.prompt",
+        [RiskClass::Read].into_iter().collect(),
+        ["approval_prompt".to_owned()].into_iter().collect(),
+        now,
+        now + Duration::minutes(10),
+    );
+    harness.store.create_scoped_request(fresh.clone()).await?;
+    let approved_fresh = approve(&harness.store, &fresh, now + Duration::seconds(1)).await?;
+    let bypass = harness
+        .store
+        .transition_scoped_request(TransitionScopedRequestCommand {
+            request_id: approved_fresh.request_id.clone(),
+            expected_state: ApprovalRequestLifecycle::Approved,
+            expected_updated_at: approved_fresh.updated_at,
+            next_state: ApprovalRequestLifecycle::Consumed,
+            reason_code: "bypass".to_owned(),
+            now: now + Duration::seconds(4),
+        })
+        .await?;
+    assert!(matches!(
+        bypass,
+        TransitionScopedRequestOutcome::IllegalTransition
+    ));
+    assert_approved_unchanged(&harness.store, &approved_fresh).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn prompt_consume_refuses_binding_backed_or_expired_or_open_gate_requests() -> Result<()> {
+    let harness = TestStore::new().await?;
+    let now = OffsetDateTime::UNIX_EPOCH + Duration::hours(2);
+
+    // A policy request has a binding; the prompt consume path must not bypass it.
+    let (policy, binding) = policy_fixture(now, harness.root());
+    harness
+        .store
+        .create_policy_tool_request(policy.clone(), binding)
+        .await?;
+    let approved_policy = approve(&harness.store, &policy, now + Duration::seconds(1)).await?;
+    let bypass = harness
+        .store
+        .consume_prompt_request(consume_command(
+            &approved_policy,
+            0,
+            now + Duration::seconds(2),
+        ))
+        .await?;
+    assert!(matches!(
+        bypass,
+        ConsumePromptOutcome::Rejected { reason_code }
+            if reason_code == "approval.prompt.binding_present"
+    ));
+    assert_approved_unchanged(&harness.store, &approved_policy).await?;
+
+    // Expired prompts never consume.
+    let expired = scoped_request_fixture(
+        "approval.prompt",
+        [RiskClass::Read].into_iter().collect(),
+        ["approval_prompt".to_owned()].into_iter().collect(),
+        now - Duration::minutes(5),
+        now + Duration::minutes(1),
+    );
+    harness
+        .store
+        .create_scoped_request(expired.clone())
+        .await?;
+    let approved_expired = approve(&harness.store, &expired, now - Duration::minutes(4)).await?;
+    let expired_outcome = harness
+        .store
+        .consume_prompt_request(consume_command(
+            &approved_expired,
+            0,
+            now + Duration::minutes(2),
+        ))
+        .await?;
+    assert!(matches!(expired_outcome, ConsumePromptOutcome::Expired));
+    assert_approved_unchanged(&harness.store, &approved_expired).await?;
+
+    // A stale breaker epoch fails closed without consuming.
+    let live = scoped_request_fixture(
+        "approval.prompt",
+        [RiskClass::Read].into_iter().collect(),
+        ["approval_prompt".to_owned()].into_iter().collect(),
+        now,
+        now + Duration::minutes(10),
+    );
+    harness.store.create_scoped_request(live.clone()).await?;
+    let approved_live = approve(&harness.store, &live, now + Duration::seconds(1)).await?;
+    let gate_closed = harness
+        .store
+        .consume_prompt_request(consume_command(
+            &approved_live,
+            7,
+            now + Duration::seconds(2),
+        ))
+        .await?;
+    assert!(matches!(
+        gate_closed,
+        ConsumePromptOutcome::Rejected { reason_code }
+            if reason_code == "approval.consume.audit_unavailable"
+    ));
+    assert_approved_unchanged(&harness.store, &approved_live).await?;
     Ok(())
 }
