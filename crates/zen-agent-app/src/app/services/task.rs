@@ -1328,6 +1328,18 @@ impl TaskService {
             )
             .await?;
         }
+        // Policy-tool requests emitted a ToolCallRequested when admitted. Close
+        // it with a terminal Denied outcome so the journal has no dangling call;
+        // the binding is only used to build the display action, never to execute.
+        let policy_tool_action = match self.deps.policy_tool_approvals.as_ref() {
+            Some(handoff) => match handoff.get_binding(&request.request_id).await? {
+                Some(binding) => Some(
+                    crate::app::policy_tool_approval_handoff::policy_tool_action(request, &binding)?,
+                ),
+                None => None,
+            },
+            None => None,
+        };
         let resolution = ApprovalResponseResolution {
             document_export: false,
             turn_context: None,
@@ -1341,7 +1353,7 @@ impl TaskService {
             session_id: request.session_id.clone(),
             requested_action: scoped_compatibility_projection(request).requested_action,
             resolution_note: "approval_expired_fail_closed".to_owned(),
-            policy_tool_action: None,
+            policy_tool_action,
             scoped_process_continuation: None,
             scoped_output_request_id: None,
             next_sequence_no,
