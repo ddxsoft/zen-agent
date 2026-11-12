@@ -325,6 +325,8 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
             .filter(|t| t.enabled())
             .and_then(|tracker| {
                 let owner = crate::knowledge::tracking::owner_from_parts(
+                    session.owner_id,
+                    session.project_id,
                     &session.workspace_id,
                     &session.session_id.0.to_string(),
                     &executing_task.task_id.0.to_string(),
@@ -507,6 +509,8 @@ impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture {
             .filter(|t| t.enabled())
         {
             if let Ok(owner) = crate::knowledge::tracking::owner_from_parts(
+                session.owner_id,
+                session.project_id,
                 &session.workspace_id,
                 &session.session_id.0.to_string(),
                 &task.task_id.0.to_string(),

@@ -117,6 +117,6 @@ logout 先清除本地凭据，再在十秒内尝试服务端撤销。若服务�
 T3.2 的集中本地 fixture 证明客户端认证行为；真实飞书授权、系统 keyring 与 HTTPS 部署联调仍留待最终验收。团队业务入口继续受 T4/T5 开放门约束。
 
 
-T4.1 已收口部分资源入口：Session/Task 与保留产物按当前用户授权；Admin 无权读取他人私有内容，Provider 模型切换及通道启停要求当前 Admin。T4.2 已完成 Memory/History 的 owner 查询/引用边界和 Knowledge 的目标项目授权合同；执行与审批的可信身份贯通仍待 T4.3，生产开放仍待 T5。团队未收口的检索/执行 RPC 保持拒绝，不能据此开放生产团队数据。
+T4.1 已收口部分资源入口：Session/Task 与保留产物按当前用户授权；Admin 无权读取他人私有内容，Provider 模型切换及通道启停要求当前 Admin。T4.2 已完成 Memory/History 的 owner 查询/引用边界和 Knowledge 的目标项目授权合同；T4.3 已完成执行、审批与后台续跑的身份贯通和旧无身份活动授权失效，生产开放仍待 T5。团队未收口的检索/执行 RPC 保持拒绝，不能据此开放生产团队数据。
 
 团队模式关闭旧 mobile OIDC 与 HTTP 挂载。若保留已配置的 mobile_http 段，仅使用 access_database_path 指向的既有数据库读取历史资源；旧 identity/member/bindings 文件和旧监听端口不启用。使用 Zen token 访问统一团队 HTTP 服务的 `/api/v1/team/artifacts/:id`、`/api/v1/team/outputs/:id`、`/api/v1/team/document_exports/:id` 及其 `/pdf`、`/pages/:page` 下载路径。无可信 UserId 归属的记录保持不可访问；不从旧 hash 自动认领。

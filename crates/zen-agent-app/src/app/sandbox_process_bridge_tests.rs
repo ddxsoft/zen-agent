@@ -1227,6 +1227,7 @@ async fn internal_bridge_with_real_m3_authority_reaches_one_activation() {
     assert!(matches!(
         store
             .decide_scoped_request(DecideScopedApprovalCommand {
+                trusted_actor: None,
                 request_id,
                 expected_updated_at: approval.updated_at,
                 decision: ApprovalDecision::Approve,

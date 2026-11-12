@@ -23,6 +23,7 @@ pub const REASON_TERMINAL_AUDIT_FAILED: &str = "approval.execution_terminal_audi
 pub const REASON_OUTPUT_APPLY_CONFLICT: &str = "output.apply_conflict";
 
 pub struct CoordinateExecutionRequest {
+    pub trusted_actor: Option<zen_agent_domain::ActorContext>,
     pub authority: ExecutionAuthority,
     pub plan: SandboxExecutionPlan,
     pub exec: SandboxExecRequest,

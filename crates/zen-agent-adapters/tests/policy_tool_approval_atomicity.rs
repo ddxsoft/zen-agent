@@ -295,6 +295,7 @@ async fn approve(
 ) -> Result<ScopedApprovalRequestRecord> {
     match store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trusted_actor: None,
             request_id: request.request_id.clone(),
             expected_updated_at: request.updated_at,
             decision: ApprovalDecision::Approve,
@@ -317,6 +318,7 @@ fn consume_command(
     now: OffsetDateTime,
 ) -> ConsumePolicyToolCommand {
     ConsumePolicyToolCommand {
+        trusted_actor: None,
         request_id: record.request_id.clone(),
         expected_updated_at: record.updated_at,
         expected_breaker_epoch,
@@ -499,6 +501,7 @@ async fn expired_drifted_or_open_gate_never_consumes() -> Result<()> {
     let request_id = approved.request_id.to_string();
 
     let drifted = ConsumePolicyToolCommand {
+        trusted_actor: None,
         expected_updated_at: approved.updated_at - Duration::seconds(1),
         ..consume_command(&approved, 0, now + Duration::seconds(2))
     };
@@ -769,6 +772,7 @@ async fn current_fenced_upgrade_preserves_existing_authority() -> Result<()> {
     let session_approval = match harness
         .store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trusted_actor: None,
             request_id: reusable_request.request_id.clone(),
             expected_updated_at: reusable_request.updated_at,
             decision: ApprovalDecision::Approve,
@@ -795,6 +799,7 @@ async fn current_fenced_upgrade_preserves_existing_authority() -> Result<()> {
     let intent = harness
         .store
         .begin_execution_intent(BeginExecutionIntentCommand {
+            trusted_actor: None,
             authority: ExecutionAuthority::Once {
                 request_id: approved_process.request_id.clone(),
             },
@@ -891,10 +896,7 @@ async fn bindingless_prompt_consume_shares_once_transaction_without_replay_input
         now,
         now + Duration::minutes(10),
     );
-    harness
-        .store
-        .create_scoped_request(prompt.clone())
-        .await?;
+    harness.store.create_scoped_request(prompt.clone()).await?;
     let approved = approve(&harness.store, &prompt, now + Duration::seconds(1)).await?;
 
     // A bindingless prompt consume returns no replay input and flips state Once.
@@ -996,10 +998,7 @@ async fn prompt_consume_refuses_binding_backed_or_expired_or_open_gate_requests(
         now - Duration::minutes(5),
         now + Duration::minutes(1),
     );
-    harness
-        .store
-        .create_scoped_request(expired.clone())
-        .await?;
+    harness.store.create_scoped_request(expired.clone()).await?;
     let approved_expired = approve(&harness.store, &expired, now - Duration::minutes(4)).await?;
     let expired_outcome = harness
         .store

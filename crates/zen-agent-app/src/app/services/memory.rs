@@ -464,7 +464,14 @@ impl MemoryService {
             now,
         );
         let admission = admit_memory_record_write(record);
-        let stored = self.deps.memories.create_memory(admission.record).await?;
+        let stored = if session.owner_id == zen_agent_domain::UserId::local_single_user() {
+            self.deps.memories.create_memory(admission.record).await?
+        } else {
+            self.deps
+                .memories
+                .create_memory_for_owner(&session.owner_id, admission.record)
+                .await?
+        };
         Ok(build_memory_snapshot(stored))
     }
 
@@ -1192,6 +1199,19 @@ impl MemoryRecallToolRuntime for MemoryService {
                 });
             }
         };
+        if let Some(id) = query.session_id.as_ref() {
+            let session = self
+                .deps
+                .sessions
+                .get_memory_session(id)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("team.retrieval.denied"))?;
+            anyhow::ensure!(
+                session.workspace_id == query.workspace_id,
+                "team.retrieval.denied"
+            );
+            query.owner_id = session.owner_id;
+        }
         let caller_limit = input.limit;
         query.limit = MAX_IMPORTANCE_RERANK_CANDIDATES;
         let result = if self.deps.prompt_context.has_semantic_memory() {

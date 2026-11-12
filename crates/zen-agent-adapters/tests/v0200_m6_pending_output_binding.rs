@@ -96,6 +96,7 @@ async fn approved_output_binding_remains_readable_until_apply() -> Result<()> {
     assert!(matches!(
         store
             .decide_scoped_request(DecideScopedApprovalCommand {
+                trusted_actor: None,
                 request_id: request.request_id.clone(),
                 expected_updated_at: request.updated_at,
                 decision: ApprovalDecision::Approve,
@@ -165,6 +166,7 @@ async fn recovery_lists_only_unexpired_pending_or_approved_output_bindings() -> 
         .await?;
     store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trusted_actor: None,
             request_id: approved.request_id.clone(),
             expected_updated_at: approved.updated_at,
             decision: ApprovalDecision::Approve,

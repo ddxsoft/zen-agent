@@ -20,6 +20,30 @@ impl SessionListQuery {
 
 #[async_trait]
 pub trait SessionStorePort: Send + Sync {
+    async fn authorize_execution(
+        &self,
+        task: &zen_agent_domain::TaskRecord,
+        actor: Option<&zen_agent_domain::ActorContext>,
+    ) -> Result<()> {
+        let session = self
+            .get_session(&task.session_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("team.execution.denied"))?;
+        anyhow::ensure!(
+            actor.is_none()
+                && session.owner_id == zen_agent_domain::UserId::local_single_user()
+                && session.workspace_id == task.workspace_id,
+            "team.execution.denied"
+        );
+        Ok(())
+    }
+    async fn restore_execution_actor(
+        &self,
+        _task: &zen_agent_domain::TaskId,
+    ) -> Result<Option<zen_agent_domain::ActorContext>> {
+        anyhow::bail!("team.execution.unavailable")
+    }
+
     async fn get_session_for_owner(
         &self,
         _owner: &zen_agent_domain::UserId,

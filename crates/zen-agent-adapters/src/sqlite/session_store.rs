@@ -13,6 +13,20 @@ use super::SqliteRuntimeStateStore;
 
 #[async_trait]
 impl SessionStorePort for SqliteRuntimeStateStore {
+    async fn authorize_execution(
+        &self,
+        task: &zen_agent_domain::TaskRecord,
+        actor: Option<&zen_agent_domain::ActorContext>,
+    ) -> Result<()> {
+        super::team_execution::authorize_task(&mut *self.pool.acquire().await?, task, actor).await
+    }
+    async fn restore_execution_actor(
+        &self,
+        task: &zen_agent_domain::TaskId,
+    ) -> Result<Option<zen_agent_domain::ActorContext>> {
+        super::team_execution::restore_actor(&self.pool, task).await
+    }
+
     async fn get_session_for_owner(
         &self,
         owner: &zen_agent_domain::UserId,

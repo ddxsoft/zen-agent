@@ -117,6 +117,34 @@ use super::admission_gate::{
 };
 
 impl ToolService {
+    pub(super) async fn authorize_execution_context(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        task: &zen_agent_domain::TaskRecord,
+        turn: Option<&TurnExecutionContext>,
+    ) -> Result<()> {
+        self.deps
+            .sessions
+            .authorize_execution(task, turn.and_then(TurnExecutionContext::actor))
+            .await?;
+        let canonical = self
+            .deps
+            .sessions
+            .get_session(&task.session_id)
+            .await?
+            .ok_or_else(|| anyhow!("team.execution.denied"))?;
+        anyhow::ensure!(
+            session.session_id == canonical.session_id
+                && session.owner_id == canonical.owner_id
+                && session.project_id == canonical.project_id
+                && session.workspace_id == canonical.workspace_id
+                && session.authorization_root == canonical.authorization_root
+                && session.working_directory == canonical.working_directory,
+            "team.execution.scope_mismatch"
+        );
+        Ok(())
+    }
+
     pub(crate) async fn execute_model_requested_tool_call(
         &self,
         input: ExecuteToolCallInput,
@@ -206,6 +234,8 @@ impl ToolService {
         scoped_process_continuation: Option<PreparedSandboxContinuation>,
         web_approval_binding: Option<crate::retrieval::admission::WebApprovalBinding>,
     ) -> Result<RegisteredToolExecutionResult> {
+        self.authorize_execution_context(&session, &executing_task, turn_context.as_ref())
+            .await?;
         let _tool_phase = match &turn_context {
             Some(context) => Some(context.enter_phase(TurnPhase::Tool)?),
             None => None,

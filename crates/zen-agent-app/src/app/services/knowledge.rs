@@ -363,13 +363,21 @@ impl KnowledgeService {
         let deadline = search_deadline(deadline, started, 5000, zenkb_only, qwen_budget_enabled());
         tokio::time::timeout(tool_remaining(deadline)?, async {
             // Empty selection must not let the coordinator reselect unsupported backends.
-            let scope = KnowledgeRequestScope::from_trusted_context(
-                scope.workspace_id().clone(),
-                scope.authorization_root().to_path_buf(),
-                scope.session_id().cloned(),
-                KnowledgeRequestOrigin::Prompt,
-                selected.clone(),
-            )
+            let scope = if let Some(owner) = scope.retrieval_owner() {
+                KnowledgeRequestScope::from_team_context(
+                    owner.clone(),
+                    scope.authorization_root().to_path_buf(),
+                    selected.clone(),
+                )
+            } else {
+                KnowledgeRequestScope::from_trusted_context(
+                    scope.workspace_id().clone(),
+                    scope.authorization_root().to_path_buf(),
+                    scope.session_id().cloned(),
+                    KnowledgeRequestOrigin::Prompt,
+                    selected.clone(),
+                )
+            }
             .map_err(|_| tool_error("knowledge.scope_denied"))?;
             self.search_in_scope(
                 scope,
@@ -1292,6 +1300,24 @@ impl KnowledgeService {
                     KnowledgeReasonCode::BackendNotFound,
                 )
             })?;
+        if session.owner_id != zen_agent_domain::UserId::local_single_user() {
+            let owner = crate::knowledge::tracking::owner_from_parts(
+                session.owner_id,
+                session.project_id,
+                &session.workspace_id,
+                &session.session_id.0.to_string(),
+                "knowledge",
+                "knowledge",
+                &session.authorization_root,
+            )
+            .map_err(|_| service_error(KnowledgeServiceErrorKind::InvalidArgument))?;
+            return KnowledgeRequestScope::from_team_context(
+                owner,
+                session.authorization_root,
+                self.deps.allowed_backend_ids.iter().cloned(),
+            )
+            .map_err(|_| service_error(KnowledgeServiceErrorKind::InvalidArgument));
+        }
         KnowledgeRequestScope::from_trusted_context(
             WorkspaceId(session.workspace_id),
             session.authorization_root,

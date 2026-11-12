@@ -53,6 +53,8 @@ pub(crate) fn text_digest(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 pub(crate) fn owner_from_parts(
+    user_id: zen_agent_domain::UserId,
+    project_id: Option<zen_agent_domain::ProjectId>,
     workspace: &str,
     session: &str,
     task: &str,
@@ -60,8 +62,8 @@ pub(crate) fn owner_from_parts(
     root: &std::path::Path,
 ) -> Result<RetrievalOwner> {
     let owner = RetrievalOwner {
-        user_id: zen_agent_domain::UserId::local_single_user(),
-        project_id: None,
+        user_id,
+        project_id,
         workspace_id: workspace.into(),
         session_id: SessionId(uuid::Uuid::parse_str(session)?),
         task_id: task.into(),

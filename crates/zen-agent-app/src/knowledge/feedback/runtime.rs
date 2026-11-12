@@ -75,6 +75,8 @@ impl RuntimeKnowledgeFeedbackDeps {
             .retained_search_owner(&current.session_id, &input.search_id)
             .await?;
         let expected = super::tracking::owner_from_parts(
+            current.owner_id,
+            current.project_id,
             &current.workspace_id,
             session,
             &owner.task_id,
@@ -85,6 +87,8 @@ impl RuntimeKnowledgeFeedbackDeps {
         // Recheck current restriction immediately before the explicit write.
         let latest = self.session(sessions, session, ingress).await?;
         let latest_owner = super::tracking::owner_from_parts(
+            latest.owner_id,
+            latest.project_id,
             &latest.workspace_id,
             session,
             &owner.task_id,
@@ -103,6 +107,8 @@ impl RuntimeKnowledgeFeedbackDeps {
     ) -> Result<KnowledgeUsageReport> {
         let current = self.session(sessions, session, ingress).await?;
         let owner = super::tracking::owner_from_parts(
+            current.owner_id,
+            current.project_id,
             &current.workspace_id,
             session,
             "operator",

@@ -70,6 +70,7 @@ pub(crate) fn fixture() -> BrokeredOutputApplyRequest {
     })
     .unwrap();
     BrokeredOutputApplyRequest {
+        trusted_actor: None,
         authority: ExecutionAuthority::Once {
             request_id: ScopedApprovalRequestId::new(),
         },
@@ -370,6 +371,7 @@ async fn approved_store(
     assert!(matches!(
         store
             .decide_scoped_request(DecideScopedApprovalCommand {
+                trusted_actor: None,
                 request_id: request_id.clone(),
                 expected_updated_at: approval.updated_at,
                 decision: ApprovalDecision::Approve,

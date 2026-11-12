@@ -198,8 +198,22 @@ impl PolicyToolApprovalHandoff {
         note: String,
         now: OffsetDateTime,
     ) -> Result<zen_agent_ports::DecideScopedApprovalOutcome> {
+        self.decide_for_actor(None, record, decision, selected_scope, actor, note, now)
+            .await
+    }
+    pub(crate) async fn decide_for_actor(
+        &self,
+        trusted_actor: Option<zen_agent_domain::ActorContext>,
+        record: &ScopedApprovalRequestRecord,
+        decision: zen_agent_ports::ApprovalDecision,
+        selected_scope: ApprovalScope,
+        actor: String,
+        note: String,
+        now: OffsetDateTime,
+    ) -> Result<zen_agent_ports::DecideScopedApprovalOutcome> {
         self.authority
             .decide_scoped_request(zen_agent_ports::DecideScopedApprovalCommand {
+                trusted_actor,
                 request_id: record.request_id.clone(),
                 expected_updated_at: record.updated_at,
                 decision,
@@ -218,9 +232,20 @@ impl PolicyToolApprovalHandoff {
         expected_updated_at: OffsetDateTime,
         now: OffsetDateTime,
     ) -> Result<ConsumePolicyToolOutcome> {
+        self.consume_for_actor(None, request_id, expected_updated_at, now)
+            .await
+    }
+    pub(crate) async fn consume_for_actor(
+        &self,
+        trusted_actor: Option<zen_agent_domain::ActorContext>,
+        request_id: &ScopedApprovalRequestId,
+        expected_updated_at: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<ConsumePolicyToolOutcome> {
         let expected_breaker_epoch = self.current_breaker_epoch().await?;
         self.authority
             .consume_policy_tool_request(ConsumePolicyToolCommand {
+                trusted_actor,
                 request_id: request_id.clone(),
                 expected_updated_at,
                 expected_breaker_epoch,

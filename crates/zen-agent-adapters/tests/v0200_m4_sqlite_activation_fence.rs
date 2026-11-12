@@ -113,6 +113,7 @@ async fn create_prepared_once(
     ));
     let approved = match store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trusted_actor: None,
             request_id: request.request_id.clone(),
             expected_updated_at: request.updated_at,
             decision: ApprovalDecision::Approve,
@@ -129,6 +130,7 @@ async fn create_prepared_once(
     };
     let intent = match store
         .begin_execution_intent(BeginExecutionIntentCommand {
+            trusted_actor: None,
             authority: ExecutionAuthority::Once {
                 request_id: approved.request_id.clone(),
             },

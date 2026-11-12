@@ -451,6 +451,18 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
             .execute(&mut *connection)
             .await?;
         let result = async {
+            super::team_execution::authorize_approval(
+                &mut *connection,
+                &command.request_id,
+                command.trusted_actor.as_ref(),
+            )
+            .await?;
+            if command.trusted_actor.is_some() {
+                anyhow::ensure!(
+                    command.selected_scope == ApprovalScope::Once,
+                    "team.approval.once_required"
+                );
+            }
             let Some(row) =
                 sqlx::query("SELECT * FROM scoped_approval_requests_v1 WHERE request_id = ?")
                     .bind(command.request_id.to_string())
@@ -530,7 +542,13 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
                 &current.request_id,
                 next_state,
                 effective_scope,
-                Some(&command.actor),
+                Some(
+                    &command
+                        .trusted_actor
+                        .as_ref()
+                        .map(|actor| actor.user_id().0.to_string())
+                        .unwrap_or_else(|| command.actor.clone()),
+                ),
                 Some(&command.note),
                 command.now,
             )
@@ -763,6 +781,10 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
             .execute(&mut *connection)
             .await?;
         let result = async {
+            let (request_id, _) = execution_authority_ids(&command.authority);
+            super::team_execution::authorize_approval(&mut connection, request_id, command.trusted_actor.as_ref()).await?;
+            anyhow::ensure!(command.trusted_actor.is_none() || matches!(command.authority, zen_agent_ports::ExecutionAuthority::Once { .. }), "team.approval.once_required");
+
             let metadata = sqlx::query("SELECT schema_revision, runtime_epoch, migration_state FROM approval_authority_metadata_v1 WHERE singleton=1")
                 .fetch_optional(&mut *connection).await?;
             let Some(metadata) = metadata else {
@@ -1331,7 +1353,9 @@ pub(super) async fn consume_scoped_once(
     now: OffsetDateTime,
     ttl_policy: &ApprovalTtlPolicy,
     require_policy_binding: bool,
+    trusted_actor: Option<&zen_agent_domain::ActorContext>,
 ) -> Result<ScopedOnceConsumeOutcome> {
+    super::team_execution::authorize_approval(&mut **connection, request_id, trusted_actor).await?;
     let Some(row) = sqlx::query("SELECT * FROM scoped_approval_requests_v1 WHERE request_id = ?")
         .bind(request_id.to_string())
         .fetch_optional(&mut **connection)
@@ -1702,6 +1726,11 @@ pub(super) async fn insert_request(
     connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
     request: &ScopedApprovalRequestRecord,
 ) -> Result<()> {
+    // Legacy standalone fixtures may lack sessions; a known team session must have
+    // an exact, persisted Task parent. Never downgrade that session to local trust.
+    let valid: bool = sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM sessions s WHERE s.session_id=?1 AND s.owner_id!='00000000-0000-0000-0000-000000000000' AND NOT EXISTS(SELECT 1 FROM tasks t JOIN team_users u ON u.user_id=t.owner_id WHERE t.task_id=?2 AND t.session_id=s.session_id AND t.turn_id=?3 AND t.owner_id=s.owner_id AND t.project_id IS s.project_id AND t.workspace_id=s.workspace_id AND u.enabled=1 AND (t.project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=t.project_id AND p.enabled=1 AND m.user_id=t.owner_id))))")
+        .bind(request.session_id.0.to_string()).bind(request.task_id.0.to_string()).bind(&request.turn_id).fetch_one(&mut **connection).await?;
+    anyhow::ensure!(valid, "team.approval.task_required");
     sqlx::query(
         r#"INSERT INTO scoped_approval_requests_v1(
             request_id, requested_execution_id, task_id, session_id, turn_id, tool_call_id,
@@ -1709,8 +1738,8 @@ pub(super) async fn insert_request(
             risk_classes_json, reason_codes_json, redacted_summary_json, backend_kind,
             execution_plan_digest, candidate_grant_scope_digest, candidate_grant_scope_json,
             requested_scope, legal_scopes_json, effective_scope, policy_revision,
-            lifecycle_state, expires_at, decision_actor, decision_note, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+            lifecycle_state, expires_at, decision_actor, decision_note, created_at, updated_at,owner_id,project_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,COALESCE((SELECT owner_id FROM tasks WHERE task_id=?),'00000000-0000-0000-0000-000000000000'),(SELECT project_id FROM tasks WHERE task_id=?))"#,
     )
     .bind(request.request_id.to_string())
     .bind(request.requested_execution_id.to_string())
@@ -1744,6 +1773,8 @@ pub(super) async fn insert_request(
     .bind(request.decision_note.as_deref())
     .bind(format_timestamp(request.created_at)?)
     .bind(format_timestamp(request.updated_at)?)
+    .bind(request.task_id.0.to_string())
+    .bind(request.task_id.0.to_string())
     .execute(&mut **connection)
     .await?;
     Ok(())

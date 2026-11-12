@@ -96,6 +96,7 @@ impl PolicyToolReplayInput {
 
 #[derive(Debug, Clone)]
 pub struct ConsumePolicyToolCommand {
+    pub trusted_actor: Option<crate::ActorContext>,
     pub request_id: ScopedApprovalRequestId,
     pub expected_updated_at: OffsetDateTime,
     pub expected_breaker_epoch: u64,

@@ -194,6 +194,7 @@ pub(crate) struct PreparedSubmitPromptContextOutcome {
 
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedSubmitForSessionInput {
+    pub ingress: crate::session::api::TrustedIngressContext,
     pub session: SessionRecord,
     pub prompt_text: String,
     pub skill_resolution: SkillAttachmentResolution,
@@ -529,6 +530,7 @@ pub(crate) struct ApprovedOutputContinuation {
 
 #[derive(Debug, Clone)]
 pub(crate) struct PromptContextSourceRequest {
+    pub owner_id: zen_agent_domain::UserId,
     pub knowledge_deadline: time::OffsetDateTime,
     pub knowledge_cancellation: tokio_util::sync::CancellationToken,
     pub workspace_id: String,

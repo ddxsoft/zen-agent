@@ -207,6 +207,7 @@ async fn approve_once(
     store.create_scoped_request(request.clone()).await?;
     let outcome = store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trusted_actor: None,
             request_id: request.request_id.clone(),
             expected_updated_at: request.updated_at,
             decision: ApprovalDecision::Approve,
@@ -236,6 +237,7 @@ async fn approve_reusable(
     store.create_scoped_request(request.clone()).await?;
     let approved = match store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trusted_actor: None,
             request_id: request.request_id,
             expected_updated_at: request.updated_at,
             decision: ApprovalDecision::Approve,
@@ -269,6 +271,7 @@ fn begin_once_command(
     plan_digest: SecurityDigest,
 ) -> BeginExecutionIntentCommand {
     BeginExecutionIntentCommand {
+        trusted_actor: None,
         authority: ExecutionAuthority::Once {
             request_id: request.request_id.clone(),
         },
@@ -295,6 +298,7 @@ fn begin_reusable_command(
     nonce: &str,
 ) -> BeginExecutionIntentCommand {
     BeginExecutionIntentCommand {
+        trusted_actor: None,
         authority: ExecutionAuthority::Reusable {
             request_id: request.request_id.clone(),
             grant_id,
@@ -323,6 +327,7 @@ async fn explicit_once_does_not_silently_issue_requested_session_grant() -> Resu
     store.create_scoped_request(request.clone()).await?;
     let outcome = store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trusted_actor: None,
             request_id: request.request_id.clone(),
             expected_updated_at: request.updated_at,
             decision: ApprovalDecision::Approve,
@@ -534,6 +539,7 @@ async fn once_default_can_offer_one_candidate_but_not_a_third_scope() -> Result<
     request.requested_scope = ApprovalScope::Once;
     store.create_scoped_request(request.clone()).await?;
     let command = DecideScopedApprovalCommand {
+        trusted_actor: None,
         request_id: request.request_id.clone(),
         expected_updated_at: request.updated_at,
         decision: ApprovalDecision::Approve,
@@ -584,6 +590,7 @@ async fn once_rejects_reusable_coverage_and_missing_candidate_selection() -> Res
     assert!(matches!(
         store
             .decide_scoped_request(DecideScopedApprovalCommand {
+                trusted_actor: None,
                 request_id: pending.request_id.clone(),
                 expected_updated_at: pending.updated_at,
                 decision: ApprovalDecision::Approve,
@@ -856,6 +863,7 @@ async fn exact_rule_selection_uses_only_the_offered_normalized_action() -> Resul
     store.create_scoped_request(request.clone()).await?;
     let approved = match store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trusted_actor: None,
             request_id: request.request_id,
             expected_updated_at: request.updated_at,
             decision: ApprovalDecision::Approve,

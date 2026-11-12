@@ -3,6 +3,7 @@
 /// provenance, not user authentication.
 #[derive(Debug, Clone)]
 pub struct TrustedIngressContext {
+    actor: Option<zen_agent_domain::ActorContext>,
     origin: Option<zen_agent_domain::ExecutionOrigin>,
     local_reusable: bool,
     acp_ack: bool,
@@ -12,6 +13,20 @@ pub struct TrustedIngressContext {
 }
 
 impl TrustedIngressContext {
+    pub fn with_actor(mut self, actor: zen_agent_domain::ActorContext) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            actor.user_id() != zen_agent_domain::UserId::local_single_user()
+                && actor.on_behalf_of().is_none(),
+            "team.execution.denied"
+        );
+        self.actor = Some(actor);
+        self.local_reusable = false;
+        Ok(self)
+    }
+    pub fn actor(&self) -> Option<&zen_agent_domain::ActorContext> {
+        self.actor.as_ref()
+    }
+
     pub fn local_loopback_control_plane(
         listener: std::net::SocketAddr,
         observed_peer: Option<std::net::SocketAddr>,
@@ -22,6 +37,7 @@ impl TrustedIngressContext {
             anyhow::bail!("approval.ingress.local_provenance_required");
         }
         Ok(Self {
+            actor: None,
             origin: Some(zen_agent_domain::ExecutionOrigin::LocalInteractive),
             local_reusable: true,
             acp_ack: false,
@@ -47,6 +63,7 @@ impl TrustedIngressContext {
 
     fn restricted(origin: zen_agent_domain::ExecutionOrigin) -> Self {
         Self {
+            actor: None,
             origin: Some(origin),
             local_reusable: false,
             acp_ack: origin == zen_agent_domain::ExecutionOrigin::Acp,
@@ -59,6 +76,7 @@ impl TrustedIngressContext {
     }
     pub fn unclassified_control_plane() -> Self {
         Self {
+            actor: None,
             origin: None,
             local_reusable: false,
             acp_ack: false,
@@ -100,6 +118,7 @@ impl TrustedIngressContext {
     ) -> Self {
         match restriction {
             zen_agent_domain::SessionAuthorityRestriction::LocalCapable => Self {
+                actor: None,
                 origin: Some(zen_agent_domain::ExecutionOrigin::LocalInteractive),
                 local_reusable: true,
                 acp_ack: false,

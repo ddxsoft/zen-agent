@@ -56,6 +56,8 @@ async fn actual_runtime_chain_records_fetch_consumption_and_persisted_final_cita
 
 fn owner() -> RetrievalOwner {
     tracking::owner_from_parts(
+        zen_agent_domain::UserId::local_single_user(),
+        None,
         "workspace_a",
         &uuid::Uuid::new_v4().to_string(),
         "task_a",

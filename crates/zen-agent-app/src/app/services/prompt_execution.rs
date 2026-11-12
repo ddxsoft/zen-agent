@@ -380,6 +380,7 @@ impl PromptExecutionEngine {
         input: PreparedSubmitForSessionInput,
     ) -> Result<crate::session::api::SubmitPromptResult> {
         let PreparedSubmitForSessionInput {
+            ingress,
             session,
             prompt_text,
             skill_resolution,
@@ -388,6 +389,17 @@ impl PromptExecutionEngine {
             prompt_mode,
             reserved_task_id,
         } = input;
+        let prepared_session = executor
+            .prepare_submit_session(PreparedSubmitSessionInput {
+                session_id: session.session_id.0.to_string(),
+                ingress,
+            })
+            .await?;
+        anyhow::ensure!(
+            prepared_session.session == session,
+            "team.execution.session_mismatch"
+        );
+        let ingress = prepared_session.ingress;
         let prompt_context = executor
             .load_submit_prompt_context(PreparedSubmitPromptContextInput {
                 allow_llm_compaction: true,
@@ -413,6 +425,9 @@ impl PromptExecutionEngine {
                 &planned_task.task_id,
             )?)
         };
+        if let Some(context) = turn_context.as_ref() {
+            context.bind_history_ingress(&session, &ingress).await;
+        }
         let mut next_sequence_no = prompt_context.latest_sequence_no + 1;
         let evidence = match executor
             .record_submit_evidence(PreparedSubmitEvidenceInput {
@@ -532,7 +547,7 @@ impl PromptExecutionEngine {
                 channel_evidence_snapshot,
                 prompt_mode,
                 approval_source: ApprovalSource::ExistingClient,
-                ingress: crate::session::api::TrustedIngressContext::unclassified(),
+                ingress,
             },
         )
         .await

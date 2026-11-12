@@ -292,6 +292,29 @@ impl SessionService {
         session_id: &SessionId,
         ingress: crate::session::api::TrustedIngressContext,
     ) -> Result<crate::session::api::TrustedIngressContext> {
+        let session = self
+            .deps
+            .sessions
+            .get_session(session_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("team.execution.denied"))?;
+        if session.owner_id != zen_agent_domain::UserId::local_single_user() {
+            let actor = ingress
+                .actor()
+                .ok_or_else(|| anyhow::anyhow!("team.execution.actor_required"))?;
+            anyhow::ensure!(
+                actor.on_behalf_of().is_none()
+                    && self
+                        .deps
+                        .sessions
+                        .get_session_for_owner(&actor.user_id(), session_id)
+                        .await?
+                        .is_some(),
+                "team.execution.denied"
+            );
+        } else {
+            anyhow::ensure!(ingress.actor().is_none(), "team.execution.denied");
+        }
         let restriction = match ingress.origin() {
             Some(origin) if origin != zen_agent_domain::ExecutionOrigin::LocalInteractive => {
                 self.deps

@@ -5449,6 +5449,7 @@ impl RuntimeArchitecture {
             .map(|goal| goal.goal_id.0.to_string());
         let prompt_context_source_result = self
             .load_prompt_context(PromptContextSourceRequest {
+                owner_id: session.owner_id,
                 knowledge_deadline,
                 knowledge_cancellation,
                 workspace_id: session.workspace_id.clone(),

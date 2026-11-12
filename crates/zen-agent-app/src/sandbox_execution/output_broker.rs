@@ -16,6 +16,7 @@ use super::contracts::{
 };
 
 pub struct BrokeredOutputApplyRequest {
+    pub trusted_actor: Option<zen_agent_domain::ActorContext>,
     pub authority: ExecutionAuthority,
     pub execution_id: ExecutionIdentity,
     pub plan: BrokeredOutputApplyPlan,
@@ -125,6 +126,7 @@ pub(crate) struct BrokeredOutputApprovalContext {
 #[derive(Clone)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct PreparedBrokeredOutputApproval {
+    pub trusted_actor: Option<zen_agent_domain::ActorContext>,
     pub execution_id: ExecutionIdentity,
     pub candidate: BrokeredOutputCandidateEvidence,
     pub plan: BrokeredOutputApplyPlan,
@@ -147,6 +149,7 @@ impl PreparedBrokeredOutputApproval {
         reusable: bool,
     ) -> BrokeredOutputApplyRequest {
         BrokeredOutputApplyRequest {
+            trusted_actor: self.trusted_actor,
             authority,
             execution_id: self.execution_id,
             plan: self.plan,
@@ -262,6 +265,7 @@ pub(crate) async fn prepare_brokered_output_approval(
         normalized_action_digest: None,
     };
     Ok(PreparedBrokeredOutputApproval {
+        trusted_actor: None,
         execution_id,
         candidate,
         plan,

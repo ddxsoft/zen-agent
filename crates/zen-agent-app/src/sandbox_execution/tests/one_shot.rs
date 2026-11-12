@@ -1044,6 +1044,7 @@ async fn reconstructed_coordinator_with_real_sqlite_duplicate_start_never_activa
     assert!(matches!(
         store
             .decide_scoped_request(DecideScopedApprovalCommand {
+                trusted_actor: None,
                 request_id: request_id.clone(),
                 expected_updated_at: approval.updated_at,
                 decision: ApprovalDecision::Approve,
@@ -1059,6 +1060,7 @@ async fn reconstructed_coordinator_with_real_sqlite_duplicate_start_never_activa
     ));
     let intent = match store
         .begin_execution_intent(BeginExecutionIntentCommand {
+            trusted_actor: None,
             authority: fixture.request.authority.clone(),
             execution_id: fixture.request.plan.execution_id().clone(),
             effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,

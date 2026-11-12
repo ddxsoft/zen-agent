@@ -272,6 +272,7 @@ impl DocumentExecutionRuntime {
                     .revalidate(&self.registration, &current)
                     .map_err(|_| setup_needed())?;
                 let request = CoordinateExecutionRequest {
+                    trusted_actor: None,
                     authority: continuation.authority().clone(),
                     plan: continuation.plan().as_ref().clone(),
                     exec: continuation.exec().clone(),

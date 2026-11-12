@@ -73,6 +73,8 @@ struct ActiveTurnEntry {
     terminal_notify: Notify,
     quarantined: AtomicBool,
     request_results: Mutex<HashMap<String, CancelTurnResult>>,
+    actor: OnceLock<zen_agent_domain::ActorContext>,
+    project_id: OnceLock<Option<zen_agent_domain::ProjectId>>,
     history_grant: OnceLock<crate::history::access::HistoryTurnGrant>,
     history_references: Mutex<Vec<crate::history::references::HistoryReferenceStore>>,
 }
@@ -148,6 +150,15 @@ impl TurnExecutionContext {
         session: &zen_agent_domain::SessionRecord,
         ingress: &crate::session::api::TrustedIngressContext,
     ) {
+        if self.session_id() != session.session_id.0.to_string() {
+            return;
+        }
+        if let Some(actor) = ingress.actor() {
+            if actor.user_id() == session.owner_id {
+                let _ = self.entry.actor.set(actor.clone());
+                let _ = self.entry.project_id.set(session.project_id);
+            }
+        }
         // An unavailable filesystem root hides history; it must not take down
         // the prompt path when history is disabled or unconfigured.
         if let Ok(grant) =
@@ -157,6 +168,12 @@ impl TurnExecutionContext {
         }
     }
 
+    pub(crate) fn project_id(&self) -> Option<zen_agent_domain::ProjectId> {
+        self.entry.project_id.get().copied().flatten()
+    }
+    pub(crate) fn actor(&self) -> Option<&zen_agent_domain::ActorContext> {
+        self.entry.actor.get()
+    }
     pub(crate) fn history_grant(&self) -> Option<&crate::history::access::HistoryTurnGrant> {
         self.entry.history_grant.get()
     }
@@ -388,6 +405,8 @@ impl TurnCancellationRegistry {
             terminal_notify: Notify::new(),
             quarantined: AtomicBool::new(false),
             request_results: Mutex::new(HashMap::new()),
+            actor: OnceLock::new(),
+            project_id: OnceLock::new(),
             history_grant: OnceLock::new(),
             history_references: Mutex::new(Vec::new()),
         });

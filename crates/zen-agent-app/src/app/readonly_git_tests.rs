@@ -407,6 +407,7 @@ async fn readonly_git_approved_continuation_keeps_view_until_execution_cleanup()
     assert!(matches!(
         store
             .decide_scoped_request(DecideScopedApprovalCommand {
+                trusted_actor: None,
                 request_id: record.request_id,
                 expected_updated_at: record.updated_at,
                 decision: ApprovalDecision::Approve,

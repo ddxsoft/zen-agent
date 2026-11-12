@@ -10,6 +10,7 @@ mod history;
 mod hook;
 mod knowledge;
 pub mod team_auth;
+pub mod team_execution;
 pub mod team_iam;
 pub mod team_resources;
 pub mod team_retrieval;

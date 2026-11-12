@@ -221,3 +221,32 @@
 红灯为新集中 fixture 缺失 team_retrieval 模块；实施过程中按实际错误修正新增字段导入/导出、运行时构造返回类型、Memory owner 列的 schema 安装顺序，以及 fixture 的本地入口证据。自审又修正团队 Memory 插入时的 owner 原子落库，新增断言确认没有全局 USER 修订；仅回归受影响的集中 fixture，History grant 用例通过后未重跑。未跑全工作区、历史完整目标、真实外部知识库、飞书真机或压力测试。Knowledge fixture 使用受控原生 source-scope 后端；ZenKB 真实网络和服务端 ACL 不属于本次离线验证证据。
 
 按 requesting-code-review / verification-before-completion 自审了 SQL 过滤位置、模型输入边界、分区/游标/引用缓存和撤权重查；按用户要求不使用子代理。使用 finishing-a-development-branch 保留 `v0.23-m1` 分支，不合并/推送；临时测试文件不进入提交。
+
+
+## T4.3（Task、工具、审批与后台续跑身份，2026-11-13）
+
+本项完成后为 9/10；下一步 T5。沿用当前 v0.23-m1 分支；团队执行/检索 RPC 门禁和 data_ready=false 保持，不能以本项完成作为生产开放证据。
+
+### 实现与授权边界
+
+- TrustedIngressContext 携带不可从协议反序列化的 ActorContext，turn 保存经 Session 绑定的 actor/project。飞书重新解析当前启用用户并将身份传入 prepared-submit；普通与 prepared-submit 均经过 Session owner 授权。with_actor 不授予可复用审批能力；origin、loopback 和审计 actor 字符串不充当用户认证。
+- Task、background_jobs、既有 scoped_approval_requests_v1 保存 owner_id/project_id。Task 和后台记录从固定父记录原子继承，归属/Session/workspace/turn 不可重派；审批插入从规范 Task 取得归属，已知团队 Session 缺少匹配 Task 时拒绝。本项不新增审批账本或协议 owner 字段。
+- 工具在策略准入和实际执行前检查持久 Task、当前 enabled 用户与目标项目成员关系，Session 路径和工作目录必须与持久记录一致。普通 owner 不能操作他人 Task；Admin 没有私有工具、审批代签或跨 owner 消费例外。
+- 审批决策、policy-tool/prompt Once 消费、沙箱进程/输出写回的执行意图在原有 SQLite 写事务内校验可信 actor 与请求 owner/session/turn/项目，再沿用现有 sealed input、操作摘要、scope、TTL、breaker 和一次消费条件。团队决策限定 Once；审计 actor 记可信 UserId。审批后续跑保留 turn actor，并在新受保护操作前重查权限。
+- 调度从持久 Task 恢复当前用户身份；后台记录 owner/project 与 Task/Session 固定关联，执行准入重新检查项目成员及用户状态。payload 若含 workspace/session，必须与所属 Task 相符；无权按 PolicyBlocked 失败，不构造本地可信身份继续执行。不扩建主动撤权广播、配额或 M3 R4 路由。
+- 旧 owner 缺失的 Pending/Approved 直接转为既有 STALE 状态并写入原审批审计流，不为其回填 owner；Consumed 保留。Task/后台可从规范父记录继承归属。普通 SQLite、authority-first 内存连接及 fenced 迁移安装顺序兼容；authority-only staging 不凭空创建运行时身份。
+- prompt/on-demand 记忆召回和会话记忆写入使用 Session owner；Knowledge 搜索保留目标项目 scope，缩小 backend 列表时不丢团队身份；工具/模型反馈跟踪携带 owner/project。保留 History 与显式反馈既有 ingress 限制，不由本步开放 remote origin。
+
+### 必要验证与停止条件
+
+沿用 E 盘 .dsh-target 和 .dsh-tmp、debug=0、incremental=0、单编译任务。
+
+| 命令 | 实际结果 |
+| :--- | :--- |
+| `cargo test -p zen-agent-app --test team_approval_authorization -q -j1` | 1 passed。一个真实 SQLite fixture 覆盖无可信 actor/伪造审计 actor、跨 owner/Admin 决策与消费、沙箱独立准入拒绝、同 owner 工具准入和 Once 消费/防重放、停用用户、目标项目撤权及恢复、后台持久身份和执行准入、旧 Pending/Approved 失效及 Consumed 保留；同时检查普通/内存/fenced 初始化。日志 .dsh-tmp/t43-final.log。 |
+| `cargo test -p zen-agent-adapters --test policy_tool_approval_atomicity concurrent_consume_returns_binding_to_exactly_one_caller -q -j1` | 1 passed、8 filtered。消费事务改动仅定向回归并发 Once：只有一名调用者获得 sealed replay input。日志 .dsh-tmp/t43-once.log。 |
+| `git -c core.safecrlf=false diff --check` | exit 0。 |
+
+红灯确认新 fixture 缺少 team_execution 模块。实施中按实际编译错误修正 fixture 参数、命令载体构造和租约 token；自审补齐独立沙箱事务、后台 payload/工具 Session 固定范围及 schema 安装顺序后，仅重跑受影响集中目标。其余历史 fixture 只同步新增非协议字段，未运行全工作区、完整 M0、History 全量、飞书真机、外部模型/知识库、Docker 或压力测试。
+
+按 requesting-code-review / verification-before-completion 完成自审；遵循用户要求不使用子代理、不合并或推送。.dsh-tmp 为既有未跟踪目录，不进入提交。T5 仍需核查真实存量归属完整性与开放门。

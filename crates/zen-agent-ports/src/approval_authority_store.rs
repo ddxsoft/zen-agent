@@ -159,6 +159,7 @@ pub enum ConsumePromptOutcome {
 
 #[derive(Debug, Clone)]
 pub struct DecideScopedApprovalCommand {
+    pub trusted_actor: Option<zen_agent_domain::ActorContext>,
     pub request_id: ScopedApprovalRequestId,
     pub expected_updated_at: OffsetDateTime,
     pub decision: ApprovalDecision,
@@ -248,6 +249,7 @@ pub enum ExecutionAuthority {
 
 #[derive(Debug, Clone)]
 pub struct BeginExecutionIntentCommand {
+    pub trusted_actor: Option<zen_agent_domain::ActorContext>,
     pub authority: ExecutionAuthority,
     pub execution_id: ExecutionIdentity,
     pub effect_kind: zen_agent_domain::ExecutionEffectKind,

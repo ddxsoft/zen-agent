@@ -202,6 +202,7 @@ impl ToolService {
         };
         let expected_breaker_epoch = handoff.current_breaker_epoch().await?;
         let request = crate::sandbox_execution::CoordinateExecutionRequest {
+            trusted_actor: turn_context.and_then(TurnExecutionContext::actor).cloned(),
             authority: continuation.authority().clone(),
             plan: plan.as_ref().clone(),
             exec: continuation.exec().clone(),

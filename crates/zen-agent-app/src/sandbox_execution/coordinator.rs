@@ -129,6 +129,7 @@ impl CrashSafeExecutionCoordinator {
         let intent = self
             .authority
             .begin_execution_intent(BeginExecutionIntentCommand {
+                trusted_actor: request.trusted_actor.clone(),
                 authority: request.authority.clone(),
                 execution_id: request.execution_id.clone(),
                 effect_kind: ExecutionEffectKind::BrokeredOutputApply,
@@ -408,6 +409,7 @@ impl CrashSafeExecutionCoordinator {
         let intent = self
             .authority
             .begin_execution_intent(BeginExecutionIntentCommand {
+                trusted_actor: request.trusted_actor.clone(),
                 authority: request.authority,
                 execution_id: execution_id.clone(),
                 effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,
@@ -731,6 +733,7 @@ impl CrashSafeExecutionCoordinator {
         let intent = self
             .authority
             .begin_execution_intent(BeginExecutionIntentCommand {
+                trusted_actor: request.trusted_actor.clone(),
                 authority: request.authority,
                 execution_id: request.plan.execution_id().clone(),
                 effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,

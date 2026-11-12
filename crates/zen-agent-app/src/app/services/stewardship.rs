@@ -1607,6 +1607,7 @@ impl StewardshipService {
                 }
                 let result = executor
                     .execute_draft_resume_prepared_submit(PreparedSubmitForSessionInput {
+                        ingress: crate::session::api::TrustedIngressContext::unclassified(),
                         session,
                         prompt_text,
                         skill_resolution: SkillAttachmentResolution::default(),

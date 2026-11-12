@@ -563,6 +563,7 @@ impl TaskService {
         input: ApprovalResponseResolutionInput,
         turn_context: Option<crate::session::cancellation::TurnExecutionContext>,
     ) -> Result<ApprovalResponseResolution> {
+        let trusted_actor = input.ingress.actor().cloned();
         let is_document = record.tool_name == "document.export";
         let is_prompt = record.tool_name == "approval.prompt";
         let policy_binding = match self.deps.policy_tool_approvals.as_ref() {
@@ -576,6 +577,20 @@ impl TaskService {
             .get_task(&record.task_id)
             .await?
             .ok_or_else(|| anyhow!("task not found for approval request"))?;
+
+        self.deps
+            .sessions
+            .authorize_execution(&task, trusted_actor.as_ref())
+            .await?;
+        if let Some(context) = turn_context.as_ref() {
+            let session = self
+                .deps
+                .sessions
+                .get_session(&task.session_id)
+                .await?
+                .ok_or_else(|| anyhow!("session.not_found"))?;
+            context.bind_history_ingress(&session, &input.ingress).await;
+        }
         if is_document {
             anyhow::ensure!(
                 record.origin == zen_agent_domain::ExecutionOrigin::RemoteHttp
@@ -652,7 +667,8 @@ impl TaskService {
                 .policy_tool_approvals
                 .as_ref()
                 .ok_or_else(|| anyhow!("approval.policy_tool.authority_unavailable"))?
-                .decide(
+                .decide_for_actor(
+                    trusted_actor.clone(),
                     &record,
                     decision,
                     selected_scope,
@@ -771,7 +787,12 @@ impl TaskService {
                     .as_ref()
                     .ok_or_else(|| anyhow!("approval.policy_tool.authority_unavailable"))?;
                 let outcome = handoff
-                    .consume(&resolved.request_id, resolved.updated_at, now)
+                    .consume_for_actor(
+                        trusted_actor.clone(),
+                        &resolved.request_id,
+                        resolved.updated_at,
+                        now,
+                    )
                     .await?;
                 match outcome {
                     ConsumePolicyToolOutcome::Consumed(binding) => {
@@ -806,7 +827,12 @@ impl TaskService {
                     );
                     if resolved.state == zen_agent_domain::ApprovalRequestLifecycle::Approved {
                         match scoped
-                            .consume_prompt(&resolved.request_id, resolved.updated_at, now)
+                            .consume_prompt(
+                                trusted_actor.clone(),
+                                &resolved.request_id,
+                                resolved.updated_at,
+                                now,
+                            )
                             .await?
                         {
                             zen_agent_ports::ConsumePromptOutcome::Consumed => {
@@ -1485,8 +1511,17 @@ impl TaskService {
                 )
                 .await
                 .map_err(anyhow::Error::from)?;
-            let request = scoped
+            let mut request = scoped
                 .resume_brokered_output(&record, prepared, now)
+                .await?;
+            request.trusted_actor = resolution
+                .turn_context
+                .as_ref()
+                .and_then(|context| context.actor())
+                .cloned();
+            self.deps
+                .sessions
+                .authorize_execution(&resolution.task, request.trusted_actor.as_ref())
                 .await?;
             bridge
                 .apply_brokered_output(request)
@@ -1703,6 +1738,17 @@ impl TaskService {
                 "approved response does not require tool continuation"
             ));
         }
+
+        self.deps
+            .sessions
+            .authorize_execution(
+                &resolution.task,
+                resolution
+                    .turn_context
+                    .as_ref()
+                    .and_then(|context| context.actor()),
+            )
+            .await?;
 
         let mut next_sequence_no = resolution.next_sequence_no;
         let planned = self
@@ -2543,6 +2589,49 @@ impl TaskService {
                 return;
             }
         };
+        let authorization = async {
+            anyhow::ensure!(
+                claimed.job.session_id == task.session_id,
+                "team.execution.denied"
+            );
+            let payload: serde_json::Value = serde_json::from_str(&claimed.job.payload_json)?;
+            if let Some(workspace) = payload.get("workspace_id") {
+                anyhow::ensure!(
+                    workspace.as_str() == Some(task.workspace_id.as_str()),
+                    "team.execution.denied"
+                );
+            }
+            if let Some(session) = payload.get("session_id") {
+                anyhow::ensure!(
+                    session.as_str() == Some(task.session_id.0.to_string().as_str()),
+                    "team.execution.denied"
+                );
+            }
+
+            let actor = self
+                .deps
+                .sessions
+                .restore_execution_actor(&task.task_id)
+                .await?;
+            self.deps
+                .sessions
+                .authorize_execution(&task, actor.as_ref())
+                .await
+        }
+        .await;
+        if let Err(error) = authorization {
+            self.persist_claim_failure(
+                &claimed,
+                Some(task),
+                now,
+                error.to_string(),
+                SchedulerFailureClass::PolicyBlocked,
+                retry,
+                result,
+            )
+            .await;
+            return;
+        }
         if let Err(error) = Self::validate_claimed_background_job(&claimed.job) {
             self.persist_claim_failure(
                 &claimed,

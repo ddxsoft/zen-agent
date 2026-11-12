@@ -791,6 +791,7 @@ fn fixture_with_execution_mode_and_operation(
     );
     Fixture {
         request: CoordinateExecutionRequest {
+            trusted_actor: None,
             authority: zen_agent_ports::ExecutionAuthority::Once { request_id },
             plan,
             exec,

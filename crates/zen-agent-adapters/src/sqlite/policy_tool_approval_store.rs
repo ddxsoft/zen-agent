@@ -131,6 +131,7 @@ pub(super) async fn consume_policy_tool_request(
             command.now,
             &store.ttl_policy,
             true,
+            command.trusted_actor.as_ref(),
         )
         .await?;
         Ok(match outcome {
@@ -199,6 +200,7 @@ pub(super) async fn consume_prompt_request(
             command.now,
             &store.ttl_policy,
             false,
+            command.trusted_actor.as_ref(),
         )
         .await?;
         Ok(match outcome {

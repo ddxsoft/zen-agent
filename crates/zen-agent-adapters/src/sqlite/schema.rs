@@ -4070,6 +4070,7 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .await?;
 
     super::team_schema::apply_team_schema(pool).await?;
+    super::team_execution::install(pool).await?;
 
     Ok(())
 }
@@ -4257,6 +4258,7 @@ pub(crate) async fn apply_v0200_authority_schema(pool: &SqlitePool) -> Result<()
         "TEXT NOT NULL DEFAULT 'SANDBOX_PROCESS' CHECK(effect_kind IN ('SANDBOX_PROCESS','BROKERED_OUTPUT_APPLY'))",
     )
     .await?;
+    super::team_execution::install(pool).await?;
     Ok(())
 }
 

@@ -348,8 +348,9 @@ impl ScopedApprovalHandoff {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) async fn admit_brokered_output(
         &self,
-        input: ScopedOutputApprovalHandoffInput,
+        mut input: ScopedOutputApprovalHandoffInput,
     ) -> Result<ScopedOutputApprovalAdmission> {
+        input.prepared.trusted_actor = input.ingress.actor().cloned();
         ensure!(
             input.ingress.origin() == Some(input.prepared.origin),
             "approval.ingress.plan_mismatch"
@@ -1103,6 +1104,7 @@ impl ScopedApprovalHandoff {
     /// transaction. There is no replay input and no tool dispatch follows.
     pub(crate) async fn consume_prompt(
         &self,
+        trusted_actor: Option<zen_agent_domain::ActorContext>,
         request_id: &ScopedApprovalRequestId,
         expected_updated_at: OffsetDateTime,
         now: OffsetDateTime,
@@ -1110,6 +1112,7 @@ impl ScopedApprovalHandoff {
         let expected_breaker_epoch = self.current_breaker_epoch().await?;
         self.authority
             .consume_prompt_request(zen_agent_domain::ConsumePolicyToolCommand {
+                trusted_actor,
                 request_id: request_id.clone(),
                 expected_updated_at,
                 expected_breaker_epoch,
@@ -1192,6 +1195,7 @@ impl ScopedApprovalHandoff {
         let actor = format!("{}:control-plane", origin.as_str());
         self.authority
             .decide_scoped_request(DecideScopedApprovalCommand {
+                trusted_actor: ingress.actor().cloned(),
                 request_id: record.request_id.clone(),
                 expected_updated_at: record.updated_at,
                 decision,

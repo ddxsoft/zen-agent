@@ -17,6 +17,10 @@ pub(crate) fn tool_owner(
         return None;
     }
     owner_from_parts(
+        turn.actor()
+            .map(ActorContext::user_id)
+            .unwrap_or_else(UserId::local_single_user),
+        turn.project_id(),
         &context.workspace_id,
         &context.session_id,
         &context.task_id,
@@ -141,6 +145,8 @@ impl RetrievalRuntime {
             return;
         };
         let Ok(owner) = owner_from_parts(
+            session.owner_id,
+            session.project_id,
             &session.workspace_id,
             &session.session_id.0.to_string(),
             &task.task_id.0.to_string(),

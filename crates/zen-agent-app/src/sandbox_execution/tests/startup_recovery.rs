@@ -889,6 +889,7 @@ async fn reopened_sqlite_intent_is_aborted_only_after_startup_inventory_succeeds
     assert!(matches!(
         store
             .decide_scoped_request(DecideScopedApprovalCommand {
+                trusted_actor: None,
                 request_id,
                 expected_updated_at: approval.updated_at,
                 decision: ApprovalDecision::Approve,
@@ -904,6 +905,7 @@ async fn reopened_sqlite_intent_is_aborted_only_after_startup_inventory_succeeds
     ));
     let intent = match store
         .begin_execution_intent(BeginExecutionIntentCommand {
+            trusted_actor: None,
             authority: fixture.request.authority,
             execution_id: fixture.request.plan.execution_id().clone(),
             effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,

@@ -285,6 +285,7 @@ impl ChannelService {
 
         let result = executor
             .execute_gateway_prepared_submit(PreparedSubmitForSessionInput {
+                ingress: crate::session::api::TrustedIngressContext::unclassified(),
                 session,
                 prompt_text,
                 skill_resolution,
@@ -318,6 +319,7 @@ impl ChannelService {
     {
         // Queue only same-session submissions. Do not hold the global receipt
         // lock during model execution, or serialize unrelated team members.
+        let mut ingress = crate::TrustedIngressContext::channel();
         let _submission_guard = if let Some(profile) = &self.deps.team_feishu {
             let slot = {
                 let mut slots = self
@@ -344,6 +346,7 @@ impl ChannelService {
                 .get_channel_session_for_actor(&actor, &prepared.session.session_id)
                 .await?
                 .ok_or_else(|| anyhow!("team.channel.session_not_found"))?;
+            ingress = ingress.with_actor(actor)?;
             Some(guard)
         } else {
             None
@@ -354,6 +357,7 @@ impl ChannelService {
             .await?;
         let result = executor
             .execute_channel_ingress_prepared_submit(PreparedSubmitForSessionInput {
+                ingress,
                 session: prepared.session,
                 prompt_text: prepared.prompt_text,
                 skill_resolution,

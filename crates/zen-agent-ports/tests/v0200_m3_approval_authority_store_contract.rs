@@ -185,6 +185,7 @@ fn approval_commands_debug_redacts_owner_token_and_prepared_bytes() {
     )
     .unwrap();
     let begin = BeginExecutionIntentCommand {
+        trusted_actor: None,
         authority: ExecutionAuthority::Once { request_id },
         execution_id: execution_id.clone(),
         effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,

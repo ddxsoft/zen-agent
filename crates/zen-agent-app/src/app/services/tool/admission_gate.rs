@@ -538,6 +538,8 @@ impl ToolService {
         completion_mode: String,
         approval_source: zen_agent_domain::ApprovalSource,
     ) -> Result<ToolCallExecutionOutcome> {
+        self.authorize_execution_context(&session, &executing_task, turn_context.as_ref())
+            .await?;
         let registered_tool = self
             .resolve_registered_tool(
                 &session,

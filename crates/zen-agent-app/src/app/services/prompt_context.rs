@@ -755,7 +755,7 @@ impl PromptContextSources for PromptContextService {
     async fn load(&self, input: PromptContextSourceRequest) -> Result<PromptContextSourceData> {
         let session_id = SessionId(Uuid::parse_str(&input.session_id)?);
         let recall_query = MemoryRecallQuery {
-            owner_id: zen_agent_domain::UserId::local_single_user(),
+            owner_id: input.owner_id,
             workspace_id: input.workspace_id.clone(),
             session_id: Some(session_id.clone()),
             scopes: vec![
@@ -1628,6 +1628,7 @@ mod tests {
         let loaded = <PromptContextService as PromptContextSources>::load(
             &service,
             PromptContextSourceRequest {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
                 knowledge_deadline: time::OffsetDateTime::now_utc()
                     + time::Duration::milliseconds(500),
                 knowledge_cancellation: tokio_util::sync::CancellationToken::new(),
@@ -2269,6 +2270,7 @@ mod tests {
         let loaded = <PromptContextService as PromptContextSources>::load(
             &service,
             PromptContextSourceRequest {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
                 knowledge_deadline: time::OffsetDateTime::now_utc()
                     + time::Duration::milliseconds(500),
                 knowledge_cancellation: tokio_util::sync::CancellationToken::new(),
@@ -2334,6 +2336,7 @@ mod tests {
         let loaded = <PromptContextService as PromptContextSources>::load(
             &service,
             PromptContextSourceRequest {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
                 knowledge_deadline: time::OffsetDateTime::now_utc()
                     + time::Duration::milliseconds(500),
                 knowledge_cancellation: tokio_util::sync::CancellationToken::new(),
@@ -2381,6 +2384,7 @@ mod tests {
         let loaded = <PromptContextService as PromptContextSources>::load(
             &service,
             PromptContextSourceRequest {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
                 knowledge_deadline: time::OffsetDateTime::now_utc()
                     + time::Duration::milliseconds(500),
                 knowledge_cancellation: tokio_util::sync::CancellationToken::new(),
@@ -2431,6 +2435,7 @@ mod tests {
         let loaded = <PromptContextService as PromptContextSources>::load(
             &service,
             PromptContextSourceRequest {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
                 knowledge_deadline: time::OffsetDateTime::now_utc()
                     + time::Duration::milliseconds(500),
                 knowledge_cancellation: tokio_util::sync::CancellationToken::new(),
@@ -2501,6 +2506,7 @@ mod tests {
         let loaded = <PromptContextService as PromptContextSources>::load(
             &service,
             PromptContextSourceRequest {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
                 knowledge_deadline: time::OffsetDateTime::now_utc()
                     + time::Duration::milliseconds(500),
                 knowledge_cancellation: tokio_util::sync::CancellationToken::new(),
@@ -2542,6 +2548,7 @@ mod tests {
         let loaded = <PromptContextService as PromptContextSources>::load(
             &service,
             PromptContextSourceRequest {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
                 knowledge_deadline: time::OffsetDateTime::now_utc()
                     + time::Duration::milliseconds(500),
                 knowledge_cancellation: tokio_util::sync::CancellationToken::new(),
@@ -2585,6 +2592,7 @@ mod tests {
         let loaded = <PromptContextService as PromptContextSources>::load(
             &service,
             PromptContextSourceRequest {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
                 knowledge_deadline: time::OffsetDateTime::now_utc()
                     + time::Duration::milliseconds(500),
                 knowledge_cancellation: tokio_util::sync::CancellationToken::new(),
