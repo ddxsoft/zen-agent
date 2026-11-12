@@ -1,0 +1,585 @@
+//! Authentication at the outermost HTTP/gRPC boundary; legacy data stays closed until scoped.
+use crate::config::ResolvedServiceConfig;
+use anyhow::{ensure, Result};
+use zen_agent_core::AuthMode;
+pub fn team_mode(config: &ResolvedServiceConfig) -> Result<bool> {
+    let auth = config
+        .auth
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("auth.mode must be explicitly configured"))?;
+    ensure!(
+        config.bind_address.ip().is_loopback(),
+        "service requires protected loopback transport"
+    );
+    match auth.mode {
+        AuthMode::TeamEnforced => Ok(true),
+        AuthMode::LocalDevSingleUser => {
+            ensure!(config.feishu.is_none(), "Feishu requires team_enforced");
+            Ok(false)
+        }
+    }
+}
+
+use axum::{
+    extract::{Request, State},
+    http::{HeaderMap, StatusCode},
+    middleware::Next,
+    response::{Html, IntoResponse, Redirect, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::Arc,
+    task::{Context, Poll},
+};
+use tower::{Layer, Service};
+use zen_agent_adapters::{team_iam::feishu::FeishuIdentityProvider, SqliteRuntimeStateStore};
+use zen_agent_app::team_auth::{LoginPoll, TeamAuthService};
+use zen_agent_domain::{ActorContext, ExecutionOrigin};
+use zen_agent_ports::IdentityProviderPort;
+use zen_agent_proto::control::*;
+
+const HEALTH: &str = "/zenagent.control.v1.HealthControl/Check";
+const START: &str = "/zenagent.control.v1.TeamAuthControl/StartDeviceLogin";
+const POLL: &str = "/zenagent.control.v1.TeamAuthControl/PollDeviceLogin";
+const WHO: &str = "/zenagent.control.v1.TeamAuthControl/WhoAmI";
+const REVOKE: &str = "/zenagent.control.v1.TeamAuthControl/RevokeCurrentToken";
+const BRIDGE: &str = "/zenagent.control.v1.ChannelControl/ForwardFeishuCallback";
+const COOKIE: &str = "__Host-zen-login";
+
+#[derive(Clone)]
+pub struct TeamIngress {
+    auth: Option<Arc<TeamAuthService>>,
+    verification_uri: String,
+    authority: String,
+    origin: String,
+    grpc_authority: String,
+    bridge_ref: Option<String>,
+}
+impl TeamIngress {
+    pub fn new(
+        auth: Arc<TeamAuthService>,
+        public_origin: &str,
+        bridge_ref: Option<String>,
+    ) -> Result<Self> {
+        let url = url::Url::parse(public_origin)?;
+        ensure!(
+            url.scheme() == "https"
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.host_str().is_some()
+                && url.query().is_none()
+                && url.fragment().is_none()
+                && url.path() == "/",
+            "team.auth.invalid_origin"
+        );
+        let origin = url.origin().ascii_serialization();
+        let authority = url[url::Position::BeforeHost..url::Position::AfterPort].to_owned();
+        Ok(Self {
+            auth: Some(auth),
+            verification_uri: format!("{origin}/auth/device"),
+            authority,
+            origin,
+            grpc_authority: String::new(),
+            bridge_ref,
+        })
+    }
+    pub async fn from_config(
+        config: &ResolvedServiceConfig,
+        store: SqliteRuntimeStateStore,
+    ) -> Result<Self> {
+        if !team_mode(config)? {
+            return Ok(Self {
+                auth: None,
+                verification_uri: String::new(),
+                authority: String::new(),
+                origin: String::new(),
+                grpc_authority: String::new(),
+                bridge_ref: None,
+            });
+        }
+        let mut provider: Option<Arc<dyn IdentityProviderPort>> = None;
+        let mut origin = "https://localhost".to_owned();
+        if let Some(feishu) = &config.feishu {
+            feishu.validate()?;
+            if let Some(login) = &feishu.login {
+                let url = url::Url::parse(&login.redirect_uri)?;
+                ensure!(
+                    url.path() == "/auth/feishu/callback",
+                    "feishu.login.redirect_uri must end in /auth/feishu/callback"
+                );
+                origin = url.origin().ascii_serialization();
+                let secret = crate::config::resolve_feishu_secret(&feishu.app_secret_ref)?;
+                provider = Some(Arc::new(FeishuIdentityProvider::new(
+                    &feishu.app_id,
+                    &feishu.tenant_key,
+                    &secret,
+                    &login.redirect_uri,
+                )?));
+            }
+        }
+        let store = Arc::new(store);
+        let auth = Arc::new(TeamAuthService::new(store.clone(), store, provider).await?);
+        Self::new(
+            auth,
+            &origin,
+            config
+                .auth
+                .as_ref()
+                .map(|a| a.channel_bridge_secret_ref.clone())
+                .filter(|s| !s.is_empty()),
+        )
+    }
+    pub fn with_grpc_authority(mut self, authority: String) -> Self {
+        self.grpc_authority = authority;
+        self
+    }
+    /// T4/T5 will open only scoped business routes after the ownership gate passes.
+    pub fn team_enforced(&self) -> bool {
+        self.auth.is_some()
+    }
+    async fn grpc_authorize(
+        &self,
+        headers: &HeaderMap,
+        uri: &http::Uri,
+    ) -> std::result::Result<Option<ActorContext>, tonic::Status> {
+        let Some(auth) = &self.auth else {
+            return Ok(None);
+        };
+        let permitted = |host: &str| {
+            host.eq_ignore_ascii_case(&self.grpc_authority)
+                || host.eq_ignore_ascii_case(&self.authority)
+        };
+        let hosts = headers.get_all("host").iter().collect::<Vec<_>>();
+        if hosts.len() > 1
+            || hosts
+                .first()
+                .is_some_and(|h| !h.to_str().is_ok_and(permitted))
+            || uri.authority().is_some_and(|a| !permitted(a.as_str()))
+            || headers.contains_key("origin")
+            || uri.query().is_some()
+        {
+            return Err(tonic::Status::permission_denied("request_not_permitted"));
+        }
+        let path = uri.path();
+        if [HEALTH, START, POLL].contains(&path) {
+            return Ok(None);
+        }
+        if path == BRIDGE {
+            let reference = self
+                .bridge_ref
+                .as_ref()
+                .ok_or_else(|| tonic::Status::unauthenticated("bridge_not_configured"))?;
+            let expected = crate::config::resolve_feishu_secret(reference)
+                .map_err(|_| tonic::Status::unauthenticated("invalid_bridge"))?;
+            if headers.get_all("x-zen-channel-bridge").iter().count() != 1 {
+                return Err(tonic::Status::unauthenticated("invalid_bridge"));
+            }
+            let metadata = tonic::metadata::MetadataMap::from_headers(headers.clone());
+            crate::feishu_callback_bridge::authorize_channel_bridge(&metadata, &expected)?;
+            return Ok(None);
+        }
+        let token =
+            bearer(headers).ok_or_else(|| tonic::Status::unauthenticated("invalid_token"))?;
+        let actor = auth
+            .authenticate(token, ExecutionOrigin::RemoteHttp)
+            .await
+            .map_err(|_| tonic::Status::unauthenticated("invalid_token"))?;
+        if ![WHO, REVOKE].contains(&path) {
+            return Err(tonic::Status::permission_denied("team.migration_required"));
+        }
+        Ok(Some(actor))
+    }
+}
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let mut all = headers.get_all("authorization").iter();
+    let value = all.next()?.to_str().ok()?;
+    if all.next().is_some() {
+        return None;
+    }
+    let token = value.strip_prefix("Bearer ")?;
+    (!token.is_empty() && !token.bytes().any(|b| b.is_ascii_whitespace())).then_some(token)
+}
+
+/// One asynchronous layer covers every generated service, including future RPCs.
+#[derive(Clone)]
+pub struct TeamGrpcLayer(pub TeamIngress);
+#[derive(Clone)]
+pub struct TeamGrpcService<S> {
+    inner: S,
+    ingress: TeamIngress,
+}
+impl<S> Layer<S> for TeamGrpcLayer {
+    type Service = TeamGrpcService<S>;
+    fn layer(&self, inner: S) -> Self::Service {
+        TeamGrpcService {
+            inner,
+            ingress: self.0.clone(),
+        }
+    }
+}
+impl<S> Service<http::Request<tonic::body::BoxBody>> for TeamGrpcService<S>
+where
+    S: Service<
+            http::Request<tonic::body::BoxBody>,
+            Response = http::Response<tonic::body::BoxBody>,
+        > + Clone
+        + Send
+        + 'static,
+    S::Future: Send + 'static,
+    S::Error: Send + 'static,
+{
+    type Response = S::Response;
+    type Error = S::Error;
+    type Future =
+        Pin<Box<dyn Future<Output = std::result::Result<Self::Response, Self::Error>> + Send>>;
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<std::result::Result<(), Self::Error>> {
+        self.inner.poll_ready(cx)
+    }
+    fn call(&mut self, mut request: http::Request<tonic::body::BoxBody>) -> Self::Future {
+        let replacement = self.inner.clone();
+        let mut inner = std::mem::replace(&mut self.inner, replacement);
+        let ingress = self.ingress.clone();
+        Box::pin(async move {
+            if ingress.team_enforced() && request.method() != http::Method::POST {
+                return Ok(tonic::Status::permission_denied("request_not_permitted").into_http());
+            }
+            match ingress
+                .grpc_authorize(request.headers(), request.uri())
+                .await
+            {
+                Ok(actor) => {
+                    if let Some(actor) = actor {
+                        request.extensions_mut().insert(actor);
+                    }
+                    inner.call(request).await
+                }
+                Err(status) => Ok(status.into_http()),
+            }
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StartInput {
+    device_kind: String,
+    label: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PollInput {
+    device_secret: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConfirmInput {
+    user_code: String,
+    csrf: String,
+}
+#[derive(Deserialize)]
+struct CallbackInput {
+    state: String,
+    code: String,
+}
+fn failure(status: StatusCode, code: &str) -> Response {
+    (status, Json(json!({"error":code}))).into_response()
+}
+fn cookie(headers: &HeaderMap) -> Option<&str> {
+    let mut found = None;
+    for header in headers.get_all("cookie") {
+        for part in header.to_str().ok()?.split(';') {
+            if let Some((name, value)) = part.trim().split_once('=') {
+                if name == COOKIE {
+                    if found.is_some() {
+                        return None;
+                    }
+                    found = Some(value);
+                }
+            }
+        }
+    }
+    found
+}
+fn poll_json(value: LoginPoll) -> Value {
+    match value {
+        LoginPoll::Pending => json!({"status":"authorization_pending"}),
+        LoginPoll::SlowDown => json!({"status":"slow_down","interval":5}),
+        LoginPoll::Token {
+            token,
+            user_id,
+            expires_in,
+        } => {
+            json!({"status":"complete","token":token,"user_id":user_id.0.to_string(),"expires_in":expires_in})
+        }
+    }
+}
+pub fn router(ingress: TeamIngress) -> Router {
+    Router::new()
+        .route("/auth/device/start", post(start))
+        .route("/auth/device/poll", post(poll))
+        .route("/auth/device", get(confirm_page).post(confirm))
+        .route("/auth/feishu/callback", get(callback))
+        .route("/api/v1/me", get(me))
+        .route("/auth/token/revoke", post(revoke))
+        .route("/health/live", get(|| async { Json(json!({"live":true})) }))
+        .route(
+            "/health/ready",
+            get(|| async { Json(json!({"ready":true,"data_ready":false})) }),
+        )
+        .fallback(|| async { failure(StatusCode::FORBIDDEN, "team.migration_required") })
+        .layer(axum::extract::DefaultBodyLimit::max(8192))
+        .layer(axum::middleware::from_fn_with_state(
+            ingress.clone(),
+            http_authorize,
+        ))
+        .with_state(ingress)
+}
+async fn http_authorize(
+    State(ingress): State<TeamIngress>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let mut response = if zen_agent_http::validate_request_headers(
+        request.headers(),
+        request.uri(),
+        &ingress.authority,
+        &ingress.origin,
+    )
+    .is_err()
+    {
+        failure(StatusCode::FORBIDDEN, "request_not_permitted")
+    } else {
+        let public = matches!(
+            (request.method().as_str(), request.uri().path()),
+            (
+                "POST",
+                "/auth/device/start" | "/auth/device/poll" | "/auth/device"
+            ) | (
+                "GET",
+                "/auth/device" | "/auth/feishu/callback" | "/health/live" | "/health/ready"
+            )
+        );
+        if request.method() == http::Method::POST
+            && request.uri().path() == "/auth/device"
+            && request
+                .headers()
+                .get("origin")
+                .and_then(|v| v.to_str().ok())
+                != Some(&ingress.origin)
+        {
+            failure(StatusCode::FORBIDDEN, "request_not_permitted")
+        } else if public {
+            next.run(request).await
+        } else if let (Some(auth), Some(token)) = (&ingress.auth, bearer(request.headers())) {
+            match auth.authenticate(token, ExecutionOrigin::RemoteHttp).await {
+                Ok(actor) => {
+                    request.extensions_mut().insert(actor);
+                    next.run(request).await
+                }
+                Err(_) => failure(StatusCode::UNAUTHORIZED, "invalid_token"),
+            }
+        } else {
+            failure(StatusCode::UNAUTHORIZED, "invalid_token")
+        }
+    };
+    // Extractor failures are redacted as well: never return submitted code/cookie/token text.
+    if response.status().is_client_error()
+        && !response
+            .headers()
+            .get("content-type")
+            .is_some_and(|v| v == "application/json")
+    {
+        response = failure(response.status(), "invalid_input");
+    }
+    for (key, value) in [
+        ("cache-control", "no-store"),
+        ("referrer-policy", "no-referrer"),
+        ("x-content-type-options", "nosniff"),
+        (
+            "content-security-policy",
+            "default-src 'none'; form-action 'self'; frame-ancestors 'none'",
+        ),
+    ] {
+        response.headers_mut().insert(
+            http::header::HeaderName::from_static(key),
+            http::HeaderValue::from_static(value),
+        );
+    }
+    response
+}
+async fn start(State(s): State<TeamIngress>, Json(input): Json<StartInput>) -> Response {
+    let Some(auth) = s.auth else {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "login_not_configured");
+    };
+    match auth.start(&input.device_kind,&input.label).await{
+        Ok(r)=>Json(json!({"device_secret":r.device_secret,"user_code":r.user_code,"verification_uri":s.verification_uri,"expires_in":r.expires_in,"interval":r.interval})).into_response(),
+        Err(_)=>failure(StatusCode::BAD_REQUEST,"login_unavailable"),
+    }
+}
+async fn poll(State(s): State<TeamIngress>, Json(input): Json<PollInput>) -> Response {
+    let Some(auth) = s.auth else {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "login_not_configured");
+    };
+    match auth.poll(&input.device_secret).await {
+        Ok(value) => Json(poll_json(value)).into_response(),
+        Err(_) => failure(StatusCode::BAD_REQUEST, "invalid_login"),
+    }
+}
+async fn confirm_page(State(s): State<TeamIngress>) -> Response {
+    let Some(auth) = s.auth else {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "login_not_configured");
+    };
+    match auth.browser_binding() {
+        Ok(binding) => {
+            let mut response=Html(format!("<!doctype html><html lang=zh><meta charset=utf-8><title>Zen 设备登录</title><h1>确认 Zen 设备登录</h1><p>仅输入当前设备显示的用户码。</p><form method=post action=/auth/device><label>用户码 <input name=user_code maxlength=10 required></label><input type=hidden name=csrf value=\"{}\"><button>继续飞书登录</button></form></html>",binding.csrf)).into_response();
+            response.headers_mut().insert(
+                http::header::SET_COOKIE,
+                format!(
+                    "{COOKIE}={}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300",
+                    binding.cookie
+                )
+                .parse()
+                .unwrap(),
+            );
+            response
+        }
+        Err(_) => failure(StatusCode::SERVICE_UNAVAILABLE, "login_unavailable"),
+    }
+}
+async fn confirm(
+    State(s): State<TeamIngress>,
+    headers: HeaderMap,
+    axum::Form(input): axum::Form<ConfirmInput>,
+) -> Response {
+    let (Some(auth), Some(cookie)) = (s.auth, cookie(&headers)) else {
+        return failure(StatusCode::BAD_REQUEST, "invalid_browser");
+    };
+    match auth
+        .begin_oauth(&input.user_code, &input.csrf, cookie)
+        .await
+    {
+        Ok(url) => Redirect::to(&url).into_response(),
+        Err(_) => failure(StatusCode::BAD_REQUEST, "invalid_login"),
+    }
+}
+async fn callback(
+    State(s): State<TeamIngress>,
+    headers: HeaderMap,
+    axum::extract::Query(input): axum::extract::Query<CallbackInput>,
+) -> Response {
+    let (Some(auth), Some(cookie)) = (s.auth, cookie(&headers)) else {
+        return failure(StatusCode::BAD_REQUEST, "invalid_browser");
+    };
+    match auth.callback(&input.state,cookie,&input.code).await{
+        Ok(())=>Html("<!doctype html><meta charset=utf-8><title>Zen 登录已确认</title><p>登录已确认，请返回设备。</p>").into_response(),
+        Err(_)=>failure(StatusCode::BAD_REQUEST,"login_failed_restart_required"),
+    }
+}
+async fn me(axum::Extension(actor): axum::Extension<ActorContext>) -> Json<Value> {
+    Json(
+        json!({"user_id":actor.user_id().0.to_string(),"display_name":actor.display_name(),"org_role":actor.org_role().as_str()}),
+    )
+}
+async fn revoke(State(s): State<TeamIngress>, headers: HeaderMap) -> Response {
+    match (s.auth, bearer(&headers)) {
+        (Some(auth), Some(token)) => match auth.revoke(token).await {
+            Ok(()) => StatusCode::NO_CONTENT.into_response(),
+            Err(_) => failure(StatusCode::UNAUTHORIZED, "invalid_token"),
+        },
+        _ => failure(StatusCode::UNAUTHORIZED, "invalid_token"),
+    }
+}
+
+#[tonic::async_trait]
+impl team_auth_control_server::TeamAuthControl for TeamIngress {
+    async fn start_device_login(
+        &self,
+        request: tonic::Request<StartDeviceLoginRequest>,
+    ) -> std::result::Result<tonic::Response<StartDeviceLoginReply>, tonic::Status> {
+        let input = request.into_inner();
+        let auth = self
+            .auth
+            .as_ref()
+            .ok_or_else(|| tonic::Status::unavailable("login_not_configured"))?;
+        let r = auth
+            .start(&input.device_kind, &input.label)
+            .await
+            .map_err(|_| tonic::Status::invalid_argument("login_unavailable"))?;
+        Ok(tonic::Response::new(StartDeviceLoginReply {
+            device_secret: r.device_secret,
+            user_code: r.user_code,
+            verification_uri: self.verification_uri.clone(),
+            expires_in: r.expires_in,
+            interval: r.interval,
+        }))
+    }
+    async fn poll_device_login(
+        &self,
+        request: tonic::Request<PollDeviceLoginRequest>,
+    ) -> std::result::Result<tonic::Response<PollDeviceLoginReply>, tonic::Status> {
+        let auth = self
+            .auth
+            .as_ref()
+            .ok_or_else(|| tonic::Status::unavailable("login_not_configured"))?;
+        let value = auth
+            .poll(&request.into_inner().device_secret)
+            .await
+            .map_err(|_| tonic::Status::invalid_argument("invalid_login"))?;
+        let reply = match value {
+            LoginPoll::Pending => PollDeviceLoginReply {
+                status: "authorization_pending".into(),
+                ..Default::default()
+            },
+            LoginPoll::SlowDown => PollDeviceLoginReply {
+                status: "slow_down".into(),
+                ..Default::default()
+            },
+            LoginPoll::Token {
+                token,
+                user_id,
+                expires_in,
+            } => PollDeviceLoginReply {
+                status: "complete".into(),
+                token,
+                user_id: user_id.0.to_string(),
+                expires_in,
+            },
+        };
+        Ok(tonic::Response::new(reply))
+    }
+    async fn who_am_i(
+        &self,
+        request: tonic::Request<TeamWhoAmIRequest>,
+    ) -> std::result::Result<tonic::Response<TeamWhoAmIReply>, tonic::Status> {
+        let actor = request
+            .extensions()
+            .get::<ActorContext>()
+            .ok_or_else(|| tonic::Status::unauthenticated("invalid_token"))?;
+        Ok(tonic::Response::new(TeamWhoAmIReply {
+            user_id: actor.user_id().0.to_string(),
+            display_name: actor.display_name().into(),
+            org_role: actor.org_role().as_str().into(),
+        }))
+    }
+    async fn revoke_current_token(
+        &self,
+        request: tonic::Request<RevokeCurrentTokenRequest>,
+    ) -> std::result::Result<tonic::Response<RevokeCurrentTokenReply>, tonic::Status> {
+        let headers = request.metadata().clone().into_headers();
+        let token =
+            bearer(&headers).ok_or_else(|| tonic::Status::unauthenticated("invalid_token"))?;
+        let auth = self
+            .auth
+            .as_ref()
+            .ok_or_else(|| tonic::Status::unauthenticated("invalid_token"))?;
+        auth.revoke(token)
+            .await
+            .map_err(|_| tonic::Status::unauthenticated("invalid_token"))?;
+        Ok(tonic::Response::new(RevokeCurrentTokenReply {}))
+    }
+}

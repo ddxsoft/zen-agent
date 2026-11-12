@@ -297,7 +297,7 @@ pub use task_delegation_plan_store::TaskDelegationPlanStorePort;
 pub use task_event_store::TaskEventStorePort;
 pub use task_graph_store::TaskGraphStorePort;
 pub use task_store::TaskStorePort;
-pub use team_iam::TeamIdentityStorePort;
+pub use team_iam::{TeamIdentityStorePort, IdentityProviderPort, TeamLoginStorePort, TeamLoginRequest, TeamApiToken, StoredLoginPoll};
 pub use tool_call_store::ToolCallStorePort;
 pub use tool_executor::{
     ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult, ToolExecutionStatus,

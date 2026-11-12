@@ -1,3 +1,4 @@
+pub mod team_auth;
 pub mod approval_expiry;
 pub mod config;
 pub mod document_delivery;
@@ -28,7 +29,7 @@ use crate::config::ResolvedServiceConfig;
 pub async fn run(addr: SocketAddr) -> Result<()> {
     run_with_config(ResolvedServiceConfig {
         feishu: None,
-        auth: None,
+        auth: Some(zen_agent_core::AuthProfileConfig::local_dev()),
         mobile_http: None,
         web_retrieval: None,
         bind_address: addr,
@@ -114,7 +115,7 @@ where
         listener,
         ResolvedServiceConfig {
             feishu: None,
-            auth: None,
+            auth: Some(zen_agent_core::AuthProfileConfig::local_dev()),
             mobile_http: None,
             web_retrieval: None,
             bind_address: "127.0.0.1:0".parse().expect("valid addr"),
@@ -198,7 +199,7 @@ where
         listener,
         ResolvedServiceConfig {
             feishu: None,
-            auth: None,
+            auth: Some(zen_agent_core::AuthProfileConfig::local_dev()),
             mobile_http: None,
             web_retrieval: None,
             bind_address: "127.0.0.1:0".parse().expect("valid addr"),

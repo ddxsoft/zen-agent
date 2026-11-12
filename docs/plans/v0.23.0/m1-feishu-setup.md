@@ -1,6 +1,6 @@
 # M1 飞书机器人最小接入
 
-本说明对应 T2.1/T2.2。已登记且启用的成员通过可信机器人事件进入自己的 Workspace/Session，无需先做 OAuth。T3 登录、T4 资源授权和 T5 迁移/受控开放仍待实现；当前用于测试/维护环境，service/channeld 均绑定 loopback，公网代理只转发 Webhook。
+本说明对应 T2.1/T2.2/T3.1。已登记且启用的成员通过可信机器人事件进入自己的 Workspace/Session，无需先做 OAuth。T3.1 服务登录已实现，T3.2 客户端、T4 资源授权和 T5 受控开放仍待完成。当前用于测试/维护环境，service/channeld 均绑定 loopback；只按需代理 Webhook 和下述登录入口。
 
 ## 一份 profile
 
@@ -11,6 +11,8 @@
   "bind_address": "127.0.0.1:50051",
   "chat_model": { "provider": "stub" },
   "auth": {
+    "mode": "team_enforced",
+    "listen_address": "127.0.0.1:8089",
     "channel_bridge_secret_ref": "env:ZEN_CHANNEL_BRIDGE_SECRET"
   },
   "feishu": {
@@ -29,7 +31,9 @@
 
 启用飞书 Encrypt Key 时，在 feishu 中增加 `"encrypt_key_ref": "env:FEISHU_ENCRYPT_KEY"`，service 环境设置该变量；事件按原始 body 验签、解密和去重。回调使用服务端时钟，精确应用/租户或五分钟时间窗不匹配时拒绝。
 
-login 块可省略，机器人仍工作。若为后续 T3 预留登录配置，可增加 `"login": { "redirect_uri": "https://agent.example.com/auth/feishu/callback" }`；当前不因此开放登录 API。
+login 块可省略，机器人仍工作。启用浏览器设备登录时，增加 `"login": { "redirect_uri": "https://agent.example.com/auth/feishu/callback" }`，并在飞书应用后台登记完全相同的回调地址。授权页使用 accounts.feishu.cn，服务端只调用固定 v3 token 和 user_info 接口；App Secret 和飞书 access token 不进入客户端。
+
+新增 profile 会明确写入 `auth.mode=local_dev_single_user`，限 loopback 且不能配置团队飞书；现有 profile 缺 auth 时需要显式补齐。团队飞书使用上述 `team_enforced`。本地模式会将旧无主 Session 归属到禁用的本地哨兵身份及默认 Workspace，并记录行数，重复启动不重复归属；这类开发库不能直接作为团队库打开。
 
 ## 离线登记成员
 
@@ -53,8 +57,13 @@ zen-agent-service team-admin --database-url sqlite://E:/zen-demo/.zen-agent/stat
 | 路径 | 内部目标 | 当前状态 |
 | :--- | :--- | :--- |
 | POST /webhook/feishu | http://127.0.0.1:8088/webhook/feishu | channeld → 带独立凭据的 service 桥 → 飞书验签/成员映射 |
-| /auth/feishu/callback | 后续 T3 的登录入口 | 预留；当前不转发，省略 login 时也不需要 |
+| GET /auth/device、POST /auth/device | http://127.0.0.1:8089 的同路径 | 启用 login 时提供确认页与 CSRF/Cookie 校验 |
+| POST /auth/device/start、POST /auth/device/poll | http://127.0.0.1:8089 的同路径 | 启用 login 时提供设备协议；五分钟期限、五秒轮询 |
+| GET /auth/feishu/callback | http://127.0.0.1:8089/auth/feishu/callback | 启用 login 时提供一次性 state 回调 |
+| GET /api/v1/me、POST /auth/token/revoke | http://127.0.0.1:8089 的同路径 | 仅接受已登记、启用成员的 Zen Bearer token |
 | gRPC、管理/资源/下载路由 | 不向公网开放 | 团队认证、资源授权与迁移尚未完成 |
+
+登录代理必须保留公网 Host/Origin 和 Cookie；安全 Cookie 要求浏览器使用 HTTPS。不要改写 Host 为 loopback，也不要在代理日志记录查询串中的 code/state、请求体、Authorization 或 Cookie。gRPC 仍仅用于受控维护连接，不能在 T4/T5 完成前开放其他业务 RPC。
 
 代理需保留原始请求 body 及 X-Lark-Request-Timestamp、X-Lark-Request-Nonce、X-Lark-Signature；不得把普通用户 bearer 当作桥凭据。文件链接只能使用后续受授权的下载入口，不提供本地路径直链。
 
@@ -70,3 +79,19 @@ zen-agent-channeld serve --profile-dir E:/zen-demo/.zen-agent
 可先用 `zen-agent-channeld check-config --profile-dir ...` 查看非敏感网络投影。旧 `serve --config channeld.toml` 仍可读取，与 --profile-dir 互斥；如需转发到受保护的 service，应在 TOML 的 service 中设置相同 channel_bridge_secret_ref，并在 service profile 中配置 auth。无需第二份 app_id/tenant_key 或用户白名单。
 
 离线已覆盖两名成员同群隔离、同人首次并发/重复回调、未知/停用及错误范围拒绝、旧 Active 绑定不能放行和跨 owner 路由拒绝。尚未执行真实飞书配置验证，最终真机闭环随 M1 阶段验收完成。
+
+
+## 设备登录协议（T3.1）
+
+CLI/TUI/ACP 命令由 T3.2 交付；当前协议为：
+
+1. POST /auth/device/start，JSON 包含 device_kind（cli/tui/acp）与 label；返回 device_secret、user_code、verification_uri、expires_in=300、interval=5。设备凭据不能当作用户 token。
+2. 用户在自己的浏览器打开 verification_uri，输入设备显示的 user_code，提交后跳转飞书。页面 Cookie 采用 Secure/HttpOnly/SameSite=Lax，POST 需要同源 Origin 和 CSRF；浏览器不提交目标 UserId 或 return_url。
+3. 设备每五秒 POST /auth/device/poll（JSON device_secret）。authorization_pending 表示等待，slow_down 表示过早；complete 一次性返回 token、user_id 与 expires_in。Zen token 默认三十天，服务端只保存 SHA-256；任何一步失败或请求到期都重新开始登录。
+4. GET /api/v1/me 和 POST /auth/token/revoke 使用 Authorization: Bearer <Zen token>，不支持 query token。撤销、到期、停用成员立即影响后续认证。
+
+同一协议在 TeamAuthControl 的 StartDeviceLogin/PollDeviceLogin/WhoAmI/RevokeCurrentToken 暴露给 T3.2。更改应用、租户、secret 或回调配置必须重启服务：所有尚未兑换的登录请求失效，需要重新发起；已经签发的 Zen token 不因配置重启而自动撤销。
+
+当前团队数据入口统一保持关闭，health/ready 的 data_ready=false；登录可用不表示 M1 阶段出口或生产团队数据服务已开放。旧 mobile OIDC 不能进入团队模式。
+
+协议依据：[飞书新版用户令牌](https://open.larkoffice.com/document/authentication-management/access-token/get-user-access-token?lang=zh-CN)、[飞书授权码](https://open.feishu.cn/document/common-capabilities/sso/api/obtain-oauth-code)、[火山引擎官方 v3 授权码示例](https://docs.volcengine.com/docs/vector-database-vikingdb/upload-feishu-document-1?lang=zh)。

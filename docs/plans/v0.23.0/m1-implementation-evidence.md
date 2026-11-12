@@ -100,3 +100,34 @@
 自行审查使用 requesting-code-review / verification-before-completion 的检查要求，遵守用户不使用子代理的约束：核对可信入口与 owner 校验、唯一成员来源、同会话并发、原始回复地址、环境凭据不回显、profile 覆盖限制和后续任务边界。M1 更新为 4/10；下一项 T3.1。真实飞书闭环与 M1 整体出口仍待验收。
 
 提交前文档检查：5 份更新/新增文档的本地链接、代码围栏及 T2.2 六项复选框检查通过；git diff --check 通过。保留现有 v0.23-m1 分支，不合并或推送；.dsh-tmp 编译/日志产物不进入提交。
+
+
+## T3.1：修订版单一登录与真实入口认证（2026-11-12）
+
+已完成，按二次收敛计划实施；本项完成后 M1 为 5/10，下一项 T3.2。T4 授权与 T5 开放门仍未交付，不能据登录可用开放生产团队数据。
+
+### 实现与边界
+
+- 固定官方 accounts.feishu.cn/oauth/v3/token、open.feishu.cn/open-apis/authen/v1/user_info；禁重定向、连接/请求超时、64 KiB 响应上限，所有上游错误统一脱敏。userinfo 与 IM 复用精确 app/tenant/open_id 的 ExternalIdentity 和既有启用成员映射。飞书 token 不返回客户端、不落库。
+- 两张认证表复用运行时库：team_login_requests 仅单一 pending→authorized→confirmed→consumed 生命周期，没有 config_hash 或 state_consumed；state/browser/device/user code 均只存散列。state 原子消费后才请求上游；事务内只兑换一次，唯一 token_hash 仲裁重复写入。
+- 设备/浏览器/state 使用已有 getrandom 产生 256 位随机数；五分钟期限、五秒轮询；用户码只定位已存在请求。CSRF、Secure/HttpOnly/SameSite=Lax Cookie 和固定回调共同绑定浏览器。启动清除未完成登录，配置更新通过重启使在途请求失效，不保留配置指纹。Zen token 三十天，逐次检查到期、撤销和实时 enabled，角色不缓存进 token。
+- HTTP 真实 router 提供设备确认/start/poll/callback、me/revoke；复用既有 Host/Origin/query-token 防护，精确按 method/path 豁免公开入口；错误与响应 no-store/no-referrer，提取器失败同样脱敏。
+- gRPC Server 最外层挂单一异步认证 layer，覆盖全部生成服务及后续新增方法；公共例外仅健康/start/poll，飞书转发只接受独立服务凭据。WhoAmI/revoke 使用 ActorContext，未迁移业务统一关闭。旧 mobile 团队装配拒绝，local_dev_single_user 必须明确且只限 loopback；初始化 profile 写明本地模式，缺 auth 的旧 profile 不匿名回退。
+- 本地旧 Session 在正式 fenced 存储初始化之前，仅对空 owner 回填禁用本地哨兵及默认 Workspace，并记录行数。原始文件与 M0 fenced 目录分别定位，目录须先验证既有 epoch fence；不放松 M0 合同。团队模式拒绝无主/哨兵 Session，本地哨兵仍不能认证或进入 WorkspaceService。
+- 操作协议与代理配置更新见 [飞书最小接入](m1-feishu-setup.md)。不新增 LegacyOwnerAdapter、独立 OAuth state 表、通用 IAM 或迁移认领流程。
+
+### 实际验证与停止范围
+
+环境沿用 .dsh-target、.dsh-tmp（E 盘）、关闭调试符号/增量；service 使用 --no-default-features，未编译与本项无关的本地 embedding。
+
+| 验证 | 实际结果 |
+| :--- | :--- |
+| adapters::feishu_identity | 之前定向目标 1 passed，六种协议场景；本次仅格式化，未改协议行为，引用 .dsh-tmp/t31-adapter-green.log，不重复运行 |
+| service::team_auth | 集中目标 4 个用例：状态机、浏览器真实 router、本地旧库、实际 HTTP/gRPC 服务。首次 3 passed/1 failed（fenced 路径），修复后仅失败的 grpc_server_authenticates_all_descriptor_entries 1 passed/3 filtered，见 .dsh-tmp/t31-network-green.log |
+| 本地归属受改动用例 | 仅 local_legacy_ownership_is_idempotent_and_team_rejected 1 passed/3 filtered；补全真实旧 Session，通过正式 fenced 连接读取，重复准备为零、团队仍拒绝；见 .dsh-tmp/t31-local-fenced.log |
+
+服务用例从 FILE_DESCRIPTOR_SET 遍历全部非公开 RPC 验证无认证拒绝；真实 gRPC 验证正常/伪造/到期/撤销/停用、token_hash 唯一、公共登录与健康、普通用户不能调用桥、桥凭据不能冒充用户、正确桥凭据仅转发。生产挂载的 HTTP me 验证 401/200；浏览器用例使用真实 router 覆盖 Cookie/CSRF/state、一次回调/兑换、Host/Origin/token 解析与旧数据路由关闭，从既有 HTTP router 读取路径清单，不维护另一份业务白名单。重启失效同时证明已签发 token 保留。
+
+红灯为缺少 TeamIngress/router；首次编译修复 tonic MetadataMap API 调用。实际网络 fixture 随后发现配置路径已被 M0 转为 fenced 目录，新增预检查与 fixture 均改为解析其真实 database_path。其余已通过用例不重跑；没有运行全工作区、M0/旧 T2 全套、压力或真机验证。真实飞书闭环仍待 M1 最终验收。
+
+自行审查采用 requesting-code-review/verification-before-completion 的边界检查，按用户要求不使用子代理；保留当前分支，不合并或推送，.dsh-tmp 产物不进入提交。

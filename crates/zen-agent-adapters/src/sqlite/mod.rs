@@ -70,6 +70,8 @@ mod task_event_store;
 mod task_graph_store;
 mod task_store;
 mod team_schema;
+mod team_login_store;
+mod local_session_ownership;
 mod team_store;
 mod tool_call_store;
 mod workspace_reduction_policy_store;

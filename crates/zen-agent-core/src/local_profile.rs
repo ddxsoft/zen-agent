@@ -161,8 +161,24 @@ pub struct FeishuLoginProfileConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AuthProfileConfig {
+    #[serde(default)]
+    pub mode: AuthMode,
+    #[serde(default)]
     pub channel_bridge_secret_ref: String,
+    #[serde(default = "default_auth_listen")]
+    pub listen_address: String,
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum AuthMode {
+    #[default]
+    TeamEnforced,
+    LocalDevSingleUser,
+}
+impl AuthProfileConfig {
+    pub fn local_dev() -> Self {Self {mode:AuthMode::LocalDevSingleUser,channel_bridge_secret_ref:String::new(),listen_address:default_auth_listen()}}
+}
+fn default_auth_listen() -> String {"127.0.0.1:8089".into()}
 fn default_feishu_webhook_listen() -> String {
     "127.0.0.1:8088".into()
 }
@@ -564,6 +580,15 @@ pub enum ResolvedApprovalEnablement {
 
 impl ServiceProfileConfig {
     pub fn validate_security(&self) -> Result<()> {
+        if let Some(auth) = &self.auth {
+            let listen:std::net::SocketAddr=auth.listen_address.parse().map_err(|_|anyhow::anyhow!("auth.listen_address is invalid"))?;
+            anyhow::ensure!(listen.ip().is_loopback(),"auth.listen_address must be loopback behind the HTTPS proxy");
+            if auth.mode==AuthMode::LocalDevSingleUser {
+                anyhow::ensure!(self.feishu.is_none(),"local_dev_single_user cannot enable Feishu team ingress");
+                let bind:std::net::SocketAddr=self.bind_address.parse()?;
+                anyhow::ensure!(bind.ip().is_loopback(),"local_dev_single_user requires loopback");
+            }
+        }
         if let Some(feishu) = &self.feishu {
             feishu.validate()?;
             let auth = self.auth.as_ref().ok_or_else(|| {
@@ -1326,7 +1351,7 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
         &layout.service_config_path,
         &ServiceProfileConfig {
             feishu: None,
-            auth: None,
+            auth: Some(AuthProfileConfig::local_dev()),
             mobile_http: None,
             web_retrieval: None,
             bind_address: DEFAULT_BIND_ADDRESS.to_owned(),

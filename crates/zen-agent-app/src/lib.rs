@@ -1,3 +1,4 @@
+pub mod team_auth;
 pub mod team_iam;
 pub mod workspace;
 mod app;

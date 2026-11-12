@@ -950,6 +950,10 @@ pub fn resolve_service_config(
         100,
     )?)?;
 
+    let auth = profile.as_ref().and_then(|p| p.auth.as_ref()).ok_or_else(||anyhow!("auth.mode must explicitly select team_enforced or local_dev_single_user"))?;
+    if auth.mode==zen_agent_core::AuthMode::LocalDevSingleUser {
+        anyhow::ensure!(bind_address.ip().is_loopback(),"local_dev_single_user requires loopback");
+    }
     if let Some(feishu) = profile.as_ref().and_then(|p| p.feishu.as_ref()) {
         for reference in [&feishu.app_secret_ref, &feishu.verification_token_ref]
             .into_iter()
@@ -966,7 +970,7 @@ pub fn resolve_service_config(
             secret.len() >= 32 && secret.bytes().all(|b| b.is_ascii_graphic()),
             "auth.channel_bridge_secret_ref must resolve to at least 32 visible ASCII bytes"
         );
-        anyhow::ensure!(bind_address.ip().is_loopback(),"feishu team service bind_address must be loopback until team authentication is available");
+        anyhow::ensure!(bind_address.ip().is_loopback(),"team service requires loopback and a protected transport proxy");
     }
     Ok(ResolvedServiceConfig {
         feishu: profile.as_ref().and_then(|p| p.feishu.clone()),

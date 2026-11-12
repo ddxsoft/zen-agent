@@ -625,6 +625,7 @@ impl ChatModelPort for SwitchableChatModel {
 
 #[derive(Clone)]
 pub struct ControlPlaneGrpc {
+    pub(crate) team_ingress: crate::team_auth::TeamIngress,
     semantic_memory: Option<Arc<crate::memory_retrieval::SemanticMemorySupervisor>>,
     history_evidence: Option<Arc<crate::history_evidence::HistoryEvidenceSupervisor>>,
     pub(crate) mobile_setup: Option<Arc<crate::mobile::PreparedMobile>>,
@@ -787,6 +788,9 @@ impl ControlPlaneGrpc {
             Arc<dyn ChatModelPort>,
         )>,
     ) -> Result<Self> {
+        let team_mode=crate::team_auth::team_mode(config)?;
+        let ownership_rows=SqliteRuntimeStateStore::prepare_session_ownership(&sqlite_database_path(&config.database_url)?,!team_mode).await?;
+        tracing::info!(ownership_rows,"local session ownership preparation");
         let mobile_setup = crate::mobile::PreparedMobile::load(config)?.map(Arc::new);
         let initial_status = config.chat_model.provider_status();
         let provider_profiles = match (&config.sandbox, &config.approval) {
@@ -811,6 +815,7 @@ impl ControlPlaneGrpc {
             }
             _ => anyhow::bail!("sandbox and approval profiles must be configured together"),
         };
+        let team_ingress=crate::team_auth::TeamIngress::from_config(config,provider_profiles.clone()).await?;
         seed_default_provider_profile(&provider_profiles, &initial_status).await?;
         seed_default_provider_trust_policy(&provider_profiles).await?;
         let provider_state = SwitchableChatModel::new(
@@ -1100,6 +1105,7 @@ impl ControlPlaneGrpc {
         };
 
         Ok(Self {
+            team_ingress,
             semantic_memory: semantic_memory.start(),
             history_evidence: history_evidence.start(),
             knowledge_feedback: knowledge_feedback.start(),
@@ -7401,6 +7407,7 @@ where
     )
     .await?;
     grpc.control_plane_listener = listener.local_addr()?;
+    grpc.team_ingress=grpc.team_ingress.clone().with_grpc_authority(listener.local_addr()?.to_string());
     let mut composition = crate::mobile::ServiceComposition::from_grpc(
         &config,
         grpc.clone(),
@@ -7484,7 +7491,13 @@ where
     let history_for_shutdown = grpc.history_evidence.clone();
     let feedback_for_shutdown = grpc.knowledge_feedback.clone();
     let stopping = tokio_util::sync::CancellationToken::new();
-    let mut http_task = if let (Some(c), Some(state)) = (&config.mobile_http, composition.state()) {
+    let mut http_task = if grpc.team_ingress.team_enforced() && config.feishu.as_ref().is_some_and(|f|f.login.is_some()) {
+        let auth=config.auth.as_ref().expect("team authentication config");
+        let http_listener=TcpListener::bind(&auth.listen_address).await?;
+        let router=crate::team_auth::router(grpc.team_ingress.clone());
+        let stop=stopping.clone();
+        Some(tokio::spawn(async move{axum::serve(http_listener,router).with_graceful_shutdown(stop.cancelled_owned()).await}))
+    } else if let (Some(c), Some(state)) = (&config.mobile_http, composition.state()) {
         let http_listener = TcpListener::bind(c.listen_address).await?;
         let stop = stopping.clone();
         Some(tokio::spawn(async move {
@@ -7499,6 +7512,8 @@ where
     let grpc_stopping = stopping.clone();
 
     let server = Server::builder()
+        .layer(crate::team_auth::TeamGrpcLayer(grpc.team_ingress.clone()))
+        .add_service(zen_agent_proto::control::team_auth_control_server::TeamAuthControlServer::new(grpc.team_ingress.clone()))
         .add_service(HealthControlServer::new(grpc.clone()))
         .add_service(RuntimeControlServer::new(grpc.clone()))
         .add_service(ExtensionControlServer::new(grpc.clone()))

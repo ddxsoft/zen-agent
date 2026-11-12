@@ -1,0 +1,752 @@
+use anyhow::Result;
+use async_trait::async_trait;
+use std::sync::Arc;
+use zen_agent_adapters::SqliteRuntimeStateStore;
+use zen_agent_app::team_auth::{LoginPoll, TeamAuthService};
+use zen_agent_domain::{ExecutionOrigin, ExternalIdentity, OrgRole, TeamUser, UserId};
+use zen_agent_ports::{IdentityProviderPort, TeamIdentityStorePort};
+struct Provider;
+#[async_trait]
+impl IdentityProviderPort for Provider {
+    fn authorization_url(&self, state: &str) -> Result<String> {
+        Ok(format!("https://provider.example/?state={state}"))
+    }
+    async fn exchange_code(&self, code: &str) -> Result<ExternalIdentity> {
+        anyhow::ensure!(code == "ok", "failed");
+        ExternalIdentity::feishu("app", "tenant", "a")
+    }
+}
+#[tokio::test]
+async fn device_login_is_bound_single_use_and_revocable() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        temp.path().join("auth.db").display()
+    );
+    let store = Arc::new(SqliteRuntimeStateStore::connect(&url).await?);
+    let pool = sqlx::SqlitePool::connect(&url).await?;
+    let user = TeamUser {
+        user_id: UserId(uuid::Uuid::new_v4()),
+        display_name: "A".into(),
+        org_role: OrgRole::Member,
+        enabled: true,
+    };
+    store.create_user(&user).await?;
+    let identity = ExternalIdentity::feishu("app", "tenant", "a")?;
+    store
+        .link_identity(
+            &user.user_id,
+            identity.provider(),
+            identity.external_user_id(),
+        )
+        .await?;
+    let auth = TeamAuthService::new(store.clone(), store.clone(), Some(Arc::new(Provider))).await?;
+    let start = auth.start("cli", "laptop").await?;
+    assert_eq!(start.interval, 5);
+    assert_eq!(start.expires_in, 300);
+    assert!(matches!(
+        auth.poll(&start.device_secret).await?,
+        LoginPoll::Pending
+    ));
+    assert!(matches!(
+        auth.poll(&start.device_secret).await?,
+        LoginPoll::SlowDown
+    ));
+    let browser = auth.browser_binding()?;
+    assert!(auth
+        .begin_oauth(&start.user_code, &browser.csrf, "wrong")
+        .await
+        .is_err());
+    let url = auth
+        .begin_oauth(&start.user_code, &browser.csrf, &browser.cookie)
+        .await?;
+    let state = url.split("state=").nth(1).unwrap();
+    assert!(auth.callback(state, "wrong", "ok").await.is_err());
+    auth.callback(state, &browser.cookie, "ok").await?;
+    assert!(auth.callback(state, &browser.cookie, "ok").await.is_err());
+    // Advance the persisted poll deadline, without sleeping or weakening production defaults.
+    sqlx::query("UPDATE team_login_requests SET next_poll_at=0")
+        .execute(&pool)
+        .await?;
+    let LoginPoll::Token { token, .. } = auth.poll(&start.device_secret).await? else {
+        panic!("missing token")
+    };
+    let actor = auth
+        .authenticate(&token, ExecutionOrigin::RemoteHttp)
+        .await?;
+    assert_eq!(actor.user_id(), user.user_id);
+    assert!(auth.poll(&start.device_secret).await.is_err());
+    for invalid in ["", "fake", "Bearer x"] {
+        assert!(auth
+            .authenticate(invalid, ExecutionOrigin::RemoteHttp)
+            .await
+            .is_err());
+    }
+    store.set_user_enabled(&user.user_id, false).await?;
+    assert!(auth
+        .authenticate(&token, ExecutionOrigin::RemoteHttp)
+        .await
+        .is_err());
+    store.set_user_enabled(&user.user_id, true).await?;
+    sqlx::query("UPDATE team_api_tokens SET expires_at=0")
+        .execute(&pool)
+        .await?;
+    assert!(auth
+        .authenticate(&token, ExecutionOrigin::RemoteHttp)
+        .await
+        .is_err());
+    sqlx::query("UPDATE team_api_tokens SET expires_at=9999999999")
+        .execute(&pool)
+        .await?;
+    auth.revoke(&token).await?;
+    assert!(auth
+        .authenticate(&token, ExecutionOrigin::RemoteHttp)
+        .await
+        .is_err());
+    // A consumed state is never retried even if exchanging its code fails.
+    let failed = auth.start("cli", "failed").await?;
+    let binding = auth.browser_binding()?;
+    let url = auth
+        .begin_oauth(&failed.user_code, &binding.csrf, &binding.cookie)
+        .await?;
+    let state = url.split("state=").nth(1).unwrap();
+    assert!(auth
+        .callback(state, &binding.cookie, "bad-code")
+        .await
+        .is_err());
+    assert!(auth.callback(state, &binding.cookie, "ok").await.is_err());
+    assert!(matches!(
+        auth.poll(&failed.device_secret).await?,
+        LoginPoll::Pending
+    ));
+    sqlx::query("UPDATE team_login_requests SET expires_at=0")
+        .execute(&pool)
+        .await?;
+    assert!(auth.poll(&failed.device_secret).await.is_err());
+    let columns: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM pragma_table_info('team_login_requests')")
+            .fetch_all(&pool)
+            .await?;
+    assert!(!columns
+        .iter()
+        .any(|c| c == "config_hash" || c == "state_consumed"));
+    pool.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn local_legacy_ownership_is_idempotent_and_team_rejected() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("legacy.db");
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&path)
+                .create_if_missing(true),
+        )
+        .await?;
+    sqlx::query("CREATE TABLE sessions(session_id TEXT PRIMARY KEY,workspace_id TEXT,lifecycle_state TEXT,created_at TEXT,updated_at TEXT,authorization_root TEXT,working_directory TEXT)")
+        .execute(&pool)
+        .await?;
+    let session_id = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO sessions VALUES(?,'old-workspace','IDLE','2026-11-12T00:00:00Z','2026-11-12T00:00:00Z',?,?)")
+        .bind(session_id.to_string()).bind(temp.path().to_string_lossy().as_ref()).bind(temp.path().to_string_lossy().as_ref()).execute(&pool)
+        .await?;
+    assert!(
+        SqliteRuntimeStateStore::prepare_session_ownership(&path, false)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        SqliteRuntimeStateStore::prepare_session_ownership(&path, true).await?,
+        1
+    );
+    assert_eq!(
+        SqliteRuntimeStateStore::prepare_session_ownership(&path, true).await?,
+        0
+    );
+    assert!(
+        SqliteRuntimeStateStore::prepare_session_ownership(&path, false)
+            .await
+            .is_err()
+    );
+    let owner: String = sqlx::query_scalar("SELECT owner_id FROM sessions")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(owner, uuid::Uuid::nil().to_string());
+    pool.close().await;
+    let store = SqliteRuntimeStateStore::connect_v0200_fenced(
+        &path,
+        zen_agent_domain::ApprovalTtlPolicy::new(600, 28800, 86400)?,
+    )
+    .await?;
+    let session = zen_agent_ports::SessionStorePort::get_session(
+        &store,
+        &zen_agent_domain::SessionId(session_id),
+    )
+    .await?
+    .unwrap();
+    assert_eq!(session.owner_id, UserId::local_single_user());
+    assert_eq!(
+        SqliteRuntimeStateStore::prepare_session_ownership(&path, true).await?,
+        0
+    );
+    assert!(
+        SqliteRuntimeStateStore::prepare_session_ownership(&path, false)
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+async fn http_request(
+    router: axum::Router,
+    method: &str,
+    path: &str,
+    body: &str,
+    extra: &[(&str, &str)],
+) -> axum::response::Response {
+    use tower::ServiceExt;
+    let mut request = http::Request::builder()
+        .method(method)
+        .uri(path)
+        .header("host", "zen.example");
+    for (k, v) in extra {
+        request = request.header(*k, *v);
+    }
+    router
+        .oneshot(
+            request
+                .body(axum::body::Body::from(body.to_owned()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+async fn json_response(response: axum::response::Response) -> serde_json::Value {
+    let bytes = axum::body::to_bytes(response.into_body(), 65536)
+        .await
+        .unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+#[tokio::test]
+async fn http_login_routes_are_bound_and_default_deny() -> Result<()> {
+    use zen_agent_service::team_auth::{router, TeamIngress};
+    let store = Arc::new(SqliteRuntimeStateStore::connect("sqlite::memory:").await?);
+    let user = TeamUser {
+        user_id: UserId(uuid::Uuid::new_v4()),
+        display_name: "A".into(),
+        org_role: OrgRole::Member,
+        enabled: true,
+    };
+    store.create_user(&user).await?;
+    let identity = ExternalIdentity::feishu("app", "tenant", "a")?;
+    store
+        .link_identity(
+            &user.user_id,
+            identity.provider(),
+            identity.external_user_id(),
+        )
+        .await?;
+    let auth = Arc::new(
+        TeamAuthService::new(store.clone(), store.clone(), Some(Arc::new(Provider))).await?,
+    );
+    let app = router(TeamIngress::new(auth.clone(), "https://zen.example", None)?);
+    let start = json_response(
+        http_request(
+            app.clone(),
+            "POST",
+            "/auth/device/start",
+            r#"{"device_kind":"cli","label":"browser test"}"#,
+            &[("content-type", "application/json")],
+        )
+        .await,
+    )
+    .await;
+    let device = start["device_secret"].as_str().unwrap();
+    let code = start["user_code"].as_str().unwrap();
+    let response = http_request(app.clone(), "GET", "/auth/device", "", &[]).await;
+    assert_eq!(response.status(), 200);
+    let cookie = response.headers()["set-cookie"].to_str()?.to_owned();
+    assert!(
+        cookie.contains("Secure") && cookie.contains("HttpOnly") && cookie.contains("SameSite=Lax")
+    );
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let bytes = axum::body::to_bytes(response.into_body(), 65536).await?;
+    let html = std::str::from_utf8(&bytes)?;
+    let csrf = html
+        .split("name=csrf value=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    let cookie = cookie.split(';').next().unwrap();
+    let form = format!("user_code={code}&csrf={csrf}");
+    let headers = [
+        ("content-type", "application/x-www-form-urlencoded"),
+        ("origin", "https://zen.example"),
+        ("cookie", cookie),
+    ];
+    assert_eq!(
+        http_request(app.clone(), "POST", "/auth/device", &form, &headers[..2])
+            .await
+            .status(),
+        400
+    );
+    let response = http_request(app.clone(), "POST", "/auth/device", &form, &headers).await;
+    assert_eq!(response.status(), 303);
+    let location = url::Url::parse(response.headers()["location"].to_str()?)?;
+    let state = location
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .unwrap()
+        .1
+        .into_owned();
+    assert_eq!(
+        http_request(
+            app.clone(),
+            "GET",
+            &format!("/auth/feishu/callback?state={state}&code=ok"),
+            "",
+            &[("cookie", cookie)]
+        )
+        .await
+        .status(),
+        200
+    );
+    assert_eq!(
+        http_request(
+            app.clone(),
+            "GET",
+            &format!("/auth/feishu/callback?state={state}&code=ok"),
+            "",
+            &[("cookie", cookie)]
+        )
+        .await
+        .status(),
+        400
+    );
+    let response = http_request(
+        app.clone(),
+        "POST",
+        "/auth/device/poll",
+        &serde_json::json!({"device_secret":device}).to_string(),
+        &[("content-type", "application/json")],
+    )
+    .await;
+    let token = json_response(response).await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let bearer = format!("Bearer {token}");
+    assert_eq!(
+        json_response(
+            http_request(
+                app.clone(),
+                "GET",
+                "/api/v1/me",
+                "",
+                &[("authorization", &bearer)]
+            )
+            .await
+        )
+        .await["user_id"],
+        user.user_id.0.to_string()
+    );
+    for (method, path, headers, status) in [
+        ("GET", "/api/v1/me", vec![], 401),
+        (
+            "GET",
+            "/api/v1/me",
+            vec![("authorization", "Bearer fake")],
+            401,
+        ),
+        (
+            "GET",
+            "/api/v1/me?token=secret",
+            vec![("authorization", bearer.as_str())],
+            403,
+        ),
+        (
+            "GET",
+            "/api/v1/me",
+            vec![
+                ("authorization", bearer.as_str()),
+                ("origin", "https://evil.example"),
+            ],
+            403,
+        ),
+        (
+            "GET",
+            "/api/v1/me",
+            vec![
+                ("authorization", bearer.as_str()),
+                ("authorization", bearer.as_str()),
+            ],
+            401,
+        ),
+        ("GET", "/auth/device/unknown", vec![], 401),
+        ("POST", "/auth/device/start/extra", vec![], 401),
+        ("POST", "/auth/device", vec![("cookie", cookie)], 403),
+        ("POST", "/health/live", vec![], 401),
+    ] {
+        assert_eq!(
+            http_request(app.clone(), method, path, "", &headers)
+                .await
+                .status()
+                .as_u16(),
+            status,
+            "{method} {path}"
+        );
+    }
+    // Inventory comes from the real legacy router, with fallback also covered.
+    for literal in include_str!("../../../crates/zen-agent-http/src/lib.rs")
+        .split('"')
+        .filter(|s| s.starts_with("/api/v1/") && *s != "/api/v1/me")
+    {
+        let path = literal
+            .replace(":id", "x")
+            .replace(":turn", "x")
+            .replace(":page", "1");
+        assert_eq!(
+            http_request(app.clone(), "GET", &path, "", &[("authorization", &bearer)])
+                .await
+                .status(),
+            403,
+            "{path}"
+        );
+    }
+    let in_flight = auth.start("cli", "before restart").await?;
+    let old_browser = auth.browser_binding()?;
+    let old_url = auth
+        .begin_oauth(&in_flight.user_code, &old_browser.csrf, &old_browser.cookie)
+        .await?;
+    let old_state = old_url.split("state=").nth(1).unwrap();
+    let restarted =
+        TeamAuthService::new(store.clone(), store.clone(), Some(Arc::new(Provider))).await?;
+    assert!(restarted
+        .callback(old_state, &old_browser.cookie, "ok")
+        .await
+        .is_err());
+    assert!(restarted.poll(&in_flight.device_secret).await.is_err());
+    assert!(restarted
+        .authenticate(&token, ExecutionOrigin::RemoteHttp)
+        .await
+        .is_ok());
+    store.set_user_enabled(&user.user_id, false).await?;
+    assert_eq!(
+        http_request(
+            app.clone(),
+            "GET",
+            "/api/v1/me",
+            "",
+            &[("authorization", &bearer)]
+        )
+        .await
+        .status(),
+        401
+    );
+    store.set_user_enabled(&user.user_id, true).await?;
+    assert_eq!(
+        http_request(
+            app.clone(),
+            "POST",
+            "/auth/token/revoke",
+            "",
+            &[("authorization", &bearer)]
+        )
+        .await
+        .status(),
+        204
+    );
+    assert_eq!(
+        http_request(app, "GET", "/api/v1/me", "", &[("authorization", &bearer)])
+            .await
+            .status(),
+        401
+    );
+    Ok(())
+}
+#[tokio::test]
+async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
+    use prost::Message;
+    use zen_agent_proto::control::{
+        team_auth_control_client::TeamAuthControlClient, RevokeCurrentTokenRequest,
+        TeamWhoAmIReply, TeamWhoAmIRequest,
+    };
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    let mut config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    config.auth.as_mut().unwrap().mode = zen_agent_core::AuthMode::TeamEnforced;
+    config.scheduler.enabled = false;
+    config.channel_delivery_ticker_enabled = false;
+    static ENV: std::sync::Once = std::sync::Once::new();
+    ENV.call_once(|| {
+        std::env::set_var("T31_APP", "t31-app-secret");
+        std::env::set_var("T31_VERIFY", "fixture-token");
+        std::env::set_var("T31_BRIDGE", "t31-bridge-secret-at-least-32-bytes");
+    });
+    let http_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let http_address = http_listener.local_addr()?;
+    drop(http_listener);
+    config.auth.as_mut().unwrap().listen_address = http_address.to_string();
+    config.auth.as_mut().unwrap().channel_bridge_secret_ref = "env:T31_BRIDGE".into();
+    config.feishu = Some(zen_agent_core::FeishuProfileConfig {
+        app_id: "app".into(),
+        tenant_key: "tenant".into(),
+        app_secret_ref: "env:T31_APP".into(),
+        verification_token_ref: "env:T31_VERIFY".into(),
+        encrypt_key_ref: None,
+        callback_public_url: "https://zen.example/webhook/feishu".into(),
+        webhook_listen_addr: "127.0.0.1:8088".into(),
+        login: Some(zen_agent_core::FeishuLoginProfileConfig {
+            redirect_uri: "https://zen.example/auth/feishu/callback".into(),
+        }),
+    });
+    let store = SqliteRuntimeStateStore::connect_v0200_fenced(
+        &layout.state_db_path,
+        zen_agent_domain::ApprovalTtlPolicy::new(600, 28800, 86400)?,
+    )
+    .await?;
+    let user = TeamUser {
+        user_id: UserId(uuid::Uuid::new_v4()),
+        display_name: "Network user".into(),
+        org_role: OrgRole::Member,
+        enabled: true,
+    };
+    store.create_user(&user).await?;
+    let runtime_path = zen_agent_adapters::migrate_approval_authority_v0200(&layout.state_db_path)
+        .await?
+        .database_path;
+    let url = format!(
+        "sqlite://{}",
+        runtime_path.to_string_lossy().replace('\\', "/")
+    );
+    let pool = sqlx::SqlitePool::connect(&url).await?;
+    let token = format!("zen_{}", "a".repeat(64));
+    let hash = zen_agent_app::team_auth::credential_hash(&token);
+    sqlx::query("INSERT INTO team_api_tokens(token_hash,user_id,label,device_kind,expires_at) VALUES(?,?,'network','cli',9999999999)").bind(&hash).bind(user.user_id.0.to_string()).execute(&pool).await?;
+    assert!(sqlx::query("INSERT INTO team_api_tokens(token_hash,user_id,label,device_kind,expires_at) VALUES(?,?,'duplicate','cli',9999999999)").bind(&hash).bind(user.user_id.0.to_string()).execute(&pool).await.is_err());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(zen_agent_service::run_with_listener_config_shutdown(
+        listener,
+        config,
+        async {
+            let _ = stopped.await;
+        },
+    ));
+    let channel = tonic::transport::Endpoint::from_shared(endpoint)?
+        .connect()
+        .await?;
+    let mut client = TeamAuthControlClient::new(channel.clone());
+    let http_client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let http_base = format!("http://{http_address}");
+    assert_eq!(
+        http_client
+            .get(format!("{http_base}/health/live"))
+            .header("host", "zen.example")
+            .send()
+            .await?
+            .status(),
+        200
+    );
+    assert_eq!(
+        http_client
+            .get(format!("{http_base}/api/v1/me"))
+            .header("host", "zen.example")
+            .send()
+            .await?
+            .status(),
+        401
+    );
+    assert_eq!(
+        http_client
+            .get(format!("{http_base}/api/v1/me"))
+            .header("host", "zen.example")
+            .bearer_auth(&token)
+            .send()
+            .await?
+            .status(),
+        200
+    );
+    let login = client
+        .start_device_login(zen_agent_proto::control::StartDeviceLoginRequest {
+            device_kind: "cli".into(),
+            label: "network".into(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(login.verification_uri, "https://zen.example/auth/device");
+    assert_eq!(
+        client
+            .poll_device_login(zen_agent_proto::control::PollDeviceLoginRequest {
+                device_secret: login.device_secret
+            })
+            .await?
+            .into_inner()
+            .status,
+        "authorization_pending"
+    );
+    let mut health =
+        zen_agent_proto::control::health_control_client::HealthControlClient::new(channel.clone());
+    health
+        .check(zen_agent_proto::control::HealthCheckRequest {})
+        .await?;
+    let descriptor = prost_types::FileDescriptorSet::decode(zen_agent_proto::FILE_DESCRIPTOR_SET)?;
+    let exempt = [
+        "/zenagent.control.v1.HealthControl/Check",
+        "/zenagent.control.v1.TeamAuthControl/StartDeviceLogin",
+        "/zenagent.control.v1.TeamAuthControl/PollDeviceLogin",
+    ];
+    let mut count = 0;
+    for file in descriptor.file {
+        for service in file.service {
+            for method in service.method {
+                let path = format!(
+                    "/{}.{} /{}",
+                    file.package.as_deref().unwrap(),
+                    service.name.as_deref().unwrap(),
+                    method.name.as_deref().unwrap()
+                )
+                .replace(" ", "");
+                if exempt.contains(&path.as_str()) {
+                    continue;
+                }
+                let mut grpc = tonic::client::Grpc::new(channel.clone());
+                grpc.ready().await?;
+                let result: std::result::Result<tonic::Response<TeamWhoAmIReply>, tonic::Status> =
+                    grpc.unary(
+                        tonic::Request::new(TeamWhoAmIRequest {}),
+                        http::uri::PathAndQuery::try_from(path.clone())?,
+                        tonic::codec::ProstCodec::default(),
+                    )
+                    .await;
+                assert_eq!(
+                    result.unwrap_err().code(),
+                    tonic::Code::Unauthenticated,
+                    "{path}"
+                );
+                count += 1;
+            }
+        }
+    }
+    assert!(count > 100);
+    let make_request = || {
+        let mut r = tonic::Request::new(TeamWhoAmIRequest {});
+        r.metadata_mut()
+            .insert("authorization", format!("Bearer {token}").parse().unwrap());
+        r
+    };
+    assert_eq!(
+        client.who_am_i(make_request()).await?.into_inner().user_id,
+        user.user_id.0.to_string()
+    );
+    for credential in [None, Some("Bearer fake")] {
+        let mut request = tonic::Request::new(TeamWhoAmIRequest {});
+        if let Some(value) = credential {
+            request
+                .metadata_mut()
+                .insert("authorization", value.parse()?);
+        }
+        assert_eq!(
+            client.who_am_i(request).await.unwrap_err().code(),
+            tonic::Code::Unauthenticated
+        );
+    }
+    for sql in [
+        "UPDATE team_api_tokens SET expires_at=0",
+        "UPDATE team_api_tokens SET expires_at=9999999999,revoked_at=1",
+    ] {
+        sqlx::query(sql).execute(&pool).await?;
+        assert_eq!(
+            client.who_am_i(make_request()).await.unwrap_err().code(),
+            tonic::Code::Unauthenticated
+        );
+    }
+    sqlx::query("UPDATE team_api_tokens SET revoked_at=NULL")
+        .execute(&pool)
+        .await?;
+    store.set_user_enabled(&user.user_id, false).await?;
+    assert_eq!(
+        client.who_am_i(make_request()).await.unwrap_err().code(),
+        tonic::Code::Unauthenticated
+    );
+    store.set_user_enabled(&user.user_id, true).await?;
+    let mut session = zen_agent_proto::control::session_control_client::SessionControlClient::new(
+        channel.clone(),
+    );
+    let mut request = tonic::Request::new(zen_agent_proto::control::ListSessionsRequest::default());
+    request
+        .metadata_mut()
+        .insert("authorization", format!("Bearer {token}").parse()?);
+    assert_eq!(
+        session.list_sessions(request).await.unwrap_err().code(),
+        tonic::Code::PermissionDenied
+    );
+    let mut bridged = make_request();
+    bridged.metadata_mut().remove("authorization");
+    bridged.metadata_mut().insert(
+        "x-zen-channel-bridge",
+        "t31-bridge-secret-at-least-32-bytes".parse()?,
+    );
+    assert_eq!(
+        client.who_am_i(bridged).await.unwrap_err().code(),
+        tonic::Code::Unauthenticated
+    );
+    let mut bridge = zen_agent_proto::control::channel_control_client::ChannelControlClient::new(
+        channel.clone(),
+    );
+    let mut request =
+        tonic::Request::new(zen_agent_proto::control::ForwardFeishuCallbackRequest::default());
+    request
+        .metadata_mut()
+        .insert("authorization", format!("Bearer {token}").parse()?);
+    assert_eq!(
+        bridge
+            .forward_feishu_callback(request)
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::Unauthenticated
+    );
+    let mut request = tonic::Request::new(zen_agent_proto::control::ForwardFeishuCallbackRequest {
+        adapter_id: "feishu.default".into(),
+        body: br#"{"type":"url_verification","token":"fixture-token","challenge":"safe"}"#.to_vec(),
+        ..Default::default()
+    });
+    request.metadata_mut().insert(
+        "x-zen-channel-bridge",
+        "t31-bridge-secret-at-least-32-bytes".parse()?,
+    );
+    assert_eq!(
+        bridge
+            .forward_feishu_callback(request)
+            .await?
+            .into_inner()
+            .http_status,
+        200
+    );
+    let mut request = tonic::Request::new(RevokeCurrentTokenRequest {});
+    request
+        .metadata_mut()
+        .insert("authorization", format!("Bearer {token}").parse()?);
+    client.revoke_current_token(request).await?;
+    assert_eq!(
+        client.who_am_i(make_request()).await.unwrap_err().code(),
+        tonic::Code::Unauthenticated
+    );
+    let _ = stop.send(());
+    task.await??;
+    pool.close().await;
+    Ok(())
+}

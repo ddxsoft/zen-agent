@@ -47,9 +47,59 @@ pub trait TeamIdentityStorePort: Send + Sync {
         user_id: &UserId,
     ) -> Result<Option<ProjectRole>>;
 
-    async fn remove_project_member(
+    async fn remove_project_member(&self, project_id: &ProjectId, user_id: &UserId) -> Result<()>;
+}
+
+/// Feishu credentials stay within the adapter; callers receive only a scoped identity.
+#[async_trait]
+pub trait IdentityProviderPort: Send + Sync {
+    fn authorization_url(&self, state: &str) -> Result<String>;
+    async fn exchange_code(&self, code: &str) -> Result<zen_agent_domain::ExternalIdentity>;
+}
+
+pub struct TeamLoginRequest {
+    pub device_hash: String,
+    pub user_code_hash: String,
+    pub expires_at: i64,
+    pub device_kind: String,
+    pub label: String,
+}
+pub struct TeamApiToken {
+    pub token_hash: String,
+    pub expires_at: i64,
+}
+pub enum StoredLoginPoll {
+    Pending,
+    SlowDown,
+    Issued(UserId),
+}
+
+/// Atomic login transitions and token persistence, sharing the canonical team database.
+#[async_trait]
+pub trait TeamLoginStorePort: Send + Sync {
+    /// Single control-plane startup discards unfinished logins; tokens remain valid.
+    async fn invalidate_login_requests(&self) -> Result<()>;
+    async fn insert_login(&self, request: &TeamLoginRequest, now: i64) -> Result<bool>;
+    async fn bind_login(
         &self,
-        project_id: &ProjectId,
-        user_id: &UserId,
+        user_code_hash: &str,
+        state_hash: &str,
+        browser_hash: &str,
+        now: i64,
     ) -> Result<()>;
+    async fn consume_oauth_state(
+        &self,
+        state_hash: &str,
+        browser_hash: &str,
+        now: i64,
+    ) -> Result<String>;
+    async fn confirm_login(&self, device_hash: &str, user_id: UserId, now: i64) -> Result<()>;
+    async fn poll_login(
+        &self,
+        device_hash: &str,
+        token: &TeamApiToken,
+        now: i64,
+    ) -> Result<StoredLoginPoll>;
+    async fn token_user(&self, token_hash: &str, now: i64) -> Result<Option<UserId>>;
+    async fn revoke_token(&self, token_hash: &str, now: i64) -> Result<()>;
 }

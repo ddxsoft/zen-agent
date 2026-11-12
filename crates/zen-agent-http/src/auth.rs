@@ -11,36 +11,12 @@ async fn principal(
     headers: &axum::http::HeaderMap,
     uri: &axum::http::Uri,
 ) -> Result<AuthenticatedPrincipal, ApiError> {
-    let denied = || ApiError::new(AccessError::new("request_not_permitted", 403, false));
-    let hosts = headers.get_all(header::HOST).iter().collect::<Vec<_>>();
-    if hosts.len() != 1
-        || hosts[0]
-            .to_str()
-            .map(|h| h.to_ascii_lowercase() != state.access.expected_authority())
-            .unwrap_or(true)
-    {
-        return Err(denied());
-    }
-    let origins = headers.get_all(header::ORIGIN).iter().collect::<Vec<_>>();
-    if origins.len() > 1
-        || origins.first().is_some_and(|v| {
-            v.to_str()
-                .map(|o| o != state.access.public_origin())
-                .unwrap_or(true)
-        })
-    {
-        return Err(denied());
-    }
-    if uri.query().is_some_and(|q| {
-        url::form_urlencoded::parse(q.as_bytes()).any(|(k, _)| {
-            matches!(
-                k.to_ascii_lowercase().as_str(),
-                "access_token" | "token" | "bearer"
-            )
-        })
-    }) {
-        return Err(AccessError::invalid_input().into());
-    }
+    validate_request_headers(
+        headers,
+        uri,
+        state.access.expected_authority(),
+        state.access.public_origin(),
+    )?;
     let values = headers
         .get_all(header::AUTHORIZATION)
         .iter()
@@ -90,4 +66,42 @@ pub(crate) async fn authorize(
         .headers_mut()
         .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     response
+}
+
+/// Shared Host/Origin/query-token guard; proxies must preserve the public Host.
+pub fn validate_request_headers(
+    headers: &axum::http::HeaderMap,
+    uri: &axum::http::Uri,
+    expected_authority: &str,
+    public_origin: &str,
+) -> Result<(), AccessError> {
+    let denied = || AccessError::new("request_not_permitted", 403, false);
+    let hosts = headers.get_all(header::HOST).iter().collect::<Vec<_>>();
+    if hosts.len() != 1
+        || hosts[0]
+            .to_str()
+            .map(|h| h.to_ascii_lowercase() != expected_authority)
+            .unwrap_or(true)
+    {
+        return Err(denied());
+    }
+    let origins = headers.get_all(header::ORIGIN).iter().collect::<Vec<_>>();
+    if origins.len() > 1
+        || origins
+            .first()
+            .is_some_and(|v| v.to_str().map(|o| o != public_origin).unwrap_or(true))
+    {
+        return Err(denied());
+    }
+    if uri.query().is_some_and(|q| {
+        url::form_urlencoded::parse(q.as_bytes()).any(|(k, _)| {
+            matches!(
+                k.to_ascii_lowercase().as_str(),
+                "access_token" | "token" | "bearer"
+            )
+        })
+    }) {
+        return Err(AccessError::invalid_input());
+    }
+    Ok(())
 }

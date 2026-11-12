@@ -75,6 +75,7 @@ fn identity_config(path: &Path) -> Result<OidcConfig> {
 }
 impl PreparedMobile {
     pub(crate) fn load(config: &ResolvedServiceConfig) -> Result<Option<Self>> {
+        anyhow::ensure!(!(crate::team_auth::team_mode(config)? && config.mobile_http.is_some()),"team.mobile.legacy_auth_closed");
         let Some(c) = &config.mobile_http else {
             return Ok(None);
         };

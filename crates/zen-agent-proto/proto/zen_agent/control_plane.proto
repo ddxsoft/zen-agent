@@ -5052,3 +5052,19 @@ service DiagnosticsControl {
   rpc ListExternalSourceTrustPolicies(ListExternalSourceTrustPoliciesRequest) returns (ListExternalSourceTrustPoliciesReply);
   rpc UpsertExternalSourceTrustPolicy(UpsertExternalSourceTrustPolicyRequest) returns (UpsertExternalSourceTrustPolicyReply);
 }
+
+// One login protocol shared by CLI, TUI and ACP; never accept a caller-supplied UserId.
+message StartDeviceLoginRequest { string device_kind = 1; string label = 2; }
+message StartDeviceLoginReply { string device_secret = 1; string user_code = 2; string verification_uri = 3; uint32 expires_in = 4; uint32 interval = 5; }
+message PollDeviceLoginRequest { string device_secret = 1; }
+message PollDeviceLoginReply { string status = 1; string token = 2; string user_id = 3; uint32 expires_in = 4; }
+message TeamWhoAmIRequest {}
+message TeamWhoAmIReply { string user_id = 1; string display_name = 2; string org_role = 3; }
+message RevokeCurrentTokenRequest {}
+message RevokeCurrentTokenReply {}
+service TeamAuthControl {
+  rpc StartDeviceLogin(StartDeviceLoginRequest) returns (StartDeviceLoginReply);
+  rpc PollDeviceLogin(PollDeviceLoginRequest) returns (PollDeviceLoginReply);
+  rpc WhoAmI(TeamWhoAmIRequest) returns (TeamWhoAmIReply);
+  rpc RevokeCurrentToken(RevokeCurrentTokenRequest) returns (RevokeCurrentTokenReply);
+}

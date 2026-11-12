@@ -249,6 +249,7 @@ async fn spawn_service_with_feishu_channel_delivery_ticker() -> Result<(
     });
     config.auth = Some(zen_agent_core::AuthProfileConfig {
         channel_bridge_secret_ref: "env:T22_LEGACY_BRIDGE_FIXTURE".into(),
+        ..zen_agent_core::AuthProfileConfig::local_dev()
     });
 
     let transport = zen_agent_adapters::FeishuOutboundTransport::new(

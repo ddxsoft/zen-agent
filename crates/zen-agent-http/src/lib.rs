@@ -94,3 +94,5 @@ pub fn router(state: HttpState) -> Router {
             }),
         )
 }
+
+pub use auth::validate_request_headers;
