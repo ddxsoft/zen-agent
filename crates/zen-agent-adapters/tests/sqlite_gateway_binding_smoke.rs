@@ -36,6 +36,12 @@ async fn persist_session(store: &SqliteRuntimeStateStore) -> Result<SessionRecor
     let now = OffsetDateTime::now_utc();
     store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "default".to_owned(),
             authorization_root: std::env::temp_dir(),

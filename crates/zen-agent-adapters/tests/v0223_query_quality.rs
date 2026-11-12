@@ -30,6 +30,12 @@ async fn development_file_and_history_queries_use_original_sources() -> Result<(
     let now = OffsetDateTime::UNIX_EPOCH;
     store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: session.clone(),
             workspace_id: "dev".into(),
             authorization_root: root.path().into(),

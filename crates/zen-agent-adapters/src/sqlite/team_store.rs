@@ -99,14 +99,16 @@ impl TeamIdentityStorePort for SqliteRuntimeStateStore {
     }
 
     async fn create_project(&self, project: &TeamProject) -> Result<TeamProject> {
-        sqlx::query("INSERT INTO team_projects(project_id,name,enabled,created_at) VALUES(?,?,?,?)")
-            .bind(project.project_id.0.to_string())
-            .bind(&project.name)
-            .bind(i64::from(project.enabled))
-            .bind(now_rfc3339()?)
-            .execute(&self.pool)
-            .await
-            .map_err(|error| unique_error(error, "team.project.already_exists"))?;
+        sqlx::query(
+            "INSERT INTO team_projects(project_id,name,enabled,created_at) VALUES(?,?,?,?)",
+        )
+        .bind(project.project_id.0.to_string())
+        .bind(&project.name)
+        .bind(i64::from(project.enabled))
+        .bind(now_rfc3339()?)
+        .execute(&self.pool)
+        .await
+        .map_err(|error| unique_error(error, "team.project.already_exists"))?;
         Ok(project.clone())
     }
 
@@ -157,11 +159,7 @@ impl TeamIdentityStorePort for SqliteRuntimeStateStore {
             .transpose()
     }
 
-    async fn remove_project_member(
-        &self,
-        project_id: &ProjectId,
-        user_id: &UserId,
-    ) -> Result<()> {
+    async fn remove_project_member(&self, project_id: &ProjectId, user_id: &UserId) -> Result<()> {
         sqlx::query("DELETE FROM team_project_members WHERE project_id=? AND user_id=?")
             .bind(project_id.0.to_string())
             .bind(user_id.0.to_string())
@@ -173,6 +171,16 @@ impl TeamIdentityStorePort for SqliteRuntimeStateStore {
 
 #[async_trait]
 impl WorkspaceStorePort for SqliteRuntimeStateStore {
+    async fn ensure_default_workspace(&self, owner_id: &UserId) -> Result<Workspace> {
+        let now = now_rfc3339()?;
+        sqlx::query("INSERT INTO team_workspaces(workspace_id,owner_id,name,is_default,created_at,updated_at) VALUES(?,?,?,1,?,?) ON CONFLICT(owner_id) WHERE is_default=1 DO NOTHING")
+            .bind(Uuid::new_v4().to_string()).bind(owner_id.0.to_string())
+            .bind("Default").bind(&now).bind(&now).execute(&self.pool).await?;
+        self.default_workspace_for(owner_id)
+            .await?
+            .ok_or_else(|| anyhow!("workspace.default_unavailable"))
+    }
+
     async fn create_workspace(&self, workspace: &Workspace) -> Result<Workspace> {
         let now = now_rfc3339()?;
         sqlx::query(
@@ -200,12 +208,17 @@ impl WorkspaceStorePort for SqliteRuntimeStateStore {
         Ok(workspace.clone())
     }
 
-    async fn get_workspace(&self, workspace_id: &WorkspaceId) -> Result<Option<Workspace>> {
+    async fn get_workspace(
+        &self,
+        owner_id: &UserId,
+        workspace_id: &WorkspaceId,
+    ) -> Result<Option<Workspace>> {
         let row = sqlx::query(
             "SELECT workspace_id,owner_id,project_id,name,container_image,is_default,archived \
-             FROM team_workspaces WHERE workspace_id=?",
+             FROM team_workspaces WHERE workspace_id=? AND owner_id=?",
         )
         .bind(&workspace_id.0)
+        .bind(owner_id.0.to_string())
         .fetch_optional(&self.pool)
         .await?;
         row.as_ref().map(map_workspace_row).transpose()

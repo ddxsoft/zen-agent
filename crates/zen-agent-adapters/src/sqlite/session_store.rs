@@ -23,7 +23,7 @@ impl SessionStorePort for SqliteRuntimeStateStore {
             (1..=128).contains(&limit),
             "history.invalid_scope_page_limit"
         );
-        let rows = sqlx::query("SELECT session_id,workspace_id,lifecycle_state,created_at,updated_at,authorization_root,working_directory FROM sessions WHERE workspace_id=?1 AND session_id>?2 ORDER BY session_id LIMIT ?3")
+        let rows = sqlx::query("SELECT owner_id,project_id,repository_binding_id,repository_binding_version,base_sha,head_branch,session_id,workspace_id,lifecycle_state,created_at,updated_at,authorization_root,working_directory FROM sessions WHERE workspace_id=?1 AND session_id>?2 ORDER BY session_id LIMIT ?3")
             .bind(workspace_id).bind(after.map(|id| id.0.to_string()).unwrap_or_default())
             .bind(i64::from(limit)).fetch_all(&self.pool).await?;
         rows.into_iter().map(map_session_row).collect()
@@ -61,9 +61,9 @@ impl SessionStorePort for SqliteRuntimeStateStore {
             r#"
             INSERT INTO sessions (
                 session_id, workspace_id, lifecycle_state, created_at, updated_at,
-                authorization_root, working_directory, ingress_authority_restriction
+                authorization_root, working_directory, ingress_authority_restriction,owner_id,project_id,repository_binding_id,repository_binding_version,base_sha,head_branch
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'local_capable')
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CASE WHEN ?8='00000000-0000-0000-0000-000000000000' THEN 'local_capable' ELSE 'unclassified' END,?8,?9,?10,?11,?12,?13)
             "#,
         )
         .bind(session.session_id.0.to_string())
@@ -73,6 +73,12 @@ impl SessionStorePort for SqliteRuntimeStateStore {
         .bind(format_timestamp(session.updated_at)?)
         .bind(path_text(&session.authorization_root)?)
         .bind(path_text(&session.working_directory)?)
+        .bind(session.owner_id.0.to_string())
+        .bind(session.project_id.map(|id| id.0.to_string()))
+        .bind(session.repository_binding_id.map(|id| id.0.to_string()))
+        .bind(session.repository_binding_version.map(i64::try_from).transpose()?)
+        .bind(&session.base_sha)
+        .bind(&session.head_branch)
         .execute(&self.pool)
         .await?;
 
@@ -82,7 +88,7 @@ impl SessionStorePort for SqliteRuntimeStateStore {
     async fn get_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>> {
         let row = sqlx::query(
             r#"
-            SELECT session_id, workspace_id, lifecycle_state, created_at, updated_at,
+            SELECT owner_id,project_id,repository_binding_id,repository_binding_version,base_sha,head_branch,session_id, workspace_id, lifecycle_state, created_at, updated_at,
                    authorization_root, working_directory
             FROM sessions
             WHERE session_id = ?1
@@ -96,12 +102,14 @@ impl SessionStorePort for SqliteRuntimeStateStore {
     }
 
     async fn update_session(&self, session: SessionRecord) -> Result<SessionRecord> {
-        sqlx::query(
+        let result = sqlx::query(
             r#"
             UPDATE sessions
-            SET workspace_id = ?2, lifecycle_state = ?3, updated_at = ?4,
+            SET lifecycle_state = ?3, updated_at = ?4,
                 authorization_root = ?5, working_directory = ?6
-            WHERE session_id = ?1
+            WHERE session_id = ?1 AND workspace_id=?2 AND owner_id=?7 AND project_id IS ?8
+              AND repository_binding_id IS ?9 AND repository_binding_version IS ?10
+              AND base_sha IS ?11 AND head_branch IS ?12
             "#,
         )
         .bind(session.session_id.0.to_string())
@@ -110,9 +118,24 @@ impl SessionStorePort for SqliteRuntimeStateStore {
         .bind(format_timestamp(session.updated_at)?)
         .bind(path_text(&session.authorization_root)?)
         .bind(path_text(&session.working_directory)?)
+        .bind(session.owner_id.0.to_string())
+        .bind(session.project_id.map(|id| id.0.to_string()))
+        .bind(session.repository_binding_id.map(|id| id.0.to_string()))
+        .bind(
+            session
+                .repository_binding_version
+                .map(i64::try_from)
+                .transpose()?,
+        )
+        .bind(&session.base_sha)
+        .bind(&session.head_branch)
         .execute(&self.pool)
         .await?;
 
+        anyhow::ensure!(
+            result.rows_affected() == 1,
+            "session.ownership_immutable_or_not_found"
+        );
         Ok(session)
     }
 
@@ -121,7 +144,7 @@ impl SessionStorePort for SqliteRuntimeStateStore {
         let rows = if let Some(status) = query.status_filter {
             sqlx::query(
                 r#"
-                SELECT s.session_id, s.workspace_id, s.lifecycle_state, s.created_at, s.updated_at,
+                SELECT s.owner_id,s.project_id,s.repository_binding_id,s.repository_binding_version,s.base_sha,s.head_branch,s.session_id, s.workspace_id, s.lifecycle_state, s.created_at, s.updated_at,
                        s.authorization_root, s.working_directory
                 FROM sessions s
                 LEFT JOIN (
@@ -144,7 +167,7 @@ impl SessionStorePort for SqliteRuntimeStateStore {
         } else {
             sqlx::query(
                 r#"
-                SELECT s.session_id, s.workspace_id, s.lifecycle_state, s.created_at, s.updated_at,
+                SELECT s.owner_id,s.project_id,s.repository_binding_id,s.repository_binding_version,s.base_sha,s.head_branch,s.session_id, s.workspace_id, s.lifecycle_state, s.created_at, s.updated_at,
                        s.authorization_root, s.working_directory
                 FROM sessions s
                 LEFT JOIN (
@@ -195,6 +218,21 @@ impl SqliteRuntimeStateStore {
 
 fn map_session_row(row: sqlx::sqlite::SqliteRow) -> Result<SessionRecord> {
     Ok(SessionRecord {
+        owner_id: zen_agent_domain::UserId(Uuid::parse_str(row.try_get("owner_id")?)?),
+        project_id: row
+            .try_get::<Option<String>, _>("project_id")?
+            .map(|s| Uuid::parse_str(&s).map(zen_agent_domain::ProjectId))
+            .transpose()?,
+        repository_binding_id: row
+            .try_get::<Option<String>, _>("repository_binding_id")?
+            .map(|s| Uuid::parse_str(&s).map(zen_agent_domain::RepositoryBindingId))
+            .transpose()?,
+        repository_binding_version: row
+            .try_get::<Option<i64>, _>("repository_binding_version")?
+            .map(u64::try_from)
+            .transpose()?,
+        base_sha: row.try_get("base_sha")?,
+        head_branch: row.try_get("head_branch")?,
         session_id: SessionId(Uuid::parse_str(row.get::<&str, _>("session_id"))?),
         workspace_id: row.get("workspace_id"),
         authorization_root: required_path(&row, "authorization_root")?,

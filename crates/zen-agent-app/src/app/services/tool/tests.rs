@@ -269,6 +269,12 @@ async fn process_result_remains_running_until_write_approval() -> anyhow::Result
     let now = OffsetDateTime::now_utc();
     let session = store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: zen_agent_domain::SessionId(Uuid::new_v4()),
             workspace_id: "workspace-output".to_owned(),
             authorization_root: directory.path().to_path_buf(),

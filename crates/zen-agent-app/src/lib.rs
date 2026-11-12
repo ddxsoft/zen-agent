@@ -1,3 +1,4 @@
+pub mod workspace;
 mod app;
 mod autonomy;
 mod channel;

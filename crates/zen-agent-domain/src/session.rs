@@ -56,6 +56,12 @@ impl SessionLifecycleState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRecord {
+    pub owner_id: crate::UserId,
+    pub project_id: Option<crate::ProjectId>,
+    pub repository_binding_id: Option<crate::RepositoryBindingId>,
+    pub repository_binding_version: Option<u64>,
+    pub base_sha: Option<String>,
+    pub head_branch: Option<String>,
     pub session_id: SessionId,
     pub workspace_id: String,
     pub authorization_root: PathBuf,

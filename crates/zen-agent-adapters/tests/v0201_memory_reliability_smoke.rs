@@ -21,6 +21,12 @@ async fn archivist_pending_restart_and_competing_commits_do_not_lose_events() ->
     let session_id = SessionId(uuid::Uuid::new_v4());
     store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: session_id.clone(),
             workspace_id: "a".to_owned(),
             authorization_root: std::env::temp_dir(),
@@ -196,6 +202,12 @@ async fn archivist_page_deduplicates_before_budget_and_is_session_scoped() -> Re
     let now = OffsetDateTime::now_utc();
     store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: session_id.clone(),
             workspace_id: "a".to_owned(),
             authorization_root: std::env::temp_dir(),
@@ -722,6 +734,12 @@ async fn recall_count_respects_global_workspace_and_session_scopes() -> Result<(
         zen_agent_ports::SessionStorePort::create_session(
             &store,
             SessionRecord {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
+                project_id: None,
+                repository_binding_id: None,
+                repository_binding_version: None,
+                base_sha: None,
+                head_branch: None,
                 session_id: id,
                 workspace_id: "a".into(),
                 authorization_root: std::env::temp_dir(),

@@ -265,6 +265,12 @@ mod resilience_fixture {
         let store = SqliteRuntimeStateStore::connect(&database_url).await?;
         store
             .create_session(SessionRecord {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
+                project_id: None,
+                repository_binding_id: None,
+                repository_binding_version: None,
+                base_sha: None,
+                head_branch: None,
                 session_id: session_id(),
                 workspace_id: workspace_id(),
                 authorization_root: std::env::temp_dir(),

@@ -35,6 +35,7 @@ pub trait SessionStorePort: Send + Sync {
 
     async fn get_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>>;
 
+    /// Update lifecycle/paths only; reject attempts to change the persisted ownership snapshot.
     async fn update_session(&self, session: SessionRecord) -> Result<SessionRecord>;
 
     async fn list_sessions(&self, query: SessionListQuery) -> Result<Vec<SessionRecord>>;

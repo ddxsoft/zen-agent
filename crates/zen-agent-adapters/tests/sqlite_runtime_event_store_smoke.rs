@@ -19,6 +19,12 @@ async fn sqlite_runtime_event_store_batches_first_matching_event_per_session() -
     for session_id in &session_ids {
         store
             .create_session(SessionRecord {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
+                project_id: None,
+                repository_binding_id: None,
+                repository_binding_version: None,
+                base_sha: None,
+                head_branch: None,
                 session_id: session_id.clone(),
                 workspace_id: "workspace-1".to_owned(),
                 authorization_root: std::env::temp_dir(),
@@ -62,6 +68,12 @@ async fn sqlite_runtime_event_store_round_trips_policy_budget_and_sandbox_events
     let session_id = SessionId(Uuid::new_v4());
     store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: session_id.clone(),
             workspace_id: "workspace-1".to_owned(),
             authorization_root: std::env::temp_dir(),
@@ -154,6 +166,12 @@ async fn sqlite_runtime_event_store_round_trips_streaming_event_kinds() -> Resul
     let now = OffsetDateTime::now_utc();
     store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: session_id.clone(),
             workspace_id: "workspace-1".to_owned(),
             authorization_root: std::env::temp_dir(),
@@ -219,6 +237,12 @@ async fn sqlite_runtime_events_after_cursor_are_ordered_empty_at_latest_and_empt
     let now = OffsetDateTime::now_utc();
     store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: session_id.clone(),
             workspace_id: "workspace-1".to_owned(),
             authorization_root: std::env::temp_dir(),
@@ -274,6 +298,12 @@ async fn sqlite_runtime_event_store_round_trips_tool_outcome_payload_after_reope
     let now = OffsetDateTime::now_utc();
     store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: session_id.clone(),
             workspace_id: "workspace-1".to_owned(),
             authorization_root: std::env::temp_dir(),
@@ -330,6 +360,12 @@ async fn sqlite_runtime_event_store_reallocates_stale_sequence_instead_of_unique
     let session_id = SessionId(Uuid::new_v4());
     store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: session_id.clone(),
             workspace_id: "workspace-1".to_owned(),
             authorization_root: std::env::temp_dir(),
@@ -385,6 +421,12 @@ async fn replay_metadata_uses_utf8_octets_target_cursor_order_and_limit() -> Res
     let now = OffsetDateTime::now_utc();
     store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: session_id.clone(),
             workspace_id: "workspace-1".to_owned(),
             authorization_root: std::env::temp_dir(),
@@ -455,6 +497,12 @@ async fn replay_materialization_is_selected_ordered_deduplicated_and_session_sco
     for session_id in [&first_session, &second_session] {
         store
             .create_session(SessionRecord {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
+                project_id: None,
+                repository_binding_id: None,
+                repository_binding_version: None,
+                base_sha: None,
+                head_branch: None,
                 session_id: session_id.clone(),
                 workspace_id: "workspace-1".to_owned(),
                 authorization_root: std::env::temp_dir(),
@@ -546,6 +594,12 @@ async fn skill_turn_evidence_rejects_oversized_body_before_materialization() -> 
     let now = OffsetDateTime::now_utc();
     store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: session_id.clone(),
             workspace_id: "workspace-1".to_owned(),
             authorization_root: std::env::temp_dir(),
@@ -585,6 +639,12 @@ async fn skill_turn_store(label: &str) -> Result<(SqliteRuntimeStateStore, Sessi
     let now = OffsetDateTime::now_utc();
     store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: session_id.clone(),
             workspace_id: "workspace-1".to_owned(),
             authorization_root: std::env::temp_dir(),

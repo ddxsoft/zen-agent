@@ -17,6 +17,12 @@ async fn sqlite_session_store_workspace_binding_round_trips_and_reopens() -> Res
     let database_url = sqlite_database_url(&root.join("sessions.sqlite3"));
     let store = SqliteRuntimeStateStore::connect(&database_url).await?;
     let record = SessionRecord {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
+        project_id: None,
+        repository_binding_id: None,
+        repository_binding_version: None,
+        base_sha: None,
+        head_branch: None,
         session_id: SessionId(Uuid::new_v4()),
         workspace_id: "workspace-binding".to_owned(),
         authorization_root: root.clone(),
@@ -52,6 +58,7 @@ async fn sqlite_session_store_workspace_binding_backfills_legacy_blank_columns_o
         r#"
         CREATE TABLE sessions (
             session_id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL,
             workspace_id TEXT NOT NULL,
             lifecycle_state TEXT NOT NULL,
             created_at TEXT NOT NULL,
@@ -63,8 +70,8 @@ async fn sqlite_session_store_workspace_binding_backfills_legacy_blank_columns_o
     .await?;
     sqlx::query(
         r#"
-        INSERT INTO sessions (session_id, workspace_id, lifecycle_state, created_at, updated_at)
-        VALUES (?1, 'legacy', 'IDLE', '1970-01-01T00:00:00Z', '1970-01-01T00:00:00Z')
+        INSERT INTO sessions (session_id, owner_id, workspace_id, lifecycle_state, created_at, updated_at)
+        VALUES (?1, '00000000-0000-0000-0000-000000000000', 'legacy', 'IDLE', '1970-01-01T00:00:00Z', '1970-01-01T00:00:00Z')
         "#,
     )
     .bind(session_id.0.to_string())
@@ -139,6 +146,12 @@ fn session(id: &str, state: SessionLifecycleState, updated_at: &str) -> Result<S
     let updated_at =
         OffsetDateTime::parse(updated_at, &time::format_description::well_known::Rfc3339)?;
     Ok(SessionRecord {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
+        project_id: None,
+        repository_binding_id: None,
+        repository_binding_version: None,
+        base_sha: None,
+        head_branch: None,
         session_id: SessionId(Uuid::parse_str(id)?),
         workspace_id: "bootstrap".to_owned(),
         authorization_root: std::env::temp_dir().canonicalize()?,

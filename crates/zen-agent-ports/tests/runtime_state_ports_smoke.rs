@@ -85,6 +85,12 @@ impl SessionStorePort for NoopStore {
 
     async fn get_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>> {
         Ok(Some(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: session_id.clone(),
             workspace_id: "default".to_owned(),
             authorization_root: std::env::temp_dir(),
@@ -216,6 +222,12 @@ async fn runtime_state_ports_smoke() -> Result<()> {
         .await?;
     let updated = store
         .update_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: session_id.clone(),
             workspace_id: "default".to_owned(),
             authorization_root: std::env::temp_dir(),

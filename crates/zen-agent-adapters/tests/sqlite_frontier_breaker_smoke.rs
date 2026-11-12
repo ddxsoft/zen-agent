@@ -68,6 +68,12 @@ async fn frontier_breaker_and_sanitized_failures_persist_without_touching_llm_br
 
 fn fixed_session() -> SessionRecord {
     SessionRecord {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
+        project_id: None,
+        repository_binding_id: None,
+        repository_binding_version: None,
+        base_sha: None,
+        head_branch: None,
         session_id: fixed_session_id(),
         workspace_id: "workspace-m3".to_owned(),
         authorization_root: std::env::temp_dir(),

@@ -14,6 +14,12 @@ async fn sqlite_context_guard_store_persists_state_and_bridge_fields() -> Result
     let now = OffsetDateTime::from_unix_timestamp(1_700_000_000)?;
     store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: session_id.clone(),
             workspace_id: "workspace-guard-store".to_owned(),
             authorization_root: std::env::temp_dir(),

@@ -10,6 +10,12 @@ fn session_domain_smoke() {
     let session_id = SessionId(Uuid::nil());
     let timestamp = OffsetDateTime::UNIX_EPOCH;
     let session = SessionRecord {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
+        project_id: None,
+        repository_binding_id: None,
+        repository_binding_version: None,
+        base_sha: None,
+        head_branch: None,
         session_id: session_id.clone(),
         workspace_id: "default".to_owned(),
         authorization_root: std::path::PathBuf::from("C:/workspace"),
@@ -46,6 +52,12 @@ fn session_domain_smoke() {
 #[test]
 fn session_workspace_binding_keeps_authorization_and_working_directory_distinct() {
     let session = SessionRecord {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
+        project_id: None,
+        repository_binding_id: None,
+        repository_binding_version: None,
+        base_sha: None,
+        head_branch: None,
         session_id: SessionId(Uuid::new_v4()),
         workspace_id: "workspace-binding".to_owned(),
         authorization_root: std::path::PathBuf::from("C:/workspace"),

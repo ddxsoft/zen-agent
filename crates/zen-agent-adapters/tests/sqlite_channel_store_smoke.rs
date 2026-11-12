@@ -31,6 +31,12 @@ async fn sqlite_channel_store_persists_channel_bindings_events_and_delivery_acro
     let first = SqliteRuntimeStateStore::connect(&db_url).await?;
     let session = first
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "default".to_owned(),
             authorization_root: std::env::temp_dir(),
@@ -685,6 +691,12 @@ async fn sqlite_channel_store_returns_latest_delivery_for_thread() -> Result<()>
 
     let first_session = store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "default".to_owned(),
             authorization_root: std::env::temp_dir(),
@@ -696,6 +708,12 @@ async fn sqlite_channel_store_returns_latest_delivery_for_thread() -> Result<()>
         .await?;
     let second_session = store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "default".to_owned(),
             authorization_root: std::env::temp_dir(),
@@ -791,6 +809,12 @@ async fn sqlite_channel_store_atomic_control_delivery_is_idempotent_and_rolls_ba
         .await?;
     let session = store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "default".to_owned(),
             authorization_root: std::env::temp_dir(),
@@ -917,6 +941,12 @@ async fn sqlite_channel_store_atomic_control_delivery_rejects_invalid_thread_sco
         .await?;
     let session = store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "default".to_owned(),
             authorization_root: std::env::temp_dir(),
@@ -985,6 +1015,12 @@ async fn sqlite_channel_store_persists_delivery_retry_diagnostics() -> Result<()
 
     let session = store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "default".to_owned(),
             authorization_root: std::env::temp_dir(),
@@ -1065,6 +1101,12 @@ async fn governance_audit_and_source_evidence_round_trip_without_sensitive_paylo
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     let session = store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "default".to_owned(),
             authorization_root: std::env::temp_dir(),

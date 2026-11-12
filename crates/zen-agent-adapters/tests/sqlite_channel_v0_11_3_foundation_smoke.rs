@@ -274,6 +274,12 @@ async fn trace_projection_joins_only_redaction_safe_stage_summaries() -> Result<
         .await?;
     let session = store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "default".to_owned(),
             authorization_root: std::env::temp_dir(),
@@ -429,6 +435,12 @@ async fn pairing_policy_decision_and_egress_round_trip() -> Result<()> {
         .await?;
     let session = store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "default".to_owned(),
             authorization_root: std::env::temp_dir(),
@@ -789,6 +801,12 @@ async fn create_pairing_completion_fixture(
     let identity = store.upsert_identity_binding(identity).await?;
     let session = store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "default".to_owned(),
             authorization_root: std::env::temp_dir(),
@@ -1039,6 +1057,12 @@ async fn create_governance_delivery_attempt(
 ) -> Result<DeliveryAttemptId> {
     let session = store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "default".to_owned(),
             authorization_root: std::env::temp_dir(),

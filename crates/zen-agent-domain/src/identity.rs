@@ -141,3 +141,11 @@ impl ActorContext {
         self.org_role == OrgRole::Admin
     }
 }
+
+impl UserId {
+    /// Reserved identity for existing trusted local single-user entry points.
+    /// Never use this to backfill unowned legacy rows or authenticate a remote request.
+    pub const fn local_single_user() -> Self {
+        Self(Uuid::nil())
+    }
+}

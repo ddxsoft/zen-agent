@@ -7,7 +7,13 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE TABLE IF NOT EXISTS sessions (
             session_id TEXT PRIMARY KEY,
-            workspace_id TEXT NOT NULL,
+            owner_id TEXT NOT NULL CHECK(length(trim(owner_id)) > 0),
+            project_id TEXT,
+            repository_binding_id TEXT,
+            repository_binding_version INTEGER,
+            base_sha TEXT,
+            head_branch TEXT,
+            workspace_id TEXT NOT NULL CHECK(length(trim(workspace_id)) > 0),
             lifecycle_state TEXT NOT NULL,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
@@ -19,6 +25,18 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    for column in [
+        "owner_id",
+        "project_id",
+        "repository_binding_id",
+        "base_sha",
+        "head_branch",
+    ] {
+        ensure_column(pool, "sessions", column, "TEXT").await?;
+    }
+    ensure_column(pool, "sessions", "repository_binding_version", "INTEGER").await?;
+    let unowned: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE owner_id IS NULL OR trim(owner_id)='' OR trim(workspace_id)=''").fetch_one(pool).await?;
+    anyhow::ensure!(unowned == 0, "team.migration_required");
     ensure_column(pool, "sessions", "authorization_root", "TEXT").await?;
     ensure_column(pool, "sessions", "working_directory", "TEXT").await?;
     sqlx::query(

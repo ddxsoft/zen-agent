@@ -76,6 +76,12 @@ async fn fixture() -> Result<Fixture> {
         sessions.push(
             store
                 .create_session(SessionRecord {
+                    owner_id: zen_agent_domain::UserId::local_single_user(),
+                    project_id: None,
+                    repository_binding_id: None,
+                    repository_binding_version: None,
+                    base_sha: None,
+                    head_branch: None,
                     session_id: SessionId(Uuid::new_v4()),
                     workspace_id: "one".into(),
                     authorization_root: root.path().into(),

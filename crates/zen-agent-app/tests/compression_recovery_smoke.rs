@@ -2345,6 +2345,12 @@ async fn create_session_for_compaction_test(
     let now = OffsetDateTime::now_utc();
     store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id,
             workspace_id: "workspace-test".to_owned(),
             authorization_root: std::env::temp_dir(),

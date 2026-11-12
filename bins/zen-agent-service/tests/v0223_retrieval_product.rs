@@ -183,7 +183,7 @@ async fn product_all_three_features_real_local_model_and_rpc_tool_chain() -> Res
     let result = async {
         let now = OffsetDateTime::now_utc();
         let old_session = SessionId(uuid::Uuid::new_v4());
-        service.store.create_session(SessionRecord {session_id:old_session.clone(),workspace_id:service.workspace.clone(),authorization_root:dir.path().into(),working_directory:dir.path().into(),lifecycle_state:SessionLifecycleState::Idle,created_at:now,updated_at:now}).await?;
+        service.store.create_session(SessionRecord {owner_id: zen_agent_domain::UserId::local_single_user(), project_id: None, repository_binding_id: None, repository_binding_version: None, base_sha: None, head_branch: None, session_id:old_session.clone(),workspace_id:service.workspace.clone(),authorization_root:dir.path().into(),working_directory:dir.path().into(),lifecycle_state:SessionLifecycleState::Idle,created_at:now,updated_at:now}).await?;
         let decision_id = RuntimeEventId(uuid::Uuid::new_v4());
         service.store.append_event(RuntimeEventRecord {event_id:decision_id.clone(),session_id:old_session.clone(),sequence_no:0,event_kind:RuntimeEventKind::UserPromptSubmitted,payload_json:json!({"prompt_text":"decision-sentinel：因为支持离线运行，决定采用方案A。"}).to_string(),recorded_at:now}).await?;
         service.store.create_memory(MemoryRecord::new_workspace(service.workspace.clone(),"偏好".into(),"优先核对原文，再给出简短回答。".into(),now)).await?;

@@ -5359,6 +5359,12 @@ async fn compaction_checkpoint_diagnostics_projects_latest_checkpoint_summary() 
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     let now = OffsetDateTime::now_utc();
     let session = SessionRecord {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
+        project_id: None,
+        repository_binding_id: None,
+        repository_binding_version: None,
+        base_sha: None,
+        head_branch: None,
         session_id: SessionId(Uuid::new_v4()),
         workspace_id: "default".to_owned(),
         authorization_root: std::env::temp_dir(),
@@ -5415,6 +5421,12 @@ async fn llm_compaction_diagnostics_projects_default_disabled_and_latest_fallbac
     let db_url = temp_db_url("llm-compaction-diagnostics-builder");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     let session = SessionRecord {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
+        project_id: None,
+        repository_binding_id: None,
+        repository_binding_version: None,
+        base_sha: None,
+        head_branch: None,
         session_id: SessionId(Uuid::new_v4()),
         workspace_id: "default".to_owned(),
         authorization_root: std::env::temp_dir(),

@@ -246,6 +246,12 @@ async fn seeded_store(name: &str) -> Result<(SqliteRuntimeStateStore, String)> {
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: fixed_session_id(),
             workspace_id: "workspace-m3".to_owned(),
             authorization_root: std::env::temp_dir(),

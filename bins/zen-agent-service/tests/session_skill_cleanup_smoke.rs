@@ -121,6 +121,12 @@ async fn create_session(store: &SqliteRuntimeStateStore) -> Result<SessionRecord
     let root = std::env::current_dir()?;
     store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "workspace-cleanup".to_owned(),
             authorization_root: root.clone(),

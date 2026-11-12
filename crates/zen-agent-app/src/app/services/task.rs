@@ -3884,6 +3884,12 @@ mod pending_output_process_tests {
         );
         let session = store
             .create_session(SessionRecord {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
+                project_id: None,
+                repository_binding_id: None,
+                repository_binding_version: None,
+                base_sha: None,
+                head_branch: None,
                 session_id: SessionId(Uuid::parse_str(exact.session_id())?),
                 workspace_id: exact.workspace_id().into(),
                 authorization_root: "/workspace".into(),
@@ -3983,6 +3989,12 @@ mod pending_output_process_tests {
             let plan = Arc::new(f.request.plan);
             let session = state
                 .create_session(SessionRecord {
+                    owner_id: zen_agent_domain::UserId::local_single_user(),
+                    project_id: None,
+                    repository_binding_id: None,
+                    repository_binding_version: None,
+                    base_sha: None,
+                    head_branch: None,
                     session_id: SessionId(Uuid::parse_str(plan.session_id())?),
                     workspace_id: "fixture".into(),
                     authorization_root: "/workspace".into(),
@@ -4214,6 +4226,12 @@ mod pending_output_process_tests {
         let now = OffsetDateTime::now_utc();
         let session = store
             .create_session(SessionRecord {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
+                project_id: None,
+                repository_binding_id: None,
+                repository_binding_version: None,
+                base_sha: None,
+                head_branch: None,
                 session_id: SessionId(Uuid::new_v4()),
                 workspace_id: "workspace-a".to_owned(),
                 authorization_root: "/workspace".into(),
@@ -4684,6 +4702,12 @@ mod pending_output_process_tests {
         let now = OffsetDateTime::now_utc();
         let session = store
             .create_session(SessionRecord {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
+                project_id: None,
+                repository_binding_id: None,
+                repository_binding_version: None,
+                base_sha: None,
+                head_branch: None,
                 session_id: SessionId(Uuid::new_v4()),
                 workspace_id: "workspace-output".to_owned(),
                 authorization_root: directory.path().to_path_buf(),
@@ -5070,6 +5094,12 @@ mod pending_output_process_tests {
         let now = OffsetDateTime::now_utc();
         let session = store
             .create_session(SessionRecord {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
+                project_id: None,
+                repository_binding_id: None,
+                repository_binding_version: None,
+                base_sha: None,
+                head_branch: None,
                 session_id: SessionId(Uuid::new_v4()),
                 workspace_id: "workspace-a".to_owned(),
                 authorization_root: "/workspace".into(),

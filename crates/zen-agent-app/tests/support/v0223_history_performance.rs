@@ -15,6 +15,12 @@ async fn history_100k_performance_20_warmup_100_measurements() -> Result<()> {
     let session = SessionId(Uuid::from_u128(1));
     store
         .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
             session_id: session.clone(),
             workspace_id: "perf".into(),
             authorization_root: dir.path().into(),
