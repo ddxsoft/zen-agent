@@ -44,3 +44,28 @@
 - 本次未修改生产代码、未运行 Rust 编译或测试；文档验收仅核对本地链接、文件落点、任务依赖、状态和 git diff。没有用文档检查替代未来功能验收。
 
 文档核验：5 份文档的本地链接、代码围栏、任务顺序和陈旧状态扫描通过；T1.1/T1.2 的原实施计划段落与 HEAD 完全一致；git diff --check 通过。自行审查补充了团队 enabled 的唯一来源、内部路由键与真实 chat_id 的区别、浏览器确认入口校验，以及旧库维护装配的边界。
+
+## 2026-11-12：T2.1 统一身份映射与离线登记
+
+- domain 新增私有字段、无 Deserialize 的 ExternalIdentity；飞书键固定为 provider=feishu 与紧凑 JSON `[app_id,tenant_key,open_id]`。三个输入各非空且最多 512 UTF-8 字节，保留原值，不按显示名或邮箱合并。
+- app 新增 TeamIdentityService，复用 TeamIdentityStorePort。resolve_enabled 每次查询当前成员，未知身份返回 team.identity.unregistered，停用返回 team.user.disabled；拒绝用预留 local_single_user 身份进行外部认证。真实事件或 OAuth 来源验证仍由后续可信入口负责。
+- 离线 team-admin 新增 link-feishu-identity，四个参数必填。link_registered 只绑定已有用户，不创建/启用成员；同用户重复或并发登记幂等，不同用户争用由现有数据库唯一 INSERT 裁决，不能改绑。
+- 未修改 ports、SQLite 表/写入逻辑或依赖；未增加 OAuth、登录状态、HTTP 入口、OwnerKey 桥或机器人对话装配。命令仍直接打开库，不启动监听。
+
+### 实际验证
+
+沿用 E 盘 CARGO_TARGET_DIR=.dsh-target、TEMP/TMP=.dsh-tmp，CARGO_PROFILE_DEV_DEBUG=0、CARGO_PROFILE_TEST_DEBUG=0、CARGO_INCREMENTAL=0 的低资源配置。
+
+| 命令 | 实际结果 |
+| :--- | :--- |
+| cargo test -p zen-agent-app --test team_identity_mapping -q | 3 passed，exit 0；真实 SQLite 精确范围映射、未知/停用/本地保留身份拒绝、登记幂等/并发不改绑、输入边界 |
+| cargo test -p zen-agent-service --no-default-features --lib team_admin::tests::link_feishu_identity_arguments -q | 1 passed、19 filtered out，exit 0；参数正确落入新分支，缺任一必填参数被拒；关闭与本项无关的默认本地 embedding 特性 |
+| rustfmt --edition 2021 --check（本项四个新增/修改 Rust 实现与测试文件） | exit 0 |
+
+红灯证据：实现前同一 app 定向目标编译失败，缺少 team_iam 和 ExternalIdentity；实现后同目标 3 个用例通过。服务解析目标一次通过。编译存在既有告警，无本项测试失败。
+
+覆盖调整：未找到既有服务命令解析测试，故在 team_admin 模块内新增 1 个单元测试，不新增测试二进制或命令端到端套件。底层存储未变，不重跑已通过的 team_identity_store；未运行全工作区编译/测试、压力测试或飞书真机验证。
+
+自行审查：核对规范键无分隔符歧义、唯一约束裁决并发、实时成员状态和角色读取、未知成员不自动创建、本地身份不用于外部认证，以及离线命令到应用服务的调用。未使用子代理。计划与上层进度同步为 3/10，下一项 T2.2；M1 整体仍未完成。
+
+文档核验：本项 4 份更新文档的本地链接、代码围栏及 T2.1 复选框状态通过检查；git diff --check 通过。

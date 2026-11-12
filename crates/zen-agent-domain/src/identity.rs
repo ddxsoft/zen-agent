@@ -6,6 +6,40 @@ use crate::ExecutionOrigin;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct UserId(pub Uuid);
 
+/// A scoped external identity key, not proof of authentication. Trusted ingress
+/// must verify its source before resolving it against the team identity store.
+/// No Deserialize: requests cannot submit a pre-verified identity record.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ExternalIdentity {
+    provider: String,
+    external_user_id: String,
+}
+
+impl ExternalIdentity {
+    /// Open IDs are app-scoped; preserve the configured application and tenant
+    /// exactly. JSON tuple encoding avoids ambiguous component separators.
+    pub fn feishu(app_id: &str, tenant_key: &str, open_id: &str) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            [app_id, tenant_key, open_id]
+                .iter()
+                .all(|value| !value.trim().is_empty() && value.len() <= 512),
+            "team.identity.invalid_external_identity"
+        );
+        Ok(Self {
+            provider: "feishu".to_owned(),
+            external_user_id: serde_json::to_string(&(app_id, tenant_key, open_id))?,
+        })
+    }
+
+    pub fn provider(&self) -> &str {
+        &self.provider
+    }
+
+    pub fn external_user_id(&self) -> &str {
+        &self.external_user_id
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ProjectId(pub Uuid);
 
