@@ -77,7 +77,7 @@ impl ChanneldServiceClient {
     ) -> Result<UnifiedIngressSnapshot> {
         tokio::time::timeout(
             self.request_timeout,
-            zen_agent_client::submit_ingress_with_client(&mut self.inner, request),
+            zen_agent_client::submit_ingress_with_service_client(&mut self.inner, request),
         )
         .await
         .context("channeld service bridge request timed out")?

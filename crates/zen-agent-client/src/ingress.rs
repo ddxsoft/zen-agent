@@ -27,6 +27,20 @@ pub async fn submit_ingress_with_client(
     decode_reply(reply)
 }
 
+/// Service-credential bridge transport. channeld authenticates with
+/// `x-zen-channel-bridge`, so it must never consult or inject a user token.
+pub async fn submit_ingress_with_service_client(
+    client: &mut ChannelControlClient<tonic::transport::Channel>,
+    request: UnifiedIngressRequest,
+) -> Result<UnifiedIngressSnapshot, ClientError> {
+    let reply = client
+        .submit_ingress(to_proto_request(request))
+        .await
+        .map_err(crate::connect::map_status)?
+        .into_inner();
+    decode_reply(reply)
+}
+
 fn to_proto_request(
     request: UnifiedIngressRequest,
 ) -> zen_agent_proto::control::SubmitIngressRequest {
