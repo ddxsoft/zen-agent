@@ -332,6 +332,20 @@ where
     }
 }
 
+fn authentication_failure(error: &zen_agent_client::ClientError) -> Option<EffectFailureCode> {
+    match error {
+        zen_agent_client::ClientError::RpcFailed { code, .. } if code == "UNAUTHENTICATED" => {
+            Some(EffectFailureCode::AuthenticationRequired)
+        }
+        zen_agent_client::ClientError::RpcFailed { code, message }
+            if code == "FAILED_PRECONDITION" && message.contains("credential.setup_needed") =>
+        {
+            Some(EffectFailureCode::CredentialStorageUnavailable)
+        }
+        _ => None,
+    }
+}
+
 pub fn effect_failure_code(kind: &EffectKind) -> EffectFailureCode {
     match kind {
         EffectKind::Connect => EffectFailureCode::ConnectFailed,
@@ -627,11 +641,13 @@ impl EffectHandler for TypedClientEffectHandler {
                     .await
                 {
                     Ok(mut watcher) => {
-                        if watcher.establish().await.is_err() {
+                        if let Err(error) = watcher.establish().await {
                             return Some(EffectCompletion {
                                 id,
                                 scope,
-                                result: EffectResult::WatchFailed { session_id },
+                                result: authentication_failure(&error)
+                                    .map(EffectResult::Failed)
+                                    .unwrap_or(EffectResult::WatchFailed { session_id }),
                             });
                         }
                         if let Some(sender) = watch_ready {
@@ -640,11 +656,13 @@ impl EffectHandler for TypedClientEffectHandler {
                         loop {
                             let batch = match watcher.next_batch().await {
                                 Ok(batch) => batch,
-                                Err(_) => {
+                                Err(error) => {
                                     return Some(EffectCompletion {
                                         id,
                                         scope,
-                                        result: EffectResult::WatchFailed { session_id },
+                                        result: authentication_failure(&error)
+                                            .map(EffectResult::Failed)
+                                            .unwrap_or(EffectResult::WatchFailed { session_id }),
                                     });
                                 }
                             };
@@ -673,11 +691,13 @@ impl EffectHandler for TypedClientEffectHandler {
                             }
                         }
                     }
-                    Err(_) => {
+                    Err(error) => {
                         return Some(EffectCompletion {
                             id,
                             scope,
-                            result: EffectResult::WatchFailed { session_id },
+                            result: authentication_failure(&error)
+                                .map(EffectResult::Failed)
+                                .unwrap_or(EffectResult::WatchFailed { session_id }),
                         });
                     }
                 }
@@ -874,12 +894,13 @@ impl EffectHandler for TypedClientEffectHandler {
                     .await
                     {
                         Ok(usage) => Some(usage),
-                        Err(_) => {
+                        Err(error) => {
                             return Some(EffectCompletion {
                                 id,
                                 scope,
                                 result: EffectResult::Failed(
-                                    EffectFailureCode::OperatorFetchFailed,
+                                    authentication_failure(&error)
+                                        .unwrap_or(EffectFailureCode::OperatorFetchFailed),
                                 ),
                             })
                         }
@@ -1294,7 +1315,9 @@ impl EffectHandler for TypedClientEffectHandler {
         Some(EffectCompletion {
             id,
             scope,
-            result: result.unwrap_or(EffectResult::Failed(failure)),
+            result: result.unwrap_or_else(|error| {
+                EffectResult::Failed(authentication_failure(&error).unwrap_or(failure))
+            }),
         })
     }
 }

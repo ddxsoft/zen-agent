@@ -1,6 +1,6 @@
 # M1 飞书机器人最小接入
 
-本说明对应 T2.1/T2.2/T3.1。已登记且启用的成员通过可信机器人事件进入自己的 Workspace/Session，无需先做 OAuth。T3.1 服务登录已实现，T3.2 客户端、T4 资源授权和 T5 受控开放仍待完成。当前用于测试/维护环境，service/channeld 均绑定 loopback；只按需代理 Webhook 和下述登录入口。
+本说明对应 T2.1/T2.2/T3.1/T3.2。已登记且启用的成员通过可信机器人事件进入自己的 Workspace/Session，无需先做 OAuth。服务登录与 CLI/TUI/ACP 共用认证已实现，T4 资源授权和 T5 受控开放仍待完成。当前用于测试/维护环境，service/channeld 均绑定 loopback；只按需代理 Webhook 和下述登录入口。
 
 ## 一份 profile
 
@@ -83,15 +83,35 @@ zen-agent-channeld serve --profile-dir E:/zen-demo/.zen-agent
 
 ## 设备登录协议（T3.1）
 
-CLI/TUI/ACP 命令由 T3.2 交付；当前协议为：
+T3.2 的共用客户端使用同一套 gRPC 协议；HTTP 协议保留如下：
 
 1. POST /auth/device/start，JSON 包含 device_kind（cli/tui/acp）与 label；返回 device_secret、user_code、verification_uri、expires_in=300、interval=5。设备凭据不能当作用户 token。
 2. 用户在自己的浏览器打开 verification_uri，输入设备显示的 user_code，提交后跳转飞书。页面 Cookie 采用 Secure/HttpOnly/SameSite=Lax，POST 需要同源 Origin 和 CSRF；浏览器不提交目标 UserId 或 return_url。
 3. 设备每五秒 POST /auth/device/poll（JSON device_secret）。authorization_pending 表示等待，slow_down 表示过早；complete 一次性返回 token、user_id 与 expires_in。Zen token 默认三十天，服务端只保存 SHA-256；任何一步失败或请求到期都重新开始登录。
 4. GET /api/v1/me 和 POST /auth/token/revoke 使用 Authorization: Bearer <Zen token>，不支持 query token。撤销、到期、停用成员立即影响后续认证。
 
-同一协议在 TeamAuthControl 的 StartDeviceLogin/PollDeviceLogin/WhoAmI/RevokeCurrentToken 暴露给 T3.2。更改应用、租户、secret 或回调配置必须重启服务：所有尚未兑换的登录请求失效，需要重新发起；已经签发的 Zen token 不因配置重启而自动撤销。
+同一协议在 TeamAuthControl 的 StartDeviceLogin/PollDeviceLogin/WhoAmI/RevokeCurrentToken 提供给共用客户端。更改应用、租户、secret 或回调配置必须重启服务：所有尚未兑换的登录请求失效，需要重新发起；已经签发的 Zen token 不因配置重启而自动撤销。
 
 当前团队数据入口统一保持关闭，health/ready 的 data_ready=false；登录可用不表示 M1 阶段出口或生产团队数据服务已开放。旧 mobile OIDC 不能进入团队模式。
 
 协议依据：[飞书新版用户令牌](https://open.larkoffice.com/document/authentication-management/access-token/get-user-access-token?lang=zh-CN)、[飞书授权码](https://open.feishu.cn/document/common-capabilities/sso/api/obtain-oauth-code)、[火山引擎官方 v3 授权码示例](https://docs.volcengine.com/docs/vector-database-vikingdb/upload-feishu-document-1?lang=zh)。
+
+## CLI/TUI/ACP 一次登录（T3.2）
+
+实际可执行文件名为 `zen`：
+
+```powershell
+zen --endpoint https://zen.example.com auth login --label "work laptop"
+zen --endpoint https://zen.example.com auth status
+zen --endpoint https://zen.example.com auth logout
+```
+
+登录显示确认 URL 和用户码，在浏览器完成确认后自动保存 Zen token；最长等待五分钟，Ctrl-C 取消。未配置 login 时会提示管理员启用飞书登录配置并重启。URL/用户码之外不输出设备密钥或 token，命令不接受 token 参数。
+
+凭据复用系统 keyring，以规范化后的服务 scheme/host/port 隔离。CLI、TUI、ACP 在同一操作系统用户和同一服务地址下共享，无需分别登录；地址改变需重新登录。普通 RPC 与流式请求都在发起时读取当前凭据，旧连接也不会继续复用已清除的 token。跨机器使用 HTTPS 和系统信任的服务证书；仅 loopback 允许 HTTP。系统安全存储不可用时明确报错，不回退明文文件。
+
+三端共用 endpoint 解析顺序：显式 --endpoint → ZEN_AGENT_ENDPOINT → --profile-dir/client.json → 默认 http://127.0.0.1:50051。ACP 支持 --profile-dir，认证错误通过协议错误返回；它不会向 stdout 输出登录提示文本或启动另一套浏览器登录。
+
+logout 先清除本地凭据，再在十秒内尝试服务端撤销。若服务端不可达，结果会说明本地已清除、撤销未确认，原 token 可能仍有效至到期；需要联系管理员处理。认证失败后按同一地址运行 auth login，再手动重试或重连 TUI。退出影响后续请求；不会主动中断已经建立的流。
+
+T3.2 的集中本地 fixture 证明客户端认证行为；真实飞书授权、系统 keyring 与 HTTPS 部署联调仍留待最终验收。团队业务入口继续受 T4/T5 开放门约束。

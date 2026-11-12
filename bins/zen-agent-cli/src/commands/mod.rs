@@ -1,5 +1,7 @@
 //! Command runners (run_*). Formatting stays in crate root until Task 4.
 mod approval;
+mod auth;
+pub use auth::run_auth_command;
 mod autonomy;
 mod call;
 mod channels;

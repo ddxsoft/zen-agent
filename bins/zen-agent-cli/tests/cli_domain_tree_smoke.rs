@@ -773,3 +773,28 @@ fn canonical_ops_and_config_domains() {
         }
     ));
 }
+
+#[test]
+fn auth_commands_parse_without_accepting_tokens() {
+    use zen_agent_cli::args::{into_canonical, AuthCommand, CanonicalCommand};
+    for action in ["login", "status", "logout"] {
+        let parsed = parse_cli(["zen", "auth", action]).unwrap();
+        let canonical = into_canonical(parsed.command);
+        assert!(matches!(&canonical, CanonicalCommand::Auth(_)));
+        assert_eq!(
+            zen_agent_cli::dispatch::route_command(&canonical)
+                .unwrap()
+                .action,
+            action
+        );
+    }
+    assert!(matches!(
+        into_canonical(
+            parse_cli(["zen", "auth", "login", "--label", "work laptop"])
+                .unwrap()
+                .command
+        ),
+        CanonicalCommand::Auth(AuthCommand::Login { .. })
+    ));
+    assert!(parse_cli(["zen", "auth", "login", "--token", "secret"]).is_err());
+}

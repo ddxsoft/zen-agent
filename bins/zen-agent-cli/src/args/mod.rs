@@ -2,6 +2,7 @@
 use clap::{Args, Parser, Subcommand};
 
 mod approval;
+mod auth;
 mod autonomy;
 mod call;
 mod channels;
@@ -25,6 +26,7 @@ mod sources;
 mod stewardship;
 mod task;
 
+pub use auth::AuthCommand;
 pub use call::CallArgs;
 pub use chat::{AskArgs, ChatArgs};
 pub use config::{ConfigCommand, ConfigModelCommand, ProviderCommand};
@@ -119,6 +121,11 @@ pub enum KnowledgeCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Manage the shared CLI/TUI/ACP service login.
+    Auth {
+        #[command(subcommand)]
+        command: AuthCommand,
+    },
     #[command(display_order = 13)]
     Completions {
         #[arg(value_enum)]

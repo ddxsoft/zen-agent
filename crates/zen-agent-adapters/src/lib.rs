@@ -36,7 +36,7 @@ mod mcp_http;
 mod mcp_oauth_credential_pool;
 #[cfg(feature = "full")]
 mod mcp_oauth_http;
-#[cfg(feature = "full")]
+#[cfg(feature = "protected-secrets")]
 mod mcp_oauth_token_store;
 #[cfg(feature = "full")]
 mod mcp_pagination;
@@ -142,7 +142,7 @@ pub use mcp_oauth_credential_pool::{McpOAuthCredentialPool, McpOAuthCredentialSo
 pub use mcp_oauth_http::{
     McpOAuthDeviceCode, McpOAuthHttpClient, McpOAuthHttpDeviceAuthorizationStart,
 };
-#[cfg(feature = "full")]
+#[cfg(feature = "protected-secrets")]
 pub use mcp_oauth_token_store::{
     InMemoryProtectedSecretBackend, KeyringProtectedSecretBackend, McpOAuthProtectedTokenStore,
     ProtectedSecretBackend,

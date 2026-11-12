@@ -67,15 +67,24 @@ fn transport_endpoint(
     policy: TransportPolicy,
 ) -> Result<tonic::transport::Endpoint, ClientError> {
     validate_endpoint(endpoint)?;
-    tonic::transport::Endpoint::from_shared(endpoint.to_owned())
-        .map(|e| {
-            e.connect_timeout(policy.connect_timeout)
-                .timeout(policy.request_timeout)
-        })
-        .map_err(|e| ClientError::InvalidEndpoint {
-            endpoint: endpoint.to_owned(),
-            reason: e.to_string(),
-        })
+    let mut transport =
+        tonic::transport::Endpoint::from_shared(endpoint.to_owned()).map_err(|_| {
+            ClientError::InvalidEndpoint {
+                endpoint: endpoint.to_owned(),
+                reason: "invalid transport endpoint".into(),
+            }
+        })?;
+    if endpoint.starts_with("https://") {
+        transport = transport
+            .tls_config(tonic::transport::ClientTlsConfig::new().with_native_roots())
+            .map_err(|_| ClientError::InvalidEndpoint {
+                endpoint: endpoint.to_owned(),
+                reason: "TLS configuration unavailable".into(),
+            })?;
+    }
+    Ok(transport
+        .connect_timeout(policy.connect_timeout)
+        .timeout(policy.request_timeout))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -91,7 +100,7 @@ impl Default for TransportPolicy {
         }
     }
 }
-pub async fn connect_channel_with_policy(
+pub(crate) async fn raw_connect_channel_with_policy(
     endpoint: &str,
     policy: TransportPolicy,
 ) -> Result<Channel, ClientError> {
@@ -111,19 +120,38 @@ pub async fn connect_channel_with_policy(
     Ok(cache_channel(endpoint, policy, channel, true))
 }
 
-pub async fn connect_channel(endpoint: &str) -> Result<Channel, ClientError> {
+pub async fn connect_channel_with_policy(
+    endpoint: &str,
+    policy: TransportPolicy,
+) -> Result<crate::auth::AuthenticatedChannel, ClientError> {
+    let raw = raw_connect_channel_with_policy(endpoint, policy).await?;
+    crate::auth::AuthenticatedChannel::new(
+        raw,
+        endpoint,
+        zen_agent_adapters::KeyringProtectedSecretBackend,
+    )
+}
+pub async fn connect_channel(
+    endpoint: &str,
+) -> Result<crate::auth::AuthenticatedChannel, ClientError> {
     connect_channel_with_policy(endpoint, TransportPolicy::default()).await
 }
-
-pub fn connect_channel_lazy(endpoint: &str) -> Result<Channel, ClientError> {
+pub fn connect_channel_lazy(
+    endpoint: &str,
+) -> Result<crate::auth::AuthenticatedChannel, ClientError> {
     let policy = TransportPolicy::default();
     let transport = transport_endpoint(endpoint, policy)?;
-    Ok(cached_channel(endpoint, policy, false)
-        .unwrap_or_else(|| cache_channel(endpoint, policy, transport.connect_lazy(), false)))
+    let raw = cached_channel(endpoint, policy, false)
+        .unwrap_or_else(|| cache_channel(endpoint, policy, transport.connect_lazy(), false));
+    crate::auth::AuthenticatedChannel::new(
+        raw,
+        endpoint,
+        zen_agent_adapters::KeyringProtectedSecretBackend,
+    )
 }
-
-pub async fn connect_stream_channel(endpoint: &str) -> Result<Channel, ClientError> {
-    // Bounds response headers; stream bodies use the watcher's separate idle policy.
+pub async fn connect_stream_channel(
+    endpoint: &str,
+) -> Result<crate::auth::AuthenticatedChannel, ClientError> {
     connect_channel_with_policy(
         endpoint,
         TransportPolicy {
@@ -163,6 +191,14 @@ pub fn map_status(status: tonic::Status) -> ClientError {
             tonic::Code::Unauthenticated => "UNAUTHENTICATED",
         }
         .to_owned(),
-        message: redact_sensitive(status.message()),
+        message: if status.code() == tonic::Code::Unauthenticated {
+            format!(
+                "{}; {}",
+                redact_sensitive(status.message()),
+                crate::auth::LOGIN_HINT
+            )
+        } else {
+            redact_sensitive(status.message())
+        },
     }
 }

@@ -131,3 +131,28 @@
 红灯为缺少 TeamIngress/router；首次编译修复 tonic MetadataMap API 调用。实际网络 fixture 随后发现配置路径已被 M0 转为 fenced 目录，新增预检查与 fixture 均改为解析其真实 database_path。其余已通过用例不重跑；没有运行全工作区、M0/旧 T2 全套、压力或真机验证。真实飞书闭环仍待 M1 最终验收。
 
 自行审查采用 requesting-code-review/verification-before-completion 的边界检查，按用户要求不使用子代理；保留当前分支，不合并或推送，.dsh-tmp 产物不进入提交。
+
+## T3.2：CLI/TUI/ACP 共用认证客户端（2026-11-12）
+
+已完成；M1 更新为 6/10，下一项 T4.1。团队资源入口仍须等待 T4/T5，不因客户端登录完成而开放。
+
+- `zen auth login/status/logout` 接入共用设备登录客户端。只显示确认 URL、用户码和公开身份；最长五分钟，遵循 interval/slow_down，支持 Ctrl-C。login 未启用时提示管理员配置；没有 token 命令参数。
+- 复用 adapters 的 ProtectedSecretBackend/keyring，增加 protected-secrets 窄特性，客户端不引入 full 适配器。凭据账户按规范化 scheme/host/port 的散列区分；不新建文件凭据库，不存在明文文件回退。
+- 共用连接器包装既有缓存 Channel，每次 RPC 读取对应地址的当前凭据，普通/流式请求一致。Authorization 标为敏感；跨地址隔离，HTTPS 使用系统根证书，HTTP 凭据仅限 loopback。公开设备 start/poll 走内部原始连接，不会被失效凭据阻断。缺少凭据只发起一次请求，由服务端决定显式本地模式或拒绝，没有认证失败后的匿名重试。
+- logout 先清除本地，再限十秒尝试服务端撤销；失败返回撤销未确认的警告，不声称已撤销。已建立的流不主动中断，后续请求不再携带已清除 token。
+- TUI 复用既有配置/客户端，认证错误不再丢成普通 WatchFailed，不降级轮询或自动重连；显示登录/安全存储提示，保留待提交输入和审批/操作状态，登录后手动重连。ACP 改用共用 endpoint 解析并支持 --profile-dir；登录提示通过协议错误返回，保持 stdout 协议纯净，不另建浏览器流程。
+
+### 最小验证证据
+
+| 验证 | 结果 |
+| :--- | :--- |
+| `cargo test -p zen-agent-client --test team_auth_client -q -j 1` | 1 passed；单一服务 fixture 覆盖登录、旧连接 unary/stream 共用凭据、地址隔离、正常撤销、撤销失败仍清除、等待中的轮询取消、未启用 login 的管理员提示与非 loopback HTTP 拒绝。见 .dsh-tmp/t32-client.log |
+| `cargo test -p zen-agent-cli --test cli_domain_tree_smoke auth_commands_parse_without_accepting_tokens -q -j 1` | 1 passed / 4 filtered；沿用既有解析目标，验证三个 auth 动词/路由、label 与拒绝 token 参数。见 .dsh-tmp/t32-cli.log |
+| `cargo check -p zen-agent-acp -p zen-agent-tui -q -j 1` | exit 0；见 .dsh-tmp/t32-frontends.log |
+| `cargo test -p zen-agent-tui-app --test v0203_recovery authentication_failure_stops_recovery_until_manual_retry -q -j 1` | 1 passed / 4 filtered；认证/存储失败停止自动恢复，手动重连仍可用；见 .dsh-tmp/t32-tui.log。此目标也编译最后新增的 TUI 处理 |
+
+客户端反例先因缺少 auth API/依赖失败，实现后通过；自审修改 logout 的清除顺序并加强实际等待中的取消检查，仅重跑受影响的同一 fixture。TUI 自审发现错误被丢失，在既有恢复目标增加一个分支，先确认缺少认证失败类型，再实现通过。构建中一次 E 盘空间不足，仅清理四个核实过路径的旧 rlib（约 1.2 GB）后继续该未通过目标；未清理源文件或用户数据。
+
+总计三个定向用例通过，成功后不重复运行，未运行全工作区、旧 T3.1 目标或三套端到端测试；现有未使用代码告警未扩展处理。真实飞书/系统 keyring/HTTPS 部署联调留待最终验收。
+
+使用 requesting-code-review / verification-before-completion 自审，无子代理。保留当前 v0.23-m1 分支，不合并/推送；仅提交本项明确文件，保留同时出现的服务端、存储与 ports 外部修改，.dsh-tmp 不进入提交。

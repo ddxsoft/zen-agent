@@ -102,6 +102,12 @@ fn notice_label(code: AppNoticeCode) -> &'static str {
 
 const fn effect_failure_label(code: EffectFailureCode) -> &'static str {
     match code {
+        EffectFailureCode::AuthenticationRequired => {
+            "run zen --endpoint <service-address> auth login; then /reconnect"
+        }
+        EffectFailureCode::CredentialStorageUnavailable => {
+            "configure system protected credential storage; then run zen auth login"
+        }
         EffectFailureCode::ConnectFailed => "effect_connect_failed",
         EffectFailureCode::CreateSessionFailed => "effect_create_session_failed",
         EffectFailureCode::ListSessionsFailed => "effect_list_sessions_failed",

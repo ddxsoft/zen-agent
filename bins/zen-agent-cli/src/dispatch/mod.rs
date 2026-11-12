@@ -2,6 +2,7 @@
 //! Does not own human/JSON formatting policy beyond printing returned strings.
 
 mod approval;
+mod auth;
 mod autonomy;
 mod batch;
 mod call;
@@ -57,6 +58,7 @@ pub(crate) fn map_anyhow_error(error: anyhow::Error) -> crate::output::CliError 
 
 pub async fn dispatch(context: CommandContext, canonical: CanonicalCommand) -> Result<()> {
     match canonical {
+        CanonicalCommand::Auth(command) => auth::dispatch(&context, command).await,
         CanonicalCommand::Chat(args) => chat::dispatch_chat(&context, args).await,
         CanonicalCommand::Ask(args) => chat::dispatch_ask(&context, args).await,
         CanonicalCommand::Session(command) => session::dispatch(&context, command).await,
@@ -83,6 +85,7 @@ pub async fn dispatch_typed(
         biased;
         _ = context.cancellation.cancelled() => Err(crate::output::CliError::cancelled()),
         result = async { match canonical {
+        CanonicalCommand::Auth(command) => auth::dispatch_typed(context, command).await,
         CanonicalCommand::Chat(args) => chat::dispatch_chat_typed(context, args).await,
         CanonicalCommand::Ask(args) => chat::dispatch_ask_typed(context, args).await,
         CanonicalCommand::Session(command) => session::dispatch_typed(context, command).await,

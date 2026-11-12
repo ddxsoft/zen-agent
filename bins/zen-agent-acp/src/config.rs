@@ -1,7 +1,7 @@
 use anyhow::{anyhow, bail, Result};
 use clap::Parser;
 use std::time::Duration;
-use zen_agent_client::config::DEFAULT_SERVICE_ENDPOINT;
+use zen_agent_client::config::resolve_service_endpoint;
 
 pub const DEFAULT_PROMPT_TIMEOUT_MS: u64 = 600_000;
 pub const DEFAULT_WRITER_ENQUEUE_TIMEOUT_MS: u64 = 5_000;
@@ -35,6 +35,8 @@ pub struct AcpBridgeConfig {
 pub struct CliArgs {
     #[arg(long)]
     pub endpoint: Option<String>,
+    #[arg(long)]
+    pub profile_dir: Option<std::path::PathBuf>,
     #[arg(long, default_value_t = DEFAULT_PROMPT_TIMEOUT_MS)]
     pub prompt_timeout_ms: u64,
     #[arg(long, default_value_t = DEFAULT_WRITER_ENQUEUE_TIMEOUT_MS)]
@@ -51,9 +53,7 @@ impl TryFrom<CliArgs> for AcpBridgeConfig {
     type Error = anyhow::Error;
 
     fn try_from(args: CliArgs) -> Result<Self> {
-        let endpoint = args
-            .endpoint
-            .unwrap_or_else(|| DEFAULT_SERVICE_ENDPOINT.to_owned());
+        let endpoint = resolve_service_endpoint(args.endpoint, args.profile_dir)?;
         zen_agent_client::error::validate_endpoint(&endpoint)
             .map_err(|_| anyhow!("--endpoint must be a valid http(s) endpoint"))?;
         let prompt_timeout = positive_duration("--prompt-timeout-ms", args.prompt_timeout_ms)?;

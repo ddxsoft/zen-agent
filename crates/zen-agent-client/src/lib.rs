@@ -1,4 +1,5 @@
 pub mod approval;
+pub mod auth;
 pub mod autonomy;
 pub mod call;
 pub mod channel;
@@ -81,7 +82,7 @@ pub fn crate_name() -> &'static str {
 #[derive(Debug)]
 pub struct ZenAgentClient {
     endpoint: String,
-    channel: tonic::transport::Channel,
+    channel: auth::AuthenticatedChannel,
 }
 
 impl ZenAgentClient {
@@ -101,7 +102,7 @@ impl ZenAgentClient {
         &self.endpoint
     }
 
-    pub fn channel(&self) -> tonic::transport::Channel {
+    pub fn channel(&self) -> auth::AuthenticatedChannel {
         self.channel.clone()
     }
 }

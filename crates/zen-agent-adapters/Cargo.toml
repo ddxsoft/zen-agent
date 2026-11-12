@@ -6,6 +6,7 @@ license.workspace = true
 
 [features]
 default = ["full"]
+protected-secrets = ["dep:anyhow", "dep:async-trait", "dep:keyring", "dep:serde", "dep:serde_json", "dep:sha2", "dep:zen-agent-domain", "dep:zen-agent-ports"]
 local-embeddings = ["dep:ort", "dep:tokenizers", "dep:anyhow", "dep:serde", "dep:serde_json", "dep:sha2", "dep:async-trait", "dep:tokio", "dep:tokio-util", "dep:zen-agent-domain", "dep:zen-agent-ports"]
 web-test-fixture = ["full"]
 channels = [
@@ -24,6 +25,7 @@ channels = [
   "dep:zen-agent-ports",
 ]
 full = [
+  "protected-secrets",
   "dep:tokio-util",
   "dep:hmac",
   "dep:jsonwebtoken",

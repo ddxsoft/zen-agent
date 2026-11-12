@@ -190,6 +190,8 @@ pub struct LoadedApproval {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EffectFailureCode {
+    AuthenticationRequired,
+    CredentialStorageUnavailable,
     ConnectFailed,
     CreateSessionFailed,
     ListSessionsFailed,

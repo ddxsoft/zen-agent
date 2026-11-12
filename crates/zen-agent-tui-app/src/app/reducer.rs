@@ -1076,6 +1076,60 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             });
             return retry_or_exhaust(state, session_id, state.session.recovery_attempt);
         }
+        EffectResult::Failed(
+            code @ (EffectFailureCode::AuthenticationRequired
+            | EffectFailureCode::CredentialStorageUnavailable),
+        ) => {
+            // Stop automatic recovery without dropping a pending user's input or leaving
+            // an approval/mutation referring to the effect retired above.
+            if let Some(session_id) = state.session.selected_session_id.clone() {
+                effects.extend(retry_or_exhaust(state, session_id, MAX_RECONNECT_ATTEMPTS).effects);
+            }
+            match std::mem::take(&mut state.session.creation) {
+                SessionCreationState::Creating { pending }
+                | SessionCreationState::LoadingCreated { pending, .. } => {
+                    restore_pending_first_submit(state, pending)
+                }
+                _ => {}
+            }
+            if let Some(approval) = state.approval.as_mut() {
+                if let ApprovalPosture::Submitting {
+                    effect_id,
+                    decision,
+                } = approval.posture
+                {
+                    if effect_id == completion.id {
+                        approval.posture = ApprovalPosture::Failed { decision };
+                    }
+                }
+            }
+            if matches!(state.operator_mutation, OperatorMutationState::Submitting { effect_id, .. } if effect_id == completion.id)
+            {
+                if let OperatorMutationState::Submitting { pending, .. } =
+                    std::mem::take(&mut state.operator_mutation)
+                {
+                    state.operator_mutation = OperatorMutationState::Failed { pending };
+                }
+            }
+            if state
+                .skill_review
+                .as_ref()
+                .is_some_and(|review| review.in_flight == Some(completion.id))
+            {
+                state.skill_review = None;
+            }
+            clear_interrupt_posture(state);
+            state.session.loading = SessionLoading::Idle;
+            state.session.recovery = RecoveryState::Exhausted;
+            state.connection = ConnectionState::Degraded;
+            state.notifications.push(AppNotice {
+                code: AppNoticeCode::EffectFailed(code),
+            });
+            state.dirty.header = true;
+            state.dirty.status_bar = true;
+            state.dirty.overlay = true;
+            state.dirty.work_view = true;
+        }
         EffectResult::Failed(code) => {
             if code == EffectFailureCode::InterruptFailed {
                 clear_interrupt_posture(state);

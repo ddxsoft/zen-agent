@@ -195,3 +195,28 @@ fn resync_failure_advances_retry_budget_and_manual_reconnect_works() {
         .iter()
         .any(|e| matches!(e.kind, EffectKind::Reconnect { attempt: 1, .. })));
 }
+
+#[test]
+fn authentication_failure_stops_recovery_until_manual_retry() {
+    for code in [
+        EffectFailureCode::AuthenticationRequired,
+        EffectFailureCode::CredentialStorageUnavailable,
+    ] {
+        let (mut state, watch) = loaded(WatchMode::Stream);
+        let effects = complete(&mut state, watch, EffectResult::Failed(code));
+        assert!(!effects.iter().any(|effect| matches!(
+            effect.kind,
+            EffectKind::Reconnect { .. }
+                | EffectKind::ResyncSession { .. }
+                | EffectKind::WatchEvents { .. }
+        )));
+        assert_eq!(state.session.recovery, RecoveryState::Exhausted);
+        assert!(
+            matches!(state.notifications.back().unwrap().code, zen_agent_tui_app::app::AppNoticeCode::EffectFailed(actual) if actual == code)
+        );
+        let effects = reduce(&mut state, Action::Session(SessionAction::Reconnect)).effects;
+        assert!(effects
+            .iter()
+            .any(|effect| matches!(effect.kind, EffectKind::Reconnect { .. })));
+    }
+}

@@ -4,12 +4,13 @@ use clap::Subcommand;
 
 use super::{
     chat::{AskArgs, ChatArgs},
-    CallArgs, ChannelCommand, CompletionShell, ConfigCommand, KnowledgeCommand, McpCommand,
-    OpsCommand, SchedulerCommand, SessionSkillsCommand, SkillCommand, TaskGraphCommand,
+    AuthCommand, CallArgs, ChannelCommand, CompletionShell, ConfigCommand, KnowledgeCommand,
+    McpCommand, OpsCommand, SchedulerCommand, SessionSkillsCommand, SkillCommand, TaskGraphCommand,
 };
 
 #[derive(Debug)]
 pub enum CanonicalCommand {
+    Auth(AuthCommand),
     Chat(ChatArgs),
     Ask(AskArgs),
     Session(SessionCommand),
@@ -99,6 +100,7 @@ pub enum TaskCommand {
 
 pub fn into_canonical(command: super::Command) -> CanonicalCommand {
     match command {
+        super::Command::Auth { command } => CanonicalCommand::Auth(command),
         super::Command::Chat {
             session_id,
             skill_names,

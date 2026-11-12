@@ -16,7 +16,7 @@ pub async fn submit_ingress(
 }
 
 pub async fn submit_ingress_with_client(
-    client: &mut ChannelControlClient<tonic::transport::Channel>,
+    client: &mut ChannelControlClient<crate::auth::AuthenticatedChannel>,
     request: UnifiedIngressRequest,
 ) -> Result<UnifiedIngressSnapshot, ClientError> {
     let reply = client

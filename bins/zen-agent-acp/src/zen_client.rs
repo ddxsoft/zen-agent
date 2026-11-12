@@ -211,6 +211,19 @@ impl ZenSessionPort for ZenGrpcSessionClient {
 
 fn map_resource_client_error(error: ClientError) -> BridgeError {
     match error {
+        ClientError::RpcFailed { code, .. } if code == "UNAUTHENTICATED" => BridgeError::new(
+            BridgeErrorKind::Internal,
+            "zen.auth.required: run zen --endpoint <service-address> auth login, then retry",
+        ),
+        ClientError::RpcFailed { code, message }
+            if code == "FAILED_PRECONDITION" && message.contains("credential.setup_needed") =>
+        {
+            BridgeError::new(
+                BridgeErrorKind::Internal,
+                "zen.auth.storage_unavailable: configure system protected credential storage",
+            )
+        }
+
         ClientError::RpcFailed { code, .. }
             if code.to_ascii_lowercase().contains("not implemented") =>
         {
@@ -253,6 +266,19 @@ fn map_resource_client_error(error: ClientError) -> BridgeError {
 
 fn map_turn_client_error(error: ClientError) -> BridgeError {
     match error {
+        ClientError::RpcFailed { code, .. } if code == "UNAUTHENTICATED" => BridgeError::new(
+            BridgeErrorKind::Internal,
+            "zen.auth.required: run zen --endpoint <service-address> auth login, then retry",
+        ),
+        ClientError::RpcFailed { code, message }
+            if code == "FAILED_PRECONDITION" && message.contains("credential.setup_needed") =>
+        {
+            BridgeError::new(
+                BridgeErrorKind::Internal,
+                "zen.auth.storage_unavailable: configure system protected credential storage",
+            )
+        }
+
         ClientError::Unreachable { .. }
         | ClientError::InvalidEndpoint { .. }
         | ClientError::Timeout { .. } => BridgeError::new(
@@ -291,6 +317,19 @@ fn map_turn_client_error(error: ClientError) -> BridgeError {
 
 fn map_cancel_client_error(error: ClientError) -> BridgeError {
     match error {
+        ClientError::RpcFailed { code, .. } if code == "UNAUTHENTICATED" => BridgeError::new(
+            BridgeErrorKind::Internal,
+            "zen.auth.required: run zen --endpoint <service-address> auth login, then retry",
+        ),
+        ClientError::RpcFailed { code, message }
+            if code == "FAILED_PRECONDITION" && message.contains("credential.setup_needed") =>
+        {
+            BridgeError::new(
+                BridgeErrorKind::Internal,
+                "zen.auth.storage_unavailable: configure system protected credential storage",
+            )
+        }
+
         ClientError::Unreachable { .. }
         | ClientError::InvalidEndpoint { .. }
         | ClientError::Timeout { .. } => BridgeError::new(
@@ -322,6 +361,19 @@ fn map_cancel_client_error(error: ClientError) -> BridgeError {
 
 fn map_client_error(error: ClientError) -> BridgeError {
     match error {
+        ClientError::RpcFailed { code, .. } if code == "UNAUTHENTICATED" => BridgeError::new(
+            BridgeErrorKind::Internal,
+            "zen.auth.required: run zen --endpoint <service-address> auth login, then retry",
+        ),
+        ClientError::RpcFailed { code, message }
+            if code == "FAILED_PRECONDITION" && message.contains("credential.setup_needed") =>
+        {
+            BridgeError::new(
+                BridgeErrorKind::Internal,
+                "zen.auth.storage_unavailable: configure system protected credential storage",
+            )
+        }
+
         ClientError::RpcFailed { code, message }
             if code.to_ascii_lowercase().contains("invalid argument")
                 || code.to_ascii_lowercase().contains("invalid_argument")

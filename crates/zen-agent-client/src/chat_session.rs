@@ -361,6 +361,9 @@ impl ChatEventWatcher {
             ChatEventMode::Poll => self.next_poll_batch(None).await,
             ChatEventMode::Stream => match self.next_stream_batch().await {
                 Ok(batch) => Ok(batch),
+                Err(stream_error) if matches!(&stream_error, ClientError::RpcFailed { code, .. } if matches!(code.as_str(), "UNAUTHENTICATED" | "PERMISSION_DENIED" | "FAILED_PRECONDITION")) => {
+                    Err(stream_error)
+                }
                 Err(stream_error) => {
                     self.stream = None;
                     self.established = false;
@@ -405,6 +408,9 @@ impl ChatEventWatcher {
             match stream.next_event().now_or_never() {
                 Some(Ok(Some(event))) => self.pending_events.push(event),
                 Some(Ok(None)) => stream_closed = true,
+                Some(Err(error)) if matches!(&error, ClientError::RpcFailed { code, .. } if matches!(code.as_str(), "UNAUTHENTICATED" | "PERMISSION_DENIED" | "FAILED_PRECONDITION")) => {
+                    return Err(error)
+                }
                 Some(Err(_)) => {
                     stream_closed = true;
                     break;
