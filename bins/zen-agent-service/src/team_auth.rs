@@ -280,6 +280,8 @@ struct PollInput {
 struct ConfirmInput {
     user_code: String,
     csrf: String,
+    /// Absent on the first submit: show the device before binding anything.
+    authorize: Option<String>,
 }
 #[derive(Deserialize)]
 struct CallbackInput {
@@ -459,6 +461,17 @@ async fn confirm(
     let (Some(auth), Some(cookie)) = (s.auth, cookie(&headers)) else {
         return failure(StatusCode::BAD_REQUEST, "invalid_browser");
     };
+    if auth.verify_browser(&input.csrf, cookie).is_err() {
+        return failure(StatusCode::BAD_REQUEST, "invalid_browser");
+    }
+    // Device-flow phishing guard: the human must see which device they are authorizing
+    // before any state is bound or any provider redirect happens.
+    if input.authorize.as_deref() != Some("1") {
+        return match auth.device_summary(&input.user_code).await {
+            Ok(summary) => Html(consent_page(&input.user_code, &input.csrf, &summary)).into_response(),
+            Err(_) => failure(StatusCode::BAD_REQUEST, "invalid_login"),
+        };
+    }
     match auth
         .begin_oauth(&input.user_code, &input.csrf, cookie)
         .await
@@ -466,6 +479,41 @@ async fn confirm(
         Ok(url) => Redirect::to(&url).into_response(),
         Err(_) => failure(StatusCode::BAD_REQUEST, "invalid_login"),
     }
+}
+/// Labels are client-supplied at start; escape before rendering into the consent page.
+fn escape_html(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for character in value.chars() {
+        match character {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(character),
+        }
+    }
+    out
+}
+fn consent_page(
+    code: &str,
+    csrf: &str,
+    summary: &zen_agent_ports::LoginRequestSummary,
+) -> String {
+    format!(
+        "<!doctype html><html lang=zh><meta charset=utf-8><title>确认授权设备</title>\
+         <h1>确认授权设备</h1><p>设备类型：{kind}</p><p>设备标签：{label}</p>\
+         <p>仅当这与你自己正在登录的设备一致时才继续。</p>\
+         <form method=post action=/auth/device>\
+         <input type=hidden name=user_code value=\"{code}\">\
+         <input type=hidden name=csrf value=\"{csrf}\">\
+         <input type=hidden name=authorize value=1>\
+         <button>确认并继续飞书登录</button></form></html>",
+        kind = escape_html(&summary.device_kind),
+        label = escape_html(&summary.label),
+        code = escape_html(code),
+        csrf = escape_html(csrf),
+    )
 }
 async fn callback(
     State(s): State<TeamIngress>,

@@ -107,7 +107,8 @@ impl TeamAuthService {
             .collect();
         Ok(BrowserBinding { cookie, csrf })
     }
-    pub async fn begin_oauth(&self, code: &str, csrf: &str, cookie: &str) -> Result<String> {
+    /// Double-submit check: the CSRF value must be the server MAC of this browser cookie.
+    pub fn verify_browser(&self, csrf: &str, cookie: &str) -> Result<()> {
         ensure!(
             cookie.len() == 64 && csrf.len() == 64 && csrf.bytes().all(|b| b.is_ascii_hexdigit()),
             "team.login.invalid_browser"
@@ -118,7 +119,21 @@ impl TeamAuthService {
             .map_err(|_| anyhow::anyhow!("team.login.invalid_browser"))?;
         self.csrf(cookie)
             .verify_slice(&bytes)
-            .map_err(|_| anyhow::anyhow!("team.login.invalid_browser"))?;
+            .map_err(|_| anyhow::anyhow!("team.login.invalid_browser"))
+    }
+    /// Device details for informed consent. Binds nothing and consumes nothing.
+    pub async fn device_summary(&self, code: &str) -> Result<zen_agent_ports::LoginRequestSummary> {
+        ensure!(
+            code.len() == 10 && code.bytes().all(|b| b.is_ascii_hexdigit()),
+            "team.login.invalid_code"
+        );
+        self.store
+            .login_request_summary(&credential_hash(&code.to_ascii_uppercase()), now())
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("team.login.invalid_code"))
+    }
+    pub async fn begin_oauth(&self, code: &str, csrf: &str, cookie: &str) -> Result<String> {
+        self.verify_browser(csrf, cookie)?;
         ensure!(
             code.len() == 10 && code.bytes().all(|b| b.is_ascii_hexdigit()),
             "team.login.invalid_code"

@@ -6,6 +6,9 @@ use uuid::Uuid;
 use zen_agent_domain::UserId;
 use zen_agent_ports::{StoredLoginPoll, TeamApiToken, TeamLoginRequest, TeamLoginStorePort};
 
+/// Minimum gap between `last_used_at` writes; validity itself is never cached.
+const LAST_USED_REFRESH_SECS: i64 = 60;
+
 #[async_trait]
 impl TeamLoginStorePort for SqliteRuntimeStateStore {
     async fn invalidate_login_requests(&self) -> Result<()> {
@@ -24,6 +27,24 @@ impl TeamLoginStorePort for SqliteRuntimeStateStore {
             .bind(&r.device_hash).bind(&r.user_code_hash).bind(r.expires_at).bind(&r.device_kind).bind(&r.label).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(result.rows_affected() == 1)
+    }
+    async fn login_request_summary(
+        &self,
+        code: &str,
+        now: i64,
+    ) -> Result<Option<zen_agent_ports::LoginRequestSummary>> {
+        let row = sqlx::query(
+            "SELECT device_kind,label FROM team_login_requests \
+             WHERE user_code_hash=? AND expires_at>? AND status='pending' AND state_hash IS NULL",
+        )
+        .bind(code)
+        .bind(now)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|row| zen_agent_ports::LoginRequestSummary {
+            device_kind: row.get("device_kind"),
+            label: row.get("label"),
+        }))
     }
     async fn bind_login(&self, code: &str, state: &str, browser: &str, now: i64) -> Result<()> {
         let r=sqlx::query("UPDATE team_login_requests SET state_hash=?,browser_hash=? WHERE user_code_hash=? AND expires_at>? AND status='pending' AND state_hash IS NULL")
@@ -90,9 +111,29 @@ impl TeamLoginStorePort for SqliteRuntimeStateStore {
         Ok(StoredLoginPoll::Issued(UserId(Uuid::parse_str(&user)?)))
     }
     async fn token_user(&self, hash: &str, now: i64) -> Result<Option<UserId>> {
-        let id:Option<String>=sqlx::query_scalar("UPDATE team_api_tokens SET last_used_at=? WHERE token_hash=? AND revoked_at IS NULL AND expires_at>? AND EXISTS(SELECT 1 FROM team_users u WHERE u.user_id=team_api_tokens.user_id AND u.enabled=1) RETURNING user_id")
-            .bind(now).bind(hash).bind(now).fetch_optional(&self.pool).await?;
-        id.map(|id| Ok(UserId(Uuid::parse_str(&id)?))).transpose()
+        // Validity is checked on every call; only the usage stamp is throttled. The pool has a
+        // single connection, so writing on every request would serialize all authenticated traffic.
+        let row = sqlx::query(
+            "SELECT t.user_id,t.last_used_at FROM team_api_tokens t \
+             JOIN team_users u ON u.user_id=t.user_id \
+             WHERE t.token_hash=? AND t.revoked_at IS NULL AND t.expires_at>? AND u.enabled=1",
+        )
+        .bind(hash)
+        .bind(now)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let last_used: Option<i64> = row.get("last_used_at");
+        if last_used.is_none_or(|previous| now.saturating_sub(previous) >= LAST_USED_REFRESH_SECS) {
+            sqlx::query("UPDATE team_api_tokens SET last_used_at=? WHERE token_hash=?")
+                .bind(now)
+                .bind(hash)
+                .execute(&self.pool)
+                .await?;
+        }
+        Ok(Some(UserId(Uuid::parse_str(&row.get::<String, _>("user_id"))?)))
     }
     async fn revoke_token(&self, hash: &str, now: i64) -> Result<()> {
         sqlx::query(

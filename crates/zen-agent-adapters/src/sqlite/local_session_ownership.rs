@@ -37,13 +37,35 @@ impl SqliteRuntimeStateStore {
             }
             if !has_owner{sqlx::query("ALTER TABLE sessions ADD COLUMN owner_id TEXT").execute(&pool).await?;}
             super::team_schema::apply_team_schema(&pool).await?;
-            let mut tx=pool.begin().await?;
-            let nil=uuid::Uuid::nil().to_string();
+            let mut tx = pool.begin().await?;
+            let nil = uuid::Uuid::nil().to_string();
             // Disabled sentinel exists only to satisfy storage foreign keys; login and WorkspaceService reject it.
             sqlx::query("INSERT INTO team_users(user_id,display_name,org_role,enabled,created_at,updated_at) VALUES(?,'Local development','member',0,datetime('now'),datetime('now')) ON CONFLICT DO NOTHING").bind(&nil).execute(&mut *tx).await?;
             sqlx::query("INSERT INTO team_workspaces(workspace_id,owner_id,name,is_default,created_at,updated_at) VALUES(?,?,'Local development',1,datetime('now'),datetime('now')) ON CONFLICT DO NOTHING").bind(&nil).bind(&nil).execute(&mut *tx).await?;
-            let updated=sqlx::query("UPDATE sessions SET owner_id=?,workspace_id=? WHERE owner_id IS NULL OR trim(owner_id)=''").bind(&nil).bind(&nil).execute(&mut *tx).await?.rows_affected();
-            tx.commit().await?;Ok(updated)
+            // Keep every existing workspace id: frontier/context projections, knowledge runs and
+            // channel bindings are still keyed by it, so rewriting it would orphan those rows.
+            let legacy: Vec<String> = sqlx::query_scalar(
+                "SELECT DISTINCT workspace_id FROM sessions \
+                 WHERE (owner_id IS NULL OR trim(owner_id)='') \
+                 AND workspace_id IS NOT NULL AND trim(workspace_id)<>''",
+            )
+            .fetch_all(&mut *tx)
+            .await?;
+            for workspace_id in legacy {
+                sqlx::query("INSERT INTO team_workspaces(workspace_id,owner_id,name,is_default,created_at,updated_at) VALUES(?,?,'Local development',0,datetime('now'),datetime('now')) ON CONFLICT DO NOTHING")
+                    .bind(&workspace_id).bind(&nil).execute(&mut *tx).await?;
+            }
+            sqlx::query("UPDATE sessions SET workspace_id=? WHERE (owner_id IS NULL OR trim(owner_id)='') AND (workspace_id IS NULL OR trim(workspace_id)='')")
+                .bind(&nil).execute(&mut *tx).await?;
+            let updated = sqlx::query(
+                "UPDATE sessions SET owner_id=? WHERE owner_id IS NULL OR trim(owner_id)=''",
+            )
+            .bind(&nil)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+            tx.commit().await?;
+            Ok(updated)
         }.await;
         pool.close().await;
         result

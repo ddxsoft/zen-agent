@@ -68,6 +68,11 @@ pub struct TeamApiToken {
     pub token_hash: String,
     pub expires_at: i64,
 }
+/// Device details shown to the human before they authorize a login request.
+pub struct LoginRequestSummary {
+    pub device_kind: String,
+    pub label: String,
+}
 pub enum StoredLoginPoll {
     Pending,
     SlowDown,
@@ -80,6 +85,12 @@ pub trait TeamLoginStorePort: Send + Sync {
     /// Single control-plane startup discards unfinished logins; tokens remain valid.
     async fn invalidate_login_requests(&self) -> Result<()>;
     async fn insert_login(&self, request: &TeamLoginRequest, now: i64) -> Result<bool>;
+    /// Unbound, unexpired request details for informed consent; never returns secrets.
+    async fn login_request_summary(
+        &self,
+        user_code_hash: &str,
+        now: i64,
+    ) -> Result<Option<LoginRequestSummary>>;
     async fn bind_login(
         &self,
         user_code_hash: &str,

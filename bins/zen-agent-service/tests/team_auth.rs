@@ -258,7 +258,7 @@ async fn http_login_routes_are_bound_and_default_deny() -> Result<()> {
             app.clone(),
             "POST",
             "/auth/device/start",
-            r#"{"device_kind":"cli","label":"browser test"}"#,
+            r#"{"device_kind":"cli","label":"dev <b>x</b>"}"#,
             &[("content-type", "application/json")],
         )
         .await,
@@ -295,7 +295,25 @@ async fn http_login_routes_are_bound_and_default_deny() -> Result<()> {
             .status(),
         400
     );
+    // First submit shows which device is being authorized; nothing is bound yet.
     let response = http_request(app.clone(), "POST", "/auth/device", &form, &headers).await;
+    assert_eq!(response.status(), 200);
+    assert!(response.headers().get("location").is_none());
+    let bytes = axum::body::to_bytes(response.into_body(), 65536).await?;
+    let consent = std::str::from_utf8(&bytes)?;
+    assert!(consent.contains("cli"));
+    assert!(consent.contains("&lt;b&gt;x&lt;/b&gt;"));
+    assert!(!consent.contains("<b>x</b>"));
+    assert!(consent.contains("authorize"));
+    // Only the explicit second submit binds state and leaves for the provider.
+    let response = http_request(
+        app.clone(),
+        "POST",
+        "/auth/device",
+        &format!("{form}&authorize=1"),
+        &headers,
+    )
+    .await;
     assert_eq!(response.status(), 303);
     let location = url::Url::parse(response.headers()["location"].to_str()?)?;
     let state = location
