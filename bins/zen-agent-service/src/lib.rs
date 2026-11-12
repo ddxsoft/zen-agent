@@ -27,6 +27,8 @@ use crate::config::ResolvedServiceConfig;
 
 pub async fn run(addr: SocketAddr) -> Result<()> {
     run_with_config(ResolvedServiceConfig {
+        feishu: None,
+        auth: None,
         mobile_http: None,
         web_retrieval: None,
         bind_address: addr,
@@ -111,6 +113,8 @@ where
     run_with_listener_config_shutdown(
         listener,
         ResolvedServiceConfig {
+            feishu: None,
+            auth: None,
             mobile_http: None,
             web_retrieval: None,
             bind_address: "127.0.0.1:0".parse().expect("valid addr"),
@@ -193,6 +197,8 @@ where
     grpc::serve_with_listener_shutdown_and_config(
         listener,
         ResolvedServiceConfig {
+            feishu: None,
+            auth: None,
             mobile_http: None,
             web_retrieval: None,
             bind_address: "127.0.0.1:0".parse().expect("valid addr"),

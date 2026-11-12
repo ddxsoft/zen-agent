@@ -56,6 +56,7 @@ pub async fn submit_channel_ingress(
     tasks: &dyn ChannelTaskReader,
     control_sessions: &dyn ChannelControlSessionPort,
     request: ChannelIngressRequest,
+    actor: Option<&zen_agent_domain::ActorContext>,
 ) -> Result<ChannelIngressWorkflowStep> {
     let Some(channel) = channels
         .get_channel_by_adapter_id(&request.adapter_id)
@@ -88,12 +89,56 @@ pub async fn submit_channel_ingress(
     )
     .await;
 
-    let identity_binding = channels
-        .get_identity_binding(&channel.channel_id, &request.external_user_id)
-        .await?;
-    let thread_binding = channels
-        .get_thread_binding(&channel.channel_id, &request.external_thread_id)
-        .await?;
+    let (identity_binding, thread_binding) = if let Some(actor) = actor {
+        let route = serde_json::to_string(&(
+            &request.adapter_id,
+            &request.external_thread_id,
+            actor.user_id().0.to_string(),
+        ))?;
+        let thread = match channels
+            .get_thread_binding(&channel.channel_id, &route)
+            .await?
+        {
+            Some(thread) => {
+                sessions
+                    .get_channel_session_for_actor(actor, &thread.session_id)
+                    .await?
+                    .ok_or_else(|| anyhow!("team.channel.session_not_found"))?;
+                thread
+            }
+            None => {
+                let session = sessions.create_channel_session_for_actor(actor).await?;
+                channels
+                    .upsert_thread_binding(ChannelThreadBinding::new(
+                        Uuid::new_v4(),
+                        channel.channel_id.clone(),
+                        route,
+                        session.session_id,
+                        session.workspace_id,
+                        now,
+                    ))
+                    .await?
+            }
+        };
+        let mut identity = ChannelIdentityBinding::new(
+            Uuid::new_v4(),
+            channel.channel_id.clone(),
+            request.external_user_id.clone(),
+            thread.workspace_id.clone(),
+            now,
+        );
+        identity.state = ChannelIdentityBindingState::Active;
+        (Some(identity), Some(thread))
+    } else {
+        (
+            channels
+                .get_identity_binding(&channel.channel_id, &request.external_user_id)
+                .await?,
+            channels
+                .get_thread_binding(&channel.channel_id, &request.external_thread_id)
+                .await?,
+        )
+    };
 
     if let Some(previous) = channels
         .get_latest_ingress_diagnostic(&channel.channel_id, &request.external_message_id)
@@ -157,6 +202,7 @@ pub async fn submit_channel_ingress(
     }
 
     if let Some(intent) = zen_agent_domain::parse_channel_control_intent(&request.text) {
+        anyhow::ensure!(actor.is_none(), "team.channel.legacy_controls_disabled");
         let control = control_workflow::execute_channel_control(
             channels,
             pairings,
@@ -376,7 +422,14 @@ pub async fn submit_channel_ingress(
     let Some(thread) = thread_binding else {
         return Err(anyhow!("active channel thread binding missing"));
     };
-    let Some(session) = sessions.get_channel_session(&thread.session_id).await? else {
+    let resolved_session = if let Some(actor) = actor {
+        sessions
+            .get_channel_session_for_actor(actor, &thread.session_id)
+            .await?
+    } else {
+        sessions.get_channel_session(&thread.session_id).await?
+    };
+    let Some(session) = resolved_session else {
         return Err(anyhow!("channel thread binding session not found"));
     };
 
@@ -440,7 +493,9 @@ pub async fn submit_channel_ingress(
                 external_message_id: external_message_id.clone(),
                 external_thread_id: external_thread_id.clone(),
                 external_user_id,
-                identity_binding_id: Some(identity_binding.identity_binding_id.0.to_string()),
+                identity_binding_id: actor
+                    .is_none()
+                    .then(|| identity_binding.identity_binding_id.0.to_string()),
                 thread_binding_id: Some(thread.thread_binding_id.0.to_string()),
                 binding_state: "ACTIVE".to_owned(),
                 attachment_skipped_reason,

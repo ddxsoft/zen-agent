@@ -27,6 +27,11 @@ impl FeishuCallbackForwarder for GrpcForwarder {
         request: ForwardFeishuCallbackRequest,
     ) -> anyhow::Result<ForwardFeishuCallbackReply> {
         let mut client = ChannelControlClient::connect(self.endpoint.clone()).await?;
+        let mut request = tonic::Request::new(request);
+        request.metadata_mut().insert(
+            "x-zen-channel-bridge",
+            "t22-legacy-bridge-fixture-credential-32-bytes".parse()?,
+        );
         Ok(client.forward_feishu_callback(request).await?.into_inner())
     }
 }
@@ -234,6 +239,17 @@ async fn spawn_service_with_feishu_channel_delivery_ticker() -> Result<(
     config.channel_delivery_tick_interval_ms = 50;
     config.channel_delivery_tick_batch_limit = 10;
     config.channel_delivery_ticker_adapter_ids = vec!["feishu.default".to_owned()];
+    static CREDENTIALS: std::sync::Once = std::sync::Once::new();
+    CREDENTIALS.call_once(|| {
+        std::env::set_var(
+            "T22_LEGACY_BRIDGE_FIXTURE",
+            "t22-legacy-bridge-fixture-credential-32-bytes",
+        );
+        std::env::set_var("T22_LEGACY_VERIFICATION_FIXTURE", "fixture-token");
+    });
+    config.auth = Some(zen_agent_core::AuthProfileConfig {
+        channel_bridge_secret_ref: "env:T22_LEGACY_BRIDGE_FIXTURE".into(),
+    });
 
     let transport = zen_agent_adapters::FeishuOutboundTransport::new(
         zen_agent_adapters::StaticFeishuOutboundSecretResolver::new()
@@ -340,12 +356,14 @@ fn seed_default_skill_descriptors(layout: &zen_agent_core::LocalProfileLayout) -
 fn feishu_delivery_config(adapter_id: &str) -> zen_agent_domain::FeishuChannelConfig {
     let now = time::OffsetDateTime::now_utc();
     zen_agent_domain::FeishuChannelConfig {
+        app_id: None,
+        tenant_key: None,
         config_id: zen_agent_domain::FeishuChannelConfigId(Uuid::new_v4()),
         adapter_id: adapter_id.to_owned(),
         tenant_key_summary: "tenant:***test".to_owned(),
         app_id_summary: "cli_a***test".to_owned(),
         app_secret_ref: "credential.channel.feishu.app_secret".to_owned(),
-        verification_token_ref: "credential.channel.feishu.verification_token".to_owned(),
+        verification_token_ref: "env:T22_LEGACY_VERIFICATION_FIXTURE".to_owned(),
         encrypt_key_ref: None,
         encrypted_callback_enabled: false,
         bot_user_id_summary: "ou_***bot".to_owned(),

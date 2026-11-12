@@ -7531,6 +7531,8 @@ fn provider_profile_anthropic_readiness_metadata_renders_without_side_effects() 
 fn feishu_readiness_config(adapter_id: &str) -> FeishuChannelConfig {
     let now = OffsetDateTime::now_utc();
     FeishuChannelConfig {
+        app_id: None,
+        tenant_key: None,
         config_id: FeishuChannelConfigId(Uuid::new_v4()),
         adapter_id: adapter_id.to_owned(),
         tenant_key_summary: "tenant:default".to_owned(),

@@ -578,7 +578,7 @@ where
                 path: "/open-apis/auth/v3/tenant_access_token/internal".to_owned(),
                 authorization: None,
                 json_body: json!({
-                    "app_id": config.app_id_summary,
+                    "app_id": config.app_id.as_deref().unwrap_or(&config.app_id_summary),
                     "app_secret": app_secret,
                 }),
                 timeout_ms,

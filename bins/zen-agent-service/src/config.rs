@@ -33,6 +33,8 @@ use zen_agent_ports::KnowledgeCheckStorePort;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedServiceConfig {
+    pub feishu: Option<zen_agent_core::FeishuProfileConfig>,
+    pub auth: Option<zen_agent_core::AuthProfileConfig>,
     pub mobile_http: Option<ResolvedMobileHttpConfig>,
     pub web_retrieval: Option<zen_agent_core::WebRetrievalProfileConfig>,
     pub bind_address: SocketAddr,
@@ -948,7 +950,27 @@ pub fn resolve_service_config(
         100,
     )?)?;
 
+    if let Some(feishu) = profile.as_ref().and_then(|p| p.feishu.as_ref()) {
+        for reference in [&feishu.app_secret_ref, &feishu.verification_token_ref]
+            .into_iter()
+            .chain(feishu.encrypt_key_ref.as_ref())
+        {
+            resolve_feishu_secret(reference)?;
+        }
+        let auth = profile
+            .as_ref()
+            .and_then(|p| p.auth.as_ref())
+            .ok_or_else(|| anyhow!("auth.channel_bridge_secret_ref is required"))?;
+        let secret = resolve_feishu_secret(&auth.channel_bridge_secret_ref)?;
+        anyhow::ensure!(
+            secret.len() >= 32 && secret.bytes().all(|b| b.is_ascii_graphic()),
+            "auth.channel_bridge_secret_ref must resolve to at least 32 visible ASCII bytes"
+        );
+        anyhow::ensure!(bind_address.ip().is_loopback(),"feishu team service bind_address must be loopback until team authentication is available");
+    }
     Ok(ResolvedServiceConfig {
+        feishu: profile.as_ref().and_then(|p| p.feishu.clone()),
+        auth: profile.as_ref().and_then(|p| p.auth.clone()),
         mobile_http: resolve_mobile_http(
             profile.as_ref().and_then(|p| p.mobile_http.as_ref()),
             &profile_dir,
@@ -2339,4 +2361,15 @@ mod zenkb_hit_policy_tests {
         }
         Ok(())
     }
+}
+
+pub(crate) fn resolve_feishu_secret(reference: &str) -> Result<String> {
+    let key = reference
+        .strip_prefix("env:")
+        .filter(|key| !key.is_empty())
+        .ok_or_else(|| anyhow!("feishu credential requires env:NAME"))?;
+    std::env::var(key)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| anyhow!("feishu credential unavailable: {reference}"))
 }

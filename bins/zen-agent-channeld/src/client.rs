@@ -15,6 +15,7 @@ pub const CHANNELD_SERVICE_BRIDGE_REDACTION_MARKER: &str = "redacted:channeld-se
 pub struct ChanneldServiceClient {
     inner: ChannelControlClient<Channel>,
     request_timeout: Duration,
+    channel_bridge_secret_ref: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -28,6 +29,9 @@ pub struct ChanneldBridgeErrorSummary {
 
 impl ChanneldServiceClient {
     pub async fn connect(config: &ServiceBridgeConfig) -> Result<Self> {
+        if let Some(reference) = &config.channel_bridge_secret_ref {
+            bridge_credential(reference)?;
+        }
         let endpoint = Endpoint::from_shared(config.grpc_endpoint.clone())
             .context("invalid channeld service grpc endpoint")?
             .connect_timeout(Duration::from_millis(config.connect_timeout_ms))
@@ -39,6 +43,7 @@ impl ChanneldServiceClient {
         Ok(Self {
             inner: ChannelControlClient::new(channel),
             request_timeout: Duration::from_millis(config.request_timeout_ms),
+            channel_bridge_secret_ref: config.channel_bridge_secret_ref.clone(),
         })
     }
 
@@ -46,6 +51,16 @@ impl ChanneldServiceClient {
         &mut self,
         request: ForwardFeishuCallbackRequest,
     ) -> Result<ForwardFeishuCallbackReply> {
+        let mut request = tonic::Request::new(request);
+        if let Some(reference) = &self.channel_bridge_secret_ref {
+            let secret = bridge_credential(reference)?;
+            request.metadata_mut().insert(
+                "x-zen-channel-bridge",
+                secret
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("channel bridge credential invalid"))?,
+            );
+        }
         let response = tokio::time::timeout(
             self.request_timeout,
             self.inner.forward_feishu_callback(request),
@@ -112,4 +127,14 @@ pub fn classify_bridge_error(error: &anyhow::Error) -> ChanneldBridgeErrorSummar
         },
         redaction_marker: CHANNELD_SERVICE_BRIDGE_REDACTION_MARKER.to_owned(),
     }
+}
+
+fn bridge_credential(reference: &str) -> Result<String> {
+    let key = reference
+        .strip_prefix("env:")
+        .ok_or_else(|| anyhow::anyhow!("channel bridge credential unavailable"))?;
+    std::env::var(key)
+        .ok()
+        .filter(|secret| secret.len() >= 32 && secret.bytes().all(|byte| byte.is_ascii_graphic()))
+        .ok_or_else(|| anyhow::anyhow!("channel bridge credential unavailable: {reference}"))
 }

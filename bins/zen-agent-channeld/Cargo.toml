@@ -24,9 +24,9 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 zen-agent-channel-composition = { path = "../../crates/zen-agent-channel-composition" }
 zen-agent-client = { path = "../../crates/zen-agent-client" }
+zen-agent-core = { path = "../../crates/zen-agent-core" }
 zen-agent-ports = { path = "../../crates/zen-agent-ports" }
 zen-agent-proto = { path = "../../crates/zen-agent-proto" }
 
 [dev-dependencies]
 tempfile = "3"
-zen-agent-core = { path = "../../crates/zen-agent-core" }

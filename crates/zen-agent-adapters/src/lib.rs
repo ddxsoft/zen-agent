@@ -245,4 +245,5 @@ pub mod document_delivery;
 pub mod mobile_access;
 
 /// Read-only historical approvals for runtime composition.
+#[cfg(feature = "full")]
 pub use sqlite::SqliteLegacyApprovalHistory;

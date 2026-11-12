@@ -372,6 +372,8 @@ fn feishu_config(adapter_id: &str) -> zen_agent_domain::FeishuChannelConfig {
     };
     let now = OffsetDateTime::now_utc();
     zen_agent_domain::FeishuChannelConfig {
+        app_id: None,
+        tenant_key: None,
         config_id: FeishuChannelConfigId(Uuid::new_v4()),
         adapter_id: adapter_id.to_owned(),
         tenant_key_summary: "tenant:default".to_owned(),

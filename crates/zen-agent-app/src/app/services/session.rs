@@ -56,6 +56,7 @@ pub(crate) struct SessionServiceDeps {
 #[derive(Clone)]
 pub(crate) struct SessionService {
     deps: SessionServiceDeps,
+    team_store: Option<zen_agent_adapters::SqliteRuntimeStateStore>,
 }
 
 #[async_trait]
@@ -80,8 +81,19 @@ impl ChannelControlSessionPort for SessionService {
 }
 
 impl SessionService {
+    pub(crate) fn with_team_identity_store(
+        mut self,
+        store: Option<zen_agent_adapters::SqliteRuntimeStateStore>,
+    ) -> Self {
+        self.team_store = store;
+        self
+    }
+
     pub(crate) fn new(deps: SessionServiceDeps) -> Self {
-        Self { deps }
+        Self {
+            deps,
+            team_store: None,
+        }
     }
 
     pub(crate) const fn service_name(&self) -> &'static str {
@@ -783,6 +795,38 @@ impl MemorySessionReader for SessionService {
 
 #[async_trait]
 impl ChannelSessionResolver for SessionService {
+    async fn resolve_channel_actor(
+        &self,
+        identity: &zen_agent_domain::ExternalIdentity,
+    ) -> Result<zen_agent_domain::ActorContext> {
+        let store = self
+            .team_store
+            .clone()
+            .ok_or_else(|| anyhow!("team.channel.not_configured"))?;
+        let user = crate::team_iam::TeamIdentityService::new(Arc::new(store))
+            .resolve_enabled(identity)
+            .await?;
+        Ok(zen_agent_domain::ActorContext::from_verified(
+            &user,
+            zen_agent_domain::ExecutionOrigin::Channel,
+        ))
+    }
+    async fn create_channel_session_for_actor(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+    ) -> Result<SessionRecord> {
+        let store = self
+            .team_store
+            .clone()
+            .ok_or_else(|| anyhow!("team.channel.not_configured"))?;
+        crate::workspace::WorkspaceService::new(
+            Arc::new(store),
+            self.deps.authorization_root.clone(),
+        )?
+        .create_session(actor, None, None)
+        .await
+    }
+
     async fn create_channel_session(&self) -> Result<SessionRecord> {
         self.create_record().await
     }

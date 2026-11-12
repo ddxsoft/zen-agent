@@ -896,6 +896,8 @@ async fn pairing_delivery_full_lifecycle_preserves_trace_privacy_and_idempotency
     let now = OffsetDateTime::now_utc();
     app.channel()
         .upsert_feishu_channel_config(FeishuChannelConfig {
+            app_id: None,
+            tenant_key: None,
             config_id: FeishuChannelConfigId(Uuid::new_v4()),
             adapter_id: "feishu.default".to_owned(),
             tenant_key_summary: "tenant:default".to_owned(),

@@ -196,6 +196,38 @@ where
             ));
         }
 
+        if let (Some(expected_app), Some(expected_tenant)) =
+            (&request.config.app_id, &request.config.tenant_key)
+        {
+            let app = required_path_str(&payload, &["header", "app_id"]).unwrap_or_default();
+            let tenant = required_path_str(&payload, &["header", "tenant_key"]).unwrap_or_default();
+            let timestamp = request
+                .headers
+                .timestamp
+                .as_deref()
+                .and_then(|value| value.parse::<i64>().ok());
+            let signature_ok = encrypt_key
+                .as_ref()
+                .is_none_or(|key| valid_signature(&request.headers, key, &request.raw_body));
+            let clock_ok = timestamp.is_none_or(|ts| {
+                (i128::from(ts) - i128::from(request.received_at.unix_timestamp())).abs() <= 300
+            });
+            if &app != expected_app
+                || &tenant != expected_tenant
+                || !signature_ok
+                || !clock_ok
+                || (encrypt_key.is_some() && timestamp.is_none())
+            {
+                return Ok(rejected(
+                    &request,
+                    FeishuChannelReasonCode::CallbackInvalid,
+                    "scope rejected",
+                    event_summary_from_payload(&payload),
+                    payload_hash_summary,
+                ));
+            }
+        }
+
         let event_type = required_path_str(&payload, &["header", "event_type"])
             .or_else(|_| required_path_str(&payload, &["type"]))
             .unwrap_or_default();
@@ -235,10 +267,31 @@ where
             })
             .unwrap_or(content);
         let event_timestamp = timestamp_millis(&create_time).unwrap_or(request.received_at);
+        if request.config.app_id.is_some() {
+            let chat_type =
+                required_path_str(&payload, &["event", "message", "chat_type"]).unwrap_or_default();
+            if timestamp_millis(&create_time).is_none()
+                || (event_timestamp - request.received_at)
+                    .whole_seconds()
+                    .abs()
+                    > 300
+                || !request.config.allowed_chat_types.contains(&chat_type)
+            {
+                return Ok(rejected(
+                    &request,
+                    FeishuChannelReasonCode::CallbackInvalid,
+                    "event rejected",
+                    event_summary_from_payload(&payload),
+                    payload_hash_summary,
+                ));
+            }
+        }
         let event_id_summary = short_summary("evt", &event_id);
         let message_id_summary = short_summary("msg", &message_id);
 
         let normalized = FeishuCallbackNormalizedTextEvent {
+            app_id: required_path_str(&payload, &["header", "app_id"]).unwrap_or_default(),
+            tenant_key: tenant_key.clone(),
             event_id_summary: event_id_summary.clone(),
             message_id: message_id.clone(),
             chat_id,
@@ -466,4 +519,18 @@ fn hex_lower(bytes: &[u8]) -> String {
         out.push(HEX[(byte & 0x0f) as usize] as char);
     }
     out
+}
+
+#[async_trait]
+impl FeishuCallbackSecretResolverPort for super::feishu::EnvFeishuOutboundSecretResolver {
+    async fn resolve_secret(&self, credential_ref: &str) -> Result<String> {
+        let key = credential_ref
+            .strip_prefix("env:")
+            .filter(|key| !key.is_empty())
+            .ok_or_else(|| anyhow!("credential secret unavailable"))?;
+        std::env::var(key)
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| anyhow!("credential secret unavailable"))
+    }
 }

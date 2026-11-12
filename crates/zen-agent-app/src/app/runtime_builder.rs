@@ -245,6 +245,7 @@ impl RuntimeKnowledgeDeps {
 /// via `build_runtime_architecture`; later milestones can fold `.with_*()` state here.
 #[derive(Clone, Default)]
 pub struct RuntimeDependencyConfig {
+    team_feishu: Option<zen_agent_core::FeishuProfileConfig>,
     prompt_guard: Option<Arc<dyn zen_agent_ports::PromptGuardPort>>,
     result_admission: Option<crate::mobile_access::dispatch::ResultAdmissionConfig>,
     database_url: Option<String>,
@@ -432,6 +433,12 @@ impl RuntimeBuilder {
         bridge: Arc<crate::app::sandbox_process_bridge::SandboxProcessBridge>,
     ) -> Self {
         self.config.sandbox_process_bridge_for_test = Some(bridge);
+        self
+    }
+
+    /// Enable only the trusted, scoped Feishu callback path; ordinary ingress is refused.
+    pub fn with_team_feishu(mut self, config: zen_agent_core::FeishuProfileConfig) -> Self {
+        self.config.team_feishu = Some(config);
         self
     }
 
@@ -1197,6 +1204,7 @@ impl RuntimeBuilder {
 
     fn runtime_options(self) -> RuntimeOptions {
         RuntimeOptions {
+            team_feishu: self.config.team_feishu,
             prompt_guard: self.config.prompt_guard,
             result_admission: self.config.result_admission,
             credential_pool: self.config.credential_pool,
@@ -1499,6 +1507,9 @@ where
         runtime_options.semantic_renderer = Some(Arc::new(crate::ChatModelSemanticRenderer::new(
             Arc::new(chat_model.clone()),
         )));
+    }
+    if let Some(config) = &runtime_options.team_feishu {
+        crate::team_iam::configure_feishu_channel(&store, config).await?;
     }
     store
         .backfill_session_workspace_bindings(&workspace_root)

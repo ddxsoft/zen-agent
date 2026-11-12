@@ -30,8 +30,7 @@ use zen_agent_adapters::{
     McpHttpClient, McpHttpServerConfig, McpOAuthCredentialPool, McpOAuthCredentialSource,
     McpOAuthHttpClient, McpOAuthProtectedTokenStore, McpPkceLoopbackCallbackListenerFactory,
     McpRoute, McpServerConfig, McpSseClient, McpSseServerConfig, OpenAiCompatibleChatModel,
-    SqliteRuntimeStateStore, StaticCompatibilityCatalog, StaticFeishuCallbackSecretResolver,
-    StubChatModel,
+    SqliteRuntimeStateStore, StaticCompatibilityCatalog, StubChatModel,
 };
 use zen_agent_app::{
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
@@ -630,6 +629,7 @@ pub struct ControlPlaneGrpc {
     history_evidence: Option<Arc<crate::history_evidence::HistoryEvidenceSupervisor>>,
     pub(crate) mobile_setup: Option<Arc<crate::mobile::PreparedMobile>>,
     knowledge_feedback: Option<Arc<crate::knowledge_feedback::KnowledgeFeedbackSupervisor>>,
+    channel_bridge_secret_ref: Option<String>,
     control_plane_listener: std::net::SocketAddr,
     shell: ServiceShellAppService,
     app: ZenAgentApp,
@@ -1071,6 +1071,9 @@ impl ControlPlaneGrpc {
         if let Some(max_tool_units) = config.session_tool_budget {
             app_builder = app_builder.with_session_tool_budget(max_tool_units);
         }
+        if let Some(feishu) = &config.feishu {
+            app_builder = app_builder.with_team_feishu(feishu.clone());
+        }
         if let Some(transport) = feishu_transport_override {
             let registry = zen_agent_channel_composition::ChannelTransportRegistry::default()
                 .with_feishu_outbound_for_test(transport);
@@ -1102,6 +1105,10 @@ impl ControlPlaneGrpc {
             knowledge_feedback: knowledge_feedback.start(),
             mobile_setup,
             shell: ServiceShellAppService::for_phase4_ready(),
+            channel_bridge_secret_ref: config
+                .auth
+                .as_ref()
+                .map(|auth| auth.channel_bridge_secret_ref.clone()),
             control_plane_listener: config.bind_address,
             app,
             compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),
@@ -3060,17 +3067,15 @@ impl ChannelControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<ForwardFeishuCallbackRequest>,
     ) -> Result<tonic::Response<ForwardFeishuCallbackReply>, tonic::Status> {
-        let verifier = FeishuCallbackVerifier::new(
-            StaticFeishuCallbackSecretResolver::new()
-                .with_secret(
-                    "credential://channel/feishu/verification-token",
-                    "fixture-token",
-                )
-                .with_secret(
-                    "credential.channel.feishu.verification_token",
-                    "fixture-token",
-                ),
-        );
+        let reference = self
+            .channel_bridge_secret_ref
+            .as_deref()
+            .ok_or_else(|| tonic::Status::unauthenticated("channel bridge credential required"))?;
+        let secret = crate::config::resolve_feishu_secret(reference)
+            .map_err(|_| tonic::Status::unauthenticated("channel bridge credential unavailable"))?;
+        crate::feishu_callback_bridge::authorize_channel_bridge(request.metadata(), &secret)?;
+        let verifier =
+            FeishuCallbackVerifier::new(zen_agent_adapters::EnvFeishuOutboundSecretResolver);
         let reply = crate::feishu_callback_bridge::forward_feishu_callback_with_verifier(
             &self.app,
             request.into_inner(),

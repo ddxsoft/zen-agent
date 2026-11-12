@@ -1144,10 +1144,12 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
                 bot_user_id_summary, base_url_host_summary, callback_public_url_summary,
                 event_mode, enabled_event_types_json, allowed_chat_types_json,
                 outbound_text_enabled, network_egress_policy_ref, trust_policy_ref,
-                readiness_state, reason_code, created_at, updated_at
+                readiness_state, reason_code, created_at, updated_at, app_id, tenant_key
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
             ON CONFLICT(adapter_id) DO UPDATE SET
+                app_id = excluded.app_id,
+                tenant_key = excluded.tenant_key,
                 config_id = excluded.config_id,
                 tenant_key_summary = excluded.tenant_key_summary,
                 app_id_summary = excluded.app_id_summary,
@@ -1190,6 +1192,8 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         .bind(config.reason_code.as_str())
         .bind(format_timestamp(config.created_at)?)
         .bind(format_timestamp(config.updated_at)?)
+        .bind(config.app_id.clone())
+        .bind(config.tenant_key.clone())
         .execute(&self.pool)
         .await?;
         Ok(config)
@@ -1206,7 +1210,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
                    bot_user_id_summary, base_url_host_summary, callback_public_url_summary,
                    event_mode, enabled_event_types_json, allowed_chat_types_json,
                    outbound_text_enabled, network_egress_policy_ref, trust_policy_ref,
-                   readiness_state, reason_code, created_at, updated_at
+                   readiness_state, reason_code, created_at, updated_at, app_id, tenant_key
             FROM feishu_channel_configs
             WHERE adapter_id = ?1
             "#,
@@ -1820,6 +1824,8 @@ fn optional_channel_trace_id(row: &sqlx::sqlite::SqliteRow) -> Result<Option<Cha
 
 fn map_feishu_channel_config_row(row: sqlx::sqlite::SqliteRow) -> Result<FeishuChannelConfig> {
     Ok(FeishuChannelConfig {
+        app_id: row.get("app_id"),
+        tenant_key: row.get("tenant_key"),
         config_id: FeishuChannelConfigId(Uuid::parse_str(row.get::<&str, _>("config_id"))?),
         adapter_id: row.get("adapter_id"),
         tenant_key_summary: row.get("tenant_key_summary"),

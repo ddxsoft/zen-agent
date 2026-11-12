@@ -758,6 +758,8 @@ async fn feishu_channel_store_port_exposes_config_and_evidence_contracts() -> an
 
     let now = OffsetDateTime::now_utc();
     let config = FeishuChannelConfig {
+        app_id: None,
+        tenant_key: None,
         config_id: FeishuChannelConfigId(Uuid::new_v4()),
         adapter_id: "feishu.production".to_owned(),
         tenant_key_summary: "tenant:default".to_owned(),
@@ -874,6 +876,8 @@ async fn feishu_callback_verifier_port_exposes_redaction_safe_contracts() -> any
 
     let now = OffsetDateTime::now_utc();
     let config = FeishuChannelConfig {
+        app_id: None,
+        tenant_key: None,
         config_id: FeishuChannelConfigId(Uuid::new_v4()),
         adapter_id: "feishu.production".to_owned(),
         tenant_key_summary: "tenant:***prod".to_owned(),
@@ -975,6 +979,8 @@ async fn feishu_delivery_port_exposes_transport_check_and_text_send_contracts() 
     let now = OffsetDateTime::now_utc();
     let transport = PlaceholderFeishuOutbound;
     let config = FeishuChannelConfig {
+        app_id: None,
+        tenant_key: None,
         config_id: FeishuChannelConfigId(Uuid::new_v4()),
         adapter_id: "feishu.production".to_owned(),
         tenant_key_summary: "tenant:***prod".to_owned(),

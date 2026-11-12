@@ -144,6 +144,8 @@ fn stream_capability_is_redaction_safe() -> anyhow::Result<()> {
 fn feishu_config(adapter_id: &str) -> FeishuChannelConfig {
     let now = OffsetDateTime::now_utc();
     FeishuChannelConfig {
+        app_id: None,
+        tenant_key: None,
         config_id: FeishuChannelConfigId(Uuid::new_v4()),
         adapter_id: adapter_id.to_owned(),
         tenant_key_summary: "tenant:***ports".to_owned(),

@@ -7,6 +7,7 @@ use zen_agent_proto::control::ForwardFeishuCallbackRequest;
 #[tokio::test]
 async fn service_unavailable_is_redacted_and_retryable() -> anyhow::Result<()> {
     let config = ServiceBridgeConfig {
+        channel_bridge_secret_ref: None,
         grpc_endpoint: "http://127.0.0.1:9".to_owned(),
         connect_timeout_ms: 50,
         request_timeout_ms: 50,

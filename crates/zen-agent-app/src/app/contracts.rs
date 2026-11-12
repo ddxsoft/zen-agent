@@ -886,6 +886,33 @@ pub(crate) trait ChannelControlSessionPort: Send + Sync {
 
 #[async_trait]
 pub(crate) trait ChannelSessionResolver: Send + Sync {
+    async fn resolve_channel_actor(
+        &self,
+        _identity: &zen_agent_domain::ExternalIdentity,
+    ) -> Result<zen_agent_domain::ActorContext> {
+        anyhow::bail!("team.channel.not_configured")
+    }
+    async fn create_channel_session_for_actor(
+        &self,
+        _actor: &zen_agent_domain::ActorContext,
+    ) -> Result<SessionRecord> {
+        anyhow::bail!("team.channel.not_configured")
+    }
+    async fn get_channel_session_for_actor(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        session_id: &SessionId,
+    ) -> Result<Option<SessionRecord>> {
+        let session = self.get_channel_session(session_id).await?;
+        anyhow::ensure!(
+            session
+                .as_ref()
+                .is_none_or(|session| session.owner_id == actor.user_id()),
+            "team.channel.session_not_found"
+        );
+        Ok(session)
+    }
+
     async fn create_channel_session(&self) -> Result<SessionRecord>;
 
     async fn get_channel_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>>;

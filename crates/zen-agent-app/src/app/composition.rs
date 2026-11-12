@@ -204,6 +204,7 @@ pub(crate) type McpPkceCallbackSessionStore =
 
 #[derive(Clone, Default)]
 pub(crate) struct RuntimeOptions {
+    pub team_feishu: Option<zen_agent_core::FeishuProfileConfig>,
     pub prompt_guard: Option<Arc<dyn zen_agent_ports::PromptGuardPort>>,
     pub result_admission: Option<crate::mobile_access::dispatch::ResultAdmissionConfig>,
     pub readonly_git_runtime: Option<Arc<super::readonly_git_runtime::ReadonlyGitRuntime>>,
@@ -627,18 +628,26 @@ impl RuntimeServices {
         workspace_root: PathBuf,
         session_tool_budget_limit: PersonalBudgetLimit,
     ) -> Self {
-        let session = Arc::new(SessionService::new(SessionServiceDeps {
-            authorization_root: workspace_root.clone(),
-            sessions: handles.sessions.clone(),
-            runtime_events: handles.runtime_events.clone(),
-            context_projections: handles.context_projections.clone(),
-            context_guard: handles.context_guard.clone(),
-            tasks: handles.tasks.clone(),
-            approvals: handles.approvals.clone(),
-            scoped_approvals: options.scoped_approval_handoff.clone(),
-            background_jobs: handles.background_jobs.clone(),
-            session_skill_states: handles.session_skill_states.clone(),
-        }));
+        let session = Arc::new(
+            SessionService::new(SessionServiceDeps {
+                authorization_root: workspace_root.clone(),
+                sessions: handles.sessions.clone(),
+                runtime_events: handles.runtime_events.clone(),
+                context_projections: handles.context_projections.clone(),
+                context_guard: handles.context_guard.clone(),
+                tasks: handles.tasks.clone(),
+                approvals: handles.approvals.clone(),
+                scoped_approvals: options.scoped_approval_handoff.clone(),
+                background_jobs: handles.background_jobs.clone(),
+                session_skill_states: handles.session_skill_states.clone(),
+            })
+            .with_team_identity_store(
+                options
+                    .team_feishu
+                    .as_ref()
+                    .and(options.sqlite_runtime_state_store.clone()),
+            ),
+        );
         let session_skill_state = Arc::new(SessionSkillStateService::new(
             handles.skill_attachment_proposals.clone(),
             handles.session_skill_states.clone(),
@@ -696,6 +705,7 @@ impl RuntimeServices {
                 handles.autonomy.clone(),
             ));
         let channel = Arc::new(ChannelService::new(ChannelServiceDeps {
+            team_feishu: options.team_feishu.clone(),
             gateway_bindings: handles.gateway_bindings.clone(),
             channels: handles.channels.clone(),
             channel_pairings: handles.channel_pairings.clone(),

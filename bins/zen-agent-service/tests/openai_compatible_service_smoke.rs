@@ -11,6 +11,8 @@ use zen_agent_proto::control::{
 async fn service_defaults_to_stub_model_when_profile_uses_stub() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) =
         spawn_service_with_config(zen_agent_service::config::ResolvedServiceConfig {
+            feishu: None,
+            auth: None,
             mobile_http: None,
             web_retrieval: None,
             semantic_memory: Default::default(),
@@ -109,6 +111,8 @@ async fn service_uses_openai_compatible_model_for_grpc_submit_prompt() -> Result
 
     let (endpoint, shutdown_tx, server_task) =
         spawn_service_with_config(zen_agent_service::config::ResolvedServiceConfig {
+            feishu: None,
+            auth: None,
             mobile_http: None,
             web_retrieval: None,
             semantic_memory: Default::default(),
@@ -229,6 +233,8 @@ async fn service_rejects_real_model_without_api_key_env_value() -> Result<()> {
     std::env::remove_var(&env_name);
 
     let error = spawn_service_with_config(zen_agent_service::config::ResolvedServiceConfig {
+        feishu: None,
+        auth: None,
         mobile_http: None,
         web_retrieval: None,
         semantic_memory: Default::default(),

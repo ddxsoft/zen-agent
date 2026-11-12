@@ -489,6 +489,10 @@ impl FeishuCallbackReceipt {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FeishuCallbackNormalizedTextEvent {
+    #[serde(default, skip_serializing)]
+    pub app_id: String,
+    #[serde(default, skip_serializing)]
+    pub tenant_key: String,
     pub event_id_summary: String,
     pub message_id: String,
     pub chat_id: String,
@@ -577,6 +581,11 @@ impl FeishuCallbackHandlerDisposition {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FeishuChannelConfig {
+    /// Exact runtime scope; summaries below are display-only. Absent on legacy configs.
+    #[serde(default, skip_serializing)]
+    pub app_id: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub tenant_key: Option<String>,
     pub config_id: FeishuChannelConfigId,
     pub adapter_id: String,
     pub tenant_key_summary: String,
@@ -602,6 +611,13 @@ pub struct FeishuChannelConfig {
 
 impl FeishuChannelConfig {
     pub fn validate(&self) -> Result<()> {
+        match (&self.app_id, &self.tenant_key) {
+            (Some(app), Some(tenant)) => {
+                crate::ExternalIdentity::feishu(app, tenant, "validation")?;
+            }
+            (None, None) => {}
+            _ => anyhow::bail!("channel.feishu.identity_scope_incomplete"),
+        }
         ensure_non_empty("feishu adapter id", &self.adapter_id)?;
         ensure_non_empty("feishu app secret ref", &self.app_secret_ref)?;
         ensure_non_empty(

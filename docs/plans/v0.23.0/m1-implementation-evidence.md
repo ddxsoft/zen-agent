@@ -69,3 +69,34 @@
 自行审查：核对规范键无分隔符歧义、唯一约束裁决并发、实时成员状态和角色读取、未知成员不自动创建、本地身份不用于外部认证，以及离线命令到应用服务的调用。未使用子代理。计划与上层进度同步为 3/10，下一项 T2.2；M1 整体仍未完成。
 
 文档核验：本项 4 份更新文档的本地链接、代码围栏及 T2.1 复选框状态通过检查；git diff --check 通过。
+
+
+## 2026-11-12：T2.2 飞书按人对话与统一 profile
+
+- 飞书事件保留内部精确 app_id/tenant_key，profile 投影到既有 FeishuChannelConfig；SQLite 在原配置表增加两个可空字段，既有配置保持 None，不用展示 summary 进行成员匹配或出站 token 请求。
+- 保留原始 body 摘要、验签/解密与 receipt 去重；团队事件严格校验应用/租户、事件时间窗和聊天类型。回调桥使用服务端接收时钟，忽略转发方声明的接收时间。
+- 可信事件经 T2.1 映射为实时启用成员和 ActorContext，扩展现有 ChannelSessionResolver 创建 WorkspaceService 会话。原表内部 thread 键为紧凑 `[adapter_id,chat_id,UserId]`，每次取会话再次核验 owner。按会话排队提交防止并发 prompt.turn_busy，不串行化不同用户的模型执行；receipt/首次路由的短锁在模型执行前释放。
+- 团队路径不创建第二份旧 identity/pairing 成员状态。旧 Active 的 chat-only 绑定不授予成员资格；普通声明发送者的入口、旧绑定/配对写入和 profile 配置覆盖被拒绝。原始 chat_id 保留在消息/证据中，流式回复使用原值，普通飞书出站从内部路由恢复原 chat_id。
+- core 增加 feishu 与 auth.channel_bridge_secret_ref 配置；login 可省略。service 启动时投影配置并检查 env 引用，channeld --profile-dir 从同一 service.json 派生网络参数，只读取独立桥凭据，不读取 App Secret。旧 --config TOML 仍可读取，两种输入互斥。
+- 生产 gRPC 桥移除 fixture-token 硬编码，改为 env 解析与独立 x-zen-channel-bridge 元数据校验，普通用户 bearer 不能代替桥凭据。当前维护装配要求 loopback，公网只代理 Webhook；未提前交付 T3 登录、T4 资源授权或 T5 生产开放。
+- 接入操作见 [飞书最小接入](m1-feishu-setup.md)：一份 profile、成员离线登记、环境引用、应用事件/权限、两条启动命令和 Webhook/OAuth 代理边界。旧闭环夹具同步为显式桥凭据和 env 验证引用，未追加执行该目标。
+
+### 实际验证
+
+环境沿用 CARGO_TARGET_DIR=.dsh-target、TEMP/TMP=.dsh-tmp（E 盘），CARGO_PROFILE_DEV_DEBUG=0、CARGO_PROFILE_TEST_DEBUG=0、CARGO_INCREMENTAL=0。
+
+| 命令 | 实际结果 |
+| :--- | :--- |
+| cargo test -p zen-agent-app --test team_im_conversation -q | 3 passed，exit 0；A/B 同群私有 Session、无 OAuth/旧 pairing、首次并发/重复消息、未知/停用/错误范围拒绝、旧 Active 不能放行、跨 owner 路由拒绝 |
+| cargo test -p zen-agent-channeld --test channeld_config_smoke -q | 16 passed，exit 0；既有 15 个用例 + 1 个同 profile/无 login 派生、缺字段及输入冲突用例 |
+| cargo test -p zen-agent-service --no-default-features --test feishu_callback_http_smoke -q | 6 passed，exit 0；既有 HTTP 回调行为 + 1 个独立桥凭据的缺失/错误/普通 bearer 拒绝与正确凭据接受用例 |
+
+共 3 个目标、25 个通过用例。成功后没有重跑这些目标，未运行 T2.1、Workspace/存储回归、全工作区编译/测试、压力或真实飞书验证。服务测试关闭与本项无关的默认本地 embedding 特性，编译存在既有告警。
+
+红灯与修复：新应用目标首先因缺少 FeishuProfileConfig/with_team_feishu 失败，配置目标因缺少 profile 输入能力失败。实现后的实际行为测试发现同人不同消息并发触发 prompt.turn_busy，以及新拒绝文案不满足既有脱敏规则；分别以按会话提交锁和短原因文案修复后通过。夹具使用与 service 一致的审批 authority 初始化路径，不绕过生产审批。
+
+必要兼容修复：channeld 单独使用 channels 特性时，适配器无条件导出 SQLite 历史类型导致编译失败；对该既有导出补齐 feature=full 条件。新增可空领域/配置字段的原有 Rust 构造点机械补齐 None/空值，未重写其测试行为。
+
+自行审查使用 requesting-code-review / verification-before-completion 的检查要求，遵守用户不使用子代理的约束：核对可信入口与 owner 校验、唯一成员来源、同会话并发、原始回复地址、环境凭据不回显、profile 覆盖限制和后续任务边界。M1 更新为 4/10；下一项 T3.1。真实飞书闭环与 M1 整体出口仍待验收。
+
+提交前文档检查：5 份更新/新增文档的本地链接、代码围栏及 T2.2 六项复选框检查通过；git diff --check 通过。保留现有 v0.23-m1 分支，不合并或推送；.dsh-tmp 编译/日志产物不进入提交。

@@ -339,3 +339,43 @@ fn shared_dual_ingress_configuration_is_rejected_or_warned() {
     assert!(!rendered.contains("raw_payload"));
     assert!(!rendered.contains("raw_response"));
 }
+
+#[test]
+fn shared_profile_derives_bot_config_without_login_and_rejects_conflicting_inputs(
+) -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(dir.path())?;
+    let mut profile: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&layout.service_config_path)?)?;
+    profile["bind_address"] = "127.0.0.1:50123".into();
+    profile["auth"] = serde_json::json!({"channel_bridge_secret_ref":"env:T22_BRIDGE"});
+    profile["feishu"] = serde_json::json!({"app_id":"cli_app","tenant_key":"tenant-a","app_secret_ref":"env:T22_SECRET_NOT_READ","verification_token_ref":"env:T22_TOKEN_NOT_READ","callback_public_url":"https://example.test/feishu/events"});
+    std::fs::write(&layout.service_config_path, serde_json::to_vec(&profile)?)?;
+    let config =
+        zen_agent_channeld::config::load_channeld_config_inputs(None, Some(&layout.profile_dir))?;
+    assert!(config.feishu_webhook.enabled);
+    assert_eq!(config.service.grpc_endpoint, "http://127.0.0.1:50123");
+    assert_eq!(
+        config.service.channel_bridge_secret_ref.as_deref(),
+        Some("env:T22_BRIDGE")
+    );
+    assert_eq!(config.feishu_webhook.path, "/feishu/events");
+    assert_eq!(config.feishu_webhook.adapter_id, "feishu.default");
+    let summary = serde_json::to_string(&config.redacted_summary())?;
+    assert!(!summary.contains("T22_SECRET_NOT_READ"));
+    assert!(zen_agent_channeld::config::load_channeld_config_inputs(
+        Some(&dir.path().join("legacy.toml")),
+        Some(&layout.profile_dir)
+    )
+    .is_err());
+    profile["feishu"]
+        .as_object_mut()
+        .unwrap()
+        .remove("tenant_key");
+    std::fs::write(&layout.service_config_path, serde_json::to_vec(&profile)?)?;
+    let error =
+        zen_agent_channeld::config::load_channeld_config_inputs(None, Some(&layout.profile_dir))
+            .unwrap_err();
+    assert!(format!("{error:#}").contains("tenant_key"));
+    Ok(())
+}

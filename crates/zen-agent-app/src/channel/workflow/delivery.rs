@@ -1289,12 +1289,21 @@ pub async fn tick_feishu_delivery(
             .await?;
             continue;
         };
+        let receive_id = if config.app_id.is_some() {
+            let (route_adapter, chat_id, _user_id): (String, String, zen_agent_domain::UserId) =
+                serde_json::from_str(&thread.external_thread_id)
+                    .map_err(|_| anyhow::anyhow!("team.channel.invalid_route"))?;
+            anyhow::ensure!(route_adapter == adapter_id, "team.channel.invalid_route");
+            chat_id
+        } else {
+            thread.external_thread_id
+        };
         let send = transport
             .send_text(FeishuSendTextRequest {
                 adapter_id: adapter_id.to_owned(),
                 config,
                 receive_id_type: "chat_id".to_owned(),
-                receive_id: thread.external_thread_id,
+                receive_id,
                 text: prepared.ephemeral_body_text,
                 timeout_ms: 1_000,
             })

@@ -853,6 +853,8 @@ fn feishu_callback_request() -> FeishuCallbackIngressRequest {
 fn feishu_config(adapter_id: &str) -> FeishuChannelConfig {
     let now = OffsetDateTime::now_utc();
     FeishuChannelConfig {
+        app_id: None,
+        tenant_key: None,
         config_id: FeishuChannelConfigId(Uuid::new_v4()),
         adapter_id: adapter_id.to_owned(),
         tenant_key_summary: "tenant:***prod".to_owned(),
@@ -916,6 +918,8 @@ impl FixtureFeishuVerifier {
         Self {
             disposition: FeishuCallbackHandlerDisposition::AcceptedText(
                 FeishuCallbackNormalizedTextEvent {
+                    app_id: String::new(),
+                    tenant_key: String::new(),
                     event_id_summary: receipt.event_id_summary.clone(),
                     message_id: message_id.to_owned(),
                     chat_id: chat_id.to_owned(),

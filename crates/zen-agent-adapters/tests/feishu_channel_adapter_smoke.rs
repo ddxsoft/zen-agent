@@ -205,6 +205,8 @@ fn request(
 
 fn config(encrypted: bool, now: OffsetDateTime) -> FeishuChannelConfig {
     FeishuChannelConfig {
+        app_id: None,
+        tenant_key: None,
         config_id: FeishuChannelConfigId(Uuid::new_v4()),
         adapter_id: "feishu.production".to_owned(),
         tenant_key_summary: "tenant:***prod".to_owned(),

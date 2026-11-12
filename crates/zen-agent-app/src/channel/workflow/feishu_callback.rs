@@ -16,7 +16,10 @@ use crate::channel::api::{
 
 pub enum FeishuCallbackWorkflowStep {
     Complete(FeishuCallbackIngressResult),
-    SubmitIngress(ChannelIngressRequest),
+    SubmitIngress(
+        ChannelIngressRequest,
+        Option<zen_agent_domain::ExternalIdentity>,
+    ),
 }
 
 pub async fn prepare_callback_ingress<G, V>(
@@ -39,6 +42,7 @@ where
         )));
     };
 
+    let scoped = config.app_id.is_some();
     let verification = verifier
         .verify_and_normalize(FeishuCallbackVerificationRequest {
             adapter_id: request.adapter_id.clone(),
@@ -90,6 +94,15 @@ where
             )))
         }
         FeishuCallbackHandlerDisposition::AcceptedText(event) => {
+            let identity = if scoped {
+                Some(zen_agent_domain::ExternalIdentity::feishu(
+                    &event.app_id,
+                    &event.tenant_key,
+                    &event.sender_id,
+                )?)
+            } else {
+                None
+            };
             let Some(receipt) = verification.receipt else {
                 return Ok(FeishuCallbackWorkflowStep::Complete(terminal_result(
                     400,
@@ -138,6 +151,7 @@ where
                     received_at: Some(event.event_timestamp.format(&Rfc3339)?),
                     skill_names: vec![],
                 },
+                identity,
             ))
         }
     }

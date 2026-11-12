@@ -26,14 +26,8 @@ where
         ));
     }
 
-    let received_at = if request.received_at_rfc3339.trim().is_empty() {
-        OffsetDateTime::now_utc()
-    } else {
-        OffsetDateTime::parse(
-            &request.received_at_rfc3339,
-            &time::format_description::well_known::Rfc3339,
-        )?
-    };
+    // The forwarding client cannot choose the verification clock.
+    let received_at = OffsetDateTime::now_utc();
     let body_hash = hash_summary(&request.body);
 
     let result = app
@@ -98,4 +92,27 @@ fn hash_summary(bytes: &[u8]) -> String {
         out.push_str(&format!("{byte:02x}"));
     }
     format!("sha256:{out}")
+}
+
+/// Independent bridge credential, never a user bearer token. Do not log values.
+pub fn authorize_channel_bridge(
+    metadata: &tonic::metadata::MetadataMap,
+    expected: &str,
+) -> std::result::Result<(), tonic::Status> {
+    let provided = metadata
+        .get("x-zen-channel-bridge")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    let left = Sha256::digest(provided.as_bytes());
+    let right = Sha256::digest(expected.as_bytes());
+    let difference = left
+        .iter()
+        .zip(right.iter())
+        .fold(0u8, |diff, (a, b)| diff | (a ^ b));
+    if expected.len() < 32 || provided.is_empty() || difference != 0 {
+        return Err(tonic::Status::unauthenticated(
+            "channel bridge credential rejected",
+        ));
+    }
+    Ok(())
 }

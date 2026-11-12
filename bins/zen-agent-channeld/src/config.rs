@@ -17,6 +17,8 @@ pub struct ChanneldConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServiceBridgeConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_bridge_secret_ref: Option<String>,
     pub grpc_endpoint: String,
     pub connect_timeout_ms: u64,
     pub request_timeout_ms: u64,
@@ -79,6 +81,7 @@ pub struct ChanneldConfigSummary {
 impl Default for ServiceBridgeConfig {
     fn default() -> Self {
         Self {
+            channel_bridge_secret_ref: None,
             grpc_endpoint: "http://127.0.0.1:50051".to_owned(),
             connect_timeout_ms: 3_000,
             request_timeout_ms: 10_000,
@@ -131,6 +134,9 @@ impl Default for SupervisionConfig {
 impl ChanneldConfig {
     pub fn validate(&self) -> Result<()> {
         validate_http_endpoint(&self.service.grpc_endpoint)?;
+        if let Some(reference) = &self.service.channel_bridge_secret_ref {
+            zen_agent_core::validate_env_secret_ref("auth.channel_bridge_secret_ref", reference)?;
+        }
         validate_positive(
             "service.connect_timeout_ms",
             self.service.connect_timeout_ms,
@@ -274,4 +280,52 @@ fn validate_positive(field: &str, value: u64) -> Result<()> {
     } else {
         Ok(())
     }
+}
+
+pub fn load_channeld_config_inputs(
+    config_path: Option<&Path>,
+    profile_dir: Option<&Path>,
+) -> Result<ChanneldConfig> {
+    anyhow::ensure!(
+        config_path.is_none() || profile_dir.is_none(),
+        "--config and --profile-dir are mutually exclusive"
+    );
+    let Some(profile_dir) = profile_dir else {
+        return load_channeld_config(config_path);
+    };
+    let layout = zen_agent_core::LocalProfileLayout::from_profile_dir(profile_dir);
+    let profile = zen_agent_core::load_service_profile_config(&layout.service_config_path)?
+        .ok_or_else(|| anyhow!("service.json is required for --profile-dir"))?;
+    let feishu = profile
+        .feishu
+        .as_ref()
+        .ok_or_else(|| anyhow!("feishu configuration is required"))?;
+    let auth = profile
+        .auth
+        .as_ref()
+        .ok_or_else(|| anyhow!("auth.channel_bridge_secret_ref is required"))?;
+    let listen: SocketAddr = profile
+        .bind_address
+        .parse()
+        .context("bind_address is invalid")?;
+    anyhow::ensure!(
+        listen.ip().is_loopback(),
+        "profile channeld requires a loopback service bind_address"
+    );
+    let config = ChanneldConfig {
+        service: ServiceBridgeConfig {
+            grpc_endpoint: format!("http://{listen}"),
+            channel_bridge_secret_ref: Some(auth.channel_bridge_secret_ref.clone()),
+            ..ServiceBridgeConfig::default()
+        },
+        feishu_webhook: FeishuWebhookConfig {
+            enabled: true,
+            listen_addr: feishu.webhook_listen_addr.clone(),
+            path: feishu.webhook_path()?,
+            ..FeishuWebhookConfig::default()
+        },
+        ..ChanneldConfig::default()
+    };
+    config.validate()?;
+    Ok(config)
 }

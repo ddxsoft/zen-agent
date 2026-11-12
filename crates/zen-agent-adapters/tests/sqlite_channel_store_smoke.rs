@@ -196,6 +196,8 @@ fn temp_sqlite_database_url(name: &str) -> String {
 
 fn feishu_config(adapter_id: &str, now: OffsetDateTime) -> FeishuChannelConfig {
     FeishuChannelConfig {
+        app_id: None,
+        tenant_key: None,
         config_id: FeishuChannelConfigId(Uuid::new_v4()),
         adapter_id: adapter_id.to_owned(),
         tenant_key_summary: "tenant:default".to_owned(),

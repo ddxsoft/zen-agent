@@ -1647,6 +1647,8 @@ fn supervisor_config(enabled: bool, edit_failure_threshold: u32) -> ChannelStrea
 fn feishu_delivery_config(adapter_id: &str) -> FeishuChannelConfig {
     let now = OffsetDateTime::now_utc();
     FeishuChannelConfig {
+        app_id: None,
+        tenant_key: None,
         config_id: FeishuChannelConfigId(Uuid::new_v4()),
         adapter_id: adapter_id.to_owned(),
         tenant_key_summary: "tenant:default".to_owned(),

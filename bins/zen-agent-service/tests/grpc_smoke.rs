@@ -8651,6 +8651,8 @@ async fn spawn_test_server_with_memory_deposition_policy(
 fn feishu_delivery_config(adapter_id: &str) -> zen_agent_domain::FeishuChannelConfig {
     let now = time::OffsetDateTime::now_utc();
     zen_agent_domain::FeishuChannelConfig {
+        app_id: None,
+        tenant_key: None,
         config_id: zen_agent_domain::FeishuChannelConfigId(Uuid::new_v4()),
         adapter_id: adapter_id.to_owned(),
         tenant_key_summary: "tenant:***test".to_owned(),

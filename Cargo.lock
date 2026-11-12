@@ -7226,6 +7226,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "time",
+ "url",
  "zen-agent-domain",
 ]
 

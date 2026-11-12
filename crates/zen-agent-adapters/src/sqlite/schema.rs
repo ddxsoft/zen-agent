@@ -1967,6 +1967,9 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    ensure_column(pool, "feishu_channel_configs", "app_id", "TEXT").await?;
+    ensure_column(pool, "feishu_channel_configs", "tenant_key", "TEXT").await?;
+
     sqlx::query(
         r#"
         CREATE TABLE IF NOT EXISTS feishu_channel_check_evidence (

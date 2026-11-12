@@ -63,6 +63,7 @@ pub(crate) use crate::channel::workflow::ingress::{
 
 #[derive(Clone)]
 pub(crate) struct ChannelServiceDeps {
+    pub team_feishu: Option<zen_agent_core::FeishuProfileConfig>,
     pub gateway_bindings: Arc<dyn GatewayBindingStorePort>,
     pub channels: Arc<dyn ChannelStorePort>,
     pub channel_pairings: Arc<dyn ChannelPairingStorePort>,
@@ -92,6 +93,14 @@ impl StewardshipChannelReader for ChannelService {
 #[derive(Clone)]
 pub(crate) struct ChannelService {
     deps: ChannelServiceDeps,
+    /// Single control plane: serialize receipt claiming and first route creation,
+    /// releasing before model execution. The database retains restart dedupe.
+    ingress_lock: Arc<tokio::sync::Mutex<()>>,
+    session_submissions: Arc<
+        std::sync::Mutex<
+            std::collections::HashMap<SessionId, std::sync::Weak<tokio::sync::Mutex<()>>>,
+        >,
+    >,
 }
 
 #[async_trait]
@@ -139,13 +148,18 @@ pub(crate) struct ChannelTransportPollWorkflow {
 #[derive(Debug, Clone)]
 pub(crate) enum FeishuCallbackIngressWorkflowStep {
     Complete(FeishuCallbackIngressResult),
+    SubmitPrompt(ChannelIngressPromptSubmit),
     SubmitIngress(ChannelIngressRequest),
 }
 
 #[allow(dead_code)]
 impl ChannelService {
     pub(crate) fn new(deps: ChannelServiceDeps) -> Self {
-        Self { deps }
+        Self {
+            deps,
+            ingress_lock: Arc::new(tokio::sync::Mutex::new(())),
+            session_submissions: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        }
     }
 
     pub(crate) const fn service_name(&self) -> &'static str {
@@ -301,6 +315,38 @@ impl ChannelService {
     where
         E: ChannelIngressPromptSubmitExecutionPort + ?Sized,
     {
+        // Queue only same-session submissions. Do not hold the global receipt
+        // lock during model execution, or serialize unrelated team members.
+        let _submission_guard = if let Some(profile) = &self.deps.team_feishu {
+            let slot = {
+                let mut slots = self
+                    .session_submissions
+                    .lock()
+                    .map_err(|_| anyhow!("team.channel.submission_lock_unavailable"))?;
+                slots.retain(|_, slot| slot.strong_count() > 0);
+                let slot = slots
+                    .get(&prepared.session.session_id)
+                    .and_then(std::sync::Weak::upgrade)
+                    .unwrap_or_else(|| Arc::new(tokio::sync::Mutex::new(())));
+                slots.insert(prepared.session.session_id.clone(), Arc::downgrade(&slot));
+                slot
+            };
+            let guard = slot.lock_owned().await;
+            let identity = zen_agent_domain::ExternalIdentity::feishu(
+                &profile.app_id,
+                &profile.tenant_key,
+                &prepared.channel_evidence.external_user_id,
+            )?;
+            let actor = self.deps.sessions.resolve_channel_actor(&identity).await?;
+            self.deps
+                .sessions
+                .get_channel_session_for_actor(&actor, &prepared.session.session_id)
+                .await?
+                .ok_or_else(|| anyhow!("team.channel.session_not_found"))?;
+            Some(guard)
+        } else {
+            None
+        };
         let channel_trace_id = prepared.channel_evidence.channel_trace_id.clone();
         let skill_resolution = executor
             .resolve_channel_ingress_skill_attachments(&prepared.session, &prepared.skill_names)
@@ -510,6 +556,10 @@ impl ChannelService {
         &self,
         request: ConfigureChannelPairingRequest,
     ) -> Result<ChannelSnapshot> {
+        anyhow::ensure!(
+            self.deps.team_feishu.is_none(),
+            "team.channel.legacy_binding_disabled"
+        );
         pairing_workflow::configure_channel_pairing(self.deps.channels.as_ref(), request).await
     }
 
@@ -517,6 +567,10 @@ impl ChannelService {
         &self,
         request: SubmitChannelPairingRequest,
     ) -> Result<ChannelPairingSnapshot> {
+        anyhow::ensure!(
+            self.deps.team_feishu.is_none(),
+            "team.channel.legacy_binding_disabled"
+        );
         pairing_workflow::submit_channel_pairing(
             self.deps.channels.as_ref(),
             self.deps.channel_pairings.as_ref(),
@@ -544,6 +598,10 @@ impl ChannelService {
         &self,
         request: ChannelIngressRequest,
     ) -> Result<ChannelIngressWorkflowStep> {
+        anyhow::ensure!(
+            self.deps.team_feishu.is_none(),
+            "team.channel.verified_callback_required"
+        );
         ingress_workflow::submit_channel_ingress(
             self.deps.channels.as_ref(),
             self.deps.channel_pairings.as_ref(),
@@ -553,6 +611,7 @@ impl ChannelService {
             self.deps.tasks.as_ref(),
             self.deps.control_sessions.as_ref(),
             request,
+            None,
         )
         .await
     }
@@ -649,6 +708,11 @@ impl ChannelService {
     where
         V: FeishuCallbackVerifierPort + ?Sized,
     {
+        let _guard = if self.deps.team_feishu.is_some() {
+            Some(self.ingress_lock.lock().await)
+        } else {
+            None
+        };
         match feishu_callback_workflow::prepare_callback_ingress(
             self.deps.channels.as_ref(),
             request,
@@ -659,8 +723,48 @@ impl ChannelService {
             feishu_callback_workflow::FeishuCallbackWorkflowStep::Complete(result) => {
                 Ok(FeishuCallbackIngressWorkflowStep::Complete(result))
             }
-            feishu_callback_workflow::FeishuCallbackWorkflowStep::SubmitIngress(request) => {
-                Ok(FeishuCallbackIngressWorkflowStep::SubmitIngress(request))
+            feishu_callback_workflow::FeishuCallbackWorkflowStep::SubmitIngress(
+                request,
+                identity,
+            ) => {
+                if let Some(profile) = &self.deps.team_feishu {
+                    let identity =
+                        identity.ok_or_else(|| anyhow!("team.channel.verified_scope_required"))?;
+                    let expected = zen_agent_domain::ExternalIdentity::feishu(
+                        &profile.app_id,
+                        &profile.tenant_key,
+                        &request.external_user_id,
+                    )?;
+                    anyhow::ensure!(
+                        identity == expected && request.adapter_id == "feishu.default",
+                        "team.channel.identity_scope_mismatch"
+                    );
+                    let actor = self.deps.sessions.resolve_channel_actor(&identity).await?;
+                    match ingress_workflow::submit_channel_ingress(
+                        self.deps.channels.as_ref(),
+                        self.deps.channel_pairings.as_ref(),
+                        self.deps.channel_traces.as_ref(),
+                        self.deps.credential_pool.as_deref(),
+                        self.deps.sessions.as_ref(),
+                        self.deps.tasks.as_ref(),
+                        self.deps.control_sessions.as_ref(),
+                        request,
+                        Some(&actor),
+                    )
+                    .await?
+                    {
+                        ChannelIngressWorkflowStep::Complete(result) => {
+                            Ok(FeishuCallbackIngressWorkflowStep::Complete(
+                                feishu_callback_workflow::accepted_from_ingress(result),
+                            ))
+                        }
+                        ChannelIngressWorkflowStep::SubmitPrompt(prepared) => {
+                            Ok(FeishuCallbackIngressWorkflowStep::SubmitPrompt(prepared))
+                        }
+                    }
+                } else {
+                    Ok(FeishuCallbackIngressWorkflowStep::SubmitIngress(request))
+                }
             }
         }
     }
@@ -669,6 +773,10 @@ impl ChannelService {
         &self,
         config: FeishuChannelConfig,
     ) -> Result<FeishuChannelConfig> {
+        anyhow::ensure!(
+            self.deps.team_feishu.is_none(),
+            "team.channel.profile_managed"
+        );
         self.deps
             .channels
             .upsert_feishu_channel_config(config)
@@ -736,6 +844,10 @@ impl ChannelService {
         &self,
         request: ChannelBindingReviewRequest,
     ) -> Result<ChannelBindingDecisionSnapshot> {
+        anyhow::ensure!(
+            self.deps.team_feishu.is_none(),
+            "team.channel.legacy_binding_disabled"
+        );
         binding_workflow::reject_channel_binding(self.deps.channels.as_ref(), request).await
     }
 
@@ -743,6 +855,10 @@ impl ChannelService {
         &self,
         request: ChannelBindingReviewRequest,
     ) -> Result<ChannelBindingDecisionSnapshot> {
+        anyhow::ensure!(
+            self.deps.team_feishu.is_none(),
+            "team.channel.legacy_binding_disabled"
+        );
         binding_workflow::approve_channel_binding(
             self.deps.channels.as_ref(),
             self.deps.sessions.as_ref(),
@@ -757,6 +873,10 @@ impl ChannelService {
         reason: String,
         operator_id: String,
     ) -> Result<Option<ChannelIdentityBindingSnapshot>> {
+        anyhow::ensure!(
+            self.deps.team_feishu.is_none(),
+            "team.channel.legacy_binding_disabled"
+        );
         binding_workflow::reset_channel_identity_binding(
             self.deps.channels.as_ref(),
             binding_id,
@@ -772,6 +892,10 @@ impl ChannelService {
         reason: String,
         operator_id: String,
     ) -> Result<Option<ChannelThreadBindingSnapshot>> {
+        anyhow::ensure!(
+            self.deps.team_feishu.is_none(),
+            "team.channel.legacy_binding_disabled"
+        );
         binding_workflow::reset_channel_thread_binding(
             self.deps.channels.as_ref(),
             binding_id,
@@ -789,6 +913,10 @@ impl ChannelService {
         reason: String,
         operator_id: String,
     ) -> Result<Option<ChannelThreadBindingSnapshot>> {
+        anyhow::ensure!(
+            self.deps.team_feishu.is_none(),
+            "team.channel.legacy_binding_disabled"
+        );
         binding_workflow::rebind_channel_thread(
             self.deps.channels.as_ref(),
             binding_id,

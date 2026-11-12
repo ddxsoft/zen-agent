@@ -86,6 +86,10 @@ pub struct LocalProfileLayout {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceProfileConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feishu: Option<FeishuProfileConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<AuthProfileConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mobile_http: Option<MobileHttpProfileConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_retrieval: Option<WebRetrievalProfileConfig>,
@@ -131,6 +135,95 @@ pub struct ServiceProfileConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<ApprovalProfileConfig>,
     pub chat_model: ChatModelProfileConfig,
+}
+
+/// One application/tenant shared by trusted bot callbacks and optional login.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FeishuProfileConfig {
+    pub app_id: String,
+    pub tenant_key: String,
+    pub app_secret_ref: String,
+    pub verification_token_ref: String,
+    #[serde(default)]
+    pub encrypt_key_ref: Option<String>,
+    pub callback_public_url: String,
+    #[serde(default = "default_feishu_webhook_listen")]
+    pub webhook_listen_addr: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<FeishuLoginProfileConfig>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FeishuLoginProfileConfig {
+    pub redirect_uri: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuthProfileConfig {
+    pub channel_bridge_secret_ref: String,
+}
+fn default_feishu_webhook_listen() -> String {
+    "127.0.0.1:8088".into()
+}
+/// References contain environment variable names, never inline credentials.
+pub fn validate_env_secret_ref(field: &str, value: &str) -> Result<()> {
+    anyhow::ensure!(
+        value
+            .strip_prefix("env:")
+            .is_some_and(|key| !key.is_empty()
+                && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')),
+        "{field} must reference env:NAME"
+    );
+    Ok(())
+}
+impl FeishuProfileConfig {
+    pub fn validate(&self) -> Result<()> {
+        zen_agent_domain::ExternalIdentity::feishu(&self.app_id, &self.tenant_key, "validation")?;
+        validate_env_secret_ref("feishu.app_secret_ref", &self.app_secret_ref)?;
+        validate_env_secret_ref(
+            "feishu.verification_token_ref",
+            &self.verification_token_ref,
+        )?;
+        if let Some(reference) = &self.encrypt_key_ref {
+            validate_env_secret_ref("feishu.encrypt_key_ref", reference)?;
+        }
+        self.webhook_path()?;
+        let listen: std::net::SocketAddr = self
+            .webhook_listen_addr
+            .parse()
+            .map_err(|_| anyhow::anyhow!("feishu.webhook_listen_addr is invalid"))?;
+        anyhow::ensure!(
+            listen.ip().is_loopback(),
+            "feishu.webhook_listen_addr must be loopback; expose the webhook through the proxy"
+        );
+        if let Some(login) = &self.login {
+            validate_feishu_public_url("feishu.login.redirect_uri", &login.redirect_uri)?;
+        }
+        Ok(())
+    }
+    pub fn webhook_path(&self) -> Result<String> {
+        Ok(
+            validate_feishu_public_url("feishu.callback_public_url", &self.callback_public_url)?
+                .path()
+                .to_owned(),
+        )
+    }
+}
+fn validate_feishu_public_url(field: &str, value: &str) -> Result<url::Url> {
+    let url =
+        url::Url::parse(value).map_err(|_| anyhow::anyhow!("{field} must be an HTTPS URL"))?;
+    anyhow::ensure!(
+        url.scheme() == "https"
+            && url.host_str().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && url.path() != "/",
+        "{field} must be an HTTPS endpoint without credentials, query or fragment"
+    );
+    Ok(url)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -471,6 +564,16 @@ pub enum ResolvedApprovalEnablement {
 
 impl ServiceProfileConfig {
     pub fn validate_security(&self) -> Result<()> {
+        if let Some(feishu) = &self.feishu {
+            feishu.validate()?;
+            let auth = self.auth.as_ref().ok_or_else(|| {
+                anyhow::anyhow!("auth.channel_bridge_secret_ref is required with feishu")
+            })?;
+            validate_env_secret_ref(
+                "auth.channel_bridge_secret_ref",
+                &auth.channel_bridge_secret_ref,
+            )?;
+        }
         if let Some(semantic) = &self.semantic_memory {
             semantic.validate()?;
         }
@@ -1222,6 +1325,8 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
     write_json_if_missing(
         &layout.service_config_path,
         &ServiceProfileConfig {
+            feishu: None,
+            auth: None,
             mobile_http: None,
             web_retrieval: None,
             bind_address: DEFAULT_BIND_ADDRESS.to_owned(),

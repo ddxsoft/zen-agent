@@ -426,6 +426,13 @@ impl<'a> ChannelAppService<'a> {
             .await?
         {
             FeishuCallbackIngressWorkflowStep::Complete(result) => Ok(result),
+            FeishuCallbackIngressWorkflowStep::SubmitPrompt(prepared) => {
+                let result = self
+                    .prompt_submit_runner
+                    .execute_channel_ingress_prompt_submit(prepared)
+                    .await?;
+                Ok(feishu_callback_workflow::accepted_from_ingress(result))
+            }
             FeishuCallbackIngressWorkflowStep::SubmitIngress(request) => {
                 let result = self
                     .submit_ingress(SubmitIngressRequest {

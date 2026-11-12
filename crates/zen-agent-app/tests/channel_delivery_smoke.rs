@@ -1849,6 +1849,8 @@ async fn stream_unsupported_adapter_uses_atomic_outbox() -> anyhow::Result<()> {
 fn feishu_delivery_config(adapter_id: &str) -> FeishuChannelConfig {
     let now = OffsetDateTime::now_utc();
     FeishuChannelConfig {
+        app_id: None,
+        tenant_key: None,
         config_id: FeishuChannelConfigId(Uuid::new_v4()),
         adapter_id: adapter_id.to_owned(),
         tenant_key_summary: "tenant:default".to_owned(),

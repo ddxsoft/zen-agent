@@ -295,6 +295,8 @@ fn channel_prompt_evidence_payload_decodes_without_delivery_target() {
 
 fn production_safe_feishu_config(now: OffsetDateTime) -> FeishuChannelConfig {
     FeishuChannelConfig {
+        app_id: None,
+        tenant_key: None,
         config_id: FeishuChannelConfigId(Uuid::new_v4()),
         adapter_id: "feishu.production".to_owned(),
         tenant_key_summary: "tenant:default".to_owned(),
@@ -770,6 +772,8 @@ fn feishu_callback_outcome_reason_codes_are_stable() {
 fn feishu_callback_text_event_summary_is_redaction_safe() {
     let now = OffsetDateTime::now_utc();
     let event = FeishuCallbackNormalizedTextEvent {
+        app_id: String::new(),
+        tenant_key: String::new(),
         event_id_summary: "evt:***a1b2".to_owned(),
         message_id: "om_fixture_message".to_owned(),
         chat_id: "oc_fixture_chat".to_owned(),

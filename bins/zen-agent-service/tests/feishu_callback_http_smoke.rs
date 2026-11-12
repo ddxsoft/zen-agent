@@ -142,6 +142,8 @@ fn text_event_body(message_id: &str) -> String {
 fn feishu_config(adapter_id: &str) -> FeishuChannelConfig {
     let now = time::OffsetDateTime::now_utc();
     FeishuChannelConfig {
+        app_id: None,
+        tenant_key: None,
         config_id: FeishuChannelConfigId(Uuid::new_v4()),
         adapter_id: adapter_id.to_owned(),
         tenant_key_summary: "tenant:***prod".to_owned(),
@@ -164,4 +166,29 @@ fn feishu_config(adapter_id: &str) -> FeishuChannelConfig {
         created_at: now,
         updated_at: now,
     }
+}
+
+#[test]
+fn callback_bridge_requires_its_independent_credential() {
+    use zen_agent_service::feishu_callback_bridge::authorize_channel_bridge;
+    let expected = "t22-bridge-test-credential-at-least-32-bytes";
+    let mut metadata = tonic::metadata::MetadataMap::new();
+    assert_eq!(
+        authorize_channel_bridge(&metadata, expected)
+            .unwrap_err()
+            .code(),
+        tonic::Code::Unauthenticated
+    );
+    metadata.insert(
+        "authorization",
+        "Bearer ordinary-member-token".parse().unwrap(),
+    );
+    assert!(authorize_channel_bridge(&metadata, expected).is_err());
+    metadata.insert(
+        "x-zen-channel-bridge",
+        "wrong-bridge-credential-with-32-bytes".parse().unwrap(),
+    );
+    assert!(authorize_channel_bridge(&metadata, expected).is_err());
+    metadata.insert("x-zen-channel-bridge", expected.parse().unwrap());
+    authorize_channel_bridge(&metadata, expected).unwrap();
 }
