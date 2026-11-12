@@ -27,6 +27,8 @@ mod extensions;
 mod external_source_trust;
 mod gateway;
 mod hook;
+mod identity;
+pub use identity::*;
 mod knowledge;
 mod learning;
 mod llm;
@@ -548,6 +550,9 @@ pub use transcript::{TranscriptItem, TranscriptItemRole};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorkspaceId(pub String);
+
+mod workspace;
+pub use workspace::*;
 
 mod history;
 pub mod mobile_access;

@@ -12,6 +12,7 @@ pub mod knowledge_policy;
 pub mod memory_retrieval;
 pub mod mobile;
 pub mod scheduler;
+pub mod team_admin;
 mod web_retrieval;
 
 use anyhow::Result;

@@ -37,6 +37,13 @@ enum Command {
         #[arg(long)]
         root_dir: Option<PathBuf>,
     },
+    /// Host-only team bootstrap: users, projects and members. Never serves requests.
+    TeamAdmin {
+        #[arg(long)]
+        database_url: String,
+        #[command(subcommand)]
+        command: zen_agent_service::team_admin::TeamAdminCommand,
+    },
 }
 
 fn main() -> Result<()> {
@@ -89,5 +96,9 @@ async fn service_main() -> Result<()> {
             println!("state_db_path: {}", layout.state_db_path.display());
             Ok(())
         }
+        Command::TeamAdmin {
+            database_url,
+            command,
+        } => zen_agent_service::team_admin::run(&database_url, command).await,
     }
 }

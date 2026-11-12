@@ -4041,6 +4041,8 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    super::team_schema::apply_team_schema(pool).await?;
+
     Ok(())
 }
 

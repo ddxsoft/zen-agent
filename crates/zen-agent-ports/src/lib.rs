@@ -65,11 +65,13 @@ mod task_delegation_plan_store;
 mod task_event_store;
 mod task_graph_store;
 mod task_store;
+mod team_iam;
 mod tool_call_store;
 mod tool_executor;
 mod tool_registry;
 mod workspace_output_apply;
 mod workspace_reduction_policy_store;
+mod workspace_store;
 
 use zen_agent_domain::WorkspaceId;
 
@@ -295,6 +297,7 @@ pub use task_delegation_plan_store::TaskDelegationPlanStorePort;
 pub use task_event_store::TaskEventStorePort;
 pub use task_graph_store::TaskGraphStorePort;
 pub use task_store::TaskStorePort;
+pub use team_iam::TeamIdentityStorePort;
 pub use tool_call_store::ToolCallStorePort;
 pub use tool_executor::{
     ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult, ToolExecutionStatus,
@@ -303,6 +306,7 @@ pub use tool_executor::{
 };
 pub use tool_registry::{ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery};
 pub use workspace_output_apply::WorkspaceOutputApplyPort;
+pub use workspace_store::WorkspaceStorePort;
 pub use workspace_reduction_policy_store::{
     WorkspaceReductionPolicyOverrideRecord, WorkspaceReductionPolicyStorePort,
 };

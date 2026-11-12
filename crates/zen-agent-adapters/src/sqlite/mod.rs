@@ -69,6 +69,8 @@ mod task_delegation_plan_store;
 mod task_event_store;
 mod task_graph_store;
 mod task_store;
+mod team_schema;
+mod team_store;
 mod tool_call_store;
 mod workspace_reduction_policy_store;
 

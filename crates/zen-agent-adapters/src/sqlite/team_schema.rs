@@ -1,0 +1,92 @@
+use anyhow::Result;
+use sqlx::SqlitePool;
+
+/// Team identity/workspace tables. Every statement is `IF NOT EXISTS`, so
+/// startup upgrades stay re-entrant and never reorder the M0 approval fencing.
+pub async fn apply_team_schema(pool: &SqlitePool) -> Result<()> {
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS team_users (
+            user_id TEXT PRIMARY KEY,
+            display_name TEXT NOT NULL,
+            org_role TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            daily_token_quota INTEGER NOT NULL DEFAULT 500000,
+            max_concurrent_sessions INTEGER NOT NULL DEFAULT 2,
+            max_storage_bytes INTEGER NOT NULL DEFAULT 10737418240,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS team_user_identities (
+            provider TEXT NOT NULL,
+            external_user_id TEXT NOT NULL,
+            user_id TEXT NOT NULL REFERENCES team_users(user_id),
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (provider, external_user_id)
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS team_projects (
+            project_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS team_project_members (
+            project_id TEXT NOT NULL REFERENCES team_projects(project_id),
+            user_id TEXT NOT NULL REFERENCES team_users(user_id),
+            project_role TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (project_id, user_id)
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS team_workspaces (
+            workspace_id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL REFERENCES team_users(user_id),
+            project_id TEXT REFERENCES team_projects(project_id),
+            name TEXT NOT NULL,
+            container_image TEXT NOT NULL DEFAULT '',
+            is_default INTEGER NOT NULL DEFAULT 0,
+            archived INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_team_default_workspace \
+         ON team_workspaces(owner_id) WHERE is_default = 1",
+    )
+    .execute(pool)
+    .await?;
+
+    Ok(())
+}
