@@ -51,6 +51,36 @@ impl HistoryTurnGrant {
         turn: &TurnExecutionContext,
     ) -> Result<Self> {
         ensure!(
+            session.owner_id == zen_agent_domain::UserId::local_single_user(),
+            "history.actor_required"
+        );
+        Self::bind_authorized(session, ingress, turn).await
+    }
+    pub(crate) async fn bind_team(
+        session: &SessionRecord,
+        actor: &zen_agent_domain::ActorContext,
+        sessions: &dyn SessionStorePort,
+        ingress: &TrustedIngressContext,
+        turn: &TurnExecutionContext,
+    ) -> Result<Self> {
+        ensure!(
+            actor.user_id() != zen_agent_domain::UserId::local_single_user()
+                && actor.on_behalf_of().is_none(),
+            "history.access_denied"
+        );
+        let canonical = sessions
+            .get_session_for_owner(&actor.user_id(), &session.session_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("history.access_denied"))?;
+        ensure!(canonical == *session, "history.access_denied");
+        Self::bind_authorized(&canonical, ingress, turn).await
+    }
+    async fn bind_authorized(
+        session: &SessionRecord,
+        ingress: &TrustedIngressContext,
+        turn: &TurnExecutionContext,
+    ) -> Result<Self> {
+        ensure!(
             ingress.allows_history(),
             "history.trusted_local_ingress_required"
         );
@@ -63,6 +93,8 @@ impl HistoryTurnGrant {
             .map_err(|_| anyhow::anyhow!("history.authorization_root_unavailable"))?;
         let result = Self {
             owner: RetrievalOwner {
+                user_id: session.owner_id,
+                project_id: session.project_id,
                 workspace_id: session.workspace_id.clone(),
                 session_id: session.session_id.clone(),
                 task_id: turn.task_id().to_owned(),
@@ -105,7 +137,13 @@ impl HistoryAccessService {
         let mut cursor = None;
         let mut digest = Sha256::new();
         for value in [
-            "history.scope.v1",
+            "history.scope.v2",
+            &grant.owner.user_id.0.to_string(),
+            &grant
+                .owner
+                .project_id
+                .map(|id| id.0.to_string())
+                .unwrap_or_default(),
             &grant.owner.workspace_id,
             &grant.owner.session_id.0.to_string(),
             &grant.owner.task_id,
@@ -128,7 +166,13 @@ impl HistoryAccessService {
             grant.lease.validate(&grant.owner)?;
             let page = self
                 .sessions
-                .list_history_session_candidates(&grant.owner.workspace_id, cursor.as_ref(), 128)
+                .list_history_session_candidates_for_owner(
+                    &grant.owner.user_id,
+                    &grant.owner.workspace_id,
+                    grant.owner.project_id.as_ref(),
+                    cursor.as_ref(),
+                    128,
+                )
                 .await?;
             ensure!(page.len() <= 128, "history.scope_store_contract");
             let page_len = page.len();
@@ -144,7 +188,9 @@ impl HistoryAccessService {
                 discovered += 1;
                 ensure!(discovered <= 16_384, "history.scope_capacity_exceeded");
                 ensure!(
-                    session.workspace_id == grant.owner.workspace_id,
+                    session.owner_id == grant.owner.user_id
+                        && session.project_id == grant.owner.project_id
+                        && session.workspace_id == grant.owner.workspace_id,
                     "history.scope_store_contract"
                 );
                 if self.sessions.session_authority_restriction(&key).await?
@@ -191,13 +237,18 @@ impl HistoryAccessService {
     }
 
     async fn validate_caller(&self, grant: &HistoryTurnGrant) -> Result<()> {
-        let session = self
-            .sessions
-            .get_session(&grant.owner.session_id)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("history.access_denied"))?;
+        let session = if grant.owner.user_id == zen_agent_domain::UserId::local_single_user() {
+            self.sessions.get_session(&grant.owner.session_id).await?
+        } else {
+            self.sessions
+                .get_session_for_owner(&grant.owner.user_id, &grant.owner.session_id)
+                .await?
+        }
+        .ok_or_else(|| anyhow::anyhow!("history.access_denied"))?;
         ensure!(
-            session.workspace_id == grant.owner.workspace_id
+            session.owner_id == grant.owner.user_id
+                && session.project_id == grant.owner.project_id
+                && session.workspace_id == grant.owner.workspace_id
                 && session.lifecycle_state == zen_agent_domain::SessionLifecycleState::Idle,
             "history.access_denied"
         );

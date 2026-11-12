@@ -34,6 +34,7 @@ fn load() -> Result<Arc<LocalOnnxEmbedding>> {
 }
 fn query(prompt: &str) -> MemoryRecallQuery {
     MemoryRecallQuery {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
         workspace_id: "eval".into(),
         session_id: None,
         scopes: vec![MemoryScope::User, MemoryScope::Workspace],

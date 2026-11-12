@@ -96,7 +96,14 @@ pub(super) async fn vector_page(
         );
     }
     let (after_id, after_chunk) = if let Some(cursor) = cursor {
-        let (id, chunk) = cursor
+        let (generation, rest) = cursor
+            .split_once('/')
+            .ok_or_else(|| anyhow!("semantic.cursor_invalid"))?;
+        ensure!(
+            generation == active.build.generation,
+            "semantic.cursor_invalid"
+        );
+        let (id, chunk) = rest
             .split_once('/')
             .ok_or_else(|| anyhow!("semantic.cursor_invalid"))?;
         uuid::Uuid::parse_str(id)?;
@@ -104,7 +111,7 @@ pub(super) async fn vector_page(
     } else {
         ("", -1)
     };
-    let data=sqlx::query("SELECT v.*,r.revision AS current_revision,r.partition_key AS current_partition FROM semantic_memory_vectors v LEFT JOIN semantic_memory_row_revisions r ON r.memory_id=v.memory_id WHERE v.generation=?1 AND (v.memory_id>?2 OR (v.memory_id=?2 AND v.chunk_no>?3)) ORDER BY v.memory_id,v.chunk_no LIMIT ?4").bind(&active.build.generation).bind(after_id).bind(after_chunk).bind(limit+1).fetch_all(&mut *tx).await?;
+    let data=sqlx::query("SELECT v.*,r.revision AS current_revision,r.partition_key AS current_partition FROM semantic_memory_vectors v LEFT JOIN semantic_memory_row_revisions r ON r.memory_id=v.memory_id WHERE v.generation=?1 AND r.partition_key=?5 AND (v.memory_id>?2 OR (v.memory_id=?2 AND v.chunk_no>?3)) ORDER BY v.memory_id,v.chunk_no LIMIT ?4").bind(&active.build.generation).bind(after_id).bind(after_chunk).bind(limit+1).bind(&active.build.partition.key).fetch_all(&mut *tx).await?;
     let mut rows = Vec::new();
     let mut last = None;
     for row in data.iter().take(limit as usize) {
@@ -140,7 +147,7 @@ pub(super) async fn vector_page(
             end_byte: row.get::<i64, _>("end_byte").try_into()?,
             vector,
         });
-        last = Some(format!("{id}/{chunk}"));
+        last = Some(format!("{}/{id}/{chunk}", active.build.generation));
     }
     let next_cursor = if data.len() > rows.len() { last } else { None };
     tx.commit().await?;

@@ -105,8 +105,17 @@ impl ZenKbBindingStore {
     ) -> Result<()> {
         self.remember_batch(vec![(reference, native)], now)
     }
+    #[cfg(test)]
     pub(crate) fn remember_batch(
         &self,
+        bindings: Vec<(KnowledgeReference, ZenKbBinding)>,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        self.remember_batch_scoped("", bindings, now)
+    }
+    pub(crate) fn remember_batch_scoped(
+        &self,
+        namespace: &str,
         bindings: Vec<(KnowledgeReference, ZenKbBinding)>,
         now: OffsetDateTime,
     ) -> Result<()> {
@@ -116,7 +125,7 @@ impl ZenKbBindingStore {
             if !binding.matches_reference(&reference) || binding.chunk_set_id.is_nil() {
                 return Err(failure(Kind::InvalidResponse));
             }
-            let key = reference_key(&reference)?;
+            let key = scoped_reference_key(namespace, &reference)?;
             // Clone to bound retained String capacities, including callers with spare allocations.
             let mut binding = binding.clone();
             binding.expires_at = now + Duration::minutes(15);
@@ -173,12 +182,21 @@ impl ZenKbBindingStore {
         }
         Ok(())
     }
+    #[cfg(test)]
     pub(crate) fn lookup(
         &self,
         reference: &KnowledgeReference,
         now: OffsetDateTime,
     ) -> Result<ZenKbBinding> {
-        let key = reference_key(reference)?;
+        self.lookup_scoped("", reference, now)
+    }
+    pub(crate) fn lookup_scoped(
+        &self,
+        namespace: &str,
+        reference: &KnowledgeReference,
+        now: OffsetDateTime,
+    ) -> Result<ZenKbBinding> {
+        let key = scoped_reference_key(namespace, reference)?;
         let mut state = self
             .state
             .lock()
@@ -200,11 +218,11 @@ impl ZenKbBindingStore {
         }
     }
 }
-fn reference_key(reference: &KnowledgeReference) -> Result<[u8; 32]> {
-    Ok(
-        Sha256::digest(serde_json::to_vec(reference).map_err(|_| failure(Kind::InvalidResponse))?)
-            .into(),
+fn scoped_reference_key(namespace: &str, reference: &KnowledgeReference) -> Result<[u8; 32]> {
+    Ok(Sha256::digest(
+        serde_json::to_vec(&(namespace, reference)).map_err(|_| failure(Kind::InvalidResponse))?,
     )
+    .into())
 }
 
 #[cfg(test)]

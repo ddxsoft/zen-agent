@@ -641,6 +641,7 @@ fn run_case(
 ) -> CaseRun {
     let session_id = SessionId(Uuid::from_u128(1));
     let query = MemoryRecallQuery {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
         workspace_id: "quality-corpus".to_owned(),
         session_id: Some(session_id.clone()),
         scopes: vec![
@@ -922,6 +923,7 @@ fn run_m2_planning(
 fn fusion_input(case: &CorpusCase) -> RecallFusionShadowInput {
     let session_id = SessionId(Uuid::from_u128(1));
     let query = MemoryRecallQuery {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
         workspace_id: "quality-corpus".to_owned(),
         session_id: Some(session_id.clone()),
         scopes: vec![

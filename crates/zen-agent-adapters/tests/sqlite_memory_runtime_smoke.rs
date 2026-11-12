@@ -419,6 +419,7 @@ async fn sqlite_memory_vector_index_is_rebuildable_and_deletable_without_memory_
     );
     let candidates = store
         .query_memory_vector_candidates(MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: "default".to_owned(),
             session_id: None,
             scopes: vec![MemoryScope::User, MemoryScope::Workspace],
@@ -762,6 +763,7 @@ async fn sqlite_memory_fts_recall_scores_ready_scope_filtered_matches() -> Resul
 
     let results = store
         .recall_memories_for_context(MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: session.workspace_id.clone(),
             session_id: Some(session.session_id),
             scopes: vec![MemoryScope::Workspace],
@@ -795,6 +797,7 @@ async fn sqlite_memory_recall_outcome_reports_fts_path_and_breakdown() -> Result
         .await?;
     let outcome = store
         .recall_memories_for_context_with_diagnostics(MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: session.workspace_id,
             session_id: Some(session.session_id),
             scopes: vec![MemoryScope::Workspace],
@@ -822,6 +825,7 @@ async fn sqlite_memory_recall_outcome_reports_store_empty_without_results() -> R
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     let outcome = store
         .recall_memories_for_context_with_diagnostics(MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: "default".to_owned(),
             session_id: None,
             scopes: vec![MemoryScope::User],
@@ -854,6 +858,7 @@ async fn sqlite_memory_recall_outcome_reports_no_terms() -> Result<()> {
         .await?;
     let outcome = store
         .recall_memories_for_context_with_diagnostics(MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: "default".to_owned(),
             session_id: None,
             scopes: vec![MemoryScope::Workspace],
@@ -888,6 +893,7 @@ async fn sqlite_memory_recall_outcome_reports_below_min_score() -> Result<()> {
         .await?;
     let outcome = store
         .recall_memories_for_context_with_diagnostics(MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: "default".to_owned(),
             session_id: None,
             scopes: vec![MemoryScope::Workspace],
@@ -926,6 +932,7 @@ async fn sqlite_memory_recall_falls_back_when_fts_query_fails() -> Result<()> {
 
     let results = store
         .recall_memories_for_context(MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: session.workspace_id,
             session_id: Some(session.session_id),
             scopes: vec![MemoryScope::Workspace],
@@ -967,6 +974,7 @@ async fn sqlite_memory_fts_recall_preserves_unmatched_current_session_memory() -
 
     let results = store
         .recall_memories_for_context(MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: session.workspace_id,
             session_id: Some(session.session_id),
             scopes: vec![MemoryScope::Workspace, MemoryScope::Session],
@@ -1130,6 +1138,7 @@ async fn sqlite_memory_recall_contract_returns_scored_bounded_results_in_m2() ->
 
     let results = store
         .recall_memories_for_context(MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: "default".to_owned(),
             session_id: Some(session.session_id.clone()),
             scopes: vec![MemoryScope::User, MemoryScope::Workspace],
@@ -1177,6 +1186,7 @@ async fn sqlite_memory_recall_ranks_keyword_matches_and_excludes_unmatched_cross
 
     let results = store
         .recall_memories_for_context(MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: session.workspace_id.clone(),
             session_id: Some(session.session_id.clone()),
             scopes: vec![MemoryScope::User, MemoryScope::Workspace],
@@ -1234,6 +1244,7 @@ async fn sqlite_memory_recall_preserves_current_session_memory_without_prompt_ma
 
     let results = store
         .recall_memories_for_context(MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: session.workspace_id.clone(),
             session_id: Some(session.session_id.clone()),
             scopes: vec![MemoryScope::Session],
@@ -1272,6 +1283,7 @@ async fn sqlite_memory_recall_applies_limit_and_min_score() -> Result<()> {
 
     let results = store
         .recall_memories_for_context(MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: session.workspace_id.clone(),
             session_id: Some(session.session_id.clone()),
             scopes: vec![MemoryScope::Workspace],
@@ -1731,6 +1743,7 @@ fn temp_sqlite_database_url(name: &str) -> String {
 
 fn raw_recall_query(limit: usize, min_score: u32) -> MemoryRecallQuery {
     MemoryRecallQuery {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
         workspace_id: "default".to_owned(),
         session_id: None,
         scopes: vec![MemoryScope::Workspace],

@@ -191,3 +191,33 @@
 红灯为新 fixture 缺少 team_resources 模块；实施中修正 SessionList 快照公开导出、fixture 使用 M0 fenced 审批库、类型与 Axum 0.7 路由接线。修改取消写入后仅续跑受影响的集中 fixture；服务目标通过后不重复。旧 schema 升级测试只同步当前/未来版本常量，未追加运行其完整目标。未跑全工作区、额外 E2E 二进制、压力、Docker 或真机验证。
 
 按 requesting-code-review / verification-before-completion 自审：SQL owner 条件、不可变归属、父子关系、列表/错误体、服务桥隔离与路径/下载校验均已核对。按用户要求不使用子代理；保留当前 v0.23-m1 分支，不合并/推送，.dsh-tmp 不进入提交。
+
+
+## T4.2（Memory、History 与目标项目检索，2026-11-12）
+
+本项完成后为 8/10；下一步 T4.3。T4.2 交付受控组合接口与持久查询边界，不提前打开团队检索/执行 RPC，不将 data_ready 标为 true。
+
+### 实现与授权边界
+
+- `RetrievalOwner` 增加 UserId/可选目标 ProjectId，仍不可反序列化。`TeamRetrievalService` 从当前有效 actor 与 owner Session 构造上下文；MemoryRecallQuery 的 owner 字段跳过模型反序列化，旧本地入口显式使用本地哨兵。
+- Memory 保存 owner_id；候选、FTS/关键词/旧向量通道、计数和引用 ID 解析均在 SQL 中限制 owner 与 workspace/session。新引用回读复用相同 SQL 范围，不先读内容再过滤；插入时直接保存 owner，避免先写本地哨兵再更新带来的全局 USER 修订；旧读取/更新/向量维护入口限定本地记录，拒绝更新时不触碰团队索引。
+- SemanticMemory 使用 `OWNER:<UserId>:USER/WORKSPACE:<id>` 分区；构建快照、source/vector 页、revision trigger 均携带该分区。source/vector 游标绑定 generation，跨用户游标拒绝。升级一次性废弃旧语义 generation，保留 Memory 原件；owner 列在安装语义 schema 前创建，后续安装可重入。
+- History 投影持久保存父 Session owner；发现候选及 FTS SQL 在排名/LIMIT 前限制 owner、workspace、目标 project。搜索/回读游标与不透明引用包含完整 owner 作用域；回读重新检查来源 Session 的用户、项目启用与当前成员关系。
+- HistoryTurnGrant 新增内部团队绑定方法，先从存储核验 actor 与 Session，再保留既有 turn、可信 ingress、授权根与取消租约。无 actor 的旧方法只服务本地哨兵；不放开 RemoteHttp/其他 remote origin，不把新建团队 Session 从 unclassified/restricted 提升为 local_capable。测试里的 local_capable 证据仅通过 fixture SQL 设置。
+- Knowledge 复用现有 registry，团队装配增加受限 wrapper；`team_knowledge_sources` 保存明确 project/backend/source 绑定。查询和引用回读前后重新核验当前成员、用户和目标 Session；Maintainer 身份不会扩大到其他项目。source allowlist 在委托后端前填入请求，返回引用也验证同 backend/source。
+- 后端须明确支持查询前 source scope；ZenKB 支持该合同，当前 filesystem 后端不能证明该能力，在团队绑定下拒绝。ZenKB 引用绑定缓存以 user/project/workspace/session/task/turn/authorization digest 的 namespace 哈希隔离，fetch 使用同一可信 scope。
+- 既有本地 MemoryRecallQuery、RetrievalOwner、KnowledgeFetchRequest 构造点仅同步新增字段。旧 prompt/tool/feedback 身份接线仍按 T4.3 处理，未将本地哨兵升级为团队身份；无团队上下文的 Knowledge 请求在团队 registry 中拒绝。不实现 M2 文档发布/版本存储，也不新增管理台或迁移认领流程。
+
+### 必要验证与停止条件
+
+低资源环境沿用 E 盘 `.dsh-target`、TEMP/TMP=`.dsh-tmp`、debug=0、incremental=0、单编译任务。
+
+| 命令 | 实际结果 |
+| :--- | :--- |
+| `cargo test -p zen-agent-app --test team_retrieval_authorization -q -j1` | 1 passed；同一 A/B 两项目 SQLite fixture 验证 User/Workspace/Session 私有记忆直读、重复查询、FTS/关键词候选与引用解析、owner 语义构建/向量页/跨 generation 游标拒绝、History 跨项目搜索/锚点直读/游标、Knowledge 原生前置过滤/跨项目引用/不支持过滤后端拒绝，以及移除成员后的 Memory/History/Knowledge 新请求拒绝。日志 `.dsh-tmp/t42-green.log`。 |
+| `cargo test -p zen-agent-app --test v0223_history_tools team_history_grants_preserve_ingress_owner_and_revocation -q -j1` | 1 passed、31 filtered；同项目共享 workspace/root 的 A/B 仍不能越 owner，正确 owner 可搜索并回读，错误 actor/无 actor/远程 ingress 拒绝；既有引用在成员移除后拒绝，取消租约继续生效。日志 `.dsh-tmp/t42-history.log`。 |
+| `git -c core.safecrlf=false diff --check` | exit 0。 |
+
+红灯为新集中 fixture 缺失 team_retrieval 模块；实施过程中按实际错误修正新增字段导入/导出、运行时构造返回类型、Memory owner 列的 schema 安装顺序，以及 fixture 的本地入口证据。自审又修正团队 Memory 插入时的 owner 原子落库，新增断言确认没有全局 USER 修订；仅回归受影响的集中 fixture，History grant 用例通过后未重跑。未跑全工作区、历史完整目标、真实外部知识库、飞书真机或压力测试。Knowledge fixture 使用受控原生 source-scope 后端；ZenKB 真实网络和服务端 ACL 不属于本次离线验证证据。
+
+按 requesting-code-review / verification-before-completion 自审了 SQL 过滤位置、模型输入边界、分区/游标/引用缓存和撤权重查；按用户要求不使用子代理。使用 finishing-a-development-branch 保留 `v0.23-m1` 分支，不合并/推送；临时测试文件不进入提交。

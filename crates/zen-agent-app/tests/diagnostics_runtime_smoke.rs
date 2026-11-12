@@ -1284,6 +1284,7 @@ fn hybrid_recall_planner_preserves_fts_when_gate_denied_and_combines_when_allowe
         index_state: "available".to_owned(),
     };
     let query = MemoryRecallQuery {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
         workspace_id: "default".to_owned(),
         session_id: None,
         scopes: vec![MemoryScope::Workspace],

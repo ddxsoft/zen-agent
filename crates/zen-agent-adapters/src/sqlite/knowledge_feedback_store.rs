@@ -87,6 +87,8 @@ impl KnowledgeFeedbackStorePort for SqliteRuntimeStateStore {
             .bind(search).bind(session.0.to_string()).bind(now).bind(now).fetch_optional(&self.pool).await
             .map_err(|e|safe_error(e.into()))?.ok_or_else(||anyhow::anyhow!("knowledge.feedback_search_unavailable"))?;
         let owner = RetrievalOwner {
+            user_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
             workspace_id: row.get("workspace_id"),
             session_id: session.clone(),
             task_id: row.get("task_id"),

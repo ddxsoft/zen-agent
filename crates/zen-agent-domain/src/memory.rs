@@ -231,6 +231,8 @@ impl MemoryRecallDegradedReason {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryRecallQuery {
+    #[serde(skip, default = "crate::UserId::local_single_user")]
+    pub owner_id: crate::UserId,
     pub workspace_id: String,
     pub session_id: Option<SessionId>,
     pub scopes: Vec<MemoryScope>,

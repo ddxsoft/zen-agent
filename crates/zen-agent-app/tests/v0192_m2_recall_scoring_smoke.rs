@@ -404,6 +404,7 @@ fn scoped_candidate(
 
 fn query(min_score: Option<u32>) -> MemoryRecallQuery {
     MemoryRecallQuery {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
         workspace_id: "default".to_owned(),
         session_id: None,
         scopes: vec![MemoryScope::Workspace],

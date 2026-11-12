@@ -66,6 +66,7 @@ async fn real_sqlite_labeled_corpus() -> Result<()> {
             store.create_memory(record).await?;
         }
         let query = MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: case.workspace_id,
             session_id: None,
             scopes: vec![MemoryScope::User, MemoryScope::Workspace],

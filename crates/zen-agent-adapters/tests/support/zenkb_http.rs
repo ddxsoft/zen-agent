@@ -178,6 +178,7 @@ impl HttpCase {
     }
     pub fn fetch_request(&self, reference: KnowledgeReference) -> KnowledgeFetchRequest {
         KnowledgeFetchRequest {
+            scope: None,
             reference,
             deadline: self.deadline(),
         }

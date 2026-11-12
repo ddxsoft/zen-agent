@@ -118,6 +118,18 @@ pub struct SemanticPartition {
 }
 impl SemanticPartition {
     pub fn parse(key: &str) -> Result<Self> {
+        if let Some(rest) = key.strip_prefix("OWNER:") {
+            let (owner, local) = rest
+                .split_once(':')
+                .ok_or_else(|| anyhow::anyhow!("semantic.partition_invalid"))?;
+            let id = uuid::Uuid::parse_str(owner)?;
+            ensure!(
+                !id.is_nil() && !local.starts_with("OWNER:"),
+                "semantic.partition_invalid"
+            );
+            Self::parse(local)?;
+            return Ok(Self { key: key.into() });
+        }
         let valid = key == "USER"
             || key.strip_prefix("WORKSPACE:").is_some_and(|id| {
                 !id.trim().is_empty()
@@ -127,6 +139,12 @@ impl SemanticPartition {
             });
         ensure!(valid, "semantic.partition_invalid");
         Ok(Self { key: key.into() })
+    }
+    pub fn for_owner(owner: &crate::UserId, local: Self) -> Result<Self> {
+        if *owner == crate::UserId::local_single_user() {
+            return Ok(local);
+        }
+        Self::parse(&format!("OWNER:{}:{}", owner.0, local.key))
     }
     pub fn workspace(id: &str) -> Result<Self> {
         Self::parse(&format!("WORKSPACE:{id}"))

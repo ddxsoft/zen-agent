@@ -1055,3 +1055,108 @@ async fn history_tools_cancel_after_materialization_refuses_cached_page() -> Res
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn team_history_grants_preserve_ingress_owner_and_revocation() -> Result<()> {
+    use history_access::HistoryTurnGrant;
+    use zen_agent_ports::TeamIdentityStorePort;
+    let f = fixture().await?;
+    let project = TeamProject {
+        project_id: ProjectId(Uuid::new_v4()),
+        name: "project".into(),
+        enabled: true,
+    };
+    f.store.create_project(&project).await?;
+    let mut actors = Vec::new();
+    let mut sessions = Vec::new();
+    for name in ["A", "B"] {
+        let user = TeamUser {
+            user_id: UserId(Uuid::new_v4()),
+            display_name: name.into(),
+            org_role: OrgRole::Member,
+            enabled: true,
+        };
+        f.store.create_user(&user).await?;
+        f.store
+            .set_project_member(&project.project_id, &user.user_id, ProjectRole::Developer)
+            .await?;
+        let mut session = f.caller.clone();
+        session.session_id = SessionId(Uuid::new_v4());
+        session.owner_id = user.user_id;
+        session.project_id = Some(project.project_id);
+        let session = f.store.create_session(session).await?;
+        // Only this fixture attests a pre-existing trusted local session.
+        sqlx::query("UPDATE sessions SET ingress_authority_restriction='local_capable' WHERE session_id=? AND owner_id=?").bind(session.session_id.0.to_string()).bind(session.owner_id.0.to_string()).execute(&f.raw).await?;
+        sessions.push(session);
+        actors.push(ActorContext::from_verified(
+            &user,
+            ExecutionOrigin::LocalInteractive,
+        ));
+    }
+    let service = HistoryEvidenceService::new(
+        f.store.clone(),
+        f.store.clone(),
+        Arc::new(zen_agent_adapters::BuiltinPromptInjectionGuard),
+    );
+    for (i, session) in sessions.iter().enumerate() {
+        f.store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                sequence_no: 0,
+                event_kind: RuntimeEventKind::UserPromptSubmitted,
+                payload_json: serde_json::json!({"prompt_text":format!("锚点 private {i}")})
+                    .to_string(),
+                recorded_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+    }
+    while f.store.project_page(100).await?.has_more {}
+    let ca = turn(&f.registry, &sessions[0]);
+    let cb = turn(&f.registry, &sessions[1]);
+    assert!(HistoryTurnGrant::bind(&sessions[0], &local(), &ca)
+        .await
+        .is_err());
+    assert!(
+        HistoryTurnGrant::bind_team(&sessions[0], &actors[1], f.store.as_ref(), &local(), &ca)
+            .await
+            .is_err()
+    );
+    assert!(HistoryTurnGrant::bind_team(
+        &sessions[0],
+        &actors[0],
+        f.store.as_ref(),
+        &TrustedIngressContext::remote_http(),
+        &ca
+    )
+    .await
+    .is_err());
+    let ga = HistoryTurnGrant::bind_team(&sessions[0], &actors[0], f.store.as_ref(), &local(), &ca)
+        .await?;
+    let gb = HistoryTurnGrant::bind_team(&sessions[1], &actors[1], f.store.as_ref(), &local(), &cb)
+        .await?;
+    let query = serde_json::from_value(serde_json::json!({"query":"锚点","limit":1}))?;
+    let hits = service.search(&ga, &query).await?;
+    assert_eq!(hits.hits.len(), 1);
+    assert_eq!(hits.hits[0].hit.anchor.session_id, sessions[0].session_id);
+    let reference = hits.hits[0].reference.clone();
+    assert_eq!(
+        service.read(&ga, &input(&reference)).await?.messages.len(),
+        1
+    );
+    assert!(service.read(&gb, &input(&reference)).await.is_err());
+    let foreign = service.search(&gb, &query).await?;
+    assert_eq!(foreign.hits.len(), 1);
+    assert_eq!(
+        foreign.hits[0].hit.anchor.session_id,
+        sessions[1].session_id
+    );
+    f.store
+        .remove_project_member(&project.project_id, &actors[0].user_id())
+        .await?;
+    assert!(service.search(&ga, &query).await.is_err());
+    assert!(service.read(&ga, &input(&reference)).await.is_err());
+    cb.cancellation_token().cancel();
+    assert!(service.search(&gb, &query).await.is_err());
+    Ok(())
+}

@@ -60,6 +60,20 @@ pub(super) async fn apply(pool: &SqlitePool) -> Result<()> {
     "#,
         )
         .await?;
+    use sqlx::Row;
+    let columns = sqlx::query("PRAGMA table_info(history_messages)")
+        .fetch_all(&mut *tx)
+        .await?;
+    if !columns
+        .iter()
+        .any(|r| r.get::<&str, _>("name") == "owner_id")
+    {
+        sqlx::query("ALTER TABLE history_messages ADD COLUMN owner_id TEXT")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE history_messages SET owner_id=(SELECT s.owner_id FROM sessions s WHERE s.session_id=history_messages.session_id)").execute(&mut *tx).await?;
+    }
+    sqlx::Executor::execute(&mut *tx,"CREATE INDEX IF NOT EXISTS history_messages_owner ON history_messages(owner_id,generation,session_id,sequence_no); CREATE TRIGGER IF NOT EXISTS history_message_owner_insert AFTER INSERT ON history_messages BEGIN UPDATE history_messages SET owner_id=(SELECT s.owner_id FROM sessions s WHERE s.session_id=NEW.session_id) WHERE id=NEW.id; END;").await?;
     tx.commit().await?;
     Ok(())
 }

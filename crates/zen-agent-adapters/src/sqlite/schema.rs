@@ -2149,6 +2149,13 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .await?;
 
     super::memory_fts_v2::install(pool).await?;
+    ensure_column(
+        pool,
+        "memories",
+        "owner_id",
+        "TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000'",
+    )
+    .await?;
     super::semantic_memory_schema::install(pool).await?;
 
     sqlx::query(

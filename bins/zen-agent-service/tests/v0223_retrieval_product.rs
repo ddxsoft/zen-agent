@@ -192,6 +192,7 @@ async fn product_all_three_features_real_local_model_and_rpc_tool_chain() -> Res
         let current_session = SessionId(uuid::Uuid::parse_str(&service.session)?);
         let history_scope = HistoryAccessScope {
             owner: RetrievalOwner {
+        user_id: zen_agent_domain::UserId::local_single_user(), project_id: None,
                 workspace_id: service.workspace.clone(),
                 session_id: current_session.clone(),
                 task_id: "product-fixture-readiness".into(),

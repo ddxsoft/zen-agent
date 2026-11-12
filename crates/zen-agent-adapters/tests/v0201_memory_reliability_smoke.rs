@@ -307,6 +307,7 @@ fn candidate(workspace: &str, scope: MemoryScope) -> MemoryDepositionCandidate {
 
 fn review_query(prompt: &str) -> MemoryRecallQuery {
     MemoryRecallQuery {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
         workspace_id: "b".into(),
         session_id: None,
         scopes: vec![MemoryScope::User, MemoryScope::Workspace],
@@ -775,6 +776,7 @@ async fn recall_count_respects_global_workspace_and_session_scopes() -> Result<(
         store.create_memory(record).await?;
     }
     let mut query = MemoryRecallQuery {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
         workspace_id: "a".into(),
         session_id: Some(a),
         scopes: vec![

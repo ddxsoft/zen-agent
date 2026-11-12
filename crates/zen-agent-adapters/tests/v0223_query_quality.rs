@@ -102,6 +102,8 @@ async fn development_file_and_history_queries_use_original_sources() -> Result<(
     )?;
     let scope = HistoryAccessScope {
         owner: RetrievalOwner {
+            user_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
             workspace_id: "dev".into(),
             session_id: session.clone(),
             task_id: "dev".into(),

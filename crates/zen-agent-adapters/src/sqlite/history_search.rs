@@ -75,6 +75,10 @@ pub(super) async fn search(
         0
     };
     authorize_connection(&mut tx, scope).await?;
+    ensure!(
+        session_authorized(&mut tx, scope, &scope.owner.session_id).await?,
+        "history.access_denied"
+    );
     let mut sql=QueryBuilder::<Sqlite>::new("SELECT substr(m.event_id,1,36) AS event_id,substr(m.session_id,1,36) AS session_id,m.sequence_no,substr(m.source_digest,1,64) AS source_digest FROM history_messages_fts_v2 JOIN history_messages m ON m.id=history_messages_fts_v2.rowid JOIN temp.history_allowed_sessions a ON a.session_id=m.session_id JOIN sessions s ON s.session_id=m.session_id WHERE history_messages_fts_v2 MATCH ");
     sql.push_bind(literal)
         .push(" AND m.generation=")
@@ -82,6 +86,12 @@ pub(super) async fn search(
         .push(" AND s.workspace_id=")
         .push_bind(&scope.owner.workspace_id)
         .push(" AND s.ingress_authority_restriction='local_capable'");
+    sql.push(" AND m.owner_id=")
+        .push_bind(scope.owner.user_id.0.to_string())
+        .push(" AND s.owner_id=")
+        .push_bind(scope.owner.user_id.0.to_string())
+        .push(" AND s.project_id IS ")
+        .push_bind(scope.owner.project_id.map(|id| id.0.to_string()));
     if let Some(id) = &query.session_id {
         sql.push(" AND m.session_id=").push_bind(id.0.to_string());
     }
@@ -194,6 +204,13 @@ fn incomplete(page: &mut HistorySearchPage, reason: &str) {
     page.incomplete_reason = Some(reason.into());
 }
 
+pub(super) async fn session_authorized(
+    conn: &mut SqliteConnection,
+    scope: &HistoryAccessScope,
+    id: &SessionId,
+) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sessions s WHERE s.session_id=?1 AND s.workspace_id=?2 AND s.owner_id=?3 AND s.project_id IS ?4 AND s.ingress_authority_restriction='local_capable' AND (s.owner_id='00000000-0000-0000-0000-000000000000' OR EXISTS(SELECT 1 FROM team_users u WHERE u.user_id=s.owner_id AND u.enabled=1)) AND (s.project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)))").bind(id.0.to_string()).bind(&scope.owner.workspace_id).bind(scope.owner.user_id.0.to_string()).bind(scope.owner.project_id.map(|id|id.0.to_string())).fetch_one(conn).await?)
+}
 pub(super) fn validate_scope(scope: &HistoryAccessScope) -> Result<()> {
     ensure!(
         !scope.allowed_session_ids.is_empty()
@@ -261,6 +278,8 @@ fn query_binding(scope: &HistoryAccessScope, query: &HistorySearch) -> Result<St
     query.cursor = None;
     let encoded = serde_json::to_vec(&(
         RETRIEVAL_QUERY_REVISION,
+        scope.owner.user_id.0,
+        scope.owner.project_id.map(|id| id.0),
         scope.owner.workspace_id.as_str(),
         scope.owner.session_id.0,
         scope.owner.task_id.as_str(),

@@ -462,6 +462,7 @@ impl KnowledgeService {
             };
             let document = retriever
                 .fetch_with_request(zen_agent_ports::KnowledgeFetchRequest {
+                    scope: None,
                     reference: reference.clone(),
                     deadline,
                 })

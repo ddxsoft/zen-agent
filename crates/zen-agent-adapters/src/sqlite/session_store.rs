@@ -32,6 +32,17 @@ impl SessionStorePort for SqliteRuntimeStateStore {
         rows.into_iter().map(map_session_row).collect()
     }
 
+    async fn list_history_session_candidates_for_owner(
+        &self,
+        owner: &zen_agent_domain::UserId,
+        workspace: &str,
+        project: Option<&zen_agent_domain::ProjectId>,
+        after: Option<&SessionId>,
+        limit: u16,
+    ) -> Result<Vec<SessionRecord>> {
+        let rows=sqlx::query("SELECT * FROM sessions WHERE owner_id=?1 AND workspace_id=?2 AND project_id IS ?3 AND session_id>?4 AND (owner_id='00000000-0000-0000-0000-000000000000' OR EXISTS(SELECT 1 FROM team_users WHERE user_id=sessions.owner_id AND enabled=1)) AND (project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=sessions.project_id AND p.enabled=1 AND m.user_id=sessions.owner_id)) ORDER BY session_id LIMIT ?5").bind(owner.0.to_string()).bind(workspace).bind(project.map(|id|id.0.to_string())).bind(after.map(|id|id.0.to_string()).unwrap_or_default()).bind(i64::from(limit.clamp(1,128))).fetch_all(&self.pool).await?;
+        rows.into_iter().map(map_session_row).collect()
+    }
     async fn list_history_session_candidates(
         &self,
         workspace_id: &str,

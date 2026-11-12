@@ -203,6 +203,8 @@ pub fn validate_knowledge_feedback_reason(reason: &str) -> Result<()> {
 impl KnowledgeUseEvent {
     pub fn owner(&self) -> Result<RetrievalOwner> {
         Ok(RetrievalOwner {
+            user_id: crate::UserId::local_single_user(),
+            project_id: None,
             workspace_id: self.workspace_id.clone(),
             session_id: SessionId(
                 uuid::Uuid::parse_str(&self.session_id)

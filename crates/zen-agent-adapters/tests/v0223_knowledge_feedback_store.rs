@@ -10,6 +10,8 @@ use zen_agent_ports::KnowledgeFeedbackStorePort;
 
 fn owner(workspace: &str) -> RetrievalOwner {
     RetrievalOwner {
+        user_id: zen_agent_domain::UserId::local_single_user(),
+        project_id: None,
         workspace_id: workspace.into(),
         session_id: SessionId(Uuid::new_v4()),
         task_id: "task_a".into(),

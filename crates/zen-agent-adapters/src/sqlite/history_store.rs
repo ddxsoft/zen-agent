@@ -48,8 +48,9 @@ impl HistoryStorePort for SqliteRuntimeStateStore {
                 scope.allowed_session_ids.contains(&anchor.session_id),
                 "history.access_denied"
             );
-            let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sessions WHERE session_id=? AND workspace_id=? AND ingress_authority_restriction='local_capable')")
-                .bind(anchor.session_id.0.to_string()).bind(&scope.owner.workspace_id).fetch_one(&mut *tx).await?;
+            let allowed =
+                super::history_search::session_authorized(&mut tx, scope, &anchor.session_id)
+                    .await?;
             ensure!(allowed, "history.access_denied");
             // Byte equality against the original event is stronger than a
             // cache digest. Payloads are compared inside SQLite, not fetched a
@@ -76,8 +77,9 @@ impl HistoryStorePort for SqliteRuntimeStateStore {
                 scope.allowed_session_ids.contains(&anchor.session_id),
                 "history.access_denied"
             );
-            let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sessions WHERE session_id=? AND workspace_id=? AND ingress_authority_restriction='local_capable')")
-                .bind(anchor.session_id.0.to_string()).bind(&scope.owner.workspace_id).fetch_one(&mut *tx).await?;
+            let allowed =
+                super::history_search::session_authorized(&mut tx, scope, &anchor.session_id)
+                    .await?;
             ensure!(allowed, "history.access_denied");
             super::history_search::verified_source(&mut tx, anchor, &mut materialized)
                 .await

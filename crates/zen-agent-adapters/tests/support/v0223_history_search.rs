@@ -3,6 +3,8 @@ use super::*;
 fn scope(f: &Fixture) -> HistoryAccessScope {
     HistoryAccessScope {
         owner: RetrievalOwner {
+            user_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
             workspace_id: "one".into(),
             session_id: f.session.clone(),
             task_id: "task".into(),

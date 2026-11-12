@@ -123,6 +123,7 @@ fn unscored_shadow_candidate_is_deterministic_and_phase_separated() {
 
 fn query_with_limit(limit: usize) -> MemoryRecallQuery {
     MemoryRecallQuery {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
         workspace_id: "default".to_owned(),
         session_id: None,
         scopes: vec![MemoryScope::Workspace],

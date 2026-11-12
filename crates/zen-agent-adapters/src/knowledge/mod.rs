@@ -34,3 +34,6 @@ pub use zenkb::{
 };
 
 pub use zenkb::{ZenKbKnowledgeBackendChecker, ZenKbKnowledgeRetriever, ZenKbTransport};
+
+mod team;
+pub use team::TeamKnowledgeRegistry;

@@ -6,6 +6,7 @@ use zen_agent_ports::{MemoryFtsMaintenancePort, MemoryStorePort};
 
 fn request(text: &str) -> RecallChannelRequest {
     RecallChannelRequest::for_query(MemoryRecallQuery {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
         workspace_id: "eval".into(),
         session_id: None,
         scopes: vec![MemoryScope::Workspace],

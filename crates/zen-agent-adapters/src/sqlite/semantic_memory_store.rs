@@ -89,6 +89,16 @@ impl SemanticMemoryStorePort for SqliteRuntimeStateStore {
         limit: u16,
     ) -> Result<SemanticSourcePage> {
         let limit = page_limit(limit)?;
+        let after = if let Some(cursor) = cursor {
+            let (generation, id) = cursor
+                .split_once('/')
+                .ok_or_else(|| anyhow::anyhow!("semantic.cursor_invalid"))?;
+            ensure!(generation == build.generation, "semantic.cursor_invalid");
+            uuid::Uuid::parse_str(id)?;
+            id
+        } else {
+            ""
+        };
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         check_build(&mut tx, build, true).await?;
         if watermark(&mut tx, &build.partition.key).await? != build.source_watermark {
@@ -99,7 +109,7 @@ impl SemanticMemoryStorePort for SqliteRuntimeStateStore {
             });
         }
         let metadata=sqlx::query("SELECT memory_id,source_revision,source_digest,payload_bytes FROM semantic_memory_sources WHERE generation=?1 AND memory_id>?2 ORDER BY memory_id LIMIT ?3")
-            .bind(&build.generation).bind(cursor.unwrap_or("")).bind(limit+1).fetch_all(&mut *tx).await?;
+            .bind(&build.generation).bind(after).bind(limit+1).fetch_all(&mut *tx).await?;
         let mut rows = Vec::new();
         let mut bytes = 0;
         let mut last = None;
@@ -114,7 +124,7 @@ impl SemanticMemoryStorePort for SqliteRuntimeStateStore {
             }
             bytes += size;
             let id = meta.get::<String, _>("memory_id");
-            let row=sqlx::query("SELECT m.*,r.revision AS current_revision,r.partition_key AS current_partition FROM memories m JOIN semantic_memory_row_revisions r ON r.memory_id=m.memory_id WHERE m.memory_id=?1").bind(&id).fetch_optional(&mut *tx).await?;
+            let row=sqlx::query("SELECT m.*,r.revision AS current_revision,r.partition_key AS current_partition FROM memories m JOIN semantic_memory_row_revisions r ON r.memory_id=m.memory_id WHERE m.memory_id=?1 AND r.partition_key=?2").bind(&id).bind(&build.partition.key).fetch_optional(&mut *tx).await?;
             let Some(row) = row else {
                 return Ok(SemanticSourcePage {
                     rows: vec![],
@@ -142,7 +152,7 @@ impl SemanticMemoryStorePort for SqliteRuntimeStateStore {
                 source_revision: meta.get::<i64, _>("source_revision") as u64,
                 source_digest: digest,
             });
-            last = Some(id);
+            last = Some(format!("{}/{}", build.generation, id));
         }
         let next_cursor = if rows.len() < metadata.len() {
             last

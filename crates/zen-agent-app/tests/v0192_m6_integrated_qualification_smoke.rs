@@ -152,6 +152,7 @@ async fn semantic_failure_is_typed_and_keeps_deterministic_truth() -> Result<()>
 
 fn fused_recall_fixture() -> (MemoryRecallQuery, zen_agent_app::RecallFusionShadowOutput) {
     let query = MemoryRecallQuery {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
         workspace_id: "workspace-m6".to_owned(),
         session_id: None,
         scopes: vec![MemoryScope::Workspace],

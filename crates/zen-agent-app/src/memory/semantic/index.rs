@@ -77,10 +77,16 @@ impl SemanticMemoryIndex {
     fn partitions(query: &MemoryRecallQuery) -> Result<Vec<SemanticPartition>> {
         let mut parts = Vec::new();
         if query.scopes.contains(&MemoryScope::User) {
-            parts.push(SemanticPartition::parse("USER")?);
+            parts.push(SemanticPartition::for_owner(
+                &query.owner_id,
+                SemanticPartition::parse("USER")?,
+            )?);
         }
         if query.scopes.contains(&MemoryScope::Workspace) {
-            parts.push(SemanticPartition::workspace(&query.workspace_id)?);
+            parts.push(SemanticPartition::for_owner(
+                &query.owner_id,
+                SemanticPartition::workspace(&query.workspace_id)?,
+            )?);
         }
         Ok(parts)
     }
@@ -266,6 +272,7 @@ impl MemoryVectorIndexPort for SemanticMemoryIndex {
         }
         self.memory
             .count_memories_for_recall(&MemoryRecallQuery {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
                 workspace_id: workspace.into(),
                 session_id: None,
                 scopes: vec![MemoryScope::User, MemoryScope::Workspace],

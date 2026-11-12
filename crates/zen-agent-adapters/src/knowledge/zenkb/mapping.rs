@@ -27,11 +27,21 @@ pub(crate) fn truncate_utf8(text: &str, maximum: usize) -> (&str, bool) {
     }
     (&text[..end], end < text.len())
 }
+#[cfg(test)]
 pub(crate) fn map_search(
     config: &ValidatedZenKbConfig,
     response: ZenKbSearchResponse,
     bindings: &ZenKbBindingStore,
     now: OffsetDateTime,
+) -> Result<KnowledgeSearchResult> {
+    map_search_scoped(config, response, bindings, now, "")
+}
+pub(crate) fn map_search_scoped(
+    config: &ValidatedZenKbConfig,
+    response: ZenKbSearchResponse,
+    bindings: &ZenKbBindingStore,
+    now: OffsetDateTime,
+    namespace: &str,
 ) -> Result<KnowledgeSearchResult> {
     response.validate()?;
     if response.status == ZenKbSearchStatus::Degraded && !config.allow_degraded {
@@ -164,7 +174,8 @@ pub(crate) fn map_search(
     }
     let result = KnowledgeSearchResult::new(result.hits, result.diagnostics)
         .map_err(|_| failure(KnowledgeBackendFailureKind::InvalidResponse))?;
-    bindings.remember_batch(
+    bindings.remember_batch_scoped(
+        namespace,
         prepared
             .into_iter()
             .map(|(hit, binding)| (hit.citation.reference, binding))

@@ -18,6 +18,8 @@ async fn fixture() -> Result<(
 )> {
     let store = SqliteRuntimeStateStore::connect("sqlite::memory:").await?;
     let scope = RetrievalOwner {
+        user_id: zen_agent_domain::UserId::local_single_user(),
+        project_id: None,
         workspace_id: "workspace_a".into(),
         session_id: SessionId(Uuid::new_v4()),
         task_id: "task_a".into(),

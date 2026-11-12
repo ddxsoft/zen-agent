@@ -79,6 +79,8 @@ async fn history_frozen_holdout_80_actual_sqlite_search() -> Result<()> {
     while store.project_page(100).await?.has_more {}
     let scope = HistoryAccessScope {
         owner: RetrievalOwner {
+            user_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
             workspace_id: "eval-history".into(),
             session_id: session.clone(),
             task_id: "eval".into(),

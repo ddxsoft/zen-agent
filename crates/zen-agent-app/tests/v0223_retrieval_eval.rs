@@ -195,6 +195,7 @@ async fn capture_real_lexical_baseline() -> anyhow::Result<()> {
         let mut backend_diagnostics = None;
         let ids = if case.source_kind == "memory" {
             let query = MemoryRecallQuery {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
                 workspace_id: "eval".into(),
                 session_id: None,
                 scopes: vec![MemoryScope::Workspace],

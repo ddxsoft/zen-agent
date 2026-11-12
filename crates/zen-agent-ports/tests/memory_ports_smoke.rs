@@ -477,6 +477,7 @@ async fn raw_recall_port_preserves_bounded_requests_for_every_channel() -> Resul
 
     for (limit, expected_hit_limit) in [(1, 32), (20, 80), (usize::MAX, 128)] {
         let query = MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: "default".to_owned(),
             session_id: None,
             scopes: vec![MemoryScope::User, MemoryScope::Workspace],
@@ -527,6 +528,7 @@ async fn raw_recall_port_preserves_bounded_requests_for_every_channel() -> Resul
 async fn raw_recall_port_authoritative_resolution_is_object_safe() -> Result<()> {
     let store = InMemoryFakeStore::default();
     let query = MemoryRecallQuery {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
         workspace_id: "default".to_owned(),
         session_id: None,
         scopes: vec![MemoryScope::Workspace],
@@ -571,6 +573,7 @@ async fn memory_vector_index_port_is_optional_and_rebuildable() -> Result<()> {
     assert_eq!(store.rebuild_committed_memory_vectors("default").await?, 0);
     assert!(store
         .query_memory_vector_candidates(MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: "default".to_owned(),
             session_id: None,
             scopes: vec![MemoryScope::Workspace],
@@ -591,6 +594,7 @@ async fn memory_store_port_exposes_selective_recall_contract() -> Result<()> {
     let store = InMemoryFakeStore::default();
     let results = store
         .recall_memories_for_context(MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: "default".to_owned(),
             session_id: None,
             scopes: vec![MemoryScope::User, MemoryScope::Workspace],
@@ -624,6 +628,7 @@ async fn legacy_recall_vector_path_does_not_apply_importance_boost() -> Result<(
     let store = InMemoryFakeStore::default();
     let results = store
         .recall_memories_for_context(MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: "default".to_owned(),
             session_id: None,
             scopes: vec![MemoryScope::User, MemoryScope::Workspace],

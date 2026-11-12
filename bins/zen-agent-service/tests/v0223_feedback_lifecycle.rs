@@ -81,6 +81,8 @@ async fn one_bounded_batch_runs_per_tick_and_shutdown_preserves_user_labels() ->
         .service
         .usage(
             &zen_agent_domain::RetrievalOwner {
+                user_id: zen_agent_domain::UserId::local_single_user(),
+                project_id: None,
                 workspace_id: "workspace".into(),
                 session_id: zen_agent_domain::SessionId(uuid::Uuid::new_v4()),
                 task_id: "task".into(),

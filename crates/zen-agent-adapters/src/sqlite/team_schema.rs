@@ -4,6 +4,7 @@ use sqlx::SqlitePool;
 /// Team identity/workspace tables. Every statement is `IF NOT EXISTS`, so
 /// startup upgrades stay re-entrant and never reorder the M0 approval fencing.
 pub async fn apply_team_schema(pool: &SqlitePool) -> Result<()> {
+    sqlx::query("CREATE INDEX IF NOT EXISTS memories_owner_scope ON memories(owner_id,scope,workspace_id,memory_id)").execute(pool).await?;
     sqlx::query(
         "CREATE INDEX IF NOT EXISTS sessions_owner_page ON sessions(owner_id,session_id DESC)",
     )
@@ -117,5 +118,6 @@ pub async fn apply_team_schema(pool: &SqlitePool) -> Result<()> {
             revoked_at INTEGER
         );
     "#).execute(pool).await?;
+    sqlx::query("CREATE TABLE IF NOT EXISTS team_knowledge_sources(project_id TEXT NOT NULL REFERENCES team_projects(project_id),backend_id TEXT NOT NULL,source_id TEXT NOT NULL,PRIMARY KEY(project_id,backend_id,source_id))").execute(pool).await?;
     Ok(())
 }

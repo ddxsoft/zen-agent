@@ -12,6 +12,7 @@ mod knowledge;
 pub mod team_auth;
 pub mod team_iam;
 pub mod team_resources;
+pub mod team_retrieval;
 pub mod workspace;
 pub use knowledge::KnowledgeFeedbackService;
 pub use knowledge::RuntimeKnowledgeFeedbackDeps;

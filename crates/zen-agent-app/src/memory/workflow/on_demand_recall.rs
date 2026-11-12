@@ -92,6 +92,7 @@ pub fn build_on_demand_recall_query(
     );
 
     let query = MemoryRecallQuery {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
         workspace_id: input.workspace_id.trim().to_owned(),
         session_id,
         scopes,

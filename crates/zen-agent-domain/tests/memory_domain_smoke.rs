@@ -262,6 +262,7 @@ fn hybrid_recall_contract_serializes_stable_adapter_paths_and_degraded_reasons()
 #[test]
 fn memory_recall_query_validates_required_budget_and_scope_fields() {
     let query = MemoryRecallQuery {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
         workspace_id: "default".to_owned(),
         session_id: None,
         scopes: vec![MemoryScope::User, MemoryScope::Workspace],

@@ -755,6 +755,7 @@ impl PromptContextSources for PromptContextService {
     async fn load(&self, input: PromptContextSourceRequest) -> Result<PromptContextSourceData> {
         let session_id = SessionId(Uuid::parse_str(&input.session_id)?);
         let recall_query = MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: input.workspace_id.clone(),
             session_id: Some(session_id.clone()),
             scopes: vec![
@@ -1675,6 +1676,7 @@ mod tests {
         duplicate.score = 30;
         let memories = Arc::new(FakeMemoryStore::with_recall_results(vec![first, duplicate]));
         let query = MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: "workspace-1".to_owned(),
             session_id: None,
             scopes: vec![zen_agent_domain::MemoryScope::Workspace],
@@ -1773,6 +1775,7 @@ mod tests {
         );
         let execution = gated
             .recall_memories_for_prompt(MemoryRecallQuery {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
                 workspace_id: "workspace-1".to_owned(),
                 session_id: None,
                 scopes: vec![zen_agent_domain::MemoryScope::Workspace],
@@ -1809,6 +1812,7 @@ mod tests {
     }
     fn v0201_query() -> MemoryRecallQuery {
         MemoryRecallQuery {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             workspace_id: "workspace-1".into(),
             session_id: None,
             scopes: vec![zen_agent_domain::MemoryScope::Workspace],
@@ -2169,6 +2173,7 @@ mod tests {
         );
         let execution = service
             .recall_memories_for_prompt(MemoryRecallQuery {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
                 workspace_id: "workspace-1".into(),
                 session_id: None,
                 scopes: vec![zen_agent_domain::MemoryScope::Workspace],
@@ -2221,6 +2226,7 @@ mod tests {
             service.context_policy.hybrid_recall_enabled = true;
             let execution = service
                 .recall_memories_for_prompt(MemoryRecallQuery {
+                    owner_id: zen_agent_domain::UserId::local_single_user(),
                     workspace_id: "workspace-1".into(),
                     session_id: None,
                     scopes: vec![zen_agent_domain::MemoryScope::Workspace],

@@ -402,6 +402,7 @@ fn calibration() -> SemanticCalibration {
 }
 fn query(prompt: &str) -> MemoryRecallQuery {
     MemoryRecallQuery {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
         workspace_id: "own".into(),
         session_id: None,
         scopes: vec![MemoryScope::User, MemoryScope::Workspace],

@@ -384,6 +384,7 @@ fn workspace_record(memory_id: MemoryId, fill: char, content_bytes: usize) -> Me
 
 fn recall_query() -> MemoryRecallQuery {
     MemoryRecallQuery {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
         workspace_id: "default".to_owned(),
         session_id: None,
         scopes: vec![MemoryScope::Workspace],
@@ -418,6 +419,7 @@ async fn sqlite_unmatched_session_fixture(
         ))
         .await?;
     let query = MemoryRecallQuery {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
         workspace_id: session.workspace_id,
         session_id: Some(session.session_id),
         scopes: vec![MemoryScope::Session],

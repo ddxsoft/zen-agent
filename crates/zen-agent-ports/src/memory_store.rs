@@ -35,6 +35,21 @@ pub struct MemoryDepositionStateCounts {
 
 #[async_trait]
 pub trait MemoryStorePort: Send + Sync {
+    async fn create_memory_for_owner(
+        &self,
+        _owner: &zen_agent_domain::UserId,
+        _memory: MemoryRecord,
+    ) -> Result<MemoryRecord> {
+        anyhow::bail!("team.retrieval.unavailable")
+    }
+    async fn get_memory_for_owner(
+        &self,
+        _query: &MemoryRecallQuery,
+        _id: &MemoryId,
+    ) -> Result<Option<MemoryRecord>> {
+        anyhow::bail!("team.retrieval.unavailable")
+    }
+
     async fn create_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord>;
     async fn update_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord>;
     async fn get_memory(&self, memory_id: &MemoryId) -> Result<Option<MemoryRecord>>;

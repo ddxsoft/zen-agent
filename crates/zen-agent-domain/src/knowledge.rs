@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, ensure, Result};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
@@ -239,6 +239,8 @@ pub enum KnowledgeRequestOrigin {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct KnowledgeRequestScope {
+    #[serde(skip)]
+    retrieval_owner: Option<crate::RetrievalOwner>,
     workspace_id: WorkspaceId,
     authorization_root: PathBuf,
     session_id: Option<SessionId>,
@@ -283,9 +285,51 @@ impl KnowledgeRequestScope {
             session_id,
             origin,
             allowed_backend_ids: allowed,
+            retrieval_owner: None,
         })
     }
 
+    pub fn from_team_context(
+        owner: crate::RetrievalOwner,
+        authorization_root: PathBuf,
+        allowed: impl IntoIterator<Item = KnowledgeBackendId>,
+    ) -> Result<Self> {
+        ensure!(
+            owner.user_id != crate::UserId::local_single_user() && owner.project_id.is_some(),
+            "knowledge.project_required"
+        );
+        let mut scope = Self::from_trusted_context(
+            WorkspaceId(owner.workspace_id.clone()),
+            authorization_root,
+            Some(owner.session_id.clone()),
+            KnowledgeRequestOrigin::Prompt,
+            allowed,
+        )?;
+        scope.retrieval_owner = Some(owner);
+        Ok(scope)
+    }
+    pub fn retrieval_owner(&self) -> Option<&crate::RetrievalOwner> {
+        self.retrieval_owner.as_ref()
+    }
+    pub fn cache_namespace(&self) -> String {
+        use sha2::{Digest, Sha256};
+        self.retrieval_owner
+            .as_ref()
+            .map(|o| {
+                let bytes = serde_json::to_vec(&(
+                    o.user_id,
+                    o.project_id,
+                    &o.workspace_id,
+                    &o.session_id,
+                    &o.task_id,
+                    &o.turn_id,
+                    &o.authorization_digest,
+                ))
+                .expect("identity tuple serializes");
+                format!("{:x}", Sha256::digest(bytes))
+            })
+            .unwrap_or_default()
+    }
     pub fn workspace_id(&self) -> &WorkspaceId {
         &self.workspace_id
     }

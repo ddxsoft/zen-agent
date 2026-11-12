@@ -202,6 +202,7 @@ fn recall_fusion_shadow_handles_all_bounded_permutations_and_all_channels_degrad
 
 fn request() -> RecallChannelRequest {
     RecallChannelRequest::for_query(MemoryRecallQuery {
+        owner_id: zen_agent_domain::UserId::local_single_user(),
         workspace_id: "default".to_owned(),
         session_id: None,
         scopes: vec![MemoryScope::Workspace],

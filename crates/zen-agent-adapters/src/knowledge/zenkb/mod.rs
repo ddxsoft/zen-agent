@@ -172,11 +172,12 @@ impl ZenKbKnowledgeRetriever {
         limits.max_result_bytes = limits
             .max_result_bytes
             .min(caps.limits["search_response_bytes"] as usize);
-        let mapped = mapping::map_search(
+        let mapped = mapping::map_search_scoped(
             &limits,
             response,
             &self.bindings,
             time::OffsetDateTime::now_utc(),
+            &query.scope.cache_namespace(),
         )?;
         budget.remaining()?;
         Ok(mapped)
@@ -185,6 +186,9 @@ impl ZenKbKnowledgeRetriever {
 
 #[async_trait::async_trait]
 impl zen_agent_ports::KnowledgeRetrieverPort for ZenKbKnowledgeRetriever {
+    fn supports_source_scope(&self) -> bool {
+        true
+    }
     async fn capabilities(&self) -> Result<KnowledgeBackendCapabilities> {
         ZenKbKnowledgeRetriever::capabilities(self).await
     }
@@ -199,6 +203,7 @@ impl zen_agent_ports::KnowledgeRetrieverPort for ZenKbKnowledgeRetriever {
         reference: zen_agent_domain::KnowledgeReference,
     ) -> Result<Option<zen_agent_domain::KnowledgeDocument>> {
         self.fetch_with_request(zen_agent_ports::KnowledgeFetchRequest {
+            scope: None,
             reference,
             deadline: time::OffsetDateTime::now_utc() + time::Duration::seconds(5),
         })
@@ -211,10 +216,24 @@ impl zen_agent_ports::KnowledgeRetrieverPort for ZenKbKnowledgeRetriever {
         if !self.config.policy.enabled {
             return Err(transport::failure(KnowledgeBackendFailureKind::ScopeDenied));
         }
+        if let Some(scope) = &request.scope {
+            validate_scope(
+                &self.config,
+                &self.authorization_root,
+                scope,
+                &self.config.backend_id,
+            )?;
+        }
         let budget = transport::RequestBudget::new(request.deadline)?;
-        let binding = self
-            .bindings
-            .lookup(&request.reference, time::OffsetDateTime::now_utc())?;
+        let binding = self.bindings.lookup_scoped(
+            &request
+                .scope
+                .as_ref()
+                .map(KnowledgeRequestScope::cache_namespace)
+                .unwrap_or_default(),
+            &request.reference,
+            time::OffsetDateTime::now_utc(),
+        )?;
         let caps = self.transport.capabilities_in(budget).await?;
         let Some(response) = self
             .transport

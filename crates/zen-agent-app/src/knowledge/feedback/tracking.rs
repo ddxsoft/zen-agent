@@ -60,6 +60,8 @@ pub(crate) fn owner_from_parts(
     root: &std::path::Path,
 ) -> Result<RetrievalOwner> {
     let owner = RetrievalOwner {
+        user_id: zen_agent_domain::UserId::local_single_user(),
+        project_id: None,
         workspace_id: workspace.into(),
         session_id: SessionId(uuid::Uuid::parse_str(session)?),
         task_id: task.into(),

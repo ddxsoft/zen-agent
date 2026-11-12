@@ -33,6 +33,7 @@ async fn existing_retriever_implements_only_legacy_fetch_and_receives_exact_refe
     };
     let result = retriever
         .fetch_with_request(KnowledgeFetchRequest {
+            scope: None,
             reference: reference.clone(),
             deadline: OffsetDateTime::now_utc() + Duration::seconds(5),
         })

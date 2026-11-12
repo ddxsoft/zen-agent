@@ -103,6 +103,12 @@ impl KnowledgeCoordinator {
         }
     }
 
+    pub(crate) fn with_registry(&self, registry: Arc<dyn KnowledgeBackendRegistryPort>) -> Self {
+        Self {
+            registry,
+            hit_policy: self.hit_policy.clone(),
+        }
+    }
     pub async fn search(
         &self,
         request: KnowledgeCoordinatorRequest,

@@ -654,10 +654,24 @@ impl RuntimeServices {
             handles.session_skill_states.clone(),
             handles.session_skill_confirmations.clone(),
         ));
-        let knowledge_deps = options
+        let mut knowledge_deps = options
             .knowledge
             .clone()
             .unwrap_or_else(crate::RuntimeKnowledgeDeps::empty);
+        if options.team_enforced || options.team_feishu.is_some() {
+            knowledge_deps.registry = match options.sqlite_runtime_state_store.clone() {
+                Some(store) => Arc::new(zen_agent_adapters::TeamKnowledgeRegistry::new(
+                    knowledge_deps.registry.clone(),
+                    Arc::new(store),
+                )),
+                None => Arc::new(zen_agent_adapters::EmptyKnowledgeBackendRegistry),
+            };
+            knowledge_deps.coordinator = Arc::new(
+                knowledge_deps
+                    .coordinator
+                    .with_registry(knowledge_deps.registry.clone()),
+            );
+        }
         let knowledge = Arc::new(KnowledgeService::new(KnowledgeServiceDeps {
             sessions: session.clone(),
             registry: knowledge_deps.registry,

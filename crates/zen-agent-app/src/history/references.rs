@@ -151,6 +151,8 @@ impl HistoryReferenceStore {
             .iter()
             .map(|payload| {
                 serde_json::to_vec(&(
+                    owner.user_id.0,
+                    owner.project_id.map(|id| id.0),
                     &owner.workspace_id,
                     owner.session_id.0,
                     &owner.task_id,
@@ -330,6 +332,8 @@ mod tests {
     use super::*;
     fn owner() -> RetrievalOwner {
         RetrievalOwner {
+            user_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
             workspace_id: "one".into(),
             session_id: SessionId(uuid::Uuid::new_v4()),
             task_id: "task".into(),

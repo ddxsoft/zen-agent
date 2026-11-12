@@ -11,12 +11,17 @@ use zen_agent_domain::{
 /// Deadline for this fetch operation; existing adapters retain their fetch implementation.
 #[derive(Debug, Clone)]
 pub struct KnowledgeFetchRequest {
+    pub scope: Option<KnowledgeRequestScope>,
     pub reference: KnowledgeReference,
     pub deadline: time::OffsetDateTime,
 }
 
 #[async_trait]
 pub trait KnowledgeRetrieverPort: Send + Sync {
+    /// True only when source_ids constrain the backend before retrieval.
+    fn supports_source_scope(&self) -> bool {
+        false
+    }
     async fn capabilities(&self) -> Result<KnowledgeBackendCapabilities>;
 
     async fn search(&self, query: KnowledgeQuery) -> Result<KnowledgeSearchResult>;

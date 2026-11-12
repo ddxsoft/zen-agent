@@ -104,6 +104,8 @@ fn reason_codes_are_known_enums_not_arbitrary_private_diagnostics() -> Result<()
 #[test]
 fn chinese_workspace_identity_remains_compatible_with_existing_retrieval_scope() -> Result<()> {
     let owner = RetrievalOwner {
+        user_id: zen_agent_domain::UserId::local_single_user(),
+        project_id: None,
         workspace_id: "中文工作区".into(),
         session_id: SessionId(uuid::Uuid::new_v4()),
         task_id: "task_a".into(),

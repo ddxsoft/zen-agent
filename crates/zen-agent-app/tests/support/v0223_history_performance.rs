@@ -52,6 +52,8 @@ async fn history_100k_performance_20_warmup_100_measurements() -> Result<()> {
     let rebuild_ms = rebuild.elapsed().as_millis();
     let scope = HistoryAccessScope {
         owner: RetrievalOwner {
+            user_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
             workspace_id: "perf".into(),
             session_id: session.clone(),
             task_id: "perf".into(),

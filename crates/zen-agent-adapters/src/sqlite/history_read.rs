@@ -34,8 +34,8 @@ pub(super) async fn read(
         "history.invalid_reference"
     );
     let mut tx = store.pool.begin().await?;
-    let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sessions WHERE session_id=? AND workspace_id=? AND ingress_authority_restriction='local_capable')")
-        .bind(anchor.session_id.0.to_string()).bind(&scope.owner.workspace_id).fetch_one(&mut *tx).await?;
+    let allowed =
+        super::history_search::session_authorized(&mut tx, scope, &anchor.session_id).await?;
     ensure!(allowed, "history.access_denied");
     let meta = sqlx::query("SELECT m.active_generation,p.last_queue_seq FROM history_index_metadata m JOIN history_projection_state p ON p.generation=m.active_generation WHERE m.singleton=1")
         .fetch_optional(&mut *tx).await?.ok_or_else(||anyhow::anyhow!("history.read_setup_needed"))?;
@@ -77,6 +77,8 @@ pub(super) async fn read(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&(
             (
+                scope.owner.user_id.0,
+                scope.owner.project_id.map(|id| id.0),
                 &scope.owner.workspace_id,
                 &scope.owner.session_id,
                 &scope.owner.task_id,
