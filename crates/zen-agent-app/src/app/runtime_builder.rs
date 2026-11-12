@@ -245,6 +245,7 @@ impl RuntimeKnowledgeDeps {
 /// via `build_runtime_architecture`; later milestones can fold `.with_*()` state here.
 #[derive(Clone, Default)]
 pub struct RuntimeDependencyConfig {
+    team_enforced: bool,
     team_feishu: Option<zen_agent_core::FeishuProfileConfig>,
     prompt_guard: Option<Arc<dyn zen_agent_ports::PromptGuardPort>>,
     result_admission: Option<crate::mobile_access::dispatch::ResultAdmissionConfig>,
@@ -433,6 +434,12 @@ impl RuntimeBuilder {
         bridge: Arc<crate::app::sandbox_process_bridge::SandboxProcessBridge>,
     ) -> Self {
         self.config.sandbox_process_bridge_for_test = Some(bridge);
+        self
+    }
+
+    /// Require a verified actor for team global mutations, including non-Feishu deployments.
+    pub fn with_team_enforced(mut self, enforced: bool) -> Self {
+        self.config.team_enforced = enforced;
         self
     }
 
@@ -1204,6 +1211,7 @@ impl RuntimeBuilder {
 
     fn runtime_options(self) -> RuntimeOptions {
         RuntimeOptions {
+            team_enforced: self.config.team_enforced,
             team_feishu: self.config.team_feishu,
             prompt_guard: self.config.prompt_guard,
             result_admission: self.config.result_admission,

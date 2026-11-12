@@ -20,6 +20,22 @@ impl SessionListQuery {
 
 #[async_trait]
 pub trait SessionStorePort: Send + Sync {
+    async fn get_session_for_owner(
+        &self,
+        _owner: &zen_agent_domain::UserId,
+        _id: &SessionId,
+    ) -> Result<Option<SessionRecord>> {
+        anyhow::bail!("team.scope.unavailable")
+    }
+    async fn list_sessions_for_owner(
+        &self,
+        _owner: &zen_agent_domain::UserId,
+        _query: SessionListQuery,
+        _after: Option<&SessionId>,
+    ) -> Result<Vec<SessionRecord>> {
+        anyhow::bail!("team.scope.unavailable")
+    }
+
     /// Stable keyset pagination for trusted history authorization. This is not
     /// the operator-facing latest-100 list. Unsupported stores fail closed.
     async fn list_history_session_candidates(

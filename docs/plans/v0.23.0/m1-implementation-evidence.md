@@ -156,3 +156,38 @@
 总计三个定向用例通过，成功后不重复运行，未运行全工作区、旧 T3.1 目标或三套端到端测试；现有未使用代码告警未扩展处理。真实飞书/系统 keyring/HTTPS 部署联调留待最终验收。
 
 使用 requesting-code-review / verification-before-completion 自审，无子代理。保留当前 v0.23-m1 分支，不合并/推送；仅提交本项明确文件，保留同时出现的服务端、存储与 ports 外部修改，.dsh-tmp 不进入提交。
+
+
+## T4.1：资源授权与全局管理（2026-11-12）
+
+已完成；M1 更新为 7/10，下一项 T4.2。仅供测试/维护环境装配，生产团队开放仍需 T4.2/T4.3/T5；ready 的 data_ready 仍为 false。
+
+### 调用面盘点与实现
+
+| 入口类别 | 本次收口 |
+| :--- | :--- |
+| 用户 Session / Workspace | 新 TeamResourceService 只接收可信 ActorContext，重新读取当前成员；get/list 的 SQL 先约束 owner、有效用户与目标项目成员，再分页。Workspace 复用既有 owner SQL 与目标项目检查。StartSession 使用服务端 owner/workspace/session 路径，客户端不能指定 owner。 |
+| 事件 / transcript / 路径 | 订阅前验证父 Session；事件 SQL 联接父 Session 约束 owner。流中继续检查成员与项目权限，重连重新经过 token 认证。直读 transcript/路径先验证不可变的 Session 归属；保留授权根 canonicalize 与路径逃逸拒绝。诊断等未收口入口继续关闭。 |
+| Task get/list/cancel | 查询通过父 Session 联接授权。取消在应用层复用既有审批、后台 job 与事件流程；最终 UPDATE 再约束 owner、有效成员、目标项目与固定 Session。原始端口只供可信进程内装配使用，远程普通调用仅能进入带 actor 的资源入口。执行/审批等剩余入口待 T4.3。 |
+| 保留 artifacts / outputs / document_exports | access schema v4 仅增 nullable user_id 与索引，不改旧 tuple/hash/body、不合并表。output 只按规范 Session 的非本地 owner 回填，document_export 按同 owner 的父 output 回填；读取 SQL 在取数据前约束 UserId。新 HTTP 入口只接受 Zen token，返回中不再携带旧 owner tuple。 |
+| 全局 Provider | SwitchModel / SwitchProviderProfile 在实际动作开头重新读取 Admin 资格；Member 返回 PERMISSION_DENIED。其他全局策略、配额、凭据等未完成动作仍由团队入口拒绝，不默认放行。 |
+| 全局 Channel | SetChannelEnabled 同时在 gRPC 与 Channel 应用服务动作检查当前 Admin；团队装配下旧无 actor 的启停方法拒绝调用。独立 team_enforced 装配标记也覆盖未配置飞书的团队服务。 |
+| 服务专用 / 未分类入口 | IM 转发继续只接受独立 x-zen-channel-bridge 服务凭据，不能冒充用户。Memory/History/Knowledge、执行、审批和其他未收口 RPC 仍拒绝 team.migration_required；旧 mobile HTTP router 不挂载。 |
+
+旧数据边界：artifacts 没有 Session 来源证据，不能凭旧 hash、默认用户或 Admin 自动认领；未确认归属保持 NULL 并统一 not_found。保留后续可信归属写入后的读取能力，认领/争议流程留待已规划的迁移工作。本次没有 LegacyOwnerAdapter、第二套生产 OIDC 校验或 member_file 语义变更。测试里的旧 OIDC verifier 仅用于证明反例凭据确实有效。
+
+团队模式只复用已配置 mobile_http.access_database_path 指向的既有文件，不创建新 access 库，不读取旧 identity/member/bindings 文件，也不监听旧 mobile 端口。数据经统一团队 HTTP 入口访问：`/api/v1/team/artifacts/:id`、`outputs/:id`、`document_exports/:id`、`document_exports/:id/pdf`、`document_exports/:id/pages/:page`。下载复用原有 ready、manifest、哈希和字节数校验；跨 owner（含 Admin）与不存在资源使用相同错误分支。
+
+### 最小验证证据
+
+沿用 E 盘 target/TEMP/TMP、debug=0、incremental=0、单编译任务的低资源设置。
+
+| 命令 | 结果 |
+| :--- | :--- |
+| `cargo test -p zen-agent-app --test team_resource_authorization -q -j 1` | 1 passed；一个 A/B/Admin fixture 覆盖 Session 直读/分页、Workspace、事件、取消任务、output/export 证据回填、Artifact 可信归属/无归属拒绝、PDF 下载和损坏字节拒绝。日志 .dsh-tmp/t41-app-green.log。 |
+| `cargo test -p zen-agent-service --no-default-features --test team_auth -q -j 1` | 5 passed；复用原真实服务器验证无认证 RPC 拒绝，新增 Member 拒绝/Admin 成功的模型切换及通道启停、owner Session 直读/事件订阅；真实 HTTP router 验证 owner 200、A/Admin 404，以及通过旧 OIDC verifier 的有效 token 仍为 401。日志 .dsh-tmp/t41-service.log。 |
+| `git -c core.safecrlf=false diff --check` | exit 0。 |
+
+红灯为新 fixture 缺少 team_resources 模块；实施中修正 SessionList 快照公开导出、fixture 使用 M0 fenced 审批库、类型与 Axum 0.7 路由接线。修改取消写入后仅续跑受影响的集中 fixture；服务目标通过后不重复。旧 schema 升级测试只同步当前/未来版本常量，未追加运行其完整目标。未跑全工作区、额外 E2E 二进制、压力、Docker 或真机验证。
+
+按 requesting-code-review / verification-before-completion 自审：SQL owner 条件、不可变归属、父子关系、列表/错误体、服务桥隔离与路径/下载校验均已核对。按用户要求不使用子代理；保留当前 v0.23-m1 分支，不合并/推送，.dsh-tmp 不进入提交。

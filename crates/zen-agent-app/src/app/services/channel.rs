@@ -63,6 +63,7 @@ pub(crate) use crate::channel::workflow::ingress::{
 
 #[derive(Clone)]
 pub(crate) struct ChannelServiceDeps {
+    pub team_identity: Option<zen_agent_adapters::SqliteRuntimeStateStore>,
     pub team_feishu: Option<zen_agent_core::FeishuProfileConfig>,
     pub gateway_bindings: Arc<dyn GatewayBindingStorePort>,
     pub channels: Arc<dyn ChannelStorePort>,
@@ -448,10 +449,38 @@ impl ChannelService {
             .collect())
     }
 
+    pub(crate) async fn set_channel_enabled_for_actor(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        adapter_id: &str,
+        enabled: bool,
+    ) -> Result<ChannelSnapshot> {
+        use zen_agent_ports::TeamIdentityStorePort;
+        let store = self
+            .deps
+            .team_identity
+            .as_ref()
+            .ok_or_else(|| anyhow!("team.admin.required"))?;
+        let user = store
+            .get_user(&actor.user_id())
+            .await?
+            .ok_or_else(|| anyhow!("team.admin.required"))?;
+        anyhow::ensure!(
+            user.enabled
+                && user.org_role == zen_agent_domain::OrgRole::Admin
+                && actor.user_id() != zen_agent_domain::UserId::local_single_user()
+                && actor.on_behalf_of().is_none(),
+            "team.admin.required"
+        );
+        self.set_channel_enabled_by_adapter_id(adapter_id, enabled)
+            .await
+    }
+
     pub(crate) async fn enable_channel_by_adapter_id(
         &self,
         adapter_id: &str,
     ) -> Result<ChannelSnapshot> {
+        anyhow::ensure!(self.deps.team_identity.is_none(), "team.actor.required");
         self.set_channel_enabled_by_adapter_id(adapter_id, true)
             .await
     }
@@ -460,6 +489,7 @@ impl ChannelService {
         &self,
         adapter_id: &str,
     ) -> Result<ChannelSnapshot> {
+        anyhow::ensure!(self.deps.team_identity.is_none(), "team.actor.required");
         self.set_channel_enabled_by_adapter_id(adapter_id, false)
             .await
     }

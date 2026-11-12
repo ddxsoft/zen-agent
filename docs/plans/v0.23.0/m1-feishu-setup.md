@@ -115,3 +115,8 @@ zen --endpoint https://zen.example.com auth logout
 logout 先清除本地凭据，再在十秒内尝试服务端撤销。若服务端不可达，结果会说明本地已清除、撤销未确认，原 token 可能仍有效至到期；需要联系管理员处理。认证失败后按同一地址运行 auth login，再手动重试或重连 TUI。退出影响后续请求；不会主动中断已经建立的流。
 
 T3.2 的集中本地 fixture 证明客户端认证行为；真实飞书授权、系统 keyring 与 HTTPS 部署联调仍留待最终验收。团队业务入口继续受 T4/T5 开放门约束。
+
+
+T4.1 已收口部分资源入口：Session/Task 与保留产物按当前用户授权；Admin 无权读取他人私有内容，Provider 模型切换及通道启停要求当前 Admin。Memory/History/Knowledge、执行与审批尚待后续任务，不能据此开放生产团队数据。
+
+团队模式关闭旧 mobile OIDC 与 HTTP 挂载。若保留已配置的 mobile_http 段，仅使用 access_database_path 指向的既有数据库读取历史资源；旧 identity/member/bindings 文件和旧监听端口不启用。使用 Zen token 访问统一团队 HTTP 服务的 `/api/v1/team/artifacts/:id`、`/api/v1/team/outputs/:id`、`/api/v1/team/document_exports/:id` 及其 `/pdf`、`/pages/:page` 下载路径。无可信 UserId 归属的记录保持不可访问；不从旧 hash 自动认领。

@@ -211,6 +211,14 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
         RuntimeArchitecture::revoke_remembered_approval(self, remembered_approval_id).await
     }
 
+    async fn cancel_task_for_owner(
+        &self,
+        owner: zen_agent_domain::UserId,
+        task_id: String,
+        note: String,
+    ) -> anyhow::Result<TaskRuntimeSnapshot> {
+        RuntimeArchitecture::cancel_task_for_owner(self, owner, task_id, note).await
+    }
     async fn cancel_task(
         &self,
         task_id: String,

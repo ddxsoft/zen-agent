@@ -17,7 +17,10 @@ fn phase(p: DocumentExportPhase) -> &'static str {
         DocumentExportPhase::Interrupted => "interrupted",
     }
 }
-fn record(row: &sqlx::sqlite::SqliteRow, owner: &OwnerKey) -> AccessResult<DocumentExportRecord> {
+pub(super) fn record(
+    row: &sqlx::sqlite::SqliteRow,
+    owner: &OwnerKey,
+) -> AccessResult<DocumentExportRecord> {
     let r: DocumentExportRecord = decode(row.get("body"))?;
     if &r.owner != owner
         || row.get::<&str, _>("export_id") != r.export_id

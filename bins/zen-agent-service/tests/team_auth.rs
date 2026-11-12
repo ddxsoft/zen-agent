@@ -547,6 +547,15 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
         runtime_path.to_string_lossy().replace('\\', "/")
     );
     let pool = sqlx::SqlitePool::connect(&url).await?;
+    let admin = TeamUser {
+        user_id: UserId(uuid::Uuid::new_v4()),
+        display_name: "Admin".into(),
+        org_role: OrgRole::Admin,
+        enabled: true,
+    };
+    store.create_user(&admin).await?;
+    let admin_token = format!("zen_{}", "b".repeat(64));
+    sqlx::query("INSERT INTO team_api_tokens(token_hash,user_id,label,device_kind,expires_at) VALUES(?,?,'admin','cli',9999999999)").bind(zen_agent_app::team_auth::credential_hash(&admin_token)).bind(admin.user_id.0.to_string()).execute(&pool).await?;
     let token = format!("zen_{}", "a".repeat(64));
     let hash = zen_agent_app::team_auth::credential_hash(&token);
     sqlx::query("INSERT INTO team_api_tokens(token_hash,user_id,label,device_kind,expires_at) VALUES(?,?,'network','cli',9999999999)").bind(&hash).bind(user.user_id.0.to_string()).execute(&pool).await?;
@@ -707,10 +716,126 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
     request
         .metadata_mut()
         .insert("authorization", format!("Bearer {token}").parse()?);
+    assert!(session
+        .list_sessions(request)
+        .await?
+        .into_inner()
+        .items
+        .is_empty());
+    fn authenticated<T>(value: T, token: &str) -> tonic::Request<T> {
+        let mut request = tonic::Request::new(value);
+        request
+            .metadata_mut()
+            .insert("authorization", format!("Bearer {token}").parse().unwrap());
+        request
+    }
+    let mut providers =
+        zen_agent_proto::control::provider_control_client::ProviderControlClient::new(
+            channel.clone(),
+        );
+    let mut channels = zen_agent_proto::control::channel_control_client::ChannelControlClient::new(
+        channel.clone(),
+    );
     assert_eq!(
-        session.list_sessions(request).await.unwrap_err().code(),
+        providers
+            .switch_model(authenticated(
+                zen_agent_proto::control::SwitchModelRequest {
+                    model: "stub".into()
+                },
+                &token
+            ))
+            .await
+            .unwrap_err()
+            .code(),
         tonic::Code::PermissionDenied
     );
+    providers
+        .switch_model(authenticated(
+            zen_agent_proto::control::SwitchModelRequest {
+                model: "stub".into(),
+            },
+            &admin_token,
+        ))
+        .await?;
+    assert_eq!(
+        channels
+            .set_channel_enabled(authenticated(
+                zen_agent_proto::control::SetChannelEnabledRequest {
+                    adapter_id: "feishu.default".into(),
+                    enabled: false
+                },
+                &token
+            ))
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::PermissionDenied
+    );
+    channels
+        .set_channel_enabled(authenticated(
+            zen_agent_proto::control::SetChannelEnabledRequest {
+                adapter_id: "feishu.default".into(),
+                enabled: false,
+            },
+            &admin_token,
+        ))
+        .await?;
+    // Owner-scoped Start/Get/Watch are checked on the real server too.
+    let own = session
+        .start_session(authenticated(
+            zen_agent_proto::control::StartSessionRequest::default(),
+            &token,
+        ))
+        .await?
+        .into_inner();
+    session
+        .get_session(authenticated(
+            zen_agent_proto::control::GetSessionRequest {
+                session_id: own.session_id.clone(),
+            },
+            &token,
+        ))
+        .await?;
+    assert_eq!(
+        session
+            .get_session(authenticated(
+                zen_agent_proto::control::GetSessionRequest {
+                    session_id: own.session_id.clone()
+                },
+                &admin_token
+            ))
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::NotFound
+    );
+    assert_eq!(
+        session
+            .watch_session_events(authenticated(
+                zen_agent_proto::control::WatchSessionEventsRequest {
+                    session_id: own.session_id.clone(),
+                    ..Default::default()
+                },
+                &admin_token
+            ))
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::NotFound
+    );
+    let mut events = session
+        .watch_session_events(authenticated(
+            zen_agent_proto::control::WatchSessionEventsRequest {
+                session_id: own.session_id,
+                ..Default::default()
+            },
+            &token,
+        ))
+        .await?
+        .into_inner();
+    assert!(events.message().await?.is_some());
+    drop(events);
+
     let mut bridged = make_request();
     bridged.metadata_mut().remove("authorization");
     bridged.metadata_mut().insert(
@@ -766,5 +891,116 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
     let _ = stop.send(());
     task.await??;
     pool.close().await;
+    Ok(())
+}
+
+mod mobile_common;
+#[tokio::test]
+async fn retained_http_requires_team_identity_even_for_valid_legacy_oidc() -> Result<()> {
+    use zen_agent_ports::mobile_access::IdentityVerifierPort;
+    let legacy = mobile_common::Fixture::new(false, false).await?;
+    let oidc: zen_agent_adapters::mobile_access::oidc::OidcConfig = serde_json::from_slice(
+        &std::fs::read(legacy.layout.profile_dir.join("identity.json"))?,
+    )?;
+    let verifier = zen_agent_adapters::mobile_access::oidc::OidcVerifier::new(oidc)?;
+    verifier.verify_bearer(&legacy.token).await?;
+    let runtime_path = legacy.layout.profile_dir.join("team-http.db");
+    let url = format!("sqlite://{}", runtime_path.display()).replace('\\', "/");
+    let store = Arc::new(SqliteRuntimeStateStore::connect(&url).await?);
+    let pool = sqlx::SqlitePool::connect(&url).await?;
+    let access_path = legacy.layout.profile_dir.join("retained.db");
+    let access = Arc::new(
+        zen_agent_adapters::mobile_access::sqlite::SqliteAccessStore::connect(&access_path).await?,
+    );
+    let access_pool = sqlx::SqlitePool::connect(
+        &format!("sqlite://{}", access_path.display()).replace('\\', "/"),
+    )
+    .await?;
+    let mut tokens = Vec::new();
+    for (name, role) in [
+        ("A", OrgRole::Member),
+        ("B", OrgRole::Member),
+        ("Admin", OrgRole::Admin),
+    ] {
+        let user = TeamUser {
+            user_id: UserId(uuid::Uuid::new_v4()),
+            display_name: name.into(),
+            org_role: role,
+            enabled: true,
+        };
+        store.create_user(&user).await?;
+        let token = format!(
+            "zen_{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        sqlx::query("INSERT INTO team_api_tokens(token_hash,user_id,label,device_kind,expires_at) VALUES(?,?,'http','cli',9999999999)").bind(zen_agent_app::team_auth::credential_hash(&token)).bind(user.user_id.0.to_string()).execute(&pool).await?;
+        tokens.push((user.user_id, format!("Bearer {token}")));
+    }
+    let artifact = zen_agent_domain::mobile_access::Artifact {
+        id: "known-id".into(),
+        owner: legacy.principal().owner,
+        source_result_id: "receipt".into(),
+        binding_id: "fixture".into(),
+        title: None,
+        content: zen_agent_domain::mobile_access::VerifiedToolResult {
+            payload: serde_json::json!({"private":"B"}),
+            schema_digest: "digest".into(),
+            binding_revision: "1".into(),
+            mcp_bytes: 1,
+            executor_bytes: 1,
+        },
+        input_digest: "input".into(),
+        created_at: time::OffsetDateTime::now_utc(),
+    };
+    use sha2::Digest;
+    let hash = format!(
+        "{:x}",
+        sha2::Sha256::digest(serde_json::to_vec(&artifact.owner)?)
+    );
+    sqlx::query("INSERT INTO artifacts(owner,id,source_result_id,kind,body,user_id) VALUES(?,?,?,'fixture',?,?)").bind(hash).bind(&artifact.id).bind(&artifact.source_result_id).bind(serde_json::to_string(&artifact)?).bind(tokens[1].0.0.to_string()).execute(&access_pool).await?;
+    let auth = Arc::new(TeamAuthService::new(store.clone(), store.clone(), None).await?);
+    let router = zen_agent_service::team_auth::router(
+        zen_agent_service::team_auth::TeamIngress::new(auth, "https://zen.example", None)?
+            .with_resources(store, access),
+    );
+    for (index, (_, token)) in tokens.iter().enumerate() {
+        let response = http_request(
+            router.clone(),
+            "GET",
+            "/api/v1/team/artifacts/known-id",
+            "",
+            &[("authorization", token)],
+        )
+        .await;
+        assert_eq!(response.status(), if index == 1 { 200 } else { 404 });
+        let body = json_response(response).await;
+        if index == 1 {
+            assert!(body.get("owner").is_none());
+            assert_eq!(body["content"]["payload"]["private"], "B");
+        } else {
+            assert_eq!(body, serde_json::json!({"error":"resource_not_found"}));
+        }
+    }
+    for path in [
+        "/api/v1/team/artifacts/known-id",
+        "/api/v1/team/document_exports/known-id/pdf",
+        "/api/v1/artifacts/known-id",
+    ] {
+        assert_eq!(
+            http_request(
+                router.clone(),
+                "GET",
+                path,
+                "",
+                &[("authorization", &format!("Bearer {}", legacy.token))]
+            )
+            .await
+            .status(),
+            401
+        );
+    }
+    pool.close().await;
+    access_pool.close().await;
     Ok(())
 }

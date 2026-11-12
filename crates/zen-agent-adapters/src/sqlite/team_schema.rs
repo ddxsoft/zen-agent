@@ -5,6 +5,12 @@ use sqlx::SqlitePool;
 /// startup upgrades stay re-entrant and never reorder the M0 approval fencing.
 pub async fn apply_team_schema(pool: &SqlitePool) -> Result<()> {
     sqlx::query(
+        "CREATE INDEX IF NOT EXISTS sessions_owner_page ON sessions(owner_id,session_id DESC)",
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
         r#"
         CREATE TABLE IF NOT EXISTS team_users (
             user_id TEXT PRIMARY KEY,

@@ -73,6 +73,12 @@ pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
         adapter_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<ChannelTraceListItemSnapshot>>;
+    async fn set_channel_enabled_for_actor(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        adapter_id: &str,
+        enabled: bool,
+    ) -> Result<ChannelSnapshot>;
     async fn enable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot>;
     async fn disable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot>;
     async fn test_channel_transport(
@@ -324,6 +330,17 @@ impl<'a> ChannelAppService<'a> {
         limit: usize,
     ) -> Result<Vec<ChannelTraceListItemSnapshot>> {
         self.runtime.list_channel_traces(adapter_id, limit).await
+    }
+
+    pub async fn set_channel_enabled_for_actor(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        adapter_id: &str,
+        enabled: bool,
+    ) -> Result<ChannelSnapshot> {
+        self.runtime
+            .set_channel_enabled_for_actor(actor, adapter_id, enabled)
+            .await
     }
 
     pub async fn enable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot> {

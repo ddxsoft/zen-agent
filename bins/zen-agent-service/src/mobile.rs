@@ -75,7 +75,9 @@ fn identity_config(path: &Path) -> Result<OidcConfig> {
 }
 impl PreparedMobile {
     pub(crate) fn load(config: &ResolvedServiceConfig) -> Result<Option<Self>> {
-        anyhow::ensure!(!(crate::team_auth::team_mode(config)? && config.mobile_http.is_some()),"team.mobile.legacy_auth_closed");
+        if crate::team_auth::team_mode(config)? {
+            return Ok(None);
+        }
         let Some(c) = &config.mobile_http else {
             return Ok(None);
         };
@@ -120,6 +122,9 @@ impl ServiceComposition {
     pub(crate) async fn prepare_access_store(
         config: &ResolvedServiceConfig,
     ) -> Result<Option<Arc<SqliteAccessStore>>> {
+        if crate::team_auth::team_mode(config)? {
+            return Ok(None);
+        }
         if let Some(c) = &config.mobile_http {
             if let Some(parent) = c.access_database_path.parent() {
                 std::fs::create_dir_all(parent)?;
@@ -150,6 +155,9 @@ impl ServiceComposition {
             cleanup: None,
             _profile_owner: profile_owner,
         };
+        if crate::team_auth::team_mode(config)? {
+            return Ok(result);
+        }
         if let Some(c) = &config.mobile_http {
             let setup = result
                 .grpc

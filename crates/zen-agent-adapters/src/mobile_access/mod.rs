@@ -9,3 +9,5 @@ pub mod sqlite;
 
 mod document_exports;
 mod outputs;
+
+mod team_resources;

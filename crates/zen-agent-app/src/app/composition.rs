@@ -204,6 +204,7 @@ pub(crate) type McpPkceCallbackSessionStore =
 
 #[derive(Clone, Default)]
 pub(crate) struct RuntimeOptions {
+    pub team_enforced: bool,
     pub team_feishu: Option<zen_agent_core::FeishuProfileConfig>,
     pub prompt_guard: Option<Arc<dyn zen_agent_ports::PromptGuardPort>>,
     pub result_admission: Option<crate::mobile_access::dispatch::ResultAdmissionConfig>,
@@ -705,6 +706,11 @@ impl RuntimeServices {
                 handles.autonomy.clone(),
             ));
         let channel = Arc::new(ChannelService::new(ChannelServiceDeps {
+            team_identity: if options.team_enforced || options.team_feishu.is_some() {
+                options.sqlite_runtime_state_store.clone()
+            } else {
+                None
+            },
             team_feishu: options.team_feishu.clone(),
             gateway_bindings: handles.gateway_bindings.clone(),
             channels: handles.channels.clone(),
@@ -1360,6 +1366,18 @@ impl RuntimeArchitecture {
         self.services
             .channel
             .list_channel_traces(adapter_id, limit)
+            .await
+    }
+
+    pub(crate) async fn set_channel_enabled_for_actor(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        adapter_id: &str,
+        enabled: bool,
+    ) -> anyhow::Result<ChannelSnapshot> {
+        self.services
+            .channel
+            .set_channel_enabled_for_actor(actor, adapter_id, enabled)
             .await
     }
 
@@ -3996,6 +4014,17 @@ impl RuntimeArchitecture {
             .await
     }
 
+    pub(crate) async fn cancel_task_for_owner(
+        &self,
+        owner: zen_agent_domain::UserId,
+        task_id: String,
+        note: String,
+    ) -> anyhow::Result<TaskRuntimeSnapshot> {
+        self.services
+            .task
+            .cancel_task_for_owner(owner, task_id, note)
+            .await
+    }
     pub(crate) async fn cancel_task(
         &self,
         task_id: String,

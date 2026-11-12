@@ -139,6 +139,12 @@ pub(crate) trait TaskAppRuntimePort: Sync {
 
     async fn revoke_remembered_approval(&self, remembered_approval_id: String) -> Result<bool>;
 
+    async fn cancel_task_for_owner(
+        &self,
+        owner: zen_agent_domain::UserId,
+        task_id: String,
+        note: String,
+    ) -> Result<TaskRuntimeSnapshot>;
     async fn cancel_task(&self, task_id: String, note: String) -> Result<TaskRuntimeSnapshot>;
 
     async fn resolve_approval_response(
@@ -459,6 +465,16 @@ where
             .await
     }
 
+    pub async fn cancel_task_for_owner(
+        &self,
+        owner: zen_agent_domain::UserId,
+        task_id: String,
+        note: String,
+    ) -> Result<TaskRuntimeSnapshot> {
+        self.runtime
+            .cancel_task_for_owner(owner, task_id, note)
+            .await
+    }
     pub async fn cancel_task(&self, task_id: String, note: String) -> Result<TaskRuntimeSnapshot> {
         self.runtime.cancel_task(task_id, note).await
     }

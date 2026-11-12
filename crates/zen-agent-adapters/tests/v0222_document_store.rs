@@ -205,7 +205,7 @@ async fn stage_facts_require_terminal_update_and_cannot_regress_verified_pdf() {
 
 #[tokio::test]
 async fn schema_zero_one_two_upgrade_three_reopens_and_future_refuses() {
-    for version in 0..=4 {
+    for version in 0..=5 {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("access.sqlite3");
         std::fs::File::create(&path).unwrap();
@@ -229,15 +229,15 @@ async fn schema_zero_one_two_upgrade_three_reopens_and_future_refuses() {
             let s = SqliteAccessStore::connect(&path).await.unwrap();
             s.close().await;
             let p = pool(&directory).await;
-            if version == 4 {
-                p.execute("PRAGMA user_version=4").await.unwrap();
+            if version == 5 {
+                p.execute("PRAGMA user_version=5").await.unwrap();
             }
             p.close().await;
         } else {
             p.close().await;
         }
         let result = SqliteAccessStore::connect(&path).await;
-        if version == 4 {
+        if version == 5 {
             assert_eq!(result.err().unwrap().code, "unsupported_access_schema");
         } else {
             result.unwrap().close().await;
@@ -247,7 +247,7 @@ async fn schema_zero_one_two_upgrade_three_reopens_and_future_refuses() {
                     .fetch_one(&p)
                     .await
                     .unwrap(),
-                3
+                4
             );
             assert_eq!(
                 sqlx::query_scalar::<_, i64>("SELECT count(*) FROM document_exports")

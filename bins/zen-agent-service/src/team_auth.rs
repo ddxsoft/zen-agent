@@ -59,6 +59,10 @@ pub struct TeamIngress {
     origin: String,
     grpc_authority: String,
     bridge_ref: Option<String>,
+    resources: Option<(
+        Arc<SqliteRuntimeStateStore>,
+        Arc<zen_agent_adapters::mobile_access::sqlite::SqliteAccessStore>,
+    )>,
 }
 impl TeamIngress {
     pub fn new(
@@ -86,7 +90,16 @@ impl TeamIngress {
             origin,
             grpc_authority: String::new(),
             bridge_ref,
+            resources: None,
         })
+    }
+    pub fn with_resources(
+        mut self,
+        runtime: Arc<SqliteRuntimeStateStore>,
+        access: Arc<zen_agent_adapters::mobile_access::sqlite::SqliteAccessStore>,
+    ) -> Self {
+        self.resources = Some((runtime, access));
+        self
     }
     pub async fn from_config(
         config: &ResolvedServiceConfig,
@@ -100,6 +113,7 @@ impl TeamIngress {
                 origin: String::new(),
                 grpc_authority: String::new(),
                 bridge_ref: None,
+                resources: None,
             });
         }
         let mut provider: Option<Arc<dyn IdentityProviderPort>> = None;
@@ -123,8 +137,8 @@ impl TeamIngress {
             }
         }
         let store = Arc::new(store);
-        let auth = Arc::new(TeamAuthService::new(store.clone(), store, provider).await?);
-        Self::new(
+        let auth = Arc::new(TeamAuthService::new(store.clone(), store.clone(), provider).await?);
+        let mut ingress = Self::new(
             auth,
             &origin,
             config
@@ -132,7 +146,21 @@ impl TeamIngress {
                 .as_ref()
                 .map(|a| a.channel_bridge_secret_ref.clone())
                 .filter(|s| !s.is_empty()),
-        )
+        )?;
+        if let Some(mobile) = &config.mobile_http {
+            // Only the retained database path is used: never load identity/member/binding files.
+            if mobile.access_database_path.is_file() {
+                let access = Arc::new(
+                    zen_agent_adapters::mobile_access::sqlite::SqliteAccessStore::connect(
+                        &mobile.access_database_path,
+                    )
+                    .await?,
+                );
+                access.backfill_team_ownership(&store).await?;
+                ingress.resources = Some((store, access));
+            }
+        }
+        Ok(ingress)
     }
     pub fn with_grpc_authority(mut self, authority: String) -> Self {
         self.grpc_authority = authority;
@@ -189,7 +217,22 @@ impl TeamIngress {
             .authenticate(token, ExecutionOrigin::RemoteHttp)
             .await
             .map_err(|_| tonic::Status::unauthenticated("invalid_token"))?;
-        if ![WHO, REVOKE].contains(&path) {
+        let scoped = matches!(
+            path,
+            "/zenagent.control.v1.SessionControl/StartSession"
+                | "/zenagent.control.v1.SessionControl/GetSession"
+                | "/zenagent.control.v1.SessionControl/ListSessions"
+                | "/zenagent.control.v1.SessionControl/ValidateSessionResourcePath"
+                | "/zenagent.control.v1.SessionControl/GetSessionTranscript"
+                | "/zenagent.control.v1.SessionControl/WatchSessionEvents"
+                | "/zenagent.control.v1.TaskControl/GetTask"
+                | "/zenagent.control.v1.TaskControl/ListTasks"
+                | "/zenagent.control.v1.TaskControl/CancelTask"
+                | "/zenagent.control.v1.ProviderControl/SwitchModel"
+                | "/zenagent.control.v1.ProviderControl/SwitchProviderProfile"
+                | "/zenagent.control.v1.ChannelControl/SetChannelEnabled"
+        );
+        if ![WHO, REVOKE].contains(&path) && !scoped {
             return Err(tonic::Status::permission_denied("team.migration_required"));
         }
         Ok(Some(actor))
@@ -327,6 +370,12 @@ pub fn router(ingress: TeamIngress) -> Router {
         .route("/auth/device", get(confirm_page).post(confirm))
         .route("/auth/feishu/callback", get(callback))
         .route("/api/v1/me", get(me))
+        .route("/api/v1/team/:kind/:id", get(stored_resource))
+        .route("/api/v1/team/document_exports/:id/pdf", get(document_pdf))
+        .route(
+            "/api/v1/team/document_exports/:id/pages/:page",
+            get(document_page),
+        )
         .route("/auth/token/revoke", post(revoke))
         .route("/health/live", get(|| async { Json(json!({"live":true})) }))
         .route(
@@ -468,7 +517,9 @@ async fn confirm(
     // before any state is bound or any provider redirect happens.
     if input.authorize.as_deref() != Some("1") {
         return match auth.device_summary(&input.user_code).await {
-            Ok(summary) => Html(consent_page(&input.user_code, &input.csrf, &summary)).into_response(),
+            Ok(summary) => {
+                Html(consent_page(&input.user_code, &input.csrf, &summary)).into_response()
+            }
             Err(_) => failure(StatusCode::BAD_REQUEST, "invalid_login"),
         };
     }
@@ -495,11 +546,7 @@ fn escape_html(value: &str) -> String {
     }
     out
 }
-fn consent_page(
-    code: &str,
-    csrf: &str,
-    summary: &zen_agent_ports::LoginRequestSummary,
-) -> String {
+fn consent_page(code: &str, csrf: &str, summary: &zen_agent_ports::LoginRequestSummary) -> String {
     format!(
         "<!doctype html><html lang=zh><meta charset=utf-8><title>确认授权设备</title>\
          <h1>确认授权设备</h1><p>设备类型：{kind}</p><p>设备标签：{label}</p>\
@@ -630,4 +677,87 @@ impl team_auth_control_server::TeamAuthControl for TeamIngress {
             .map_err(|_| tonic::Status::unauthenticated("invalid_token"))?;
         Ok(tonic::Response::new(RevokeCurrentTokenReply {}))
     }
+}
+
+async fn stored_resource(
+    State(ingress): State<TeamIngress>,
+    axum::Extension(actor): axum::Extension<ActorContext>,
+    axum::extract::Path((kind, id)): axum::extract::Path<(String, String)>,
+) -> Response {
+    use zen_agent_ports::mobile_access::TeamStoredResourceKind as Kind;
+    let kind = match kind.as_str() {
+        "artifacts" => Kind::Artifact,
+        "outputs" => Kind::Output,
+        "document_exports" => Kind::DocumentExport,
+        _ => return failure(StatusCode::NOT_FOUND, "resource_not_found"),
+    };
+    let Some((runtime, access)) = ingress.resources else {
+        return failure(StatusCode::NOT_FOUND, "resource_not_found");
+    };
+    match zen_agent_app::team_resources::TeamResourceService::new(runtime)
+        .stored_resource(&actor, access.as_ref(), kind, &id)
+        .await
+    {
+        Ok(Some(value)) => Json(value).into_response(),
+        Ok(None) => failure(StatusCode::NOT_FOUND, "resource_not_found"),
+        Err(_) => failure(StatusCode::NOT_FOUND, "resource_not_found"),
+    }
+}
+async fn download(
+    ingress: TeamIngress,
+    actor: ActorContext,
+    id: String,
+    kind: zen_agent_domain::document_delivery::DocumentBlobKind,
+    page: u16,
+) -> Response {
+    let Some((runtime, access)) = ingress.resources else {
+        return failure(StatusCode::NOT_FOUND, "resource_not_found");
+    };
+    let mime = if page == 0 {
+        "application/pdf"
+    } else {
+        "image/png"
+    };
+    match zen_agent_app::team_resources::TeamResourceService::new(runtime)
+        .document_blob(&actor, access.as_ref(), &id, kind, page)
+        .await
+    {
+        Ok(bytes) => (
+            [
+                ("content-type", mime),
+                ("content-disposition", "attachment"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => failure(StatusCode::NOT_FOUND, "resource_not_found"),
+    }
+}
+async fn document_pdf(
+    State(ingress): State<TeamIngress>,
+    axum::Extension(actor): axum::Extension<ActorContext>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    download(
+        ingress,
+        actor,
+        id,
+        zen_agent_domain::document_delivery::DocumentBlobKind::Pdf,
+        0,
+    )
+    .await
+}
+async fn document_page(
+    State(ingress): State<TeamIngress>,
+    axum::Extension(actor): axum::Extension<ActorContext>,
+    axum::extract::Path((id, page)): axum::extract::Path<(String, u16)>,
+) -> Response {
+    download(
+        ingress,
+        actor,
+        id,
+        zen_agent_domain::document_delivery::DocumentBlobKind::PagePng,
+        page,
+    )
+    .await
 }

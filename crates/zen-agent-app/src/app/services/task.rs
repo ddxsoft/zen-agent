@@ -2245,13 +2245,28 @@ impl TaskService {
         task_id: String,
         note: String,
     ) -> Result<TaskRuntimeSnapshot> {
+        self.cancel_task_scoped(None, task_id, note).await
+    }
+    pub(crate) async fn cancel_task_for_owner(
+        &self,
+        owner: zen_agent_domain::UserId,
+        task_id: String,
+        note: String,
+    ) -> Result<TaskRuntimeSnapshot> {
+        self.cancel_task_scoped(Some(owner), task_id, note).await
+    }
+    async fn cancel_task_scoped(
+        &self,
+        owner: Option<zen_agent_domain::UserId>,
+        task_id: String,
+        note: String,
+    ) -> Result<TaskRuntimeSnapshot> {
         let task_id = TaskId(Uuid::parse_str(&task_id)?);
-        let task = self
-            .deps
-            .tasks
-            .get_task(&task_id)
-            .await?
-            .ok_or_else(|| anyhow!("task not found"))?;
+        let task = match owner.as_ref() {
+            Some(owner) => self.deps.tasks.get_task_for_owner(owner, &task_id).await?,
+            None => self.deps.tasks.get_task(&task_id).await?,
+        }
+        .ok_or_else(|| anyhow!("team.resource.not_found"))?;
         let session_id = task.session_id.clone();
         let mut next_sequence_no = self.deps.journal.list(&session_id).await?.len() as i64 + 1;
 
@@ -2314,7 +2329,8 @@ impl TaskService {
         }
 
         let canceled = self
-            .transition_record_and_runtime_event(
+            .transition_record_and_runtime_event_scoped(
+                owner.as_ref(),
                 &session_id,
                 task,
                 TaskLifecycleState::Canceled,
@@ -3224,6 +3240,16 @@ impl TaskService {
         next: TaskLifecycleState,
         reason: &str,
     ) -> Result<TaskRecord> {
+        self.transition_record_scoped(None, task, next, reason)
+            .await
+    }
+    async fn transition_record_scoped(
+        &self,
+        owner: Option<&zen_agent_domain::UserId>,
+        task: TaskRecord,
+        next: TaskLifecycleState,
+        reason: &str,
+    ) -> Result<TaskRecord> {
         if !task.lifecycle_state.can_transition_to(next.clone()) {
             return Err(anyhow!("invalid task transition"));
         }
@@ -3232,7 +3258,15 @@ impl TaskService {
         let mut updated = task;
         updated.lifecycle_state = next.clone();
         updated.updated_at = OffsetDateTime::now_utc();
-        let updated = self.deps.tasks.update_task(updated).await?;
+        let updated = match owner {
+            Some(owner) => {
+                self.deps
+                    .tasks
+                    .update_task_for_owner(owner, updated)
+                    .await?
+            }
+            None => self.deps.tasks.update_task(updated).await?,
+        };
         let sequence_no = self
             .deps
             .task_events
@@ -3305,8 +3339,29 @@ impl TaskService {
         reason: &str,
         next_sequence_no: &mut i64,
     ) -> Result<TaskRecord> {
+        self.transition_record_and_runtime_event_scoped(
+            None,
+            session_id,
+            task,
+            next,
+            reason,
+            next_sequence_no,
+        )
+        .await
+    }
+    async fn transition_record_and_runtime_event_scoped(
+        &self,
+        owner: Option<&zen_agent_domain::UserId>,
+        session_id: &zen_agent_domain::SessionId,
+        task: TaskRecord,
+        next: TaskLifecycleState,
+        reason: &str,
+        next_sequence_no: &mut i64,
+    ) -> Result<TaskRecord> {
         let previous = task.lifecycle_state.as_str().to_owned();
-        let updated = self.transition_record(task, next, reason).await?;
+        let updated = self
+            .transition_record_scoped(owner, task, next, reason)
+            .await?;
         self.deps
             .journal
             .append(

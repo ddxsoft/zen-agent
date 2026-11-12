@@ -47,6 +47,16 @@ pub struct SkillTurnEvidencePage {
 
 #[async_trait]
 pub trait RuntimeEventStorePort: Send + Sync {
+    async fn list_session_events_for_owner(
+        &self,
+        _owner: &zen_agent_domain::UserId,
+        _session: &SessionId,
+        _after: i64,
+        _limit: usize,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        anyhow::bail!("team.scope.unavailable")
+    }
+
     async fn get_latest_submitted_skill_turn(
         &self,
         _session_id: &SessionId,

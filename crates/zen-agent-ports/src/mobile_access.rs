@@ -143,3 +143,31 @@ pub trait AccessStorePort: Send + Sync {
         limit: usize,
     ) -> AccessResult<usize>;
 }
+
+/// Read-only bridge for retained data. The old OIDC tuple is never a credential here.
+#[derive(Clone, Copy)]
+pub enum TeamStoredResourceKind {
+    Artifact,
+    Output,
+    DocumentExport,
+}
+pub struct TeamStoredResource {
+    pub session_id: Option<zen_agent_domain::SessionId>,
+    pub payload: Value,
+}
+#[async_trait]
+pub trait TeamAccessStorePort: Send + Sync {
+    async fn team_resource(
+        &self,
+        owner: &zen_agent_domain::UserId,
+        kind: TeamStoredResourceKind,
+        id: &str,
+    ) -> AccessResult<Option<TeamStoredResource>>;
+    async fn team_document_blob(
+        &self,
+        owner: &zen_agent_domain::UserId,
+        id: &str,
+        kind: zen_agent_domain::document_delivery::DocumentBlobKind,
+        page: u16,
+    ) -> AccessResult<Vec<u8>>;
+}

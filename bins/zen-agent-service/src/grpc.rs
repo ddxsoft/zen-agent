@@ -739,6 +739,44 @@ impl ProviderCheckRunner for AnthropicProviderCheckRunner {
 }
 
 impl ControlPlaneGrpc {
+    fn resource_actor<T>(
+        &self,
+        request: &tonic::Request<T>,
+    ) -> Result<Option<zen_agent_domain::ActorContext>, tonic::Status> {
+        if !self.team_ingress.team_enforced() {
+            return Ok(None);
+        }
+        request
+            .extensions()
+            .get::<zen_agent_domain::ActorContext>()
+            .cloned()
+            .map(Some)
+            .ok_or_else(|| tonic::Status::unauthenticated("invalid_token"))
+    }
+    fn team_resources(
+        &self,
+    ) -> zen_agent_app::team_resources::TeamResourceService<SqliteRuntimeStateStore> {
+        zen_agent_app::team_resources::TeamResourceService::new(Arc::new(
+            self.provider_profiles.clone(),
+        ))
+    }
+    async fn require_resource_session(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        id: &str,
+    ) -> Result<(), tonic::Status> {
+        let id = zen_agent_domain::SessionId(
+            uuid::Uuid::parse_str(id)
+                .map_err(|_| tonic::Status::not_found("resource not found"))?,
+        );
+        self.team_resources()
+            .get_session(actor, &id)
+            .await
+            .map_err(team_resource_error)?
+            .ok_or_else(|| tonic::Status::not_found("resource not found"))?;
+        Ok(())
+    }
+
     pub fn shared_app(&self) -> ZenAgentApp {
         self.app.clone()
     }
@@ -788,9 +826,13 @@ impl ControlPlaneGrpc {
             Arc<dyn ChatModelPort>,
         )>,
     ) -> Result<Self> {
-        let team_mode=crate::team_auth::team_mode(config)?;
-        let ownership_rows=SqliteRuntimeStateStore::prepare_session_ownership(&sqlite_database_path(&config.database_url)?,!team_mode).await?;
-        tracing::info!(ownership_rows,"local session ownership preparation");
+        let team_mode = crate::team_auth::team_mode(config)?;
+        let ownership_rows = SqliteRuntimeStateStore::prepare_session_ownership(
+            &sqlite_database_path(&config.database_url)?,
+            !team_mode,
+        )
+        .await?;
+        tracing::info!(ownership_rows, "local session ownership preparation");
         let mobile_setup = crate::mobile::PreparedMobile::load(config)?.map(Arc::new);
         let initial_status = config.chat_model.provider_status();
         let provider_profiles = match (&config.sandbox, &config.approval) {
@@ -815,7 +857,8 @@ impl ControlPlaneGrpc {
             }
             _ => anyhow::bail!("sandbox and approval profiles must be configured together"),
         };
-        let team_ingress=crate::team_auth::TeamIngress::from_config(config,provider_profiles.clone()).await?;
+        let team_ingress =
+            crate::team_auth::TeamIngress::from_config(config, provider_profiles.clone()).await?;
         seed_default_provider_profile(&provider_profiles, &initial_status).await?;
         seed_default_provider_trust_policy(&provider_profiles).await?;
         let provider_state = SwitchableChatModel::new(
@@ -998,6 +1041,7 @@ impl ControlPlaneGrpc {
             credential_pool.clone(),
         )?;
         let mut app_builder = RuntimeBuilder::sqlite_defaults()
+            .with_team_enforced(team_ingress.team_enforced())
             .with_database_url(&config.database_url)
             .with_sqlite_runtime_state_store(provider_profiles.clone())
             .with_workspace_root(config.workspace_root.clone())
@@ -2804,13 +2848,25 @@ impl ChannelControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<SetChannelEnabledRequest>,
     ) -> Result<tonic::Response<SetChannelEnabledReply>, tonic::Status> {
+        let actor = self.resource_actor(&request)?;
+        if let Some(actor) = &actor {
+            self.team_resources()
+                .require_admin(actor)
+                .await
+                .map_err(team_resource_error)?;
+        }
         self.app
             .channel()
             .ensure_builtin_channel_seeds()
             .await
             .map_err(map_app_service_error)?;
         let request = request.into_inner();
-        let channel = if request.enabled {
+        let channel = if let Some(actor) = actor {
+            self.app
+                .channel()
+                .set_channel_enabled_for_actor(&actor, &request.adapter_id, request.enabled)
+                .await
+        } else if request.enabled {
             self.app
                 .channel()
                 .enable_channel_by_adapter_id(&request.adapter_id)
@@ -4298,6 +4354,12 @@ impl ProviderControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<SwitchModelRequest>,
     ) -> Result<tonic::Response<SwitchModelReply>, tonic::Status> {
+        if let Some(actor) = self.resource_actor(&request)? {
+            self.team_resources()
+                .require_admin(&actor)
+                .await
+                .map_err(team_resource_error)?;
+        }
         let requested_model = request.into_inner().model;
         let current_profile = self
             .provider_profiles
@@ -4412,6 +4474,12 @@ impl ProviderControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<SwitchProviderProfileRequest>,
     ) -> Result<tonic::Response<SwitchProviderProfileReply>, tonic::Status> {
+        if let Some(actor) = self.resource_actor(&request)? {
+            self.team_resources()
+                .require_admin(&actor)
+                .await
+                .map_err(team_resource_error)?;
+        }
         let previous_profile_name = self
             .provider_profiles
             .get_active_provider_profile()
@@ -5001,7 +5069,34 @@ impl SessionControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<StartSessionRequest>,
     ) -> Result<tonic::Response<StartSessionReply>, tonic::Status> {
+        let actor = self.resource_actor(&request)?;
         let working_directory = request.into_inner().working_directory;
+        if let Some(actor) = actor {
+            let workspace = zen_agent_app::workspace::WorkspaceService::new(
+                Arc::new(self.provider_profiles.clone()),
+                self.workspace_root.clone(),
+            )
+            .map_err(team_resource_error)?;
+            let record = workspace
+                .create_session(
+                    &actor,
+                    None,
+                    (!working_directory.is_empty())
+                        .then(|| PathBuf::from(working_directory))
+                        .as_deref(),
+                )
+                .await
+                .map_err(team_resource_error)?;
+            return Ok(tonic::Response::new(StartSessionReply {
+                session_id: record.session_id.0.to_string(),
+                lifecycle_state: record.lifecycle_state.as_str().into(),
+                workspace_id: record.workspace_id,
+                runtime_event_count: 1,
+                last_event_type: "SessionStarted".into(),
+                authorization_root: record.authorization_root.to_string_lossy().into_owned(),
+                working_directory: record.working_directory.to_string_lossy().into_owned(),
+            }));
+        }
         let snapshot = self
             .app
             .session()
@@ -5029,6 +5124,10 @@ impl SessionControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<ValidateSessionResourcePathRequest>,
     ) -> Result<tonic::Response<ValidateSessionResourcePathReply>, tonic::Status> {
+        if let Some(actor) = self.resource_actor(&request)? {
+            self.require_resource_session(&actor, &request.get_ref().session_id)
+                .await?;
+        }
         let request = request.into_inner();
         let session = self
             .app
@@ -5063,6 +5162,10 @@ impl SessionControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<GetSessionRequest>,
     ) -> Result<tonic::Response<GetSessionReply>, tonic::Status> {
+        if let Some(actor) = self.resource_actor(&request)? {
+            self.require_resource_session(&actor, &request.get_ref().session_id)
+                .await?;
+        }
         let snapshot = self
             .app
             .session()
@@ -5095,15 +5198,59 @@ impl SessionControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<ListSessionsRequest>,
     ) -> Result<tonic::Response<ListSessionsReply>, tonic::Status> {
+        let actor = self.resource_actor(&request)?;
         let request = request.into_inner();
         let status_filter =
             (!request.status_filter.trim().is_empty()).then_some(request.status_filter);
-        let snapshot = self
-            .app
-            .session()
-            .list_sessions(request.limit as usize, status_filter)
-            .await
-            .map_err(map_app_service_error)?;
+        let snapshot = if let Some(actor) = actor {
+            let query = zen_agent_ports::SessionListQuery {
+                limit: request.limit as usize,
+                status_filter: status_filter
+                    .as_deref()
+                    .map(|v| match v.trim().to_ascii_uppercase().as_str() {
+                        "IDLE" => Ok(zen_agent_domain::SessionLifecycleState::Idle),
+                        "INTERRUPTED" => Ok(zen_agent_domain::SessionLifecycleState::Interrupted),
+                        _ => Err(tonic::Status::invalid_argument("invalid status")),
+                    })
+                    .transpose()?,
+            };
+            let records = self
+                .team_resources()
+                .list_sessions(&actor, query, None)
+                .await
+                .map_err(team_resource_error)?;
+            let mut items = Vec::with_capacity(records.len());
+            for record in records {
+                let snapshot = self
+                    .app
+                    .session()
+                    .get_session(record.session_id.0.to_string())
+                    .await
+                    .map_err(team_resource_error)?
+                    .ok_or_else(|| tonic::Status::not_found("resource not found"))?;
+                items.push(zen_agent_app::SessionListItemSnapshot {
+                    session_id: snapshot.session_id,
+                    lifecycle_state: snapshot.lifecycle_state,
+                    workspace_id: snapshot.workspace_id,
+                    runtime_event_count: snapshot.runtime_event_count,
+                    last_event_type: snapshot.last_event_type,
+                    last_activity_at: record
+                        .updated_at
+                        .format(&time::format_description::well_known::Rfc3339)
+                        .map_err(|_| tonic::Status::internal("resource unavailable"))?,
+                    title_summary: String::new(),
+                    authorization_root: snapshot.authorization_root,
+                    working_directory: snapshot.working_directory,
+                });
+            }
+            zen_agent_app::SessionListSnapshot { items }
+        } else {
+            self.app
+                .session()
+                .list_sessions(request.limit as usize, status_filter)
+                .await
+                .map_err(map_app_service_error)?
+        };
         Ok(tonic::Response::new(ListSessionsReply {
             items: snapshot
                 .items
@@ -5238,6 +5385,10 @@ impl SessionControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<GetSessionTranscriptRequest>,
     ) -> Result<tonic::Response<GetSessionTranscriptReply>, tonic::Status> {
+        if let Some(actor) = self.resource_actor(&request)? {
+            self.require_resource_session(&actor, &request.get_ref().session_id)
+                .await?;
+        }
         let snapshot = self
             .app
             .session()
@@ -5267,6 +5418,12 @@ impl SessionControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<WatchSessionEventsRequest>,
     ) -> Result<tonic::Response<Self::WatchSessionEventsStream>, tonic::Status> {
+        let actor = self.resource_actor(&request)?;
+        if let Some(actor) = &actor {
+            self.require_resource_session(actor, &request.get_ref().session_id)
+                .await?;
+        }
+        let resource_store = self.provider_profiles.clone();
         let request = request.into_inner();
         let session_id = request.session_id;
         let after_sequence_no = request.after_sequence_no as i64;
@@ -5316,6 +5473,28 @@ impl SessionControl for ControlPlaneGrpc {
             let mut caught_up_once = false;
 
             loop {
+                if let Some(actor) = &actor {
+                    let resources = zen_agent_app::team_resources::TeamResourceService::new(
+                        Arc::new(resource_store.clone()),
+                    );
+                    let id =
+                        zen_agent_domain::SessionId(match uuid::Uuid::parse_str(&session_id) {
+                            Ok(id) => id,
+                            Err(_) => return,
+                        });
+                    if !resources
+                        .get_session(actor, &id)
+                        .await
+                        .is_ok_and(|record| record.is_some())
+                    {
+                        let _ = tx
+                            .send(Err(tonic::Status::permission_denied(
+                                "resource not permitted",
+                            )))
+                            .await;
+                        return;
+                    }
+                }
                 let latest_sequence_no = match runner.get_session(session_id.clone()).await {
                     Ok(Some(session)) => session.runtime_event_count as u64,
                     Ok(None) => {
@@ -5329,10 +5508,41 @@ impl SessionControl for ControlPlaneGrpc {
                         return;
                     }
                 };
-                match runner
-                    .list_runtime_events_after_bounded(session_id.clone(), last_seen, replay_limit)
-                    .await
-                {
+                let events = if let Some(actor) = &actor {
+                    let resources = zen_agent_app::team_resources::TeamResourceService::new(
+                        Arc::new(resource_store.clone()),
+                    );
+                    let id = zen_agent_domain::SessionId(
+                        uuid::Uuid::parse_str(&session_id).expect("validated session"),
+                    );
+                    resources
+                        .events(actor, &id, last_seen, replay_limit)
+                        .await
+                        .and_then(|records| {
+                            records
+                                .into_iter()
+                                .map(|record| {
+                                    Ok(zen_agent_app::RuntimeEventDeltaSnapshot {
+                                        sequence_no: record.sequence_no,
+                                        event_kind: record.event_kind.as_str().into(),
+                                        payload_json: record.payload_json,
+                                        recorded_at: record.recorded_at.format(
+                                            &time::format_description::well_known::Rfc3339,
+                                        )?,
+                                    })
+                                })
+                                .collect()
+                        })
+                } else {
+                    runner
+                        .list_runtime_events_after_bounded(
+                            session_id.clone(),
+                            last_seen,
+                            replay_limit,
+                        )
+                        .await
+                };
+                match events {
                     Ok(events) => {
                         let had_events = !events.is_empty();
                         if !had_events {
@@ -5997,14 +6207,34 @@ impl TaskControl for ControlPlaneGrpc {
 
     async fn list_tasks(
         &self,
-        _request: tonic::Request<ListTasksRequest>,
+        request: tonic::Request<ListTasksRequest>,
     ) -> Result<tonic::Response<ListTasksReply>, tonic::Status> {
-        let tasks = self
-            .app
-            .task()
-            .list_tasks()
-            .await
-            .map_err(map_app_service_error)?;
+        let tasks = if let Some(actor) = self.resource_actor(&request)? {
+            let records = self
+                .team_resources()
+                .list_tasks(&actor, 100)
+                .await
+                .map_err(team_resource_error)?;
+            let mut snapshots = Vec::with_capacity(records.len());
+            for record in records {
+                if let Some(snapshot) = self
+                    .app
+                    .task()
+                    .get_task(record.task_id.0.to_string())
+                    .await
+                    .map_err(team_resource_error)?
+                {
+                    snapshots.push(snapshot);
+                }
+            }
+            snapshots
+        } else {
+            self.app
+                .task()
+                .list_tasks()
+                .await
+                .map_err(map_app_service_error)?
+        };
 
         Ok(tonic::Response::new(ListTasksReply {
             tasks: tasks.into_iter().map(map_task_snapshot).collect(),
@@ -6015,6 +6245,17 @@ impl TaskControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<GetTaskRequest>,
     ) -> Result<tonic::Response<GetTaskReply>, tonic::Status> {
+        if let Some(actor) = self.resource_actor(&request)? {
+            let id = zen_agent_domain::TaskId(
+                uuid::Uuid::parse_str(&request.get_ref().task_id)
+                    .map_err(|_| tonic::Status::not_found("resource not found"))?,
+            );
+            self.team_resources()
+                .get_task(&actor, &id)
+                .await
+                .map_err(team_resource_error)?
+                .ok_or_else(|| tonic::Status::not_found("resource not found"))?;
+        }
         let task = self
             .app
             .task()
@@ -6031,13 +6272,24 @@ impl TaskControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<CancelTaskRequest>,
     ) -> Result<tonic::Response<CancelTaskReply>, tonic::Status> {
+        let actor = self.resource_actor(&request)?;
         let request = request.into_inner();
-        let task = self
-            .app
-            .task()
-            .cancel_task(request.task_id, request.note)
-            .await
-            .map_err(map_task_control_error)?;
+        let task = if let Some(actor) = actor {
+            let id = zen_agent_domain::TaskId(
+                uuid::Uuid::parse_str(&request.task_id)
+                    .map_err(|_| tonic::Status::not_found("resource not found"))?,
+            );
+            self.team_resources()
+                .cancel_task(&actor, &self.app, &id, &request.note)
+                .await
+                .map_err(team_resource_error)?
+        } else {
+            self.app
+                .task()
+                .cancel_task(request.task_id, request.note)
+                .await
+                .map_err(map_task_control_error)?
+        };
 
         Ok(tonic::Response::new(CancelTaskReply {
             task: Some(map_task_snapshot(task)),
@@ -7407,7 +7659,10 @@ where
     )
     .await?;
     grpc.control_plane_listener = listener.local_addr()?;
-    grpc.team_ingress=grpc.team_ingress.clone().with_grpc_authority(listener.local_addr()?.to_string());
+    grpc.team_ingress = grpc
+        .team_ingress
+        .clone()
+        .with_grpc_authority(listener.local_addr()?.to_string());
     let mut composition = crate::mobile::ServiceComposition::from_grpc(
         &config,
         grpc.clone(),
@@ -7491,12 +7746,18 @@ where
     let history_for_shutdown = grpc.history_evidence.clone();
     let feedback_for_shutdown = grpc.knowledge_feedback.clone();
     let stopping = tokio_util::sync::CancellationToken::new();
-    let mut http_task = if grpc.team_ingress.team_enforced() && config.feishu.as_ref().is_some_and(|f|f.login.is_some()) {
-        let auth=config.auth.as_ref().expect("team authentication config");
-        let http_listener=TcpListener::bind(&auth.listen_address).await?;
-        let router=crate::team_auth::router(grpc.team_ingress.clone());
-        let stop=stopping.clone();
-        Some(tokio::spawn(async move{axum::serve(http_listener,router).with_graceful_shutdown(stop.cancelled_owned()).await}))
+    let mut http_task = if grpc.team_ingress.team_enforced()
+        && config.feishu.as_ref().is_some_and(|f| f.login.is_some())
+    {
+        let auth = config.auth.as_ref().expect("team authentication config");
+        let http_listener = TcpListener::bind(&auth.listen_address).await?;
+        let router = crate::team_auth::router(grpc.team_ingress.clone());
+        let stop = stopping.clone();
+        Some(tokio::spawn(async move {
+            axum::serve(http_listener, router)
+                .with_graceful_shutdown(stop.cancelled_owned())
+                .await
+        }))
     } else if let (Some(c), Some(state)) = (&config.mobile_http, composition.state()) {
         let http_listener = TcpListener::bind(c.listen_address).await?;
         let stop = stopping.clone();
@@ -7513,7 +7774,11 @@ where
 
     let server = Server::builder()
         .layer(crate::team_auth::TeamGrpcLayer(grpc.team_ingress.clone()))
-        .add_service(zen_agent_proto::control::team_auth_control_server::TeamAuthControlServer::new(grpc.team_ingress.clone()))
+        .add_service(
+            zen_agent_proto::control::team_auth_control_server::TeamAuthControlServer::new(
+                grpc.team_ingress.clone(),
+            ),
+        )
         .add_service(HealthControlServer::new(grpc.clone()))
         .add_service(RuntimeControlServer::new(grpc.clone()))
         .add_service(ExtensionControlServer::new(grpc.clone()))
@@ -13033,5 +13298,15 @@ mod taiyi_bridge_wiring_tests {
 
         std::env::remove_var("ZEN_AGENT_TEST_OPENAI_TIMEOUT_KEY");
         std::env::remove_var("ZEN_AGENT_LLM_PROVIDER_IMPL");
+    }
+}
+
+fn team_resource_error(error: anyhow::Error) -> tonic::Status {
+    match error.to_string().as_str() {
+        "team.resource.not_found" => tonic::Status::not_found("resource not found"),
+        "team.admin.required" | "team.resource.denied" => {
+            tonic::Status::permission_denied("resource not permitted")
+        }
+        _ => tonic::Status::internal("resource unavailable"),
     }
 }

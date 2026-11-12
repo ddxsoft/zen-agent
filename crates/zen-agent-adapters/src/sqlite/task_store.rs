@@ -10,6 +10,36 @@ use super::SqliteRuntimeStateStore;
 
 #[async_trait]
 impl TaskStorePort for SqliteRuntimeStateStore {
+    async fn get_task_for_owner(
+        &self,
+        owner: &zen_agent_domain::UserId,
+        task: &TaskId,
+    ) -> Result<Option<TaskRecord>> {
+        let row = sqlx::query("SELECT t.task_id,t.session_id,COALESCE(t.turn_id,'') AS turn_id,t.workspace_id,t.input_text,t.lifecycle_state,t.created_at,t.updated_at FROM tasks t JOIN sessions s ON s.session_id=t.session_id WHERE s.owner_id=?1 AND EXISTS (SELECT 1 FROM team_users u WHERE u.user_id=s.owner_id AND u.enabled=1 AND u.user_id!='00000000-0000-0000-0000-000000000000') AND (s.project_id IS NULL OR EXISTS (SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)) AND t.task_id=?2")
+            .bind(owner.0.to_string()).bind(task.0.to_string()).fetch_optional(&self.pool).await?;
+        row.map(map_task_row).transpose()
+    }
+    async fn list_tasks_for_owner(
+        &self,
+        owner: &zen_agent_domain::UserId,
+        limit: usize,
+    ) -> Result<Vec<TaskRecord>> {
+        let rows = sqlx::query("SELECT t.task_id,t.session_id,COALESCE(t.turn_id,'') AS turn_id,t.workspace_id,t.input_text,t.lifecycle_state,t.created_at,t.updated_at FROM tasks t JOIN sessions s ON s.session_id=t.session_id WHERE s.owner_id=?1 AND EXISTS (SELECT 1 FROM team_users u WHERE u.user_id=s.owner_id AND u.enabled=1 AND u.user_id!='00000000-0000-0000-0000-000000000000') AND (s.project_id IS NULL OR EXISTS (SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)) ORDER BY t.created_at DESC,t.task_id DESC LIMIT ?2")
+            .bind(owner.0.to_string()).bind(limit.clamp(1,100) as i64).fetch_all(&self.pool).await?;
+        rows.into_iter().map(map_task_row).collect()
+    }
+
+    async fn update_task_for_owner(
+        &self,
+        owner: &zen_agent_domain::UserId,
+        task: TaskRecord,
+    ) -> Result<TaskRecord> {
+        let changed = sqlx::query("UPDATE tasks SET workspace_id=?1,input_text=?2,lifecycle_state=?3,updated_at=?4 WHERE task_id=?5 AND session_id=?6 AND EXISTS (SELECT 1 FROM sessions s JOIN team_users u ON u.user_id=s.owner_id WHERE s.session_id=tasks.session_id AND s.owner_id=?7 AND u.enabled=1 AND s.owner_id!='00000000-0000-0000-0000-000000000000' AND (s.project_id IS NULL OR EXISTS (SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)))")
+            .bind(&task.workspace_id).bind(&task.input_text).bind(task.lifecycle_state.as_str()).bind(format_timestamp(task.updated_at)?).bind(task.task_id.0.to_string()).bind(task.session_id.0.to_string()).bind(owner.0.to_string()).execute(&self.pool).await?.rows_affected();
+        anyhow::ensure!(changed == 1, "team.resource.not_found");
+        Ok(task)
+    }
+
     async fn create_task(&self, task: TaskRecord) -> Result<TaskRecord> {
         sqlx::query(
             r#"

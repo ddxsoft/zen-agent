@@ -1,6 +1,3 @@
-pub mod team_auth;
-pub mod team_iam;
-pub mod workspace;
 mod app;
 mod autonomy;
 mod channel;
@@ -12,6 +9,10 @@ mod external_source_trust;
 mod history;
 mod hook;
 mod knowledge;
+pub mod team_auth;
+pub mod team_iam;
+pub mod team_resources;
+pub mod workspace;
 pub use knowledge::KnowledgeFeedbackService;
 pub use knowledge::RuntimeKnowledgeFeedbackDeps;
 pub use knowledge::{KnowledgeTrackingDiagnostics, KnowledgeUseTracker};
@@ -695,8 +696,8 @@ pub use session::reduction::{
 };
 pub use session::snapshot::{
     BudgetUsageAppSnapshot, ContextStatsSnapshot, RuntimeEventDeltaSnapshot,
-    SessionDiagnosticsSnapshot, SessionRuntimeSnapshot, SessionTranscriptItemSnapshot,
-    SessionTranscriptSnapshot,
+    SessionDiagnosticsSnapshot, SessionListItemSnapshot, SessionListSnapshot,
+    SessionRuntimeSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
 };
 pub use session::workflow::bounded_frontier::{
     freeze_frontier_invocation as freeze_frontier_invocation_for_test,

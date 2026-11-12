@@ -4,6 +4,28 @@ use zen_agent_domain::{SessionId, TaskId, TaskRecord};
 
 #[async_trait]
 pub trait TaskStorePort: Send + Sync {
+    async fn update_task_for_owner(
+        &self,
+        _owner: &zen_agent_domain::UserId,
+        _task: TaskRecord,
+    ) -> Result<TaskRecord> {
+        anyhow::bail!("team.scope.unavailable")
+    }
+    async fn get_task_for_owner(
+        &self,
+        _owner: &zen_agent_domain::UserId,
+        _task: &TaskId,
+    ) -> Result<Option<TaskRecord>> {
+        anyhow::bail!("team.scope.unavailable")
+    }
+    async fn list_tasks_for_owner(
+        &self,
+        _owner: &zen_agent_domain::UserId,
+        _limit: usize,
+    ) -> Result<Vec<TaskRecord>> {
+        anyhow::bail!("team.scope.unavailable")
+    }
+
     async fn create_task(&self, task: TaskRecord) -> Result<TaskRecord>;
 
     async fn get_task(&self, task_id: &TaskId) -> Result<Option<TaskRecord>>;

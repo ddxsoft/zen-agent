@@ -72,6 +72,15 @@ impl ChannelRuntimeBoundary for RuntimeArchitecture {
         RuntimeArchitecture::list_channel_traces(self, adapter_id, limit).await
     }
 
+    async fn set_channel_enabled_for_actor(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        adapter_id: &str,
+        enabled: bool,
+    ) -> anyhow::Result<ChannelSnapshot> {
+        RuntimeArchitecture::set_channel_enabled_for_actor(self, actor, adapter_id, enabled).await
+    }
+
     async fn enable_channel_by_adapter_id(
         &self,
         adapter_id: &str,
