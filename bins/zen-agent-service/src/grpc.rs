@@ -826,13 +826,22 @@ impl ControlPlaneGrpc {
             Arc<dyn ChatModelPort>,
         )>,
     ) -> Result<Self> {
-        let team_mode = crate::team_auth::team_mode(config)?;
-        let ownership_rows = SqliteRuntimeStateStore::prepare_session_ownership(
-            &sqlite_database_path(&config.database_url)?,
-            !team_mode,
-        )
-        .await?;
-        tracing::info!(ownership_rows, "local session ownership preparation");
+        if let Some(path) = config.team_open_gate_path()? {
+            // A new database is checked after initialization; existing data is
+            // checked before schema installation could invalidate old approvals.
+            if path.try_exists()? {
+                SqliteRuntimeStateStore::inspect_team_open_gate(&path)
+                    .await?
+                    .require_ready()?;
+            }
+        } else {
+            let ownership_rows = SqliteRuntimeStateStore::prepare_session_ownership(
+                &sqlite_database_path(&config.database_url)?,
+                true,
+            )
+            .await?;
+            tracing::info!(ownership_rows, "local session ownership preparation");
+        }
         let mobile_setup = crate::mobile::PreparedMobile::load(config)?.map(Arc::new);
         let initial_status = config.chat_model.provider_status();
         let provider_profiles = match (&config.sandbox, &config.approval) {
@@ -4558,11 +4567,33 @@ impl ApprovalControl for ControlPlaneGrpc {
             .extensions()
             .get::<tonic::transport::server::TcpConnectInfo>()
             .and_then(|info| info.remote_addr);
-        let ingress = zen_agent_app::TrustedIngressContext::local_loopback_control_plane(
-            self.control_plane_listener,
-            observed_peer,
-        )
-        .unwrap_or_else(|_| zen_agent_app::TrustedIngressContext::unclassified_control_plane());
+        let ingress = if let Some(actor) = self.resource_actor(&request)? {
+            let approval = self
+                .app
+                .task()
+                .get_approval_request(request.get_ref().approval_request_id.clone())
+                .await
+                .map_err(internal_error)?
+                .ok_or_else(|| tonic::Status::not_found("resource not found"))?;
+            let task_id = zen_agent_domain::TaskId(
+                uuid::Uuid::parse_str(&approval.task_id)
+                    .map_err(|_| tonic::Status::not_found("resource not found"))?,
+            );
+            self.team_resources()
+                .get_task(&actor, &task_id)
+                .await
+                .map_err(team_resource_error)?
+                .ok_or_else(|| tonic::Status::not_found("resource not found"))?;
+            zen_agent_app::TrustedIngressContext::remote_http()
+                .with_actor(actor)
+                .map_err(internal_error)?
+        } else {
+            zen_agent_app::TrustedIngressContext::local_loopback_control_plane(
+                self.control_plane_listener,
+                observed_peer,
+            )
+            .unwrap_or_else(|_| zen_agent_app::TrustedIngressContext::unclassified_control_plane())
+        };
         let request = request.into_inner();
         let requested_scope = parse_requested_approval_scope(request.approval_scope)?;
         let app = self.app.clone();
@@ -5278,11 +5309,19 @@ impl SessionControl for ControlPlaneGrpc {
             .extensions()
             .get::<tonic::transport::server::TcpConnectInfo>()
             .and_then(|info| info.remote_addr);
-        let ingress = zen_agent_app::TrustedIngressContext::local_loopback_control_plane(
-            self.control_plane_listener,
-            observed_peer,
-        )
-        .unwrap_or_else(|_| zen_agent_app::TrustedIngressContext::unclassified_control_plane());
+        let ingress = if let Some(actor) = self.resource_actor(&request)? {
+            self.require_resource_session(&actor, &request.get_ref().session_id)
+                .await?;
+            zen_agent_app::TrustedIngressContext::remote_http()
+                .with_actor(actor)
+                .map_err(internal_error)?
+        } else {
+            zen_agent_app::TrustedIngressContext::local_loopback_control_plane(
+                self.control_plane_listener,
+                observed_peer,
+            )
+            .unwrap_or_else(|_| zen_agent_app::TrustedIngressContext::unclassified_control_plane())
+        };
         submit_prompt_with_ingress(self, request.into_inner(), ingress).await
     }
 

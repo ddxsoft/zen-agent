@@ -937,6 +937,7 @@ mod tests {
         let runtime_events =
             ProjectionReadSpyRuntimeEventStore::new(store.clone(), FullHistorySpyMode::Observing);
         let service = SessionService {
+            team_store: None,
             deps: SessionServiceDeps {
                 authorization_root: std::env::temp_dir(),
                 sessions: Arc::new(store.clone()),

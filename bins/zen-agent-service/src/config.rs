@@ -77,6 +77,17 @@ pub struct ResolvedServiceConfig {
     pub chat_model: ResolvedChatModelConfig,
 }
 
+impl ResolvedServiceConfig {
+    /// Team startup must inspect existing data before any migration or local backfill.
+    pub fn team_open_gate_path(&self) -> Result<Option<PathBuf>> {
+        if crate::team_auth::team_mode(self)? {
+            Ok(Some(crate::grpc::sqlite_database_path(&self.database_url)?))
+        } else {
+            Ok(None)
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedMobileHttpConfig {
     pub listen_address: SocketAddr,

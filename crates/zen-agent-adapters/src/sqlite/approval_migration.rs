@@ -563,6 +563,24 @@ async fn upgrade_m3_presentation_epoch(directory: &Path) -> Result<()> {
     }
 }
 
+/// Locate existing ownership evidence without running schema/migration writes.
+pub(super) async fn ownership_check_database_path(configured: &Path) -> Result<PathBuf> {
+    let layout = Layout::new(configured)?;
+    if layout.source.is_dir() {
+        validate_fenced_layout(&layout.source).await?;
+        let epoch: EpochFile =
+            read_bounded_json(&layout.source.join(EPOCH_FILE), MAX_MARKER_BYTES)?;
+        anyhow::ensure!(
+            epoch.runtime_epoch == zen_agent_domain::APPROVAL_AUTHORITY_RUNTIME_EPOCH,
+            "team.migration_required: approval epoch upgrade required"
+        );
+        Ok(layout.source.join(DATABASE_FILE))
+    } else {
+        require_regular_file_no_follow(&layout.source)?;
+        Ok(layout.source)
+    }
+}
+
 pub(crate) async fn connect_fenced_pool(
     configured_path: &Path,
     ttl_policy: &ApprovalTtlPolicy,

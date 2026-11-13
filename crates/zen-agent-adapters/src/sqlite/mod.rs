@@ -71,6 +71,8 @@ mod task_event_store;
 mod task_graph_store;
 mod task_store;
 mod team_execution;
+mod team_open_gate;
+pub use team_open_gate::{TeamOpenGateIssue, TeamOpenGateReport};
 mod team_login_store;
 mod team_schema;
 mod team_store;

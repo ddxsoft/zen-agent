@@ -54,6 +54,7 @@ const COOKIE: &str = "__Host-zen-login";
 #[derive(Clone)]
 pub struct TeamIngress {
     auth: Option<Arc<TeamAuthService>>,
+    data_ready: bool,
     verification_uri: String,
     authority: String,
     origin: String,
@@ -85,6 +86,7 @@ impl TeamIngress {
         let authority = url[url::Position::BeforeHost..url::Position::AfterPort].to_owned();
         Ok(Self {
             auth: Some(auth),
+            data_ready: false,
             verification_uri: format!("{origin}/auth/device"),
             authority,
             origin,
@@ -108,6 +110,7 @@ impl TeamIngress {
         if !team_mode(config)? {
             return Ok(Self {
                 auth: None,
+                data_ready: false,
                 verification_uri: String::new(),
                 authority: String::new(),
                 origin: String::new(),
@@ -116,6 +119,9 @@ impl TeamIngress {
                 resources: None,
             });
         }
+        crate::inspect_team_open_gate(&config.database_url)
+            .await?
+            .require_ready()?;
         let mut provider: Option<Arc<dyn IdentityProviderPort>> = None;
         let mut origin = "https://localhost".to_owned();
         if let Some(feishu) = &config.feishu {
@@ -147,6 +153,7 @@ impl TeamIngress {
                 .map(|a| a.channel_bridge_secret_ref.clone())
                 .filter(|s| !s.is_empty()),
         )?;
+        ingress.data_ready = true;
         if let Some(mobile) = &config.mobile_http {
             // Only the retained database path is used: never load identity/member/binding files.
             if mobile.access_database_path.is_file() {
@@ -166,7 +173,7 @@ impl TeamIngress {
         self.grpc_authority = authority;
         self
     }
-    /// T4/T5 will open only scoped business routes after the ownership gate passes.
+    /// Production startup admits scoped business routes only after the ownership gate.
     pub fn team_enforced(&self) -> bool {
         self.auth.is_some()
     }
@@ -232,7 +239,13 @@ impl TeamIngress {
                 | "/zenagent.control.v1.ProviderControl/SwitchProviderProfile"
                 | "/zenagent.control.v1.ChannelControl/SetChannelEnabled"
         );
-        if ![WHO, REVOKE].contains(&path) && !scoped {
+        let execution = self.data_ready
+            && matches!(
+                path,
+                "/zenagent.control.v1.SessionControl/SubmitPrompt"
+                    | "/zenagent.control.v1.ApprovalControl/RespondApproval"
+            );
+        if ![WHO, REVOKE].contains(&path) && !scoped && !execution {
             return Err(tonic::Status::permission_denied("team.migration_required"));
         }
         Ok(Some(actor))
@@ -380,7 +393,9 @@ pub fn router(ingress: TeamIngress) -> Router {
         .route("/health/live", get(|| async { Json(json!({"live":true})) }))
         .route(
             "/health/ready",
-            get(|| async { Json(json!({"ready":true,"data_ready":false})) }),
+            get(|State(ingress): State<TeamIngress>| async move {
+                Json(json!({"ready":true,"data_ready":ingress.data_ready}))
+            }),
         )
         .fallback(|| async { failure(StatusCode::FORBIDDEN, "team.migration_required") })
         .layer(axum::extract::DefaultBodyLimit::max(8192))

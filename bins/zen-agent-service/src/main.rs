@@ -11,6 +11,11 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Read-only ownership report. Never starts the service or migrates the database.
+    CheckTeamOpenGate {
+        #[arg(long)]
+        database_url: String,
+    },
     Serve {
         #[arg(long)]
         bind_address: Option<SocketAddr>,
@@ -61,6 +66,16 @@ fn main() -> Result<()> {
 async fn service_main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter("info").init();
     match Cli::parse().command {
+        Command::CheckTeamOpenGate { database_url } => {
+            let report = zen_agent_service::inspect_team_open_gate(&database_url).await?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "data_ready": report.data_ready(), "report": &report
+                }))?
+            );
+            report.require_ready()
+        }
         Command::Serve {
             bind_address,
             database_url,

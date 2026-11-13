@@ -2482,6 +2482,7 @@ async fn channeld_email_unified_ingress_matches_legacy_channel_rpc() -> Result<(
     let mut official = zen_agent_channeld::client::ChanneldServiceClient::connect(
         &zen_agent_channeld::config::ServiceBridgeConfig {
             grpc_endpoint: unified_endpoint,
+            channel_bridge_secret_ref: None,
             connect_timeout_ms: 1_000,
             request_timeout_ms: 2_000,
         },
@@ -2541,6 +2542,7 @@ async fn channeld_unified_ingress_runtime_error_is_classified_and_redacted() -> 
     let mut official = zen_agent_channeld::client::ChanneldServiceClient::connect(
         &zen_agent_channeld::config::ServiceBridgeConfig {
             grpc_endpoint: endpoint,
+            channel_bridge_secret_ref: None,
             connect_timeout_ms: 1_000,
             request_timeout_ms: 2_000,
         },

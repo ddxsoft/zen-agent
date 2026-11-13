@@ -565,7 +565,7 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(zen_agent_service::run_with_listener_config_shutdown(
         listener,
-        config,
+        config.clone(),
         async {
             let _ = stopped.await;
         },
@@ -578,6 +578,16 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
     let http_base = format!("http://{http_address}");
+    let ready: serde_json::Value = http_client
+        .get(format!("{http_base}/health/ready"))
+        .header("host", "zen.example")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(ready["data_ready"], true);
+
     assert_eq!(
         http_client
             .get(format!("{http_base}/health/live"))
@@ -823,10 +833,44 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
             .code(),
         tonic::Code::NotFound
     );
+    // Opening execution never turns Admin into the owner of a private Session.
+    assert_eq!(
+        session
+            .submit_prompt(authenticated(
+                zen_agent_proto::control::SubmitPromptRequest {
+                    session_id: own.session_id.clone(),
+                    prompt_text: "T5".into(),
+                    ..Default::default()
+                },
+                &admin_token
+            ))
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::NotFound
+    );
+    let mut approvals =
+        zen_agent_proto::control::approval_control_client::ApprovalControlClient::new(
+            channel.clone(),
+        );
+    assert_eq!(
+        approvals
+            .respond_approval(authenticated(
+                zen_agent_proto::control::RespondApprovalRequest {
+                    approval_request_id: uuid::Uuid::new_v4().to_string(),
+                    ..Default::default()
+                },
+                &token
+            ))
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::NotFound
+    );
     let mut events = session
         .watch_session_events(authenticated(
             zen_agent_proto::control::WatchSessionEventsRequest {
-                session_id: own.session_id,
+                session_id: own.session_id.clone(),
                 ..Default::default()
             },
             &token,
@@ -888,6 +932,16 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
         client.who_am_i(make_request()).await.unwrap_err().code(),
         tonic::Code::Unauthenticated
     );
+    let report = zen_agent_service::inspect_team_open_gate(&config.database_url).await?;
+    assert!(report.data_ready(), "{:?}", report.issues);
+    store.set_user_enabled(&user.user_id, false).await?;
+    let error = zen_agent_service::grpc::ControlPlaneGrpc::new(&config)
+        .await
+        .err()
+        .expect("disabled Session owner must prevent team startup")
+        .to_string();
+    assert!(error.contains("team.migration_required"), "{error}");
+    assert!(error.contains(&own.session_id), "{error}");
     let _ = stop.send(());
     task.await??;
     pool.close().await;

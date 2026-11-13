@@ -1,4 +1,3 @@
-pub mod team_auth;
 pub mod approval_expiry;
 pub mod config;
 pub mod document_delivery;
@@ -14,6 +13,7 @@ pub mod memory_retrieval;
 pub mod mobile;
 pub mod scheduler;
 pub mod team_admin;
+pub mod team_auth;
 mod web_retrieval;
 
 use anyhow::Result;
@@ -25,6 +25,16 @@ use zen_agent_core::initialize_workspace_local_profile;
 
 use crate::config::ResolvedChatModelConfig;
 use crate::config::ResolvedServiceConfig;
+
+/// Offline, read-only gate: no schema migration, authentication bootstrap or listeners.
+pub async fn inspect_team_open_gate(
+    database_url: &str,
+) -> Result<zen_agent_adapters::TeamOpenGateReport> {
+    zen_agent_adapters::SqliteRuntimeStateStore::inspect_team_open_gate(
+        &grpc::sqlite_database_path(database_url)?,
+    )
+    .await
+}
 
 pub async fn run(addr: SocketAddr) -> Result<()> {
     run_with_config(ResolvedServiceConfig {

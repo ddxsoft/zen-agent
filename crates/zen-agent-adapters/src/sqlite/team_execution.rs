@@ -42,7 +42,8 @@ pub(super) async fn install(pool: &SqlitePool) -> Result<()> {
         sqlx::query("INSERT INTO approval_audit_events_v1(audit_event_id,request_id,sequence_no,event_kind,redacted_payload_json,recorded_at) SELECT lower(hex(randomblob(16))),r.request_id,COALESCE((SELECT MAX(a.sequence_no)+1 FROM approval_audit_events_v1 a WHERE a.request_id=r.request_id),0),'STALE','{}',r.updated_at FROM scoped_approval_requests_v1 r WHERE r.owner_id IS NULL AND r.lifecycle_state IN ('PENDING','APPROVED')").execute(&mut *tx).await?;
         sqlx::query("UPDATE scoped_approval_requests_v1 SET lifecycle_state='STALE' WHERE owner_id IS NULL AND lifecycle_state IN ('PENDING','APPROVED')").execute(&mut *tx).await?;
     }
-    sqlx::raw_sql(r#"
+    // Use the Executor Send future for multi-statement DDL in spawned startup tasks.
+    sqlx::Executor::execute(&mut *tx, r#"
  CREATE INDEX IF NOT EXISTS tasks_execution_owner ON tasks(owner_id,project_id,task_id);
  CREATE TRIGGER IF NOT EXISTS tasks_execution_validate BEFORE INSERT ON tasks WHEN EXISTS(SELECT 1 FROM sessions s WHERE s.session_id=NEW.session_id AND s.owner_id!='00000000-0000-0000-0000-000000000000' AND (s.workspace_id!=NEW.workspace_id OR NOT EXISTS(SELECT 1 FROM team_users u WHERE u.user_id=s.owner_id AND u.enabled=1) OR (s.project_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)))) BEGIN SELECT RAISE(ABORT,'team.execution.denied'); END;
  CREATE TRIGGER IF NOT EXISTS tasks_execution_insert AFTER INSERT ON tasks BEGIN
@@ -51,7 +52,7 @@ pub(super) async fn install(pool: &SqlitePool) -> Result<()> {
  CREATE TRIGGER IF NOT EXISTS background_execution_insert AFTER INSERT ON background_jobs BEGIN
  UPDATE background_jobs SET owner_id=(SELECT owner_id FROM tasks WHERE task_id=NEW.task_id AND session_id=NEW.session_id),project_id=(SELECT project_id FROM tasks WHERE task_id=NEW.task_id AND session_id=NEW.session_id) WHERE background_job_id=NEW.background_job_id; END;
  CREATE TRIGGER IF NOT EXISTS background_execution_immutable BEFORE UPDATE ON background_jobs WHEN OLD.owner_id IS NOT NULL AND (NEW.owner_id IS NOT OLD.owner_id OR NEW.project_id IS NOT OLD.project_id OR NEW.task_id IS NOT OLD.task_id OR NEW.session_id IS NOT OLD.session_id) BEGIN SELECT RAISE(ABORT,'team.execution.immutable'); END;
- "#).execute(&mut *tx).await?;
+ "#).await?;
     tx.commit().await?;
     Ok(())
 }
