@@ -1,6 +1,6 @@
 # M1 飞书机器人最小接入
 
-本说明对应 T2.1/T2.2/T3.1/T3.2。已登记且启用的成员通过可信机器人事件进入自己的 Workspace/Session，无需先做 OAuth。服务登录与 CLI/TUI/ACP 共用认证已实现，T4 资源授权和 T5 受控开放仍待完成。当前用于测试/维护环境，service/channeld 均绑定 loopback；只按需代理 Webhook 和下述登录入口。
+本说明对应 T2.1/T2.2/T3.1/T3.2。已登记且启用的成员通过可信机器人事件进入自己的 Workspace/Session，无需先做 OAuth。服务登录与 CLI/TUI/ACP 共用认证已实现，T4 资源授权和 T5 启动开放门已完成离线验证；真实部署按 [开放 runbook](m1-open-gate-runbook.md) 检查数据根。当前用于测试/维护环境，service/channeld 均绑定 loopback；只按需代理 Webhook 和下述登录入口。
 
 ## 一份 profile
 
@@ -63,7 +63,7 @@ zen-agent-service team-admin --database-url sqlite://E:/zen-demo/.zen-agent/stat
 | GET /api/v1/me、POST /auth/token/revoke | http://127.0.0.1:8089 的同路径 | 仅接受已登记、启用成员的 Zen Bearer token |
 | gRPC、管理/资源/下载路由 | 不向公网开放 | 团队认证、资源授权与迁移尚未完成 |
 
-登录代理必须保留公网 Host/Origin 和 Cookie；安全 Cookie 要求浏览器使用 HTTPS。不要改写 Host 为 loopback，也不要在代理日志记录查询串中的 code/state、请求体、Authorization 或 Cookie。gRPC 仍仅用于受控维护连接，不能在 T4/T5 完成前开放其他业务 RPC。
+登录代理必须保留公网 Host/Origin 和 Cookie；安全 Cookie 要求浏览器使用 HTTPS。不要改写 Host 为 loopback，也不要在代理日志记录查询串中的 code/state、请求体、Authorization 或 Cookie。gRPC 仅通过受保护传输接入，开放范围由已收口 RPC 白名单和逐请求授权共同限制。
 
 代理需保留原始请求 body 及 X-Lark-Request-Timestamp、X-Lark-Request-Nonce、X-Lark-Signature；不得把普通用户 bearer 当作桥凭据。文件链接只能使用后续受授权的下载入口，不提供本地路径直链。
 
@@ -92,7 +92,7 @@ T3.2 的共用客户端使用同一套 gRPC 协议；HTTP 协议保留如下：
 
 同一协议在 TeamAuthControl 的 StartDeviceLogin/PollDeviceLogin/WhoAmI/RevokeCurrentToken 提供给共用客户端。更改应用、租户、secret 或回调配置必须重启服务：所有尚未兑换的登录请求失效，需要重新发起；已经签发的 Zen token 不因配置重启而自动撤销。
 
-当前团队数据入口统一保持关闭，health/ready 的 data_ready=false；登录可用不表示 M1 阶段出口或生产团队数据服务已开放。旧 mobile OIDC 不能进入团队模式。
+团队模式在启动前只读复核归属；不完整时拒绝启动并报告问题行，不补默认 owner。成功启动后 health/ready 的 data_ready=true 仅表示本次启动检查通过；登录可用不等于真实部署已验收。检查命令和停止条件见 [开放 runbook](m1-open-gate-runbook.md)。旧 mobile OIDC 不能进入团队模式。
 
 协议依据：[飞书新版用户令牌](https://open.larkoffice.com/document/authentication-management/access-token/get-user-access-token?lang=zh-CN)、[飞书授权码](https://open.feishu.cn/document/common-capabilities/sso/api/obtain-oauth-code)、[火山引擎官方 v3 授权码示例](https://docs.volcengine.com/docs/vector-database-vikingdb/upload-feishu-document-1?lang=zh)。
 
@@ -114,9 +114,9 @@ zen --endpoint https://zen.example.com auth logout
 
 logout 先清除本地凭据，再在十秒内尝试服务端撤销。若服务端不可达，结果会说明本地已清除、撤销未确认，原 token 可能仍有效至到期；需要联系管理员处理。认证失败后按同一地址运行 auth login，再手动重试或重连 TUI。退出影响后续请求；不会主动中断已经建立的流。
 
-T3.2 的集中本地 fixture 证明客户端认证行为；真实飞书授权、系统 keyring 与 HTTPS 部署联调仍留待最终验收。团队业务入口继续受 T4/T5 开放门约束。
+T3.2 的集中本地 fixture 证明客户端认证行为；真实飞书授权、系统 keyring 与 HTTPS 部署联调仍留待最终验收。团队业务入口受 T5 启动检查与当前资源授权约束。
 
 
-T4.1 已收口部分资源入口：Session/Task 与保留产物按当前用户授权；Admin 无权读取他人私有内容，Provider 模型切换及通道启停要求当前 Admin。T4.2 已完成 Memory/History 的 owner 查询/引用边界和 Knowledge 的目标项目授权合同；T4.3 已完成执行、审批与后台续跑的身份贯通和旧无身份活动授权失效，生产开放仍待 T5。团队未收口的检索/执行 RPC 保持拒绝，不能据此开放生产团队数据。
+T4.1 已收口部分资源入口：Session/Task 与保留产物按当前用户授权；Admin 无权读取他人私有内容，Provider 模型切换及通道启停要求当前 Admin。T4.2 已完成 Memory/History 的 owner 查询/引用边界和 Knowledge 的目标项目授权合同；T4.3 已完成执行、审批与后台续跑的身份贯通和旧无身份活动授权失效，T5 已接入只读启动检查，并为 SubmitPrompt/RespondApproval 接入可信 actor 和父资源授权后受控放行。其余未收口 RPC 保持拒绝；真实生产开放需另记录实际数据根的检查和部署证据。
 
 团队模式关闭旧 mobile OIDC 与 HTTP 挂载。若保留已配置的 mobile_http 段，仅使用 access_database_path 指向的既有数据库读取历史资源；旧 identity/member/bindings 文件和旧监听端口不启用。使用 Zen token 访问统一团队 HTTP 服务的 `/api/v1/team/artifacts/:id`、`/api/v1/team/outputs/:id`、`/api/v1/team/document_exports/:id` 及其 `/pdf`、`/pages/:page` 下载路径。无可信 UserId 归属的记录保持不可访问；不从旧 hash 自动认领。

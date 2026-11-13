@@ -250,3 +250,48 @@
 红灯确认新 fixture 缺少 team_execution 模块。实施中按实际编译错误修正 fixture 参数、命令载体构造和租约 token；自审补齐独立沙箱事务、后台 payload/工具 Session 固定范围及 schema 安装顺序后，仅重跑受影响集中目标。其余历史 fixture 只同步新增非协议字段，未运行全工作区、完整 M0、History 全量、飞书真机、外部模型/知识库、Docker 或压力测试。
 
 按 requesting-code-review / verification-before-completion 完成自审；遵循用户要求不使用子代理、不合并或推送。.dsh-tmp 为既有未跟踪目录，不进入提交。T5 仍需核查真实存量归属完整性与开放门。
+
+
+## T5（存量归属复核与受控开放，2026-11-13）
+
+T1–T5 共 10/10 个子任务已完成代码实施和离线定向验证并全部提交：T5 代码为 `d0e09884`（14 个文件 +530/−26），T5 runbook、证据与 2026-11-13 复核修订在同一轮文档提交中入库。真实部署/飞书闭环仍待验收。沿用 `v0.23-m1`，不增加认领/隔离流程。操作步骤见 [开放 runbook](m1-open-gate-runbook.md)。只读检查独立放在 sqlite/team_open_gate.rs；不在 schema 安装中隐式修复数据。
+
+### 实现与边界
+
+- 使用真实 SQLite 只读连接和一个读事务检查 Session owner/workspace、当前启用用户、Workspace owner/project/归档状态、默认 Workspace 唯一性，以及旧无身份活动审批。报告保存 UTC 时间、实际数据库路径和表/行 ID/原因；重复检查问题列表稳定。
+- fenced 路径复用 M0 的路径/目录/完整性检查，使用 WAL-aware 只读视图；不执行迁移、创建缺失数据库或改审批状态。旧 schema 缺 owner 列也给出具体 Session 行，而非 ALTER/回填。
+- team_enforced 对已有库在自动 schema 安装前检查，对新库初始化后再次检查；问题以 team.migration_required 拒绝装配，具体行保留在主机报告。local_dev_single_user 才调用既有本地 Session 回填，不为团队默认分配 owner。
+- 主机 `check-team-open-gate --database-url ...` 可独立输出 JSON 并用退出码表达结论，不加载认证配置、不启动监听。生产启动通过后 readiness 的 data_ready=true 表示本次启动检查通过；不是持续全库扫描，也不公开问题行/主机路径。
+- 只增加开放已收口的 SubmitPrompt/RespondApproval：从认证扩展获得 actor，先检查 Session 或审批所属 Task，再调用 T4.3 可信 ingress；Once 事务条件不变。保留其他未收口 RPC 的拒绝、当前 token/enabled/资源授权检查及 Admin 私有资源限制。
+
+### 必要验证
+
+沿用 E 盘 .dsh-target、TEMP/TMP=.dsh-tmp，debug=0、incremental=0、单编译任务。
+
+| 命令 | 实际结果 |
+| :--- | :--- |
+| `cargo test -p zen-agent-adapters --test team_open_gate -q -j1` | 1 passed；完整库可开放，无主/未知/停用 owner、重复默认 Workspace 拒绝；旧 Pending/Approved 只报告不失效，Consumed 保留，缺 owner 列与重复结论稳定，缺失数据库不创建。日志 .dsh-tmp/t5-green.log。 |
+| `cargo test -p zen-agent-service --no-default-features --test team_auth grpc_server_authenticates_all_descriptor_entries -q -j1` | 1 passed、4 filtered；复用实际 HTTP/gRPC 服务，检查 readiness、认证描述符覆盖、跨 owner 提交拒绝、审批入口受控放行、停用 Session owner 后启动拒绝并报告行 ID。日志 .dsh-tmp/t5-service.log；验证日期 2026-11-13（+08:00）。 |
+| `cargo test -p zen-agent-app --test team_approval_authorization -q -j1` | 1 passed；因 schema 批量 SQL 执行方式修复，定向回归 T4.3 身份/Once/旧审批失效及普通、内存、fenced 初始化合同。未改消费事务，不重复 M0。日志 .dsh-tmp/t5-approval.log。 |
+| `cargo check --workspace --all-targets --no-default-features --keep-going -q -j1` | exit 0；M1 出口全工作区/全目标编译检查。低资源配置关闭默认 features，未验证 local-embeddings 默认组合；保留既有告警。日志 .dsh-tmp/t5-workspace-check.log，退出码 .dsh-tmp/t5-workspace-check.exit.txt。 |
+| `git -c core.safecrlf=false diff --check` | exit 0。 |
+
+红灯为新集中 fixture 缺少 inspect_team_open_gate 方法。服务接线暴露 T4.3 schema 安装中 raw_sql.execute 的非通用 Send 生命周期问题，源函数显式 Send 诊断确认后，改用 Executor::execute 批量执行相同 SQL；诊断包装已移除，不改变事务/触发器语义；自审修正缺 owner 列时默认 Workspace 子查询仍引用旧列的问题，集中 fixture 加入该反例。仅在相关改动后续跑原目标，不重跑既有 M0/历史全量，不增加备份/隔离/确认 fixture。 出口编译另外发现 3 处前序新增字段未同步的旧 fixture：grpc_smoke 两处可选桥凭据，以及 SessionService 单元 fixture 的可选 team_store，均仅补 None，不改测试行为。
+
+### 2026-11-13 复核发现的出口缺口（未完成）
+
+2026-11-13 复核对照代码与 `git log` 发现的问题已处理：T5 提交 `d0e09884`，M2 计划提交 `c88a1a05`。以下为仍未关闭的出口缺口，已在计划 §5 记录：
+
+- **T5 与 M2 计划未提交（已解决）**：复核时 `feat: gate team mode on complete ownership` 不存在于 `git log --all`，M2 计划未被跟踪；现已分别提交为 `d0e09884` 与 `c88a1a05`。
+- **默认 features 未编译**：出口只跑过 `cargo check --workspace --all-targets --no-default-features`，默认（含 local-embeddings）组合自 T1.2 之后未再编译，须补一次默认 features 全工作区编译。
+- **缺少既有目标定向回归**：证据全部是新增集中 fixture，未列明受影响的既有目标（session 存储、`feishu_callback_http_smoke`、M0 一次消费、`service::team_auth`）的回归结果；`cargo test --workspace` 留 M4 不能替代这一层。
+- **证据不可复现**：多处结论引用 `.dsh-tmp/*.log`（未纳入 Git），`adapters::feishu_identity` 为"之前通过、本次仅格式化未重跑"。外部复核者无法从仓库独立复现，须补命令、日期与提交 SHA。
+- **开放门覆盖范围**：只检查运行时库的 sessions/team_users/team_workspaces 与旧审批表；access 库 artifacts/outputs/document_exports 和 memories/history 的归属不在检查内，旧行在团队模式下不可见。已在 runbook 与计划 T5 标注，不扩大为 M1 交付。
+
+### 出口与 M4 待办
+
+本次数据根仅为 .dsh-tmp 下自动清理的临时真实 SQLite fixture；没有对生产库执行开放或冒充真实部署证据。飞书双成员聊天、CLI OAuth/token 撤销、跨用户链接与两入口同一 UserId 的真机闭环、系统 keyring/HTTPS 部署仍待具备真实配置后验收；此前离线记录不等于真机完成。
+
+M4 试点前：根据真实数据实施多用户存量隔离与认领、跨库引用处理、备份/散列/重入/回滚演练；若存在旧 mobile 用户，再验证 legacy_owner 完整元组映射。T5 不实现上述流程。
+
+按 requesting-code-review / verification-before-completion 自审；遵循用户指令不使用子代理。按 finishing-a-development-branch 保留当前分支，不合并/推送；.dsh-tmp 不进入提交。
