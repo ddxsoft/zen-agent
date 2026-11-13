@@ -306,7 +306,6 @@ pub struct RuntimeDependencyConfig {
     sqlite_runtime_state_store: Option<SqliteRuntimeStateStore>,
     sandbox_runtime_bootstrap: Option<SandboxRuntimeBootstrapConfig>,
     constrained_process_descriptor_for_test: Option<ConstrainedProcessDescriptorRegistration>,
-    readonly_git_workload: Option<super::readonly_git_runtime::ReadonlyGitWorkloadRegistration>,
     #[allow(dead_code)]
     scoped_approval_handoff_for_test: Option<Arc<ScopedApprovalHandoff>>,
     #[allow(dead_code)]
@@ -345,14 +344,6 @@ impl RuntimeBuilder {
 
     pub fn with_sandbox_runtime_bootstrap(mut self, config: SandboxRuntimeBootstrapConfig) -> Self {
         self.config.sandbox_runtime_bootstrap = Some(config);
-        self
-    }
-
-    pub fn with_readonly_git_workload(
-        mut self,
-        registration: super::readonly_git_runtime::ReadonlyGitWorkloadRegistration,
-    ) -> Self {
-        self.config.readonly_git_workload = Some(registration);
         self
     }
 
@@ -972,10 +963,6 @@ impl RuntimeBuilder {
         let readiness_provider = Arc::new(SandboxReadinessProvider::new(
             configured_docker_readiness(&docker_config.image),
         ));
-        let git_image_platform = docker_config.image_identity.platform.clone();
-        let git_image_digest = zen_agent_domain::SecurityDigest::parse(
-            docker_config.image_identity.manifest_digest.clone(),
-        )?;
         runtime_options.sandbox_readiness_provider = readiness_provider.clone();
         let ttl_policy = zen_agent_domain::ApprovalTtlPolicy::new(
             config.approval.request_ttl_seconds,
@@ -1188,32 +1175,6 @@ impl RuntimeBuilder {
         }
         readiness_provider.replace(readiness);
         runtime_options.production_docker_runtime = Some(runtime);
-        let git_registration = self.config.readonly_git_workload.clone().or_else(|| {
-            config.sandbox.readonly_git.as_ref().and_then(|workload| {
-                zen_agent_domain::SecurityDigest::parse(workload.worker_sha256.clone())
-                    .ok()
-                    .map(|expected_worker_sha256| {
-                        super::readonly_git_runtime::ReadonlyGitWorkloadRegistration {
-                            bundle_root: PathBuf::from(&workload.bundle_root),
-                            expected_worker_sha256,
-                        }
-                    })
-            })
-        });
-        if let Some(registration) = git_registration {
-            match super::readonly_git_runtime::ReadonlyGitRuntime::register(
-                registration,
-                service_root,
-                git_image_platform,
-                git_image_digest,
-                bridge.clone(),
-            ) {
-                Ok(runtime) => runtime_options.readonly_git_runtime = Some(Arc::new(runtime)),
-                Err(error) => {
-                    tracing::warn!(reason_code = %error, "readonly Git workload unavailable")
-                }
-            }
-        }
         runtime_options.sandbox_process_bridge = Some(bridge);
         Ok(runtime_options)
     }

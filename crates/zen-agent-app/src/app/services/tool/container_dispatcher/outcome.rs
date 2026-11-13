@@ -529,6 +529,7 @@ pub(crate) fn registered_tool_call_id(provider_tool_call_id: Option<&str>) -> To
     )
 }
 
+#[cfg(test)]
 pub(crate) async fn persist_pending_output_tool_call(
     store: &dyn ToolCallStorePort,
     mut tool_call: ToolCallRecord,

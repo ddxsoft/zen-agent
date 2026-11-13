@@ -523,11 +523,6 @@ pub(crate) struct ApprovedToolContinuationPreparation {
     pub next_sequence_no: i64,
 }
 
-pub(crate) struct ApprovedOutputContinuation {
-    pub outcome: RegisteredToolExecutionOutcome,
-    pub completion_mode: String,
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct PromptContextSourceRequest {
     pub owner_id: zen_agent_domain::UserId,

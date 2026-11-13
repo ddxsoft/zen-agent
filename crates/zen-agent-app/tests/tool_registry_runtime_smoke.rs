@@ -15,15 +15,8 @@ use zen_agent_ports::McpToolDescriptor;
 use zen_agent_ports::ToolSpecQuery;
 
 #[tokio::test]
-async fn readonly_git_is_hidden_without_verified_process_runtime() -> Result<()> {
+async fn readonly_git_is_hidden_without_session_workspace() -> Result<()> {
     let app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
-        .with_readonly_git_workload(zen_agent_app::ReadonlyGitWorkloadRegistration {
-            bundle_root: std::path::PathBuf::from("missing-bundle"),
-            expected_worker_sha256: zen_agent_domain::SecurityDigest::parse(format!(
-                "sha256:{}",
-                "a".repeat(64)
-            ))?,
-        })
         .build()
         .await?;
     assert!(!app

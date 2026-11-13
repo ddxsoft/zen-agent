@@ -150,7 +150,6 @@ impl DocumentExecutionRuntime {
                     plan: Arc::new(prepared.plan().clone()),
                     exec: prepared.exec().clone(),
                     staging: None,
-                    readonly_git: None,
                     turn_id: output.turn_id,
                     tool_call_id: input.export_id.clone(),
                     input_json: "{}".into(),

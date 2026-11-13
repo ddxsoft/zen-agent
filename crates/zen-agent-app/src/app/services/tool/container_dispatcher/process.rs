@@ -102,25 +102,6 @@ use super::super::admission_gate::parse_normalized_mcp_tool_name;
 use super::super::ToolService;
 
 impl ToolService {
-    pub(crate) async fn execute_scoped_process_continuation_with_cleanup(
-        &self,
-        tool_spec: &ToolSpec,
-        continuation: PreparedSandboxContinuation,
-        turn_context: Option<&TurnExecutionContext>,
-    ) -> Result<(
-        ToolExecutionResult,
-        Option<zen_agent_domain::BrokeredOutputCandidateEvidence>,
-    )> {
-        let prepared = continuation.readonly_git().cloned();
-        let result = self
-            .execute_scoped_process_continuation(tool_spec, continuation, turn_context)
-            .await;
-        if let Some(prepared) = prepared {
-            prepared.cleanup()?;
-        }
-        result
-    }
-
     pub(crate) async fn execute_scoped_process_continuation(
         &self,
         tool_spec: &ToolSpec,
@@ -149,19 +130,6 @@ impl ToolService {
             return Err(anyhow!("approval.execution_admission_denied"));
         }
         let reusable_coverage = continuation.reusable_coverage().cloned();
-        if plan.process().operation == ProcessOperationKind::ReadonlyGitQuery {
-            continuation
-                .readonly_git()
-                .ok_or_else(|| anyhow!("git.prepared_view.missing"))?
-                .revalidate(
-                    self.deps
-                        .readonly_git_runtime
-                        .as_ref()
-                        .ok_or_else(|| anyhow!("sandbox.backend_unavailable"))?,
-                    plan,
-                    continuation.exec(),
-                )?;
-        }
         if plan.process().operation == ProcessOperationKind::ConstrainedSnapshotTest {
             self.deps
                 .constrained_process_descriptor
@@ -219,41 +187,6 @@ impl ToolService {
                 .unwrap_or_default(),
         };
         match (plan.process().operation, plan.process().mode) {
-            (ProcessOperationKind::ReadonlyGitQuery, ExecutionMode::OneShot) => {
-                let prepared = continuation
-                    .readonly_git()
-                    .ok_or_else(|| anyhow!("git.prepared_view.missing"))?;
-                let coordinated = bridge
-                    .execute_readonly_git_one_shot(request)
-                    .await
-                    .map_err(anyhow::Error::from)?;
-                let raw = coordinated.output.stdout();
-                if coordinated.output.exit_code() != 0
-                    || coordinated.output.truncated()
-                    || !coordinated.output.stderr().is_empty()
-                    || raw.len() > prepared.query.max_output_bytes as usize
-                {
-                    return Err(anyhow!("git.worker.invalid_reply"));
-                }
-                let reply: zen_agent_domain::ReadonlyGitQueryOutput =
-                    serde_json::from_slice(raw).map_err(|_| anyhow!("git.worker.invalid_reply"))?;
-                if reply.summary.query_kind != prepared.query.query_kind
-                    || reply.summary.workspace_root != "/workspace"
-                    || reply.summary.repo_root.as_deref() != Some("/workspace")
-                    || reply.summary.ref_name != prepared.query.ref_name
-                    || reply.summary.pathspecs != prepared.query.pathspecs
-                    || reply.summary.output_bytes != reply.output_text.len() as u64
-                {
-                    return Err(anyhow!("git.worker.invalid_reply"));
-                }
-                Ok((
-                    ToolExecutionResult::succeeded(
-                        String::from_utf8(raw.to_vec())
-                            .map_err(|_| anyhow!("git.worker.invalid_reply"))?,
-                    ),
-                    None,
-                ))
-            }
             (ProcessOperationKind::OpaqueShell, ExecutionMode::OneShot) => bridge
                 .execute_shell_one_shot(request)
                 .await

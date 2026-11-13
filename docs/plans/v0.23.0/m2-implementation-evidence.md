@@ -11,6 +11,7 @@ T2 已提交：`603fc08d`（`feat: prepare isolated session inputs and container
 T3 已提交：`1117eea3`（`feat: route agent programs through session containers`）。
 T6 已提交：`f2677303`（`feat: deliver and explicitly save workspace artifacts`）。
 T4 已提交：`f8da8439`（`feat: add optional repository bindings and private session clones`）。
+T5 编码已提交：`5503fe54`（`feat: publish fixed repository candidates with once approval`）；提交明确验证后置，不代表 T5 验收通过。
 
 本机异常关机后按用户要求恢复为严格串行：Windows Cargo、WSL Cargo、镜像构建和 Docker live 同时只运行一项，Cargo `-j1`；不使用子代理，不停止其他项目容器，不重复无后续影响的已通过验证。
 
@@ -29,8 +30,8 @@ T4 HTTPS 恢复运行已输出两个 Session clone 成功、A 私有提交在 B 
 - [x] T3：统一容器工具路由，无宿主回退。
 - [x] T6：交付、显式保存、项目 Once 发布及客户端；M2a 无 Git 闭环已验。
 - [x] T4：可选绑定、凭据与独立 clone；双 clone/隔离分项与中断后缺失范围组合验收完成。
-- [ ] T5：固定候选与 Once 推送。
-- [ ] T7：新链路切换、旧调用盘点/退役及出口证据。
+- [ ] T5 验收：编码已收口并提交；真实固定 SHA 推送/冲突/中断对账等缺项后置。
+- [ ] T7 验收：新链路装配与旧专用代码退役已收口；最终编译/装配边界验收后置。
 
 T5 已开始：新增 `team_repository::publish_uses_approved_candidate_once`，沿用真实 fenced SQLite、Task/Session 身份和现有 Once 决策/消费，先确认缺失候选与事务发布意图能力。保持同一集中目标，不新增审批账本或测试目标。
 
@@ -45,6 +46,14 @@ T5 已开始：新增 `team_repository::publish_uses_approved_candidate_once`，
 固定 worker 和唯一 session_container_live 目标已编译 exit 0。本地 Git 基础镜像离线构建 T5 镜像 `sha256:22f82a459a2670ee2dae51e06d0d261adf330021e6f559fe8171a4dc00e05cd8`。第一次 HTTPS 验收 1 failed（23.97s），尚未推送：持久 fixture 路径使 Unix socket 超出 SUN_LEN；修正为通过已打开的私有作业目录 fd 绑定同一个 socket，保留 /job/.transport.sock 和既有挂载/身份边界。只续跑尚无通过结果的 T5 live，不重复 T4/M2a。
 
 socket 修复后真实 clone、固定 SHA bundle 导出、全新裸仓库验证、平台字节篡改拒绝及准备后改变 HEAD 均已通过。第二次用例 1 failed（162.13s）：实际工具入口返回 `policy rejected tool: repository.publish_branch`，尚未调用 push。根因是 StaticPersonalPolicyEvaluator 的精确分类表缺少两项新工具；已补 prepare=Read、publish=Once，保留通用 Deny 优先级。测试使用持久 fixture `/home/ddxso/.local/share/zen-agent-m2-fixtures/tmp/.tmpEJsTI3` 和候选 `4b1c1c74-5b3a-40c2-b02e-569c17bb6738` 续接，跳过已通过的 clone/提交/bundle/篡改检查，不延长候选期限、不轮换凭据版本。最终真实推送、冲突和中断对账仍待结果。
+
+## T7 编码收口，验收后置
+
+2026-11-14：在同一 v0.23-m2 主目录顺序完成，未使用子代理。团队 from_config 强制配置 Session 容器，移除 ZEN_AGENT_SESSION_CONTAINERS 过渡开关；非本地单用户 Session 缺少 Workspace 容器服务时工具直接拒绝。无 Git 配置仍合法，仓库白名单缺省为空。
+
+静态调用盘点后删除 ReadonlyGitRuntime/admission、256MiB snapshot、旧 git-query workspace package/专用 live 及 runner；删除旧二次回写产品派发、续执行和专用产品用例。私有目录原语仍服务 document engine，保留历史目录前缀/所有权及路径检查；M0 authority 启动迁移/fencing、底层输出协议及历史审批到期/拒绝回收保留。旧 brokered.output.apply 的 approve 在决策前返回 approval.output.path_retired，不能恢复旧回写。
+
+Cargo.toml/Cargo.lock 仅做静态依赖文本退役，移除旧 workspace package、gix 专用树及 adapters 的无调用依赖，没有运行 Cargo resolver、构建、测试、镜像或 Docker。锁文件在最终 --locked 编译中的一致性仍待验证。详见 [T7 调用盘点](m2-retirement-inventory.md) 与 [runbook](m2-workspace-runbook.md)。未推送、合并或启动服务；Cargo 版本与 release_ready 未改。编码已收口，M2 出口仍未验收。
 
 ## T4 验收收尾
 

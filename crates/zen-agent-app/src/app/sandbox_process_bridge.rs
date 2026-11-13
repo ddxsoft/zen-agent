@@ -167,6 +167,7 @@ impl SandboxProcessBridge {
 
     // Task 5 wires the typed protocol projection to this Task 4 backend entrypoint.
     #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) async fn prepare_brokered_output_approval(
         &self,
         candidate: zen_agent_domain::BrokeredOutputCandidateEvidence,
@@ -276,6 +277,7 @@ impl SandboxProcessBridge {
         self.coordinator.execute_one_shot(request).await
     }
 
+    #[cfg(test)]
     pub(crate) async fn execute_readonly_git_one_shot(
         &self,
         request: CoordinateExecutionRequest,

@@ -352,8 +352,6 @@ pub struct SandboxProfileConfig {
     pub windows_native: Option<WindowsNativeSandboxProfileConfig>,
     pub linux_native: Option<LinuxNativeSandboxProfileConfig>,
     pub host_elevation: Option<HostElevationProfileConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub readonly_git: Option<ReadonlyGitWorkloadProfileConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -401,13 +399,6 @@ impl WebRetrievalProfileConfig {
         }
         Ok(())
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReadonlyGitWorkloadProfileConfig {
-    pub bundle_root: String,
-    pub worker_sha256: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -369,6 +369,7 @@ impl CrashSafeExecutionCoordinator {
 
     // Task 5 wires the typed protocol projection to this Task 4 backend entrypoint.
     #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) async fn prepare_brokered_output_approval(
         &self,
         candidate: zen_agent_domain::BrokeredOutputCandidateEvidence,

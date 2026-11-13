@@ -40,18 +40,15 @@ use crate::{
             ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
             PolicyToolApprovalRequest, PromptExecutionMode, RegisteredToolCallAppOutcome,
             RegisteredToolExecutionOutcome, RegisteredToolExecutionResult,
-            ScopedProcessApprovalRequest, TaskTransitionRecommendation, ToolCallExecutionOutcome,
-            ToolCallFailureOutcome, ToolTaskTransitionIntent,
+            TaskTransitionRecommendation, ToolCallExecutionOutcome, ToolCallFailureOutcome,
+            ToolTaskTransitionIntent,
         },
         opaque_shell_admission::{
             opaque_shell_display_command, prepare_opaque_shell, shell_command_and_repeat_intent,
             OpaqueShellBuildContext,
         },
         sandbox_process_bridge::{McpProcessSessionContext, SandboxProcessBridge},
-        scoped_approval_handoff::{
-            PreparedSandboxContinuation, ScopedApprovalHandoff, ScopedOutputApprovalAdmission,
-            ScopedOutputApprovalHandoffInput,
-        },
+        scoped_approval_handoff::{PreparedSandboxContinuation, ScopedApprovalHandoff},
     },
     autonomy::workflow::audit::{
         extract_mcp_mutation_scope_summary, mcp_mutation_risk_class,
@@ -108,9 +105,8 @@ pub(super) mod special_tools;
 pub(super) mod workspace_tools;
 
 use self::outcome::{
-    await_tool_execution, build_unknown_or_invisible_tool_result_json,
-    persist_pending_output_tool_call, registered_tool_call_id, tool_metadata_for_event,
-    validate_session_tool_binding,
+    await_tool_execution, build_unknown_or_invisible_tool_result_json, registered_tool_call_id,
+    tool_metadata_for_event, validate_session_tool_binding,
 };
 use self::process::{
     process_backend_requires_v0200_authority, trusted_mcp_process_session_context,
@@ -145,6 +141,11 @@ impl ToolService {
                 && session.authorization_root == canonical.authorization_root
                 && session.working_directory == canonical.working_directory,
             "team.execution.scope_mismatch"
+        );
+        anyhow::ensure!(
+            canonical.owner_id == zen_agent_domain::UserId::local_single_user()
+                || self.session_workspace.is_some(),
+            "session.container_unavailable"
         );
         if let Some(workspace) = &self.session_workspace {
             let actor = turn
@@ -428,10 +429,6 @@ impl ToolService {
 
         let binding_validation =
             validate_session_tool_binding(&session.authorization_root, &session.working_directory);
-        let output_completion_mode = scoped_process_continuation
-            .as_ref()
-            .map(|continuation| continuation.completion_mode().to_owned());
-        let mut scoped_output_candidate = None;
         let (execution_result, discovery_evidence) = if let Err(error) = binding_validation {
             (Err(error), Vec::new())
         } else if tool_call.tool_name == "memory.recall_on_demand" {
@@ -502,15 +499,15 @@ impl ToolService {
             )
         } else if let Some(continuation) = scoped_process_continuation {
             (
-                self.execute_scoped_process_continuation_with_cleanup(
+                self.execute_scoped_process_continuation(
                     &tool_spec,
                     continuation,
                     turn_context.as_ref(),
                 )
                 .await
-                .map(|(result, candidate)| {
-                    scoped_output_candidate = candidate;
-                    result
+                .and_then(|(result, candidate)| {
+                    anyhow::ensure!(candidate.is_none(), "approval.output.path_retired");
+                    Ok(result)
                 }),
                 Vec::new(),
             )
@@ -668,46 +665,6 @@ impl ToolService {
                 )
                 .await?;
         }
-        let mut output_waiting_approval = None;
-        let execution_result = match (execution_result, scoped_output_candidate) {
-            (Ok(result), Some(candidate))
-                if tool_execution_failure_message(&tool_call.tool_name, &result).is_none() =>
-            {
-                match self
-                    .admit_brokered_output(
-                        &session,
-                        &waiting_task,
-                        &tool_call.tool_call_id.0.to_string(),
-                        tool_prompt.provider_tool_call_id.as_deref(),
-                        output_completion_mode
-                            .as_deref()
-                            .ok_or_else(|| anyhow!("approval.output.continuation_missing"))?,
-                        candidate,
-                        turn_context.as_ref(),
-                    )
-                    .await
-                {
-                    Ok(ScopedOutputApprovalAdmission::Waiting(snapshot)) => {
-                        output_waiting_approval = Some(snapshot);
-                        Ok(result)
-                    }
-                    Ok(ScopedOutputApprovalAdmission::Authorized(request)) => {
-                        let bridge = self
-                            .deps
-                            .sandbox_process_bridge
-                            .as_ref()
-                            .ok_or_else(|| anyhow!("sandbox.backend_unavailable"))?;
-                        bridge
-                            .apply_brokered_output(request)
-                            .await
-                            .map(|_| result)
-                            .map_err(anyhow::Error::from)
-                    }
-                    Err(error) => Err(error),
-                }
-            }
-            (result, _) => result,
-        };
         let mut execution = match execution_result {
             Ok(execution) => execution,
             Err(error) => {
@@ -796,64 +753,6 @@ impl ToolService {
             return Ok(RegisteredToolExecutionResult::Failed(
                 self.tool_failure_outcome(error_message, pending_task_transitions),
             ));
-        }
-
-        if let Some(snapshot) = output_waiting_approval {
-            let process_tool_name = tool_call.tool_name.clone();
-            persist_pending_output_tool_call(
-                self.deps.tool_calls.as_ref(),
-                tool_call,
-                execution.output_json,
-            )
-            .await?;
-            if let Some(side_effects) = &self.deps.side_effects {
-                side_effects.on_post_tool_use().await;
-            }
-            let charge = BudgetChargeRecord {
-                budget_charge_id: BudgetChargeId(Uuid::new_v4()),
-                workspace_id: session.workspace_id.clone(),
-                session_id: session.session_id.0.to_string(),
-                task_id: waiting_task.task_id.0.to_string(),
-                tool_name: process_tool_name.clone(),
-                tool_units: policy_decision.estimated_tool_units,
-                created_at: OffsetDateTime::now_utc(),
-            };
-            self.deps.budget.record_budget_charge(charge).await?;
-            self.deps
-                .journal
-                .append(
-                    &session.session_id,
-                    &mut next_sequence_no,
-                    RuntimeEventKind::BudgetCharged,
-                    serde_json::to_string(&BudgetChargedPayload {
-                        task_id: waiting_task.task_id.0.to_string(),
-                        tool_name: process_tool_name,
-                        tool_units: policy_decision.estimated_tool_units,
-                        consumed_tool_units: consumed_before + policy_decision.estimated_tool_units,
-                        tool_toolset: tool_metadata.toolset.clone(),
-                        tool_source: tool_metadata.source.clone(),
-                        default_compaction_rule: tool_metadata.default_compaction_rule.clone(),
-                    })?,
-                )
-                .await?;
-            let outcome = self
-                .deps
-                .approvals
-                .request_scoped_process_approval(ScopedProcessApprovalRequest {
-                    session,
-                    task: waiting_task,
-                    request_id: snapshot.request_id,
-                    tool_call_id: snapshot.tool_call_id,
-                    tool_name: crate::sandbox_execution::BROKERED_OUTPUT_TOOL_NAME.to_owned(),
-                    command: None,
-                    sequence_start: next_sequence_no,
-                })
-                .await?;
-            return match outcome {
-                PolicyToolApprovalOutcome::WaitingApproval(approval) => {
-                    Ok(RegisteredToolExecutionResult::WaitingApproval(approval))
-                }
-            };
         }
 
         tool_call.lifecycle_state = ToolCallLifecycleState::Succeeded;

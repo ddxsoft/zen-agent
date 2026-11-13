@@ -67,14 +67,6 @@ fn product_live_allowlist_deduplicates_identical_cli_versions() {
     );
 }
 
-#[tokio::test]
-#[ignore = "v0.20.0-m6 docker live product count"]
-async fn v0200_m6_product_approval_live() -> Result<()> {
-    let env = LiveEnvironment::from_process_env()?;
-    env.validate_fail_closed()?;
-    run_live_product_count(&env).await
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a provisioned Docker identity and Linux MCP fixture"]
 async fn mcp_stdio_docker_product_live() -> Result<()> {

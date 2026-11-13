@@ -18,10 +18,6 @@ pub mod constrained_process_descriptor;
 pub(crate) mod mcp_stdio_admission;
 pub(crate) mod opaque_shell_admission;
 pub(crate) mod policy_tool_approval_handoff;
-pub(crate) mod readonly_git_admission;
-pub mod readonly_git_runtime;
-#[cfg(test)]
-mod readonly_git_tests;
 #[cfg(test)]
 mod sandbox_process_bridge_tests;
 pub(crate) mod scoped_approval_handoff;

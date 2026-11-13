@@ -211,7 +211,6 @@ pub(crate) struct RuntimeOptions {
     pub team_feishu: Option<zen_agent_core::FeishuProfileConfig>,
     pub prompt_guard: Option<Arc<dyn zen_agent_ports::PromptGuardPort>>,
     pub result_admission: Option<crate::mobile_access::dispatch::ResultAdmissionConfig>,
-    pub readonly_git_runtime: Option<Arc<super::readonly_git_runtime::ReadonlyGitRuntime>>,
     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
     pub production_docker_runtime: Option<
         Arc<
@@ -859,7 +858,6 @@ impl RuntimeServices {
                     .with_knowledge_feedback(options.knowledge_feedback.clone())
                     .with_history(options.history_deps.clone(), handles.sessions.clone()),
                 ),
-                readonly_git_runtime: options.readonly_git_runtime.clone(),
                 registry: handles.tool_registry.clone(),
                 executor: handles.tool_executor.clone(),
                 memory_recall: memory.clone(),
@@ -4129,24 +4127,6 @@ impl RuntimeArchitecture {
         self.services
             .task
             .prepare_approved_tool_continuation(resolution)
-            .await
-    }
-
-    pub(crate) async fn continue_approved_brokered_output(
-        &self,
-        resolution: crate::app::core_types::ApprovalResponseResolution,
-    ) -> anyhow::Result<crate::app::core_types::ApprovedOutputContinuation> {
-        anyhow::ensure!(
-            self.options.session_workspace.is_none(),
-            "approval.session_binding_required"
-        );
-        let request_id = resolution
-            .scoped_output_request_id
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("approval.output.request_missing"))?;
-        self.services
-            .task
-            .continue_approved_brokered_output(&request_id, resolution)
             .await
     }
 

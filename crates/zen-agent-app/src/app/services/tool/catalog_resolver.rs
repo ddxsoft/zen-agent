@@ -159,19 +159,10 @@ impl ToolService {
                 _ => {}
             }
         }
-        let git_ready = if self.session_workspace.is_some() {
-            true
-        } else if let (Some(runtime), Some(handoff)) = (
-            &self.deps.readonly_git_runtime,
-            &self.deps.scoped_approval_handoff,
-        ) {
-            runtime.ready().await && handoff.effect_gate_ready().await.unwrap_or(false)
-        } else {
-            false
-        };
+        let git_ready = self.session_workspace.is_some();
         for tool in registry_tools
             .iter_mut()
-            .filter(|tool| crate::app::readonly_git_admission::is_git_tool(&tool.name))
+            .filter(|tool| tool.name.starts_with("native.git."))
         {
             tool.availability = if git_ready {
                 zen_agent_domain::ToolAvailability::Available

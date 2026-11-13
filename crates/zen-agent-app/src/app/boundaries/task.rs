@@ -259,13 +259,6 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
 
 #[async_trait]
 impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
-    async fn execute_approved_output_call(
-        &self,
-        resolution: ApprovalResponseResolution,
-    ) -> anyhow::Result<crate::app::core_types::ApprovedOutputContinuation> {
-        self.continue_approved_brokered_output(resolution).await
-    }
-
     async fn prepare_approved_tool_continuation(
         &self,
         resolution: ApprovalResponseResolution,

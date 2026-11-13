@@ -48,10 +48,7 @@ use crate::{
             OpaqueShellBuildContext,
         },
         sandbox_process_bridge::{McpProcessSessionContext, SandboxProcessBridge},
-        scoped_approval_handoff::{
-            PreparedSandboxContinuation, ScopedApprovalHandoff, ScopedOutputApprovalAdmission,
-            ScopedOutputApprovalHandoffInput,
-        },
+        scoped_approval_handoff::{PreparedSandboxContinuation, ScopedApprovalHandoff},
     },
     autonomy::workflow::audit::{
         extract_mcp_mutation_scope_summary, mcp_mutation_risk_class,
@@ -184,7 +181,6 @@ impl ToolService {
                     plan,
                     exec,
                     staging: None,
-                    readonly_git: None,
                     turn_id: task.turn_id.clone(),
                     tool_call_id: tool_prompt
                         .provider_tool_call_id
@@ -272,7 +268,6 @@ impl ToolService {
                     plan: prepared.plan,
                     exec: prepared.exec,
                     staging: None,
-                    readonly_git: None,
                     turn_id: task.turn_id.clone(),
                     tool_call_id: tool_prompt
                         .provider_tool_call_id
@@ -284,94 +279,6 @@ impl ToolService {
                     estimated_tool_units,
                     reusable_candidate,
                     reusable_coverage,
-                    now: OffsetDateTime::now_utc(),
-                },
-            )
-            .await
-    }
-
-    pub(crate) async fn admit_readonly_git(
-        &self,
-        session: &zen_agent_domain::SessionRecord,
-        task: &zen_agent_domain::TaskRecord,
-        tool_prompt: &ParsedToolPrompt,
-        completion_mode: &str,
-        sandbox_profile_name: &str,
-        estimated_tool_units: u32,
-    ) -> Result<crate::app::scoped_approval_handoff::ScopedApprovalAdmission> {
-        use crate::app::readonly_git_admission::{prepare_readonly_git, ReadonlyGitBuildContext};
-        let runtime = self
-            .deps
-            .readonly_git_runtime
-            .as_ref()
-            .ok_or_else(|| anyhow!("sandbox.backend_unavailable"))?;
-        let handoff = self
-            .deps
-            .scoped_approval_handoff
-            .as_ref()
-            .ok_or_else(|| anyhow!("approval.scoped_authority_unavailable"))?;
-        let attestation = match runtime.bridge.backend_health().await {
-            zen_agent_domain::BackendHealth::Ready(attestation) => attestation,
-            _ => return Err(anyhow!("sandbox.backend_unavailable")),
-        };
-        let ingress = crate::session::api::TrustedIngressContext::from_session_restriction(
-            self.deps
-                .sessions
-                .session_authority_restriction(&session.session_id)
-                .await?,
-        );
-        let origin = ingress
-            .origin()
-            .ok_or_else(|| anyhow!("approval.ingress.unclassified"))?;
-        let query = zen_agent_adapters::parse_native_git_input(
-            &tool_prompt.requested_tool_name,
-            &tool_prompt.input_json,
-        )?;
-        let prepared = prepare_readonly_git(
-            &zen_agent_ports::ReadonlyGitRequest {
-                workspace_root: session.authorization_root.to_string_lossy().into_owned(),
-                working_directory: session.working_directory.to_string_lossy().into_owned(),
-                query_kind: query.query_kind,
-                ref_name: query.ref_name,
-                pathspecs: query.pathspecs,
-                include_branch: query.include_branch,
-                max_count: query.max_count,
-                scope: query.scope,
-                max_output_bytes: query.max_output_bytes,
-            },
-            runtime,
-            ReadonlyGitBuildContext {
-                workspace_id: session.workspace_id.clone(),
-                session_id: session.session_id.0.to_string(),
-                task_id: task.task_id.0.to_string(),
-                authorization_root: session.authorization_root.clone(),
-                working_directory: session.working_directory.clone(),
-                origin,
-                attestation,
-                ttl_policy: handoff.ttl_policy().clone(),
-                now: OffsetDateTime::now_utc(),
-            },
-        )?;
-        let reusable = ingress.allows_reusable();
-        handoff
-            .admit(
-                crate::app::scoped_approval_handoff::ScopedApprovalHandoffInput {
-                    ingress,
-                    plan: prepared.plan.clone(),
-                    exec: prepared.exec.clone(),
-                    staging: None,
-                    readonly_git: Some(prepared.clone()),
-                    turn_id: task.turn_id.clone(),
-                    tool_call_id: tool_prompt
-                        .provider_tool_call_id
-                        .clone()
-                        .unwrap_or_else(|| Uuid::new_v4().to_string()),
-                    input_json: tool_prompt.input_json.clone(),
-                    completion_mode: completion_mode.into(),
-                    sandbox_profile_name: sandbox_profile_name.into(),
-                    estimated_tool_units,
-                    reusable_candidate: reusable.then(|| prepared.reusable_candidate.clone()),
-                    reusable_coverage: reusable.then(|| prepared.reusable_coverage.clone()),
                     now: OffsetDateTime::now_utc(),
                 },
             )
@@ -434,7 +341,6 @@ impl ToolService {
                     plan: prepared.plan,
                     exec: prepared.exec,
                     staging: Some(prepared.staging),
-                    readonly_git: None,
                     turn_id: task.turn_id.clone(),
                     tool_call_id: tool_prompt
                         .provider_tool_call_id
@@ -449,70 +355,6 @@ impl ToolService {
                     now: OffsetDateTime::now_utc(),
                 },
             )
-            .await
-    }
-
-    pub(crate) async fn admit_brokered_output(
-        &self,
-        session: &zen_agent_domain::SessionRecord,
-        task: &zen_agent_domain::TaskRecord,
-        process_tool_call_id: &str,
-        provider_tool_call_id: Option<&str>,
-        completion_mode: &str,
-        candidate: zen_agent_domain::BrokeredOutputCandidateEvidence,
-        turn_context: Option<&TurnExecutionContext>,
-    ) -> Result<ScopedOutputApprovalAdmission> {
-        let bridge = self
-            .deps
-            .sandbox_process_bridge
-            .as_ref()
-            .ok_or_else(|| anyhow!("sandbox.backend_unavailable"))?;
-        let handoff = self
-            .deps
-            .scoped_approval_handoff
-            .as_ref()
-            .ok_or_else(|| anyhow!("approval.scoped_authority_unavailable"))?;
-        let restriction = self
-            .deps
-            .sessions
-            .session_authority_restriction(&session.session_id)
-            .await?;
-        let ingress =
-            crate::session::api::TrustedIngressContext::from_session_restriction(restriction);
-        let origin = ingress
-            .origin()
-            .ok_or_else(|| anyhow!("approval.ingress.unclassified"))?;
-        let now = OffsetDateTime::now_utc();
-        let expected_breaker_epoch = handoff.current_breaker_epoch().await?;
-        let prepared = bridge
-            .prepare_brokered_output_approval(
-                candidate,
-                crate::sandbox_execution::BrokeredOutputApprovalContext {
-                    workspace_id: session.workspace_id.clone(),
-                    workspace_root: session.authorization_root.clone(),
-                    session_id: session.session_id.0.to_string(),
-                    task_id: task.task_id.0.to_string(),
-                    origin,
-                    ttl_policy: handoff.ttl_policy().clone(),
-                    expected_breaker_epoch,
-                    cancellation: turn_context
-                        .map(TurnExecutionContext::cancellation_token)
-                        .unwrap_or_default(),
-                    now,
-                },
-            )
-            .await
-            .map_err(anyhow::Error::from)?;
-        handoff
-            .admit_brokered_output(ScopedOutputApprovalHandoffInput {
-                ingress,
-                prepared,
-                turn_id: task.turn_id.clone(),
-                tool_call_id: process_tool_call_id.to_owned(),
-                provider_tool_call_id: provider_tool_call_id.map(str::to_owned),
-                completion_mode: completion_mode.to_owned(),
-                now,
-            })
             .await
     }
 
@@ -844,20 +686,16 @@ impl ToolService {
         }
 
         if self.session_workspace.is_none()
-            && ((crate::app::readonly_git_admission::is_git_tool(&tool_prompt.requested_tool_name)
-                && self.deps.readonly_git_runtime.is_some())
-                || self
-                    .deps
-                    .constrained_process_descriptor
-                    .as_ref()
-                    .is_some_and(|descriptor| {
-                        descriptor.tool_name() == tool_prompt.requested_tool_name
-                    }))
+            && self
+                .deps
+                .constrained_process_descriptor
+                .as_ref()
+                .is_some_and(|descriptor| {
+                    descriptor.tool_name() == tool_prompt.requested_tool_name
+                })
         {
-            let admission = if crate::app::readonly_git_admission::is_git_tool(
-                &tool_prompt.requested_tool_name,
-            ) {
-                self.admit_readonly_git(
+            let admission = self
+                .admit_constrained_process(
                     &session,
                     &executing_task,
                     &tool_prompt,
@@ -865,18 +703,7 @@ impl ToolService {
                     &policy_decision.sandbox_profile_name,
                     policy_decision.estimated_tool_units,
                 )
-                .await?
-            } else {
-                self.admit_constrained_process(
-                    &session,
-                    &executing_task,
-                    &tool_prompt,
-                    &completion_mode,
-                    &policy_decision.sandbox_profile_name,
-                    policy_decision.estimated_tool_units,
-                )
-                .await?
-            };
+                .await?;
             return match admission {
                 crate::app::scoped_approval_handoff::ScopedApprovalAdmission::Reusable(
                     continuation,

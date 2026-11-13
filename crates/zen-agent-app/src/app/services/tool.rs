@@ -113,7 +113,6 @@ use self::catalog_resolver::SharedRegisteredToolRegistry;
 pub(crate) struct ToolServiceDeps {
     pub remote_bindings: Option<Arc<dyn zen_agent_ports::mobile_access::BindingRegistryPort>>,
     pub retrieval: Arc<dyn crate::retrieval::runtime::RetrievalToolRuntime>,
-    pub readonly_git_runtime: Option<Arc<crate::app::readonly_git_runtime::ReadonlyGitRuntime>>,
     pub registry: Arc<dyn ToolRegistryPort>,
     pub executor: Arc<dyn ToolExecutorPort>,
     pub memory_recall: Arc<dyn MemoryRecallToolRuntime>,
@@ -206,7 +205,6 @@ impl ToolService {
             &self.deps.sandbox_process_bridge,
             &self.deps.scoped_approval_handoff,
             &self.deps.constrained_process_descriptor,
-            &self.deps.readonly_git_runtime,
         );
         23
     }

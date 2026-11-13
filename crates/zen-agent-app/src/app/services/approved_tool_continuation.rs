@@ -7,7 +7,7 @@ use zen_agent_domain::{
 
 use crate::{
     app::core_types::{
-        ApprovalResponseResolution, ApprovedOutputContinuation, ApprovedToolContinuationInput,
+        ApprovalResponseResolution, ApprovedToolContinuationInput,
         ApprovedToolContinuationPreparation, RegisteredToolCallAppOutcome,
         RegisteredToolExecutionOutcome,
     },
@@ -51,11 +51,6 @@ pub(crate) struct ApprovedToolProfileContext {
 
 #[async_trait]
 pub(crate) trait ApprovedToolContinuationRuntimePort: Sync {
-    async fn execute_approved_output_call(
-        &self,
-        resolution: ApprovalResponseResolution,
-    ) -> Result<ApprovedOutputContinuation>;
-
     async fn prepare_approved_tool_continuation(
         &self,
         resolution: ApprovalResponseResolution,
@@ -159,8 +154,11 @@ impl ApprovedToolContinuationService {
         let _continuation_phase = turn_context.enter_phase(TurnPhase::Continuation)?;
         let action = resolution.policy_tool_action.clone();
         let scoped = resolution.scoped_process_continuation.clone();
-        let output_request = resolution.scoped_output_request_id.clone();
-        if action.is_none() && scoped.is_none() && output_request.is_none() {
+        anyhow::ensure!(
+            resolution.scoped_output_request_id.is_none(),
+            "approval.output.path_retired"
+        );
+        if action.is_none() && scoped.is_none() {
             return Err(anyhow!(
                 "approved response does not require tool continuation"
             ));
@@ -169,15 +167,7 @@ impl ApprovedToolContinuationService {
             return Err(anyhow!("approval response is not approved"));
         }
 
-        let (mut outcome, completion_mode, session) = if output_request.is_some() {
-            let approved = runtime
-                .execute_approved_output_call(resolution.clone())
-                .await?;
-            let session = runtime
-                .load_approved_tool_session(&resolution.session_id)
-                .await?;
-            (approved.outcome, approved.completion_mode, session)
-        } else {
+        let (mut outcome, completion_mode, session) = {
             let preparation = runtime
                 .prepare_approved_tool_continuation(resolution.clone())
                 .await?;

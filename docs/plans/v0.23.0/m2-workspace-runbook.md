@@ -2,7 +2,7 @@
 
 **当前开发模式（2026-11-14）：本机资源受限，先完成 T5/T7 最小编码，所有编译、测试、镜像构建和 Docker 验收统一后置。下文命令仅为操作说明，不在当前阶段执行；恢复验证时只补缺项，不重复已有有效结果。代码完成不等于 M2 验收完成。**
 
-T1/T2/T3/T6/T4 已完成，M2a 无 Git 闭环和可选 HTTPS 独立 clone 已验。T5 Once 推送和 T7 生产切换尚未完成，不能声明 M2 全部完成。
+T1/T2/T3/T6/T4 已完成，M2a 无 Git 闭环和可选 HTTPS 独立 clone 已验。T5/T7 编码已收口；固定 SHA 推送及 T7 最终装配仍待验，不启动真实生产切换，不能声明 M2 全部完成。
 
 本机开发采用低资源顺序执行：Windows/WSL 编译、镜像构建、Docker live 验收同一时间只运行一项，Cargo 使用 `-j1`。已有二进制和镜像优先复用；中断后只补缺失结果，不重复未受影响的通过项，不自动停止其他项目容器。
 
@@ -45,17 +45,19 @@ HTTP 接口使用当前用户自己的 Workspace ID，每次请求均提供 `Aut
 
 ## 待补全与未验
 
-M2 过渡开发配置：`ZEN_AGENT_SESSION_CONTAINERS=1` 使用已有 sandbox.docker 的固定 CLI、本地 endpoint、镜像身份 manifest 和 profile_dir/sandbox-runtime 私有控制目录。固定 worker 为 `65532:65532`；Linux 控制面账户须能将副本组设为 GID 65532（同组或具备受控部署权限），不能改成 world-writable。缺配置、身份校验失败或 Docker 不可用时准备失败，不生成 Ready。该开关目前用于 M2 开发验收，生产切换由 T7 收尾。
+团队模式强制使用 Session 容器：配置已有 sandbox.enabled=true、sandbox.docker.enabled=true、固定 CLI、本地 endpoint、镜像身份 manifest 和 profile_dir/sandbox-runtime 私有控制目录。`ZEN_AGENT_SESSION_CONTAINERS` 过渡开关已移除，设为 0 不会退回旧执行链。固定 worker 为 `65532:65532`；Linux 控制面账户须能将副本组设为 GID 65532（同组或具备受控部署权限），不能改成 world-writable。缺配置、身份校验失败或 Docker 不可用时准备失败，不生成 Ready。缺 Docker 配置时团队启动返回 session.container_not_configured；执行时 Docker 不可用返回容器错误，保留输入和未保存内容。无 Git 任务不需要仓库白名单、绑定或 token。
 
 所选输入冻结后，重复准备不再复制；副本保存在 M1 授权根的 workspace/files，输出目录为 workspace/outputs。空闲维护复用服务已有 tick；30 分钟无运行任务/待审批后停止。7 天后仅清理已准备且内容仍等于固定输入、没有未交付输出的副本；未知内容保留，标 needs_attention。固定输入、保留版本与上传预留同时计入私有额度。持久文件目录不随 Session 副本清理。
 
-空闲容器停止/恢复已通过 T2/T3 live。T6 的无 Git 闭环已通过真实 HTTP 与 Linux Docker；可选 Git、Once 推送和生产切换尚未完成，以实施证据为准。
+空闲容器停止/恢复已通过 T2/T3 live。T6 无 Git 闭环及 T4 独立 clone 已验；Once 推送和最终生产装配仍待补缺失结果，以实施证据为准。
 
 ## T6 文件交付与客户端
 
 ## 文件与 Session
 
-Linux 服务使用已校验的 Docker profile、固定 Session 镜像和 `ZEN_AGENT_SESSION_CONTAINERS=1`。镜像构建及内置扩展见 [Session image](../../../packaging/session/v0.23/README.md)。没有 Docker 或容器身份不符时拒绝执行，不切回宿主。
+Linux 团队服务使用已校验的 Docker profile 和固定 Session 镜像，无须设置容器启用开关。镜像构建及内置扩展见 [Session image](../../../packaging/session/v0.23/README.md)。没有 Docker 或容器身份不符时拒绝执行，不切回宿主。
+
+升级配置时移除旧 `sandbox.readonly_git` 字段；专用 bundle/worker 摘要不再装配，保留该字段会被封闭配置校验拒绝。旧 `brokered.output.apply` 批准不能续跑回写；需要写入时通过新的显式保存或发布流程创建 Once，不改库重放旧请求。
 
 先通过现有 `zen --endpoint <服务地址> auth login` 登录。同一服务地址的 CLI/TUI/ACP 共用受保护 Zen token；HTTP 下载链接也必须携带该 token。链接不包含 token，也不赋予读取权限。
 
@@ -92,7 +94,7 @@ save 的 artifact_id/source_path 恰选一个。保存和项目发布使用现�
 
 空闲 30 分钟停止容器，恢复继续使用原副本。7 天清理仅针对可证明没有任务/审批/改动/待保存内容的临时目录；无法证明时保留并标记 needs_attention。持久文件、产物和项目文档不随 Session 停止删除。
 
-真实执行命令、镜像身份及通过/未验边界以 [实施证据](m2-implementation-evidence.md) 为准。可选 HTTPS Git 绑定、发布和旧链路退役将在 T4/T5/T7 完成后补入本记录。
+真实执行命令、镜像身份及通过/未验边界以 [实施证据](m2-implementation-evidence.md) 为准。可选 HTTPS Git 绑定和发布操作见下文；旧链路源码退役清单见 [T7 调用盘点](m2-retirement-inventory.md)。源码修改不代表真实部署已经切换。
 
 ## T4 可选 HTTPS 仓库
 

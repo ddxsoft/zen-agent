@@ -30,7 +30,7 @@ pub use local_profile::{
     LlmCompactionBreakerProfileConfig, LlmCompactionProfileConfig, LocalProfileLayout,
     MemoryArchivistThresholdProfileConfig, MemoryDepositionProfileConfig, MobileHttpProfileConfig,
     ModelProfileEntry, NetworkProfile, ProviderCapabilityProfileConfig,
-    ReadonlyGitWorkloadProfileConfig, ResolvedApprovalEnablement, ResolvedSandboxEnablement,
+    ResolvedApprovalEnablement, ResolvedSandboxEnablement,
     SandboxFallbackProfile, SandboxProfileConfig, SandboxRouteProfile, SandboxRoutingProfileConfig,
     SchedulerProfileConfig, SchedulerRetryProfileConfig, SchedulerWorkerProfileConfig,
     SemanticFoldProfileConfig, SemanticFoldRouteProfileConfig, ServiceProfileConfig,

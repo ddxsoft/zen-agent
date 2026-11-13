@@ -1,19 +1,16 @@
-//! Service-owned staging for the fixed readonly Git workload. No Git engine or
-//! subprocess runs on this path.
-use super::readonly_git_snapshot::ReadonlyGitSnapshotLimits;
-use crate::filesystem_access::handles::{file_identity, open_directory, PinnedWorkspace};
+//! Pinned private directories shared with document delivery. The historical
+//! git-execution prefix remains for safe startup cleanup of existing data.
+use crate::filesystem_access::handles::{file_identity, open_directory};
 use crate::sandbox::docker::{control, snapshot, DockerServiceRootPolicy};
 use anyhow::{ensure, Result};
-use sha2::{Digest, Sha256};
 use std::{
     fs::File,
-    io::{Read, Write},
+    io::Write,
     path::{Path, PathBuf},
 };
 use zen_agent_domain::SecurityDigest;
 
 pub const READONLY_GIT_EXECUTION_VIEW_BYTES: u64 = 288 * 1024 * 1024;
-pub const READONLY_GIT_WORKLOAD_BYTES: u64 = 32 * 1024 * 1024;
 
 pub struct ReadonlyGitPrivateDirectory {
     root: PathBuf,
@@ -146,7 +143,7 @@ impl ReadonlyGitPrivateDirectory {
         self.revalidate()?;
         Ok(snapshot::digest_tree_bounded(
             &self.root,
-            ReadonlyGitSnapshotLimits::default().max_entries,
+            10_000,
             READONLY_GIT_EXECUTION_VIEW_BYTES,
         )?
         .0)
@@ -206,40 +203,4 @@ impl Drop for ReadonlyGitPrivateDirectory {
             snapshot::discard_directory(&self.root, &self.policy.root);
         }
     }
-}
-
-/// Pin and copy exactly the two fixed bundle files. The caller subsequently
-/// validates this bounded private copy with the existing static ABI loader.
-pub fn copy_readonly_git_workload(
-    source: &Path,
-    destination: &Path,
-    expected: &SecurityDigest,
-) -> Result<SecurityDigest> {
-    let pin = PinnedWorkspace::open(source)?;
-    let mut manifest_digest = None;
-    for (name, limit) in [
-        ("manifest.json", 65_536),
-        ("zen-agent-git-query", READONLY_GIT_WORKLOAD_BYTES - 65_536),
-    ] {
-        let mut source_file = pin.open_regular(pin.root(), Path::new(name))?;
-        let size = source_file.observation().size;
-        ensure!(size > 0 && size <= limit, "git.workload.budget_exceeded");
-        let mut bytes = Vec::new();
-        source_file
-            .file_mut()
-            .take(size + 1)
-            .read_to_end(&mut bytes)?;
-        ensure!(bytes.len() as u64 == size, "git.workload.resource_changed");
-        source_file.verify_unchanged()?;
-        let digest = SecurityDigest::parse(format!("sha256:{:x}", Sha256::digest(&bytes)))?;
-        if name == "zen-agent-git-query" {
-            ensure!(&digest == expected, "git.workload.resource_changed");
-        } else {
-            manifest_digest = Some(digest);
-        }
-        let mut output = snapshot::create_private_file(&destination.join(name))?;
-        output.write_all(&bytes)?;
-        output.sync_all()?;
-    }
-    Ok(manifest_digest.expect("fixed manifest"))
 }
