@@ -2,6 +2,23 @@
 
 本记录区分已验证实现与后续任务，不代表 M1 已整体完成。
 
+## 验证记录索引（提交、日期、命令）
+
+日期为实施日期，提交与提交日期以 `git log` 为准。除特别注明外，命令在 E 盘 `.dsh-target`、`TEMP/TMP=.dsh-tmp`、`CARGO_PROFILE_DEV_DEBUG=0`、`CARGO_PROFILE_TEST_DEBUG=0`、`CARGO_INCREMENTAL=0` 的低资源环境执行；服务目标带 `--no-default-features`（关闭与本项无关的本地 embedding）。
+
+| 任务 | 提交 | 提交日期 | 主要命令 | 实际结果 |
+| :--- | :--- | :--- | :--- | :--- |
+| T1.1 | `be743799` | 2026-11-12 | `cargo test -p zen-agent-adapters --test team_identity_store` | 4 passed |
+| T1.2 | `097f8002` | 2026-11-12 | `cargo test -p zen-agent-app --test team_workspace_runtime`；`--test sqlite_session_store_smoke` | 5 passed；另 7 个身份/Session 存储用例 |
+| T2.1 | `bfbe5573` | 2026-11-12 | `cargo test -p zen-agent-app --test team_identity_mapping`；service 参数解析单测 | 3 passed；1 passed |
+| T2.2 | `d5536f92` | 2026-11-12 | app `team_im_conversation`；channeld `channeld_config_smoke`；service `feishu_callback_http_smoke` | 3 / 16 / 6 passed |
+| T3.1 | `c15ebcf2`（修复 `b616dea5`） | 2026-11-12 | adapters `feishu_identity`；service `team_auth` | 协议 1 passed；集中用例 4 passed |
+| T3.2 | `d038aa22`（修复 `54209261`） | 2026-11-12 | client `team_auth_client`；cli 解析；tui `v0203_recovery`；`cargo check -p zen-agent-acp -p zen-agent-tui` | 1 / 1 / 1 passed；check exit 0 |
+| T4.1 | `93b8038c` | 2026-11-12 | app `team_resource_authorization`；service `team_auth` | 1 passed；5 passed |
+| T4.2 | `2b939e0a` | 2026-11-13 | app `team_retrieval_authorization`；app `v0223_history_tools` 定向 | 1 passed；1 passed |
+| T4.3 | `e1331373` | 2026-11-13 | app `team_approval_authorization`；adapters `policy_tool_approval_atomicity` 定向 | 1 passed；1 passed |
+| T5 | `d0e09884` | 2026-11-13 | adapters `team_open_gate`；service `team_auth` 定向；`cargo check --workspace --all-targets --no-default-features --keep-going -q -j1` | 1 passed；1 passed；exit 0 |
+
 ## T1.1（已有提交）
 
 - 实现：`be743799`；验收记录：`251c437b`。
@@ -278,7 +295,7 @@ T1–T5 共 10/10 个子任务已完成代码实施和离线定向验证并全�
 
 红灯为新集中 fixture 缺少 inspect_team_open_gate 方法。服务接线暴露 T4.3 schema 安装中 raw_sql.execute 的非通用 Send 生命周期问题，源函数显式 Send 诊断确认后，改用 Executor::execute 批量执行相同 SQL；诊断包装已移除，不改变事务/触发器语义；自审修正缺 owner 列时默认 Workspace 子查询仍引用旧列的问题，集中 fixture 加入该反例。仅在相关改动后续跑原目标，不重跑既有 M0/历史全量，不增加备份/隔离/确认 fixture。 出口编译另外发现 3 处前序新增字段未同步的旧 fixture：grpc_smoke 两处可选桥凭据，以及 SessionService 单元 fixture 的可选 team_store，均仅补 None，不改测试行为。
 
-### 2026-11-13 复核发现的出口缺口（未完成）
+### 2026-11-13 复核发现的出口缺口（历史记录，离线项已由下节关闭）
 
 2026-11-13 复核对照代码与 `git log` 发现的问题已处理：T5 提交 `d0e09884`，M2 计划提交 `c88a1a05`。以下为仍未关闭的出口缺口，已在计划 §5 记录：
 
@@ -289,6 +306,22 @@ T1–T5 共 10/10 个子任务已完成代码实施和离线定向验证并全�
 - **开放门覆盖范围**：只检查运行时库的 sessions/team_users/team_workspaces 与旧审批表；access 库 artifacts/outputs/document_exports 和 memories/history 的归属不在检查内，旧行在团队模式下不可见。已在 runbook 与计划 T5 标注，不扩大为 M1 交付。
 
 ### 出口与 M4 待办
+
+#### 2026-11-13 M2 分支前的 M1 离线收尾
+
+基线为 `775546cc` 加本节同提交的三文件修复：将 memories_owner_scope 索引移到 schema.rs 中 owner_id 列安装之后；team_auth 的旧库 fixture 增加真实旧 memories 表。修复没有放宽归属或 Once 合同。使用当前工作区最终源码重新运行 team_auth 和默认 features 编译；其余三项目标复用同轮、源码未再变化的成功输出，不重复测试。以下完整命令与结果留在仓库，临时日志仅为辅助，不作为唯一证据。
+
+环境：Windows/PowerShell，仓库根；`CARGO_TARGET_DIR=E:/taiyi-soft/zen-agent/.dsh-target`，`TEMP`/`TMP=E:/taiyi-soft/zen-agent/.dsh-tmp`，`CARGO_PROFILE_DEV_DEBUG=0`、`CARGO_PROFILE_TEST_DEBUG=0`、`CARGO_INCREMENTAL=0`；以下命令均保留默认 features。
+
+| 完整命令 | 2026-11-13 实际结果 |
+| :--- | :--- |
+| `cargo check --workspace --all-targets --keep-going -q -j1 --offline --locked` | exit 0；最终源码重新检查，含 local-embeddings 默认组合，有既有告警 |
+| `cargo test -p zen-agent-service --test team_auth -q -j1 --offline --locked` | 最终源码重新运行，5 passed / 0 failed |
+| `cargo test -p zen-agent-adapters --test sqlite_session_store_smoke -q -j1 --offline --locked` | 同轮有效记录：3 passed / 0 failed |
+| `cargo test -p zen-agent-service --test feishu_callback_http_smoke -q -j1 --offline --locked` | 同轮有效记录：6 passed / 0 failed |
+| `cargo test -p zen-agent-adapters --test policy_tool_approval_atomicity concurrent_consume_returns_binding_to_exactly_one_caller -q -j1 --offline --locked` | 同轮有效记录：1 passed / 0 failed / 8 filtered |
+
+复现时检出本节所属的 `fix: order legacy memory ownership schema before indexing` 提交（`git log --all --oneline --grep="order legacy memory ownership"` 可定位）；历史 T1–T5 提交与验证日期见文首索引。不将历史未重跑的 feishu_identity 称为本次重新验证。默认 features 编译、受影响既有目标回归及可复现命令三项离线缺口已关闭；真实飞书/HTTPS/keyring/生产数据根开放仍未验。未运行工作区全量测试、压力或跨平台矩阵。
 
 本次数据根仅为 .dsh-tmp 下自动清理的临时真实 SQLite fixture；没有对生产库执行开放或冒充真实部署证据。飞书双成员聊天、CLI OAuth/token 撤销、跨用户链接与两入口同一 UserId 的真机闭环、系统 keyring/HTTPS 部署仍待具备真实配置后验收；此前离线记录不等于真机完成。
 

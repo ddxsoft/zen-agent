@@ -2156,6 +2156,9 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         "TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000'",
     )
     .await?;
+    // Owner scope index is created here, with the column it depends on: the local
+    // legacy upgrade applies the team schema before this install runs.
+    sqlx::query("CREATE INDEX IF NOT EXISTS memories_owner_scope ON memories(owner_id,scope,workspace_id,memory_id)").execute(pool).await?;
     super::semantic_memory_schema::install(pool).await?;
 
     sqlx::query(

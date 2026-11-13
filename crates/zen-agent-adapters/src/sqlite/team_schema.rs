@@ -4,7 +4,9 @@ use sqlx::SqlitePool;
 /// Team identity/workspace tables. Every statement is `IF NOT EXISTS`, so
 /// startup upgrades stay re-entrant and never reorder the M0 approval fencing.
 pub async fn apply_team_schema(pool: &SqlitePool) -> Result<()> {
-    sqlx::query("CREATE INDEX IF NOT EXISTS memories_owner_scope ON memories(owner_id,scope,workspace_id,memory_id)").execute(pool).await?;
+    // Runs on legacy databases before the base schema is installed, so this
+    // function must not assume memory/history tables (or their owner columns)
+    // exist yet. The `memories` owner index lives with that table's schema.
     sqlx::query(
         "CREATE INDEX IF NOT EXISTS sessions_owner_page ON sessions(owner_id,session_id DESC)",
     )

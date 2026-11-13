@@ -149,6 +149,12 @@ async fn local_legacy_ownership_is_idempotent_and_team_rejected() -> Result<()> 
     sqlx::query("CREATE TABLE sessions(session_id TEXT PRIMARY KEY,workspace_id TEXT,lifecycle_state TEXT,created_at TEXT,updated_at TEXT,authorization_root TEXT,working_directory TEXT)")
         .execute(&pool)
         .await?;
+    // Pre-M1 databases already have `memories` but no owner column: the local
+    // upgrade runs before the base schema, so it must not index a column that
+    // has not been added yet.
+    sqlx::query("CREATE TABLE memories(memory_id TEXT PRIMARY KEY,workspace_id TEXT,scope TEXT NOT NULL,session_id TEXT,source_task_id TEXT,title TEXT NOT NULL,content TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)")
+        .execute(&pool)
+        .await?;
     let session_id = uuid::Uuid::new_v4();
     sqlx::query("INSERT INTO sessions VALUES(?,'old-workspace','IDLE','2026-11-12T00:00:00Z','2026-11-12T00:00:00Z',?,?)")
         .bind(session_id.to_string()).bind(temp.path().to_string_lossy().as_ref()).bind(temp.path().to_string_lossy().as_ref()).execute(&pool)
