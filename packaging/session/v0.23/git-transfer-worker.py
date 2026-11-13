@@ -1,6 +1,7 @@
 #!/usr/local/bin/python3
 """Fixed image worker. The only network route is the per-job pinned TLS tunnel."""
 import base64
+import hashlib
 import json
 import os
 import pathlib
@@ -55,8 +56,8 @@ def measured_bytes():
     return total
 
 
-def git(args, environment, limit):
-    command = [GIT, '--no-pager', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
+def git(args, environment, limit, allow_failure=False):
+    command = [GIT, '--no-pager', '--no-replace-objects', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
                '-c', 'core.sharedRepository=group', '-c', 'protocol.allow=never',
                '-c', 'protocol.https.allow=always', '-c', 'credential.helper=',
                '-c', 'http.followRedirects=false', '-c', 'http.proxy=http://127.0.0.1:3128',
@@ -73,7 +74,11 @@ def git(args, environment, limit):
                 raise ValueError('repository.transfer_limit')
             time.sleep(0.1)
         output = child.stdout.read(8193)
-        if child.returncode or len(output) > 8192:
+        if len(output) > 8192:
+            raise ValueError('repository.transfer_failed')
+        if child.returncode:
+            if allow_failure:
+                return None
             raise ValueError('repository.transfer_failed')
         return output.decode('ascii').strip()
 
@@ -89,7 +94,7 @@ def permissions():
 
 
 def main():
-    if not pathlib.Path('/.dockerenv').is_file() or sys.argv[1:] != ['--clone']:
+    if not pathlib.Path('/.dockerenv').is_file() or len(sys.argv) != 2 or sys.argv[1] not in ['--clone', '--verify', '--publish', '--probe']:
         raise ValueError('repository.image_only')
     signal.alarm(50)
     raw = sys.stdin.buffer.read(65537)
@@ -118,6 +123,9 @@ def main():
     resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
     with Proxy(('127.0.0.1', 3128), Tunnel) as proxy:
         threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        if sys.argv[1] != '--clone':
+            candidate_operation(sys.argv[1], request, environment, limit)
+            return
         git(['clone', '--no-local', '--no-checkout', '--branch', reference[len('refs/heads/'):],
              '--', remote, '/job/repository'], environment, limit)
         repo = ROOT / 'repository'
@@ -133,6 +141,63 @@ def main():
             raise ValueError('workspace.quota_exceeded')
         permissions()
         print(json.dumps({'base_sha': base, 'size': size}))
+
+
+def candidate_operation(mode, request, environment, limit):
+    c = request['candidate']
+    remote, branch = request['remote_url'], 'refs/heads/' + request['branch']
+    if branch != 'refs/heads/zen/' + c['owner_id'] + '/' + c['session_id'] or branch == request['default_ref'] or branch != c['branch']:
+        raise ValueError('repository.target_forbidden')
+    def probe():
+        output = git(['ls-remote', '--refs', '--', remote, branch], environment, limit)
+        if not output:
+            return None
+        fields = output.split()
+        if len(fields) != 2 or fields[1] != branch or len(fields[0]) not in [40, 64] or any(ch not in '0123456789abcdef' for ch in fields[0]):
+            raise ValueError('repository.invalid_remote_ref')
+        return fields[0]
+    if mode == '--probe':
+        print(json.dumps({'remote_sha': probe()}))
+        return
+    bundle = ROOT / 'candidate.bundle'
+    if bundle.is_symlink() or bundle.stat().st_size != c['size'] or bundle.stat().st_size > 16 * 1024 * 1024:
+        raise ValueError('repository.bundle_changed')
+    if hashlib.sha256(bundle.read_bytes()).hexdigest() != c['bundle_hash']:
+        raise ValueError('repository.bundle_changed')
+    for sha in [c['base_sha'], c['head_sha']]:
+        if len(sha) not in [40, 64] or any(ch not in '0123456789abcdef' for ch in sha):
+            raise ValueError('repository.invalid_commit')
+    repo = ROOT / 'verified'
+    git(['init', '--bare', '--object-format=' + ('sha256' if len(c['head_sha']) == 64 else 'sha1'), '--template=/tmp/empty-templates', str(repo)], environment, limit)
+    prefix = ['--git-dir=' + str(repo)]
+    git(prefix + ['bundle', 'verify', str(bundle)], environment, limit)
+    # File transport is enabled only for this fixed, platform-owned bundle path.
+    git(prefix + ['-c', 'protocol.file.allow=always', 'fetch', '--no-tags', '--no-recurse-submodules', str(bundle), c['head_sha'] + ':refs/heads/candidate'], environment, limit)
+    git(prefix + ['fsck', '--strict', '--no-reflogs'], environment, limit)
+    for sha in [c['base_sha'], c['head_sha']]:
+        if git(prefix + ['rev-parse', '--verify', sha + '^{commit}'], environment, limit) != sha:
+            raise ValueError('repository.invalid_commit')
+    git(prefix + ['merge-base', '--is-ancestor', c['base_sha'], c['head_sha']], environment, limit)
+    observed = probe()
+    if observed is not None and git(prefix + ['merge-base', '--is-ancestor', observed, c['head_sha']], environment, limit, True) is None:
+        if mode == '--publish':
+            print(json.dumps({'publish_status': 'RemoteConflict'}))
+            return
+        raise ValueError('repository.non_fast_forward')
+    if mode == '--verify':
+        count = git(prefix + ['rev-list', '--count', c['base_sha'] + '..' + c['head_sha']], environment, limit)
+        diff = git(prefix + ['diff', '--shortstat', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', c['base_sha'], c['head_sha'], '--'], environment, limit)
+        print(json.dumps({'expected_remote_sha': observed, 'summary': count + ' commits; ' + diff}))
+        return
+    if observed != c['expected_remote_sha']:
+        print(json.dumps({'publish_status': 'RemoteConflict'}))
+        return
+    lease = '--force-with-lease=' + branch + ':' + (observed or '')
+    # The lease is only a race guard: fast-forward was checked above.
+    git(prefix + ['push', '--porcelain', lease, '--', remote, c['head_sha'] + ':' + branch], environment, limit, True)
+    after = probe()
+    status = 'Published' if after == c['head_sha'] else ('RemoteConflict' if after != observed else 'NeedsAttention')
+    print(json.dumps({'publish_status': status}))
 
 
 try:

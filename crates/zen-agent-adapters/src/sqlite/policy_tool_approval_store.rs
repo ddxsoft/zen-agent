@@ -146,7 +146,15 @@ pub(super) async fn consume_policy_tool_request(
                     bail!("policy tool binding disappeared during consume");
                 };
                 let raw: String = row.try_get("binding_json")?;
-                ConsumePolicyToolOutcome::Consumed(parse_binding(&raw)?)
+                let binding = parse_binding(&raw)?;
+                super::repository_publish::consume(
+                    &mut connection,
+                    &command.request_id,
+                    &binding,
+                    command.now.unix_timestamp(),
+                )
+                .await?;
+                ConsumePolicyToolOutcome::Consumed(binding)
             }
             ScopedOnceConsumeOutcome::AlreadyConsumed => ConsumePolicyToolOutcome::AlreadyConsumed,
             ScopedOnceConsumeOutcome::Expired => ConsumePolicyToolOutcome::Expired,

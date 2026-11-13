@@ -367,9 +367,64 @@ async fn git_query(request: ToolExecutionRequest) -> Result<ToolExecutionResult>
         ToolExecutionResult::failed_with_evidence("repository.local_query_failed", evidence)
     })
 }
+#[cfg(target_os = "linux")]
+async fn repository_bundle(sha: &str) -> Result<()> {
+    ensure!(
+        Path::new("/.dockerenv").is_file() && zen_agent_domain::valid_repository_sha(sha),
+        "repository.invalid_commit"
+    );
+    let repo = Path::new("/workspace/repo");
+    ensure!(
+        repo.join(".git").symlink_metadata()?.is_dir()
+            && !repo.join(".git/objects/info/alternates").exists()
+            && !repo.join(".git/shallow").exists(),
+        "repository.shared_or_shallow_denied"
+    );
+    let temporary_root = Path::new("/tmp").join(format!("zen-candidate-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&temporary_root)?;
+    let temporary = temporary_root.join("candidate.bundle");
+    let result=async {
+        // Give the requested object a fixed ref in a throwaway bare directory.
+        // This neither changes Session HEAD/refs nor includes unrelated refs.
+        let export=temporary_root.join("export.git");
+        std::fs::create_dir_all(export.join("objects/info"))?;
+        std::fs::create_dir_all(export.join("refs/heads"))?;
+        std::fs::write(export.join("HEAD"),b"ref: refs/heads/candidate\n")?;
+        std::fs::write(export.join("refs/heads/candidate"),format!("{sha}\n"))?;
+        std::fs::write(export.join("objects/info/alternates"),b"/workspace/repo/.git/objects\n")?;
+        std::fs::write(export.join("config"),if sha.len()==64 {"[core]\nrepositoryformatversion = 1\nbare = true\n[extensions]\nobjectformat = sha256\n"} else {"[core]\nrepositoryformatversion = 0\nbare = true\n"})?;
+        let mut command=tokio::process::Command::new("/usr/bin/git");
+        command.args(["--no-pager","--no-replace-objects","-c","core.hooksPath=/dev/null","-c","core.fsmonitor=false","-c","protocol.allow=never","bundle","create"])
+            .arg(&temporary).arg("refs/heads/candidate").arg("--")
+            .current_dir(&export).env_clear().env("PATH","/usr/bin:/bin").env("HOME","/tmp")
+            .env("GIT_CONFIG_NOSYSTEM","1").env("GIT_CONFIG_GLOBAL","/dev/null").env("GIT_ATTR_NOSYSTEM","1")
+            .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).kill_on_drop(true).process_group(0);
+        unsafe { command.pre_exec(|| {
+            let limit=libc::rlimit {rlim_cur:16*1024*1024,rlim_max:16*1024*1024};
+            if libc::setrlimit(libc::RLIMIT_FSIZE,&limit)!=0 {return Err(std::io::Error::last_os_error());} Ok(())
+        }); }
+        let status=tokio::time::timeout(std::time::Duration::from_secs(40),command.status()).await??;
+        ensure!(status.success(),"repository.bundle_export_failed");
+        let metadata=temporary.symlink_metadata()?;
+        ensure!(metadata.is_file() && !metadata.file_type().is_symlink() && metadata.len()>0 && metadata.len()<=16*1024*1024,"repository.bundle_limit");
+        let bytes=std::fs::read(&temporary)?;
+        std::io::stdout().write_all(&bytes)?;
+        Ok(())
+    }.await;
+    let _ = std::fs::remove_dir_all(&temporary_root);
+    result
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--repository-bundle") {
+        #[cfg(target_os = "linux")]
+        if args.len() == 2 && repository_bundle(&args[1]).await.is_ok() {
+            return;
+        }
+        std::process::exit(70);
+    }
     if matches!(
         args.first().map(String::as_str),
         Some("--export-info" | "--export")

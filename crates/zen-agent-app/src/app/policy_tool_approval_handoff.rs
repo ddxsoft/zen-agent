@@ -120,11 +120,24 @@ impl PolicyToolApprovalHandoff {
         let execution_plan_digest = execution_plan_digest(&input, &binding, &descriptor)?;
         let request_id = deterministic_request_id(&input, &execution_plan_digest)?;
         let tool_call_id = deterministic_tool_call_id(&input)?;
-        let summary = ApprovalPresentationV1::from_exact_binding(
+        let mut summary = ApprovalPresentationV1::from_exact_binding(
             &input.tool_name,
             &execution_plan_digest,
             None,
         )?;
+        if input.tool_name == "repository.publish_branch" {
+            let raw: serde_json::Value = serde_json::from_str(&binding.input_json)?;
+            let c: zen_agent_domain::RepositoryPublishCandidate = serde_json::from_value(
+                raw.get("__zen_repository_binding")
+                    .cloned()
+                    .ok_or_else(|| anyhow::anyhow!("repository.candidate_not_sealed"))?,
+            )?;
+            summary.execution_summary=zen_agent_domain::RedactedApprovalSummary::new(
+                &input.tool_name,
+                serde_json::json!({"execution_plan_digest":execution_plan_digest.as_str(),"remote_url":c.binding.remote_url,"binding_version":c.binding.binding_version,"credential_version":c.credential_version,"branch":c.branch,"head_sha":c.head_sha,"base_sha":c.base_sha,"changes":c.summary,"new_branch":c.expected_remote_sha.is_none(),"expected_remote_sha":c.expected_remote_sha,"bundle_hash":c.bundle_hash,"expires_at":c.expires_at}).to_string(),
+                "[]","{\"transport\":\"controlled_https\"}","{}","{}",
+            )?;
+        }
         let mut record = ScopedApprovalRequestRecord {
             request_id,
             requested_execution_id: ExecutionIdentity::new(),
@@ -299,7 +312,10 @@ fn replay_input(input: &PolicyToolApprovalRequest) -> Result<PolicyToolReplayInp
 }
 
 fn risk_classes(tool_name: &str) -> BTreeSet<RiskClass> {
-    if tool_name.starts_with("native.web.") || tool_name.contains("mcp") {
+    if tool_name.starts_with("native.web.")
+        || tool_name.contains("mcp")
+        || tool_name == "repository.publish_branch"
+    {
         BTreeSet::from([RiskClass::Network])
     } else {
         BTreeSet::from([RiskClass::WorkspaceWrite])
@@ -307,7 +323,7 @@ fn risk_classes(tool_name: &str) -> BTreeSet<RiskClass> {
 }
 
 fn backend_kind(tool_name: &str) -> BackendKind {
-    if tool_name.starts_with("native.web.") {
+    if tool_name.starts_with("native.web.") || tool_name == "repository.publish_branch" {
         BackendKind::RemoteEgress
     } else {
         BackendKind::BrokeredInProcess

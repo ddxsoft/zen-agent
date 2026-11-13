@@ -554,12 +554,14 @@ impl ToolService {
             && registered_tool.as_ref().is_some_and(|t| {
                 super::container_dispatcher::session_tools::is_local_program(t)
                     || super::container_dispatcher::workspace_tools::is_workspace_tool(&t.name)
+                    || super::container_dispatcher::repository_tools::is_repository_tool(&t.name)
             })
         {
             let input: serde_json::Value = serde_json::from_str(&tool_prompt.input_json)?;
             anyhow::ensure!(
                 input.get("__zen_session_binding").is_none()
-                    && input.get("__zen_workspace_binding").is_none(),
+                    && input.get("__zen_workspace_binding").is_none()
+                    && input.get("__zen_repository_binding").is_none(),
                 "approval.session_reserved_input"
             );
         }
@@ -710,7 +712,9 @@ impl ToolService {
                     || tool.name.ends_with(".__connect")
                     || matches!(
                         tool.name.as_str(),
-                        "workspace.save_artifact" | "workspace.publish_document"
+                        "workspace.save_artifact"
+                            | "workspace.publish_document"
+                            | "repository.publish_branch"
                     )
             })
         {
@@ -972,6 +976,17 @@ impl ToolService {
             PolicyDecisionOutcome::RequireApproval
         ) {
             let mut approval_input_json = tool_prompt.input_json.clone();
+            if self.session_workspace.is_some()
+                && tool_prompt.requested_tool_name == "repository.publish_branch"
+            {
+                approval_input_json = self
+                    .freeze_repository_approval(
+                        &session,
+                        &tool_prompt.input_json,
+                        turn_context.as_ref(),
+                    )
+                    .await?;
+            }
             if self.session_workspace.is_some()
                 && matches!(
                     tool_prompt.requested_tool_name.as_str(),

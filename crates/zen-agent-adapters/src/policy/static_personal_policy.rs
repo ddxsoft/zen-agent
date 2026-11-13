@@ -49,6 +49,7 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
                 PolicyDecision::allow(&request.tool_name, "native high-frequency tool")
             }
             "workspace.deliver_artifact"
+            | "repository.prepare_publish"
             | "native.fs.read"
             | "native.fs.list"
             | "native.fs.glob"
@@ -63,6 +64,7 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
             ),
             "workspace.save_artifact"
             | "workspace.publish_document"
+            | "repository.publish_branch"
             | "native.fs.write"
             | "native.fs.edit"
             | "native.fs.patch" => PolicyDecision::require_approval_with_sandbox(

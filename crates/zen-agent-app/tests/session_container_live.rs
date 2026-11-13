@@ -3,6 +3,12 @@
 #[path = "support/repository_live.rs"]
 mod repository_live;
 #[cfg(target_os = "linux")]
+#[path = "support/repository_publish.rs"]
+mod repository_publish;
+#[cfg(target_os = "linux")]
+#[path = "support/repository_publish_live.rs"]
+mod repository_publish_live;
+#[cfg(target_os = "linux")]
 mod linux {
     use anyhow::{ensure, Context, Result};
     use sha2::{Digest, Sha256};
@@ -19,7 +25,7 @@ mod linux {
         SessionCommand, SessionContainerObservation, SessionContainerPort, TeamIdentityStorePort,
     };
 
-    async fn tool(
+    pub(super) async fn tool(
         app: &zen_agent_app::ZenAgentApp,
         store: &SqliteRuntimeStateStore,
         actor: &ActorContext,

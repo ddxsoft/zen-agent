@@ -6,6 +6,43 @@ use zen_agent_domain::{
 
 #[async_trait]
 pub trait RepositoryStorePort: Send + Sync {
+    async fn begin_repository_candidate(
+        &self,
+        owner: &UserId,
+        session: &zen_agent_domain::SessionId,
+        commit_sha: &str,
+        reserve_bytes: u64,
+        private_limit: u64,
+        now: i64,
+    ) -> Result<zen_agent_domain::RepositoryCandidateRecord>;
+    async fn finish_repository_candidate(
+        &self,
+        candidate: &zen_agent_domain::RepositoryPublishCandidate,
+    ) -> Result<()>;
+    async fn repository_candidate(
+        &self,
+        owner: &UserId,
+        candidate_id: &str,
+    ) -> Result<Option<zen_agent_domain::RepositoryCandidateRecord>>;
+    /// Only a durable intent from the successful M0 Once consumer can be claimed.
+    async fn claim_repository_publish(
+        &self,
+        owner: &UserId,
+        candidate_id: &str,
+        now: i64,
+    ) -> Result<zen_agent_domain::RepositoryCandidateRecord>;
+    async fn settle_repository_candidate(
+        &self,
+        owner: &UserId,
+        candidate_id: &str,
+        state: &str,
+        cleanup_proven: bool,
+        actual_bytes: u64,
+    ) -> Result<()>;
+    async fn pending_repository_candidates(
+        &self,
+        now: i64,
+    ) -> Result<Vec<zen_agent_domain::RepositoryCandidateRecord>>;
     /// Freezes either no-repository or the exact binding/credential version.
     /// Fetching/uncertain jobs retain quota and one of the two transfer slots.
     async fn begin_repository_preparation(
@@ -72,6 +109,33 @@ pub trait RepositoryStorePort: Send + Sync {
 /// Failed/cancelled jobs are reconciled by their persisted job identity.
 #[async_trait]
 pub trait RepositoryTransferPort: Send + Sync {
+    async fn verify_candidate(
+        &self,
+        _candidate: &zen_agent_domain::RepositoryPublishCandidate,
+        _token: &str,
+        _bundle: &[u8],
+        _staging: &std::path::Path,
+    ) -> Result<zen_agent_domain::RepositoryCandidateVerification> {
+        anyhow::bail!("repository.publish_worker_unavailable")
+    }
+    async fn publish_candidate(
+        &self,
+        _candidate: &zen_agent_domain::RepositoryPublishCandidate,
+        _token: &str,
+        _bundle: &[u8],
+        _staging: &std::path::Path,
+    ) -> Result<zen_agent_domain::RepositoryPublishOutcome> {
+        anyhow::bail!("repository.publish_worker_unavailable")
+    }
+    /// Read-only reconciliation; it must never retry a push.
+    async fn probe_candidate(
+        &self,
+        _candidate: &zen_agent_domain::RepositoryPublishCandidate,
+        _token: &str,
+        _staging: &std::path::Path,
+    ) -> Result<Option<String>> {
+        anyhow::bail!("repository.publish_worker_unavailable")
+    }
     async fn clone_repository(
         &self,
         preparation: &zen_agent_domain::RepositoryPreparation,

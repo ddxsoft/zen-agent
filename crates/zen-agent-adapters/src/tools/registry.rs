@@ -113,6 +113,10 @@ impl CompositeToolRegistry {
 
 fn workspace_delivery_tools() -> ToolRegistrySource {
     let entries = [
+        ("repository.prepare_publish", "Freeze an existing commit of this Session into an immutable candidate. Does not add or commit files. Requires an optional bound repository.",
+            serde_json::json!({"type":"object","additionalProperties":false,"required":["commit_sha"],"properties":{"commit_sha":{"type":"string","pattern":"^([0-9a-f]{40}|[0-9a-f]{64})$"}}}), false),
+        ("repository.publish_branch", "Publish a fixed candidate to this Session's zen branch after Once approval. A remote conflict needs a new candidate and approval.",
+            serde_json::json!({"type":"object","additionalProperties":false,"required":["candidate_id"],"properties":{"candidate_id":{"type":"string"}}}), true),
         ("workspace.deliver_artifact", "Deliver a single file from outputs as an immutable private artifact with an authenticated download link.",
             serde_json::json!({"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"}}}), false),
         ("workspace.save_artifact", "Explicitly save one artifact_id or /workspace/files|outputs source_path as a persistent file version. A conflict retains a downloadable artifact.",

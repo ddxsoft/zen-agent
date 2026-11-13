@@ -101,6 +101,7 @@ use crate::{
 use super::ToolService;
 pub(super) mod outcome;
 pub(super) mod process;
+pub(super) mod repository_tools;
 pub(super) mod session_mcp;
 pub(super) mod session_tools;
 pub(super) mod special_tools;
@@ -457,6 +458,19 @@ impl ToolService {
         } else if self.session_workspace.is_some() && scoped_process_continuation.is_some() {
             (
                 Err(anyhow!("approval.session_binding_required")),
+                Vec::new(),
+            )
+        } else if self.session_workspace.is_some()
+            && repository_tools::is_repository_tool(&tool_call.tool_name)
+        {
+            (
+                self.execute_repository_tool(
+                    &session,
+                    &tool_call.tool_name,
+                    &tool_call.input_json,
+                    turn_context.as_ref(),
+                )
+                .await,
                 Vec::new(),
             )
         } else if self.session_workspace.is_some()

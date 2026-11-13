@@ -2,10 +2,15 @@
 
 实际实施起点：`v0.23-m2`，`1cea2b21`（已审评的 M2 计划）；M1 离线收尾为 `c57c09b6`。当前主工作目录顺序执行，不使用子代理，不新建 worktree，不推送。Cargo 版本和 release_ready 保持原值。
 
+**当前执行模式（2026-11-14 用户调整）：先完成 T5/T7 最小编码，编译和测试统一后置。当前不再启动 Cargo build/check/test（含 --no-run）、镜像构建、Docker live 或其他运行验收。保留已有代码、测试源码和有效历史结果，只进行源码修改、调用盘点和主代理静态收口。代码完成与验收完成分别登记；待用户恢复验证后才补必要缺项。下文测试命令和串行记录均为历史证据，不是当前执行指令。**
+
+本次调整时检查此前 T5 live 的确切进程身份，结果为 `T5_LIVE_ALREADY_EXITED`，未重启测试，也未启动新的构建或 Docker 验收。最近一次续接没有可用的最终通过结果，固定 SHA 推送、远端冲突、中断对账及原 Once 定向回归继续列为待验；不延长旧候选或旧授权来凑验收结果。
+
 T1 已提交：`c8cdacd1`（`feat: add owned workspace file versions and downloads`）。
 T2 已提交：`603fc08d`（`feat: prepare isolated session inputs and containers`）。
 T3 已提交：`1117eea3`（`feat: route agent programs through session containers`）。
 T6 已提交：`f2677303`（`feat: deliver and explicitly save workspace artifacts`）。
+T4 已提交：`f8da8439`（`feat: add optional repository bindings and private session clones`）。
 
 本机异常关机后按用户要求恢复为严格串行：Windows Cargo、WSL Cargo、镜像构建和 Docker live 同时只运行一项，Cargo `-j1`；不使用子代理，不停止其他项目容器，不重复无后续影响的已通过验证。
 
@@ -26,6 +31,20 @@ T4 HTTPS 恢复运行已输出两个 Session clone 成功、A 私有提交在 B 
 - [x] T4：可选绑定、凭据与独立 clone；双 clone/隔离分项与中断后缺失范围组合验收完成。
 - [ ] T5：固定候选与 Once 推送。
 - [ ] T7：新链路切换、旧调用盘点/退役及出口证据。
+
+T5 已开始：新增 `team_repository::publish_uses_approved_candidate_once`，沿用真实 fenced SQLite、Task/Session 身份和现有 Once 决策/消费，先确认缺失候选与事务发布意图能力。保持同一集中目标，不新增审批账本或测试目标。
+
+## T5 编码收口，验收后置
+
+2026-11-14：主代理静态核对候选冻结、平台字节散列、工具注册/默认策略、M0 消费事务、唯一认领、传输/私有额度和只读恢复接线；补齐审批摘要的 binding_version/credential_version。T5 编码收口。未运行新的编译或测试；此前续接没有最终结果，运行未收敛原因尚未确认，不归因为已证实的代码问题。固定 SHA 推送、一次远端冲突、一次中断对账、原 Once 定向回归及最终工作区编译仍待用户恢复验证后补齐。
+
+新增候选存储、平台 bundle 保管、受控 verify/publish/probe 模式及 repository.prepare_publish/publish_branch 工具。沿用 M0 Once 原消费事务原子写入唯一发布意图；不新增审批账本。候选到期、绑定/凭据版本和当前成员权限均在消费与执行前校验，启动仅只读对账，不重推。
+
+最初 Windows RED 编译被主机重启打断，日志为空；随后 Linux 启动报 HCS_E_CONNECTION_TIMEOUT，没有真正运行 Cargo，不能算代码 RED。按既有授权重启 WSL 后补实现；源码已确认当时缺少候选类型及接口。Linux 存储集中用例首次 1 passed（1.74s）；扩展撤权与审批目标篡改后 1 passed（1.89s），exit 0，另覆盖真实 Once 并发消费/发布认领、跨 owner、到期和凭据轮换回滚。本轮没有重跑 T4 离线用例。
+
+固定 worker 和唯一 session_container_live 目标已编译 exit 0。本地 Git 基础镜像离线构建 T5 镜像 `sha256:22f82a459a2670ee2dae51e06d0d261adf330021e6f559fe8171a4dc00e05cd8`。第一次 HTTPS 验收 1 failed（23.97s），尚未推送：持久 fixture 路径使 Unix socket 超出 SUN_LEN；修正为通过已打开的私有作业目录 fd 绑定同一个 socket，保留 /job/.transport.sock 和既有挂载/身份边界。只续跑尚无通过结果的 T5 live，不重复 T4/M2a。
+
+socket 修复后真实 clone、固定 SHA bundle 导出、全新裸仓库验证、平台字节篡改拒绝及准备后改变 HEAD 均已通过。第二次用例 1 failed（162.13s）：实际工具入口返回 `policy rejected tool: repository.publish_branch`，尚未调用 push。根因是 StaticPersonalPolicyEvaluator 的精确分类表缺少两项新工具；已补 prepare=Read、publish=Once，保留通用 Deny 优先级。测试使用持久 fixture `/home/ddxso/.local/share/zen-agent-m2-fixtures/tmp/.tmpEJsTI3` 和候选 `4b1c1c74-5b3a-40c2-b02e-569c17bb6738` 续接，跳过已通过的 clone/提交/bundle/篡改检查，不延长候选期限、不轮换凭据版本。最终真实推送、冲突和中断对账仍待结果。
 
 ## T4 验收收尾
 

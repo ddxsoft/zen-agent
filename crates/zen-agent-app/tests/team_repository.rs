@@ -12,6 +12,14 @@ use zen_agent_ports::{
     WorkspaceStorePort,
 };
 
+#[path = "support/repository_publish.rs"]
+mod repository_publish;
+
+#[tokio::test]
+async fn publish_uses_approved_candidate_once() -> Result<()> {
+    repository_publish::publish_uses_approved_candidate_once().await
+}
+
 #[tokio::test]
 async fn bindings_and_clones_are_scoped() -> Result<()> {
     let temp = TempDir::new()?;

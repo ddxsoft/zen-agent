@@ -279,12 +279,15 @@ impl WorkspaceFileStorePort for SqliteRuntimeStateStore {
         .bind(owner.0.to_string())
         .fetch_one(&mut *tx)
         .await?;
+        let candidates:i64=sqlx::query_scalar("SELECT coalesce(sum(bytes),0) FROM repository_publish_candidates WHERE owner_id=?")
+            .bind(owner.0.to_string()).fetch_one(&mut *tx).await?;
         ensure!(
             (used as u64)
                 .checked_add(artifacts as u64)
                 .and_then(|n| n.checked_add(reserved as u64))
                 .and_then(|n| n.checked_add(sessions as u64))
                 .and_then(|n| n.checked_add(repositories as u64))
+                .and_then(|n| n.checked_add(candidates as u64))
                 .and_then(|n| n.checked_add(size))
                 .is_some_and(|n| n <= limits.private_bytes),
             "workspace.quota_exceeded"

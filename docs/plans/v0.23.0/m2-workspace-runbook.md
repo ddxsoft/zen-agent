@@ -1,5 +1,7 @@
 # v0.23.0 M2 Workspace 运维记录
 
+**当前开发模式（2026-11-14）：本机资源受限，先完成 T5/T7 最小编码，所有编译、测试、镜像构建和 Docker 验收统一后置。下文命令仅为操作说明，不在当前阶段执行；恢复验证时只补缺项，不重复已有有效结果。代码完成不等于 M2 验收完成。**
+
 T1/T2/T3/T6/T4 已完成，M2a 无 Git 闭环和可选 HTTPS 独立 clone 已验。T5 Once 推送和 T7 生产切换尚未完成，不能声明 M2 全部完成。
 
 本机开发采用低资源顺序执行：Windows/WSL 编译、镜像构建、Docker live 验收同一时间只运行一项，Cargo 使用 `-j1`。已有二进制和镜像优先复用；中断后只补缺失结果，不重复未受影响的通过项，不自动停止其他项目容器。
@@ -117,4 +119,23 @@ zen --endpoint <服务地址> session repository <workspace-id> unbind --expecte
 
 获取前预留私有额度，成功按保留字节结算；暂存、未知作业和已安装 repo 计入额度。服务启动只对账已登记的作业，确认 worker 停止并清理后才释放作业槽位；已安装但未完成快照的 clone 保留并标 needs_attention，不自动接管或覆盖。首版所有有仓库的 Session 均保守保留，包含脏文件、未跟踪文件、未推送提交；30 分钟空闲仍停容器，7 天自动清理不删除 repo。需要人工处理的记录不得直接改为成功或清空额度。
 
-本节记录 T4 接口与实现限制，实际通过状态见实施证据；T5 Once 推送尚未完成。
+本节记录 T4 接口与实现限制，实际通过状态见实施证据。
+
+## T5 固定提交与 Once 发布
+
+先在 Session 容器内显式提交需要发布的内容；平台不自动 add/commit。绑定必须设置 publish_enabled，凭据必须具有远端对应分支的写入权限。
+
+```json
+{"tool":"repository.prepare_publish","arguments":{"commit_sha":"<完整提交 SHA>"}}
+{"tool":"repository.publish_branch","arguments":{"candidate_id":"<prepare 返回的 ID>"}}
+```
+
+prepare 将指定提交及完整历史冻结成 bundle（首版最大 16MiB），在全新受控裸仓库内验证散列、对象和 base_sha→head_sha 的祖先关系，再保存到平台私有目录。它不修改 Session HEAD 或分支；准备后继续编辑、切换 HEAD 不改变候选。只发布服务端固定的 `refs/heads/zen/<user-id>/<session-id>`；Agent 不能提供 URL、目标 ref、脚本或删除操作。
+
+publish 强制走现有 CLI/TUI Once。审批摘要显示去敏远端、完整分支、base/head SHA、变更摘要及是否新分支，执行绑定同时密封 binding_version、credential_version、bundle_hash、expected_remote_sha 和到期时间。消费时在 M0 原有事务中重新校验当前 owner/项目权限与版本并写入唯一发布意图；并发调用只能取得一次执行权。批准后修改绑定、轮换/撤销凭据、撤权或候选到期，均不能继续原授权。
+
+受控 worker 从平台 bundle 重新验证完整内容、快进关系及远端租约，使用显式 expected_remote_sha 防止检查和写入之间被其他写入者覆盖。远端变化返回 `repository.remote_conflict`，须重新 prepare 并新建 Once；原批准不重试写入。返回 remote_url、branch、head_sha、publish_status；`NeedsAttention` 表示结果仍待核对，不能当作发布成功。
+
+候选默认 30 分钟到期。Ready 阶段保留 116MiB 私有额度（bundle 与有界 worker 暂存），传输作业与 clone 共用全局两个槽位；已停止并清理 worker 后按实际保留 bundle 结算。到期且无在途发布时回收字节及额度。未知 worker 状态保留预留和槽位，不按失败猜测释放。
+
+重启先停止已登记的确切作业，再只读查询远端固定 ref：与批准 SHA 一致补记 Published，否则 NeedsAttention。启动对账不调用 push；再次写入必须创建新候选和新 Once。已证明停止的作业在候选到期后可回收 bundle；NeedsAttention 元数据继续保留，字节回收不代表发布成功。操作员应查看远端目标和候选元数据；不要通过直接改库为 Ready/Publishing 来重放旧批准。真实验收状态与镜像身份见实施证据。

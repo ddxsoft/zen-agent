@@ -70,6 +70,51 @@ pub struct RepositoryPreparation {
     pub size: u64,
 }
 
+/// Immutable payload sealed by the existing M0 Once approval.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepositoryPublishCandidate {
+    pub candidate_id: String,
+    pub owner_id: UserId,
+    pub workspace_id: WorkspaceId,
+    pub session_id: crate::SessionId,
+    pub binding: RepositoryBinding,
+    pub credential_version: u64,
+    pub base_sha: String,
+    pub head_sha: String,
+    /// Full ref, selected by the service, never supplied by the Agent.
+    pub branch: String,
+    pub expected_remote_sha: Option<String>,
+    pub bundle_hash: String,
+    pub size: u64,
+    pub summary: String,
+    pub expires_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RepositoryCandidateRecord {
+    pub candidate: RepositoryPublishCandidate,
+    pub state: String,
+    pub reserved_bytes: u64,
+    pub approval_request_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepositoryCandidateVerification {
+    pub expected_remote_sha: Option<String>,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepositoryPublishOutcome {
+    pub remote_url: String,
+    pub branch: String,
+    pub head_sha: String,
+    pub publish_status: String,
+}
+
 pub fn valid_repository_ref(value: &str) -> bool {
     value.starts_with("refs/heads/")
         && value.len() <= 255

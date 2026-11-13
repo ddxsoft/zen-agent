@@ -11,6 +11,8 @@ pub(super) async fn install(pool: &SqlitePool) -> Result<()> {
         "CREATE TABLE IF NOT EXISTS repository_credential_versions(credential_id TEXT NOT NULL,credential_version INTEGER NOT NULL,secret_ref TEXT NOT NULL UNIQUE,PRIMARY KEY(credential_id,credential_version))",
         "CREATE TABLE IF NOT EXISTS repository_bindings(workspace_id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,binding_id TEXT NOT NULL UNIQUE,binding_version INTEGER NOT NULL CHECK(binding_version>0),active INTEGER NOT NULL,body TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS session_repository_preparations(session_id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,job_id TEXT NOT NULL UNIQUE,binding_json TEXT,credential_version INTEGER,state TEXT NOT NULL,size INTEGER NOT NULL CHECK(size>=0))",
+        "CREATE TABLE IF NOT EXISTS repository_publish_candidates(candidate_id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,session_id TEXT NOT NULL,body TEXT NOT NULL,expires_at INTEGER NOT NULL,state TEXT NOT NULL,bytes INTEGER NOT NULL CHECK(bytes>=0),approval_request_id TEXT UNIQUE)",
+        "CREATE INDEX IF NOT EXISTS repository_candidates_owner ON repository_publish_candidates(owner_id,state)",
     ] { sqlx::query(sql).execute(pool).await?; }
     Ok(())
 }
@@ -39,7 +41,7 @@ fn credential(row: &SqliteRow) -> Result<RepositoryCredential> {
         revoked: row.try_get("revoked")?,
     })
 }
-async fn scoped_credential(
+pub(super) async fn scoped_credential(
     conn: &mut SqliteConnection,
     owner: &UserId,
     project: Option<&ProjectId>,
@@ -52,6 +54,54 @@ async fn scoped_credential(
 
 #[async_trait]
 impl RepositoryStorePort for SqliteRuntimeStateStore {
+    async fn begin_repository_candidate(
+        &self,
+        owner: &UserId,
+        session: &SessionId,
+        sha: &str,
+        reserve: u64,
+        limit: u64,
+        now: i64,
+    ) -> Result<RepositoryCandidateRecord> {
+        super::repository_publish::begin(self, owner, session, sha, reserve, limit, now).await
+    }
+    async fn finish_repository_candidate(
+        &self,
+        candidate: &RepositoryPublishCandidate,
+    ) -> Result<()> {
+        super::repository_publish::finish(self, candidate).await
+    }
+    async fn repository_candidate(
+        &self,
+        owner: &UserId,
+        id: &str,
+    ) -> Result<Option<RepositoryCandidateRecord>> {
+        super::repository_publish::get(self, owner, id).await
+    }
+    async fn claim_repository_publish(
+        &self,
+        owner: &UserId,
+        id: &str,
+        now: i64,
+    ) -> Result<RepositoryCandidateRecord> {
+        super::repository_publish::claim(self, owner, id, now).await
+    }
+    async fn settle_repository_candidate(
+        &self,
+        owner: &UserId,
+        id: &str,
+        state: &str,
+        cleaned: bool,
+        bytes: u64,
+    ) -> Result<()> {
+        super::repository_publish::settle(self, owner, id, state, cleaned, bytes).await
+    }
+    async fn pending_repository_candidates(
+        &self,
+        now: i64,
+    ) -> Result<Vec<RepositoryCandidateRecord>> {
+        super::repository_publish::pending(self, now).await
+    }
     async fn begin_repository_preparation(
         &self,
         owner: &UserId,
@@ -94,9 +144,8 @@ impl RepositoryStorePort for SqliteRuntimeStateStore {
             None
         };
         let (state, size) = if binding.is_some() {
-            let count:i64=sqlx::query_scalar("SELECT count(*) FROM session_repository_preparations WHERE state IN ('Fetching','Uncertain')").fetch_one(&mut *tx).await?;
-            ensure!(count < 2, "repository.transfer_capacity");
-            let used:i64=sqlx::query_scalar("SELECT COALESCE((SELECT SUM(v.size) FROM workspace_file_versions v JOIN workspace_files f ON f.file_id=v.file_id WHERE f.owner_id=?1),0)+COALESCE((SELECT SUM(size) FROM workspace_artifacts WHERE owner_id=?1),0)+COALESCE((SELECT SUM(size) FROM workspace_file_reservations WHERE owner_id=?1),0)+COALESCE((SELECT SUM(i.size) FROM session_input_snapshots i JOIN session_containers c ON c.session_id=i.session_id WHERE c.owner_id=?1 AND c.state!='Cleaned'),0)+COALESCE((SELECT SUM(size) FROM session_repository_preparations WHERE owner_id=?1),0)").bind(&uid).fetch_one(&mut *tx).await?;
+            super::repository_publish::capacity(&mut tx).await?;
+            let used:i64=sqlx::query_scalar("SELECT COALESCE((SELECT SUM(v.size) FROM workspace_file_versions v JOIN workspace_files f ON f.file_id=v.file_id WHERE f.owner_id=?1),0)+COALESCE((SELECT SUM(size) FROM workspace_artifacts WHERE owner_id=?1),0)+COALESCE((SELECT SUM(size) FROM workspace_file_reservations WHERE owner_id=?1),0)+COALESCE((SELECT SUM(i.size) FROM session_input_snapshots i JOIN session_containers c ON c.session_id=i.session_id WHERE c.owner_id=?1 AND c.state!='Cleaned'),0)+COALESCE((SELECT SUM(size) FROM session_repository_preparations WHERE owner_id=?1),0)+COALESCE((SELECT SUM(bytes) FROM repository_publish_candidates WHERE owner_id=?1),0)").bind(&uid).fetch_one(&mut *tx).await?;
             ensure!(
                 reserve > 0
                     && reserve <= i64::MAX as u64

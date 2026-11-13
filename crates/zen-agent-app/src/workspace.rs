@@ -25,6 +25,8 @@ mod command;
 #[path = "workspace_delivery.rs"]
 mod delivery;
 mod session;
+#[path = "repository_publish.rs"]
+mod repository_publish;
 
 impl<S> WorkspaceService<S>
 where

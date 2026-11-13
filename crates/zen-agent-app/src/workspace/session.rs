@@ -412,6 +412,7 @@ where
     /// Called by the existing service maintenance loop; `now` makes retention
     /// decisions reproducible without introducing another scheduler.
     pub async fn maintain_session_containers(&self, now: i64) -> Result<()> {
+        self.expire_repository_candidates(now).await?;
         let container = self
             .session_containers
             .as_ref()
@@ -477,6 +478,7 @@ where
     /// Startup visits only persisted, owned Sessions. It never adopts or removes
     /// arbitrary containers discovered on the daemon.
     pub async fn reconcile_session_containers(&self) -> Result<()> {
+        self.reconcile_repository_candidates().await?;
         if let Some(repositories) = &self.repositories {
             repositories
                 .reconcile_preparations(&self.data_root.join("repository-jobs"))
