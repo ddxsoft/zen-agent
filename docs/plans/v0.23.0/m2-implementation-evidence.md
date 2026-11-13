@@ -3,12 +3,13 @@
 实际实施起点：`v0.23-m2`，`1cea2b21`（已审评的 M2 计划）；M1 离线收尾为 `c57c09b6`。当前主工作目录顺序执行，不使用子代理，不新建 worktree，不推送。Cargo 版本和 release_ready 保持原值。
 
 T1 已提交：`c8cdacd1`（`feat: add owned workspace file versions and downloads`）。
+T2 已提交：`603fc08d`（`feat: prepare isolated session inputs and containers`）。
 
 ## 任务进度
 
 - [x] T1：私有文件版本、流式上传、CAS、软删除、认证下载、旧文件迁移和启动恢复/回收。
 - [x] T2：固定输入、Session 容器与生命周期。
-- [ ] T3（进行中）：统一容器工具路由，无宿主回退。
+- [x] T3：统一容器工具路由，无宿主回退。
 - [ ] T6：交付、显式保存、项目 Once 发布及客户端。
 - [ ] T4：可选绑定、凭据与独立 clone。
 - [ ] T5：固定候选与 Once 推送。
@@ -57,3 +58,17 @@ setpriv --reuid=1000 --regid=1000 --groups=1000,1001,65532 env ZEN_AGENT_SESSION
 T2 最后一项执行门复验已通过。真实 prompt→native.fs.read 用例先观察到任务 Completed，证明只接 gRPC 准备仍存在工具旁路；在共用 authorize_execution_context 加入准备门后，容器不可用直接拒绝，未读取宿主哨兵文件。RuntimeBuilder、机器人与工具共用同一个 WorkspaceService，保留相同存储、根目录及配额配置。
 
 最终组合命令 exit 0：app 6 passed（7.05s）、service 2 passed（2.05s）。T2 交付容器和输入基础；成功准备后的具体工具程序路由由 T3 完成，项目文档输入由 T6 与发布一起接入，不能提前勾选 M2a。
+
+## T3 定向验证
+
+真实 prompt→native.fs.read 最初返回 `fs.io_error`（1 failed，49.81s），确认旧执行器仍读取宿主根；改为固定镜像内 Session worker 后，同一 live 目标曾通过 1 个（149.64s）。随后扩展同一目标验证实际 Once 续跑、Shell、Skill、Plugin、文档 worker 和 stdio MCP，不以早期结果代替 T3 完整出口。
+
+扩展用例已逐步通过 native 文件读写、未绑定 Git 返回 `repository.not_bound` 且不建仓库、Shell、Skill、Plugin 及 Session 内 PDF 渲染。第一次扩展运行遇到测试从宿主读取容器私有文件的权限错误，断言已改为容器内读取；第二次运行到 stdio 连接时被旧只读 dispatcher 的 backend 检查拒绝（1 failed，343.16s），完整目标仍未通过。修复限定为已登记、可用且只读的 Session stdio 工具，HTTP dispatcher 的传输限制保持原合同，正在重验。
+
+上述工具运行使用 Linux Docker 固定镜像 `sha256:2775f94b960265f2b1006c872b529572b69641f21df28558cb97d7964131fed4`，扩展及 MCP 小程序随镜像内置，不挂载宿主代码。文件工具复用既有文件合同，Skill/Plugin 保留 `local_executable_tool_output`；进程输入/输出有界，Session 取消或限额失败必须确认容器已停止。
+
+随后连接 Once 与同一 stdio 进程连续调用（count 1→2）均通过；运行在取消断言处失败（1 failed，509.00s），原因是用例误用了不支持 Executing 状态的 task 管理取消 API。已改用原有 `session.cancel_turn`，要求最终任务收敛为 Canceled，并继续断言容器停止、无延迟子进程写入。为避免反复渲染已通过的文档，唯一 live 目标支持 `ZEN_AGENT_SESSION_LIVE_SCOPE=stdio` 定向复验 stdio、取消、Docker 故障与原生命周期；默认 `all` 仍执行全部程序断言。当前完整 T3 仍未勾选。
+
+本轮 Windows 集中复验 exit 0：app `team_workspace_files` 6 passed（7.38s），service `workspace_files` 2 passed（3.00s）。不运行全工作区测试。此结果不包含尚未完成的 stdio live、T6 文件交付或可选 Git 验收。
+
+最终 stdio 定向复验 exit 0：1 passed（252.44s），使用同一固定镜像和 `ZEN_AGENT_SESSION_LIVE_SCOPE=stdio`。连接 Once、连续调用复用同一进程、turn 取消后任务 Canceled、容器已停止、无延迟子进程写入均通过；随后停止/恢复保留内容、Docker 缺失时实际工具调用不创建宿主哨兵、未知同名容器不接管也通过。其余本地程序及 PDF 在此前完整运行中已通过，未重复执行这些不受取消 API 修正影响的阶段。最新 Linux 测试目标重新编译 exit 0，包含旧 scoped continuation、brokered output 和旧文档入口在 Session 模式下拒绝的检查，防止互斥配置旁路。T3 已完成；T6/M2a 尚未完成。

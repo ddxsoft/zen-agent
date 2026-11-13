@@ -549,6 +549,23 @@ pub struct StaticToolRegistry {
 }
 
 impl StaticToolRegistry {
+    pub fn for_session_workspace(enabled: bool, sources: &[LocalExecutableSourceSnapshot]) -> Self {
+        let mut registry = vec![
+            StaticNativeToolRegistry::for_v0_17_m2_with_skill_discovery(enabled).into_source(),
+            LegacyCompatToolRegistry::for_v0_5_5_m2().into_source(),
+        ];
+        for source in sources.iter().filter(|s| s.enabled) {
+            if let Some(entry) = local_plugin_executable_registry_source_from_snapshot(source)
+                .or_else(|| local_skill_executable_registry_source_from_snapshot(source))
+            {
+                registry.push(entry);
+            }
+        }
+        Self {
+            inner: CompositeToolRegistry::from_sources(registry),
+        }
+    }
+
     pub fn for_p4_m3() -> Self {
         Self {
             inner: CompositeToolRegistry::from_sources(vec![

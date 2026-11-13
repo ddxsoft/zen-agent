@@ -176,7 +176,7 @@ impl SessionWorkspaceStorePort for SqliteRuntimeStateStore {
         Ok(())
     }
     async fn session_workspace_maintenance(&self) -> Result<Vec<SessionWorkspaceMaintenance>> {
-        let rows=sqlx::query("SELECT c.owner_id,c.session_id,c.last_activity,(EXISTS(SELECT 1 FROM tasks t WHERE t.session_id=c.session_id AND t.lifecycle_state NOT IN ('SUCCEEDED','FAILED','CANCELED','COMPLETED')) OR EXISTS(SELECT 1 FROM scoped_approval_requests_v1 a WHERE a.session_id=c.session_id AND a.lifecycle_state IN ('PENDING','APPROVED')) OR EXISTS(SELECT 1 FROM background_jobs b WHERE b.session_id=c.session_id AND b.lifecycle_state NOT IN ('SUCCEEDED','FAILED','CANCELED','COMPLETED'))) AS busy FROM session_containers c WHERE c.state!='Cleaned' ORDER BY c.last_activity LIMIT 100").fetch_all(&self.pool).await?;
+        let rows=sqlx::query("SELECT c.owner_id,c.session_id,c.last_activity,(EXISTS(SELECT 1 FROM tasks t WHERE t.session_id=c.session_id AND t.lifecycle_state NOT IN ('SUCCEEDED','FAILED','CANCELED','COMPLETED')) OR EXISTS(SELECT 1 FROM scoped_approval_requests_v1 a WHERE a.session_id=c.session_id AND a.lifecycle_state IN ('PENDING','APPROVED')) OR EXISTS(SELECT 1 FROM background_jobs b WHERE b.session_id=c.session_id AND b.lifecycle_state NOT IN ('SUCCEEDED','FAILED','CANCELED','COMPLETED'))) AS busy FROM session_containers c WHERE c.state!='Cleaned' ORDER BY c.last_activity").fetch_all(&self.pool).await?;
         rows.iter()
             .map(|r| {
                 Ok(SessionWorkspaceMaintenance {

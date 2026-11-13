@@ -1,5 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use zen_agent_domain::{
     ContextReductionPolicy, SandboxProfile, ToolBackend, ToolOutputCompactionEvidence,
@@ -7,7 +8,7 @@ use zen_agent_domain::{
 
 use crate::ExecutionCancellationSafety;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolExecutionContext {
     pub workspace_id: String,
     pub session_id: String,
@@ -30,7 +31,7 @@ impl ToolExecutionContext {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolExecutionRequest {
     pub tool_name: String,
     pub input_json: String,
@@ -38,13 +39,13 @@ pub struct ToolExecutionRequest {
     pub backend: Option<ToolBackend>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToolExecutionStatus {
     Succeeded,
     Failed { message: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolExecutionResult {
     pub output_json: String,
     pub status: ToolExecutionStatus,

@@ -159,7 +159,9 @@ impl ToolService {
                 _ => {}
             }
         }
-        let git_ready = if let (Some(runtime), Some(handoff)) = (
+        let git_ready = if self.session_workspace.is_some() {
+            true
+        } else if let (Some(runtime), Some(handoff)) = (
             &self.deps.readonly_git_runtime,
             &self.deps.scoped_approval_handoff,
         ) {
@@ -278,7 +280,12 @@ impl ToolService {
             let configs = reader
                 .trusted_stdio_configs(&WorkspaceId(session.workspace_id.clone()))
                 .await?;
-            if let Some(bridge) = &self.deps.sandbox_process_bridge {
+            if let Some(bridge) = &self
+                .deps
+                .sandbox_process_bridge
+                .as_ref()
+                .filter(|_| self.session_workspace.is_none())
+            {
                 bridge
                     .retain_application_mcp_servers(
                         &session.session_id.0.to_string(),
@@ -296,7 +303,12 @@ impl ToolService {
                 tools.push(crate::app::mcp_stdio_admission::connection_tool(
                     &config, true,
                 ));
-                if let Some(bridge) = &self.deps.sandbox_process_bridge {
+                if self.session_workspace.is_some() {
+                    tools.extend(
+                        self.ready_session_mcp_tools(session, &config, &trust)
+                            .await?,
+                    );
+                } else if let Some(bridge) = &self.deps.sandbox_process_bridge {
                     let context = McpProcessSessionContext::new(
                         &config.server_id,
                         &session.workspace_id,

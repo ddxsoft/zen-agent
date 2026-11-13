@@ -143,6 +143,7 @@ pub(crate) struct ToolServiceDeps {
 #[derive(Clone)]
 pub(crate) struct ToolService {
     deps: ToolServiceDeps,
+    session_mcp: Arc<tokio::sync::Mutex<container_dispatcher::session_mcp::SessionMcpPool>>,
     session_workspace: Option<
         Arc<crate::workspace::WorkspaceService<zen_agent_adapters::SqliteRuntimeStateStore>>,
     >,
@@ -152,6 +153,7 @@ impl ToolService {
     pub(crate) fn new(deps: ToolServiceDeps) -> Self {
         Self {
             deps,
+            session_mcp: Arc::new(Default::default()),
             session_workspace: None,
         }
     }

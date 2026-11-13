@@ -317,10 +317,42 @@ fn verify_bundle_script(bytes: &[u8], logical_interpreter: &str) -> Result<(), I
 }
 
 pub async fn run_bridge<R, W>(
+    input: R,
+    output: W,
+    bundle_root: &Path,
+    limits: ProtocolLimits,
+) -> Result<(), InitError>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    run_bridge_inner(input, output, bundle_root, limits, false).await
+}
+
+/// Session mode: the whole image is pinned and read-only. Keep bundle hashes,
+/// while allowing preinstalled image interpreters and dynamic dependencies.
+pub async fn run_image_bridge<R, W>(
+    input: R,
+    output: W,
+    bundle_root: &Path,
+    limits: ProtocolLimits,
+) -> Result<(), InitError>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    if !bundle_root.starts_with("/opt/zen-agent/mcp") {
+        return Err(InitError::Bundle);
+    }
+    run_bridge_inner(input, output, bundle_root, limits, true).await
+}
+
+async fn run_bridge_inner<R, W>(
     mut input: R,
     mut output: W,
     bundle_root: &Path,
     limits: ProtocolLimits,
+    image_bundle: bool,
 ) -> Result<(), InitError>
 where
     R: AsyncRead + Unpin,
@@ -342,7 +374,11 @@ where
     else {
         return Err(InitError::Protocol);
     };
-    let manifest = load_runtime_bundle(bundle_root)?;
+    let manifest = if image_bundle {
+        WorkloadBundleManifest::load_and_verify(bundle_root)?
+    } else {
+        load_runtime_bundle(bundle_root)?
+    };
     let mut command = manifest.command(bundle_root, &argv)?;
     configure_child_process_tree(&mut command)?;
     command

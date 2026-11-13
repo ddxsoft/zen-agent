@@ -14,6 +14,7 @@ use zen_agent_ports::{
     SessionCommand, SessionCommandOutput, SessionContainerObservation, SessionContainerPort,
     SessionContainerSpec,
 };
+mod stdio;
 
 pub struct DockerSessionContainers<T> {
     control: DockerControlPlane<T>,
@@ -173,6 +174,20 @@ impl<T: DockerCliTransport + 'static> DockerSessionContainers<T> {
 
 #[async_trait]
 impl<T: DockerCliTransport + 'static> SessionContainerPort for DockerSessionContainers<T> {
+    async fn open_process(
+        &self,
+        spec: &SessionContainerSpec,
+        command: SessionCommand,
+    ) -> Result<Box<dyn zen_agent_ports::SessionProcessPort>> {
+        self.ensure_running(spec).await?;
+        stdio::open(&self.control, &self.name(spec), command).await
+    }
+    fn execution_identity(&self) -> Option<String> {
+        Some(format!(
+            "session-v0.23:{}:{}",
+            self.service, self.config.image_identity.config_digest
+        ))
+    }
     async fn reconcile(&self, spec: &SessionContainerSpec) -> Result<SessionContainerObservation> {
         self.image().await?;
         self.inspect(spec).await

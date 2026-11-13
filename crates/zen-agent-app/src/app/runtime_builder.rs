@@ -1441,10 +1441,17 @@ where
         }
         None => NativeAndLegacyToolExecutor::for_p4_m3(),
     };
-    let tool_registry = tool_registry_for_runtime(
-        runtime_options.skill_discovery_tools_enabled,
-        runtime_options.constrained_process_descriptor.is_some(),
-    );
+    let tool_registry = if runtime_options.session_workspace.is_some() {
+        StaticToolRegistry::for_session_workspace(
+            runtime_options.skill_discovery_tools_enabled,
+            &extension_catalog.list_local_executable_sources().await?,
+        )
+    } else {
+        tool_registry_for_runtime(
+            runtime_options.skill_discovery_tools_enabled,
+            runtime_options.constrained_process_descriptor.is_some(),
+        )
+    };
     build_sqlite_runtime_architecture_with_tooling(
         store,
         workspace_root,
@@ -1462,6 +1469,7 @@ where
 struct RuntimeToolPolicy {
     inner: StaticPersonalPolicyEvaluator,
     admit_constrained_fixture: bool,
+    session_programs: std::collections::BTreeSet<String>,
 }
 
 #[async_trait]
@@ -1470,6 +1478,15 @@ impl PolicyEvaluatorPort for RuntimeToolPolicy {
         &self,
         request: zen_agent_domain::ToolPolicyRequest,
     ) -> anyhow::Result<zen_agent_domain::PolicyDecision> {
+        if self.session_programs.contains(&request.tool_name) {
+            let mut decision = zen_agent_domain::PolicyDecision::require_approval_with_sandbox(
+                &request.tool_name,
+                "registered Session program",
+                "LOCAL_PROCESS",
+            );
+            decision.estimated_tool_units = request.estimated_tool_units;
+            return Ok(decision);
+        }
         if self.admit_constrained_fixture && request.tool_name == "constrained.snapshot.test" {
             let units = request.estimated_tool_units;
             let mut decision = zen_agent_domain::PolicyDecision::require_approval_with_sandbox(
@@ -1594,6 +1611,23 @@ where
             None => Arc::new(tool_executor),
         },
     );
+    let session_programs = if runtime_options.session_workspace.is_some() {
+        tool_registry
+            .list_tools(zen_agent_ports::ToolSpecQuery::all())
+            .await?
+            .into_iter()
+            .filter(|tool| {
+                matches!(
+                    tool.backend,
+                    zen_agent_domain::ToolBackend::LocalPluginExecutable
+                        | zen_agent_domain::ToolBackend::LocalSkillExecutable
+                )
+            })
+            .map(|tool| tool.name)
+            .collect()
+    } else {
+        std::collections::BTreeSet::new()
+    };
     let architecture = build_runtime_architecture(
         &store,
         &store,
@@ -1614,6 +1648,7 @@ where
         &RuntimeToolPolicy {
             inner: StaticPersonalPolicyEvaluator::new(),
             admit_constrained_fixture: runtime_options.constrained_process_descriptor.is_some(),
+            session_programs,
         },
         &store,
         &StaticSandboxProfileCatalog::standard(),

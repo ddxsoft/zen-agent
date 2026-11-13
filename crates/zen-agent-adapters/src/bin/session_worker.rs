@@ -1,0 +1,309 @@
+//! Image-only entry point. Reuse the existing filesystem contracts inside Docker.
+use anyhow::{ensure, Result};
+use std::{
+    io::{Read, Write},
+    path::Path,
+};
+use zen_agent_domain::{SandboxCapability, SandboxExecResult, ToolBackend};
+use zen_agent_ports::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
+
+async fn process(
+    argv: Vec<String>,
+    stdin: Vec<u8>,
+    limit: usize,
+    timeout_ms: u64,
+) -> Result<SandboxExecResult> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    ensure!(
+        !argv.is_empty() && (1..=1024 * 1024).contains(&limit),
+        "session.invalid_command"
+    );
+    let mut command = tokio::process::Command::new(&argv[0]);
+    command
+        .args(&argv[1..])
+        .current_dir("/workspace")
+        .env_clear()
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .env("HOME", "/tmp")
+        .env("LANG", "C.UTF-8")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = command
+        .spawn()
+        .map_err(|_| anyhow::anyhow!("session.dependency_unavailable"))?;
+    let pid = child
+        .id()
+        .ok_or_else(|| anyhow::anyhow!("session.process_failed"))?;
+    let mut input = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let operation = async {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        tokio::try_join!(
+            async {
+                input.write_all(&stdin).await?;
+                input.shutdown().await
+            },
+            async {
+                stdout.take(limit as u64 + 1).read_to_end(&mut out).await?;
+                ensure_io(out.len() <= limit)
+            },
+            async {
+                stderr.take(limit as u64 + 1).read_to_end(&mut err).await?;
+                ensure_io(err.len() <= limit)
+            }
+        )?;
+        ensure!(out.len() + err.len() <= limit, "session.output_limit");
+        let status = child.wait().await?;
+        Ok::<_, anyhow::Error>((status.code().unwrap_or(255), out, err))
+    };
+    let result = tokio::time::timeout(
+        std::time::Duration::from_millis(timeout_ms.clamp(1, 55000)),
+        operation,
+    )
+    .await;
+    match result {
+        Ok(Ok((code, out, err))) => {
+            Ok(SandboxExecResult::new(code, out, err, false, limit as u64)?)
+        }
+        _ => {
+            #[cfg(unix)]
+            unsafe {
+                libc::kill(-(pid as i32), libc::SIGKILL);
+            }
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            // Outer execution stops the whole container, including any escaped descendants.
+            std::process::exit(75);
+        }
+    }
+}
+fn ensure_io(allowed: bool) -> std::io::Result<()> {
+    if allowed {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("session.output_limit"))
+    }
+}
+
+fn plain_relative(path: &str) -> Result<()> {
+    ensure!(
+        !path.is_empty()
+            && !path.contains(['\\', ':'])
+            && path
+                .split('/')
+                .all(|p| !p.is_empty() && p != "." && p != ".."),
+        "session.invalid_program_path"
+    );
+    Ok(())
+}
+
+async fn local(request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
+    use zen_agent_domain::{
+        ExecutableSourceKind, LocalExecutableToolManifestSnapshot, ManagedRuntimeKind,
+    };
+    ensure!(
+        request
+            .context
+            .sandbox_profile
+            .allows(SandboxCapability::LocalProcess),
+        "sandbox missing LocalProcess"
+    );
+    ensure!(
+        request
+            .tool_name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')),
+        "session.invalid_program_path"
+    );
+    let root = Path::new("/opt/zen-agent/extensions").join(&request.tool_name);
+    let raw = std::fs::read(root.join("manifest.json"))
+        .map_err(|_| anyhow::anyhow!("session.dependency_unavailable"))?;
+    ensure!(raw.len() <= 65536, "session.invalid_program_manifest");
+    let manifest: LocalExecutableToolManifestSnapshot = serde_json::from_slice(&raw)?;
+    ensure!(
+        manifest.normalized_tool_name == request.tool_name
+            && manifest.required_env_names.is_empty()
+            && manifest.required_config_keys.is_empty(),
+        "session.dependency_unavailable"
+    );
+    ensure!(
+        matches!(
+            (&request.backend, manifest.source_kind),
+            (
+                Some(ToolBackend::LocalPluginExecutable),
+                ExecutableSourceKind::PluginLocal
+            ) | (
+                Some(ToolBackend::LocalSkillExecutable),
+                ExecutableSourceKind::SkillPackageLocal
+            )
+        ),
+        "session.invalid_program_manifest"
+    );
+    let entry = manifest
+        .entrypoint
+        .script_entrypoint
+        .as_deref()
+        .unwrap_or(&manifest.entrypoint.command);
+    plain_relative(entry)?;
+    let path = root.join(entry);
+    let path = path
+        .canonicalize()
+        .map_err(|_| anyhow::anyhow!("session.dependency_unavailable"))?;
+    ensure!(path.starts_with(&root), "session.invalid_program_path");
+    let mut argv = match manifest.entrypoint.runtime_kind {
+        Some(ManagedRuntimeKind::Python) => vec![
+            "/usr/local/bin/python3".into(),
+            "-I".into(),
+            path.to_string_lossy().into_owned(),
+        ],
+        Some(ManagedRuntimeKind::Node) => vec![
+            "/usr/local/bin/node".into(),
+            path.to_string_lossy().into_owned(),
+        ],
+        None => vec![path.to_string_lossy().into_owned()],
+    };
+    argv.extend(manifest.entrypoint.args.clone());
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Input {
+        input_json: String,
+    }
+    let input: Input = serde_json::from_str(&request.input_json)?;
+    let _: serde_json::Value = serde_json::from_str(&input.input_json)?;
+    let mut input = input.input_json.into_bytes();
+    input.push(b'\n');
+    let output = process(
+        argv,
+        input,
+        manifest.max_result_bytes.unwrap_or(8192).min(1024 * 1024),
+        manifest.timeout_ms,
+    )
+    .await?;
+    Ok(
+        if request.backend == Some(ToolBackend::LocalPluginExecutable) {
+            zen_agent_adapters::LocalPluginExecutableToolExecutor::map_session_output(
+                &manifest, &output,
+            )
+        } else {
+            zen_agent_adapters::LocalSkillExecutableToolExecutor::map_session_output(
+                &manifest, &output,
+            )
+        },
+    )
+}
+
+async fn run() -> Result<ToolExecutionResult> {
+    ensure!(
+        cfg!(target_os = "linux") && Path::new("/.dockerenv").is_file(),
+        "session.worker_container_required"
+    );
+    let mut raw = Vec::new();
+    std::io::stdin()
+        .take(1024 * 1024 + 1)
+        .read_to_end(&mut raw)?;
+    ensure!(raw.len() <= 1024 * 1024, "session.input_limit");
+    let request: ToolExecutionRequest = serde_json::from_slice(&raw)?;
+    ensure!(
+        request.context.authorization_root == Path::new("/workspace")
+            && request.context.working_directory == Path::new("/workspace"),
+        "session.invalid_cwd"
+    );
+    if matches!(
+        request.backend,
+        Some(ToolBackend::LocalSkillExecutable | ToolBackend::LocalPluginExecutable)
+    ) {
+        return local(request).await;
+    }
+    if request.tool_name == "native.shell.run" {
+        ensure!(
+            request
+                .context
+                .sandbox_profile
+                .allows(SandboxCapability::Shell),
+            "sandbox missing Shell"
+        );
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Shell {
+            command: String,
+            #[serde(default)]
+            repeat_reason: Option<String>,
+            #[serde(default)]
+            workspace_files: Option<String>,
+        }
+        let input: Shell = serde_json::from_str(&request.input_json)?;
+        ensure!(
+            !input.command.trim().is_empty() && input.command.len() <= 4096,
+            "session.invalid_command"
+        );
+        let _ = (input.repeat_reason, input.workspace_files);
+        let result = process(
+            vec!["/bin/sh".into(), "-c".into(), input.command],
+            Vec::new(),
+            65536,
+            55000,
+        )
+        .await?;
+        let output=serde_json::json!({"exit_status":result.exit_code(),"stdout":String::from_utf8_lossy(result.stdout()),"stderr":String::from_utf8_lossy(result.stderr()),"truncated":false,"returned_bytes":result.stdout().len()+result.stderr().len()}).to_string();
+        return Ok(if result.exit_code() == 0 {
+            ToolExecutionResult::succeeded(output)
+        } else {
+            ToolExecutionResult::failed_with_evidence("session.process_failed", output)
+        });
+    }
+    if request.tool_name.starts_with("native.git.") {
+        anyhow::bail!("repository.not_bound");
+    }
+    ensure!(
+        request.tool_name.starts_with("native.fs.") || request.tool_name == "native.echo",
+        "session.worker_tool_not_allowed"
+    );
+    zen_agent_adapters::NativeToolExecutor::for_p4_m3()
+        .execute_tool(request)
+        .await
+}
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--stdio-bridge") {
+        if args.len() != 2 || !Path::new("/.dockerenv").is_file() {
+            std::process::exit(70);
+        }
+        let limits =
+            zen_agent_sandbox_protocol::ProtocolLimits::new(65536, 1048576, 1048576, 16777216)
+                .unwrap();
+        if zen_agent_sandbox_init::run_image_bridge(
+            tokio::io::stdin(),
+            tokio::io::stdout(),
+            Path::new(&args[1]),
+            limits,
+        )
+        .await
+        .is_err()
+        {
+            std::process::exit(70);
+        }
+        return;
+    }
+    if !args.is_empty() {
+        std::process::exit(70);
+    }
+    let result = match run().await {
+        Ok(value) => value,
+        Err(error) => ToolExecutionResult::failed_with_evidence(
+            error.to_string(),
+            serde_json::json!({"state":"failed","reason_code":error.to_string()}).to_string(),
+        ),
+    };
+    if serde_json::to_writer(std::io::stdout(), &result).is_err()
+        || std::io::stdout().flush().is_err()
+    {
+        std::process::exit(70);
+    }
+}

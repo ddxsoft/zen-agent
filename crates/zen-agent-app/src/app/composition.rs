@@ -4136,6 +4136,10 @@ impl RuntimeArchitecture {
         &self,
         resolution: crate::app::core_types::ApprovalResponseResolution,
     ) -> anyhow::Result<crate::app::core_types::ApprovedOutputContinuation> {
+        anyhow::ensure!(
+            self.options.session_workspace.is_none(),
+            "approval.session_binding_required"
+        );
         let request_id = resolution
             .scoped_output_request_id
             .clone()

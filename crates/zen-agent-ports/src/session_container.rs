@@ -42,7 +42,29 @@ pub struct SessionCommandOutput {
 }
 
 #[async_trait]
+pub trait SessionProcessPort: Send {
+    async fn exchange(
+        &mut self,
+        payload: Vec<u8>,
+        timeout_secs: u64,
+        max_output_bytes: usize,
+    ) -> Result<Vec<u8>>;
+    async fn close(&mut self) -> Result<()>;
+}
+
+#[async_trait]
 pub trait SessionContainerPort: Send + Sync {
+    /// Fixed image and execution policy identity, bound into pending Once input.
+    fn execution_identity(&self) -> Option<String> {
+        None
+    }
+    async fn open_process(
+        &self,
+        _spec: &SessionContainerSpec,
+        _command: SessionCommand,
+    ) -> Result<Box<dyn SessionProcessPort>> {
+        anyhow::bail!("session.stdio_unavailable")
+    }
     async fn ensure_running(&self, spec: &SessionContainerSpec) -> Result<()>;
     async fn exec(
         &self,

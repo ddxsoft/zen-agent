@@ -517,6 +517,9 @@ impl ToolService {
     }
 
     pub(crate) async fn shell_execution_ready(&self) -> bool {
+        if self.session_workspace.is_some() {
+            return true;
+        }
         match (
             &self.deps.sandbox_process_bridge,
             &self.deps.scoped_approval_handoff,
@@ -547,6 +550,17 @@ impl ToolService {
                 turn_context.as_ref(),
             )
             .await?;
+        if self.session_workspace.is_some()
+            && registered_tool
+                .as_ref()
+                .is_some_and(super::container_dispatcher::session_tools::is_local_program)
+        {
+            let input: serde_json::Value = serde_json::from_str(&tool_prompt.input_json)?;
+            anyhow::ensure!(
+                input.get("__zen_session_binding").is_none(),
+                "approval.session_reserved_input"
+            );
+        }
         if self.is_mobile_session(&session).await?
             && !registered_tool
                 .as_ref()
@@ -656,21 +670,51 @@ impl ToolService {
                 reason
             };
         }
-        let policy_decision = if let Some(tool) = registered_tool.as_ref().filter(|t| {
+        let mut policy_decision = if let Some(tool) = registered_tool.as_ref().filter(|t| {
             t.source == ToolSource::Mcp && t.permission_level == ToolPermissionLevel::Read
         }) {
-            crate::mobile_access::dispatch::readonly_policy_decision(
-                self.deps.policy.as_ref(),
-                tool,
-                policy_request,
-            )
-            .await?
+            if self.session_workspace.is_some()
+                && tool.backend == ToolBackend::McpStdio
+                && tool.availability == zen_agent_domain::ToolAvailability::Available
+            {
+                // This catalog came from the trusted Session connection, not the
+                // remote HTTP dispatcher (which deliberately rejects stdio).
+                policy_request.mcp_risk_class = Some("read_only".into());
+                self.deps
+                    .policy
+                    .evaluate_tool_request(policy_request)
+                    .await?
+            } else {
+                crate::mobile_access::dispatch::readonly_policy_decision(
+                    self.deps.policy.as_ref(),
+                    tool,
+                    policy_request,
+                )
+                .await?
+            }
         } else {
             self.deps
                 .policy
                 .evaluate_tool_request(policy_request)
                 .await?
         };
+        if self.session_workspace.is_some()
+            && !matches!(policy_decision.outcome, PolicyDecisionOutcome::Deny)
+            && registered_tool.as_ref().is_some_and(|tool| {
+                matches!(
+                    tool.backend,
+                    ToolBackend::LocalPluginExecutable | ToolBackend::LocalSkillExecutable
+                ) || tool.name == "native.shell.run"
+                    || tool.name.ends_with(".__connect")
+            })
+        {
+            policy_decision.outcome = PolicyDecisionOutcome::RequireApproval;
+            if registered_tool.as_ref().is_some_and(|tool| {
+                tool.backend == ToolBackend::McpStdio && tool.name.ends_with(".__connect")
+            }) {
+                policy_decision.sandbox_profile_name = "LOCAL_PROCESS".into();
+            }
+        }
         let mut next_sequence_no = sequence_start;
         self.deps
             .journal
@@ -746,6 +790,7 @@ impl ToolService {
         };
 
         if tool_prompt.requested_tool_name.ends_with(".__connect")
+            && self.session_workspace.is_none()
             && registered_tool
                 .as_ref()
                 .is_some_and(|tool| tool.backend == ToolBackend::McpStdio)
@@ -788,13 +833,16 @@ impl ToolService {
             };
         }
 
-        if (crate::app::readonly_git_admission::is_git_tool(&tool_prompt.requested_tool_name)
-            && self.deps.readonly_git_runtime.is_some())
-            || self
-                .deps
-                .constrained_process_descriptor
-                .as_ref()
-                .is_some_and(|descriptor| descriptor.tool_name() == tool_prompt.requested_tool_name)
+        if self.session_workspace.is_none()
+            && ((crate::app::readonly_git_admission::is_git_tool(&tool_prompt.requested_tool_name)
+                && self.deps.readonly_git_runtime.is_some())
+                || self
+                    .deps
+                    .constrained_process_descriptor
+                    .as_ref()
+                    .is_some_and(|descriptor| {
+                        descriptor.tool_name() == tool_prompt.requested_tool_name
+                    }))
         {
             let admission = if crate::app::readonly_git_admission::is_git_tool(
                 &tool_prompt.requested_tool_name,
@@ -867,6 +915,7 @@ impl ToolService {
         }
 
         if tool_prompt.requested_tool_name == "native.shell.run"
+            && self.session_workspace.is_none()
             && matches!(
                 policy_decision.outcome,
                 PolicyDecisionOutcome::RequireApproval
@@ -917,6 +966,11 @@ impl ToolService {
             PolicyDecisionOutcome::RequireApproval
         ) {
             let mut approval_input_json = tool_prompt.input_json.clone();
+            if self.session_workspace.is_some()
+                && super::container_dispatcher::session_tools::is_local_program(_tool_spec)
+            {
+                approval_input_json=serde_json::json!({"__zen_session_binding":self.session_program_binding(&session,_tool_spec).await?,"arguments":serde_json::from_str::<serde_json::Value>(&tool_prompt.input_json)?}).to_string();
+            }
             let mut mcp_approval_binding_digest = None;
             let mut mcp_preview_summary_json = None;
             let mut mcp_input_digest = None;

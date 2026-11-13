@@ -429,6 +429,14 @@ impl crate::ZenAgentApp {
     ) -> AccessResult<Arc<dyn DocumentEnginePort>> {
         let architecture = self.architecture();
         let options = architecture.options();
+        // Session mode renders in its own /workspace; never launch the legacy one-shot engine.
+        if options.session_workspace.is_some() {
+            return Err(AccessError::new(
+                "document.session_workspace_required",
+                409,
+                false,
+            ));
+        }
         let handoff = options
             .scoped_approval_handoff
             .clone()

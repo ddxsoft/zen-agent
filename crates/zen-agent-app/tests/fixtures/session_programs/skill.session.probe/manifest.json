@@ -1,0 +1,9 @@
+{
+  "source_kind":"SkillPackageLocal","source_id":"session-skill","source_version":"1.0.0",
+  "tool_stable_id":"session-skill/probe","display_name":"Session skill probe","normalized_tool_name":"skill.session.probe","source":"SkillPackage",
+  "entrypoint":{"command":"probe.py","args":[],"working_dir_ref":null,"runtime_kind":"Python","script_entrypoint":"probe.py"},
+  "input_schema_version":"json_schema.v1","output_contract_version":"tool_output.v1","permission_level":"Execute","toolset":"skill.local",
+  "required_sandbox_capabilities":["local_process"],"requires_approval_hint":true,"max_result_bytes":8192,"timeout_ms":3000,
+  "default_compaction_rule":"executable_text_summary","concurrency_safe":false,"required_env_names":[],"required_config_keys":[],
+  "trust_policy_ref":null,"state":"CatalogVisible","reason_code":"CatalogVisible","redaction_marker":"[REDACTED]","runtime_resolution":null
+}

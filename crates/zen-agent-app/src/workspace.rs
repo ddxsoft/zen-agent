@@ -20,6 +20,7 @@ pub struct WorkspaceService<S> {
     file_limits: zen_agent_domain::WorkspaceFileLimits,
     session_containers: Option<Arc<dyn zen_agent_ports::SessionContainerPort>>,
 }
+mod command;
 mod session;
 
 impl<S> WorkspaceService<S>

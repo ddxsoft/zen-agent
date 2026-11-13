@@ -101,6 +101,8 @@ use crate::{
 use super::ToolService;
 pub(super) mod outcome;
 pub(super) mod process;
+pub(super) mod session_mcp;
+pub(super) mod session_tools;
 pub(super) mod special_tools;
 
 use self::outcome::{
@@ -451,6 +453,24 @@ impl ToolService {
                 .execute_skill_preview_tool(&session.session_id, &tool_call.input_json)
                 .await;
             (Ok(result), evidence)
+        } else if self.session_workspace.is_some() && scoped_process_continuation.is_some() {
+            (
+                Err(anyhow!("approval.session_binding_required")),
+                Vec::new(),
+            )
+        } else if self.session_workspace.is_some() && session_tools::is_local_program(&tool_spec) {
+            (
+                self.execute_session_tool(
+                    &session,
+                    &waiting_task,
+                    &tool_spec,
+                    &tool_call.input_json,
+                    &sandbox_profile,
+                    turn_context.as_ref(),
+                )
+                .await,
+                Vec::new(),
+            )
         } else if let Some(continuation) = scoped_process_continuation {
             (
                 self.execute_scoped_process_continuation_with_cleanup(

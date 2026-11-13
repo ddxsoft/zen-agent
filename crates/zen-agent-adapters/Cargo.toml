@@ -106,6 +106,12 @@ windows-sys = { version = "0.61.2", features = [
 ] }
 
 [[bin]]
+name = "zen-agent-session-worker"
+required-features = ["full"]
+path = "src/bin/session_worker.rs"
+test = false
+
+[[bin]]
 name = "mcp_stdio_fixture"
 required-features = ["full"]
 path = "src/bin/mcp_stdio_fixture.rs"

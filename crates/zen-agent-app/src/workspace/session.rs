@@ -13,7 +13,10 @@ use zen_agent_ports::{
 type SessionLocks = Mutex<BTreeMap<(PathBuf, uuid::Uuid), Weak<tokio::sync::Mutex<()>>>>;
 static SESSION_LOCKS: OnceLock<SessionLocks> = OnceLock::new();
 
-fn session_lock(root: &Path, session: &SessionId) -> Result<Arc<tokio::sync::Mutex<()>>> {
+pub(super) fn session_lock(
+    root: &Path,
+    session: &SessionId,
+) -> Result<Arc<tokio::sync::Mutex<()>>> {
     let mut locks = SESSION_LOCKS
         .get_or_init(Default::default)
         .lock()

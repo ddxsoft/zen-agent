@@ -16,6 +16,12 @@ pub struct LocalPluginExecutableToolExecutor {
 }
 
 impl LocalPluginExecutableToolExecutor {
+    pub fn map_session_output(
+        manifest: &LocalExecutableToolManifestSnapshot,
+        output: &SandboxExecResult,
+    ) -> ToolExecutionResult {
+        map_sandbox_output(manifest, output)
+    }
     pub fn new(sources: Vec<zen_agent_domain::LocalExecutableSourceSnapshot>) -> Self {
         let manifests = sources
             .into_iter()
