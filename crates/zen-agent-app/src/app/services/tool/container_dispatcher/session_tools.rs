@@ -88,7 +88,15 @@ impl ToolService {
                 session_id: session.session_id.0.to_string(),
                 task_id: task.task_id.0.to_string(),
                 authorization_root: PathBuf::from("/workspace"),
-                working_directory: PathBuf::from("/workspace"),
+                working_directory: PathBuf::from(
+                    if tool.name.starts_with("native.git.")
+                        && session.repository_binding_id.is_some()
+                    {
+                        "/workspace/repo"
+                    } else {
+                        "/workspace"
+                    },
+                ),
                 sandbox_profile: profile.clone(),
             },
         };

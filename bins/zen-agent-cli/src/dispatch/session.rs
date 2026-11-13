@@ -9,6 +9,7 @@ pub(crate) fn route(command: &SessionCommand) -> DispatchRoute {
         SessionCommand::Create => "create",
         SessionCommand::CreateWithInputs { .. } => "create-with-inputs",
         SessionCommand::Files { .. } => "files",
+        SessionCommand::Repository { .. } => "repository",
         SessionCommand::Inspect { .. } => "inspect",
         SessionCommand::Transcript { .. } => "transcript",
         SessionCommand::Interrupt { .. } => "interrupt",
@@ -31,6 +32,17 @@ pub(crate) async fn dispatch_typed(
     command: SessionCommand,
 ) -> CommandResult {
     match command {
+        SessionCommand::Repository {
+            workspace_id,
+            command,
+        } => super::rendered_outcome(
+            crate::commands::session::run_repository_command(
+                context.client.endpoint(),
+                &workspace_id,
+                command,
+            )
+            .await,
+        ),
         SessionCommand::CreateWithInputs {
             workspace_id,
             inputs,

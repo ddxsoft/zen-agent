@@ -4,7 +4,8 @@ Build both Linux binaries with the repository lockfile: `zen-agent-session-worke
 from `zen-agent-adapters` (feature `full`) and `zen-agent-document-worker`. Put the
 binaries beside this Dockerfile. Supply `BASE_IMAGE` with the verified Python,
 Typst, Poppler and font assets from `packaging/document/v0.22.2`; M2b additionally
-needs Git. Build without network or pulls, then register the resulting immutable
+needs `/usr/bin/git` and the `git-transfer-worker.py` from this directory alongside
+the Dockerfile. Build without network or pulls, then register the resulting immutable
 image identity with the existing Docker profile. Session mode uses
 `ZEN_AGENT_SESSION_CONTAINERS=1` during the M2 transition.
 
@@ -25,3 +26,11 @@ The document worker runs as `/opt/document/worker --session files/report.json
 outputs/report`. It accepts the existing validated document-engine input and creates
 a new output directory. The legacy one-shot document endpoint is blocked in Session
 mode. File delivery and authenticated downloads are provided by the M2-T6 flow.
+
+Repository transfer runs the fixed Python worker as UID/GID 65532 in a separate
+`network=none` container. Its only writable bind is a private per-job directory;
+Session directories, Git config/hooks and host HOME are absent. A per-job Unix
+socket carries HTTPS CONNECT to the policy-checked, pinned address. Git verifies
+TLS, rejects redirects and other protocols, and receives the token on stdin for
+transient URL-scoped process configuration. Tokens/helpers are never persisted in
+the installed clone. No repository configuration is required for file workflows.

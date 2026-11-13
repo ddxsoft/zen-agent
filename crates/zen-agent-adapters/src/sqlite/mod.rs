@@ -52,6 +52,7 @@ mod provider_profile_store;
 mod reduction_metrics_store;
 mod remote_registry_evidence_store;
 mod remote_registry_review_store;
+mod repository;
 mod runtime_event_store;
 mod scheduler_operations_store;
 mod schema;

@@ -41,6 +41,11 @@ pub enum SessionCommand {
         #[command(subcommand)]
         command: WorkspaceFileCommand,
     },
+    Repository {
+        workspace_id: String,
+        #[command(subcommand)]
+        command: RepositoryCommand,
+    },
     Inspect {
         session_id: String,
         #[arg(long, default_value_t = 0)]
@@ -94,6 +99,26 @@ pub enum WorkspaceFileCommand {
     DownloadArtifact {
         artifact_id: String,
         destination: std::path::PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RepositoryCommand {
+    Get,
+    Bind {
+        remote_url: String,
+        #[arg(long)]
+        credential_id: String,
+        #[arg(long, default_value = "refs/heads/main")]
+        default_ref: String,
+        #[arg(long)]
+        publish_enabled: bool,
+        #[arg(long)]
+        expected_version: Option<u64>,
+    },
+    Unbind {
+        #[arg(long)]
+        expected_version: u64,
     },
 }
 

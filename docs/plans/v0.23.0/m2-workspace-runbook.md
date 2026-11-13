@@ -1,6 +1,10 @@
 # v0.23.0 M2 Workspace 运维记录
 
-T1/T2/T3/T6 已完成，M2a 无 Git 闭环已验。可选 Git 和生产切换尚未完成，不能声明 M2 全部完成。
+T1/T2/T3/T6/T4 已完成，M2a 无 Git 闭环和可选 HTTPS 独立 clone 已验。T5 Once 推送和 T7 生产切换尚未完成，不能声明 M2 全部完成。
+
+本机开发采用低资源顺序执行：Windows/WSL 编译、镜像构建、Docker live 验收同一时间只运行一项，Cargo 使用 `-j1`。已有二进制和镜像优先复用；中断后只补缺失结果，不重复未受影响的通过项，不自动停止其他项目容器。
+
+T4 开发验收支持 `ZEN_AGENT_REPOSITORY_LIVE_SCOPE=failures`，只补获取失败保输入、解绑和精确清理；默认 `all` 包含双 clone 与私有提交隔离。本轮默认范围已产生 clone/隔离/Git 查询成功的分项证据，但系统重启导致最终结果缺失。恢复数据与控制配置采用 Linux 用户私有持久目录；`ZEN_AGENT_REPOSITORY_LIVE_CA` 仅供测试指定 fixture CA。若 WSL 连 `/bin/true` 都返回 `HCS_E_CONNECTION_TIMEOUT`，应先恢复 WSL 连接，不能把未启动的 Cargo 当作编译失败，也不以全量重跑替代恢复。
 
 ## T1 文件入口
 
@@ -87,3 +91,30 @@ save 的 artifact_id/source_path 恰选一个。保存和项目发布使用现�
 空闲 30 分钟停止容器，恢复继续使用原副本。7 天清理仅针对可证明没有任务/审批/改动/待保存内容的临时目录；无法证明时保留并标记 needs_attention。持久文件、产物和项目文档不随 Session 停止删除。
 
 真实执行命令、镜像身份及通过/未验边界以 [实施证据](m2-implementation-evidence.md) 为准。可选 HTTPS Git 绑定、发布和旧链路退役将在 T4/T5/T7 完成后补入本记录。
+
+## T4 可选 HTTPS 仓库
+
+仅控制面主机操作员登记凭据。先用已有 team-admin 建立并启用 owner；项目范围凭据还要求 owner 当前属于该项目。`put` 从标准输入读取 token，命令参数只包含 ID，不把 token 放到 shell 历史、URL 或环境变量。命令格式：
+
+```text
+zen-agent-service repository-credential --database-url <团队数据库> put --owner-id <user-id> --credential-id <credential-id> [--project-id <project-id>]
+zen-agent-service repository-credential --database-url <团队数据库> revoke --credential-id <credential-id>
+```
+
+秘密复用系统受保护后端，使用 `zen-agent.repository.v1:` 独立账户命名空间；普通 SQLite 仅存归属、版本和 secret_ref。轮换使用新 secret_ref，原版本仍保留；事务冲突则删除未引用的新秘密。撤销和轮换递增 credential_version，使旧获取/发布授权失效；不自动认领用户或凭据 ID。
+
+操作员通过 `ZEN_AGENT_REPOSITORY_ORIGINS` 配置精确 HTTPS origin 白名单，例如 `[{"origin":"https://git.example.com","allow_private":false}]`。非默认端口须完整列入 origin；实际 DNS 解析地址必须全部符合地址策略，作业固定其中一个地址，不随 worker 重解析。内网/loopback 仅允许该 origin 明确设置 `allow_private=true`。企业 CA 可用 `ZEN_AGENT_REPOSITORY_CA_FILE` 指定受信任 PEM；不关闭 TLS 校验，不跟随重定向。留空白名单时无仓库文件流程照常使用。
+
+```text
+zen --endpoint <服务地址> session repository <workspace-id> get
+zen --endpoint <服务地址> session repository <workspace-id> bind https://git.example.com/org/repo.git --credential-id <credential-id> --default-ref refs/heads/main [--publish-enabled] [--expected-version <当前版本>]
+zen --endpoint <服务地址> session repository <workspace-id> unbind --expected-version <当前版本>
+```
+
+对应认证 API 是 `PUT/GET/DELETE /api/v1/workspaces/:id/repository`。绑定只接收 credential_id，修改/解绑使用 binding_version CAS；解绑也递增版本，重新绑定须使用解绑后的版本。绑定后只影响尚未准备的新 Session；已 Ready 的 Session 不自动 clone、刷新基线或覆盖改动。
+
+首次准备以受控 worker 完整 clone，再将无凭据的独立仓库安装到 `/workspace/repo`。分支固定为 `zen/<user-id>/<session-id>`，原子登记实际 base_sha 和绑定版本；普通 Session 更新不能改这些快照。Session 本地 Git 仍 network=none。首版每次获取上限 100MiB、worker 最长 50 秒，全局同时最多两个传输；不建设种子缓存或队列。获取失败保留已复制输入，解绑后可新建无仓库 Session。
+
+获取前预留私有额度，成功按保留字节结算；暂存、未知作业和已安装 repo 计入额度。服务启动只对账已登记的作业，确认 worker 停止并清理后才释放作业槽位；已安装但未完成快照的 clone 保留并标 needs_attention，不自动接管或覆盖。首版所有有仓库的 Session 均保守保留，包含脏文件、未跟踪文件、未推送提交；30 分钟空闲仍停容器，7 天自动清理不删除 repo。需要人工处理的记录不得直接改为成功或清空额度。
+
+本节记录 T4 接口与实现限制，实际通过状态见实施证据；T5 Once 推送尚未完成。

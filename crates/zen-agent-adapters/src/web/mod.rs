@@ -1,4 +1,4 @@
-mod config;
+pub(crate) mod config;
 mod tavily;
 #[cfg(feature = "web-test-fixture")]
 pub mod test_support;

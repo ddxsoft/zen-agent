@@ -96,6 +96,65 @@ impl<B: ProtectedSecretBackend> WorkspaceClient<B> {
         )
         .await
     }
+
+    async fn repository_json(response: reqwest::Response) -> Result<Value, ClientError> {
+        if response.status() == reqwest::StatusCode::CONFLICT {
+            return Err(failure("repository.binding_conflict"));
+        }
+        Self::json(response).await
+    }
+    pub async fn repository(&self, workspace: &str) -> Result<Value, ClientError> {
+        Self::repository_json(
+            self.request(
+                Method::GET,
+                &["api", "v1", "workspaces", workspace, "repository"],
+            )
+            .await?
+            .send()
+            .await
+            .map_err(|_| failure("UNAVAILABLE"))?,
+        )
+        .await
+    }
+    pub async fn bind_repository(
+        &self,
+        workspace: &str,
+        input: Value,
+    ) -> Result<Value, ClientError> {
+        if input.to_string().len() > 8192 {
+            return Err(failure("INVALID_ARGUMENT"));
+        }
+        Self::repository_json(
+            self.request(
+                Method::PUT,
+                &["api", "v1", "workspaces", workspace, "repository"],
+            )
+            .await?
+            .json(&input)
+            .send()
+            .await
+            .map_err(|_| failure("UNAVAILABLE"))?,
+        )
+        .await
+    }
+    pub async fn unbind_repository(
+        &self,
+        workspace: &str,
+        expected_version: u64,
+    ) -> Result<Value, ClientError> {
+        Self::repository_json(
+            self.request(
+                Method::DELETE,
+                &["api", "v1", "workspaces", workspace, "repository"],
+            )
+            .await?
+            .query(&[("expected_version", expected_version)])
+            .send()
+            .await
+            .map_err(|_| failure("UNAVAILABLE"))?,
+        )
+        .await
+    }
     pub async fn upload(
         &self,
         workspace: &str,

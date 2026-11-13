@@ -26,6 +26,10 @@ async fn process(
         .env("PATH", "/usr/local/bin:/usr/bin:/bin")
         .env("HOME", "/tmp")
         .env("LANG", "C.UTF-8")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_ATTR_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -211,7 +215,9 @@ async fn run() -> Result<ToolExecutionResult> {
     let request: ToolExecutionRequest = serde_json::from_slice(&raw)?;
     ensure!(
         request.context.authorization_root == Path::new("/workspace")
-            && request.context.working_directory == Path::new("/workspace"),
+            && (request.context.working_directory == Path::new("/workspace")
+                || request.tool_name.starts_with("native.git.")
+                    && request.context.working_directory == Path::new("/workspace/repo")),
         "session.invalid_cwd"
     );
     if matches!(
@@ -258,7 +264,7 @@ async fn run() -> Result<ToolExecutionResult> {
         });
     }
     if request.tool_name.starts_with("native.git.") {
-        anyhow::bail!("repository.not_bound");
+        return git_query(request).await;
     }
     ensure!(
         request.tool_name.starts_with("native.fs.") || request.tool_name == "native.echo",
@@ -267,6 +273,99 @@ async fn run() -> Result<ToolExecutionResult> {
     zen_agent_adapters::NativeToolExecutor::for_p4_m3()
         .execute_tool(request)
         .await
+}
+
+async fn git_query(request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
+    use zen_agent_domain::{ReadonlyGitDiffScope, ReadonlyGitQueryKind};
+    ensure!(
+        request.context.working_directory == Path::new("/workspace/repo"),
+        "repository.not_bound"
+    );
+    ensure!(
+        request
+            .context
+            .sandbox_profile
+            .allows(SandboxCapability::FilesystemRead),
+        "sandbox missing FilesystemRead"
+    );
+    let root = Path::new("/workspace/repo");
+    ensure!(
+        std::fs::canonicalize(root)? == root
+            && std::fs::symlink_metadata(root.join(".git"))?.is_dir()
+            && !std::fs::symlink_metadata(root.join(".git"))?
+                .file_type()
+                .is_symlink(),
+        "repository.invalid_local_clone"
+    );
+    let query =
+        zen_agent_adapters::parse_native_git_input(&request.tool_name, &request.input_json)?;
+    let mut argv = vec![
+        "/usr/bin/git".into(),
+        "--no-pager".into(),
+        "--no-optional-locks".into(),
+        "--literal-pathspecs".into(),
+        "-c".into(),
+        "core.hooksPath=/dev/null".into(),
+        "-c".into(),
+        "core.fsmonitor=false".into(),
+        "-c".into(),
+        "log.showSignature=false".into(),
+        "-c".into(),
+        "diff.external=".into(),
+        "-c".into(),
+        "submodule.recurse=false".into(),
+        "-c".into(),
+        "diff.ignoreSubmodules=all".into(),
+        "-c".into(),
+        "protocol.allow=never".into(),
+        "-C".into(),
+        "/workspace/repo".into(),
+    ];
+    match query.query_kind {
+        ReadonlyGitQueryKind::Status => {
+            argv.extend(["status".into(), "--porcelain=v1".into()]);
+            if query.include_branch {
+                argv.push("--branch".into());
+            }
+        }
+        ReadonlyGitQueryKind::Log => argv.extend([
+            "log".into(),
+            "--no-decorate".into(),
+            "--format=%H %s".into(),
+            format!("--max-count={}", query.max_count),
+            query.ref_name.clone().unwrap(),
+            "--".into(),
+        ]),
+        ReadonlyGitQueryKind::Diff => {
+            argv.extend([
+                "diff".into(),
+                "--no-ext-diff".into(),
+                "--no-textconv".into(),
+            ]);
+            if query.scope == ReadonlyGitDiffScope::Staged {
+                argv.push("--cached".into());
+            }
+            argv.push("--".into());
+            argv.extend(query.pathspecs.clone());
+        }
+        ReadonlyGitQueryKind::Show => {
+            argv.extend([
+                "show".into(),
+                "--no-ext-diff".into(),
+                "--no-textconv".into(),
+                query.ref_name.clone().unwrap(),
+                "--".into(),
+            ]);
+            argv.extend(query.pathspecs.clone());
+        }
+    }
+    let output = process(argv, vec![], query.max_output_bytes as usize, 55000).await?;
+    let evidence=serde_json::json!({"contract_kind":"readonly_git_output","tool_name":request.tool_name,"query_kind":query.query_kind.as_str(),"state":if output.exit_code()==0 {"succeeded"} else {"failed"},"repo_root":"/workspace/repo","ref_name":query.ref_name,"pathspecs":query.pathspecs,"stdout":String::from_utf8_lossy(output.stdout()),"truncated":false,"original_bytes":output.stdout().len(),"output_bytes":output.stdout().len()}).to_string();
+    Ok(if output.exit_code() == 0 {
+        ToolExecutionResult::succeeded(evidence)
+    } else {
+        ToolExecutionResult::failed_with_evidence("repository.local_query_failed", evidence)
+    })
 }
 #[tokio::main(flavor = "current_thread")]
 async fn main() {

@@ -5,16 +5,33 @@
 T1 已提交：`c8cdacd1`（`feat: add owned workspace file versions and downloads`）。
 T2 已提交：`603fc08d`（`feat: prepare isolated session inputs and containers`）。
 T3 已提交：`1117eea3`（`feat: route agent programs through session containers`）。
+T6 已提交：`f2677303`（`feat: deliver and explicitly save workspace artifacts`）。
+
+本机异常关机后按用户要求恢复为严格串行：Windows Cargo、WSL Cargo、镜像构建和 Docker live 同时只运行一项，Cargo `-j1`；不使用子代理，不停止其他项目容器，不重复无后续影响的已通过验证。
+
+T4 离线 `team_repository` 已通过 1 个集中用例（1.96s），覆盖跨 owner 凭据拒绝、URL/白名单、轮换与撤销、项目当前成员、仓库快照一次冻结、普通更新不可变、全局两个传输槽位和失败保留字节。Linux Session worker、扩展 live 目标均已编译；此前服务目标编译及 HTTPS live 被异常关机打断，没有最终通过结果。此次复用既有镜像 `sha256:a7534e5eb137e3c3c75694c56c30c225844c21d7c1867a6edec030ef64d6c0fd` 和已编译二进制，仅补 HTTPS live，结果待补；不据此提前勾选 T4。
 
 ## 任务进度
+
+本轮 Windows 服务增量编译已结束，`cargo test -p zen-agent-service --no-default-features --test workspace_files --no-run -q -j1 --offline --locked` exit 0；该命令只补编译接线，不重跑 T6 HTTP 用例。随后才启动 WSL live 目标增量编译，两项没有重叠。
+
+WSL 启动阶段曾返回 `Wsl/Service/HCS_E_CONNECTION_TIMEOUT`，连独立 `/bin/true` 也连接超时；当时新增恢复范围的 Linux 编译实际未开始，没有生成日志或新二进制。WslService/vmcompute/hns 均显示 Running，但这不足以证明虚拟机可执行命令。用户随后明确授权重启 WSL，执行 `wsl.exe --shutdown` 后 Ubuntu `/bin/true` exit 0，连接恢复；再单独启动同一 live 目标的增量编译。T4 最后一项保留未完成，T5/T7 尚未开始，不把历史分项输出写成整项 passed。编译后仅运行 `failures` 范围，不重建镜像、不重跑已完成的两个 clone 和隔离检查。
+
+T4 HTTPS 恢复运行已输出两个 Session clone 成功、A 私有提交在 B 的对象与 refs 中不存在、磁盘无测试凭据/helper、本地 native Git 查询成功。测试提交 `0f18f0439f48cd4c61d5129c0f6984e6bc429b47`。系统随后于 20:00:04 再次启动，原进程及临时数据库丢失，本次无最终 exit/passed，不能登记为整项通过。已有分项结果保留；同一 live 目标增加 `ZEN_AGENT_REPOSITORY_LIVE_SCOPE=failures`，仅补获取失败保输入、解绑和清理，不再 clone 或重做私有提交实验。后续 fixture 放在私有持久目录，避免重启丢失临时数据。
 
 - [x] T1：私有文件版本、流式上传、CAS、软删除、认证下载、旧文件迁移和启动恢复/回收。
 - [x] T2：固定输入、Session 容器与生命周期。
 - [x] T3：统一容器工具路由，无宿主回退。
 - [x] T6：交付、显式保存、项目 Once 发布及客户端；M2a 无 Git 闭环已验。
-- [ ] T4：可选绑定、凭据与独立 clone。
+- [x] T4：可选绑定、凭据与独立 clone；双 clone/隔离分项与中断后缺失范围组合验收完成。
 - [ ] T5：固定候选与 Once 推送。
 - [ ] T7：新链路切换、旧调用盘点/退役及出口证据。
+
+## T4 验收收尾
+
+用户授权后 `wsl.exe --shutdown` 与 Ubuntu `/bin/true` 组合 exit 0，WSL 恢复。Linux 同一 `session_container_live` 目标增量编译 exit 0，未重建镜像。仅执行 `ZEN_AGENT_REPOSITORY_LIVE_SCOPE=failures`，最终 1 passed、1 filtered、81.13s、exit 0，并输出 `M2_REPOSITORY_FAILURES_PASS redirect_denied=true failed_fetch_kept_inputs=true unbound_session=true`。本次两个 fixture Session 的容器经适配器确认停止/缺席后精确清理；HTTPS fixture 镜像复用 `sha256:b1a88695667859b7908ae1a0f1e6068e680e1f79dac2fb31c9aab70b72638f65`，服务端仍校验 TLS，未跟随重定向。
+
+测试控制配置、证书及数据库位于 `/home/ddxso/.local/share/zen-agent-m2-fixtures` 的私有目录。此前双 clone/私有对象及 refs 隔离/无凭据 helper/本地 Git 查询已成功的分项未重跑；本次只补缺失结果，不能写成默认 `all` 范围整项重新通过。Windows `team_repository` 的 1.96s 通过记录及本轮 service compile-only exit 0 沿用。客户端仓库 CAS 冲突现在报告 `repository.binding_conflict`；服务 HTTP 用例未重复。T4 实现与必要边界组合验收完成，T5/T7 尚未完成。
 
 ## T1 定向验证
 

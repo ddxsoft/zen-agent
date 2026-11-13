@@ -4075,6 +4075,7 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     super::team_schema::apply_team_schema(pool).await?;
     super::workspace_files::install(pool).await?;
     super::session_workspace::install(pool).await?;
+    super::repository::install(pool).await?;
     super::team_execution::install(pool).await?;
 
     Ok(())

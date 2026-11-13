@@ -124,9 +124,17 @@ impl TeamIngress {
         root: std::path::PathBuf,
         limits: zen_agent_domain::WorkspaceFileLimits,
     ) -> Result<Self> {
+        let repositories = Arc::new(zen_agent_app::repository::RepositoryService::new(
+            runtime.clone(),
+            Arc::new(zen_agent_adapters::RepositorySecrets::new(
+                zen_agent_adapters::KeyringProtectedSecretBackend,
+            )),
+            crate::repository::origins_from_env()?,
+        )?);
         self.workspace_files = Some(Arc::new(
             zen_agent_app::workspace::WorkspaceService::new(runtime, root)?
-                .with_file_limits(limits)?,
+                .with_file_limits(limits)?
+                .with_repositories(repositories),
         ));
         Ok(self)
     }
@@ -220,11 +228,40 @@ impl TeamIngress {
                 }
                 let policy = zen_agent_adapters::inspect_docker_service_root_policy(&root)?;
                 let containers = zen_agent_adapters::DockerSessionContainers::new(
-                    docker,
-                    policy,
+                    docker.clone(),
+                    policy.clone(),
                     Arc::new(zen_agent_adapters::ProcessDockerCliTransport),
                 )?;
                 ingress = ingress.with_session_containers(Arc::new(containers))?;
+                let origins = crate::repository::origins_from_env()?;
+                let transfer =
+                    zen_agent_adapters::repository_transfer::DockerRepositoryTransfers::new(
+                        docker,
+                        policy,
+                        Arc::new(zen_agent_adapters::ProcessDockerCliTransport),
+                        zen_agent_adapters::RepositoryRemotePolicy::new(origins.clone())?,
+                        std::env::var_os("ZEN_AGENT_REPOSITORY_CA_FILE")
+                            .map(std::path::PathBuf::from),
+                    )?;
+                let repositories = Arc::new(
+                    zen_agent_app::repository::RepositoryService::new(
+                        store.clone(),
+                        Arc::new(zen_agent_adapters::RepositorySecrets::new(
+                            zen_agent_adapters::KeyringProtectedSecretBackend,
+                        )),
+                        origins,
+                    )?
+                    .with_transfer(Arc::new(transfer)),
+                );
+                ingress.workspace_files = Some(Arc::new(
+                    ingress
+                        .workspace_files
+                        .as_ref()
+                        .expect("workspace files configured")
+                        .as_ref()
+                        .clone()
+                        .with_repositories(repositories),
+                ));
             }
             Ok("0") | Err(std::env::VarError::NotPresent) => {}
             _ => anyhow::bail!("session.invalid_container_mode"),
@@ -471,6 +508,7 @@ fn poll_json(value: LoginPoll) -> Value {
 pub fn router(ingress: TeamIngress) -> Router {
     Router::new()
         .merge(crate::workspace_files::router())
+        .merge(crate::repository::router())
         .route("/auth/device/start", post(start))
         .route("/auth/device/poll", post(poll))
         .route("/auth/device", get(confirm_page).post(confirm))

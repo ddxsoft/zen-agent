@@ -69,7 +69,7 @@ pub fn normalize_web_url(raw: &str) -> Result<String, RetrievalError> {
 // Conservative public-unicast policy, reviewed against IANA special registries
 // (2026-10-10). Special protocol anycast is excluded even when globally reachable.
 // This validates supplied IP literals; it does not pin Tavily's DNS or redirects.
-fn public_v4(ip: std::net::Ipv4Addr) -> bool {
+pub(crate) fn public_v4(ip: std::net::Ipv4Addr) -> bool {
     let [a, b, c, _] = ip.octets();
     !matches!(a, 0 | 10 | 127 | 224..=255)
         && !(a == 100 && (64..=127).contains(&b))
@@ -85,7 +85,7 @@ fn public_v4(ip: std::net::Ipv4Addr) -> bool {
         && !(a == 198 && ((b == 18 || b == 19) || (b == 51 && c == 100)))
         && !(a == 203 && b == 0 && c == 113)
 }
-fn public_v6(ip: std::net::Ipv6Addr) -> bool {
+pub(crate) fn public_v6(ip: std::net::Ipv6Addr) -> bool {
     let segments = ip.segments();
     // Only ordinary 2000::/3 global unicast; mapped/translation, multicast,
     // unassigned, local and protocol-special prefixes are deliberately excluded.

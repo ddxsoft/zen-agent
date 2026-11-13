@@ -64,3 +64,18 @@ pub(crate) async fn run_workspace_files_command(
     };
     Ok(serde_json::to_string_pretty(&value)?)
 }
+
+pub(crate) async fn run_repository_command(
+    endpoint: &str,
+    workspace: &str,
+    command: crate::args::RepositoryCommand,
+) -> anyhow::Result<String> {
+    use crate::args::RepositoryCommand;
+    let client = zen_agent_client::workspace::WorkspaceClient::new(endpoint)?;
+    let result=match command {
+        RepositoryCommand::Get=>client.repository(workspace).await?,
+        RepositoryCommand::Bind{remote_url,credential_id,default_ref,publish_enabled,expected_version}=>client.bind_repository(workspace,serde_json::json!({"remote_url":remote_url,"credential_id":credential_id,"default_ref":default_ref,"publish_enabled":publish_enabled,"expected_version":expected_version})).await?,
+        RepositoryCommand::Unbind{expected_version}=>client.unbind_repository(workspace,expected_version).await?,
+    };
+    Ok(serde_json::to_string_pretty(&result)?)
+}

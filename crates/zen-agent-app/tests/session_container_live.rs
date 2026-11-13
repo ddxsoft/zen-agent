@@ -1,5 +1,8 @@
 //! Run explicitly on Linux with a pinned private Docker profile. T3/T6 extend this target.
 #[cfg(target_os = "linux")]
+#[path = "support/repository_live.rs"]
+mod repository_live;
+#[cfg(target_os = "linux")]
 mod linux {
     use anyhow::{ensure, Context, Result};
     use sha2::{Digest, Sha256};

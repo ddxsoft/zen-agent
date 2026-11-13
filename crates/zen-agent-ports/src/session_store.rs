@@ -85,6 +85,17 @@ pub trait SessionStorePort: Send + Sync {
 
     async fn get_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>>;
 
+    /// First repository snapshot only, while initial preparation is incomplete.
+    /// Ordinary update_session cannot change these fields.
+    async fn freeze_session_repository(
+        &self,
+        _owner: &zen_agent_domain::UserId,
+        _session: &SessionId,
+        _snapshot: &zen_agent_domain::SessionRepositorySnapshot,
+    ) -> Result<()> {
+        anyhow::bail!("repository.snapshot_unavailable")
+    }
+
     /// Update lifecycle/paths only; reject attempts to change the persisted ownership snapshot.
     async fn update_session(&self, session: SessionRecord) -> Result<SessionRecord>;
 

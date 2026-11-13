@@ -73,7 +73,7 @@ impl SessionWorkspaceStorePort for SqliteRuntimeStateStore {
         .fetch_one(&mut *tx)
         .await?;
         ensure!(!exists, "session.inputs_already_frozen");
-        let used:i64=sqlx::query_scalar("SELECT COALESCE((SELECT SUM(v.size) FROM workspace_file_versions v JOIN workspace_files f ON f.file_id=v.file_id WHERE f.owner_id=?1),0)+COALESCE((SELECT SUM(size) FROM workspace_artifacts WHERE owner_id=?1),0)+COALESCE((SELECT SUM(size) FROM workspace_file_reservations WHERE owner_id=?1),0)+COALESCE((SELECT SUM(i.size) FROM session_input_snapshots i JOIN session_containers c ON c.session_id=i.session_id WHERE c.owner_id=?1 AND c.state!='Cleaned'),0)").bind(&uid).fetch_one(&mut *tx).await?;
+        let used:i64=sqlx::query_scalar("SELECT COALESCE((SELECT SUM(v.size) FROM workspace_file_versions v JOIN workspace_files f ON f.file_id=v.file_id WHERE f.owner_id=?1),0)+COALESCE((SELECT SUM(size) FROM workspace_artifacts WHERE owner_id=?1),0)+COALESCE((SELECT SUM(size) FROM workspace_file_reservations WHERE owner_id=?1),0)+COALESCE((SELECT SUM(i.size) FROM session_input_snapshots i JOIN session_containers c ON c.session_id=i.session_id WHERE c.owner_id=?1 AND c.state!='Cleaned'),0)+COALESCE((SELECT SUM(size) FROM session_repository_preparations WHERE owner_id=?1),0)").bind(&uid).fetch_one(&mut *tx).await?;
         let total = inputs.iter().try_fold(used as u64, |sum, i| {
             sum.checked_add(i.size)
                 .ok_or_else(|| anyhow::anyhow!("workspace.quota_exceeded"))

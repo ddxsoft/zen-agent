@@ -321,6 +321,8 @@ pub use workspace_store::WorkspaceStorePort;
 pub trait WorkspacePort {
     fn current_workspace(&self) -> WorkspaceId;
 }
+mod repository;
+pub use repository::*;
 
 pub mod mobile_access;
 

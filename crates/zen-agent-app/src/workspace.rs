@@ -19,11 +19,12 @@ pub struct WorkspaceService<S> {
     data_root: PathBuf,
     file_limits: zen_agent_domain::WorkspaceFileLimits,
     session_containers: Option<Arc<dyn zen_agent_ports::SessionContainerPort>>,
+    repositories: Option<Arc<crate::repository::RepositoryService>>,
 }
 mod command;
-mod session;
 #[path = "workspace_delivery.rs"]
 mod delivery;
+mod session;
 
 impl<S> WorkspaceService<S>
 where
@@ -344,6 +345,7 @@ where
             data_root: std::fs::canonicalize(data_root)?,
             file_limits: zen_agent_domain::WorkspaceFileLimits::default(),
             session_containers: None,
+            repositories: None,
         })
     }
 
@@ -374,6 +376,20 @@ where
 
     pub fn session_containers_enabled(&self) -> bool {
         self.session_containers.is_some()
+    }
+
+    pub fn with_repositories(
+        mut self,
+        repositories: Arc<crate::repository::RepositoryService>,
+    ) -> Self {
+        self.repositories = Some(repositories);
+        self
+    }
+
+    pub fn repositories(&self) -> Result<&crate::repository::RepositoryService> {
+        self.repositories
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("repository.not_configured"))
     }
 
     async fn check_actor(&self, actor: &ActorContext) -> Result<()> {

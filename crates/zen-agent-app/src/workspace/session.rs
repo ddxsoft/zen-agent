@@ -342,6 +342,16 @@ where
                         .mark_session_input_copied(&actor.user_id(), session, index)
                         .await?;
                 }
+                if let Some(repositories) = &self.repositories {
+                    repositories
+                        .prepare_repository(
+                            actor,
+                            session,
+                            &self.data_root.join("repository-jobs"),
+                            self.file_limits.private_bytes,
+                        )
+                        .await?;
+                }
             }
             // Docker's fixed UID must be able to use its private copied files.
             #[cfg(unix)]
@@ -446,6 +456,10 @@ where
             }
             // A failed/partial preparation cannot prove that user content is absent.
             if state.state != "Ready"
+                // Preserve every repository in the first release. This also
+                // protects untracked, dirty and unpushed data without trusting
+                // mutable Git config during host cleanup.
+                || session.repository_binding_id.is_some()
                 || clean_workspace(&spec.workspace_path, &state.inputs).is_err()
             {
                 self.store
@@ -463,6 +477,11 @@ where
     /// Startup visits only persisted, owned Sessions. It never adopts or removes
     /// arbitrary containers discovered on the daemon.
     pub async fn reconcile_session_containers(&self) -> Result<()> {
+        if let Some(repositories) = &self.repositories {
+            repositories
+                .reconcile_preparations(&self.data_root.join("repository-jobs"))
+                .await?;
+        }
         let container = self
             .session_containers
             .as_ref()

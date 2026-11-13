@@ -13,6 +13,36 @@ use super::SqliteRuntimeStateStore;
 
 #[async_trait]
 impl SessionStorePort for SqliteRuntimeStateStore {
+    async fn freeze_session_repository(
+        &self,
+        owner: &zen_agent_domain::UserId,
+        id: &SessionId,
+        snapshot: &zen_agent_domain::SessionRepositorySnapshot,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            zen_agent_domain::valid_repository_sha(&snapshot.base_sha)
+                && snapshot.head_branch == format!("zen/{}/{}", owner.0, id.0),
+            "repository.invalid_snapshot"
+        );
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let workspace: String = sqlx::query_scalar(
+            "SELECT workspace_id FROM sessions WHERE session_id=? AND owner_id=?",
+        )
+        .bind(id.0.to_string())
+        .bind(owner.0.to_string())
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| anyhow!("workspace.not_found"))?;
+        super::repository::scope(&mut tx, owner, &zen_agent_domain::WorkspaceId(workspace)).await?;
+        let result=sqlx::query("UPDATE sessions SET repository_binding_id=?,repository_binding_version=?,base_sha=?,head_branch=? WHERE session_id=? AND owner_id=? AND repository_binding_id IS NULL AND repository_binding_version IS NULL AND base_sha IS NULL AND head_branch IS NULL AND EXISTS(SELECT 1 FROM session_containers c WHERE c.session_id=sessions.session_id AND c.owner_id=sessions.owner_id AND c.state='Preparing') AND EXISTS(SELECT 1 FROM repository_bindings b JOIN repository_credentials rc ON rc.credential_id=json_extract(b.body,'$.credential_id') AND rc.owner_id=b.owner_id WHERE b.workspace_id=sessions.workspace_id AND b.owner_id=sessions.owner_id AND b.active=1 AND b.binding_id=? AND b.binding_version=? AND rc.credential_version=? AND rc.revoked=0 AND (rc.project_id IS NULL OR rc.project_id IS sessions.project_id))")
+            .bind(snapshot.binding_id.0.to_string()).bind(i64::try_from(snapshot.binding_version)?).bind(&snapshot.base_sha).bind(&snapshot.head_branch).bind(id.0.to_string()).bind(owner.0.to_string()).bind(snapshot.binding_id.0.to_string()).bind(i64::try_from(snapshot.binding_version)?).bind(i64::try_from(snapshot.credential_version)?).execute(&mut *tx).await?;
+        anyhow::ensure!(
+            result.rows_affected() == 1,
+            "repository.snapshot_already_frozen_or_changed"
+        );
+        tx.commit().await?;
+        Ok(())
+    }
     async fn authorize_execution(
         &self,
         task: &zen_agent_domain::TaskRecord,

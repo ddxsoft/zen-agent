@@ -253,5 +253,13 @@ pub mod mobile_access;
 pub use sqlite::SqliteLegacyApprovalHistory;
 
 #[cfg(feature = "full")]
+mod repository_credentials;
+#[cfg(feature = "full")]
 pub mod team_iam;
 pub mod workspace_storage;
+#[cfg(feature = "full")]
+pub use repository_credentials::RepositorySecrets;
+#[cfg(feature = "full")]
+pub mod repository_transfer;
+#[cfg(feature = "full")]
+pub use repository_transfer::RepositoryRemotePolicy;

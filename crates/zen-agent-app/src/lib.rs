@@ -955,3 +955,4 @@ pub use extensions::skill_usage::{
 pub mod mobile_access;
 
 pub use history::tools::RuntimeHistoryDeps;
+pub mod repository;

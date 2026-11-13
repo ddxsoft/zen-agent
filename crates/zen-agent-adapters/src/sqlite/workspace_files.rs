@@ -273,11 +273,18 @@ impl WorkspaceFileStorePort for SqliteRuntimeStateStore {
         .fetch_one(&mut *tx)
         .await?;
         let sessions:i64=sqlx::query_scalar("SELECT coalesce(sum(i.size),0) FROM session_input_snapshots i JOIN session_containers c ON c.session_id=i.session_id WHERE c.owner_id=? AND c.state!='Cleaned'").bind(owner.0.to_string()).fetch_one(&mut *tx).await?;
+        let repositories: i64 = sqlx::query_scalar(
+            "SELECT coalesce(sum(size),0) FROM session_repository_preparations WHERE owner_id=?",
+        )
+        .bind(owner.0.to_string())
+        .fetch_one(&mut *tx)
+        .await?;
         ensure!(
             (used as u64)
                 .checked_add(artifacts as u64)
                 .and_then(|n| n.checked_add(reserved as u64))
                 .and_then(|n| n.checked_add(sessions as u64))
+                .and_then(|n| n.checked_add(repositories as u64))
                 .and_then(|n| n.checked_add(size))
                 .is_some_and(|n| n <= limits.private_bytes),
             "workspace.quota_exceeded"

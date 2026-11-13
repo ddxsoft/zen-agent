@@ -11,6 +11,13 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Host-only repository credential registration and revocation.
+    RepositoryCredential {
+        #[arg(long)]
+        database_url: String,
+        #[command(subcommand)]
+        command: zen_agent_service::repository::RepositoryCredentialCommand,
+    },
     /// Read-only ownership report. Never starts the service or migrates the database.
     CheckTeamOpenGate {
         #[arg(long)]
@@ -66,6 +73,10 @@ fn main() -> Result<()> {
 async fn service_main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter("info").init();
     match Cli::parse().command {
+        Command::RepositoryCredential {
+            database_url,
+            command,
+        } => zen_agent_service::repository::run_credential(&database_url, command).await,
         Command::CheckTeamOpenGate { database_url } => {
             let report = zen_agent_service::inspect_team_open_gate(&database_url).await?;
             println!(

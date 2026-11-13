@@ -14,8 +14,8 @@ pub mod mobile;
 pub mod scheduler;
 pub mod team_admin;
 pub mod team_auth;
-mod workspace_files;
 mod web_retrieval;
+mod workspace_files;
 
 use anyhow::Result;
 use std::future::Future;
@@ -263,3 +263,4 @@ where
     )
     .await
 }
+pub mod repository;
