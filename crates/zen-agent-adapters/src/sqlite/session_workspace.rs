@@ -1,0 +1,201 @@
+use super::SqliteRuntimeStateStore;
+use anyhow::{ensure, Result};
+use async_trait::async_trait;
+use sqlx::{Row, SqlitePool};
+use zen_agent_domain::{
+    SessionId, SessionInput, SessionInputSnapshot, SessionWorkspaceMaintenance,
+    SessionWorkspaceState, UserId,
+};
+use zen_agent_ports::SessionWorkspaceStorePort;
+
+pub(super) async fn install(pool: &SqlitePool) -> Result<()> {
+    for statement in [
+        "CREATE TABLE IF NOT EXISTS session_containers(session_id TEXT PRIMARY KEY REFERENCES sessions(session_id),owner_id TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('Preparing','Ready','Failed','Cleaned')),slot_reserved INTEGER NOT NULL DEFAULT 0,last_activity INTEGER NOT NULL,needs_attention INTEGER NOT NULL DEFAULT 0)",
+        "CREATE INDEX IF NOT EXISTS session_containers_capacity ON session_containers(slot_reserved,owner_id)",
+        "CREATE TABLE IF NOT EXISTS session_input_snapshots(session_id TEXT NOT NULL REFERENCES session_containers(session_id),input_index INTEGER NOT NULL,input_json TEXT NOT NULL,size INTEGER NOT NULL CHECK(size>=0),copied INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(session_id,input_index))",
+    ] {sqlx::query(statement).execute(pool).await?;}
+    Ok(())
+}
+
+#[async_trait]
+impl SessionWorkspaceStorePort for SqliteRuntimeStateStore {
+    async fn session_workspace(
+        &self,
+        owner: &UserId,
+        session: &SessionId,
+    ) -> Result<Option<SessionWorkspaceState>> {
+        let mut tx = self.pool.begin().await?;
+        let Some(row) =
+            sqlx::query("SELECT * FROM session_containers WHERE owner_id=? AND session_id=?")
+                .bind(owner.0.to_string())
+                .bind(session.0.to_string())
+                .fetch_optional(&mut *tx)
+                .await?
+        else {
+            return Ok(None);
+        };
+        let rows=sqlx::query("SELECT input_json,size,copied FROM session_input_snapshots WHERE session_id=? ORDER BY input_index").bind(session.0.to_string()).fetch_all(&mut *tx).await?;
+        let inputs = rows
+            .iter()
+            .map(|r| {
+                Ok(SessionInputSnapshot {
+                    input: serde_json::from_str(r.try_get("input_json")?)?,
+                    size: r.try_get::<i64, _>("size")? as u64,
+                    copied: r.try_get("copied")?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Some(SessionWorkspaceState {
+            state: row.try_get("state")?,
+            inputs,
+            slot_reserved: row.try_get("slot_reserved")?,
+            last_activity: row.try_get("last_activity")?,
+            needs_attention: row.try_get("needs_attention")?,
+        }))
+    }
+
+    async fn freeze_session_inputs(
+        &self,
+        owner: &UserId,
+        session: &SessionId,
+        inputs: &[SessionInputSnapshot],
+        private_limit: u64,
+    ) -> Result<()> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let id = session.0.to_string();
+        let uid = owner.0.to_string();
+        let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sessions s JOIN team_users u ON u.user_id=s.owner_id JOIN team_workspaces w ON w.workspace_id=s.workspace_id AND w.owner_id=s.owner_id WHERE s.session_id=? AND s.owner_id=? AND u.enabled=1 AND w.archived=0 AND (s.project_id IS NULL OR EXISTS(SELECT 1 FROM team_project_members m JOIN team_projects p ON p.project_id=m.project_id WHERE m.project_id=s.project_id AND m.user_id=s.owner_id AND p.enabled=1)))").bind(&id).bind(&uid).fetch_one(&mut *tx).await?;
+        ensure!(allowed, "workspace.not_found");
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM session_containers WHERE session_id=?)",
+        )
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await?;
+        ensure!(!exists, "session.inputs_already_frozen");
+        let used:i64=sqlx::query_scalar("SELECT COALESCE((SELECT SUM(v.size) FROM workspace_file_versions v JOIN workspace_files f ON f.file_id=v.file_id WHERE f.owner_id=?1),0)+COALESCE((SELECT SUM(size) FROM workspace_artifacts WHERE owner_id=?1),0)+COALESCE((SELECT SUM(size) FROM workspace_file_reservations WHERE owner_id=?1),0)+COALESCE((SELECT SUM(i.size) FROM session_input_snapshots i JOIN session_containers c ON c.session_id=i.session_id WHERE c.owner_id=?1 AND c.state!='Cleaned'),0)").bind(&uid).fetch_one(&mut *tx).await?;
+        let total = inputs.iter().try_fold(used as u64, |sum, i| {
+            sum.checked_add(i.size)
+                .ok_or_else(|| anyhow::anyhow!("workspace.quota_exceeded"))
+        })?;
+        ensure!(total <= private_limit, "workspace.quota_exceeded");
+        sqlx::query("INSERT INTO session_containers(session_id,owner_id,state,last_activity) VALUES(?,?,'Preparing',unixepoch())").bind(&id).bind(&uid).execute(&mut *tx).await?;
+        for (index, input) in inputs.iter().enumerate() {
+            if let SessionInput::WorkspaceFile {
+                file_id,
+                version,
+                sha256,
+                ..
+            } = &input.input
+            {
+                let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM workspace_files f JOIN workspace_file_versions v ON v.file_id=f.file_id JOIN sessions s ON s.session_id=? WHERE f.owner_id=? AND f.workspace_id=s.workspace_id AND f.file_id=? AND v.version=? AND v.sha256=? AND v.size=?)").bind(&id).bind(&uid).bind(file_id).bind(*version as i64).bind(sha256).bind(input.size as i64).fetch_one(&mut *tx).await?;
+                ensure!(valid, "workspace.not_found");
+                sqlx::query("INSERT OR IGNORE INTO workspace_file_references(file_id,version,reference_kind,reference_id) VALUES(?,?,'session',?)").bind(file_id).bind(*version as i64).bind(&id).execute(&mut *tx).await?;
+            }
+            sqlx::query("INSERT INTO session_input_snapshots(session_id,input_index,input_json,size) VALUES(?,?,?,?)").bind(&id).bind(index as i64).bind(serde_json::to_string(&input.input)?).bind(input.size as i64).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn mark_session_input_copied(
+        &self,
+        owner: &UserId,
+        session: &SessionId,
+        index: usize,
+    ) -> Result<()> {
+        sqlx::query("UPDATE session_input_snapshots SET copied=1 WHERE session_id=? AND input_index=? AND EXISTS(SELECT 1 FROM session_containers c WHERE c.session_id=session_input_snapshots.session_id AND c.owner_id=? AND c.state='Preparing')").bind(session.0.to_string()).bind(index as i64).bind(owner.0.to_string()).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    async fn reserve_session_container(&self, owner: &UserId, session: &SessionId) -> Result<()> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let id = session.0.to_string();
+        let uid = owner.0.to_string();
+        let reserved:Option<bool>=sqlx::query_scalar("SELECT slot_reserved FROM session_containers WHERE session_id=? AND owner_id=? AND state!='Cleaned'").bind(&id).bind(&uid).fetch_optional(&mut *tx).await?;
+        ensure!(reserved.is_some(), "session.not_prepared");
+        if reserved == Some(false) {
+            let count: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM session_containers WHERE slot_reserved=1")
+                    .fetch_one(&mut *tx)
+                    .await?;
+            let own: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM session_containers WHERE slot_reserved=1 AND owner_id=?",
+            )
+            .bind(&uid)
+            .fetch_one(&mut *tx)
+            .await?;
+            ensure!(count < 10 && own < 2, "session.container_capacity");
+            sqlx::query(
+                "UPDATE session_containers SET slot_reserved=1 WHERE session_id=? AND owner_id=?",
+            )
+            .bind(&id)
+            .bind(&uid)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn set_session_container_state(
+        &self,
+        owner: &UserId,
+        session: &SessionId,
+        state: &str,
+        release_slot: bool,
+    ) -> Result<()> {
+        ensure!(
+            matches!(state, "Preparing" | "Ready" | "Failed" | "Cleaned"),
+            "session.invalid_state"
+        );
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let result=sqlx::query("UPDATE session_containers SET state=?,slot_reserved=CASE WHEN ? THEN 0 ELSE slot_reserved END WHERE owner_id=? AND session_id=?").bind(state).bind(release_slot).bind(owner.0.to_string()).bind(session.0.to_string()).execute(&mut *tx).await?;
+        ensure!(result.rows_affected() == 1, "session.not_prepared");
+        if state == "Cleaned" {
+            sqlx::query("DELETE FROM workspace_file_references WHERE reference_kind='session' AND reference_id=?").bind(session.0.to_string()).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn touch_session_container(
+        &self,
+        owner: &UserId,
+        session: &SessionId,
+        now: i64,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE session_containers SET last_activity=? WHERE owner_id=? AND session_id=?",
+        )
+        .bind(now)
+        .bind(owner.0.to_string())
+        .bind(session.0.to_string())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+    async fn session_workspace_maintenance(&self) -> Result<Vec<SessionWorkspaceMaintenance>> {
+        let rows=sqlx::query("SELECT c.owner_id,c.session_id,c.last_activity,(EXISTS(SELECT 1 FROM tasks t WHERE t.session_id=c.session_id AND t.lifecycle_state NOT IN ('SUCCEEDED','FAILED','CANCELED','COMPLETED')) OR EXISTS(SELECT 1 FROM scoped_approval_requests_v1 a WHERE a.session_id=c.session_id AND a.lifecycle_state IN ('PENDING','APPROVED')) OR EXISTS(SELECT 1 FROM background_jobs b WHERE b.session_id=c.session_id AND b.lifecycle_state NOT IN ('SUCCEEDED','FAILED','CANCELED','COMPLETED'))) AS busy FROM session_containers c WHERE c.state!='Cleaned' ORDER BY c.last_activity LIMIT 100").fetch_all(&self.pool).await?;
+        rows.iter()
+            .map(|r| {
+                Ok(SessionWorkspaceMaintenance {
+                    owner_id: UserId(uuid::Uuid::parse_str(r.try_get("owner_id")?)?),
+                    session_id: SessionId(uuid::Uuid::parse_str(r.try_get("session_id")?)?),
+                    last_activity: r.try_get("last_activity")?,
+                    busy: r.try_get("busy")?,
+                })
+            })
+            .collect()
+    }
+    async fn set_session_needs_attention(&self, owner: &UserId, session: &SessionId) -> Result<()> {
+        sqlx::query(
+            "UPDATE session_containers SET needs_attention=1 WHERE owner_id=? AND session_id=?",
+        )
+        .bind(owner.0.to_string())
+        .bind(session.0.to_string())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+}

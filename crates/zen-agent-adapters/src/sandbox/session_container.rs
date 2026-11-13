@@ -1,0 +1,313 @@
+//! Long-lived private Session containers. The existing one-shot sandbox is unchanged.
+use super::docker::{
+    parse_docker_image_identity, DockerActivationEnvironmentProvider, DockerCliTransport,
+    DockerControlPlane, DockerOperation, DockerSandboxRuntime, DockerServiceRootPolicy,
+    EmptyProductionDockerActivationEnvironmentProvider,
+};
+use anyhow::{ensure, Result};
+use async_trait::async_trait;
+use sha2::{Digest, Sha256};
+use std::{sync::Arc, time::Duration};
+use zen_agent_core::DockerSandboxProfileConfig;
+use zen_agent_domain::BackendGeneration;
+use zen_agent_ports::{
+    SessionCommand, SessionCommandOutput, SessionContainerObservation, SessionContainerPort,
+    SessionContainerSpec,
+};
+
+pub struct DockerSessionContainers<T> {
+    control: DockerControlPlane<T>,
+    config: DockerSandboxProfileConfig,
+    service: String,
+}
+
+impl<T: DockerCliTransport + 'static> DockerSessionContainers<T> {
+    pub fn new(
+        config: DockerSandboxProfileConfig,
+        policy: DockerServiceRootPolicy,
+        transport: Arc<T>,
+    ) -> Result<Self> {
+        ensure!(
+            config.container_identity.uid == 65532 && config.container_identity.gid == 65532,
+            "session.invalid_container_identity"
+        );
+        let environment = Arc::new(EmptyProductionDockerActivationEnvironmentProvider::new());
+        // Reuse validation of pinned CLI, local endpoint policy, image manifest and private service root.
+        let _ = DockerSandboxRuntime::new(
+            config.clone(),
+            policy.clone(),
+            BackendGeneration::new(1)?,
+            transport.clone(),
+            environment.clone(),
+        )?;
+        let service = format!(
+            "{:x}",
+            Sha256::digest(policy.root.to_string_lossy().as_bytes())
+        );
+        let control = DockerControlPlane::new(
+            config.clone(),
+            policy,
+            format!("sha256:{service}"),
+            BackendGeneration::new(1)?,
+            environment.identity_digest().clone(),
+            transport,
+        );
+        Ok(Self {
+            control,
+            config,
+            service,
+        })
+    }
+
+    fn name(&self, spec: &SessionContainerSpec) -> String {
+        format!(
+            "zen-session-{}-{}",
+            &self.service[..12],
+            spec.identity.session_id.0.simple()
+        )
+    }
+
+    async fn invoke(&self, args: Vec<String>) -> Result<super::docker::DockerCommandOutput> {
+        Ok(self
+            .control
+            .invoke_session(args, Vec::new(), Duration::from_secs(30), 1024 * 1024)
+            .await?)
+    }
+
+    async fn image(&self) -> Result<()> {
+        let version = self.control.invoke(DockerOperation::Version).await?;
+        ensure!(
+            super::docker::parse_docker_version_identity(&version.stdout)?.platform()
+                == self.config.image_identity.platform,
+            "session.container_unavailable"
+        );
+        let output = self.control.invoke(DockerOperation::ImageInspect).await?;
+        let manifest = std::fs::read(&self.config.image_identity.metadata_path)?;
+        parse_docker_image_identity(&output.stdout, &manifest, &self.config)?;
+        Ok(())
+    }
+
+    async fn inspect(&self, spec: &SessionContainerSpec) -> Result<SessionContainerObservation> {
+        let name = self.name(spec);
+        let output = self
+            .invoke(vec!["container".into(), "inspect".into(), name.clone()])
+            .await?;
+        if output.exit_code != 0 {
+            let stderr = std::str::from_utf8(&output.stderr)?.trim();
+            let empty = output.stdout.is_empty()
+                || serde_json::from_slice::<Vec<serde_json::Value>>(&output.stdout)
+                    .is_ok_and(|v| v.is_empty());
+            ensure!(
+                output.exit_code == 1
+                    && empty
+                    && (stderr == format!("Error response from daemon: No such container: {name}")
+                        || stderr == format!("Error: No such container: {name}")
+                        || stderr == format!("Error: No such object: {name}")),
+                "session.container_identity_unknown"
+            );
+            return Ok(SessionContainerObservation::Absent);
+        }
+        let values: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout)?;
+        ensure!(values.len() == 1, "session.container_identity_unknown");
+        self.verify_inspect(spec, &values[0])?;
+        Ok(if values[0]["State"]["Running"] == true {
+            SessionContainerObservation::Running
+        } else {
+            SessionContainerObservation::Stopped
+        })
+    }
+
+    fn verify_inspect(&self, spec: &SessionContainerSpec, value: &serde_json::Value) -> Result<()> {
+        let labels = &value["Config"]["Labels"];
+        let host = &value["HostConfig"];
+        let mounts = value["Mounts"]
+            .as_array()
+            .ok_or_else(|| anyhow::anyhow!("session.container_identity_unknown"))?;
+        let source = spec.workspace_path.to_string_lossy();
+        ensure!(
+            value["Name"] == format!("/{}", self.name(spec))
+                && value["Image"] == self.config.image_identity.config_digest
+                && labels["zen-agent.managed"] == "session-v0.23"
+                && labels["zen-agent.service"] == self.service
+                && labels["zen-agent.owner_id"] == spec.identity.owner_id.0.to_string()
+                && labels["zen-agent.session_id"] == spec.identity.session_id.0.to_string()
+                && value["Config"]["User"] == "65532:65532"
+                && value["Config"]["Entrypoint"] == serde_json::json!(["/usr/local/bin/python3"])
+                && host["ReadonlyRootfs"] == true
+                && host["NetworkMode"] == "none"
+                && host["IpcMode"] == "none"
+                && host["Privileged"] == false
+                && host["PidMode"] == ""
+                && host["PidsLimit"] == 256
+                && host["Memory"] == 4_i64 * 1024 * 1024 * 1024
+                && host["MemorySwap"] == 4_i64 * 1024 * 1024 * 1024
+                && host["NanoCpus"] == 2_000_000_000_i64
+                && host["CapDrop"] == serde_json::json!(["ALL"])
+                && host["SecurityOpt"]
+                    .as_array()
+                    .is_some_and(|v| v.iter().any(|s| matches!(
+                        s.as_str(),
+                        Some(
+                            "no-new-privileges=true"
+                                | "no-new-privileges"
+                                | "no-new-privileges:true"
+                        )
+                    )))
+                && host["Tmpfs"] == serde_json::json!({"/tmp":"rw,noexec,nosuid,nodev,size=512m"})
+                && mounts.len() == 1
+                && mounts[0]["Type"] == "bind"
+                && mounts[0]["Destination"] == "/workspace"
+                && mounts[0]["RW"] == true
+                && mounts[0]["Source"] == source.as_ref(),
+            "session.container_identity_unknown"
+        );
+        ensure!(
+            host["CapAdd"].is_null()
+                && host["Devices"].as_array().is_none_or(Vec::is_empty)
+                && host["DeviceRequests"].is_null(),
+            "session.container_identity_unknown"
+        );
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl<T: DockerCliTransport + 'static> SessionContainerPort for DockerSessionContainers<T> {
+    async fn reconcile(&self, spec: &SessionContainerSpec) -> Result<SessionContainerObservation> {
+        self.image().await?;
+        self.inspect(spec).await
+    }
+    async fn ensure_running(&self, spec: &SessionContainerSpec) -> Result<()> {
+        self.image().await?;
+        let state = self.inspect(spec).await?;
+        if state == SessionContainerObservation::Absent {
+            let meta = std::fs::symlink_metadata(&spec.workspace_path)?;
+            ensure!(
+                meta.is_dir()
+                    && !meta.file_type().is_symlink()
+                    && std::fs::canonicalize(&spec.workspace_path)? == spec.workspace_path,
+                "workspace.storage_link_denied"
+            );
+            ensure!(
+                !spec
+                    .workspace_path
+                    .to_string_lossy()
+                    .contains([',', '\n', '\r']),
+                "workspace.storage_link_denied"
+            );
+            let args = vec![
+                "create".into(),
+                "--pull=never".into(),
+                "--name".into(),
+                self.name(spec),
+                "--label=zen-agent.managed=session-v0.23".into(),
+                format!("--label=zen-agent.service={}", self.service),
+                format!("--label=zen-agent.owner_id={}", spec.identity.owner_id.0),
+                format!(
+                    "--label=zen-agent.session_id={}",
+                    spec.identity.session_id.0
+                ),
+                "--network=none".into(),
+                "--ipc=none".into(),
+                "--read-only".into(),
+                "--cap-drop=ALL".into(),
+                "--security-opt=no-new-privileges=true".into(),
+                "--cpus=2".into(),
+                "--memory=4g".into(),
+                "--memory-swap=4g".into(),
+                "--pids-limit=256".into(),
+                "--user=65532:65532".into(),
+                "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=512m".into(),
+                format!(
+                    "--mount=type=bind,src={},dst=/workspace",
+                    spec.workspace_path.display()
+                ),
+                "--workdir=/workspace".into(),
+                "--no-healthcheck".into(),
+                "--entrypoint=/usr/local/bin/python3".into(),
+                self.config.image_identity.config_digest.clone(),
+                "-I".into(),
+                "-c".into(),
+                "import time; time.sleep(2147483647)".into(),
+            ];
+            let output = self.invoke(args).await?;
+            ensure!(output.exit_code == 0, "session.container_create_failed");
+            ensure!(
+                self.inspect(spec).await? == SessionContainerObservation::Stopped,
+                "session.container_identity_unknown"
+            );
+        }
+        if state != SessionContainerObservation::Running {
+            let output = self.invoke(vec!["start".into(), self.name(spec)]).await?;
+            ensure!(output.exit_code == 0, "session.container_unavailable");
+        }
+        ensure!(
+            self.inspect(spec).await? == SessionContainerObservation::Running,
+            "session.container_unavailable"
+        );
+        Ok(())
+    }
+    async fn exec(
+        &self,
+        spec: &SessionContainerSpec,
+        command: SessionCommand,
+    ) -> Result<SessionCommandOutput> {
+        ensure!(
+            command.cwd == "/workspace"
+                || command
+                    .cwd
+                    .strip_prefix("/workspace/")
+                    .is_some_and(|p| !p.is_empty()
+                        && p.split('/').all(|s| !s.is_empty() && s != "." && s != "..")),
+            "session.invalid_cwd"
+        );
+        ensure!(
+            !command.argv.is_empty()
+                && command.timeout_secs > 0
+                && command.timeout_secs <= 60
+                && command.max_output_bytes <= 100 * 1024 * 1024,
+            "session.invalid_command"
+        );
+        self.ensure_running(spec).await?;
+        let mut args = vec![
+            "exec".into(),
+            "--interactive".into(),
+            "--user=65532:65532".into(),
+            format!("--workdir={}", command.cwd),
+            self.name(spec),
+            "/usr/bin/env".into(),
+            "-i".into(),
+            "PATH=/usr/local/bin:/usr/bin:/bin".into(),
+            "HOME=/tmp".into(),
+            "LANG=C.UTF-8".into(),
+        ];
+        args.extend(command.argv);
+        let output = self
+            .control
+            .invoke_session(
+                args,
+                command.stdin,
+                Duration::from_secs(command.timeout_secs),
+                command.max_output_bytes,
+            )
+            .await?;
+        Ok(SessionCommandOutput {
+            exit_code: output.exit_code,
+            stdout: output.stdout,
+            stderr: output.stderr,
+        })
+    }
+    async fn stop(&self, spec: &SessionContainerSpec) -> Result<()> {
+        if self.inspect(spec).await? == SessionContainerObservation::Running {
+            let output = self
+                .invoke(vec!["stop".into(), "--time=5".into(), self.name(spec)])
+                .await?;
+            ensure!(output.exit_code == 0, "session.container_stop_failed");
+        }
+        ensure!(
+            self.inspect(spec).await? != SessionContainerObservation::Running,
+            "session.container_stop_failed"
+        );
+        Ok(())
+    }
+}

@@ -142,6 +142,14 @@ impl ToolService {
                 && session.working_directory == canonical.working_directory,
             "team.execution.scope_mismatch"
         );
+        if let Some(workspace) = &self.session_workspace {
+            let actor = turn
+                .and_then(TurnExecutionContext::actor)
+                .ok_or_else(|| anyhow!("team.execution.denied"))?;
+            workspace
+                .prepare_session(actor, &session.session_id, &[])
+                .await?;
+        }
         Ok(())
     }
 

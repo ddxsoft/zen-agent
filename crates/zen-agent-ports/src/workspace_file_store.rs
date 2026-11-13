@@ -7,6 +7,11 @@ use zen_agent_domain::{
 
 #[async_trait]
 pub trait WorkspaceFileStorePort: Send + Sync {
+    async fn get_workspace_artifact(
+        &self,
+        owner: &UserId,
+        artifact_id: &str,
+    ) -> Result<Option<WorkspaceArtifact>>;
     async fn delete_workspace_file(
         &self,
         owner: &UserId,

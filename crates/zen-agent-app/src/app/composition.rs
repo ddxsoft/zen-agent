@@ -205,6 +205,9 @@ pub(crate) type McpPkceCallbackSessionStore =
 #[derive(Clone, Default)]
 pub(crate) struct RuntimeOptions {
     pub team_enforced: bool,
+    pub session_workspace: Option<
+        Arc<crate::workspace::WorkspaceService<zen_agent_adapters::SqliteRuntimeStateStore>>,
+    >,
     pub team_feishu: Option<zen_agent_core::FeishuProfileConfig>,
     pub prompt_guard: Option<Arc<dyn zen_agent_ports::PromptGuardPort>>,
     pub result_admission: Option<crate::mobile_access::dispatch::ResultAdmissionConfig>,
@@ -647,7 +650,8 @@ impl RuntimeServices {
                     .team_feishu
                     .as_ref()
                     .and(options.sqlite_runtime_state_store.clone()),
-            ),
+            )
+            .with_session_workspace(options.session_workspace.clone()),
         );
         let session_skill_state = Arc::new(SessionSkillStateService::new(
             handles.skill_attachment_proposals.clone(),
@@ -838,48 +842,51 @@ impl RuntimeServices {
         let side_effects = Arc::new(RuntimeSideEffectBridge::new(RuntimeSideEffectBridgeDeps {
             hook_lifecycle_observer: options.hook_lifecycle_observer.clone(),
         }));
-        let tool = Arc::new(ToolService::new(ToolServiceDeps {
-            remote_bindings: options
-                .result_admission
-                .as_ref()
-                .map(|c| c.bindings.clone()),
-            retrieval: Arc::new(
-                crate::retrieval::runtime::RetrievalRuntime::new(
-                    knowledge.clone(),
-                    handles.prompt_guard.clone(),
-                )
-                .with_state(options.retrieval_state.clone().unwrap_or_default())
-                .with_web_deps(options.web_retrieval.clone())
-                .with_knowledge_use_tracker(options.knowledge_use_tracker.clone())
-                .with_knowledge_feedback(options.knowledge_feedback.clone())
-                .with_history(options.history_deps.clone(), handles.sessions.clone()),
-            ),
-            readonly_git_runtime: options.readonly_git_runtime.clone(),
-            registry: handles.tool_registry.clone(),
-            executor: handles.tool_executor.clone(),
-            memory_recall: memory.clone(),
-            skill_discovery: extensions.clone(),
-            tool_calls: handles.tool_calls.clone(),
-            sessions: handles.sessions.clone(),
-            policy: handles.policy.clone(),
-            sandbox_profiles: handles.sandbox_profiles.clone(),
-            budget: handles.budget.clone(),
-            output_compactor: handles.tool_output_compactor.clone(),
-            approval_requests: handles.approvals.clone(),
-            mcp_tool_grants: options.mcp_tool_grant_store.clone(),
-            workspace_root: workspace_root.clone(),
-            local_approval_profile_id: "local".to_owned(),
-            session_tool_budget_limit: session_tool_budget_limit.clone(),
-            model_supports_tools: handles.chat_model.supports_tools(),
-            journal: session.clone(),
-            approvals: task.clone(),
-            diagnostics_evidence: extensions.clone(),
-            mcp_catalog_registry: Some(extensions.clone()),
-            side_effects: Some(side_effects.clone()),
-            sandbox_process_bridge: options.sandbox_process_bridge.clone(),
-            scoped_approval_handoff: options.scoped_approval_handoff.clone(),
-            constrained_process_descriptor: options.constrained_process_descriptor.clone(),
-        }));
+        let tool = Arc::new(
+            ToolService::new(ToolServiceDeps {
+                remote_bindings: options
+                    .result_admission
+                    .as_ref()
+                    .map(|c| c.bindings.clone()),
+                retrieval: Arc::new(
+                    crate::retrieval::runtime::RetrievalRuntime::new(
+                        knowledge.clone(),
+                        handles.prompt_guard.clone(),
+                    )
+                    .with_state(options.retrieval_state.clone().unwrap_or_default())
+                    .with_web_deps(options.web_retrieval.clone())
+                    .with_knowledge_use_tracker(options.knowledge_use_tracker.clone())
+                    .with_knowledge_feedback(options.knowledge_feedback.clone())
+                    .with_history(options.history_deps.clone(), handles.sessions.clone()),
+                ),
+                readonly_git_runtime: options.readonly_git_runtime.clone(),
+                registry: handles.tool_registry.clone(),
+                executor: handles.tool_executor.clone(),
+                memory_recall: memory.clone(),
+                skill_discovery: extensions.clone(),
+                tool_calls: handles.tool_calls.clone(),
+                sessions: handles.sessions.clone(),
+                policy: handles.policy.clone(),
+                sandbox_profiles: handles.sandbox_profiles.clone(),
+                budget: handles.budget.clone(),
+                output_compactor: handles.tool_output_compactor.clone(),
+                approval_requests: handles.approvals.clone(),
+                mcp_tool_grants: options.mcp_tool_grant_store.clone(),
+                workspace_root: workspace_root.clone(),
+                local_approval_profile_id: "local".to_owned(),
+                session_tool_budget_limit: session_tool_budget_limit.clone(),
+                model_supports_tools: handles.chat_model.supports_tools(),
+                journal: session.clone(),
+                approvals: task.clone(),
+                diagnostics_evidence: extensions.clone(),
+                mcp_catalog_registry: Some(extensions.clone()),
+                side_effects: Some(side_effects.clone()),
+                sandbox_process_bridge: options.sandbox_process_bridge.clone(),
+                scoped_approval_handoff: options.scoped_approval_handoff.clone(),
+                constrained_process_descriptor: options.constrained_process_descriptor.clone(),
+            })
+            .with_session_workspace(options.session_workspace.clone()),
+        );
         let turn = Arc::new(TurnService::new(TurnServiceDeps {
             chat_model: handles.chat_model.clone(),
             prompt_guard: handles.prompt_guard.clone(),

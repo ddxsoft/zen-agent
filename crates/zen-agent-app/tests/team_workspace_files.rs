@@ -9,6 +9,24 @@ use zen_agent_ports::TeamIdentityStorePort;
 #[path = "support/workspace_legacy.rs"]
 mod workspace_legacy;
 
+#[path = "support/session_workspace.rs"]
+mod session_workspace;
+
+#[tokio::test]
+async fn selected_inputs_are_copied_once() -> Result<()> {
+    session_workspace::selected_inputs_are_copied_once().await
+}
+
+#[tokio::test]
+async fn container_slots_are_reserved_before_creation() -> Result<()> {
+    session_workspace::container_slots_are_reserved_before_creation().await
+}
+
+#[tokio::test]
+async fn unprepared_sessions_do_not_execute_tools() -> Result<()> {
+    session_workspace::unprepared_sessions_do_not_execute_tools().await
+}
+
 #[tokio::test]
 async fn legacy_migration_resumes_and_keeps_unknown_owners_closed() -> Result<()> {
     workspace_legacy::legacy_migration_resumes_and_keeps_unknown_owners_closed().await

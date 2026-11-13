@@ -20,6 +20,137 @@ use zen_agent_ports::{IdentityProviderPort, TeamIdentityStorePort};
 #[path = "../../../crates/zen-agent-app/tests/support/workspace_legacy.rs"]
 mod workspace_legacy;
 
+#[path = "../../../crates/zen-agent-app/tests/support/session_workspace.rs"]
+#[allow(dead_code)]
+mod session_workspace;
+
+#[tokio::test]
+async fn grpc_start_uses_shared_preparation_and_can_retry() -> Result<()> {
+    use std::sync::atomic::Ordering;
+    use zen_agent_ports::{SessionListQuery, SessionStorePort, SessionWorkspaceStorePort};
+    use zen_agent_proto::control::{
+        session_control_client::SessionControlClient, session_control_server::SessionControlServer,
+        StartSessionRequest,
+    };
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    let config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
+    let grpc = zen_agent_service::grpc::ControlPlaneGrpc::new(&config).await?;
+    let store = Arc::new(grpc.retrieval_store_for_test());
+    let user = TeamUser {
+        user_id: UserId(uuid::Uuid::new_v4()),
+        display_name: "A".into(),
+        org_role: OrgRole::Member,
+        enabled: true,
+    };
+    store.create_user(&user).await?;
+    let actor = ActorContext::from_verified(&user, ExecutionOrigin::RemoteHttp);
+    let auth = Arc::new(
+        TeamAuthService::new(store.clone(), store.clone(), Some(Arc::new(Provider))).await?,
+    );
+    let identity = ExternalIdentity::feishu("app", "tenant", "A")?;
+    store
+        .link_identity(
+            &user.user_id,
+            identity.provider(),
+            identity.external_user_id(),
+        )
+        .await?;
+    let start = auth.start("cli", "T2").await?;
+    let browser = auth.browser_binding()?;
+    let url = auth
+        .begin_oauth(&start.user_code, &browser.csrf, &browser.cookie)
+        .await?;
+    auth.callback(url.split("state=").nth(1).unwrap(), &browser.cookie, "A")
+        .await?;
+    let LoginPoll::Token { token, .. } = auth.poll(&start.device_secret).await? else {
+        panic!("token")
+    };
+    let containers = Arc::new(session_workspace::FakeContainer::default());
+    containers.unavailable.store(true, Ordering::SeqCst);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let ingress =
+        zen_agent_service::team_auth::TeamIngress::new(auth, "https://zen.example", None)?
+            .with_workspace_files(store.clone(), config.workspace_root.clone())?
+            .with_session_containers(containers.clone())?
+            .with_grpc_authority(address.to_string());
+    let grpc = grpc.with_team_ingress(ingress.clone());
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(
+        tonic::transport::Server::builder()
+            .layer(zen_agent_service::team_auth::TeamGrpcLayer(ingress))
+            .add_service(SessionControlServer::new(grpc))
+            .serve_with_incoming_shutdown(
+                tokio_stream::wrappers::TcpListenerStream::new(listener),
+                async {
+                    let _ = stopped.await;
+                },
+            ),
+    );
+    let mut client = SessionControlClient::connect(format!("http://{address}")).await?;
+    let request = || {
+        let mut request = tonic::Request::new(StartSessionRequest::default());
+        request
+            .metadata_mut()
+            .insert("authorization", format!("Bearer {token}").parse().unwrap());
+        request
+    };
+    assert!(client.start_session(request()).await.is_err());
+    let sessions = store
+        .list_sessions_for_owner(
+            &user.user_id,
+            SessionListQuery {
+                limit: 10,
+                status_filter: None,
+            },
+            None,
+        )
+        .await?;
+    assert_eq!(sessions.len(), 1);
+    let session = &sessions[0];
+    assert_eq!(
+        store
+            .session_workspace(&user.user_id, &session.session_id)
+            .await?
+            .unwrap()
+            .state,
+        "Failed"
+    );
+    let files = WorkspaceService::new(store.clone(), config.workspace_root.clone())?
+        .with_session_containers(containers.clone());
+    assert!(files
+        .prepare_session(&actor, &session.session_id, &[])
+        .await
+        .is_err());
+    containers.unavailable.store(false, Ordering::SeqCst);
+    files
+        .prepare_session(&actor, &session.session_id, &[])
+        .await?;
+    assert_eq!(
+        store
+            .session_workspace(&user.user_id, &session.session_id)
+            .await?
+            .unwrap()
+            .state,
+        "Ready"
+    );
+    let next = client.start_session(request()).await?.into_inner();
+    let next_id = zen_agent_domain::SessionId(uuid::Uuid::parse_str(&next.session_id)?);
+    assert_eq!(
+        store
+            .session_workspace(&user.user_id, &next_id)
+            .await?
+            .unwrap()
+            .state,
+        "Ready"
+    );
+    let _ = stop.send(());
+    server.await??;
+    Ok(())
+}
+
 struct Provider;
 #[async_trait]
 impl IdentityProviderPort for Provider {

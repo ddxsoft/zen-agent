@@ -13,11 +13,14 @@ use zen_agent_ports::{
     RuntimeEventStorePort, SessionStorePort, TeamIdentityStorePort, WorkspaceStorePort,
 };
 
+#[derive(Clone)]
 pub struct WorkspaceService<S> {
     store: Arc<S>,
     data_root: PathBuf,
     file_limits: zen_agent_domain::WorkspaceFileLimits,
+    session_containers: Option<Arc<dyn zen_agent_ports::SessionContainerPort>>,
 }
+mod session;
 
 impl<S> WorkspaceService<S>
 where
@@ -337,6 +340,7 @@ where
             store,
             data_root: std::fs::canonicalize(data_root)?,
             file_limits: zen_agent_domain::WorkspaceFileLimits::default(),
+            session_containers: None,
         })
     }
 
@@ -355,6 +359,18 @@ where
         );
         self.file_limits = limits;
         Ok(self)
+    }
+
+    pub fn with_session_containers(
+        mut self,
+        containers: Arc<dyn zen_agent_ports::SessionContainerPort>,
+    ) -> Self {
+        self.session_containers = Some(containers);
+        self
+    }
+
+    pub fn session_containers_enabled(&self) -> bool {
+        self.session_containers.is_some()
     }
 
     async fn check_actor(&self, actor: &ActorContext) -> Result<()> {

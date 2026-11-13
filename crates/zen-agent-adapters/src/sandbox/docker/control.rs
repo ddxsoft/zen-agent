@@ -1836,6 +1836,54 @@ pub async fn create_verified_docker_canary<C: DockerCanaryControl>(
 }
 
 impl<T: DockerCliTransport> DockerControlPlane<T> {
+    /// Structured Session adapter only; retains the same CLI/socket/config identity
+    /// checks as one-shot control without changing its closed operation grammar.
+    pub(crate) async fn invoke_session(
+        &self,
+        arguments: Vec<String>,
+        stdin: Vec<u8>,
+        timeout: Duration,
+        output_limit: usize,
+    ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
+        let parent = std::env::vars().collect::<BTreeMap<_, _>>();
+        reject_hostile_docker_environment(&parent).map_err(|_| backend_unavailable())?;
+        let _cli_guard = lock_cli_for_invocation(&self.config)?;
+        let cli_identity = verify_cli_file_identity(&self.config)?;
+        let cli_authority = verify_cli_authority(&self.config)?;
+        let endpoint = verify_local_endpoint_identity(&self.config)?;
+        let control_dir = self.service_root.root.join("docker-control-config");
+        let control_identity = ensure_empty_control_directory(&control_dir, &self.service_root)?;
+        let mut argv = vec![
+            "--host".into(),
+            self.config.control.endpoint.clone(),
+            "--config".into(),
+            control_dir.to_string_lossy().into_owned(),
+        ];
+        argv.extend(arguments);
+        let invocation = DockerInvocation::new(
+            PathBuf::from(&self.config.control.cli_path),
+            argv,
+            sanitized_platform_environment(),
+            stdin,
+            timeout,
+            output_limit,
+        )
+        .map_err(|_| backend_unavailable())?;
+        let output = self
+            .transport
+            .output(invocation)
+            .await
+            .map_err(|_| backend_unavailable())?;
+        if verify_cli_file_identity(&self.config)? != cli_identity
+            || verify_cli_authority(&self.config)? != cli_authority
+            || verify_local_endpoint_identity(&self.config)? != endpoint
+            || ensure_empty_control_directory(&control_dir, &self.service_root)? != control_identity
+        {
+            return Err(backend_unavailable());
+        }
+        Ok(output)
+    }
+
     pub fn new(
         config: DockerSandboxProfileConfig,
         service_root: DockerServiceRootPolicy,

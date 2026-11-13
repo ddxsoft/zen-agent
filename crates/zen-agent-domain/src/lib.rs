@@ -555,6 +555,8 @@ mod workspace;
 pub use workspace::*;
 mod workspace_file;
 pub use workspace_file::*;
+mod session_workspace;
+pub use session_workspace::*;
 
 mod history;
 pub mod mobile_access;

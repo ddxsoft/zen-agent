@@ -39,4 +39,8 @@ HTTP 接口使用当前用户自己的 Workspace ID，每次请求均提供 `Aut
 
 ## 待补全与未验
 
+T2 过渡开发配置：`ZEN_AGENT_SESSION_CONTAINERS=1` 使用已有 sandbox.docker 的固定 CLI、本地 endpoint、镜像身份 manifest 和 profile_dir/sandbox-runtime 私有控制目录。固定 worker 为 `65532:65532`；Linux 控制面账户须能将副本组设为 GID 65532（同组或具备受控部署权限），不能改成 world-writable。缺配置、身份校验失败或 Docker 不可用时准备失败，不生成 Ready。该开关目前只用于 T2/T3 开发验收，全部工具接线与 M2a 出口完成前不作为生产切换。
+
+所选输入冻结后，重复准备不再复制；副本保存在 M1 授权根的 workspace/files，输出目录为 workspace/outputs。空闲维护复用服务已有 tick；30 分钟无运行任务/待审批后停止。7 天后仅清理已准备且内容仍等于固定输入、没有未交付输出的副本；未知内容保留，标 needs_attention。固定输入、保留版本与上传预留同时计入私有额度。持久文件目录不随 Session 副本清理。
+
 T2/T3/T6 的无 Git 上传→容器处理→交付→显式保存→新 Session 复用出口尚未验收。可选 Git 绑定/Once 发布、空闲容器恢复和生产切换也未完成；按实施证据逐项更新，不把文件 API 通过等同于 M2 完成。

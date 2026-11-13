@@ -57,6 +57,9 @@ pub(crate) struct SessionServiceDeps {
 pub(crate) struct SessionService {
     deps: SessionServiceDeps,
     team_store: Option<zen_agent_adapters::SqliteRuntimeStateStore>,
+    session_workspace: Option<
+        Arc<crate::workspace::WorkspaceService<zen_agent_adapters::SqliteRuntimeStateStore>>,
+    >,
 }
 
 #[async_trait]
@@ -81,6 +84,15 @@ impl ChannelControlSessionPort for SessionService {
 }
 
 impl SessionService {
+    pub(crate) fn with_session_workspace(
+        mut self,
+        workspace: Option<
+            Arc<crate::workspace::WorkspaceService<zen_agent_adapters::SqliteRuntimeStateStore>>,
+        >,
+    ) -> Self {
+        self.session_workspace = workspace;
+        self
+    }
     pub(crate) fn with_team_identity_store(
         mut self,
         store: Option<zen_agent_adapters::SqliteRuntimeStateStore>,
@@ -93,6 +105,7 @@ impl SessionService {
         Self {
             deps,
             team_store: None,
+            session_workspace: None,
         }
     }
 
@@ -838,16 +851,22 @@ impl ChannelSessionResolver for SessionService {
         &self,
         actor: &zen_agent_domain::ActorContext,
     ) -> Result<SessionRecord> {
+        if let Some(workspace) = &self.session_workspace {
+            let record = workspace.create_session(actor, None, None).await?;
+            workspace
+                .prepare_session(actor, &record.session_id, &[])
+                .await?;
+            return Ok(record);
+        }
         let store = self
             .team_store
             .clone()
             .ok_or_else(|| anyhow!("team.channel.not_configured"))?;
-        crate::workspace::WorkspaceService::new(
+        let workspace = crate::workspace::WorkspaceService::new(
             Arc::new(store),
             self.deps.authorization_root.clone(),
-        )?
-        .create_session(actor, None, None)
-        .await
+        )?;
+        workspace.create_session(actor, None, None).await
     }
 
     async fn create_channel_session(&self) -> Result<SessionRecord> {
@@ -938,6 +957,7 @@ mod tests {
             ProjectionReadSpyRuntimeEventStore::new(store.clone(), FullHistorySpyMode::Observing);
         let service = SessionService {
             team_store: None,
+            session_workspace: None,
             deps: SessionServiceDeps {
                 authorization_root: std::env::temp_dir(),
                 sessions: Arc::new(store.clone()),

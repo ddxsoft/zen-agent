@@ -61,6 +61,7 @@ mod semantic_memory_stage;
 mod semantic_memory_store;
 mod session_skill_store;
 mod session_store;
+mod session_workspace;
 mod skill_candidate_store;
 mod skill_effectiveness_feedback_store;
 mod skill_package_state_store;
@@ -77,8 +78,8 @@ mod team_login_store;
 mod team_schema;
 mod team_store;
 mod tool_call_store;
-mod workspace_reduction_policy_store;
 mod workspace_files;
+mod workspace_reduction_policy_store;
 
 use anyhow::Result;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};

@@ -130,6 +130,19 @@ impl TeamIngress {
         ));
         Ok(self)
     }
+    pub fn with_session_containers(
+        mut self,
+        containers: Arc<dyn zen_agent_ports::SessionContainerPort>,
+    ) -> Result<Self> {
+        let files = self
+            .workspace_files
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("workspace.not_configured"))?;
+        self.workspace_files = Some(Arc::new(
+            files.as_ref().clone().with_session_containers(containers),
+        ));
+        Ok(self)
+    }
     pub async fn from_config(
         config: &ResolvedServiceConfig,
         store: SqliteRuntimeStateStore,
@@ -187,6 +200,35 @@ impl TeamIngress {
             config.workspace_root.clone(),
             crate::workspace_files::limits_from_env()?,
         )?;
+        match std::env::var("ZEN_AGENT_SESSION_CONTAINERS").as_deref() {
+            Ok("1") => {
+                let docker = config
+                    .sandbox
+                    .as_ref()
+                    .filter(|s| s.enabled)
+                    .and_then(|s| s.docker.clone())
+                    .filter(|d| d.enabled)
+                    .ok_or_else(|| anyhow::anyhow!("session.container_not_configured"))?;
+                let root = config.profile_dir.join("sandbox-runtime");
+                if !root.exists() {
+                    std::fs::create_dir(&root)?;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
+                    }
+                }
+                let policy = zen_agent_adapters::inspect_docker_service_root_policy(&root)?;
+                let containers = zen_agent_adapters::DockerSessionContainers::new(
+                    docker,
+                    policy,
+                    Arc::new(zen_agent_adapters::ProcessDockerCliTransport),
+                )?;
+                ingress = ingress.with_session_containers(Arc::new(containers))?;
+            }
+            Ok("0") | Err(std::env::VarError::NotPresent) => {}
+            _ => anyhow::bail!("session.invalid_container_mode"),
+        }
         let files = ingress
             .workspace_files
             .as_ref()

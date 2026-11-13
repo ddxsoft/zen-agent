@@ -57,6 +57,8 @@ mod policy;
 #[cfg(feature = "full")]
 mod sandbox;
 #[cfg(feature = "full")]
+pub use sandbox::session_container::DockerSessionContainers;
+#[cfg(feature = "full")]
 mod tools;
 #[cfg(feature = "full")]
 mod web;

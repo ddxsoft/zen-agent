@@ -143,11 +143,27 @@ pub(crate) struct ToolServiceDeps {
 #[derive(Clone)]
 pub(crate) struct ToolService {
     deps: ToolServiceDeps,
+    session_workspace: Option<
+        Arc<crate::workspace::WorkspaceService<zen_agent_adapters::SqliteRuntimeStateStore>>,
+    >,
 }
 
 impl ToolService {
     pub(crate) fn new(deps: ToolServiceDeps) -> Self {
-        Self { deps }
+        Self {
+            deps,
+            session_workspace: None,
+        }
+    }
+
+    pub(crate) fn with_session_workspace(
+        mut self,
+        workspace: Option<
+            Arc<crate::workspace::WorkspaceService<zen_agent_adapters::SqliteRuntimeStateStore>>,
+        >,
+    ) -> Self {
+        self.session_workspace = workspace;
+        self
     }
 
     pub(crate) fn readonly_tools(&self) -> crate::mobile_access::dispatch::ReadonlyDispatcher {

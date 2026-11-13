@@ -15,8 +15,24 @@ pub struct ApprovalExpirySupervisor {
 
 impl ApprovalExpirySupervisor {
     pub async fn start(app: ZenAgentApp) -> Result<Self> {
+        Self::start_with_workspace(app, None).await
+    }
+
+    pub async fn start_with_workspace(
+        app: ZenAgentApp,
+        workspace: Option<
+            std::sync::Arc<
+                zen_agent_app::workspace::WorkspaceService<
+                    zen_agent_adapters::SqliteRuntimeStateStore,
+                >,
+            >,
+        >,
+    ) -> Result<Self> {
         let startup = reconcile_once(&app, OffsetDateTime::now_utc()).await?;
         log_summary("approval.expiry.startup_reconcile", startup);
+        if let Some(files) = &workspace {
+            files.reconcile_session_containers().await?;
+        }
 
         let (stop_tx, mut stop_rx) = watch::channel(false);
         let task = tokio::spawn(async move {
@@ -33,6 +49,11 @@ impl ApprovalExpirySupervisor {
                         match reconcile_once(&app, OffsetDateTime::now_utc()).await {
                             Ok(summary) => log_summary("approval.expiry.tick", summary),
                             Err(_) => tracing::warn!(reason_code = "approval.expiry.tick_failed"),
+                        }
+                        if let Some(files)=&workspace {
+                            if files.maintain_session_containers(OffsetDateTime::now_utc().unix_timestamp()).await.is_err() {
+                                tracing::warn!(reason_code="session.workspace.maintenance_failed");
+                            }
                         }
                     }
                 }

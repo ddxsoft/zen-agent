@@ -44,6 +44,14 @@ fn artifact(row: &SqliteRow) -> Result<WorkspaceArtifact> {
 
 #[async_trait]
 impl WorkspaceFileStorePort for SqliteRuntimeStateStore {
+    async fn get_workspace_artifact(
+        &self,
+        owner: &UserId,
+        artifact_id: &str,
+    ) -> Result<Option<WorkspaceArtifact>> {
+        let row=sqlx::query("SELECT * FROM workspace_artifacts WHERE artifact_id=? AND owner_id=? AND deleted_at IS NULL").bind(artifact_id).bind(owner.0.to_string()).fetch_optional(&self.pool).await?;
+        row.as_ref().map(artifact).transpose()
+    }
     async fn recover_workspace_file_storage(&self) -> Result<Vec<String>> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("DELETE FROM workspace_file_reservations")
@@ -141,10 +149,12 @@ impl WorkspaceFileStorePort for SqliteRuntimeStateStore {
         .bind(owner.0.to_string())
         .fetch_one(&mut *tx)
         .await?;
+        let sessions:i64=sqlx::query_scalar("SELECT coalesce(sum(i.size),0) FROM session_input_snapshots i JOIN session_containers c ON c.session_id=i.session_id WHERE c.owner_id=? AND c.state!='Cleaned'").bind(owner.0.to_string()).fetch_one(&mut *tx).await?;
         ensure!(
             (used as u64)
                 .checked_add(artifacts as u64)
                 .and_then(|n| n.checked_add(reserved as u64))
+                .and_then(|n| n.checked_add(sessions as u64))
                 .and_then(|n| n.checked_add(size))
                 .is_some_and(|n| n <= limits.private_bytes),
             "workspace.quota_exceeded"

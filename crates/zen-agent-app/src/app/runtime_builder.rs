@@ -246,6 +246,7 @@ impl RuntimeKnowledgeDeps {
 #[derive(Clone, Default)]
 pub struct RuntimeDependencyConfig {
     team_enforced: bool,
+    session_workspace: Option<Arc<crate::workspace::WorkspaceService<SqliteRuntimeStateStore>>>,
     team_feishu: Option<zen_agent_core::FeishuProfileConfig>,
     prompt_guard: Option<Arc<dyn zen_agent_ports::PromptGuardPort>>,
     result_admission: Option<crate::mobile_access::dispatch::ResultAdmissionConfig>,
@@ -440,6 +441,14 @@ impl RuntimeBuilder {
     /// Require a verified actor for team global mutations, including non-Feishu deployments.
     pub fn with_team_enforced(mut self, enforced: bool) -> Self {
         self.config.team_enforced = enforced;
+        self
+    }
+
+    pub fn with_session_workspace(
+        mut self,
+        workspace: Arc<crate::workspace::WorkspaceService<SqliteRuntimeStateStore>>,
+    ) -> Self {
+        self.config.session_workspace = Some(workspace);
         self
     }
 
@@ -1212,6 +1221,7 @@ impl RuntimeBuilder {
     fn runtime_options(self) -> RuntimeOptions {
         RuntimeOptions {
             team_enforced: self.config.team_enforced,
+            session_workspace: self.config.session_workspace,
             team_feishu: self.config.team_feishu,
             prompt_guard: self.config.prompt_guard,
             result_admission: self.config.result_admission,

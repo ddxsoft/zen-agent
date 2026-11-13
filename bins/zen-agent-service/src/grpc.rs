@@ -739,6 +739,12 @@ impl ProviderCheckRunner for AnthropicProviderCheckRunner {
 }
 
 impl ControlPlaneGrpc {
+    /// Compose the authenticated ingress and its shared Workspace runtime.
+    pub fn with_team_ingress(mut self, ingress: crate::team_auth::TeamIngress) -> Self {
+        self.team_ingress = ingress;
+        self
+    }
+
     fn resource_actor<T>(
         &self,
         request: &tonic::Request<T>,
@@ -1105,6 +1111,13 @@ impl ControlPlaneGrpc {
         if let Some(mobile) = &mobile_setup {
             app_builder = app_builder
                 .with_result_admission(mobile.bindings.clone(), mobile.admission.clone());
+        }
+        if let Some(workspace) = team_ingress
+            .workspace_files
+            .as_ref()
+            .filter(|files| files.session_containers_enabled())
+        {
+            app_builder = app_builder.with_session_workspace(workspace.clone());
         }
         if let (Some(sandbox), Some(approval)) = (&config.sandbox, &config.approval) {
             app_builder =
@@ -5103,11 +5116,11 @@ impl SessionControl for ControlPlaneGrpc {
         let actor = self.resource_actor(&request)?;
         let working_directory = request.into_inner().working_directory;
         if let Some(actor) = actor {
-            let workspace = zen_agent_app::workspace::WorkspaceService::new(
-                Arc::new(self.provider_profiles.clone()),
-                self.workspace_root.clone(),
-            )
-            .map_err(team_resource_error)?;
+            let workspace = self
+                .team_ingress
+                .workspace_files
+                .as_ref()
+                .ok_or_else(|| tonic::Status::unavailable("workspace unavailable"))?;
             let record = workspace
                 .create_session(
                     &actor,
@@ -5118,6 +5131,12 @@ impl SessionControl for ControlPlaneGrpc {
                 )
                 .await
                 .map_err(team_resource_error)?;
+            if workspace.session_containers_enabled() {
+                workspace
+                    .prepare_session(&actor, &record.session_id, &[])
+                    .await
+                    .map_err(team_resource_error)?;
+            }
             return Ok(tonic::Response::new(StartSessionReply {
                 session_id: record.session_id.0.to_string(),
                 lifecycle_state: record.lifecycle_state.as_str().into(),
@@ -7709,7 +7728,13 @@ where
         prepared_access,
     )
     .await?;
-    let approval_expiry = ApprovalExpirySupervisor::start(grpc.app.clone()).await?;
+    let session_workspace = grpc
+        .team_ingress
+        .workspace_files
+        .clone()
+        .filter(|files| files.session_containers_enabled());
+    let approval_expiry =
+        ApprovalExpirySupervisor::start_with_workspace(grpc.app.clone(), session_workspace).await?;
     let approval_expiry_stop_for_shutdown = approval_expiry.stop_signal();
     let mut scheduler_runtime = SchedulerRuntimeConfig::try_from(&config.scheduler)?;
     if config.mobile_http.is_some() {

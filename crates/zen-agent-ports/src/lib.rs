@@ -1,4 +1,6 @@
+mod session_container;
 mod web_retrieval;
+pub use session_container::*;
 pub use web_retrieval::WebRetrievalPort;
 mod approval_authority_store;
 mod approval_request_store;
@@ -69,10 +71,10 @@ mod team_iam;
 mod tool_call_store;
 mod tool_executor;
 mod tool_registry;
+mod workspace_file_store;
 mod workspace_output_apply;
 mod workspace_reduction_policy_store;
 mod workspace_store;
-mod workspace_file_store;
 
 use zen_agent_domain::WorkspaceId;
 
@@ -90,10 +92,10 @@ pub use approval_authority_store::{
     ApprovalAuthorityStorePort, ApprovalDecision, BeginExecutionIntentCommand,
     BeginExecutionIntentOutcome, BreakerMutationOutcome, ConsumePolicyToolOutcome,
     ConsumePromptOutcome, CreateScopedApprovalOutcome, DecideScopedApprovalCommand,
-    DecideScopedApprovalOutcome,
-    EffectAdmissionOutcome, EffectAdmissionSnapshot, ExecutionAuthority, GrantRevocationOutcome,
-    OpenAuditBreakerCommand, PendingBrokeredOutputBinding, RepairAuditBreakerCommand,
-    ReusableGrantOutcome, ReusableGrantQuery, RevokeGrantCommand, TransitionScopedRequestCommand,
+    DecideScopedApprovalOutcome, EffectAdmissionOutcome, EffectAdmissionSnapshot,
+    ExecutionAuthority, GrantRevocationOutcome, OpenAuditBreakerCommand,
+    PendingBrokeredOutputBinding, RepairAuditBreakerCommand, ReusableGrantOutcome,
+    ReusableGrantQuery, RevokeGrantCommand, TransitionScopedRequestCommand,
     TransitionScopedRequestOutcome, MAX_RECOVERY_CANDIDATE_LIMIT,
 };
 pub use approval_request_store::{
@@ -298,7 +300,10 @@ pub use task_delegation_plan_store::TaskDelegationPlanStorePort;
 pub use task_event_store::TaskEventStorePort;
 pub use task_graph_store::TaskGraphStorePort;
 pub use task_store::TaskStorePort;
-pub use team_iam::{TeamIdentityStorePort, IdentityProviderPort, TeamLoginStorePort, TeamLoginRequest, TeamApiToken, StoredLoginPoll, LoginRequestSummary};
+pub use team_iam::{
+    IdentityProviderPort, LoginRequestSummary, StoredLoginPoll, TeamApiToken,
+    TeamIdentityStorePort, TeamLoginRequest, TeamLoginStorePort,
+};
 pub use tool_call_store::ToolCallStorePort;
 pub use tool_executor::{
     ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult, ToolExecutionStatus,
@@ -306,12 +311,12 @@ pub use tool_executor::{
     ToolOutputCompactorPort,
 };
 pub use tool_registry::{ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery};
-pub use workspace_output_apply::WorkspaceOutputApplyPort;
-pub use workspace_store::WorkspaceStorePort;
 pub use workspace_file_store::WorkspaceFileStorePort;
+pub use workspace_output_apply::WorkspaceOutputApplyPort;
 pub use workspace_reduction_policy_store::{
     WorkspaceReductionPolicyOverrideRecord, WorkspaceReductionPolicyStorePort,
 };
+pub use workspace_store::WorkspaceStorePort;
 
 pub trait WorkspacePort {
     fn current_workspace(&self) -> WorkspaceId;
