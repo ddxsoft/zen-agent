@@ -60,6 +60,8 @@ pub struct TeamIngress {
     origin: String,
     grpc_authority: String,
     bridge_ref: Option<String>,
+    pub(crate) workspace_files:
+        Option<Arc<zen_agent_app::workspace::WorkspaceService<SqliteRuntimeStateStore>>>,
     resources: Option<(
         Arc<SqliteRuntimeStateStore>,
         Arc<zen_agent_adapters::mobile_access::sqlite::SqliteAccessStore>,
@@ -93,6 +95,7 @@ impl TeamIngress {
             grpc_authority: String::new(),
             bridge_ref,
             resources: None,
+            workspace_files: None,
         })
     }
     pub fn with_resources(
@@ -102,6 +105,30 @@ impl TeamIngress {
     ) -> Self {
         self.resources = Some((runtime, access));
         self
+    }
+    pub fn with_workspace_files(
+        mut self,
+        runtime: Arc<SqliteRuntimeStateStore>,
+        root: std::path::PathBuf,
+    ) -> Result<Self> {
+        self = self.with_workspace_file_limits(
+            runtime,
+            root,
+            zen_agent_domain::WorkspaceFileLimits::default(),
+        )?;
+        Ok(self)
+    }
+    pub fn with_workspace_file_limits(
+        mut self,
+        runtime: Arc<SqliteRuntimeStateStore>,
+        root: std::path::PathBuf,
+        limits: zen_agent_domain::WorkspaceFileLimits,
+    ) -> Result<Self> {
+        self.workspace_files = Some(Arc::new(
+            zen_agent_app::workspace::WorkspaceService::new(runtime, root)?
+                .with_file_limits(limits)?,
+        ));
+        Ok(self)
     }
     pub async fn from_config(
         config: &ResolvedServiceConfig,
@@ -117,6 +144,7 @@ impl TeamIngress {
                 grpc_authority: String::new(),
                 bridge_ref: None,
                 resources: None,
+                workspace_files: None,
             });
         }
         crate::inspect_team_open_gate(&config.database_url)
@@ -154,6 +182,16 @@ impl TeamIngress {
                 .filter(|s| !s.is_empty()),
         )?;
         ingress.data_ready = true;
+        ingress = ingress.with_workspace_file_limits(
+            store.clone(),
+            config.workspace_root.clone(),
+            crate::workspace_files::limits_from_env()?,
+        )?;
+        let files = ingress
+            .workspace_files
+            .as_ref()
+            .expect("workspace files configured");
+        files.recover_file_storage().await?;
         if let Some(mobile) = &config.mobile_http {
             // Only the retained database path is used: never load identity/member/binding files.
             if mobile.access_database_path.is_file() {
@@ -164,6 +202,18 @@ impl TeamIngress {
                     .await?,
                 );
                 access.backfill_team_ownership(&store).await?;
+                use zen_agent_ports::TeamIdentityStorePort;
+                for user in store.list_users().await? {
+                    if user.enabled && user.user_id != zen_agent_domain::UserId::local_single_user()
+                    {
+                        files
+                            .migrate_legacy_files(
+                                &ActorContext::from_verified(&user, ExecutionOrigin::RemoteHttp),
+                                &access,
+                            )
+                            .await?;
+                    }
+                }
                 ingress.resources = Some((store, access));
             }
         }
@@ -378,6 +428,7 @@ fn poll_json(value: LoginPoll) -> Value {
 }
 pub fn router(ingress: TeamIngress) -> Router {
     Router::new()
+        .merge(crate::workspace_files::router())
         .route("/auth/device/start", post(start))
         .route("/auth/device/poll", post(poll))
         .route("/auth/device", get(confirm_page).post(confirm))
@@ -733,10 +784,16 @@ async fn download(
     } else {
         "image/png"
     };
-    match zen_agent_app::team_resources::TeamResourceService::new(runtime)
-        .document_blob(&actor, access.as_ref(), &id, kind, page)
-        .await
-    {
+    let result = if let Some(files) = ingress.workspace_files {
+        files
+            .read_legacy_document(&actor, &access, &id, kind, page)
+            .await
+    } else {
+        zen_agent_app::team_resources::TeamResourceService::new(runtime)
+            .document_blob(&actor, access.as_ref(), &id, kind, page)
+            .await
+    };
+    match result {
         Ok(bytes) => (
             [
                 ("content-type", mime),

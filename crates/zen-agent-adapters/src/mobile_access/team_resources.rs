@@ -9,6 +9,53 @@ use zen_agent_ports::{
     SessionStorePort,
 };
 impl SqliteAccessStore {
+    /// Real file bytes are the PDF/PNG blobs. Receipt/artifact/output JSON stays in
+    /// its existing metadata tables and is never guessed into a file attachment.
+    pub async fn owned_document_files(
+        &self,
+        owner: &UserId,
+    ) -> AccessResult<Vec<LegacyDocumentFile>> {
+        if *owner == UserId::local_single_user() {
+            return Ok(Vec::new());
+        }
+        let rows = sqlx::query("SELECT e.*,o.session_id FROM document_exports e JOIN outputs o ON o.output_id=e.output_id AND o.owner=e.owner AND o.user_id=e.user_id WHERE e.user_id=? AND e.phase='ready' ORDER BY e.seq")
+            .bind(owner.0.to_string()).fetch_all(&self.pool).await.map_err(db_error)?;
+        let mut files = Vec::new();
+        for row in rows {
+            let r: DocumentExportRecord = decode(row.get("body"))?;
+            let r = super::document_exports::record(&row, &r.owner)?;
+            if owner_key(&r.owner) != row.get::<String, _>("owner") {
+                return Err(AccessError::invalid_result());
+            }
+            let session_id =
+                SessionId(uuid::Uuid::parse_str(row.get("session_id")).map_err(db_error)?);
+            for (index, file) in r
+                .manifest
+                .as_ref()
+                .ok_or_else(AccessError::invalid_result)?
+                .files
+                .iter()
+                .enumerate()
+            {
+                files.push(LegacyDocumentFile {
+                    legacy: zen_agent_domain::LegacyWorkspaceFile {
+                        source_id: self.workspace_source_id.clone(),
+                        export_id: r.export_id.clone(),
+                        kind: if index == 0 {
+                            DocumentBlobKind::Pdf
+                        } else {
+                            DocumentBlobKind::PagePng
+                        },
+                        page: index as u16,
+                    },
+                    session_id: session_id.clone(),
+                    sha256: file.sha256.clone(),
+                    size: file.bytes,
+                });
+            }
+        }
+        Ok(files)
+    }
     /// Maintenance composition only. A canonical non-local Session owner is the evidence;
     /// artifacts have no Session provenance and remain NULL until a separate verified claim.
     pub async fn backfill_team_ownership(
@@ -45,6 +92,13 @@ impl SqliteAccessStore {
         tx.commit().await.map_err(db_error)?;
         Ok(())
     }
+}
+
+pub struct LegacyDocumentFile {
+    pub legacy: zen_agent_domain::LegacyWorkspaceFile,
+    pub session_id: SessionId,
+    pub sha256: String,
+    pub size: u64,
 }
 #[async_trait]
 impl TeamAccessStorePort for SqliteAccessStore {

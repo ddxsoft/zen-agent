@@ -78,6 +78,7 @@ mod team_schema;
 mod team_store;
 mod tool_call_store;
 mod workspace_reduction_policy_store;
+mod workspace_files;
 
 use anyhow::Result;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};

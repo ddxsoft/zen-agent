@@ -16,6 +16,315 @@ use zen_agent_ports::{
 pub struct WorkspaceService<S> {
     store: Arc<S>,
     data_root: PathBuf,
+    file_limits: zen_agent_domain::WorkspaceFileLimits,
+}
+
+impl<S> WorkspaceService<S>
+where
+    S: TeamIdentityStorePort
+        + WorkspaceStorePort
+        + SessionStorePort
+        + RuntimeEventStorePort
+        + zen_agent_ports::WorkspaceFileStorePort,
+{
+    async fn check_file_workspace(&self, actor: &ActorContext, id: &WorkspaceId) -> Result<()> {
+        self.check_actor(actor).await?;
+        let workspace = self
+            .store
+            .get_workspace(&actor.user_id(), id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
+        ensure!(!workspace.archived, "workspace.not_found");
+        if let Some(project) = workspace.project_id {
+            ensure!(
+                self.store
+                    .get_project(&project)
+                    .await?
+                    .is_some_and(|p| p.enabled)
+                    && self
+                        .store
+                        .project_role(&project, &actor.user_id())
+                        .await?
+                        .is_some(),
+                "workspace.not_found"
+            );
+        }
+        Ok(())
+    }
+
+    pub async fn upload_file(
+        &self,
+        actor: &ActorContext,
+        workspace: &WorkspaceId,
+        logical_path: &str,
+        expected: Option<u64>,
+        bytes: &[u8],
+    ) -> Result<zen_agent_domain::WorkspaceFileVersion> {
+        self.upload_file_stream(
+            actor,
+            workspace,
+            logical_path,
+            expected,
+            bytes.len() as u64,
+            bytes,
+        )
+        .await
+    }
+
+    pub async fn upload_file_stream<R: tokio::io::AsyncRead + Unpin + Send>(
+        &self,
+        actor: &ActorContext,
+        workspace: &WorkspaceId,
+        logical_path: &str,
+        expected: Option<u64>,
+        size: u64,
+        reader: R,
+    ) -> Result<zen_agent_domain::WorkspaceFileVersion> {
+        self.check_file_workspace(actor, workspace).await?;
+        ensure!(
+            !logical_path.is_empty()
+                && logical_path.len() <= 1024
+                && !logical_path.contains(['\\', ':'])
+                && !logical_path.chars().any(char::is_control)
+                && logical_path
+                    .split('/')
+                    .all(|s| !s.is_empty() && s != "." && s != ".."),
+            "workspace.invalid_logical_path"
+        );
+        let storage = zen_agent_adapters::workspace_storage::WorkspaceFileStorage::new(
+            &self.data_root.join("file-bytes"),
+        )?;
+        let reservation = self
+            .store
+            .reserve_file_bytes(&actor.user_id(), workspace, size, self.file_limits)
+            .await?;
+        let blob_id = Uuid::new_v4().to_string();
+        let result = async {
+            let sha256 = storage.write_stream(&blob_id, size, reader).await?;
+            self.check_file_workspace(actor, workspace).await?;
+            self.store
+                .commit_file_version(
+                    &actor.user_id(),
+                    workspace,
+                    &reservation,
+                    &zen_agent_domain::WorkspaceFileVersion {
+                        file_id: Uuid::new_v4().to_string(),
+                        logical_path: logical_path.into(),
+                        version: 1,
+                        sha256,
+                        size,
+                        blob_id: blob_id.clone(),
+                    },
+                    expected,
+                )
+                .await
+        }
+        .await;
+        if result.is_err() {
+            let _ = storage.discard(&blob_id);
+            self.store
+                .release_file_reservation(&actor.user_id(), &reservation)
+                .await?;
+        }
+        result
+    }
+
+    pub async fn delete_file(
+        &self,
+        actor: &ActorContext,
+        workspace: &WorkspaceId,
+        file: &str,
+    ) -> Result<()> {
+        self.check_file_workspace(actor, workspace).await?;
+        self.store
+            .delete_workspace_file(&actor.user_id(), workspace, file)
+            .await
+    }
+
+    pub async fn list_files(
+        &self,
+        actor: &ActorContext,
+        workspace: &WorkspaceId,
+    ) -> Result<Vec<zen_agent_domain::WorkspaceFileVersion>> {
+        self.check_file_workspace(actor, workspace).await?;
+        self.store
+            .list_workspace_files(&actor.user_id(), workspace)
+            .await
+    }
+
+    pub async fn read_file_version(
+        &self,
+        actor: &ActorContext,
+        workspace: &WorkspaceId,
+        file: &str,
+        version: u64,
+    ) -> Result<Vec<u8>> {
+        self.check_file_workspace(actor, workspace).await?;
+        let file = self
+            .store
+            .get_file_version(&actor.user_id(), workspace, file, version)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
+        let bytes = zen_agent_adapters::workspace_storage::WorkspaceFileStorage::new(
+            &self.data_root.join("file-bytes"),
+        )?
+        .read(&file.blob_id, file.size, &file.sha256)?;
+        self.check_file_workspace(actor, workspace).await?;
+        Ok(bytes)
+    }
+
+    /// Service startup only: call before accepting uploads or running tools.
+    pub async fn recover_file_storage(&self) -> Result<usize> {
+        let storage = zen_agent_adapters::workspace_storage::WorkspaceFileStorage::new(
+            &self.data_root.join("file-bytes"),
+        )?;
+        let visible = self.store.recover_workspace_file_storage().await?;
+        storage.recover(&visible)
+    }
+
+    async fn import_legacy_file(
+        &self,
+        actor: &ActorContext,
+        access: &zen_agent_adapters::mobile_access::sqlite::SqliteAccessStore,
+        file: &zen_agent_adapters::mobile_access::LegacyDocumentFile,
+    ) -> Result<(zen_agent_domain::WorkspaceArtifact, bool)> {
+        use zen_agent_ports::mobile_access::TeamAccessStorePort;
+        self.check_actor(actor).await?;
+        let session = self
+            .store
+            .get_session_for_owner(&actor.user_id(), &file.session_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
+        let workspace = WorkspaceId(session.workspace_id);
+        self.check_file_workspace(actor, &workspace).await?;
+        let storage = zen_agent_adapters::workspace_storage::WorkspaceFileStorage::new(
+            &self.data_root.join("file-bytes"),
+        )?;
+        if let Some(old) = self
+            .store
+            .get_legacy_artifact(&actor.user_id(), &file.legacy)
+            .await?
+        {
+            ensure!(
+                old.sha256 == file.sha256
+                    && old.size == file.size
+                    && old.session_id == file.session_id,
+                "workspace.legacy_content_changed"
+            );
+            storage.read(&old.blob_id, old.size, &old.sha256)?;
+            return Ok((old, false));
+        }
+        let bytes = access
+            .team_document_blob(
+                &actor.user_id(),
+                &file.legacy.export_id,
+                file.legacy.kind,
+                file.legacy.page,
+            )
+            .await?;
+        ensure!(bytes.len() as u64 == file.size, "workspace.file_corrupt");
+        let reservation = self
+            .store
+            .reserve_file_bytes(&actor.user_id(), &workspace, file.size, self.file_limits)
+            .await?;
+        let blob_id = Uuid::new_v4().to_string();
+        let result = async {
+            let sha256 = storage
+                .write_stream(&blob_id, file.size, bytes.as_slice())
+                .await?;
+            ensure!(sha256 == file.sha256, "workspace.file_corrupt");
+            self.check_file_workspace(actor, &workspace).await?;
+            self.store
+                .commit_legacy_artifact(
+                    &actor.user_id(),
+                    &workspace,
+                    &reservation,
+                    &zen_agent_domain::WorkspaceArtifact {
+                        artifact_id: Uuid::new_v4().to_string(),
+                        session_id: file.session_id.clone(),
+                        sha256,
+                        size: file.size,
+                        blob_id: blob_id.clone(),
+                    },
+                    &file.legacy,
+                )
+                .await
+        }
+        .await;
+        match result {
+            Ok(artifact) => {
+                let created = artifact.blob_id == blob_id;
+                if !created {
+                    storage.discard(&blob_id)?;
+                }
+                Ok((artifact, created))
+            }
+            Err(error) => {
+                let _ = storage.discard(&blob_id);
+                self.store
+                    .release_file_reservation(&actor.user_id(), &reservation)
+                    .await?;
+                Err(error)
+            }
+        }
+    }
+
+    pub async fn migrate_legacy_files(
+        &self,
+        actor: &ActorContext,
+        access: &zen_agent_adapters::mobile_access::sqlite::SqliteAccessStore,
+    ) -> Result<usize> {
+        self.check_actor(actor).await?;
+        let mut imported = 0;
+        for file in access.owned_document_files(&actor.user_id()).await? {
+            // Missing/unknown Session provenance never grants ownership.
+            if self
+                .store
+                .get_session_for_owner(&actor.user_id(), &file.session_id)
+                .await?
+                .is_none()
+            {
+                continue;
+            }
+            imported += usize::from(self.import_legacy_file(actor, access, &file).await?.1);
+        }
+        Ok(imported)
+    }
+
+    pub async fn read_legacy_document(
+        &self,
+        actor: &ActorContext,
+        access: &zen_agent_adapters::mobile_access::sqlite::SqliteAccessStore,
+        id: &str,
+        kind: zen_agent_domain::document_delivery::DocumentBlobKind,
+        page: u16,
+    ) -> Result<Vec<u8>> {
+        self.check_actor(actor).await?;
+        let file = access
+            .owned_document_files(&actor.user_id())
+            .await?
+            .into_iter()
+            .find(|f| f.legacy.export_id == id && f.legacy.kind == kind && f.legacy.page == page)
+            .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
+        let (artifact, _) = self.import_legacy_file(actor, access, &file).await?;
+        let bytes = zen_agent_adapters::workspace_storage::WorkspaceFileStorage::new(
+            &self.data_root.join("file-bytes"),
+        )?
+        .read(&artifact.blob_id, artifact.size, &artifact.sha256)?;
+        self.check_actor(actor).await?;
+        self.check_file_workspace(
+            actor,
+            &WorkspaceId(
+                self.store
+                    .get_session_for_owner(&actor.user_id(), &file.session_id)
+                    .await?
+                    .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?
+                    .workspace_id,
+            ),
+        )
+        .await?;
+        Ok(bytes)
+    }
 }
 impl<S> WorkspaceService<S>
 where
@@ -27,7 +336,25 @@ where
         Ok(Self {
             store,
             data_root: std::fs::canonicalize(data_root)?,
+            file_limits: zen_agent_domain::WorkspaceFileLimits::default(),
         })
+    }
+
+    pub fn with_file_limits(
+        mut self,
+        limits: zen_agent_domain::WorkspaceFileLimits,
+    ) -> Result<Self> {
+        ensure!(
+            limits.file_bytes > 0
+                && limits.file_bytes <= 100 * 1024 * 1024
+                && limits.private_bytes >= limits.file_bytes
+                && limits.private_bytes <= i64::MAX as u64
+                && limits.project_bytes >= limits.file_bytes
+                && limits.project_bytes <= i64::MAX as u64,
+            "workspace.invalid_file_limits"
+        );
+        self.file_limits = limits;
+        Ok(self)
     }
 
     async fn check_actor(&self, actor: &ActorContext) -> Result<()> {

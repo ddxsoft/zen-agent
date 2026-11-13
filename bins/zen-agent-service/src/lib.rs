@@ -14,6 +14,7 @@ pub mod mobile;
 pub mod scheduler;
 pub mod team_admin;
 pub mod team_auth;
+mod workspace_files;
 mod web_retrieval;
 
 use anyhow::Result;

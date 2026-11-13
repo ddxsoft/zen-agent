@@ -20,6 +20,7 @@ pub struct SqliteAccessStore {
     clock: Arc<dyn Fn() -> OffsetDateTime + Send + Sync>,
     epoch: Uuid,
     cursor_key: Arc<Vec<u8>>,
+    pub(super) workspace_source_id: String,
 }
 pub(super) fn stamp(n: OffsetDateTime) -> AccessResult<i64> {
     i64::try_from(n.unix_timestamp_nanos()).map_err(|_| AccessError::invalid_input())
@@ -132,12 +133,25 @@ impl SqliteAccessStore {
         if key.len() != 32 {
             return Err(db_error("invalid cursor key"));
         }
+        sqlx::query("INSERT OR IGNORE INTO access_metadata(key,value) VALUES('workspace_migration_source',?)")
+            .bind(Uuid::new_v4().to_string().into_bytes()).execute(&mut *tx).await.map_err(db_error)?;
+        let workspace_source: Vec<u8> = sqlx::query_scalar(
+            "SELECT value FROM access_metadata WHERE key='workspace_migration_source'",
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        let workspace_source_id =
+            Uuid::parse_str(std::str::from_utf8(&workspace_source).map_err(db_error)?)
+                .map_err(db_error)?
+                .to_string();
         tx.commit().await.map_err(db_error)?;
         Ok(Self {
             pool,
             clock,
             epoch: Uuid::new_v4(),
             cursor_key: Arc::new(key),
+            workspace_source_id,
         })
     }
     /// Process lifecycle only: includes retained uncertainty, never dispatches work.

@@ -1,0 +1,249 @@
+use super::SqliteRuntimeStateStore;
+use anyhow::{ensure, Result};
+use async_trait::async_trait;
+use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
+use zen_agent_domain::{
+    LegacyWorkspaceFile, SessionId, UserId, WorkspaceArtifact, WorkspaceFileLimits,
+    WorkspaceFileVersion, WorkspaceId,
+};
+use zen_agent_ports::WorkspaceFileStorePort;
+
+pub(super) async fn install(pool: &SqlitePool) -> Result<()> {
+    for statement in [
+        "CREATE TABLE IF NOT EXISTS workspace_files(file_id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,workspace_id TEXT NOT NULL,logical_path TEXT NOT NULL,current_version INTEGER NOT NULL,deleted_at INTEGER)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS workspace_files_active_path ON workspace_files(owner_id,workspace_id,logical_path) WHERE deleted_at IS NULL",
+        "CREATE TABLE IF NOT EXISTS workspace_file_versions(file_id TEXT NOT NULL,version INTEGER NOT NULL CHECK(version>0),blob_id TEXT NOT NULL UNIQUE,sha256 TEXT NOT NULL,size INTEGER NOT NULL CHECK(size>=0),PRIMARY KEY(file_id,version))",
+        "CREATE TABLE IF NOT EXISTS workspace_file_reservations(reservation_id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,workspace_id TEXT NOT NULL,size INTEGER NOT NULL CHECK(size>=0),created_at INTEGER NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS workspace_files_owner ON workspace_files(owner_id,workspace_id,file_id)",
+        "CREATE TABLE IF NOT EXISTS workspace_file_references(file_id TEXT NOT NULL,version INTEGER NOT NULL,reference_kind TEXT NOT NULL,reference_id TEXT NOT NULL,PRIMARY KEY(file_id,version,reference_kind,reference_id),FOREIGN KEY(file_id,version) REFERENCES workspace_file_versions(file_id,version))",
+        "CREATE TABLE IF NOT EXISTS workspace_artifacts(artifact_id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,workspace_id TEXT NOT NULL,session_id TEXT NOT NULL,blob_id TEXT NOT NULL UNIQUE,sha256 TEXT NOT NULL,size INTEGER NOT NULL CHECK(size>=0),legacy_source TEXT,legacy_id TEXT,legacy_kind TEXT,legacy_page INTEGER,deleted_at INTEGER,UNIQUE(legacy_source,legacy_id,legacy_kind,legacy_page))",
+    ] { sqlx::query(statement).execute(pool).await?; }
+    Ok(())
+}
+
+fn decode(row: &SqliteRow) -> Result<WorkspaceFileVersion> {
+    Ok(WorkspaceFileVersion {
+        file_id: row.try_get("file_id")?,
+        logical_path: row.try_get("logical_path")?,
+        version: row.try_get::<i64, _>("version")? as u64,
+        sha256: row.try_get("sha256")?,
+        size: row.try_get::<i64, _>("size")? as u64,
+        blob_id: row.try_get("blob_id")?,
+    })
+}
+
+fn artifact(row: &SqliteRow) -> Result<WorkspaceArtifact> {
+    Ok(WorkspaceArtifact {
+        artifact_id: row.try_get("artifact_id")?,
+        session_id: SessionId(uuid::Uuid::parse_str(row.try_get("session_id")?)?),
+        sha256: row.try_get("sha256")?,
+        size: row.try_get::<i64, _>("size")? as u64,
+        blob_id: row.try_get("blob_id")?,
+    })
+}
+
+#[async_trait]
+impl WorkspaceFileStorePort for SqliteRuntimeStateStore {
+    async fn recover_workspace_file_storage(&self) -> Result<Vec<String>> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query("DELETE FROM workspace_file_reservations")
+            .execute(&mut *tx)
+            .await?;
+        // A fixed reference protects all retained versions of that file. Retaining
+        // extra versions is preferable to losing a selected snapshot during recovery.
+        sqlx::query("DELETE FROM workspace_file_versions WHERE file_id IN (SELECT f.file_id FROM workspace_files f WHERE f.deleted_at IS NOT NULL AND f.deleted_at<=unixepoch()-30*86400 AND NOT EXISTS(SELECT 1 FROM workspace_file_references r WHERE r.file_id=f.file_id))").execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM workspace_files WHERE deleted_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM workspace_file_versions v WHERE v.file_id=workspace_files.file_id)").execute(&mut *tx).await?;
+        let blobs = sqlx::query_scalar("SELECT blob_id FROM workspace_file_versions UNION SELECT blob_id FROM workspace_artifacts").fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(blobs)
+    }
+
+    async fn get_legacy_artifact(
+        &self,
+        owner: &UserId,
+        legacy: &LegacyWorkspaceFile,
+    ) -> Result<Option<WorkspaceArtifact>> {
+        let row = sqlx::query("SELECT * FROM workspace_artifacts WHERE owner_id=? AND legacy_source=? AND legacy_id=? AND legacy_kind=? AND legacy_page=? AND deleted_at IS NULL")
+            .bind(owner.0.to_string()).bind(&legacy.source_id).bind(&legacy.export_id).bind(legacy.kind.as_str()).bind(i64::from(legacy.page)).fetch_optional(&self.pool).await?;
+        row.as_ref().map(artifact).transpose()
+    }
+
+    async fn commit_legacy_artifact(
+        &self,
+        owner: &UserId,
+        workspace: &WorkspaceId,
+        reservation: &str,
+        file: &WorkspaceArtifact,
+        legacy: &LegacyWorkspaceFile,
+    ) -> Result<WorkspaceArtifact> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let allowed: i64 = sqlx::query_scalar("SELECT count(*) FROM workspace_file_reservations r JOIN team_workspaces w ON w.workspace_id=r.workspace_id AND w.owner_id=r.owner_id JOIN team_users u ON u.user_id=r.owner_id JOIN sessions s ON s.session_id=? AND s.owner_id=r.owner_id AND s.workspace_id=r.workspace_id WHERE r.reservation_id=? AND r.owner_id=? AND r.workspace_id=? AND r.size=? AND w.archived=0 AND u.enabled=1 AND (w.project_id IS NULL OR EXISTS(SELECT 1 FROM team_project_members m JOIN team_projects p ON p.project_id=m.project_id WHERE m.project_id=w.project_id AND m.user_id=w.owner_id AND p.enabled=1))")
+            .bind(file.session_id.0.to_string()).bind(reservation).bind(owner.0.to_string()).bind(&workspace.0).bind(file.size as i64).fetch_one(&mut *tx).await?;
+        ensure!(allowed == 1, "workspace.reservation_invalid");
+        sqlx::query("INSERT INTO workspace_artifacts(artifact_id,owner_id,workspace_id,session_id,blob_id,sha256,size,legacy_source,legacy_id,legacy_kind,legacy_page) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(legacy_source,legacy_id,legacy_kind,legacy_page) DO NOTHING")
+            .bind(&file.artifact_id).bind(owner.0.to_string()).bind(&workspace.0).bind(file.session_id.0.to_string()).bind(&file.blob_id).bind(&file.sha256).bind(file.size as i64).bind(&legacy.source_id).bind(&legacy.export_id).bind(legacy.kind.as_str()).bind(i64::from(legacy.page)).execute(&mut *tx).await?;
+        let row = sqlx::query("SELECT * FROM workspace_artifacts WHERE owner_id=? AND legacy_source=? AND legacy_id=? AND legacy_kind=? AND legacy_page=? AND deleted_at IS NULL")
+            .bind(owner.0.to_string()).bind(&legacy.source_id).bind(&legacy.export_id).bind(legacy.kind.as_str()).bind(i64::from(legacy.page)).fetch_one(&mut *tx).await?;
+        let result = artifact(&row)?;
+        ensure!(
+            result.sha256 == file.sha256
+                && result.size == file.size
+                && result.session_id == file.session_id,
+            "workspace.legacy_content_changed"
+        );
+        sqlx::query(
+            "DELETE FROM workspace_file_reservations WHERE reservation_id=? AND owner_id=?",
+        )
+        .bind(reservation)
+        .bind(owner.0.to_string())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(result)
+    }
+    async fn delete_workspace_file(
+        &self,
+        owner: &UserId,
+        workspace: &WorkspaceId,
+        file: &str,
+    ) -> Result<()> {
+        let result = sqlx::query("UPDATE workspace_files SET deleted_at=unixepoch() WHERE owner_id=? AND workspace_id=? AND file_id=? AND deleted_at IS NULL")
+            .bind(owner.0.to_string()).bind(&workspace.0).bind(file).execute(&self.pool).await?;
+        ensure!(result.rows_affected() == 1, "workspace.not_found");
+        Ok(())
+    }
+    async fn reserve_file_bytes(
+        &self,
+        owner: &UserId,
+        workspace: &WorkspaceId,
+        size: u64,
+        limits: WorkspaceFileLimits,
+    ) -> Result<String> {
+        ensure!(
+            size <= limits.file_bytes && size <= 100 * 1024 * 1024,
+            "workspace.file_too_large"
+        );
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let allowed: i64 = sqlx::query_scalar("SELECT count(*) FROM team_workspaces w JOIN team_users u ON u.user_id=w.owner_id WHERE w.owner_id=? AND w.workspace_id=? AND w.archived=0 AND u.enabled=1 AND (w.project_id IS NULL OR EXISTS(SELECT 1 FROM team_project_members m JOIN team_projects p ON p.project_id=m.project_id WHERE m.project_id=w.project_id AND m.user_id=w.owner_id AND p.enabled=1))")
+            .bind(owner.0.to_string()).bind(&workspace.0).fetch_one(&mut *tx).await?;
+        ensure!(allowed == 1, "workspace.not_found");
+        let used: i64 = sqlx::query_scalar("SELECT coalesce(sum(v.size),0) FROM workspace_file_versions v JOIN workspace_files f ON f.file_id=v.file_id WHERE f.owner_id=?")
+            .bind(owner.0.to_string()).fetch_one(&mut *tx).await?;
+        let artifacts: i64 = sqlx::query_scalar(
+            "SELECT coalesce(sum(size),0) FROM workspace_artifacts WHERE owner_id=?",
+        )
+        .bind(owner.0.to_string())
+        .fetch_one(&mut *tx)
+        .await?;
+        let reserved: i64 = sqlx::query_scalar(
+            "SELECT coalesce(sum(size),0) FROM workspace_file_reservations WHERE owner_id=?",
+        )
+        .bind(owner.0.to_string())
+        .fetch_one(&mut *tx)
+        .await?;
+        ensure!(
+            (used as u64)
+                .checked_add(artifacts as u64)
+                .and_then(|n| n.checked_add(reserved as u64))
+                .and_then(|n| n.checked_add(size))
+                .is_some_and(|n| n <= limits.private_bytes),
+            "workspace.quota_exceeded"
+        );
+        let id = uuid::Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO workspace_file_reservations VALUES(?,?,?,?,unixepoch())")
+            .bind(&id)
+            .bind(owner.0.to_string())
+            .bind(&workspace.0)
+            .bind(size as i64)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    async fn release_file_reservation(&self, owner: &UserId, reservation: &str) -> Result<()> {
+        sqlx::query(
+            "DELETE FROM workspace_file_reservations WHERE reservation_id=? AND owner_id=?",
+        )
+        .bind(reservation)
+        .bind(owner.0.to_string())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn commit_file_version(
+        &self,
+        owner: &UserId,
+        workspace: &WorkspaceId,
+        reservation: &str,
+        file: &WorkspaceFileVersion,
+        expected: Option<u64>,
+    ) -> Result<WorkspaceFileVersion> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let allowed: i64 = sqlx::query_scalar("SELECT count(*) FROM workspace_file_reservations r JOIN team_workspaces w ON w.workspace_id=r.workspace_id AND w.owner_id=r.owner_id JOIN team_users u ON u.user_id=r.owner_id WHERE r.reservation_id=? AND r.owner_id=? AND r.workspace_id=? AND r.size=? AND w.archived=0 AND u.enabled=1 AND (w.project_id IS NULL OR EXISTS(SELECT 1 FROM team_project_members m JOIN team_projects p ON p.project_id=m.project_id WHERE m.project_id=w.project_id AND m.user_id=w.owner_id AND p.enabled=1))")
+            .bind(reservation).bind(owner.0.to_string()).bind(&workspace.0).bind(file.size as i64).fetch_one(&mut *tx).await?;
+        ensure!(allowed == 1, "workspace.reservation_invalid");
+        let current = sqlx::query("SELECT file_id,current_version FROM workspace_files WHERE owner_id=? AND workspace_id=? AND logical_path=? AND deleted_at IS NULL")
+            .bind(owner.0.to_string()).bind(&workspace.0).bind(&file.logical_path).fetch_optional(&mut *tx).await?;
+        let mut result = file.clone();
+        match current {
+            Some(row) => {
+                let version = row.try_get::<i64, _>("current_version")? as u64;
+                ensure!(expected == Some(version), "workspace.version_conflict");
+                ensure!(version < i64::MAX as u64, "workspace.version_invalid");
+                result.file_id = row.try_get("file_id")?;
+                result.version = version + 1;
+                sqlx::query("UPDATE workspace_files SET current_version=? WHERE file_id=? AND owner_id=? AND current_version=?").bind(result.version as i64).bind(&result.file_id).bind(owner.0.to_string()).bind(version as i64).execute(&mut *tx).await?;
+            }
+            None => {
+                ensure!(expected.is_none(), "workspace.version_conflict");
+                result.version = 1;
+                sqlx::query("INSERT INTO workspace_files(file_id,owner_id,workspace_id,logical_path,current_version) VALUES(?,?,?,?,1)").bind(&result.file_id).bind(owner.0.to_string()).bind(&workspace.0).bind(&result.logical_path).execute(&mut *tx).await?;
+            }
+        }
+        sqlx::query("INSERT INTO workspace_file_versions VALUES(?,?,?,?,?)")
+            .bind(&result.file_id)
+            .bind(result.version as i64)
+            .bind(&result.blob_id)
+            .bind(&result.sha256)
+            .bind(result.size as i64)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "DELETE FROM workspace_file_reservations WHERE reservation_id=? AND owner_id=?",
+        )
+        .bind(reservation)
+        .bind(owner.0.to_string())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(result)
+    }
+
+    async fn list_workspace_files(
+        &self,
+        owner: &UserId,
+        workspace: &WorkspaceId,
+    ) -> Result<Vec<WorkspaceFileVersion>> {
+        let rows = sqlx::query("SELECT f.file_id,f.logical_path,v.* FROM workspace_files f JOIN workspace_file_versions v ON v.file_id=f.file_id AND v.version=f.current_version WHERE f.owner_id=? AND f.workspace_id=? AND f.deleted_at IS NULL ORDER BY f.logical_path")
+            .bind(owner.0.to_string()).bind(&workspace.0).fetch_all(&self.pool).await?;
+        rows.iter().map(decode).collect()
+    }
+
+    async fn get_file_version(
+        &self,
+        owner: &UserId,
+        workspace: &WorkspaceId,
+        file: &str,
+        version: u64,
+    ) -> Result<Option<WorkspaceFileVersion>> {
+        ensure!(
+            version > 0 && version <= i64::MAX as u64,
+            "workspace.version_invalid"
+        );
+        let row = sqlx::query("SELECT f.file_id,f.logical_path,v.* FROM workspace_files f JOIN workspace_file_versions v ON v.file_id=f.file_id WHERE f.owner_id=? AND f.workspace_id=? AND f.file_id=? AND v.version=?")
+            .bind(owner.0.to_string()).bind(&workspace.0).bind(file).bind(version as i64).fetch_optional(&self.pool).await?;
+        row.as_ref().map(decode).transpose()
+    }
+}

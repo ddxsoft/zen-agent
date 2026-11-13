@@ -553,6 +553,8 @@ pub struct WorkspaceId(pub String);
 
 mod workspace;
 pub use workspace::*;
+mod workspace_file;
+pub use workspace_file::*;
 
 mod history;
 pub mod mobile_access;

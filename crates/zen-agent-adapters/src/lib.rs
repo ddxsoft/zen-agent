@@ -250,3 +250,4 @@ pub use sqlite::SqliteLegacyApprovalHistory;
 
 #[cfg(feature = "full")]
 pub mod team_iam;
+pub mod workspace_storage;

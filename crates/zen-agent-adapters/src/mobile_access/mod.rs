@@ -11,3 +11,4 @@ mod document_exports;
 mod outputs;
 
 mod team_resources;
+pub use team_resources::LegacyDocumentFile;
