@@ -4,13 +4,14 @@
 
 T1 已提交：`c8cdacd1`（`feat: add owned workspace file versions and downloads`）。
 T2 已提交：`603fc08d`（`feat: prepare isolated session inputs and containers`）。
+T3 已提交：`1117eea3`（`feat: route agent programs through session containers`）。
 
 ## 任务进度
 
 - [x] T1：私有文件版本、流式上传、CAS、软删除、认证下载、旧文件迁移和启动恢复/回收。
 - [x] T2：固定输入、Session 容器与生命周期。
 - [x] T3：统一容器工具路由，无宿主回退。
-- [ ] T6：交付、显式保存、项目 Once 发布及客户端。
+- [x] T6：交付、显式保存、项目 Once 发布及客户端；M2a 无 Git 闭环已验。
 - [ ] T4：可选绑定、凭据与独立 clone。
 - [ ] T5：固定候选与 Once 推送。
 - [ ] T7：新链路切换、旧调用盘点/退役及出口证据。
@@ -34,7 +35,7 @@ cargo test -p zen-agent-service --no-default-features --test team_auth retained_
 
 ## 真实边界
 
-已完成下述 T2 Session 容器 live；全部工具路由/导出 live、真实 HTTPS Git 推送、飞书登录和生产部署仍未验，不能据此声明 M2a 或 M2 出口全部通过。
+T2/T3 Session 容器及程序路由、T6 导出与真实 HTTP 无 Git闭环已通过下述定向验收，M2a 已完成。可选 HTTPS Git、飞书登录和生产部署仍未验，不能声明 M2 全部完成。
 
 ## T2 定向验证
 
@@ -72,3 +73,21 @@ T2 最后一项执行门复验已通过。真实 prompt→native.fs.read 用例�
 本轮 Windows 集中复验 exit 0：app `team_workspace_files` 6 passed（7.38s），service `workspace_files` 2 passed（3.00s）。不运行全工作区测试。此结果不包含尚未完成的 stdio live、T6 文件交付或可选 Git 验收。
 
 最终 stdio 定向复验 exit 0：1 passed（252.44s），使用同一固定镜像和 `ZEN_AGENT_SESSION_LIVE_SCOPE=stdio`。连接 Once、连续调用复用同一进程、turn 取消后任务 Canceled、容器已停止、无延迟子进程写入均通过；随后停止/恢复保留内容、Docker 缺失时实际工具调用不创建宿主哨兵、未知同名容器不接管也通过。其余本地程序及 PDF 在此前完整运行中已通过，未重复执行这些不受取消 API 修正影响的阶段。最新 Linux 测试目标重新编译 exit 0，包含旧 scoped continuation、brokered output 和旧文档入口在 Session 模式下拒绝的检查，防止互斥配置旁路。T3 已完成；T6/M2a 尚未完成。
+
+## T6 定向验证
+
+先运行 `deliver_save_and_publish_preserve_fixed_bytes`，因缺少交付/保存接口及类型失败。基础实现后该用例 1 passed（1.87s）。在同一目标内扩展实际 RuntimeBuilder→工具→M0 Once，不新增测试目标；保存审批期间修改输出，批准后仍保存审批前固定字节，重复批准拒绝。项目发布先撤权，旧批准不能完成；恢复成员资格后新请求/新 Once 可发布，重放拒绝。私有产物不随项目成员资格开放，固定项目文档按当前成员读取和复制。
+
+组合命令 exit 0：app `team_workspace_files` 7 passed（9.73s），service `workspace_files` 2 passed（2.63s）。HTTP 用例包含上传→服务端解析固定输入→创建/准备 Session→交付→认证下载。随后仅扩展并运行该 HTTP 用例，真实 TCP socket 和共享 WorkspaceClient 的有界流式上传/下载、create_new 不覆盖本地文件、Artifact 输入选择通过：1 passed（1.22s），1 filtered。CLI 接入现有 session 命令，TUI/ACP 沿用通用工具结果展示 ID/链接/冲突。
+
+容器导出复用 Session worker/command 和不可变字节存储，不增加导出后端或任务框架。Linux worker 用 openat/O_NOFOLLOW/O_NONBLOCK 逐段取得文件句柄，要求普通文件、nlink=1、有界大小；先冻结句柄身份/大小/mtime/ctime，再预留实际大小并读取，对读取后句柄及路径重查，失败丢弃字节/释放预留。项目文档版本与当前成员 CAS 在 SQLite 事务裁决，字节复用已验证 Artifact，保留版本计入项目额度；不建立另一套审批表。
+
+Linux 导出 worker 和 app live 目标编译 exit 0，离线固定镜像已更新为 `sha256:a61c906a2a5806ced044278775546960dd0654c7d354a85be0235e43db310bfb`。唯一 app live 目标增加 `delivery` 范围，仅跑尚未验证的 PDF 交付/安全导出/保存/重开复用，不重复 T3 程序/MCP 阶段。Linux HTTP 目标首次编译缺 `openssl-probe 0.2.1` 本地缓存，仅下载 Cargo.lock 锁定版本，无依赖升级。真实边界运行结果待补，当前不声明 T6/M2a 已完成。
+
+遵循用户最新约束：已通过且未受后续改动影响的用例不重跑，不跑全量测试/压力/平台矩阵；只保留计划中尚未覆盖的真实容器导出和 HTTP 闭环，阶段末工作区编译留到 T7。
+
+第一次 `delivery` live 因会话中断没有最终测试结果，不能登记为 passed。持久记录已确认 `native.shell.run` 文档生成和 `workspace.deliver_artifact` 均 SUCCEEDED，交付 PDF 为 17016 bytes，sha256 `f4e0dd6beaed262df690883339b49bf323d2562bedd057ae70a2ef8feb505b24`。中断后的测试进程已退出，保留的唯一 Session 及产物被续接使用，未重新渲染或交付该 PDF。
+
+剩余导出反例合并为同一次容器执行：越界、symlink、硬链接、FIFO、超大文件、源替换拒绝全部通过；修改输出后原 Artifact 仍可读。续接真实应用方法保存 `/workspace/files/input.txt`，沿用选定 v1 更新为 v2。随后通过真实 loopback HTTP + WorkspaceClient 上传保留 PDF、创建固定输入 Session，在同一受控 Session 容器内用镜像 Poppler 提取文本，交付→认证下载→显式保存；关闭 HTTP 服务并释放旧服务/数据库句柄后重新连接存储，新 Session 选择该固定保存版本，容器内核对 SHA 一致。全程无仓库绑定或 Git。
+
+该一次性续接入口编译 exit 0、运行 exit 0，最终记录 `M2A_PASS http=true docker=true document=true export_guards=true source_save=true restart_reuse=true git=false`。它只用于接续已中断的 fixture，源码/日志留在不提交的 `.dsh-tmp`，临时 Cargo example 已移除；没有新增正式测试目标或重跑前述离线用例。三个实际使用的测试容器均经原适配器确认停止后删除。镜像仍为上述 `a61c906a…`。固定输入、A/B 隔离、CAS 和真实 Once（含撤权/重放）沿用同版本集中目标的已通过证据。T6/M2a 已完成；T4/T5/T7、真实 HTTPS Git、飞书及生产部署保持未验。

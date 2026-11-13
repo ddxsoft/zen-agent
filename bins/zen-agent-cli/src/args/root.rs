@@ -29,6 +29,18 @@ pub enum CanonicalCommand {
 #[derive(Debug, Subcommand)]
 pub enum SessionCommand {
     Create,
+    /// Create a prepared Session with selected fixed file/artifact/project inputs.
+    CreateWithInputs {
+        workspace_id: String,
+        /// Repeat a JSON source object with kind, source ID/version and target_path.
+        #[arg(long = "input")]
+        inputs: Vec<String>,
+    },
+    Files {
+        workspace_id: String,
+        #[command(subcommand)]
+        command: WorkspaceFileCommand,
+    },
     Inspect {
         session_id: String,
         #[arg(long, default_value_t = 0)]
@@ -61,6 +73,27 @@ pub enum SessionCommand {
     Skills {
         #[command(subcommand)]
         command: SessionSkillsCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WorkspaceFileCommand {
+    List,
+    Upload {
+        path: std::path::PathBuf,
+        #[arg(long)]
+        logical_path: String,
+        #[arg(long)]
+        expected_version: Option<u64>,
+    },
+    Download {
+        file_id: String,
+        version: u64,
+        destination: std::path::PathBuf,
+    },
+    DownloadArtifact {
+        artifact_id: String,
+        destination: std::path::PathBuf,
     },
 }
 

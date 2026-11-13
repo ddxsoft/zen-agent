@@ -1,6 +1,6 @@
 # v0.23.0 M2 Workspace 运维记录
 
-本记录随实施补全。当前仅记录 T1 文件接口；Session 容器、工具交付、客户端命令和 Git 发布未完成，不能用于声明 M2 出口已通过。
+T1/T2/T3/T6 已完成，M2a 无 Git 闭环已验。可选 Git 和生产切换尚未完成，不能声明 M2 全部完成。
 
 ## T1 文件入口
 
@@ -39,8 +39,51 @@ HTTP 接口使用当前用户自己的 Workspace ID，每次请求均提供 `Aut
 
 ## 待补全与未验
 
-T2 过渡开发配置：`ZEN_AGENT_SESSION_CONTAINERS=1` 使用已有 sandbox.docker 的固定 CLI、本地 endpoint、镜像身份 manifest 和 profile_dir/sandbox-runtime 私有控制目录。固定 worker 为 `65532:65532`；Linux 控制面账户须能将副本组设为 GID 65532（同组或具备受控部署权限），不能改成 world-writable。缺配置、身份校验失败或 Docker 不可用时准备失败，不生成 Ready。该开关目前只用于 T2/T3 开发验收，全部工具接线与 M2a 出口完成前不作为生产切换。
+M2 过渡开发配置：`ZEN_AGENT_SESSION_CONTAINERS=1` 使用已有 sandbox.docker 的固定 CLI、本地 endpoint、镜像身份 manifest 和 profile_dir/sandbox-runtime 私有控制目录。固定 worker 为 `65532:65532`；Linux 控制面账户须能将副本组设为 GID 65532（同组或具备受控部署权限），不能改成 world-writable。缺配置、身份校验失败或 Docker 不可用时准备失败，不生成 Ready。该开关目前用于 M2 开发验收，生产切换由 T7 收尾。
 
 所选输入冻结后，重复准备不再复制；副本保存在 M1 授权根的 workspace/files，输出目录为 workspace/outputs。空闲维护复用服务已有 tick；30 分钟无运行任务/待审批后停止。7 天后仅清理已准备且内容仍等于固定输入、没有未交付输出的副本；未知内容保留，标 needs_attention。固定输入、保留版本与上传预留同时计入私有额度。持久文件目录不随 Session 副本清理。
 
-T2/T3/T6 的无 Git 上传→容器处理→交付→显式保存→新 Session 复用出口尚未验收。可选 Git 绑定/Once 发布、空闲容器恢复和生产切换也未完成；按实施证据逐项更新，不把文件 API 通过等同于 M2 完成。
+空闲容器停止/恢复已通过 T2/T3 live。T6 的无 Git 闭环已通过真实 HTTP 与 Linux Docker；可选 Git、Once 推送和生产切换尚未完成，以实施证据为准。
+
+## T6 文件交付与客户端
+
+## 文件与 Session
+
+Linux 服务使用已校验的 Docker profile、固定 Session 镜像和 `ZEN_AGENT_SESSION_CONTAINERS=1`。镜像构建及内置扩展见 [Session image](../../../packaging/session/v0.23/README.md)。没有 Docker 或容器身份不符时拒绝执行，不切回宿主。
+
+先通过现有 `zen --endpoint <服务地址> auth login` 登录。同一服务地址的 CLI/TUI/ACP 共用受保护 Zen token；HTTP 下载链接也必须携带该 token。链接不包含 token，也不赋予读取权限。
+
+```text
+zen --endpoint <服务地址> session files <workspace-id> upload ./report.txt --logical-path reports/report.txt
+zen --endpoint <服务地址> session files <workspace-id> list
+zen --endpoint <服务地址> session create-with-inputs <workspace-id> --input '{"kind":"workspace_file","file_id":"<file-id>","version":1,"target_path":"report.txt"}'
+zen --endpoint <服务地址> session files <workspace-id> download <file-id> 1 ./download.txt
+zen --endpoint <服务地址> session files <workspace-id> download-artifact <artifact-id> ./result.pdf
+```
+
+下载目标必须不存在；下载中断时可能保留新建的部分文件，由用户处理后重试，客户端不按路径自动删除可能被其他程序替换的本地文件。上传更新携带 `--expected-version <当前版本>`；省略版本仅可创建新路径。输入必须显式选择固定版本；还支持 `artifact`（artifact_id）和 `project_document`（project_id/document_id/version），均需 target_path。服务端解析散列，调用方不提供物理路径。准备失败的 Session 不执行工具；恢复同一个 Session 不重新复制输入。
+
+## 交付、保存与项目文档
+
+Agent 的文件、命令、文档 worker、内置 Skill/Plugin 和 stdio MCP 在同一 Session 容器内工作。文档引擎的 Session 调用见镜像说明。
+
+```json
+{"tool":"workspace.deliver_artifact","arguments":{"path":"report/report.pdf"}}
+{"tool":"workspace.save_artifact","arguments":{"source_path":"/workspace/files/report.txt","logical_path":"reports/report.txt"}}
+{"tool":"workspace.save_artifact","arguments":{"artifact_id":"<artifact-id>","logical_path":"reports/result.pdf"}}
+{"tool":"workspace.publish_document","arguments":{"artifact_id":"<artifact-id>","project_id":"<project-id>","document_path":"reports/result.pdf"}}
+```
+
+deliver 的路径相对 `/workspace/outputs`，只接受单个普通文件。链接、硬链接、特殊文件、越界路径、超过配置大小或读取期间被替换的文件拒绝导出。产物复制为不可变字节后返回 artifact_id、sha256、size 和认证下载路径；修改 Session 输出不改变已经交付的产物。
+
+save 的 artifact_id/source_path 恰选一个。保存和项目发布使用现有 Once 审批；审批前冻结产物及目标版本，批准后重查身份/当前项目成员资格及 CAS。更新输入来源可沿用该 Session 选定的 source_version，其他更新须明确 expected_version。冲突返回 `workspace.version_conflict` 和保留产物的下载路径，原文件不覆盖。
+
+项目文档下载使用 `/api/v1/projects/<project-id>/documents/<document-id>/versions/<version>/content`，每次校验当前项目成员资格；私有产物链接仍只属于 owner。撤权后不能继续读取项目文档或消费旧发布审批。
+
+默认单文件 100MiB、私有保留字节 10GiB、项目文档版本 20GiB，可通过 `ZEN_AGENT_WORKSPACE_FILE_BYTES`、`ZEN_AGENT_WORKSPACE_PRIVATE_BYTES`、`ZEN_AGENT_WORKSPACE_PROJECT_BYTES` 调低/配置（单文件不得超过 100MiB）。失败释放预留。软删文件不再列出，已引用固定版本继续保留。
+
+## 恢复与验收状态
+
+空闲 30 分钟停止容器，恢复继续使用原副本。7 天清理仅针对可证明没有任务/审批/改动/待保存内容的临时目录；无法证明时保留并标记 needs_attention。持久文件、产物和项目文档不随 Session 停止删除。
+
+真实执行命令、镜像身份及通过/未验边界以 [实施证据](m2-implementation-evidence.md) 为准。可选 HTTPS Git 绑定、发布和旧链路退役将在 T4/T5/T7 完成后补入本记录。

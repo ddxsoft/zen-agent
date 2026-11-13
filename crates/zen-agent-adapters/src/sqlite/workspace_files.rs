@@ -17,6 +17,8 @@ pub(super) async fn install(pool: &SqlitePool) -> Result<()> {
         "CREATE INDEX IF NOT EXISTS workspace_files_owner ON workspace_files(owner_id,workspace_id,file_id)",
         "CREATE TABLE IF NOT EXISTS workspace_file_references(file_id TEXT NOT NULL,version INTEGER NOT NULL,reference_kind TEXT NOT NULL,reference_id TEXT NOT NULL,PRIMARY KEY(file_id,version,reference_kind,reference_id),FOREIGN KEY(file_id,version) REFERENCES workspace_file_versions(file_id,version))",
         "CREATE TABLE IF NOT EXISTS workspace_artifacts(artifact_id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,workspace_id TEXT NOT NULL,session_id TEXT NOT NULL,blob_id TEXT NOT NULL UNIQUE,sha256 TEXT NOT NULL,size INTEGER NOT NULL CHECK(size>=0),legacy_source TEXT,legacy_id TEXT,legacy_kind TEXT,legacy_page INTEGER,deleted_at INTEGER,UNIQUE(legacy_source,legacy_id,legacy_kind,legacy_page))",
+        "CREATE TABLE IF NOT EXISTS project_documents(document_id TEXT PRIMARY KEY,project_id TEXT NOT NULL,document_path TEXT NOT NULL,current_version INTEGER NOT NULL,UNIQUE(project_id,document_path))",
+        "CREATE TABLE IF NOT EXISTS project_document_versions(document_id TEXT NOT NULL,version INTEGER NOT NULL CHECK(version>0),blob_id TEXT NOT NULL,sha256 TEXT NOT NULL,size INTEGER NOT NULL CHECK(size>=0),publisher_id TEXT NOT NULL,session_id TEXT NOT NULL,PRIMARY KEY(document_id,version))",
     ] { sqlx::query(statement).execute(pool).await?; }
     Ok(())
 }
@@ -44,6 +46,127 @@ fn artifact(row: &SqliteRow) -> Result<WorkspaceArtifact> {
 
 #[async_trait]
 impl WorkspaceFileStorePort for SqliteRuntimeStateStore {
+    async fn commit_workspace_artifact(
+        &self,
+        owner: &UserId,
+        workspace: &WorkspaceId,
+        reservation: &str,
+        file: &WorkspaceArtifact,
+    ) -> Result<WorkspaceArtifact> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM workspace_file_reservations r JOIN team_workspaces w ON w.workspace_id=r.workspace_id AND w.owner_id=r.owner_id JOIN team_users u ON u.user_id=r.owner_id JOIN sessions s ON s.session_id=? AND s.owner_id=r.owner_id AND s.workspace_id=r.workspace_id WHERE r.reservation_id=? AND r.owner_id=? AND r.workspace_id=? AND r.size=? AND w.archived=0 AND u.enabled=1 AND (w.project_id IS NULL OR EXISTS(SELECT 1 FROM team_project_members m JOIN team_projects p ON p.project_id=m.project_id WHERE m.project_id=w.project_id AND m.user_id=w.owner_id AND p.enabled=1)))")
+            .bind(file.session_id.0.to_string()).bind(reservation).bind(owner.0.to_string()).bind(&workspace.0).bind(file.size as i64).fetch_one(&mut *tx).await?;
+        ensure!(allowed, "workspace.reservation_invalid");
+        sqlx::query("INSERT INTO workspace_artifacts(artifact_id,owner_id,workspace_id,session_id,blob_id,sha256,size) VALUES(?,?,?,?,?,?,?)")
+            .bind(&file.artifact_id).bind(owner.0.to_string()).bind(&workspace.0).bind(file.session_id.0.to_string()).bind(&file.blob_id).bind(&file.sha256).bind(file.size as i64).execute(&mut *tx).await?;
+        sqlx::query(
+            "DELETE FROM workspace_file_reservations WHERE reservation_id=? AND owner_id=?",
+        )
+        .bind(reservation)
+        .bind(owner.0.to_string())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(file.clone())
+    }
+
+    async fn publish_project_document(
+        &self,
+        owner: &UserId,
+        session: &SessionId,
+        file: &WorkspaceArtifact,
+        project: &zen_agent_domain::ProjectId,
+        path: &str,
+        expected: Option<u64>,
+        limits: WorkspaceFileLimits,
+    ) -> Result<zen_agent_domain::ProjectDocumentVersion> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let uid = owner.0.to_string();
+        let pid = project.0.to_string();
+        // Recheck both the private source and the explicit target at the write boundary.
+        let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM workspace_artifacts a JOIN team_workspaces w ON w.workspace_id=a.workspace_id AND w.owner_id=a.owner_id JOIN team_users u ON u.user_id=a.owner_id JOIN sessions s ON s.session_id=? AND s.owner_id=a.owner_id JOIN team_workspaces sw ON sw.workspace_id=s.workspace_id AND sw.owner_id=s.owner_id WHERE a.artifact_id=? AND a.owner_id=? AND a.sha256=? AND a.blob_id=? AND a.size=? AND a.deleted_at IS NULL AND u.enabled=1 AND w.archived=0 AND sw.archived=0 AND (w.project_id IS NULL OR EXISTS(SELECT 1 FROM team_project_members m JOIN team_projects p ON p.project_id=m.project_id WHERE m.project_id=w.project_id AND m.user_id=a.owner_id AND p.enabled=1)) AND (sw.project_id IS NULL OR EXISTS(SELECT 1 FROM team_project_members m JOIN team_projects p ON p.project_id=m.project_id WHERE m.project_id=sw.project_id AND m.user_id=a.owner_id AND p.enabled=1)) AND EXISTS(SELECT 1 FROM team_project_members m JOIN team_projects p ON p.project_id=m.project_id WHERE m.project_id=? AND m.user_id=a.owner_id AND p.enabled=1))")
+            .bind(session.0.to_string()).bind(&file.artifact_id).bind(&uid).bind(&file.sha256).bind(&file.blob_id).bind(file.size as i64).bind(&pid).fetch_one(&mut *tx).await?;
+        ensure!(allowed, "workspace.not_found");
+        let used: i64 = sqlx::query_scalar("SELECT coalesce(sum(v.size),0) FROM project_document_versions v JOIN project_documents d ON d.document_id=v.document_id WHERE d.project_id=?").bind(&pid).fetch_one(&mut *tx).await?;
+        ensure!(
+            file.size <= limits.file_bytes
+                && (used as u64)
+                    .checked_add(file.size)
+                    .is_some_and(|n| n <= limits.project_bytes),
+            "workspace.quota_exceeded"
+        );
+        let current = sqlx::query("SELECT document_id,current_version FROM project_documents WHERE project_id=? AND document_path=?").bind(&pid).bind(path).fetch_optional(&mut *tx).await?;
+        let (id, version) = if let Some(row) = current {
+            let current = row.try_get::<i64, _>("current_version")? as u64;
+            ensure!(
+                expected == Some(current) && current < i64::MAX as u64,
+                "workspace.version_conflict"
+            );
+            (row.try_get::<String, _>("document_id")?, current + 1)
+        } else {
+            ensure!(expected.is_none(), "workspace.version_conflict");
+            let id = uuid::Uuid::new_v4().to_string();
+            sqlx::query("INSERT INTO project_documents VALUES(?,?,?,1)")
+                .bind(&id)
+                .bind(&pid)
+                .bind(path)
+                .execute(&mut *tx)
+                .await?;
+            (id, 1)
+        };
+        sqlx::query("INSERT INTO project_document_versions VALUES(?,?,?,?,?,?,?)")
+            .bind(&id)
+            .bind(version as i64)
+            .bind(&file.blob_id)
+            .bind(&file.sha256)
+            .bind(file.size as i64)
+            .bind(&uid)
+            .bind(session.0.to_string())
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE project_documents SET current_version=? WHERE document_id=?")
+            .bind(version as i64)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(zen_agent_domain::ProjectDocumentVersion {
+            document_id: id,
+            project_id: *project,
+            document_path: path.into(),
+            version,
+            sha256: file.sha256.clone(),
+            size: file.size,
+            blob_id: file.blob_id.clone(),
+        })
+    }
+
+    async fn get_project_document(
+        &self,
+        reader: &UserId,
+        project: &zen_agent_domain::ProjectId,
+        document: &str,
+        version: u64,
+    ) -> Result<Option<zen_agent_domain::ProjectDocumentVersion>> {
+        ensure!(
+            version > 0 && version <= i64::MAX as u64,
+            "workspace.version_invalid"
+        );
+        let row = sqlx::query("SELECT d.document_id,d.document_path,v.* FROM project_documents d JOIN project_document_versions v ON v.document_id=d.document_id JOIN team_projects p ON p.project_id=d.project_id JOIN team_project_members m ON m.project_id=p.project_id JOIN team_users u ON u.user_id=m.user_id WHERE d.project_id=? AND d.document_id=? AND v.version=? AND m.user_id=? AND u.enabled=1 AND p.enabled=1")
+            .bind(project.0.to_string()).bind(document).bind(version as i64).bind(reader.0.to_string()).fetch_optional(&self.pool).await?;
+        row.map(|r| {
+            Ok(zen_agent_domain::ProjectDocumentVersion {
+                document_id: r.try_get("document_id")?,
+                project_id: *project,
+                document_path: r.try_get("document_path")?,
+                version,
+                sha256: r.try_get("sha256")?,
+                size: r.try_get::<i64, _>("size")? as u64,
+                blob_id: r.try_get("blob_id")?,
+            })
+        })
+        .transpose()
+    }
     async fn get_workspace_artifact(
         &self,
         owner: &UserId,
@@ -61,7 +184,7 @@ impl WorkspaceFileStorePort for SqliteRuntimeStateStore {
         // extra versions is preferable to losing a selected snapshot during recovery.
         sqlx::query("DELETE FROM workspace_file_versions WHERE file_id IN (SELECT f.file_id FROM workspace_files f WHERE f.deleted_at IS NOT NULL AND f.deleted_at<=unixepoch()-30*86400 AND NOT EXISTS(SELECT 1 FROM workspace_file_references r WHERE r.file_id=f.file_id))").execute(&mut *tx).await?;
         sqlx::query("DELETE FROM workspace_files WHERE deleted_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM workspace_file_versions v WHERE v.file_id=workspace_files.file_id)").execute(&mut *tx).await?;
-        let blobs = sqlx::query_scalar("SELECT blob_id FROM workspace_file_versions UNION SELECT blob_id FROM workspace_artifacts").fetch_all(&mut *tx).await?;
+        let blobs = sqlx::query_scalar("SELECT blob_id FROM workspace_file_versions UNION SELECT blob_id FROM workspace_artifacts UNION SELECT blob_id FROM project_document_versions").fetch_all(&mut *tx).await?;
         tx.commit().await?;
         Ok(blobs)
     }

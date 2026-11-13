@@ -19,7 +19,7 @@ mod profile;
 mod provider;
 mod registry;
 mod scheduler;
-mod session;
+pub(crate) mod session;
 pub mod skill_usage;
 mod skills;
 mod sources;

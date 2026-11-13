@@ -246,7 +246,7 @@ mod linux {
     async fn agent_tools_use_session_container() -> Result<()> {
         let scope = std::env::var("ZEN_AGENT_SESSION_LIVE_SCOPE").unwrap_or_else(|_| "all".into());
         ensure!(
-            matches!(scope.as_str(), "all" | "stdio"),
+            matches!(scope.as_str(), "all" | "stdio" | "delivery"),
             "invalid live scope"
         );
         eprintln!("M2_LIVE scope={scope}");
@@ -352,6 +352,46 @@ mod linux {
             let pdf=files.execute_session_command(&actor,&session.session_id,SessionCommand{argv:vec!["/usr/local/bin/python3".into(),"-I".into(),"-c".into(),"from pathlib import Path; assert Path('outputs/report/report.pdf').read_bytes().startswith(b'%PDF-')".into()],cwd:"/workspace".into(),stdin:Vec::new(),timeout_secs:15,max_output_bytes:1024},Default::default()).await?;
             ensure!(pdf.exit_code==0,"document worker did not render inside Session");
             eprintln!("M2_LIVE document_worker=passed");
+            }
+            if scope=="all" || scope=="delivery" {
+                if scope=="delivery" {
+                    approved_tool(&app,&store,&authority,&actor,&session.session_id,"tool:native.shell.run {\"command\":\"/opt/document/worker --session files/report.json outputs/report\"}").await?;
+                }
+                let delivered=tool(&app,&store,&actor,&session.session_id,"tool:workspace.deliver_artifact {\"path\":\"report/report.pdf\"}").await?;
+                let raw=output(&store,&delivered).await?;
+                ensure!(delivered.lifecycle_state==zen_agent_domain::TaskLifecycleState::Completed,"deliver failed: {raw}");
+                let value:serde_json::Value=serde_json::from_str(&raw)?;
+                let artifact=value["artifact"]["artifact_id"].as_str().context("delivered artifact ID")?;
+                ensure!(value["download_url"].as_str().is_some_and(|s|s.starts_with("/api/v1/artifacts/")),"authenticated artifact URL missing");
+                let pdf=files.read_artifact(&actor,artifact).await?;
+                ensure!(pdf.starts_with(b"%PDF-"),"delivered document is not PDF");
+                let run=|script:&str|SessionCommand{argv:vec!["/usr/local/bin/python3".into(),"-I".into(),"-c".into(),script.into()],cwd:"/workspace".into(),stdin:Vec::new(),timeout_secs:15,max_output_bytes:65536};
+                let created=files.execute_session_command(&actor,&session.session_id,run(include_str!("fixtures/session_programs/export-check.py")),Default::default()).await?;
+                ensure!(created.exit_code==0 && created.stdout==b"M2_EXPORT_GUARDS_PASS\n","export boundaries failed: {}",String::from_utf8_lossy(&created.stderr));
+                ensure!(files.read_artifact(&actor,artifact).await?==pdf,"artifact changed with source");
+                approved_tool(&app,&store,&authority,&actor,&session.session_id,"tool:workspace.save_artifact {\"source_path\":\"/workspace/files/input.txt\",\"logical_path\":\"input.txt\"}").await?;
+                let saved=files.list_files(&actor,&workspace.workspace_id).await?.into_iter().find(|f|f.logical_path=="input.txt").context("saved file")?;
+                ensure!(saved.version==2,"selected source version was not used for save");
+                files.stop_session_container(&actor,&session.session_id).await?;
+                let reopened=WorkspaceService::new(store.clone(),temp.path().join("users"))?.with_session_containers(containers.clone());
+                reopened.recover_file_storage().await?;
+                ensure!(reopened.read_artifact(&actor,artifact).await?==pdf,"restart lost artifact");
+                let next=reopened.create_session(&actor,None,None).await?;
+                let next_spec=reopened.authorized_container_spec(&actor,&next.session_id).await?;
+                let next_name=name.replace(&session.session_id.0.simple().to_string(),&next.session_id.0.simple().to_string());
+                let reused=async {
+                    reopened.prepare_session(&actor,&next.session_id,&[SessionInput::WorkspaceFile {file_id:saved.file_id,version:saved.version,sha256:saved.sha256,target_path:"again.txt".into()},SessionInput::Artifact {artifact_id:artifact.into(),sha256:format!("{:x}",Sha256::digest(&pdf)),target_path:"report.pdf".into()}]).await?;
+                    let checked=reopened.execute_session_command(&actor,&next.session_id,run("from pathlib import Path; assert Path('files/again.txt').read_bytes()==b'saved'; assert Path('files/report.pdf').read_bytes().startswith(b'%PDF-')"),Default::default()).await?;
+                    ensure!(checked.exit_code==0,"new Session did not reuse saved fixed bytes");
+                    Ok::<_,anyhow::Error>(())
+                }.await;
+                if containers.stop(&next_spec).await.is_ok() { let _=docker(&profile,&policy.root,&["rm",&next_name]).await; }
+                reused?;
+                eprintln!("M2_SESSION_DELIVERY_PASS pdf=true immutable=true links_hardlinks_fifo_oversize_replacement_rejected=true save_once=true restart_reuse=true git=false");
+                if scope=="delivery" { return Ok(()); }
+                files.prepare_session(&actor,&session.session_id,&[]).await?;
+                let reset=files.execute_session_command(&actor,&session.session_id,run("from pathlib import Path; Path('files/input.txt').write_bytes(b'original')"),Default::default()).await?;
+                ensure!(reset.exit_code==0,"reset lifecycle fixture input failed");
             }
             approved_tool(&app,&store,&authority,&actor,&session.session_id,"tool:mcp.session.__connect {}").await?;
             for count in [1,2] {

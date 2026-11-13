@@ -111,6 +111,45 @@ impl CompositeToolRegistry {
     }
 }
 
+fn workspace_delivery_tools() -> ToolRegistrySource {
+    let entries = [
+        ("workspace.deliver_artifact", "Deliver a single file from outputs as an immutable private artifact with an authenticated download link.",
+            serde_json::json!({"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"}}}), false),
+        ("workspace.save_artifact", "Explicitly save one artifact_id or /workspace/files|outputs source_path as a persistent file version. A conflict retains a downloadable artifact.",
+            serde_json::json!({"type":"object","additionalProperties":false,"required":["logical_path"],"properties":{"artifact_id":{"type":"string"},"source_path":{"type":"string"},"logical_path":{"type":"string"},"expected_version":{"type":"integer","minimum":1}}}), true),
+        ("workspace.publish_document", "Publish a fixed private artifact to an explicitly selected project document after Once approval. Current membership and expected version are required for updates.",
+            serde_json::json!({"type":"object","additionalProperties":false,"required":["artifact_id","project_id","document_path"],"properties":{"artifact_id":{"type":"string"},"project_id":{"type":"string"},"document_path":{"type":"string"},"expected_version":{"type":"integer","minimum":1}}}), true),
+    ];
+    ToolRegistrySource {
+        source_name: "session_workspace_delivery".into(),
+        tools: entries
+            .into_iter()
+            .map(|(name, description, schema, write)| {
+                ToolSpec::native(
+                    name,
+                    description,
+                    ToolInputSchema::from_json_schema(schema).expect("workspace schema"),
+                )
+                .with_category(ToolCategory::Filesystem)
+                .with_toolset("workspace")
+                .with_permission_level(if write {
+                    ToolPermissionLevel::Write
+                } else {
+                    ToolPermissionLevel::Read
+                })
+                .with_required_sandbox_capabilities(vec![if write {
+                    "workspace_write"
+                } else {
+                    "workspace_read"
+                }
+                .into()])
+                .with_requires_approval_hint(write)
+                .with_max_result_bytes(Some(8192))
+            })
+            .collect(),
+    }
+}
+
 #[async_trait]
 impl ToolRegistryPort for CompositeToolRegistry {
     async fn list_tools(&self, query: ToolSpecQuery) -> Result<Vec<ToolSpec>> {
@@ -553,6 +592,7 @@ impl StaticToolRegistry {
         let mut registry = vec![
             StaticNativeToolRegistry::for_v0_17_m2_with_skill_discovery(enabled).into_source(),
             LegacyCompatToolRegistry::for_v0_5_5_m2().into_source(),
+            workspace_delivery_tools(),
         ];
         for source in sources.iter().filter(|s| s.enabled) {
             if let Some(entry) = local_plugin_executable_registry_source_from_snapshot(source)

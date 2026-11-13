@@ -22,6 +22,8 @@ pub struct WorkspaceService<S> {
 }
 mod command;
 mod session;
+#[path = "workspace_delivery.rs"]
+mod delivery;
 
 impl<S> WorkspaceService<S>
 where

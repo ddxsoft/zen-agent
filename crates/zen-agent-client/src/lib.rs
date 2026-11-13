@@ -31,6 +31,7 @@ pub mod stewardship;
 pub mod task;
 pub mod tui;
 pub mod util;
+pub mod workspace;
 
 pub use approval::*;
 pub use autonomy::*;

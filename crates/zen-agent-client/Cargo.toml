@@ -5,9 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+reqwest = { workspace = true, features = ["stream"] }
 zen-agent-adapters = { path = "../zen-agent-adapters", default-features = false, features = ["protected-secrets"] }
 sha2.workspace = true
-tokio-util.workspace = true
+tokio-util = { workspace = true, features = ["io"] }
 tower.workspace = true
 url.workspace = true
 zen-agent-core = { path = "../zen-agent-core" }
@@ -16,7 +17,7 @@ http.workspace = true
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util"] }
 tonic = { workspace = true, features = ["tls-native-roots"] }
 tracing.workspace = true
 

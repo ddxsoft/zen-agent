@@ -186,9 +186,21 @@ where
                 self.check_actor(actor).await?;
                 Ok((file.size, bytes))
             }
-            // T6 installs project publication and its current-membership reader together.
-            SessionInput::ProjectDocument { .. } => {
-                anyhow::bail!("workspace.project_document_unavailable")
+            SessionInput::ProjectDocument {
+                project_id,
+                document_id,
+                version,
+                sha256,
+                ..
+            } => {
+                let file = self
+                    .project_document_version(actor, project_id, document_id, *version)
+                    .await?;
+                ensure!(&file.sha256 == sha256, "session.input_hash_mismatch");
+                let bytes = self
+                    .read_project_document(actor, project_id, document_id, *version)
+                    .await?;
+                Ok((file.size, bytes))
             }
         }
     }

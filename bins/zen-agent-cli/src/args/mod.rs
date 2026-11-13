@@ -31,7 +31,7 @@ pub use call::CallArgs;
 pub use chat::{AskArgs, ChatArgs};
 pub use config::{ConfigCommand, ConfigModelCommand, ProviderCommand};
 pub use ops::{ApprovalCommand, ApprovalScopeArg, OpsCommand};
-pub use root::{into_canonical, CanonicalCommand, SessionCommand, TaskCommand};
+pub use root::{into_canonical, CanonicalCommand, SessionCommand, TaskCommand, WorkspaceFileCommand};
 pub use skills::SkillCommand;
 
 #[derive(Debug, Parser)]

@@ -92,6 +92,18 @@ impl SessionWorkspaceStorePort for SqliteRuntimeStateStore {
                 ensure!(valid, "workspace.not_found");
                 sqlx::query("INSERT OR IGNORE INTO workspace_file_references(file_id,version,reference_kind,reference_id) VALUES(?,?,'session',?)").bind(file_id).bind(*version as i64).bind(&id).execute(&mut *tx).await?;
             }
+            if let SessionInput::ProjectDocument {
+                project_id,
+                document_id,
+                version,
+                sha256,
+                ..
+            } = &input.input
+            {
+                let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM project_documents d JOIN project_document_versions v ON v.document_id=d.document_id JOIN team_projects p ON p.project_id=d.project_id JOIN team_project_members m ON m.project_id=p.project_id WHERE d.project_id=? AND d.document_id=? AND v.version=? AND v.sha256=? AND v.size=? AND m.user_id=? AND p.enabled=1)")
+                    .bind(project_id.0.to_string()).bind(document_id).bind(*version as i64).bind(sha256).bind(input.size as i64).bind(&uid).fetch_one(&mut *tx).await?;
+                ensure!(valid, "workspace.not_found");
+            }
             sqlx::query("INSERT INTO session_input_snapshots(session_id,input_index,input_json,size) VALUES(?,?,?,?)").bind(&id).bind(index as i64).bind(serde_json::to_string(&input.input)?).bind(input.size as i64).execute(&mut *tx).await?;
         }
         tx.commit().await?;

@@ -177,6 +177,9 @@ async fn request(
     if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
     }
+    if method == "POST" && path.ends_with("/sessions") {
+        request = request.header("content-type", "application/json");
+    }
     app.clone()
         .oneshot(request.body(Body::from(bytes)).unwrap())
         .await
@@ -191,7 +194,9 @@ async fn workspace_http_is_authenticated_owned_and_versioned() -> Result<()> {
     let auth = Arc::new(
         TeamAuthService::new(store.clone(), store.clone(), Some(Arc::new(Provider))).await?,
     );
-    let service = WorkspaceService::new(store.clone(), temp.path().join("users"))?;
+    let containers = workspace_containers()?;
+    let service = WorkspaceService::new(store.clone(), temp.path().join("users"))?
+        .with_session_containers(containers.clone());
     let mut tokens = Vec::new();
     let mut workspace_id = String::new();
     let mut actor_a = None;
@@ -251,9 +256,10 @@ async fn workspace_http_is_authenticated_owned_and_versioned() -> Result<()> {
     .await?;
     let access = Arc::new(access);
     let app = zen_agent_service::team_auth::router(
-        zen_agent_service::team_auth::TeamIngress::new(auth, "https://zen.example", None)?
+        zen_agent_service::team_auth::TeamIngress::new(auth.clone(), "https://zen.example", None)?
             .with_resources(store.clone(), access.clone())
-            .with_workspace_files(store.clone(), temp.path().join("users"))?,
+            .with_workspace_files(store.clone(), temp.path().join("users"))?
+            .with_session_containers(containers.clone())?,
     );
     let legacy_path = format!(
         "/api/v1/team/document_exports/{}/pdf",
@@ -308,6 +314,66 @@ async fn workspace_http_is_authenticated_owned_and_versioned() -> Result<()> {
     assert!(meta.get("blob_id").is_none());
     let file = meta["file_id"].as_str().unwrap();
     let content = format!("{path}/{file}/versions/1/content");
+    let selected=serde_json::json!({"inputs":[{"kind":"workspace_file","file_id":file,"version":1,"target_path":"report.bin"}]}).to_string().into_bytes();
+    let sessions = format!("/api/v1/workspaces/{workspace_id}/sessions");
+    assert_eq!(
+        request(&app, "POST", &sessions, Some(&tokens[1]), selected.clone())
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let created = request(&app, "POST", &sessions, Some(&tokens[0]), selected).await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created: serde_json::Value =
+        serde_json::from_slice(&to_bytes(created.into_body(), 65536).await?)?;
+    let sid = zen_agent_domain::SessionId(uuid::Uuid::parse_str(
+        created["session_id"].as_str().unwrap(),
+    )?);
+    use zen_agent_ports::SessionStorePort;
+    let record = store
+        .get_session_for_owner(&actor_a.as_ref().unwrap().user_id(), &sid)
+        .await?
+        .unwrap();
+    assert_eq!(
+        std::fs::read(record.authorization_root.join("workspace/files/report.bin"))?,
+        bytes
+    );
+    if std::env::var_os("ZEN_AGENT_SESSION_DOCKER_PROFILE").is_some() {
+        let processed=service.execute_session_command(actor_a.as_ref().unwrap(),&sid,zen_agent_ports::SessionCommand {
+            argv:vec!["/usr/local/bin/python3".into(),"-I".into(),"-c".into(),"from pathlib import Path; assert Path('files/report.bin').read_bytes()==bytes([42])*16384; Path('outputs/delivered.bin').write_bytes(b'result')".into()],
+            cwd:"/workspace".into(),stdin:vec![],timeout_secs:15,max_output_bytes:4096,
+        },Default::default()).await?;
+        assert_eq!(processed.exit_code, 0);
+    } else {
+        std::fs::write(
+            record
+                .authorization_root
+                .join("workspace/outputs/delivered.bin"),
+            b"result",
+        )?;
+    }
+    let artifact = service
+        .deliver_artifact(actor_a.as_ref().unwrap(), &sid, "delivered.bin")
+        .await?;
+    let artifact_path = format!("/api/v1/artifacts/{}/content", artifact.artifact_id);
+    assert_eq!(
+        request(&app, "GET", &artifact_path, None, vec![])
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        request(&app, "GET", &artifact_path, Some(&tokens[1]), vec![])
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let delivered = request(&app, "GET", &artifact_path, Some(&tokens[0]), vec![]).await;
+    assert_eq!(delivered.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(delivered.into_body(), 65536).await?.as_ref(),
+        b"result"
+    );
     let response = request(&app, "GET", &content, Some(&tokens[0]), vec![]).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
@@ -332,6 +398,67 @@ async fn workspace_http_is_authenticated_owned_and_versioned() -> Result<()> {
         .status(),
         StatusCode::CONFLICT
     );
+    // Same API through a real socket and the shared streaming client, including create_new downloads.
+    use sha2::{Digest, Sha256};
+    use zen_agent_adapters::{InMemoryProtectedSecretBackend, ProtectedSecretBackend};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let endpoint = format!("http://{address}");
+    let network = zen_agent_service::team_auth::router(
+        zen_agent_service::team_auth::TeamIngress::new(auth, &format!("https://{address}"), None)?
+            .with_workspace_files(store.clone(), temp.path().join("users"))?
+            .with_session_containers(containers.clone())?,
+    );
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, network)
+            .with_graceful_shutdown(async {
+                let _ = stopped.await;
+            })
+            .await
+    });
+    let backend = InMemoryProtectedSecretBackend::default();
+    backend
+        .set_secret(
+            &format!("team-api:v1:{:x}", Sha256::digest(endpoint.as_bytes())),
+            &tokens[0],
+        )
+        .await?;
+    let client = zen_agent_client::workspace::WorkspaceClient::with_backend(endpoint, backend)?;
+    let source = temp.path().join("upload.bin");
+    std::fs::write(&source, &bytes)?;
+    let uploaded = client
+        .upload(&workspace_id, &source, "client.bin", None)
+        .await?;
+    assert!(client.list(&workspace_id).await?.as_array().unwrap().len() >= 2);
+    let destination = temp.path().join("download.bin");
+    client
+        .download_file(
+            &workspace_id,
+            uploaded["file_id"].as_str().unwrap(),
+            1,
+            &destination,
+        )
+        .await?;
+    assert_eq!(std::fs::read(&destination)?, bytes);
+    assert!(client
+        .download_artifact(&artifact.artifact_id, &destination)
+        .await
+        .is_err());
+    assert_eq!(std::fs::read(&destination)?, bytes);
+    let artifact_destination = temp.path().join("artifact.bin");
+    client
+        .download_artifact(&artifact.artifact_id, &artifact_destination)
+        .await?;
+    assert_eq!(std::fs::read(&artifact_destination)?, b"result");
+    let created=client.create_session(&workspace_id,serde_json::json!([{"kind":"artifact","artifact_id":artifact.artifact_id,"target_path":"result.bin"}])).await?;
+    let next_sid = zen_agent_domain::SessionId(uuid::Uuid::parse_str(
+        created["session_id"].as_str().unwrap(),
+    )?);
+    let _ = stop.send(());
+    server.await??;
+    cleanup_live_container(&service, actor_a.as_ref().unwrap(), &sid).await?;
+    cleanup_live_container(&service, actor_a.as_ref().unwrap(), &next_sid).await?;
     assert_eq!(
         request(
             &app,
@@ -344,5 +471,62 @@ async fn workspace_http_is_authenticated_owned_and_versioned() -> Result<()> {
         .status(),
         StatusCode::NO_CONTENT
     );
+    Ok(())
+}
+
+fn workspace_containers() -> Result<Arc<dyn zen_agent_ports::SessionContainerPort>> {
+    #[cfg(target_os = "linux")]
+    if let Some(path) = std::env::var_os("ZEN_AGENT_SESSION_DOCKER_PROFILE") {
+        let path = std::path::PathBuf::from(path);
+        let profile: zen_agent_core::DockerSandboxProfileConfig =
+            serde_json::from_slice(&std::fs::read(&path)?)?;
+        let policy =
+            zen_agent_adapters::inspect_docker_service_root_policy(path.parent().unwrap())?;
+        return Ok(Arc::new(zen_agent_adapters::DockerSessionContainers::new(
+            profile,
+            policy,
+            Arc::new(zen_agent_adapters::ProcessDockerCliTransport),
+        )?));
+    }
+    Ok(Arc::new(session_workspace::FakeContainer::default()))
+}
+
+async fn cleanup_live_container(
+    service: &WorkspaceService<SqliteRuntimeStateStore>,
+    actor: &ActorContext,
+    session: &zen_agent_domain::SessionId,
+) -> Result<()> {
+    service.stop_session_container(actor, session).await?;
+    #[cfg(target_os = "linux")]
+    if let Some(path) = std::env::var_os("ZEN_AGENT_SESSION_DOCKER_PROFILE") {
+        use sha2::{Digest, Sha256};
+        let path = std::path::PathBuf::from(path);
+        let profile: zen_agent_core::DockerSandboxProfileConfig =
+            serde_json::from_slice(&std::fs::read(&path)?)?;
+        let policy =
+            zen_agent_adapters::inspect_docker_service_root_policy(path.parent().unwrap())?;
+        let name = format!(
+            "zen-session-{}-{}",
+            &format!(
+                "{:x}",
+                Sha256::digest(policy.root.to_string_lossy().as_bytes())
+            )[..12],
+            session.0.simple()
+        );
+        let status = tokio::process::Command::new(&profile.control.cli_path)
+            .env_clear()
+            .args([
+                "--host",
+                &profile.control.endpoint,
+                "--config",
+                &policy.root.join("docker-control-config").to_string_lossy(),
+                "rm",
+                &name,
+            ])
+            .status()
+            .await?;
+        anyhow::ensure!(status.success(), "live HTTP container cleanup failed");
+    }
+    let _ = (service, actor, session);
     Ok(())
 }

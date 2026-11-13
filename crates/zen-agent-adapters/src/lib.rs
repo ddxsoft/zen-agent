@@ -59,6 +59,8 @@ mod sandbox;
 #[cfg(feature = "full")]
 pub use sandbox::session_container::DockerSessionContainers;
 #[cfg(feature = "full")]
+pub use sandbox::workspace_export;
+#[cfg(feature = "full")]
 mod tools;
 #[cfg(feature = "full")]
 mod web;

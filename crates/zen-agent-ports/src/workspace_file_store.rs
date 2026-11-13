@@ -7,6 +7,30 @@ use zen_agent_domain::{
 
 #[async_trait]
 pub trait WorkspaceFileStorePort: Send + Sync {
+    async fn commit_workspace_artifact(
+        &self,
+        owner: &UserId,
+        workspace: &WorkspaceId,
+        reservation: &str,
+        artifact: &WorkspaceArtifact,
+    ) -> Result<WorkspaceArtifact>;
+    async fn publish_project_document(
+        &self,
+        owner: &UserId,
+        session: &zen_agent_domain::SessionId,
+        artifact: &WorkspaceArtifact,
+        project: &zen_agent_domain::ProjectId,
+        path: &str,
+        expected: Option<u64>,
+        limits: WorkspaceFileLimits,
+    ) -> Result<zen_agent_domain::ProjectDocumentVersion>;
+    async fn get_project_document(
+        &self,
+        reader: &UserId,
+        project: &zen_agent_domain::ProjectId,
+        document: &str,
+        version: u64,
+    ) -> Result<Option<zen_agent_domain::ProjectDocumentVersion>>;
     async fn get_workspace_artifact(
         &self,
         owner: &UserId,

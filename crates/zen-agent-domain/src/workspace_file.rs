@@ -27,6 +27,43 @@ pub struct WorkspaceArtifact {
     pub blob_id: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceSaveInput {
+    pub artifact_id: Option<String>,
+    pub source_path: Option<String>,
+    pub logical_path: String,
+    pub expected_version: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkspaceSaveOutcome {
+    pub artifact: WorkspaceArtifact,
+    pub file: Option<WorkspaceFileVersion>,
+    pub conflict: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspacePublishInput {
+    pub artifact_id: String,
+    pub project_id: crate::ProjectId,
+    pub document_path: String,
+    pub expected_version: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectDocumentVersion {
+    pub document_id: String,
+    pub project_id: crate::ProjectId,
+    pub document_path: String,
+    pub version: u64,
+    pub sha256: String,
+    pub size: u64,
+    #[serde(skip)]
+    pub blob_id: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct LegacyWorkspaceFile {
     pub source_id: String,

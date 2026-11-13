@@ -48,21 +48,28 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
             "native.echo" => {
                 PolicyDecision::allow(&request.tool_name, "native high-frequency tool")
             }
-            "native.fs.read" | "native.fs.list" | "native.fs.glob" | "native.fs.grep"
-            | "native.git.status" | "native.git.log" | "native.git.diff" | "native.git.show" => {
-                PolicyDecision::allow_with_sandbox(
-                    &request.tool_name,
-                    "workspace readonly context",
-                    "WORKSPACE_READ",
-                )
-            }
-            "native.fs.write" | "native.fs.edit" | "native.fs.patch" => {
-                PolicyDecision::require_approval_with_sandbox(
-                    &request.tool_name,
-                    "workspace file mutation",
-                    "WORKSPACE_WRITE",
-                )
-            }
+            "workspace.deliver_artifact"
+            | "native.fs.read"
+            | "native.fs.list"
+            | "native.fs.glob"
+            | "native.fs.grep"
+            | "native.git.status"
+            | "native.git.log"
+            | "native.git.diff"
+            | "native.git.show" => PolicyDecision::allow_with_sandbox(
+                &request.tool_name,
+                "workspace readonly context",
+                "WORKSPACE_READ",
+            ),
+            "workspace.save_artifact"
+            | "workspace.publish_document"
+            | "native.fs.write"
+            | "native.fs.edit"
+            | "native.fs.patch" => PolicyDecision::require_approval_with_sandbox(
+                &request.tool_name,
+                "workspace file mutation",
+                "WORKSPACE_WRITE",
+            ),
             "native.shell.run" => PolicyDecision::require_approval_with_sandbox(
                 &request.tool_name,
                 "workspace shell command",

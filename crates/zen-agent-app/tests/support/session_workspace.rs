@@ -31,9 +31,37 @@ impl SessionContainerPort for FakeContainer {
     }
     async fn exec(
         &self,
-        _: &SessionContainerSpec,
-        _: SessionCommand,
+        spec: &SessionContainerSpec,
+        command: SessionCommand,
     ) -> Result<SessionCommandOutput> {
+        if command
+            .argv
+            .get(1)
+            .is_some_and(|s| s == "--export-info" || s == "--export")
+        {
+            use sha2::{Digest, Sha256};
+            let path = &command.argv[2];
+            zen_agent_adapters::workspace_export::validate_export_path(path)?;
+            let bytes = std::fs::read(spec.workspace_path.join(path))?;
+            let fingerprint = format!("{:x}", Sha256::digest(&bytes));
+            let stdout = if command.argv[1] == "--export-info" {
+                serde_json::to_vec(&zen_agent_adapters::workspace_export::WorkspaceExportInfo {
+                    size: bytes.len() as u64,
+                    fingerprint,
+                })?
+            } else {
+                anyhow::ensure!(
+                    command.argv[3] == fingerprint,
+                    "workspace.export_source_changed"
+                );
+                bytes
+            };
+            return Ok(SessionCommandOutput {
+                exit_code: 0,
+                stdout,
+                stderr: vec![],
+            });
+        }
         bail!("not used")
     }
     async fn stop(&self, _: &SessionContainerSpec) -> Result<()> {
@@ -50,7 +78,7 @@ impl SessionContainerPort for FakeContainer {
     }
 }
 
-async fn fixture() -> Result<(
+pub(super) async fn fixture() -> Result<(
     TempDir,
     Arc<SqliteRuntimeStateStore>,
     ActorContext,

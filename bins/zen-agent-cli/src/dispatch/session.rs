@@ -7,6 +7,8 @@ use super::{CommandContext, CommandOutcome, CommandPayload, CommandResult, Dispa
 pub(crate) fn route(command: &SessionCommand) -> DispatchRoute {
     let action = match command {
         SessionCommand::Create => "create",
+        SessionCommand::CreateWithInputs { .. } => "create-with-inputs",
+        SessionCommand::Files { .. } => "files",
         SessionCommand::Inspect { .. } => "inspect",
         SessionCommand::Transcript { .. } => "transcript",
         SessionCommand::Interrupt { .. } => "interrupt",
@@ -29,6 +31,28 @@ pub(crate) async fn dispatch_typed(
     command: SessionCommand,
 ) -> CommandResult {
     match command {
+        SessionCommand::CreateWithInputs {
+            workspace_id,
+            inputs,
+        } => super::rendered_outcome(
+            crate::commands::session::run_workspace_session_command(
+                context.client.endpoint(),
+                &workspace_id,
+                inputs,
+            )
+            .await,
+        ),
+        SessionCommand::Files {
+            workspace_id,
+            command,
+        } => super::rendered_outcome(
+            crate::commands::session::run_workspace_files_command(
+                context.client.endpoint(),
+                &workspace_id,
+                command,
+            )
+            .await,
+        ),
         SessionCommand::Create => {
             let snapshot = crate::client::start_session(context.client.endpoint().to_owned())
                 .await

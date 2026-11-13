@@ -161,6 +161,13 @@ impl TeamAuthClient {
     }
 }
 impl<B: ProtectedSecretBackend> TeamAuthClient<B> {
+    pub(crate) async fn http_token(&self) -> Result<String, ClientError> {
+        match self.backend.get_secret(&self.account).await {
+            Ok(Some(token)) if valid_token(&token) => Ok(token),
+            Ok(_) => Err(failure("UNAUTHENTICATED", LOGIN_HINT)),
+            Err(_) => Err(failure("FAILED_PRECONDITION", STORAGE_HINT)),
+        }
+    }
     pub fn with_backend(endpoint: impl Into<String>, backend: B) -> Result<Self, ClientError> {
         let endpoint = endpoint.into();
         let (account, secure) = scope(&endpoint)?;

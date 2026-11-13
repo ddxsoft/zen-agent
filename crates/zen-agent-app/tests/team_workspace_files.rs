@@ -12,6 +12,14 @@ mod workspace_legacy;
 #[path = "support/session_workspace.rs"]
 mod session_workspace;
 
+#[path = "support/workspace_delivery.rs"]
+mod workspace_delivery;
+
+#[tokio::test]
+async fn deliver_save_and_publish_preserve_fixed_bytes() -> Result<()> {
+    workspace_delivery::deliver_save_and_publish_preserve_fixed_bytes().await
+}
+
 #[tokio::test]
 async fn selected_inputs_are_copied_once() -> Result<()> {
     session_workspace::selected_inputs_are_copied_once().await

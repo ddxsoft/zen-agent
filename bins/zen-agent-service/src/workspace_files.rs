@@ -4,7 +4,7 @@ use axum::{
     extract::{Path, Query, Request, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
     Extension, Json, Router,
 };
 use serde::Deserialize;
@@ -48,6 +48,122 @@ pub(crate) fn router() -> Router<TeamIngress> {
             "/api/v1/workspaces/:id/files/:file/versions/:version/content",
             get(content),
         )
+        .route("/api/v1/workspaces/:id/sessions", post(create_session))
+        .route("/api/v1/artifacts/:id/content", get(artifact_content))
+        .route(
+            "/api/v1/projects/:project/documents/:document/versions/:version/content",
+            get(project_content),
+        )
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum SelectedInput {
+    WorkspaceFile {
+        file_id: String,
+        version: u64,
+        target_path: String,
+    },
+    Artifact {
+        artifact_id: String,
+        target_path: String,
+    },
+    ProjectDocument {
+        project_id: zen_agent_domain::ProjectId,
+        document_id: String,
+        version: u64,
+        target_path: String,
+    },
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateSession {
+    #[serde(default)]
+    inputs: Vec<SelectedInput>,
+}
+
+async fn create_session(
+    State(ingress): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path(id): Path<String>,
+    Json(input): Json<CreateSession>,
+) -> Response {
+    use zen_agent_domain::SessionInput;
+    let result=async {
+        anyhow::ensure!(input.inputs.len()<=100,"session.too_many_inputs");
+        let service=service(&ingress)?;
+        let workspace=WorkspaceId(id);
+        // Resolve fixed hashes on the server. The request never supplies byte locations.
+        let mut inputs=Vec::new();
+        for source in input.inputs {
+            inputs.push(match source {
+                SelectedInput::WorkspaceFile {file_id,version,target_path} => {
+                    // Reading authenticates this workspace and fixed version, including retained versions.
+                    let bytes=service.read_file_version(&actor,&workspace,&file_id,version).await?;
+                    use sha2::{Digest,Sha256};
+                    SessionInput::WorkspaceFile {file_id,version,target_path,sha256:format!("{:x}",Sha256::digest(&bytes))}
+                },
+                SelectedInput::Artifact {artifact_id,target_path} => {
+                    let file=service.artifact_metadata(&actor,&artifact_id).await?;
+                    SessionInput::Artifact {artifact_id,target_path,sha256:file.sha256}
+                },
+                SelectedInput::ProjectDocument {project_id,document_id,version,target_path} => {
+                    let file=service.project_document_version(&actor,&project_id,&document_id,version).await?;
+                    SessionInput::ProjectDocument {project_id,document_id,version,target_path,sha256:file.sha256}
+                },
+            });
+        }
+        let session=service.create_session(&actor,Some(&workspace),None).await?;
+        service.prepare_session(&actor,&session.session_id,&inputs).await?;
+        Ok::<_,anyhow::Error>(serde_json::json!({"session_id":session.session_id.0.to_string(),"workspace_id":session.workspace_id,"state":"Ready"}))
+    }.await;
+    match result {
+        Ok(value) => (StatusCode::CREATED, Json(value)).into_response(),
+        Err(e) => error(e),
+    }
+}
+
+fn attachment(bytes: Vec<u8>) -> Response {
+    (
+        [
+            ("content-type", "application/octet-stream"),
+            ("content-disposition", "attachment"),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+async fn artifact_content(
+    State(ingress): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path(id): Path<String>,
+) -> Response {
+    let result = async { service(&ingress)?.read_artifact(&actor, &id).await }.await;
+    match result {
+        Ok(bytes) => attachment(bytes),
+        Err(e) => error(e),
+    }
+}
+async fn project_content(
+    State(ingress): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path((project, document, version)): Path<(uuid::Uuid, String, u64)>,
+) -> Response {
+    let result = async {
+        service(&ingress)?
+            .read_project_document(
+                &actor,
+                &zen_agent_domain::ProjectId(project),
+                &document,
+                version,
+            )
+            .await
+    }
+    .await;
+    match result {
+        Ok(bytes) => attachment(bytes),
+        Err(e) => error(e),
+    }
 }
 fn error(error: anyhow::Error) -> Response {
     let code = error.to_string();

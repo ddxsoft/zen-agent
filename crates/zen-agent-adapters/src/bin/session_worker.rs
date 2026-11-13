@@ -271,6 +271,23 @@ async fn run() -> Result<ToolExecutionResult> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--export-info" | "--export")
+    ) {
+        #[cfg(target_os = "linux")]
+        if (args[0] == "--export-info" && args.len() == 2
+            || args[0] == "--export" && args.len() == 3)
+            && zen_agent_adapters::workspace_export::run_export(
+                &args[1],
+                args.get(2).map(String::as_str),
+            )
+            .is_ok()
+        {
+            return;
+        }
+        std::process::exit(70);
+    }
     if args.first().map(String::as_str) == Some("--stdio-bridge") {
         if args.len() != 2 || !Path::new("/.dockerenv").is_file() {
             std::process::exit(70);

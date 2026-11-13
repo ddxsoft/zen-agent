@@ -104,6 +104,7 @@ pub(super) mod process;
 pub(super) mod session_mcp;
 pub(super) mod session_tools;
 pub(super) mod special_tools;
+pub(super) mod workspace_tools;
 
 use self::outcome::{
     await_tool_execution, build_unknown_or_invisible_tool_result_json,
@@ -456,6 +457,20 @@ impl ToolService {
         } else if self.session_workspace.is_some() && scoped_process_continuation.is_some() {
             (
                 Err(anyhow!("approval.session_binding_required")),
+                Vec::new(),
+            )
+        } else if self.session_workspace.is_some()
+            && workspace_tools::is_workspace_tool(&tool_call.tool_name)
+        {
+            (
+                self.execute_workspace_tool(
+                    &session,
+                    &waiting_task,
+                    &tool_call.tool_name,
+                    &tool_call.input_json,
+                    turn_context.as_ref(),
+                )
+                .await,
                 Vec::new(),
             )
         } else if self.session_workspace.is_some() && session_tools::is_local_program(&tool_spec) {
