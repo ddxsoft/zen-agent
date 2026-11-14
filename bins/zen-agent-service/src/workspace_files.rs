@@ -45,6 +45,10 @@ pub(crate) fn router() -> Router<TeamIngress> {
             get(metadata).delete(delete),
         )
         .route(
+            "/api/v1/workspaces/:id/files/:file/versions",
+            get(versions),
+        )
+        .route(
             "/api/v1/workspaces/:id/files/:file/versions/:version/content",
             get(content),
         )
@@ -303,6 +307,26 @@ async fn metadata(
     .await;
     match result {
         Ok(file) => Json(file).into_response(),
+        Err(e) => error(e),
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VersionsQuery {
+    cursor: Option<u64>,
+    limit: Option<u16>,
+}
+async fn versions(
+    State(ingress): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path((id, file)): Path<(String, String)>,
+    Query(query): Query<VersionsQuery>,
+) -> Response {
+    let result = async {
+        service(&ingress)?.file_versions(&actor, &WorkspaceId(id), &file, query.cursor, usize::from(query.limit.unwrap_or(50))).await
+    }.await;
+    match result {
+        Ok(page) => Json(page).into_response(),
         Err(e) => error(e),
     }
 }

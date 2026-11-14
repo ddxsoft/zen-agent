@@ -48,3 +48,21 @@ M1–M3 后置运行出口、真实备份迁移及 M4 试点均未验，`release
 `node --check bins/zen-agent-service/assets/team/app.js` 及改动空白检查通过。最终同一用例复验 `.dsh-tmp/m4-t22-login-core.log`：exit 0，1 passed/0 failed，0.29 秒，关联编译 2m10s；未重跑 T2.1 或其他历史用例。主工作区自审补正了 revoke 的 204 处理、登录错误提示、退出后的在途响应和审计分页固定时间窗。
 
 尚未提供并连接部署 HTTPS/真实飞书登录环境，浏览器登录→管理→退出实测仍未验，归入 T3.3；源代码/替身入口结果不能替代真实登录。
+
+## T2.3：本人文件与固定版本（编码及核心验证完成，浏览器运行待验）
+
+新增历史元数据 GET `/api/v1/workspaces/:id/files/:file/versions`，默认 50/最多 100，版本号游标。沿原 WorkspaceService 校验本人/当前项目资格，具体存储只读事务内重查 enabled、owner、未归档、当前项目成员及未删除文件，再分页；没有 Admin 私人文件例外。输出 file_id/path/version/sha256/size/created_at，不含 blob 或宿主路径。原版本下载和当前版本列表合同保持。
+
+版本表仅新增 nullable `created_at`，新上传在提交版本时写真实 Unix 秒，历史行保持 NULL；没有用升级时间回填旧版本。原始字节上传已在新用例 RED 阶段成功提交 9000/9001 字节两版本，证明 Request 原始流不受 DefaultBodyLimit 的 8192 字节 JSON extractor 限制；不新增 multipart/base64，不扩大 JSON 全局上限。
+
+工作台提供本人 Workspace 有界选择/创建、可选项目、文件列表/历史、File 原始体上传、下载和显式确认软删除。409 保留 File、刷新版本、要求用户再次确认，不自动覆盖/重试。所选 Session 输入固定 file_id/version/target_path，服务端仍解析 hash；创建完成显示 Session ID，后续用原客户端。Artifact 按已有 ID 下载，保存/分享不新增直写入口。
+
+可选仓库 GET 只投影远端/ref/绑定版本/发布状态，排除 credential_id/owner/秘密/宿主路径。Web 不编辑凭据/绑定；空绑定显示可直接处理文件。CLI 使用通用 JSON 接收该 GET，既有上传/下载版本与 409 映射不受影响，TUI/ACP 没有本次必须改动的共享 DTO。
+
+唯一新增 `team_management_file_versions_are_owned` 复用真实 SQLite/TeamIngress：RED `.dsh-tmp/m4-t23-files-red.log` 为历史入口 403（预期 200），两次大于 8KiB 上传已成功；GREEN `.dsh-tmp/m4-t23-files-core.log` exit 0，1 passed/0 failed，0.37 秒，关联编译 4m38s。覆盖 A 的两版本/分页、B 与另一 Admin 404、当前版本不变、冲突与旧字节下载/软删除，以及仓库 GET 空状态/安全字段。未重跑 T2.1/T2.2。
+
+构建前确认无 Cargo/rustc/link/service-test 运行，仅删除上一轮已结束的 `zen_agent_service-f3662b1054e0c22a.pdb`（640454656 字节），验证绝对路径属于本仓库 target/debug/deps，余量恢复约 1.57GiB。未递归清理、未删除测试程序或依赖。
+
+本机 Node/Python 均未安装 Playwright，不为本项新装框架。真实浏览器文件操作及容器 Session 准备待部署 T3.3，不能以 HTTP fixture 冒充浏览器或真实 Docker 验收。
+
+主工作区自审确认新查询在同一只读事务中校验当前 scope 后分页，仓库 GET 删除敏感标识不修改内部绑定 DTO/执行流程，上传保持原始流限额，固定输入不会随新版本漂移。JS 语法及改动空白检查通过；未发现本次必须同步修改的 CLI/TUI/ACP 合同。

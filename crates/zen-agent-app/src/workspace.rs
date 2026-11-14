@@ -194,6 +194,14 @@ where
             .await
     }
 
+    pub async fn file_versions(
+        &self, actor: &ActorContext, workspace: &WorkspaceId, file: &str,
+        cursor: Option<u64>, limit: usize,
+    ) -> Result<zen_agent_domain::TeamPage<zen_agent_domain::WorkspaceFileVersionSummary>> {
+        self.check_file_workspace(actor, workspace).await?;
+        self.store.workspace_file_versions(&actor.user_id(), workspace, file, cursor, limit).await
+    }
+
     pub async fn read_file_version(
         &self,
         actor: &ActorContext,

@@ -357,3 +357,143 @@ async fn team_management_owned_workspaces() -> Result<()> {
         .all(|w| w["project_id"].is_null()));
     Ok(())
 }
+
+#[tokio::test]
+async fn team_management_file_versions_are_owned() -> Result<()> {
+    let f = Fixture::new().await?;
+    let workspace = f.request(0, "GET", "/api/v1/workspaces", None).await?.1;
+    let id = workspace["default_workspace_id"].as_str().unwrap();
+    let path = format!("/api/v1/workspaces/{id}/files");
+    let repository = format!("/api/v1/workspaces/{id}/repository");
+    assert!(f.request(0, "GET", &repository, None).await?.1.is_null());
+    let binding = zen_agent_domain::RepositoryBinding {
+        binding_id: zen_agent_domain::RepositoryBindingId(uuid::Uuid::new_v4()),
+        owner_id: f.users[0].user_id,
+        workspace_id: zen_agent_domain::WorkspaceId(id.into()),
+        project_id: None,
+        remote_url: "https://git.example/team/repo.git".into(),
+        default_ref: "refs/heads/main".into(),
+        credential_id: "host-only-credential".into(),
+        binding_version: 1,
+        publish_enabled: false,
+    };
+    sqlx::query("INSERT INTO repository_bindings(workspace_id,owner_id,binding_id,binding_version,active,body) VALUES(?,?,?,1,1,?)")
+        .bind(id).bind(f.users[0].user_id.0.to_string()).bind(binding.binding_id.0.to_string())
+        .bind(serde_json::to_string(&binding)?).execute(&f.pool).await?;
+    let visible = f.request(0, "GET", &repository, None).await?.1;
+    assert_eq!(visible["remote_url"], binding.remote_url);
+    assert!(visible.get("credential_id").is_none());
+    assert!(visible.get("owner_id").is_none());
+    // The same raw body contract as browser File fetch; larger than the JSON limit.
+    async fn upload(
+        f: &Fixture,
+        path: &str,
+        expected: Option<u64>,
+        bytes: Vec<u8>,
+    ) -> Result<(StatusCode, Value)> {
+        let uri = format!(
+            "{path}?logical_path=notes.txt{}",
+            expected.map_or(String::new(), |v| format!("&expected_version={v}"))
+        );
+        let response = f
+            .router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("host", "zen.example")
+                    .header("origin", "https://zen.example")
+                    .header("authorization", format!("Bearer {}", f.tokens[0]))
+                    .header("content-length", bytes.len())
+                    .body(Body::from(bytes))?,
+            )
+            .await?;
+        let status = response.status();
+        Ok((
+            status,
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await?)?,
+        ))
+    }
+    let (status, first) = upload(&f, &path, None, vec![b'a'; 9000]).await?;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, second) = upload(&f, &path, Some(1), vec![b'b'; 9001]).await?;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(second["version"], 2);
+    let versions = format!("{path}/{}/versions", first["file_id"].as_str().unwrap());
+    let (status, page) = f
+        .request(0, "GET", &format!("{versions}?limit=1"), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["items"][0]["version"], 1);
+    assert_eq!(page["items"][0]["size"], 9000);
+    assert!(page["items"][0]["created_at"].is_number());
+    assert!(page["items"][0].get("blob_id").is_none());
+    let next = f
+        .request(
+            0,
+            "GET",
+            &format!(
+                "{versions}?cursor={}&limit=1",
+                page["next_cursor"].as_str().unwrap()
+            ),
+            None,
+        )
+        .await?
+        .1;
+    assert_eq!(next["items"][0]["version"], 2);
+    assert!(next["next_cursor"].is_null());
+    for other in [1, 2] {
+        assert_eq!(
+            f.request(other, "GET", &versions, None).await?.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(
+        f.request(0, "GET", &format!("{versions}?limit=101"), None)
+            .await?
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        upload(&f, &path, Some(1), vec![b'c'; 9002]).await?.0,
+        StatusCode::CONFLICT
+    );
+    let current = f.request(0, "GET", &path, None).await?.1;
+    assert_eq!(current[0]["version"], 2);
+    let response = f
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("{versions}/1/content"))
+                .header("host", "zen.example")
+                .header("authorization", format!("Bearer {}", f.tokens[0]))
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(response.into_body(), 20000).await?.as_ref(),
+        vec![b'a'; 9000]
+    );
+    assert_eq!(
+        f.request(
+            0,
+            "DELETE",
+            &format!("{path}/{}", first["file_id"].as_str().unwrap()),
+            None
+        )
+        .await?
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert!(f
+        .request(0, "GET", &path, None)
+        .await?
+        .1
+        .as_array()
+        .unwrap()
+        .is_empty());
+    Ok(())
+}

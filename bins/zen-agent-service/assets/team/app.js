@@ -35,7 +35,7 @@
       const response = await fetch(url, {...options, headers, signal:controller.signal, credentials:'omit', redirect:'error', cache:'no-store'});
       if (generation !== epoch) throw Error('操作已取消');
       if (response.status === 401) { clearLogin('登录已失效，请重新登录'); throw Error('登录已失效'); }
-      if (!response.ok) throw Error(({400:'输入无效或状态已过期',403:'当前身份无权执行此操作',404:'资源不存在或当前不可访问',409:'版本冲突，请刷新后决定是否更新',413:'文件超过大小限制',503:'服务暂不可用，请联系管理员'})[response.status] || `操作失败（${response.status}）`);
+      if (!response.ok) { const error=Error(({400:'输入无效或状态已过期',403:'当前身份无权执行此操作',404:'资源不存在或当前不可访问',409:'版本冲突，请刷新后决定是否更新',413:'文件超过大小或配额限制',503:'服务暂不可用，请联系管理员'})[response.status] || `操作失败（${response.status}）`); error.status=response.status; throw error; }
       // Consume while cancellation and the bounded timeout are still active.
       const value = options.consume ? await options.consume(response) : response.status === 204 ? null : await response.json();
       if (generation !== epoch) throw Error('操作已取消');
@@ -90,7 +90,7 @@
     f.addEventListener('submit', event => { event.preventDefault(); perform(b, () => submit(values)); }); parent.append(f); return f;
   }
   function navigation() {
-    const tabs = [['overview','工作概览']];
+    const tabs = [['overview','工作文件']];
     if (me.org_role === 'admin') tabs.push(['members','成员与项目'],['quotas','用量与配额'],['policy','策略与审计']);
     $('navigation').replaceChildren(...tabs.map(([id, name]) => { const b = button(name, () => show(id)); b.setAttribute('aria-current', page === id ? 'page' : 'false'); return b; }));
   }
@@ -98,16 +98,104 @@
     if (!me || !token) return;
     page = id; const current = ++view, generation = epoch; navigation(); notice();
     const root = el('div'); $('content').replaceChildren(root);
-    $('title').textContent = ({overview:'工作概览',members:'成员与项目',quotas:'用量与配额',policy:'策略与审计'})[id];
+    $('title').textContent = ({overview:'工作文件',members:'成员与项目',quotas:'用量与配额',policy:'策略与审计'})[id];
     try {
       if (id === 'overview') {
-        const p = panel(root, `你好，${me.display_name}`, '当前页面只展示此身份可访问的数据。');
-        table(p, ['身份','组织角色'], [[me.display_name, me.org_role === 'admin' ? '管理员' : '成员']]);
-        p.append(el('p', '工作会话继续使用 CLI、TUI、ACP 或飞书。', 'muted'));
+        await workspaces(root);
       } else if (id === 'members') await members(root);
       else if (id === 'quotas') await quotas(root);
       else if (id === 'policy') await policy(root);
     } catch (error) { if (current === view && generation === epoch && error.name !== 'AbortError') notice(error.message, true); }
+  }
+  async function workspaces(root) {
+    const p=panel(root,'我的 Workspace','文件按本人保存；无需绑定 Git 仓库即可工作。'), detail=el('div');
+    let selected=null;
+    await pager(p,'/api/v1/workspaces',(area,items) => {
+      selected=select(area,'选择 Workspace',items.map(w => [w.workspace_id,`${w.name}${w.is_default ? ' · 默认' : ''}`]));
+      const open=() => { const ws=items.find(w => w.workspace_id===selected.value); return ws ? workspaceFiles(detail,ws) : Promise.resolve(); };
+      area.append(button('打开 Workspace',open,'primary'));
+      // Keep the default choice visible without fetching any other user's workspace.
+      const first=items.find(w => w.is_default) || items[0]; if(first) selected.value=first.workspace_id;
+    });
+    const create=panel(root,'新建 Workspace','项目可选；关联项目需本人仍在该项目中。管理员身份不会扩大私人文件权限。');
+    const projects=el('div'); create.append(projects); let project=null; root.append(detail);
+    await pager(projects,'/api/v1/team/projects',(area,items) => { project=select(area,'关联项目（可选）',[['','无项目'],...items.map(x => [x.project_id,x.name])]); });
+    form(create,'创建',f => ({name:field(f,'Workspace 名称')}),async values => {
+      const ws=await api('/api/v1/workspaces','POST',{name:values.name.value,project_id:project?.value || null});
+      if (!detail.isConnected) return; await workspaceFiles(detail,ws); notice('Workspace 已创建；刷新页面可在列表中选择');
+    });
+    root.append(detail);
+    const artifact=panel(root,'下载已交付 Artifact','输入已有交付记录中的 Artifact ID。保存到 Workspace、分享至项目仍在原客户端操作，并遵循原审批流程。');
+    form(artifact,'下载 Artifact',f => ({id:field(f,'Artifact ID')}),async values => {
+      const id=values.id.value.trim(); if(!id || id.length>256) throw Error('请输入有效的 Artifact ID');
+      await download(`/api/v1/artifacts/${encodeURIComponent(id)}/content`,'artifact.bin');
+    });
+  }
+  async function workspaceFiles(host, ws) {
+    host.replaceChildren(); const root=el('div'); host.append(root);
+    const base=`/api/v1/workspaces/${encodeURIComponent(ws.workspace_id)}`, p=panel(root,ws.name,'当前文件与固定历史版本。删除为软删除，不会从已有会话输入中移除引用。');
+    const filesArea=el('div'), history=el('div'), picked=el('div'), inputs=new Map();
+    let current=[], target, versionNote, conflict=false;
+    const uploadPanel=panel(root,'上传文件','上传更新使用当前版本号。冲突时保留已选择的文件，需再次确认后提交。单文件最多 100MiB，实际配额由服务端校验。');
+    const uploadForm=el('form'); uploadPanel.append(uploadForm);
+    target=select(uploadForm,'上传目标',[['','新文件']]);
+    const logical=field(uploadForm,'逻辑路径（例如 input/notes.txt）'), file=field(uploadForm,'选择文件','file'); file.required=true; logical.required=true;
+    versionNote=el('p','','mono'); uploadForm.append(versionNote);
+    function updateTarget() { const item=current.find(x => x.file_id===target.value); if(item) logical.value=item.logical_path; versionNote.textContent=item ? `更新依据 / v${item.version}` : '新建文件 / 无预期版本'; logical.readOnly=!!item; }
+    target.addEventListener('change',updateTarget);
+    file.addEventListener('change',() => { if (!target.value && !logical.value && file.files[0]) logical.value=file.files[0].name; });
+    const upload=el('button','上传','primary'); upload.type='submit'; uploadForm.append(upload);
+    uploadForm.addEventListener('submit',event => { event.preventDefault(); perform(upload,async () => {
+      const data=file.files[0]; if(!data) throw Error('请选择文件'); if(data.size>100*1024*1024) throw Error('单文件不能超过 100MiB');
+      if(conflict && !confirm('当前版本已经刷新。确认使用新版本号更新此文件？')) return;
+      const item=current.find(x => x.file_id===target.value), q=new URLSearchParams({logical_path:logical.value}); if(item) q.set('expected_version',String(item.version));
+      try {
+        // A File body lets the browser generate Content-Length; never set the forbidden header.
+        await request(`${base}/files?${q}`,{method:'POST',body:data}); if(!root.isConnected) return;
+        file.value=''; conflict=false; await refreshFiles(); notice('文件已上传');
+      } catch(error) {
+        if(error.status===409 && root.isConnected) { conflict=true; await refreshFiles(); notice('版本冲突：已保留待上传文件并刷新版本。请核对目标后再次点击上传并确认。',true); }
+        else throw error;
+      }
+    }); });
+    function renderInputs() {
+      picked.replaceChildren(); table(picked,['文件 / 固定版本','容器内目标路径','操作'],[...inputs.values()].map(item => {
+        const wrap=el('div'), input=field(wrap,'目标路径','text',item.target_path); input.addEventListener('input',() => {item.target_path=input.value;});
+        return [`${item.logical_path} · v${item.version}`,wrap,button('移除',() => { inputs.delete(item.file_id); renderInputs(); })];
+      }));
+    }
+    function choose(item) { inputs.set(item.file_id,{...item,target_path:item.logical_path}); renderInputs(); notice(`已选择 ${item.logical_path} 的固定 v${item.version}`); }
+    async function versions(item) {
+      history.replaceChildren(); const h=panel(history,`${item.logical_path} · 历史版本`,'只展示当前本人可访问的版本元数据。旧版本创建时间可能未记录。');
+      await pager(h,`${base}/files/${encodeURIComponent(item.file_id)}/versions`,(area,items) => table(area,['版本','大小 / 字节','SHA256','创建时间','操作'],items.map(v => {
+        const actions=el('div'); actions.append(button('下载',() => download(`${base}/files/${encodeURIComponent(v.file_id)}/versions/${v.version}/content`,v.logical_path.split('/').pop())),button('作为输入',() => choose(v)));
+        return [`v${v.version}`,v.size,el('span',v.sha256,'mono'),v.created_at == null ? '未记录' : new Date(v.created_at*1000).toLocaleString(),actions];
+      })));
+    }
+    async function refreshFiles() {
+      const result=await api(`${base}/files`); if(!root.isConnected) return; current=result;
+      const previous=target.value; target.replaceChildren(); for(const [value,text] of [['','新文件'],...current.map(x => [x.file_id,`${x.logical_path} · v${x.version}`])]) { const option=el('option',text); option.value=value; target.append(option); }
+      target.value=current.some(x => x.file_id===previous) ? previous : ''; updateTarget();
+      filesArea.replaceChildren(); table(filesArea,['逻辑路径','当前版本','大小 / 字节','操作'],current.map(item => {
+        const actions=el('div'); actions.append(button('历史版本',() => versions(item)),button('下载',() => download(`${base}/files/${encodeURIComponent(item.file_id)}/versions/${item.version}/content`,item.logical_path.split('/').pop())),button('作为输入',() => choose(item)),button('软删除',async () => {
+          if(!confirm(`软删除“${item.logical_path}”？`)) return; await api(`${base}/files/${encodeURIComponent(item.file_id)}`,'DELETE'); await refreshFiles(); history.replaceChildren(); notice('已软删除');
+        },'danger')); return [item.logical_path,`v${item.version}`,item.size,actions];
+      }));
+    }
+    p.append(button('刷新文件列表',refreshFiles),filesArea); root.append(history);
+    const session=panel(root,'用固定输入创建 Session','输入版本固定后不会随新上传变化。创建成功后，在 CLI、TUI、ACP 或飞书继续处理；实际准备需要服务端容器可用。'); session.append(picked); renderInputs();
+    session.append(button('创建 Session',async () => {
+      const selected=[...inputs.values()].map(item => ({kind:'workspace_file',file_id:item.file_id,version:item.version,target_path:item.target_path}));
+      const result=await api(`${base}/sessions`,'POST',{inputs:selected}); if(!root.isConnected) return;
+      session.append(el('p',`Session / ${result.session_id} · ${result.state}`,'mono')); notice('Session 已准备，请在原客户端继续');
+    },'primary'));
+    const repo=panel(root,'可选仓库','凭据登记及绑定继续使用既有主机命令 / session repository CLI；此处只读。');
+    // File access remains usable even when optional repository configuration is unavailable.
+    await refreshFiles();
+    try { const binding=await api(`${base}/repository`); if(!root.isConnected) return;
+      if(!binding) repo.append(el('p','未绑定，可直接处理文件','empty'));
+      else table(repo,['远端','Ref','绑定版本','发布'],[[binding.remote_url,binding.default_ref,binding.binding_version,binding.publish_enabled ? '启用（遵循审批）' : '停用']]);
+    } catch(error) { if(root.isConnected) repo.append(el('p',error.message,'muted')); }
   }
   async function members(root) {
     const usersPanel = panel(root, '团队成员', '新增成员默认为 Member。飞书身份关联由主机管理员使用 team-admin link-feishu-identity 完成。');

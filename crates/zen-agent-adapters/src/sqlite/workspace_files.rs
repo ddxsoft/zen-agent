@@ -20,6 +20,7 @@ pub(super) async fn install(pool: &SqlitePool) -> Result<()> {
         "CREATE TABLE IF NOT EXISTS project_documents(document_id TEXT PRIMARY KEY,project_id TEXT NOT NULL,document_path TEXT NOT NULL,current_version INTEGER NOT NULL,UNIQUE(project_id,document_path))",
         "CREATE TABLE IF NOT EXISTS project_document_versions(document_id TEXT NOT NULL,version INTEGER NOT NULL CHECK(version>0),blob_id TEXT NOT NULL,sha256 TEXT NOT NULL,size INTEGER NOT NULL CHECK(size>=0),publisher_id TEXT NOT NULL,session_id TEXT NOT NULL,PRIMARY KEY(document_id,version))",
     ] { sqlx::query(statement).execute(pool).await?; }
+    super::schema::ensure_column(pool, "workspace_file_versions", "created_at", "INTEGER").await?;
     Ok(())
 }
 
@@ -46,6 +47,27 @@ fn artifact(row: &SqliteRow) -> Result<WorkspaceArtifact> {
 
 #[async_trait]
 impl WorkspaceFileStorePort for SqliteRuntimeStateStore {
+    async fn workspace_file_versions(
+        &self, owner: &UserId, workspace: &WorkspaceId, file: &str,
+        cursor: Option<u64>, limit: usize,
+    ) -> Result<zen_agent_domain::TeamPage<zen_agent_domain::WorkspaceFileVersionSummary>> {
+        ensure!((1..=100).contains(&limit) && cursor.is_none_or(|v| v > 0 && v <= i64::MAX as u64), "workspace.version_invalid");
+        let mut tx = self.pool.begin().await?;
+        let visible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM workspace_files f JOIN team_workspaces w ON w.workspace_id=f.workspace_id AND w.owner_id=f.owner_id JOIN team_users u ON u.user_id=f.owner_id WHERE f.owner_id=? AND f.workspace_id=? AND f.file_id=? AND f.deleted_at IS NULL AND w.archived=0 AND u.enabled=1 AND (w.project_id IS NULL OR EXISTS(SELECT 1 FROM team_project_members m JOIN team_projects p ON p.project_id=m.project_id WHERE m.project_id=w.project_id AND m.user_id=f.owner_id AND p.enabled=1)))")
+            .bind(owner.0.to_string()).bind(&workspace.0).bind(file).fetch_one(&mut *tx).await?;
+        ensure!(visible, "workspace.not_found");
+        let rows = sqlx::query("SELECT f.file_id,f.logical_path,v.version,v.sha256,v.size,v.created_at FROM workspace_files f JOIN workspace_file_versions v ON v.file_id=f.file_id WHERE f.owner_id=? AND f.workspace_id=? AND f.file_id=? AND v.version>? ORDER BY v.version LIMIT ?")
+            .bind(owner.0.to_string()).bind(&workspace.0).bind(file).bind(cursor.unwrap_or(0) as i64).bind((limit+1) as i64).fetch_all(&mut *tx).await?;
+        let more = rows.len() > limit;
+        let items = rows.iter().take(limit).map(|row| Ok(zen_agent_domain::WorkspaceFileVersionSummary {
+            file_id: row.try_get("file_id")?, logical_path: row.try_get("logical_path")?,
+            version: row.try_get::<i64,_>("version")? as u64, sha256: row.try_get("sha256")?,
+            size: row.try_get::<i64,_>("size")? as u64, created_at: row.try_get("created_at")?,
+        })).collect::<Result<Vec<_>>>()?;
+        let next_cursor = if more { items.last().map(|v| v.version.to_string()) } else { None };
+        tx.commit().await?;
+        Ok(zen_agent_domain::TeamPage {items,next_cursor})
+    }
     async fn commit_workspace_artifact(
         &self,
         owner: &UserId,
@@ -324,7 +346,7 @@ impl WorkspaceFileStorePort for SqliteRuntimeStateStore {
                 sqlx::query("INSERT INTO workspace_files(file_id,owner_id,workspace_id,logical_path,current_version) VALUES(?,?,?,?,1)").bind(&result.file_id).bind(owner.0.to_string()).bind(&workspace.0).bind(&result.logical_path).execute(&mut *tx).await?;
             }
         }
-        sqlx::query("INSERT INTO workspace_file_versions VALUES(?,?,?,?,?)")
+        sqlx::query("INSERT INTO workspace_file_versions(file_id,version,blob_id,sha256,size,created_at) VALUES(?,?,?,?,?,unixepoch())")
             .bind(&result.file_id)
             .bind(result.version as i64)
             .bind(&result.blob_id)

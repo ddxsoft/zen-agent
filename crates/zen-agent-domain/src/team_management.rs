@@ -52,3 +52,14 @@ pub struct TeamPolicySummary {
     pub risk: BTreeMap<String, String>,
     pub tools: BTreeMap<String, TeamPolicyOverride>,
 }
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkspaceFileVersionSummary {
+    pub file_id: String,
+    pub logical_path: String,
+    pub version: u64,
+    pub sha256: String,
+    pub size: u64,
+    /// Unix seconds. Pre-M4 versions have no recorded timestamp.
+    pub created_at: Option<i64>,
+}

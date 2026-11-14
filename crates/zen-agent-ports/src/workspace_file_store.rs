@@ -7,6 +7,16 @@ use zen_agent_domain::{
 
 #[async_trait]
 pub trait WorkspaceFileStorePort: Send + Sync {
+    async fn workspace_file_versions(
+        &self,
+        _owner: &UserId,
+        _workspace: &WorkspaceId,
+        _file: &str,
+        _cursor: Option<u64>,
+        _limit: usize,
+    ) -> Result<zen_agent_domain::TeamPage<zen_agent_domain::WorkspaceFileVersionSummary>> {
+        anyhow::bail!("workspace.unavailable")
+    }
     async fn commit_workspace_artifact(
         &self,
         owner: &UserId,

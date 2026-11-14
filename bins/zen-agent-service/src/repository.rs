@@ -130,11 +130,12 @@ async fn read(
 ) -> Response {
     response(
         async {
-            Ok(serde_json::to_value(
-                service(&ingress)?
-                    .get_repository(&actor, &WorkspaceId(id))
-                    .await?,
-            )?)
+            let binding = service(&ingress)?.get_repository(&actor, &WorkspaceId(id)).await?;
+            // Web/CLI GET needs status only; never expose credential identifiers.
+            Ok(binding.map(|b| serde_json::json!({
+                "remote_url": b.remote_url, "default_ref": b.default_ref,
+                "binding_version": b.binding_version, "publish_enabled": b.publish_enabled,
+            })).unwrap_or(serde_json::Value::Null))
         }
         .await,
     )
