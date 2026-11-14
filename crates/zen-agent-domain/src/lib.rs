@@ -29,6 +29,8 @@ mod gateway;
 mod hook;
 mod identity;
 pub use identity::*;
+mod team_management;
+pub use team_management::*;
 mod knowledge;
 mod learning;
 mod llm;

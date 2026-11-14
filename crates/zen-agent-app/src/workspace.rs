@@ -480,6 +480,15 @@ where
         self.store.ensure_default_workspace(&actor.user_id()).await
     }
 
+    pub async fn owned_workspace_page(&self, actor: &ActorContext, after: Option<&str>, limit: usize)
+        -> Result<zen_agent_domain::OwnedWorkspacePage> {
+        self.store.owned_workspace_page(actor, after, limit).await
+    }
+
+    pub async fn create_owned_workspace(&self, actor: &ActorContext, name: &str, project: Option<&zen_agent_domain::ProjectId>) -> Result<Workspace> {
+        self.store.create_owned_workspace(actor, name, project).await
+    }
+
     pub async fn create_session(
         &self,
         actor: &ActorContext,

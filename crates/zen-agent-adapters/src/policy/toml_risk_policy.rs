@@ -17,7 +17,7 @@ struct PolicyFile {
     schema_revision: u32,
     risk: FixedRiskDecisions,
     #[serde(default)]
-    tools: BTreeMap<String, ToolRiskOverride>,
+    tools: BTreeMap<String, zen_agent_domain::TeamPolicyOverride>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -30,19 +30,12 @@ struct FixedRiskDecisions {
     sensitive_shared: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ToolRiskOverride {
-    risk_class: Option<ToolRiskClass>,
-    decision: String,
-}
-
 /// Startup-only team policy. Registry facts and execution bindings come from
 /// the server; tool arguments and remote readOnly hints cannot lower a grade.
 #[derive(Debug, Clone)]
 pub struct TomlRiskPolicyEvaluator {
     revision: String,
-    tools: BTreeMap<String, ToolRiskOverride>,
+    tools: BTreeMap<String, zen_agent_domain::TeamPolicyOverride>,
 }
 
 impl TomlRiskPolicyEvaluator {
@@ -116,6 +109,19 @@ impl TomlRiskPolicyEvaluator {
 
 #[async_trait]
 impl PolicyEvaluatorPort for TomlRiskPolicyEvaluator {
+    fn team_policy_summary(&self) -> Option<zen_agent_domain::TeamPolicySummary> {
+        Some(zen_agent_domain::TeamPolicySummary {
+            revision: self.revision.clone(),
+            risk: [
+                ("read_workspace", "allow"),
+                ("write_workspace", "allow"),
+                ("execute_process", "approve_session"),
+                ("external_mutation", "approve_once"),
+                ("sensitive_shared", "approve_maintainer"),
+            ].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect(),
+            tools: self.tools.clone(),
+        })
+    }
     fn policy_revision(&self) -> Option<&str> {
         Some(&self.revision)
     }

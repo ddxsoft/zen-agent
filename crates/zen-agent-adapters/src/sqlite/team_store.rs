@@ -13,6 +13,18 @@ use super::SqliteRuntimeStateStore;
 
 #[async_trait]
 impl TeamIdentityStorePort for SqliteRuntimeStateStore {
+    async fn managed_users(&self, actor: &zen_agent_domain::ActorContext, after: Option<&str>, limit: usize)
+        -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamUserSummary>> {
+        super::team_management::users(self, actor, after, limit).await
+    }
+    async fn managed_projects(&self, actor: &zen_agent_domain::ActorContext, after: Option<&str>, limit: usize)
+        -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamProjectSummary>> {
+        super::team_management::projects(self, actor, after, limit).await
+    }
+    async fn managed_project_members(&self, actor: &zen_agent_domain::ActorContext, project: &ProjectId, after: Option<&str>, limit: usize)
+        -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamMemberSummary>> {
+        super::team_management::members(self, actor, project, after, limit).await
+    }
     async fn apply_team_governance(&self, actor: &zen_agent_domain::ActorContext,
         change: &zen_agent_ports::TeamGovernanceChange) -> Result<()> {
         super::team_governance::apply(self, actor, change).await
@@ -220,6 +232,13 @@ impl TeamIdentityStorePort for SqliteRuntimeStateStore {
 
 #[async_trait]
 impl WorkspaceStorePort for SqliteRuntimeStateStore {
+    async fn owned_workspace_page(&self, actor: &zen_agent_domain::ActorContext, after: Option<&str>, limit: usize)
+        -> Result<zen_agent_domain::OwnedWorkspacePage> {
+        super::team_management::owned_workspaces(self, actor, after, limit).await
+    }
+    async fn create_owned_workspace(&self, actor: &zen_agent_domain::ActorContext, name: &str, project: Option<&ProjectId>) -> Result<Workspace> {
+        super::team_management::create_workspace(self, actor, name, project).await
+    }
     async fn ensure_default_workspace(&self, owner_id: &UserId) -> Result<Workspace> {
         let now = now_rfc3339()?;
         sqlx::query("INSERT INTO team_workspaces(workspace_id,owner_id,name,is_default,created_at,updated_at) VALUES(?,?,?,1,?,?) ON CONFLICT(owner_id) WHERE is_default=1 DO NOTHING")

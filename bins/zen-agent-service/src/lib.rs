@@ -15,6 +15,9 @@ pub mod scheduler;
 pub mod team_admin;
 pub mod team_auth;
 pub mod team_governance;
+mod team_management;
+#[cfg(test)]
+mod team_management_tests;
 mod web_retrieval;
 mod workspace_files;
 

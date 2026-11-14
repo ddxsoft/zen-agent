@@ -86,6 +86,7 @@ pub use team_open_gate::{TeamOpenGateIssue, TeamOpenGateReport};
 mod team_login_store;
 mod team_schema;
 mod team_store;
+mod team_management;
 mod tool_call_store;
 mod workspace_files;
 mod workspace_reduction_policy_store;

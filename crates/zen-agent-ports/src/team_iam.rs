@@ -10,6 +10,8 @@ pub struct TeamProviderIdentity {
 /// Trusted management commands. HTTP must construct these from strict bodies.
 #[derive(Debug, Clone)]
 pub enum TeamGovernanceChange {
+    CreateUser { user_id: UserId, display_name: String },
+    CreateProject { project_id: ProjectId, name: String },
     UserEnabled { user_id: UserId, enabled: bool },
     ProjectMember { project_id: ProjectId, user_id: UserId, role: Option<ProjectRole> },
 }
@@ -24,6 +26,18 @@ pub struct TeamStopRequest {
 /// `zen-agent-domain`; this port only defines behavior.
 #[async_trait]
 pub trait TeamIdentityStorePort: Send + Sync {
+    async fn managed_users(&self, _actor: &zen_agent_domain::ActorContext, _after: Option<&str>, _limit: usize)
+        -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamUserSummary>> {
+        anyhow::bail!("team.management.unavailable")
+    }
+    async fn managed_projects(&self, _actor: &zen_agent_domain::ActorContext, _after: Option<&str>, _limit: usize)
+        -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamProjectSummary>> {
+        anyhow::bail!("team.management.unavailable")
+    }
+    async fn managed_project_members(&self, _actor: &zen_agent_domain::ActorContext, _project: &ProjectId, _after: Option<&str>, _limit: usize)
+        -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamMemberSummary>> {
+        anyhow::bail!("team.management.unavailable")
+    }
     /// Authority changes, approval invalidation, stop markers and audit commit together.
     async fn apply_team_governance(&self, _actor: &zen_agent_domain::ActorContext,
         _change: &TeamGovernanceChange) -> Result<()> {

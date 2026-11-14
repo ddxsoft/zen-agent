@@ -21,6 +21,9 @@ pub struct ZenAgentApp {
 }
 
 impl ZenAgentApp {
+    pub fn team_policy_summary(&self) -> Option<zen_agent_domain::TeamPolicySummary> {
+        self.architecture.team_policy_summary()
+    }
     pub async fn maintain_approval_cards(&self, now: time::OffsetDateTime) -> anyhow::Result<()> {
         if let Some(cards) = &self.architecture.options().approval_cards {
             cards.maintain(now).await?;

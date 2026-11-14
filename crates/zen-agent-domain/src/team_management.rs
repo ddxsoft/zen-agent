@@ -1,0 +1,54 @@
+//! Safe management projections. They contain no external identities or secrets.
+use crate::{OrgRole, ProjectId, ProjectRole, ToolRiskClass, UserId, Workspace, WorkspaceId};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TeamPage<T> {
+    pub items: Vec<T>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TeamUserSummary {
+    pub user_id: UserId,
+    pub display_name: String,
+    pub org_role: OrgRole,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TeamProjectSummary {
+    pub project_id: ProjectId,
+    pub name: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TeamMemberSummary {
+    pub user_id: UserId,
+    pub display_name: String,
+    pub role: ProjectRole,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OwnedWorkspacePage {
+    pub default_workspace_id: WorkspaceId,
+    #[serde(flatten)]
+    pub page: TeamPage<Workspace>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeamPolicyOverride {
+    pub risk_class: Option<ToolRiskClass>,
+    pub decision: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TeamPolicySummary {
+    pub revision: String,
+    pub risk: BTreeMap<String, String>,
+    pub tools: BTreeMap<String, TeamPolicyOverride>,
+}

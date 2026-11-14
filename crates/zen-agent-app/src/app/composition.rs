@@ -1130,6 +1130,10 @@ impl RuntimeArchitecture {
         &self.options
     }
 
+    pub(crate) fn team_policy_summary(&self) -> Option<zen_agent_domain::TeamPolicySummary> {
+        self.handles.policy.team_policy_summary()
+    }
+
     pub(crate) fn skill_attachment_policy_source(&self) -> &SkillAttachmentPolicySource {
         &self.skill_attachment_policy_source
     }

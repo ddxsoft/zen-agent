@@ -1490,6 +1490,9 @@ struct RuntimeToolPolicy {
 
 #[async_trait]
 impl PolicyEvaluatorPort for RuntimeToolPolicy {
+    fn team_policy_summary(&self) -> Option<zen_agent_domain::TeamPolicySummary> {
+        self.team.as_ref().and_then(|policy| policy.team_policy_summary())
+    }
     fn policy_revision(&self) -> Option<&str> {
         self.team.as_ref().and_then(|policy| policy.policy_revision())
     }

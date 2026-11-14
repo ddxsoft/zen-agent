@@ -6,6 +6,14 @@ use zen_agent_domain::{UserId, Workspace, WorkspaceId};
 /// level in the adapter; there is no unscoped listing for normal callers.
 #[async_trait]
 pub trait WorkspaceStorePort: Send + Sync {
+    async fn owned_workspace_page(&self, _actor: &zen_agent_domain::ActorContext, _after: Option<&str>, _limit: usize)
+        -> Result<zen_agent_domain::OwnedWorkspacePage> {
+        anyhow::bail!("team.management.unavailable")
+    }
+    async fn create_owned_workspace(&self, _actor: &zen_agent_domain::ActorContext, _name: &str, _project: Option<&zen_agent_domain::ProjectId>)
+        -> Result<Workspace> {
+        anyhow::bail!("team.management.unavailable")
+    }
     /// Atomically creates or returns the owner's unique default workspace.
     async fn ensure_default_workspace(&self, owner_id: &UserId) -> Result<Workspace>;
 

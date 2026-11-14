@@ -7,6 +7,10 @@ use zen_agent_domain::{
 
 #[async_trait]
 pub trait PolicyEvaluatorPort: Send + Sync {
+    /// Snapshot from the policy instance actually used for admission.
+    fn team_policy_summary(&self) -> Option<zen_agent_domain::TeamPolicySummary> {
+        None
+    }
     async fn evaluate_tool_request(&self, request: ToolPolicyRequest) -> Result<PolicyDecision>;
 
     /// Project trusted registry metadata with the same startup policy used by

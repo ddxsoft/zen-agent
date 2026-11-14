@@ -531,6 +531,7 @@ pub fn router(ingress: TeamIngress) -> Router {
     Router::new()
         .merge(crate::workspace_files::router())
         .merge(crate::team_governance::router())
+        .merge(crate::team_management::router())
         .merge(crate::repository::router())
         .route("/auth/device/start", post(start))
         .route("/auth/device/poll", post(poll))
