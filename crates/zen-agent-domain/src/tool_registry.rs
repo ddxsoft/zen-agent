@@ -508,12 +508,37 @@ pub struct ToolInputField {
     pub value_type: String,
 }
 
+/// Team policy grades R0–R4, distinct from sandbox capability risk tags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolRiskClass {
+    ReadWorkspace,
+    WriteWorkspace,
+    ExecuteProcess,
+    ExternalMutation,
+    SensitiveShared,
+}
+
+impl ToolRiskClass {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ReadWorkspace => "read_workspace",
+            Self::WriteWorkspace => "write_workspace",
+            Self::ExecuteProcess => "execute_process",
+            Self::ExternalMutation => "external_mutation",
+            Self::SensitiveShared => "sensitive_shared",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolSpec {
     pub name: String,
     pub description: String,
     pub execution_mode: ToolExecutionMode,
     pub backend: ToolBackend,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_class: Option<ToolRiskClass>,
     pub input_schema: ToolInputSchema,
     pub is_high_frequency: bool,
     pub category: ToolCategory,
@@ -540,6 +565,7 @@ impl ToolSpec {
             description: description.into(),
             execution_mode: ToolExecutionMode::Native,
             backend: ToolBackend::NativeBuiltin,
+            risk_class: None,
             input_schema,
             is_high_frequency: true,
             category: ToolCategory::System,
@@ -566,6 +592,7 @@ impl ToolSpec {
             description: description.into(),
             execution_mode: ToolExecutionMode::LegacyCompat,
             backend: ToolBackend::LegacyCompat,
+            risk_class: None,
             input_schema,
             is_high_frequency: false,
             category: ToolCategory::Legacy,
@@ -590,6 +617,24 @@ impl ToolSpec {
     pub fn with_backend(mut self, backend: ToolBackend) -> Self {
         self.backend = backend;
         self
+    }
+
+    pub fn with_risk_class(mut self, risk_class: ToolRiskClass) -> Self {
+        self.risk_class = Some(risk_class);
+        self
+    }
+
+    /// Apply trusted backend floors without inventing a missing declaration.
+    pub fn effective_risk_class(&self) -> Option<ToolRiskClass> {
+        let floor = match self.backend {
+            ToolBackend::Mcp => ToolRiskClass::ExternalMutation,
+            ToolBackend::McpStdio
+            | ToolBackend::LocalPluginExecutable
+            | ToolBackend::LocalSkillExecutable => ToolRiskClass::ExecuteProcess,
+            _ if self.name == "native.shell.run" => ToolRiskClass::ExecuteProcess,
+            _ => ToolRiskClass::ReadWorkspace,
+        };
+        self.risk_class.map(|risk| risk.max(floor))
     }
 
     pub fn with_scope(mut self, scope: ToolScope) -> Self {

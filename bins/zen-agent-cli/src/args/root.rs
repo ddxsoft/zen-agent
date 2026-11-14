@@ -10,6 +10,7 @@ use super::{
 
 #[derive(Debug)]
 pub enum CanonicalCommand {
+    Team(super::TeamCommand),
     Auth(AuthCommand),
     Chat(ChatArgs),
     Ask(AskArgs),
@@ -175,6 +176,7 @@ pub fn into_canonical(command: super::Command) -> CanonicalCommand {
             plain,
         }),
         super::Command::Ask(args) => CanonicalCommand::Ask(args),
+        super::Command::Team { command, .. } => CanonicalCommand::Team(command),
         super::Command::Session { command } => CanonicalCommand::Session(command),
         super::Command::Task { command } => CanonicalCommand::Task(command),
         super::Command::Skill { command } => CanonicalCommand::Skill(command),

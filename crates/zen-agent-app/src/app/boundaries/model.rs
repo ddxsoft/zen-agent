@@ -337,6 +337,8 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
                 let ids = tracker.references_in_request(&owner, &request);
                 Some((tracker.clone(), owner, ids))
             });
+        let mut owned_attempt = attempt.clone();
+        owned_attempt.token_owner = Some(session.owner_id);
         let result = ModelChatRequestService::execute_chat_model_request(
             self,
             ModelChatRequestInput {
@@ -345,7 +347,7 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
                 turn_id: executing_task.turn_id.clone(),
                 metadata: metadata.clone(),
                 request,
-                attempt: attempt.clone(),
+                attempt: owned_attempt,
                 tool_name_projection: tool_name_projection.clone(),
             },
             next_sequence_no,
@@ -777,6 +779,7 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
         &self,
     ) -> crate::app::frontier_rollout::SemanticFoldRuntimeDependencies {
         crate::app::frontier_rollout::SemanticFoldRuntimeDependencies {
+            token_owner: None,
             config: self.options.semantic_fold_runtime_config.clone(),
             renderer: self.options.semantic_renderer.clone(),
             provider_cost_estimator: self.options.provider_cost_estimator.clone(),
@@ -852,9 +855,10 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
         self.handles.context_projections.clone()
     }
 
-    fn transcript_llm_summarizer(&self) -> Arc<dyn LlmCompactionSummarizer> {
-        Arc::new(OwnedChatModelLlmCompactionSummarizer::new(
+    fn transcript_llm_summarizer(&self, owner: zen_agent_domain::UserId) -> Arc<dyn LlmCompactionSummarizer> {
+        Arc::new(OwnedChatModelLlmCompactionSummarizer::for_owner(
             self.handles.chat_model.clone(),
+            owner,
         ))
     }
 

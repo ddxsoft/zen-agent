@@ -246,8 +246,11 @@ impl RuntimeKnowledgeDeps {
 #[derive(Clone, Default)]
 pub struct RuntimeDependencyConfig {
     team_enforced: bool,
+    team_model_max_output_tokens: Option<u32>,
+    team_risk_policy_path: Option<PathBuf>,
     session_workspace: Option<Arc<crate::workspace::WorkspaceService<SqliteRuntimeStateStore>>>,
     team_feishu: Option<zen_agent_core::FeishuProfileConfig>,
+    im_approval_card_transport: Option<Arc<dyn zen_agent_ports::ImApprovalCardPort>>,
     prompt_guard: Option<Arc<dyn zen_agent_ports::PromptGuardPort>>,
     result_admission: Option<crate::mobile_access::dispatch::ResultAdmissionConfig>,
     database_url: Option<String>,
@@ -435,6 +438,18 @@ impl RuntimeBuilder {
         self
     }
 
+    /// Trusted operator cap, applied to every team model attempt.
+    pub fn with_team_model_max_output_tokens(mut self, tokens: u32) -> Self {
+        self.config.team_model_max_output_tokens = Some(tokens);
+        self
+    }
+
+    /// Team mode requires an explicitly installed startup policy.
+    pub fn with_team_risk_policy_path(mut self, path: PathBuf) -> Self {
+        self.config.team_risk_policy_path = Some(path);
+        self
+    }
+
     pub fn with_session_workspace(
         mut self,
         workspace: Arc<crate::workspace::WorkspaceService<SqliteRuntimeStateStore>>,
@@ -446,6 +461,11 @@ impl RuntimeBuilder {
     /// Enable only the trusted, scoped Feishu callback path; ordinary ingress is refused.
     pub fn with_team_feishu(mut self, config: zen_agent_core::FeishuProfileConfig) -> Self {
         self.config.team_feishu = Some(config);
+        self
+    }
+
+    pub fn with_im_approval_card_transport(mut self, transport: Arc<dyn zen_agent_ports::ImApprovalCardPort>) -> Self {
+        self.config.im_approval_card_transport = Some(transport);
         self
     }
 
@@ -1182,8 +1202,12 @@ impl RuntimeBuilder {
     fn runtime_options(self) -> RuntimeOptions {
         RuntimeOptions {
             team_enforced: self.config.team_enforced,
+            team_model_max_output_tokens: self.config.team_model_max_output_tokens,
+            team_risk_policy_path: self.config.team_risk_policy_path,
             session_workspace: self.config.session_workspace,
             team_feishu: self.config.team_feishu,
+            im_approval_card_transport: self.config.im_approval_card_transport,
+            approval_cards: None,
             prompt_guard: self.config.prompt_guard,
             result_admission: self.config.result_admission,
             credential_pool: self.config.credential_pool,
@@ -1427,18 +1451,59 @@ where
 }
 
 #[derive(Clone)]
+struct TeamPolicyToolRegistry<R> {
+    inner: R,
+    policy: Option<zen_agent_adapters::TomlRiskPolicyEvaluator>,
+}
+
+impl<R> TeamPolicyToolRegistry<R> {
+    fn annotate(&self, tool: zen_agent_domain::ToolSpec) -> zen_agent_domain::ToolSpec {
+        match &self.policy {
+            Some(policy) => policy.annotate_registered_tool(tool),
+            None => tool,
+        }
+    }
+}
+
+#[async_trait]
+impl<R: ToolRegistryPort> ToolRegistryPort for TeamPolicyToolRegistry<R> {
+    async fn list_tools(&self, query: zen_agent_ports::ToolSpecQuery) -> anyhow::Result<Vec<zen_agent_domain::ToolSpec>> {
+        Ok(self.inner.list_tools(query).await?.into_iter().map(|tool| self.annotate(tool)).collect())
+    }
+
+    async fn get_tool(&self, name: &str) -> anyhow::Result<Option<zen_agent_domain::ToolSpec>> {
+        Ok(self.inner.get_tool(name).await?.map(|tool| self.annotate(tool)))
+    }
+
+    async fn list_conflicts(&self) -> anyhow::Result<Vec<zen_agent_ports::ToolRegistryConflict>> {
+        self.inner.list_conflicts().await
+    }
+}
+
+#[derive(Clone)]
 struct RuntimeToolPolicy {
     inner: StaticPersonalPolicyEvaluator,
+    team: Option<zen_agent_adapters::TomlRiskPolicyEvaluator>,
     admit_constrained_fixture: bool,
     session_programs: std::collections::BTreeSet<String>,
 }
 
 #[async_trait]
 impl PolicyEvaluatorPort for RuntimeToolPolicy {
+    fn policy_revision(&self) -> Option<&str> {
+        self.team.as_ref().and_then(|policy| policy.policy_revision())
+    }
+    fn registered_risk_class(&self, tool: &zen_agent_domain::ToolSpec) -> Option<zen_agent_domain::ToolRiskClass> {
+        self.team.as_ref().map_or(tool.risk_class, |policy| policy.registered_risk_class(tool))
+    }
+
     async fn evaluate_tool_request(
         &self,
         request: zen_agent_domain::ToolPolicyRequest,
     ) -> anyhow::Result<zen_agent_domain::PolicyDecision> {
+        if let Some(team) = &self.team {
+            return team.evaluate_tool_request(request).await;
+        }
         if self.session_programs.contains(&request.tool_name) {
             let mut decision = zen_agent_domain::PolicyDecision::require_approval_with_sandbox(
                 &request.tool_name,
@@ -1494,11 +1559,22 @@ where
 {
     std::fs::create_dir_all(&workspace_root)?;
     let workspace_root = std::fs::canonicalize(workspace_root)?;
+    let team_policy = if runtime_options.team_enforced || runtime_options.team_feishu.is_some() {
+        anyhow::ensure!(runtime_options.team_model_max_output_tokens != Some(0), "team.tokens.invalid_output_cap");
+        anyhow::ensure!(runtime_options.semantic_renderer.is_none(), "team.tokens.custom_renderer_unsupported");
+        let path = runtime_options.team_risk_policy_path.as_deref()
+            .ok_or_else(|| anyhow::anyhow!("policy.config_path_required"))?;
+        let tools = tool_registry.list_tools(zen_agent_ports::ToolSpecQuery::all()).await?;
+        Some(zen_agent_adapters::TomlRiskPolicyEvaluator::load(path, &tools)?)
+    } else {
+        None
+    };
     if runtime_options.sqlite_runtime_state_store.is_none() {
         runtime_options.sqlite_runtime_state_store = Some(store.clone());
     }
     if runtime_options.semantic_fold_runtime_config.enabled
         && runtime_options.semantic_renderer.is_none()
+        && !(runtime_options.team_enforced || runtime_options.team_feishu.is_some())
     {
         runtime_options.semantic_renderer = Some(Arc::new(crate::ChatModelSemanticRenderer::new(
             Arc::new(chat_model.clone()),
@@ -1532,6 +1608,30 @@ where
     }
     if runtime_options.external_source_trust_policy_store.is_none() {
         runtime_options.external_source_trust_policy_store = Some(Arc::new(store.clone()));
+    }
+    if let (Some(policy), Some(handoff)) = (
+        team_policy.as_ref(), runtime_options.policy_tool_approval_handoff.as_ref(),
+    ) {
+        runtime_options.policy_tool_approval_handoff = Some(Arc::new(
+            handoff.as_ref().clone().with_policy_revision(policy.revision()),
+        ));
+    }
+    if runtime_options.team_feishu.is_some() {
+        let config = zen_agent_ports::ChannelStorePort::get_feishu_channel_config_by_adapter_id(&store, "feishu.default")
+            .await?.ok_or_else(|| anyhow::anyhow!("approval.card.config_missing"))?;
+        let transport = match runtime_options.im_approval_card_transport.clone() {
+            Some(transport) => transport,
+            None => Arc::new(zen_agent_adapters::FeishuApprovalCardTransport::new(config.clone(),
+                zen_agent_adapters::FeishuOutboundTransport::new(
+                    zen_agent_adapters::EnvFeishuOutboundSecretResolver,
+                    zen_agent_adapters::BoundedFeishuHttpClient::new()?,
+                ))),
+        };
+        let authority = runtime_options.policy_tool_approval_handoff.as_ref()
+            .ok_or_else(|| anyhow::anyhow!("approval.card.authority_missing"))?.authority();
+        runtime_options.approval_cards = Some(Arc::new(crate::team_approval_cards::TeamApprovalCards::new(
+            Arc::new(store.clone()), authority, transport, config,
+        )));
     }
     if runtime_options.frontier_runtime_policy_store.is_none() {
         runtime_options.frontier_runtime_policy_store = Some(Arc::new(store.clone()));
@@ -1589,6 +1689,15 @@ where
     } else {
         std::collections::BTreeSet::new()
     };
+    let tool_registry = TeamPolicyToolRegistry { inner: tool_registry, policy: team_policy.clone() };
+    if runtime_options.team_enforced || runtime_options.team_feishu.is_some() {
+        // Reconcile persisted evidence before task recovery. Failure preserves
+        // the original reservation and denies new admission for that owner;
+        // do not prevent physical revocation stops or other users' recovery.
+        if store.reconcile_team_token_usage(100).await.is_err() {
+            tracing::warn!(reason_code="team.tokens.recovery_pending");
+        }
+    }
     let architecture = build_runtime_architecture(
         &store,
         &store,
@@ -1608,6 +1717,7 @@ where
         &chat_model,
         &RuntimeToolPolicy {
             inner: StaticPersonalPolicyEvaluator::new(),
+            team: team_policy,
             admit_constrained_fixture: runtime_options.constrained_process_descriptor.is_some(),
             session_programs,
         },

@@ -119,7 +119,24 @@ impl ToolService {
     pub(crate) async fn list_registry_tools_merged(
         &self,
     ) -> Result<Vec<zen_agent_domain::ToolSpec>> {
-        Ok(self.merged_registry_tools_and_conflicts().await?.0)
+        self.annotate_registered_risks(self.merged_registry_tools_and_conflicts().await?.0).await
+    }
+
+    async fn annotate_registered_risks(&self, mut tools: Vec<ToolSpec>) -> Result<Vec<ToolSpec>> {
+        for tool in &mut tools {
+            if tool.source == ToolSource::Mcp && tool.permission_level != ToolPermissionLevel::Read {
+                if let Some(store) = &self.deps.mcp_tool_grants {
+                    let (server, _) = super::admission_gate::parse_normalized_mcp_tool_name(&tool.name)?;
+                    if let Some(grant) = store.get_mcp_tool_grant(&McpServerId::new(server)?, &tool.name).await? {
+                        if matches!(grant.risk_class(), McpToolRiskClass::VcsMutation | McpToolRiskClass::WriteExternal) {
+                            tool.risk_class = tool.risk_class.map(|risk| risk.max(zen_agent_domain::ToolRiskClass::ExternalMutation));
+                        }
+                    }
+                }
+            }
+            tool.risk_class = self.deps.policy.registered_risk_class(tool);
+        }
+        Ok(tools)
     }
 
     pub(crate) async fn list_registry_conflicts_merged(&self) -> Result<Vec<ToolRegistryConflict>> {
@@ -321,7 +338,7 @@ impl ToolService {
                 }
             }
         }
-        Ok(tools)
+        self.annotate_registered_risks(tools).await
     }
 
     pub(crate) async fn resolve_registered_tool(

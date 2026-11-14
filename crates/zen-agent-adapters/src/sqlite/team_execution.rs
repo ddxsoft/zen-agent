@@ -7,6 +7,7 @@ use zen_agent_domain::{
     UserId,
 };
 pub(super) async fn install(pool: &SqlitePool) -> Result<()> {
+    install_approval_routes(pool).await?;
     // Authority-only migration staging may run before the runtime schema exists.
     // Both installers call this, so identity is installed once both parents exist.
     let has_tasks: bool = sqlx::query_scalar(
@@ -56,6 +57,28 @@ pub(super) async fn install(pool: &SqlitePool) -> Result<()> {
     tx.commit().await?;
     Ok(())
 }
+async fn install_approval_routes(pool: &SqlitePool) -> Result<()> {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='scoped_approval_requests_v1')")
+        .fetch_one(pool).await?;
+    if !exists { return Ok(()) }
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let columns = sqlx::query("PRAGMA table_info(scoped_approval_requests_v1)")
+        .fetch_all(&mut *tx).await?;
+    for (name, definition) in [
+        ("approver_route", "TEXT NOT NULL DEFAULT 'self'"),
+        ("target_project_id", "TEXT"),
+    ] {
+        if !columns.iter().any(|row| row.get::<&str, _>("name") == name) {
+            sqlx::query(&format!("ALTER TABLE scoped_approval_requests_v1 ADD COLUMN {name} {definition}"))
+                .execute(&mut *tx).await?;
+        }
+    }
+    sqlx::query("CREATE TRIGGER IF NOT EXISTS scoped_approval_route_immutable BEFORE UPDATE ON scoped_approval_requests_v1 WHEN NEW.approver_route IS NOT OLD.approver_route OR NEW.target_project_id IS NOT OLD.target_project_id BEGIN SELECT RAISE(ABORT,'approval.route_immutable'); END")
+        .execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 pub(super) async fn authorize_task(
     conn: &mut SqliteConnection,
     task: &TaskRecord,
@@ -70,7 +93,7 @@ pub(super) async fn authorize_task(
         ),
         "team.execution.denied"
     );
-    let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tasks t JOIN sessions s ON s.session_id=t.session_id WHERE t.task_id=?1 AND t.session_id=?2 AND t.workspace_id=?3 AND t.turn_id=?4 AND s.workspace_id=t.workspace_id AND t.owner_id=?5 AND s.owner_id=t.owner_id AND t.project_id IS s.project_id AND (t.owner_id='00000000-0000-0000-0000-000000000000' OR EXISTS(SELECT 1 FROM team_users u WHERE u.user_id=t.owner_id AND u.enabled=1)) AND (t.project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=t.project_id AND p.enabled=1 AND m.user_id=t.owner_id)))").bind(task.task_id.0.to_string()).bind(task.session_id.0.to_string()).bind(&task.workspace_id).bind(&task.turn_id).bind(owner.0.to_string()).fetch_one(conn).await?;
+    let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tasks t JOIN sessions s ON s.session_id=t.session_id WHERE t.task_id=?1 AND t.session_id=?2 AND t.workspace_id=?3 AND t.turn_id=?4 AND s.workspace_id=t.workspace_id AND s.governance_stop_required=0 AND t.owner_id=?5 AND s.owner_id=t.owner_id AND t.project_id IS s.project_id AND (t.owner_id='00000000-0000-0000-0000-000000000000' OR EXISTS(SELECT 1 FROM team_users u WHERE u.user_id=t.owner_id AND u.enabled=1)) AND (t.project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=t.project_id AND p.enabled=1 AND m.user_id=t.owner_id)))").bind(task.task_id.0.to_string()).bind(task.session_id.0.to_string()).bind(&task.workspace_id).bind(&task.turn_id).bind(owner.0.to_string()).fetch_one(conn).await?;
     ensure!(allowed, "team.execution.denied");
     Ok(())
 }
@@ -97,7 +120,7 @@ pub(super) async fn restore_actor(pool: &SqlitePool, id: &TaskId) -> Result<Opti
         ExecutionOrigin::Scheduler,
     )))
 }
-pub(super) async fn authorize_approval(
+async fn authorize_approval_owner(
     conn: &mut SqliteConnection,
     id: &ScopedApprovalRequestId,
     actor: Option<&ActorContext>,
@@ -118,7 +141,70 @@ pub(super) async fn authorize_approval(
         actor.user_id().0.to_string() == owner && actor.on_behalf_of().is_none(),
         "team.approval.denied"
     );
-    let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM scoped_approval_requests_v1 r JOIN tasks t ON t.task_id=r.task_id JOIN sessions s ON s.session_id=t.session_id JOIN team_users u ON u.user_id=t.owner_id WHERE r.request_id=? AND r.owner_id=t.owner_id AND r.project_id IS t.project_id AND r.session_id=t.session_id AND r.turn_id=t.turn_id AND t.owner_id=s.owner_id AND t.project_id IS s.project_id AND t.workspace_id=s.workspace_id AND u.enabled=1 AND (t.project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=t.project_id AND p.enabled=1 AND m.user_id=t.owner_id)))").bind(id.to_string()).fetch_one(conn).await?;
+    let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM scoped_approval_requests_v1 r JOIN tasks t ON t.task_id=r.task_id JOIN sessions s ON s.session_id=t.session_id JOIN team_users u ON u.user_id=t.owner_id WHERE r.request_id=? AND r.owner_id=t.owner_id AND r.project_id IS t.project_id AND r.session_id=t.session_id AND r.turn_id=t.turn_id AND t.owner_id=s.owner_id AND t.project_id IS s.project_id AND t.workspace_id=s.workspace_id AND u.enabled=1 AND s.governance_stop_required=0 AND (t.project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=t.project_id AND p.enabled=1 AND m.user_id=t.owner_id)))").bind(id.to_string()).fetch_one(conn).await?;
     ensure!(allowed, "team.approval.denied");
+    Ok(())
+}
+
+async fn target_maintainer(
+    conn: &mut SqliteConnection,
+    owner: &str,
+    project: Option<&str>,
+    reviewer: &str,
+) -> Result<()> {
+    ensure!(owner != reviewer, "team.approval.self_forbidden");
+    let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id JOIN team_users u ON u.user_id=m.user_id WHERE p.project_id=? AND p.enabled=1 AND m.user_id=? AND m.project_role='maintainer' AND u.enabled=1 AND EXISTS(SELECT 1 FROM team_project_members om JOIN team_users ou ON ou.user_id=om.user_id WHERE om.project_id=p.project_id AND om.user_id=? AND ou.enabled=1))")
+        .bind(project).bind(reviewer).bind(owner).fetch_one(&mut *conn).await?;
+    ensure!(allowed, "team.approval.maintainer_required");
+    Ok(())
+}
+
+pub(super) async fn authorize_approval_decision(
+    conn: &mut SqliteConnection,
+    id: &ScopedApprovalRequestId,
+    actor: Option<&ActorContext>,
+    decision: zen_agent_ports::ApprovalDecision,
+) -> Result<()> {
+    let row = sqlx::query("SELECT owner_id,target_project_id,approver_route FROM scoped_approval_requests_v1 WHERE request_id=?")
+        .bind(id.to_string()).fetch_optional(&mut *conn).await?;
+    let Some(row) = row else { return authorize_approval_owner(conn, id, actor).await };
+    let route = zen_agent_domain::ApproverRoute::from_persistence(row.try_get("approver_route")?)?;
+    if route == zen_agent_domain::ApproverRoute::SelfApproval {
+        return authorize_approval_owner(conn, id, actor).await;
+    }
+    let owner: String = row.try_get::<Option<String>, _>("owner_id")?
+        .ok_or_else(|| anyhow::anyhow!("team.approval.identity_missing"))?;
+    let actor = actor.ok_or_else(|| anyhow::anyhow!("team.approval.actor_required"))?;
+    ensure!(actor.on_behalf_of().is_none(), "team.approval.denied");
+    if decision == zen_agent_ports::ApprovalDecision::Deny && actor.user_id().0.to_string() == owner {
+        return authorize_approval_owner(conn, id, Some(actor)).await;
+    }
+    target_maintainer(conn, &owner, row.try_get::<Option<&str>, _>("target_project_id")?,
+        &actor.user_id().0.to_string()).await?;
+    // Decide against current owner authority too, without lending the reviewer
+    // access to that owner's Task/Session or using client on_behalf_of.
+    let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM scoped_approval_requests_v1 r JOIN tasks t ON t.task_id=r.task_id JOIN sessions s ON s.session_id=t.session_id JOIN team_users u ON u.user_id=t.owner_id WHERE r.request_id=? AND r.owner_id=t.owner_id AND r.project_id IS t.project_id AND r.session_id=t.session_id AND r.turn_id=t.turn_id AND t.owner_id=s.owner_id AND t.project_id IS s.project_id AND t.workspace_id=s.workspace_id AND u.enabled=1 AND s.governance_stop_required=0 AND (t.project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=t.project_id AND p.enabled=1 AND m.user_id=t.owner_id)))")
+        .bind(id.to_string()).fetch_one(&mut *conn).await?;
+    ensure!(allowed, "team.approval.denied");
+    Ok(())
+}
+
+pub(super) async fn authorize_approval(
+    conn: &mut SqliteConnection,
+    id: &ScopedApprovalRequestId,
+    actor: Option<&ActorContext>,
+) -> Result<()> {
+    authorize_approval_owner(conn, id, actor).await?;
+    let row = sqlx::query("SELECT owner_id,target_project_id,approver_route,decision_actor FROM scoped_approval_requests_v1 WHERE request_id=?")
+        .bind(id.to_string()).fetch_optional(&mut *conn).await?;
+    if let Some(row) = row {
+        if zen_agent_domain::ApproverRoute::from_persistence(row.try_get("approver_route")?)?
+            == zen_agent_domain::ApproverRoute::ProjectMaintainer {
+            let reviewer: String = row.try_get::<Option<String>, _>("decision_actor")?
+                .ok_or_else(|| anyhow::anyhow!("team.approval.maintainer_required"))?;
+            target_maintainer(conn, row.try_get("owner_id")?,
+                row.try_get::<Option<&str>, _>("target_project_id")?, &reviewer).await?;
+        }
+    }
     Ok(())
 }

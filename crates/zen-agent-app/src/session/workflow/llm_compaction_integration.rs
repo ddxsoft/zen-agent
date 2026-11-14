@@ -64,22 +64,36 @@ impl LlmCompactionSummarizer for StubLlmCompactionSummarizer {
 
 pub struct ChatModelLlmCompactionSummarizer<'a> {
     chat_model: &'a dyn ChatModelPort,
+    token_owner: Option<zen_agent_domain::UserId>,
 }
 
 impl<'a> ChatModelLlmCompactionSummarizer<'a> {
     pub fn new(chat_model: &'a dyn ChatModelPort) -> Self {
-        Self { chat_model }
+        Self {
+            chat_model,
+            token_owner: None,
+        }
     }
 }
 
 #[derive(Clone)]
 pub struct OwnedChatModelLlmCompactionSummarizer {
     chat_model: Arc<dyn ChatModelPort>,
+    token_owner: Option<zen_agent_domain::UserId>,
 }
 
 impl OwnedChatModelLlmCompactionSummarizer {
     pub fn new(chat_model: Arc<dyn ChatModelPort>) -> Self {
-        Self { chat_model }
+        Self {
+            chat_model,
+            token_owner: None,
+        }
+    }
+    pub fn for_owner(chat_model: Arc<dyn ChatModelPort>, owner: zen_agent_domain::UserId) -> Self {
+        Self {
+            chat_model,
+            token_owner: Some(owner),
+        }
     }
 }
 
@@ -89,9 +103,12 @@ impl LlmCompactionSummarizer for OwnedChatModelLlmCompactionSummarizer {
         &self,
         request: CompactionSummarizerRequest,
     ) -> Result<CompactionSummarizerResult> {
-        ChatModelLlmCompactionSummarizer::new(self.chat_model.as_ref())
-            .summarize(request)
-            .await
+        ChatModelLlmCompactionSummarizer {
+            chat_model: self.chat_model.as_ref(),
+            token_owner: self.token_owner,
+        }
+        .summarize(request)
+        .await
     }
 }
 
@@ -112,20 +129,33 @@ impl LlmCompactionSummarizer for ChatModelLlmCompactionSummarizer<'_> {
             request.model_label.as_deref().unwrap_or("unspecified"),
             request.source_summaries.join("\n")
         );
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut attempt = zen_agent_ports::ModelAttemptContext::for_route(
+            &id,
+            format!("compaction:{id}"),
+            1,
+            1,
+            None,
+            &self.chat_model.primary_route(),
+        );
+        attempt.token_owner = self.token_owner;
         let result = self
             .chat_model
-            .complete(zen_agent_domain::ChatCompletionRequest {
-                messages: vec![
-                    zen_agent_domain::ModelMessage::system(
-                        "Summarize only the provided bounded context. Do not request tools.",
-                    ),
-                    zen_agent_domain::ModelMessage::user(prompt),
-                ],
-                tools: Vec::new(),
-            })
+            .complete_attempt_with_usage(
+                zen_agent_domain::ChatCompletionRequest {
+                    messages: vec![
+                        zen_agent_domain::ModelMessage::system(
+                            "Summarize only the provided bounded context. Do not request tools.",
+                        ),
+                        zen_agent_domain::ModelMessage::user(prompt),
+                    ],
+                    tools: Vec::new(),
+                },
+                &attempt,
+            )
             .await?;
 
-        match result.outcome {
+        match result.completion.outcome {
             zen_agent_domain::ChatCompletionOutcome::FinalAssistantMessage {
                 assistant_message,
             } => stub_llm_compaction_summary(&request, &assistant_message.content),

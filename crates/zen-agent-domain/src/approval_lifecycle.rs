@@ -288,6 +288,11 @@ impl RedactedApprovalSummary {
                 "process_operation".to_owned(),
                 canonical_string(value.as_str()),
             ));
+            if value == crate::ProcessOperationKind::SessionContainerProgram {
+                argument_fields.push(("grant_expires_at".to_owned(), canonical_string(
+                    input.expires_at.format(&time::format_description::well_known::Rfc3339)?,
+                )));
+            }
         }
         if let Some(value) = &input.process_executable {
             argument_fields.push(("process_executable".to_owned(), value.to_canonical_value()));
@@ -308,13 +313,15 @@ impl RedactedApprovalSummary {
         Self::new(
             &input.allowed_tool_family,
             canonical_text(&CanonicalJsonValue::Object(argument_fields))?,
-            canonical_text(&CanonicalJsonValue::Array(
+            if input.process_operation == Some(crate::ProcessOperationKind::SessionContainerProgram) {
+                "[{\"target\":\"/workspace\",\"access\":\"read_write\"}]".to_owned()
+            } else { canonical_text(&CanonicalJsonValue::Array(
                 input
                     .mount_ceiling
                     .iter()
                     .map(|mount| mount.to_canonical_value())
                     .collect(),
-            ))?,
+            ))? },
             canonical_text(&CanonicalJsonValue::Object(vec![(
                 "mode".to_owned(),
                 canonical_string(input.network_ceiling.as_str()),
@@ -435,6 +442,29 @@ impl ApprovalPresentationV1 {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApproverRoute {
+    SelfApproval,
+    ProjectMaintainer,
+}
+
+impl ApproverRoute {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::SelfApproval => "self",
+            Self::ProjectMaintainer => "project_maintainer",
+        }
+    }
+
+    pub fn from_persistence(value: &str) -> Result<Self> {
+        match value {
+            "self" => Ok(Self::SelfApproval),
+            "project_maintainer" => Ok(Self::ProjectMaintainer),
+            _ => bail!("approval.route_unknown"),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ScopedApprovalRequestRecord {
     pub request_id: ScopedApprovalRequestId,
@@ -445,6 +475,8 @@ pub struct ScopedApprovalRequestRecord {
     pub tool_call_id: String,
     pub origin: ExecutionOrigin,
     pub operator_routing_identity: String,
+    pub approver_route: ApproverRoute,
+    pub target_project_id: Option<crate::ProjectId>,
     pub tool_name: String,
     pub tool_descriptor_digest: SecurityDigest,
     pub risk_classes: BTreeSet<RiskClass>,
@@ -498,6 +530,15 @@ impl ScopedApprovalRequestRecord {
             validate_text(label, value, max)?;
         }
         validate_reason_codes(&self.reason_codes)?;
+        if (self.approver_route == ApproverRoute::SelfApproval && self.target_project_id.is_some())
+            || (self.approver_route == ApproverRoute::ProjectMaintainer
+                && (self.target_project_id.is_none()
+                    || self.legal_scopes != BTreeSet::from([ApprovalScope::Once])
+                    || self.requested_scope != ApprovalScope::Once
+                    || self.candidate_grant_scope_json.is_some()))
+        {
+            bail!("approval.route_binding_invalid");
+        }
         self.summary
             .validate_exact_binding(&self.tool_name, &self.execution_plan_digest)?;
         validate_optional_text(
@@ -542,7 +583,9 @@ impl ScopedApprovalRequestRecord {
                     || self.legal_scopes != BTreeSet::from([ApprovalScope::Once, grant.scope()])
                     || input.policy_revision != self.policy_revision
                     || input.session_id.as_deref() != Some(session_id.as_str())
-                    || input.allowed_tool_family != self.tool_name
+                    || input.allowed_tool_family != if input.process_operation == Some(crate::ProcessOperationKind::SessionContainerProgram) {
+                        crate::session_program_family(&self.tool_name)
+                    } else { self.tool_name.clone() }
                     || input.allowed_tool_family_digest != self.tool_descriptor_digest
                     || input.allowed_risk_classes != self.risk_classes
                     || input.backend != self.backend

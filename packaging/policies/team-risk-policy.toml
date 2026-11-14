@@ -1,0 +1,15 @@
+# Install as <profile>/risk-policy.toml before starting team mode.
+# Loaded once at startup. Unknown keys and risk downgrades are rejected.
+schema_revision = 1
+
+[risk]
+read_workspace = "allow"
+write_workspace = "allow"
+execute_process = "approve_session"
+external_mutation = "approve_once"
+sensitive_shared = "approve_maintainer"
+
+# Optional: require a different project maintainer for project publication.
+# [tools."workspace.publish_document"]
+# risk_class = "sensitive_shared"
+# decision = "approve_maintainer"

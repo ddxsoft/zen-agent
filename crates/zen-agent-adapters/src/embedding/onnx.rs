@@ -80,6 +80,41 @@ impl LocalOnnxEmbedding {
 }
 #[async_trait::async_trait]
 impl EmbeddingPort for LocalOnnxEmbedding {
+    fn metered_input_token_limit(&self) -> Option<u32> {
+        Some(512)
+    }
+    async fn embed_with_usage(
+        &self,
+        input: EmbeddingRequest,
+        deadline: Instant,
+        cancel: CancellationToken,
+    ) -> Result<(EmbeddingBatch, Option<u64>)> {
+        let prefix = match input.purpose {
+            EmbeddingPurpose::Query => "query: ",
+            EmbeddingPurpose::Passage => "passage: ",
+        };
+        // Same tokenizer, prefix, special tokens and query truncation as the
+        // native worker. The public tokenizer has truncation/padding disabled.
+        let mut tokens = 0_u64;
+        for text in &input.texts {
+            let length = self
+                .tokenizer
+                .encode(format!("{prefix}{text}"), true)
+                .map_err(|_| anyhow!("semantic.tokenizer_failed"))?
+                .len();
+            let used = if input.purpose == EmbeddingPurpose::Query {
+                length.min(512)
+            } else {
+                length
+            };
+            tokens = tokens
+                .checked_add(used as u64)
+                .ok_or_else(|| anyhow!("semantic.input_budget_exceeded"))?;
+        }
+        let batch = self.worker.embed(input, deadline, cancel).await?;
+        Ok((batch, Some(tokens)))
+    }
+
     fn identity(&self) -> &EmbeddingIdentity {
         &self.identity
     }

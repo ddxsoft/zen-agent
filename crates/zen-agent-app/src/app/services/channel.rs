@@ -148,6 +148,7 @@ pub(crate) struct ChannelTransportPollWorkflow {
 
 #[derive(Debug, Clone)]
 pub(crate) enum FeishuCallbackIngressWorkflowStep {
+    SubmitApproval(zen_agent_domain::FeishuCallbackNormalizedCardAction, zen_agent_domain::FeishuCallbackReceipt),
     Complete(FeishuCallbackIngressResult),
     SubmitPrompt(ChannelIngressPromptSubmit),
     SubmitIngress(ChannelIngressRequest),
@@ -754,6 +755,9 @@ impl ChannelService {
         )
         .await?
         {
+            feishu_callback_workflow::FeishuCallbackWorkflowStep::SubmitApproval(event, receipt) => {
+                Ok(FeishuCallbackIngressWorkflowStep::SubmitApproval(event, receipt))
+            }
             feishu_callback_workflow::FeishuCallbackWorkflowStep::Complete(result) => {
                 Ok(FeishuCallbackIngressWorkflowStep::Complete(result))
             }

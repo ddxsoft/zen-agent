@@ -15,6 +15,7 @@ impl DispatchRoute {
 pub fn route_command(command: &CanonicalCommand) -> Option<DispatchRoute> {
     match command {
         CanonicalCommand::Auth(command) => Some(super::auth::route(command)),
+        CanonicalCommand::Team(_) => Some(DispatchRoute::new("team", "audit-export")),
         CanonicalCommand::Chat(_) => Some(super::chat::route_chat()),
         CanonicalCommand::Ask(_) => Some(super::chat::route_ask()),
         CanonicalCommand::Session(command) => Some(super::session::route(command)),

@@ -11,6 +11,266 @@ use zen_agent_domain::{
 
 const TOKEN: &str = "fixture-token";
 
+struct ApprovalBridgeForwarder {
+    app: zen_agent_app::ZenAgentApp,
+}
+
+#[async_trait::async_trait]
+impl zen_agent_channeld::feishu_webhook::FeishuCallbackForwarder for ApprovalBridgeForwarder {
+    async fn forward_feishu_callback(
+        &mut self,
+        request: zen_agent_proto::control::ForwardFeishuCallbackRequest,
+    ) -> anyhow::Result<zen_agent_proto::control::ForwardFeishuCallbackReply> {
+        // Exercise the controlled bridge with its independent credential. The
+        // production gRPC handler uses this same authorization and verifier path.
+        let expected = "card-http-bridge-fixture-at-least-32-bytes";
+        let mut metadata = tonic::metadata::MetadataMap::new();
+        metadata.insert("x-zen-channel-bridge", expected.parse()?);
+        zen_agent_service::feishu_callback_bridge::authorize_channel_bridge(&metadata, expected)?;
+        zen_agent_service::feishu_callback_bridge::forward_feishu_callback_with_verifier(
+            &self.app,
+            request,
+            &FeishuCallbackVerifier::new(
+                StaticFeishuCallbackSecretResolver::new()
+                    .with_secret("env:CARD_HTTP_TOKEN", TOKEN)
+                    .with_secret("env:CARD_HTTP_KEY", "fixture-encrypt-key"),
+            ),
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn encrypted_card_http_bridge_decides_once_and_rejects_missing_signature_headers(
+) -> anyhow::Result<()> {
+    use std::sync::Arc;
+    use zen_agent_domain::*;
+    use zen_agent_ports::{ApprovalAuthorityStorePort, TeamIdentityStorePort};
+    let temp = tempfile::TempDir::new()?;
+    let policy = temp.path().join("risk-policy.toml");
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packaging/policies/team-risk-policy.toml"),
+        &policy,
+    )?;
+    let store = Arc::new(
+        zen_agent_adapters::SqliteRuntimeStateStore::connect_v0200_fenced(
+            &temp.path().join("state.db"),
+            ApprovalTtlPolicy::new(600, 28800, 86400)?,
+        )
+        .await?,
+    );
+    let user = TeamUser {
+        user_id: UserId(Uuid::new_v4()),
+        display_name: "http card owner".into(),
+        org_role: OrgRole::Member,
+        enabled: true,
+    };
+    store.create_user(&user).await?;
+    let identity = ExternalIdentity::feishu("cli_card_http", "tenant_card_http", "ou_card_http")?;
+    store
+        .link_identity(
+            &user.user_id,
+            identity.provider(),
+            identity.external_user_id(),
+        )
+        .await?;
+    let actor = ActorContext::from_verified(&user, ExecutionOrigin::LocalInteractive);
+    let workspace = Arc::new(zen_agent_app::workspace::WorkspaceService::new(
+        store.clone(),
+        temp.path().join("users"),
+    )?);
+    workspace.ensure_default(&actor).await?;
+    let session = workspace.create_session(&actor, None, None).await?;
+    let profile = zen_agent_core::FeishuProfileConfig {
+        app_id: "cli_card_http".into(),
+        tenant_key: "tenant_card_http".into(),
+        app_secret_ref: "env:CARD_HTTP_APP_SECRET".into(),
+        verification_token_ref: "env:CARD_HTTP_TOKEN".into(),
+        encrypt_key_ref: Some("env:CARD_HTTP_KEY".into()),
+        callback_public_url: "https://example.com/card-http".into(),
+        webhook_listen_addr: "127.0.0.1:8787".into(),
+        login: None,
+    };
+    // Use the production card transport with bounded scripted provider replies;
+    // no real Feishu account, Docker or external network is involved.
+    let mut config = feishu_config("feishu.default");
+    config.app_id = Some(profile.app_id.clone());
+    config.tenant_key = Some(profile.tenant_key.clone());
+    config.app_secret_ref = profile.app_secret_ref.clone();
+    config.outbound_text_enabled = true;
+    let transport = zen_agent_adapters::FeishuApprovalCardTransport::new(
+        config,
+        zen_agent_adapters::FeishuOutboundTransport::new(
+            zen_agent_adapters::StaticFeishuOutboundSecretResolver::new()
+                .with_app_secret("env:CARD_HTTP_APP_SECRET", "fixture-app-secret"),
+            zen_agent_adapters::ScriptedFeishuHttpClient::new()
+                .push_response(zen_agent_adapters::FeishuHttpResponse::json(
+                    200,
+                    r#"{"code":0,"tenant_access_token":"fixture-access-token"}"#,
+                ))
+                .push_response(zen_agent_adapters::FeishuHttpResponse::json(
+                    200,
+                    r#"{"code":0,"data":{"message_id":"om_card_http"}}"#,
+                )),
+        ),
+    );
+    let app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_team_enforced(true)
+        .with_team_risk_policy_path(policy)
+        .with_team_feishu(profile)
+        .with_im_approval_card_transport(Arc::new(transport))
+        .with_database_url(format!(
+            "sqlite://{}",
+            temp.path().join("state.db").display()
+        ))
+        .with_sqlite_runtime_state_store(store.as_ref().clone())
+        .with_workspace_root(temp.path().join("users"))
+        .with_session_workspace(workspace)
+        .build()
+        .await?;
+    let ingress = zen_agent_app::TrustedIngressContext::local_loopback_control_plane(
+        "127.0.0.1:10001".parse()?,
+        Some("127.0.0.1:10002".parse()?),
+    )?
+    .with_actor(actor)?;
+    let reply = app
+        .session()
+        .submit_prompt_from_ingress(
+            zen_agent_app::SubmitPromptInput {
+                session_id: session.session_id.0.to_string(),
+                turn_id: None,
+                prompt_text: "approval:HTTP card confirmation".into(),
+                skill_names: vec![],
+            },
+            ingress,
+        )
+        .await?;
+    let authority = store
+        .v0200_approval_authority_store(ApprovalTtlPolicy::new(600, 28800, 86400)?)
+        .await?;
+    let task_id = TaskId(Uuid::parse_str(&reply.task_id)?);
+    let request = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Some(request) = authority
+                .get_latest_scoped_request_for_task(&task_id)
+                .await?
+            {
+                break Ok::<_, anyhow::Error>(request);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await??;
+    app.maintain_approval_cards(time::OffsetDateTime::now_utc())
+        .await?;
+    let card = store
+        .get_approval_card(&request.request_id, &user.user_id)
+        .await?
+        .expect("delivered card correlation");
+    assert_eq!(card.delivery_status, "SENT");
+    let now = time::OffsetDateTime::now_utc();
+    let payload = serde_json::json!({"schema":"2.0","header":{"event_id":"evt_card_http","event_type":"card.action.trigger",
+        "app_id":"cli_card_http","tenant_key":"tenant_card_http","token":TOKEN,"create_time":(now.unix_timestamp_nanos()/1000).to_string()},
+        "event":{"operator":{"open_id":"ou_card_http","tenant_key":"tenant_card_http"},"action":{"tag":"button","value":{
+            "zen":"approval_decision_v1","request_id":request.request_id,"decision":"approve","scope":"once",
+            "expected_updated_at":request.updated_at.format(&time::format_description::well_known::Rfc3339)?,"card_nonce":card.card_nonce}}},
+        "context":{"open_message_id":"om_card_http"}});
+    let encrypted =
+        FeishuCallbackVerifier::<StaticFeishuCallbackSecretResolver>::encrypt_payload_for_test(
+            "fixture-encrypt-key",
+            &payload.to_string(),
+        )?;
+    let body = serde_json::to_vec(&serde_json::json!({"encrypt":encrypted}))?;
+    let timestamp = now.unix_timestamp().to_string();
+    let signature =
+        FeishuCallbackVerifier::<StaticFeishuCallbackSecretResolver>::signature_for_test(
+            &timestamp,
+            "http-nonce",
+            "fixture-encrypt-key",
+            &body,
+        );
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let router = zen_agent_channeld::feishu_webhook::feishu_webhook_router(
+        zen_agent_channeld::config::FeishuWebhookConfig {
+            enabled: true,
+            listen_addr: addr.to_string(),
+            adapter_id: "feishu.default".into(),
+            path: "/card-http".into(),
+        },
+        ApprovalBridgeForwarder { app: app.clone() },
+    );
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, router)
+            .with_graceful_shutdown(async {
+                let _ = stop_rx.await;
+            })
+            .await
+    });
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(3))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    for duplicate in [false, true] {
+        let start = std::time::Instant::now();
+        let response = client
+            .post(format!("http://{addr}/card-http"))
+            .header("content-type", "application/json")
+            .header("x-lark-request-timestamp", &timestamp)
+            .header("x-lark-request-nonce", "http-nonce")
+            .header("x-lark-signature", &signature)
+            .body(body.clone())
+            .send()
+            .await?;
+        assert_eq!(response.status(), 200);
+        let text = response.text().await?;
+        assert!(start.elapsed() < std::time::Duration::from_secs(3));
+        assert!(text.contains("toast"));
+        assert!(!text.contains(TOKEN) && !text.contains("ou_card_http"));
+        if duplicate {
+            assert!(text.contains("已处理"));
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                if authority
+                    .get_scoped_request(&request.request_id)
+                    .await?
+                    .unwrap()
+                    .state
+                    == ApprovalRequestLifecycle::Consumed
+                {
+                    break Ok::<_, anyhow::Error>(());
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await??;
+    }
+    let missing = client
+        .post(format!("http://{addr}/card-http"))
+        .header("x-lark-request-timestamp", &timestamp)
+        .header("x-lark-signature", &signature)
+        .body(body)
+        .send()
+        .await?;
+    assert_eq!(missing.status(), 400);
+    let mut wrong_header = payload.clone();
+    wrong_header["token"] = serde_json::json!(TOKEN);
+    wrong_header["header"]["token"] = serde_json::json!("wrong-header-token");
+    let encrypted = FeishuCallbackVerifier::<StaticFeishuCallbackSecretResolver>::encrypt_payload_for_test("fixture-encrypt-key", &wrong_header.to_string())?;
+    let wrong_body = serde_json::to_vec(&serde_json::json!({"encrypt":encrypted}))?;
+    let wrong_signature = FeishuCallbackVerifier::<StaticFeishuCallbackSecretResolver>::signature_for_test(&timestamp,"http-nonce","fixture-encrypt-key",&wrong_body);
+    let wrong = client.post(format!("http://{addr}/card-http"))
+        .header("x-lark-request-timestamp",&timestamp).header("x-lark-request-nonce","http-nonce")
+        .header("x-lark-signature",&wrong_signature).body(wrong_body).send().await?;
+    assert_eq!(wrong.status(),400,"card schema 2 requires header.token; a root token cannot replace it");
+    let _ = stop_tx.send(());
+    server.await??;
+    Ok(())
+}
+
 #[tokio::test]
 async fn post_feishu_callback_challenge_returns_platform_compatible_json() -> anyhow::Result<()> {
     let response = post_callback(

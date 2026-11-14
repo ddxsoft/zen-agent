@@ -35,6 +35,7 @@ const POLICY_REVISION: &str = "policy-tool-once-v1";
 pub(crate) struct PolicyToolApprovalHandoff {
     authority: Arc<dyn ApprovalAuthorityStorePort>,
     ttl_policy: ApprovalTtlPolicy,
+    policy_revision: String,
 }
 
 impl fmt::Debug for PolicyToolApprovalHandoff {
@@ -60,7 +61,19 @@ impl PolicyToolApprovalHandoff {
         Self {
             authority,
             ttl_policy,
+            policy_revision: POLICY_REVISION.to_owned(),
         }
+    }
+
+    pub(crate) fn with_policy_revision(mut self, revision: &str) -> Self {
+        self.policy_revision = revision.to_owned();
+        self
+    }
+
+    fn verify_policy_revision(&self, record: &ScopedApprovalRequestRecord) -> Result<()> {
+        anyhow::ensure!(record.policy_revision == self.policy_revision,
+            "approval.policy_tool.policy_changed");
+        Ok(())
     }
 
     pub(crate) fn ttl_policy(&self) -> &ApprovalTtlPolicy {
@@ -113,18 +126,42 @@ impl PolicyToolApprovalHandoff {
         &self,
         input: PolicyToolApprovalRequest,
     ) -> Result<PolicyToolApprovalAdmission> {
+        anyhow::ensure!(
+            input.policy_decision.policy_revision.as_deref().unwrap_or(POLICY_REVISION)
+                == self.policy_revision,
+            "approval.policy_tool.policy_changed"
+        );
         let now = OffsetDateTime::now_utc();
         let binding = replay_input(&input)?;
         binding.validate()?;
-        let descriptor = descriptor_digest(&input.tool_name, &binding)?;
+        let (approver_route, target_project_id) = binding.approval_route(&input.tool_name)?;
+        let configuration = binding.session_program_configuration()?;
+        if configuration.is_some() || approver_route == zen_agent_domain::ApproverRoute::ProjectMaintainer {
+            anyhow::ensure!(input.ingress.actor().is_some_and(|actor|
+                actor.user_id() == input.session.owner_id && actor.on_behalf_of().is_none()),
+                "approval.session_program.actor_required");
+        }
+        let descriptor = match &configuration {
+            Some(config) => domain_digest("zen-agent/session-program-family/v1", &serde_json::to_vec(&(
+                zen_agent_domain::session_program_family(&input.tool_name), config, &self.policy_revision,
+            ))?)?,
+            None => descriptor_digest(&input.tool_name, &binding, &self.policy_revision)?,
+        };
         let execution_plan_digest = execution_plan_digest(&input, &binding, &descriptor)?;
         let request_id = deterministic_request_id(&input, &execution_plan_digest)?;
         let tool_call_id = deterministic_tool_call_id(&input)?;
+        let candidate = configuration.map(|configuration| session_program_grant(
+            &input, configuration, descriptor.clone(), now, &self.ttl_policy,
+        )).transpose()?;
         let mut summary = ApprovalPresentationV1::from_exact_binding(
             &input.tool_name,
             &execution_plan_digest,
-            None,
+            candidate.as_ref(),
         )?;
+        if let Some(grant) = &candidate {
+            summary.execution_summary = zen_agent_domain::RedactedApprovalSummary::from_reusable_grant(grant)?;
+            summary.execution_summary.safe_action = input.tool_name.clone();
+        }
         if input.tool_name == "repository.publish_branch" {
             let raw: serde_json::Value = serde_json::from_str(&binding.input_json)?;
             let c: zen_agent_domain::RepositoryPublishCandidate = serde_json::from_value(
@@ -138,6 +175,24 @@ impl PolicyToolApprovalHandoff {
                 "[]","{\"transport\":\"controlled_https\"}","{}","{}",
             )?;
         }
+        if let Some(decision) = binding.policy_decision.as_ref() {
+            let mut shape: serde_json::Value = serde_json::from_str(&summary.execution_summary.argument_shape_json)?;
+            shape["execution_plan_digest"] = serde_json::to_value(execution_plan_digest.as_str())?;
+            shape["risk_class"] = serde_json::to_value(decision.risk_class)?;
+            shape["approval_mode"] = serde_json::to_value(decision.approval_mode)?;
+            shape["policy_revision"] = serde_json::to_value(&decision.policy_revision)?;
+            if approver_route == zen_agent_domain::ApproverRoute::ProjectMaintainer {
+                shape["approver_route"] = serde_json::to_value(approver_route.as_str())?;
+                shape["target_project_id"] = serde_json::to_value(target_project_id)?;
+                if input.tool_name == "workspace.publish_document" {
+                    let sealed: serde_json::Value = serde_json::from_str(&binding.input_json)?;
+                    shape["document_path"] = sealed["arguments"]["document_path"].clone();
+                    shape["sha256"] = sealed["__zen_workspace_binding"]["sha256"].clone();
+                    shape["size"] = sealed["__zen_workspace_binding"]["size"].clone();
+                }
+            }
+            summary.execution_summary.argument_shape_json = serde_json::to_string(&shape)?;
+        }
         let mut record = ScopedApprovalRequestRecord {
             request_id,
             requested_execution_id: ExecutionIdentity::new(),
@@ -150,22 +205,27 @@ impl PolicyToolApprovalHandoff {
                 .origin()
                 .unwrap_or(ExecutionOrigin::LocalInteractive),
             operator_routing_identity: input.ingress.approval_source().as_str().to_owned(),
+            approver_route,
+            target_project_id,
             tool_name: input.tool_name.clone(),
             tool_descriptor_digest: descriptor,
-            risk_classes: risk_classes(&input.tool_name),
+            risk_classes: if candidate.is_some() { BTreeSet::from([RiskClass::ProcessExecute]) }
+                else { risk_classes(&input.tool_name) },
             reason_codes: BTreeSet::from([
-                POLICY_TOOL_ONCE_REASON_CODE.to_owned(),
+                if candidate.is_some() { zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE }
+                    else { POLICY_TOOL_ONCE_REASON_CODE }.to_owned(),
                 "approval.required".to_owned(),
             ]),
             summary,
-            backend: backend_kind(&input.tool_name),
+            backend: if candidate.is_some() { BackendKind::Docker } else { backend_kind(&input.tool_name) },
             execution_plan_digest,
-            candidate_grant_scope_digest: None,
-            candidate_grant_scope_json: None,
-            requested_scope: ApprovalScope::Once,
-            legal_scopes: BTreeSet::from([ApprovalScope::Once]),
+            candidate_grant_scope_digest: candidate.as_ref().map(|grant| grant.grant_scope_digest().clone()),
+            candidate_grant_scope_json: candidate.as_ref().map(|grant| grant.to_persistence_json()).transpose()?,
+            requested_scope: if candidate.is_some() { ApprovalScope::Session } else { ApprovalScope::Once },
+            legal_scopes: if candidate.is_some() { BTreeSet::from([ApprovalScope::Once, ApprovalScope::Session]) }
+                else { BTreeSet::from([ApprovalScope::Once]) },
             effective_scope: None,
-            policy_revision: POLICY_REVISION.to_owned(),
+            policy_revision: self.policy_revision.clone(),
             state: ApprovalRequestLifecycle::Pending,
             expires_at: now + time::Duration::seconds(self.ttl_policy.request_ttl_seconds() as i64),
             decision_actor: None,
@@ -185,6 +245,9 @@ impl PolicyToolApprovalHandoff {
             record.created_at = existing.created_at;
             record.updated_at = existing.created_at;
             record.expires_at = existing.expires_at;
+            record.candidate_grant_scope_digest = existing.candidate_grant_scope_digest;
+            record.candidate_grant_scope_json = existing.candidate_grant_scope_json;
+            record.summary = existing.summary;
         }
         record.validate(&self.ttl_policy)?;
         let record = match self
@@ -224,6 +287,9 @@ impl PolicyToolApprovalHandoff {
         note: String,
         now: OffsetDateTime,
     ) -> Result<zen_agent_ports::DecideScopedApprovalOutcome> {
+        if decision == zen_agent_ports::ApprovalDecision::Approve {
+            self.verify_policy_revision(record)?;
+        }
         self.authority
             .decide_scoped_request(zen_agent_ports::DecideScopedApprovalCommand {
                 trusted_actor,
@@ -255,17 +321,67 @@ impl PolicyToolApprovalHandoff {
         expected_updated_at: OffsetDateTime,
         now: OffsetDateTime,
     ) -> Result<ConsumePolicyToolOutcome> {
+        let record = self.get_request(request_id).await?
+            .ok_or_else(|| anyhow!("approval.request.not_found"))?;
+        self.verify_policy_revision(&record)?;
         let expected_breaker_epoch = self.current_breaker_epoch().await?;
-        self.authority
-            .consume_policy_tool_request(ConsumePolicyToolCommand {
+        let command = ConsumePolicyToolCommand {
                 trusted_actor,
                 request_id: request_id.clone(),
                 expected_updated_at,
                 expected_breaker_epoch,
                 now,
-            })
-            .await
+            };
+        if record.reason_codes.contains(zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE) {
+            let binding = self.get_binding(request_id).await?
+                .ok_or_else(|| anyhow!("approval.policy_tool.binding_missing"))?;
+            let coverage = zen_agent_domain::validate_session_program_request(&record, &binding, &self.ttl_policy)?;
+            self.authority.consume_session_program_request(command, coverage).await
+        } else {
+            self.authority.consume_policy_tool_request(command).await
+        }
     }
+}
+
+fn session_program_grant(
+    input: &PolicyToolApprovalRequest,
+    configuration: SecurityDigest,
+    descriptor: SecurityDigest,
+    now: OffsetDateTime,
+    ttl: &ApprovalTtlPolicy,
+) -> Result<zen_agent_domain::GrantScope> {
+    use zen_agent_domain::*;
+    let identity = ResourceIdentity::session_container(configuration.clone());
+    GrantScope::new(GrantScopeInput {
+        schema_revision: 1,
+        policy_revision: input.policy_decision.policy_revision.clone()
+            .ok_or_else(|| anyhow!("approval.session_program.policy_required"))?,
+        scope: ApprovalScope::Session,
+        session_id: Some(input.session.session_id.0.to_string()),
+        workspace_id: input.session.workspace_id.clone(),
+        allowed_tool_family: session_program_family(&input.tool_name),
+        allowed_tool_family_digest: descriptor,
+        process_operation: Some(ProcessOperationKind::SessionContainerProgram),
+        process_executable: Some(ResourceBinding::new("/opt/zen-agent/session-worker", identity.clone())?),
+        process_contract_digest: Some(configuration),
+        allowed_risk_classes: BTreeSet::from([RiskClass::ProcessExecute]),
+        approval_ceiling: ApprovalMode::Approve,
+        backend: BackendKind::Docker,
+        backend_trust_revision: "private-session-v0.23".into(),
+        authorization_root: ResourceBinding::new("/workspace", identity)?,
+        // These are configuration-bound Session mounts, not snapshot grants.
+        mount_ceiling: vec![],
+        network_ceiling: NetworkMode::None,
+        environment_ceiling: EnvironmentPolicy::new([], [])?,
+        // The container's full resource/mount/env contract is sealed in its
+        // identity. Generic one-shot scratch/writeback limits grant no authority.
+        resource_ceiling: ResourceLimits::new(2000, 4*1024*1024*1024, 256,
+            512*1024*1024, 1024*1024, 1024*1024, 1024*1024, 60_000, 1024*1024, 1024*1024)?,
+        brokered_writeback: false,
+        normalized_action_digest: None,
+        expires_at: now + time::Duration::seconds(ttl.max_grant_ttl_seconds(ApprovalScope::Session)
+            .ok_or_else(|| anyhow!("approval.session_program.ttl_required"))? as i64),
+    }, now, ttl)
 }
 
 pub(crate) fn policy_tool_action(
@@ -279,6 +395,7 @@ pub(crate) fn policy_tool_action(
         .transpose()
         .map_err(|_| anyhow!("approval.policy_tool.web_binding_mismatch"))?;
     Ok(crate::app::core_types::ApprovalPolicyToolAction {
+        policy_decision: binding.policy_decision.clone(),
         web_approval_binding,
         tool_name: record.tool_name.clone(),
         input_json: binding.input_json.clone(),
@@ -308,6 +425,8 @@ fn replay_input(input: &PolicyToolApprovalRequest) -> Result<PolicyToolReplayInp
         web_binding_json,
         mcp_binding_json: None,
         mcp_approval_binding_digest: input.mcp_approval_binding_digest.clone(),
+        policy_decision: input.policy_decision.policy_revision.as_ref()
+            .map(|_| input.policy_decision.clone()),
     })
 }
 
@@ -360,11 +479,11 @@ fn deterministic_tool_call_id(input: &PolicyToolApprovalRequest) -> Result<Strin
     Ok(Uuid::new_v5(&TOOL_CALL_ID_NAMESPACE, material.as_bytes()).to_string())
 }
 
-fn descriptor_digest(tool_name: &str, binding: &PolicyToolReplayInput) -> Result<SecurityDigest> {
+fn descriptor_digest(tool_name: &str, binding: &PolicyToolReplayInput, revision: &str) -> Result<SecurityDigest> {
     let object = canonical_object(vec![
         (
             "policy_revision",
-            CanonicalJsonValue::String(POLICY_REVISION.to_owned()),
+            CanonicalJsonValue::String(revision.to_owned()),
         ),
         (
             "sandbox_profile_name",
@@ -386,10 +505,14 @@ fn execution_plan_digest(
     binding: &PolicyToolReplayInput,
     descriptor: &SecurityDigest,
 ) -> Result<SecurityDigest> {
-    let input_digest = domain_digest(
-        "zen-agent/policy-tool-input/v1",
-        binding.input_json.as_bytes(),
-    )?;
+    let (route, target) = binding.approval_route(&input.tool_name)?;
+    let input_digest = if route == zen_agent_domain::ApproverRoute::ProjectMaintainer {
+        domain_digest("zen-agent/routed-policy-tool-input/v1", &serde_json::to_vec(&(
+            &binding.input_json, route.as_str(), target, input.policy_decision.risk_class,
+        ))?)?
+    } else {
+        domain_digest("zen-agent/policy-tool-input/v1", binding.input_json.as_bytes())?
+    };
     let mut fields = vec![
         (
             "session_id",
@@ -417,7 +540,7 @@ fn execution_plan_digest(
         ),
         (
             "policy_revision",
-            CanonicalJsonValue::String(POLICY_REVISION.to_owned()),
+            CanonicalJsonValue::String(input.policy_decision.policy_revision.as_deref().unwrap_or(POLICY_REVISION).to_owned()),
         ),
         (
             "workspace_id",
@@ -480,6 +603,9 @@ fn execution_plan_digest(
             "mcp_binding_json",
             CanonicalJsonValue::String(mcp_binding.clone()),
         ));
+    }
+    if let Some(decision) = &binding.policy_decision {
+        fields.push(("policy_decision", CanonicalJsonValue::String(serde_json::to_string(decision)?)));
     }
     let object = canonical_object(fields);
     domain_digest(

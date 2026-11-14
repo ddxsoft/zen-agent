@@ -3090,6 +3090,9 @@ async fn format_approval_response(
     endpoint: String,
     snapshot: client::ApprovalResponseSnapshot,
 ) -> Result<String> {
+    if snapshot.task_id.is_empty() {
+        return Ok(format!("approval {}: {}", snapshot.approval_request_id, snapshot.approval_state));
+    }
     let next_pending = if snapshot
         .task_lifecycle_state
         .eq_ignore_ascii_case("WAITING_APPROVAL")

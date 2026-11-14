@@ -61,6 +61,36 @@ pub async fn execute_semantic_fold(
     facts: &[FrontierFactSeed],
     registry: &mut SemanticAttemptRegistry,
 ) -> Result<SemanticFoldExecutionResult> {
+    execute_semantic_fold_with_owner(
+        config,
+        renderer,
+        store,
+        provider_cost_estimator,
+        workspace_id,
+        invocation_id,
+        rebuild,
+        deterministic,
+        facts,
+        registry,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn execute_semantic_fold_with_owner(
+    config: &SemanticFoldRuntimeConfig,
+    renderer: Option<&dyn SemanticRendererPort>,
+    store: &dyn ContextProjectionStorePort,
+    provider_cost_estimator: Option<&ProviderCostEstimator>,
+    workspace_id: &str,
+    invocation_id: &str,
+    rebuild: &FrontierSemanticRebuildContext,
+    deterministic: FrontierCandidateDraft,
+    facts: &[FrontierFactSeed],
+    registry: &mut SemanticAttemptRegistry,
+    token_owner: Option<zen_agent_domain::UserId>,
+) -> Result<SemanticFoldExecutionResult> {
     let fallback = |reason, state, outbound, telemetry, call_count| SemanticFoldExecutionResult {
         selected_draft: deterministic.clone(),
         attempt_state: state,
@@ -179,7 +209,7 @@ pub async fn execute_semantic_fold(
             0,
         ));
     }
-    let attempt = ModelAttemptContext::for_route(
+    let mut attempt = ModelAttemptContext::for_route(
         invocation_id,
         format!("semantic-{}", Uuid::new_v4()),
         1,
@@ -187,6 +217,7 @@ pub async fn execute_semantic_fold(
         None,
         &route,
     );
+    attempt.token_owner = token_owner;
     let rendered = tokio::time::timeout(
         Duration::from_millis(SemanticFoldPolicy::v0192_canary().timeout_ms),
         renderer.render(prepared.request, &prepared.route_identity, &attempt),

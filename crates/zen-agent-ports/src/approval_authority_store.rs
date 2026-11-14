@@ -367,6 +367,15 @@ pub enum BreakerMutationOutcome {
 
 #[async_trait]
 pub trait ApprovalAuthorityStorePort: Send + Sync {
+    async fn authorize_approval_decision(
+        &self,
+        _request_id: &ScopedApprovalRequestId,
+        _actor: Option<&zen_agent_domain::ActorContext>,
+        _decision: ApprovalDecision,
+    ) -> Result<()> {
+        bail!("approval.route_authorization_unsupported")
+    }
+
     async fn create_scoped_request(
         &self,
         request: ScopedApprovalRequestRecord,
@@ -431,6 +440,17 @@ pub trait ApprovalAuthorityStorePort: Send + Sync {
             reason_code: "approval.policy_tool.unsupported".to_owned(),
         })
     }
+    /// Consume one sealed R2 call with trusted owner and Session-config coverage.
+    async fn consume_session_program_request(
+        &self,
+        _command: zen_agent_domain::ConsumePolicyToolCommand,
+        _coverage: GrantCoverageRequest,
+    ) -> Result<ConsumePolicyToolOutcome> {
+        Ok(ConsumePolicyToolOutcome::Rejected {
+            reason_code: "approval.session_program.unsupported".into(),
+        })
+    }
+
     /// Consume an approved bindingless explicit `approval:` prompt exactly once.
     /// Shares the same atomic Once transaction as policy tool consumption but
     /// carries no replay input and refuses binding-backed requests.

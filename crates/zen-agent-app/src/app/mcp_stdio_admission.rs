@@ -19,6 +19,7 @@ pub(crate) fn connection_tool(config: &McpOperatorConfigInput, close: bool) -> T
         .into(),
         execution_mode: ToolExecutionMode::Native,
         backend: ToolBackend::McpStdio,
+        risk_class: Some(ToolRiskClass::ExecuteProcess),
         input_schema: ToolInputSchema::object(vec![]),
         is_high_frequency: false,
         category: ToolCategory::Integration,

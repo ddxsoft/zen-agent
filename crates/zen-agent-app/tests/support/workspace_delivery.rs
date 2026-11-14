@@ -230,6 +230,7 @@ pub async fn deliver_save_and_publish_preserve_fixed_bytes() -> Result<()> {
     std::fs::write(&once_path, b"approved bytes")?;
     let app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
         .with_team_enforced(true)
+        .with_team_risk_policy_path(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/policies/team-risk-policy.toml"))
         .with_database_url(
             format!("sqlite://{}", temp.path().join("state.db").display()).replace('\\', "/"),
         )
@@ -247,26 +248,14 @@ pub async fn deliver_save_and_publish_preserve_fixed_bytes() -> Result<()> {
         "tool:workspace.save_artifact {\"source_path\":\"/workspace/outputs/once.txt\",\"logical_path\":\"once.txt\"}").await?;
     assert_eq!(
         task.lifecycle_state,
-        zen_agent_domain::TaskLifecycleState::WaitingApproval
-    );
-    use zen_agent_ports::{ApprovalAuthorityStorePort, TaskStorePort};
-    let request = authority
-        .get_latest_scoped_request_for_task(&task.task_id)
-        .await?
-        .unwrap();
-    std::fs::write(&once_path, b"unapproved replacement")?;
-    approve(&app, &interactive, &request.request_id.to_string()).await?;
-    assert_eq!(
-        store
-            .get_task(&task.task_id)
-            .await?
-            .unwrap()
-            .lifecycle_state,
         zen_agent_domain::TaskLifecycleState::Completed
     );
-    assert!(approve(&app, &interactive, &request.request_id.to_string())
-        .await
-        .is_err());
+    use zen_agent_ports::{ApprovalAuthorityStorePort, TaskStorePort};
+    assert!(authority
+        .get_latest_scoped_request_for_task(&task.task_id)
+        .await?
+        .is_none(), "R1 save must not create an approval request");
+    std::fs::write(&once_path, b"unapproved replacement")?;
     let once_file = service
         .list_files(&interactive, &workspace.workspace_id)
         .await?

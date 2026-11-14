@@ -527,11 +527,72 @@ impl FeishuCallbackNormalizedTextEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalCardActionValue {
+    pub zen: String,
+    pub request_id: crate::ScopedApprovalRequestId,
+    pub decision: String,
+    pub scope: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expected_updated_at: OffsetDateTime,
+    pub card_nonce: String,
+}
+
+impl ApprovalCardActionValue {
+    pub fn validate(&self) -> Result<()> {
+        anyhow::ensure!(self.zen == "approval_decision_v1"
+            && matches!(self.decision.as_str(), "approve" | "reject")
+            && matches!(self.scope.as_str(), "once" | "session")
+            && uuid::Uuid::parse_str(&self.card_nonce).is_ok(), "approval.card.invalid_action");
+        Ok(())
+    }
+}
+
+/// Construct only after verifying the callback envelope, never from chat text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeishuCallbackNormalizedCardAction {
+    pub app_id: String,
+    pub tenant_key: String,
+    pub event_id_summary: String,
+    pub operator_open_id: String,
+    pub open_message_id: String,
+    pub action: ApprovalCardActionValue,
+    pub event_timestamp: OffsetDateTime,
+    pub payload_hash_summary: String,
+}
+
+impl FeishuCallbackNormalizedCardAction {
+    pub fn validate(&self) -> Result<()> {
+        crate::ExternalIdentity::feishu(&self.app_id, &self.tenant_key, &self.operator_open_id)?;
+        ensure_non_empty("approval card message", &self.open_message_id)?;
+        ensure_redaction_safe_summary("approval card event", &self.event_id_summary)?;
+        ensure_redaction_safe_summary("approval card payload", &self.payload_hash_summary)?;
+        self.action.validate()
+    }
+}
+
+/// Delivery correlation only. Scoped approvals remain the authority ledger.
+#[derive(Debug, Clone)]
+pub struct ApprovalCardRecord {
+    pub request_id: crate::ScopedApprovalRequestId,
+    pub approver_user_id: crate::UserId,
+    pub provider: String,
+    pub card_nonce: String,
+    pub request_updated_at: OffsetDateTime,
+    pub provider_message_id: Option<String>,
+    pub delivered_updated_at: Option<OffsetDateTime>,
+    pub delivery_status: String,
+    pub last_error_code: Option<String>,
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FeishuCallbackHandlerDisposition {
     Challenge {
         challenge: String,
     },
     AcceptedText(FeishuCallbackNormalizedTextEvent),
+    AcceptedApproval(FeishuCallbackNormalizedCardAction),
     Duplicate {
         event_id_summary: String,
         message_id_summary: String,
@@ -549,7 +610,7 @@ pub enum FeishuCallbackHandlerDisposition {
 impl FeishuCallbackHandlerDisposition {
     pub fn reason_code(&self) -> FeishuChannelReasonCode {
         match self {
-            Self::Challenge { .. } | Self::AcceptedText(_) => FeishuChannelReasonCode::ConfigReady,
+            Self::Challenge { .. } | Self::AcceptedText(_) | Self::AcceptedApproval(_) => FeishuChannelReasonCode::ConfigReady,
             Self::Duplicate { .. } => FeishuChannelReasonCode::EventDuplicate,
             Self::Skipped { reason_code, .. } | Self::Rejected { reason_code, .. } => *reason_code,
         }
@@ -559,6 +620,7 @@ impl FeishuCallbackHandlerDisposition {
         match self {
             Self::Challenge { challenge } => ensure_non_empty("feishu challenge", challenge),
             Self::AcceptedText(event) => event.validate(),
+            Self::AcceptedApproval(event) => event.validate(),
             Self::Duplicate {
                 event_id_summary,
                 message_id_summary,

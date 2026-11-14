@@ -116,6 +116,7 @@ pub use approval_authority::{
     MAX_SESSION_GRANT_TTL_SECONDS,
 };
 pub use approval_lifecycle::{
+    ApproverRoute,
     ApprovalAuditEventId, ApprovalGrantId, ApprovalGrantRecord, ApprovalGrantState,
     ApprovalPresentationV1, ApprovalRequestLifecycle, AuditBreakerHealth, AuditBreakerIncidentId,
     AuditBreakerIncidentRecord, AuditIncidentState, ExecutionAuditEventId, ExecutionAuditState,
@@ -140,6 +141,8 @@ pub use brokered_output::{
 };
 pub use budget::{
     BudgetChargeId, BudgetChargeRecord, BudgetScope, BudgetUsageSnapshot, PersonalBudgetLimit,
+    ReserveUserTokensCommand, ReserveUserTokensOutcome, SettleUserTokensCommand,
+    SettleUserTokensOutcome, UserDailyTokenUsage,
 };
 pub use calibration::{
     absolute_error, advance_calibration_state, relative_error, resolve_calibrated_input_units,
@@ -173,6 +176,7 @@ pub use channel::{
     ChannelThreadBinding, ChannelThreadBindingId, ChannelThreadBindingState, ChannelTraceId,
     ChannelTraceRecord, DeliveryAttempt, DeliveryAttemptId, DeliveryAttemptState, EgressEvent,
     EgressEventId, EgressEventKind, FeishuCallbackEventMode, FeishuCallbackEvidence,
+    ApprovalCardActionValue, ApprovalCardRecord, FeishuCallbackNormalizedCardAction,
     FeishuCallbackHandlerDisposition, FeishuCallbackNormalizedTextEvent, FeishuCallbackReceipt,
     FeishuCallbackReceiptId, FeishuChannelCheckEvidence, FeishuChannelConfig,
     FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent,
@@ -396,11 +400,12 @@ pub use model_reliability::{
 };
 pub use policy::{
     PolicyDecision, PolicyDecisionOutcome, PromptGuardReasonCode, PromptGuardSourceKind,
-    PromptGuardVerdict, PromptGuardVerdictOutcome, ToolPolicyRequest,
+    PromptGuardVerdict, PromptGuardVerdictOutcome, ToolApprovalMode, ToolPolicyRequest,
 };
 pub use policy_tool_approval::{
     ConsumePolicyToolCommand, PolicyToolReplayInput, MAX_POLICY_TOOL_BINDING_BYTES,
-    MAX_POLICY_TOOL_INPUT_BYTES, POLICY_TOOL_ONCE_REASON_CODE,
+    MAX_POLICY_TOOL_INPUT_BYTES, POLICY_TOOL_ONCE_REASON_CODE, POLICY_TOOL_SESSION_REASON_CODE,
+    session_program_family, validate_session_program_request,
 };
 pub use profile::{
     ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope, ProfileFactState,
@@ -544,7 +549,7 @@ pub use tool_name_projection::{
 pub use tool_registry::{
     ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, McpToolGrant,
     McpToolRiskClass, ToolAvailability, ToolBackend, ToolCategory, ToolExecutionMode,
-    ToolInputField, ToolInputSchema, ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
+    ToolInputField, ToolInputSchema, ToolPermissionLevel, ToolRiskClass, ToolScope, ToolSource, ToolSpec,
 };
 pub use transcript::{TranscriptItem, TranscriptItemRole};
 
@@ -565,3 +570,7 @@ pub mod mobile_access;
 pub use history::*;
 mod knowledge_feedback;
 pub use knowledge_feedback::*;
+mod team_audit;
+pub use team_audit::*;
+mod team_quotas;
+pub use team_quotas::*;

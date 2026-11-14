@@ -173,6 +173,22 @@ enum ApprovalScopeValue {
   APPROVAL_SCOPE_VALUE_EXACT_RULE = 3;
 }
 
+message GetApprovalDecisionSummaryRequest {
+  string approval_request_id = 1;
+}
+
+// Redacted decision view; never grants access to the owner's Task or Session.
+message GetApprovalDecisionSummaryReply {
+  string approval_request_id = 1;
+  string approval_state = 2;
+  string approver_route = 3;
+  string target_project_id = 4;
+  string safe_action = 5;
+  string argument_shape_json = 6;
+  string expires_at = 7;
+  string updated_at = 8;
+}
+
 message RespondApprovalRequest {
   string approval_request_id = 1;
   string decision = 2;
@@ -4980,6 +4996,7 @@ service SessionControl {
 }
 
 service ApprovalControl {
+  rpc GetApprovalDecisionSummary(GetApprovalDecisionSummaryRequest) returns (GetApprovalDecisionSummaryReply);
   rpc RespondApproval(RespondApprovalRequest) returns (RespondApprovalReply);
   rpc ListRememberedApprovals(ListRememberedApprovalsRequest) returns (ListRememberedApprovalsReply);
   rpc RevokeRememberedApproval(RevokeRememberedApprovalRequest) returns (RevokeRememberedApprovalReply);

@@ -21,6 +21,107 @@ async fn publish_uses_approved_candidate_once() -> Result<()> {
 }
 
 #[tokio::test]
+async fn repository_recovery_continues_after_one_audit_failure() -> Result<()> {
+    use std::sync::Mutex;
+    use zen_agent_ports::RepositoryTransferPort;
+    #[derive(Default)]
+    struct CleanupOnly(Mutex<Vec<String>>);
+    #[async_trait::async_trait]
+    impl RepositoryTransferPort for CleanupOnly {
+        async fn clone_repository(
+            &self,
+            _: &RepositoryPreparation,
+            _: &str,
+            _: &std::path::Path,
+        ) -> Result<RepositoryCloneOutput> {
+            anyhow::bail!("recovery must not clone")
+        }
+        async fn cleanup_job(&self, id: &str, _: &std::path::Path) -> Result<()> {
+            self.0.lock().unwrap().push(id.to_owned());
+            Ok(())
+        }
+    }
+    let temp = TempDir::new()?;
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        temp.path().join("recovery.db").display()
+    );
+    let store = Arc::new(SqliteRuntimeStateStore::connect(&url).await?);
+    let user = TeamUser {
+        user_id: UserId(uuid::Uuid::new_v4()),
+        display_name: "recovery".into(),
+        org_role: OrgRole::Member,
+        enabled: true,
+    };
+    store.create_user(&user).await?;
+    let actor = ActorContext::from_verified(&user, ExecutionOrigin::RemoteHttp);
+    let workspace = WorkspaceService::new(store.clone(), temp.path().join("users"))?;
+    let ws = workspace.ensure_default(&actor).await?;
+    let transfer = Arc::new(CleanupOnly::default());
+    let repos = RepositoryService::new(
+        store.clone(),
+        Arc::new(RepositorySecrets::new(
+            InMemoryProtectedSecretBackend::default(),
+        )),
+        vec![RepositoryOrigin {
+            origin: "https://git.example.com".into(),
+            allow_private: false,
+        }],
+    )?
+    .with_transfer(transfer.clone());
+    repos
+        .put_credential(&user.user_id, None, "recovery-key", "protected")
+        .await?;
+    repos
+        .bind_repository(
+            &actor,
+            &ws.workspace_id,
+            &RepositoryBindingInput {
+                remote_url: "https://git.example.com/org/repo.git".into(),
+                default_ref: "refs/heads/main".into(),
+                credential_id: "recovery-key".into(),
+                publish_enabled: false,
+                expected_version: None,
+            },
+        )
+        .await?;
+    let mut sessions = Vec::new();
+    for _ in 0..2 {
+        let s = workspace.create_session(&actor, None, None).await?;
+        store
+            .freeze_session_inputs(&user.user_id, &s.session_id, &[], 1024 * 1024)
+            .await?;
+        store
+            .begin_repository_preparation(&user.user_id, &s.session_id, 1024, 1024 * 1024)
+            .await?;
+        sessions.push(s.session_id);
+    }
+    sessions.sort_by_key(|s| s.0.to_string());
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect(&url)
+        .await?;
+    // One poisoned outcome must retain that record, but cannot hide later jobs.
+    sqlx::raw_sql(&format!("CREATE TRIGGER recovery_audit_failure BEFORE INSERT ON team_audit_events WHEN NEW.reason_code='repository.preparation.update' AND NEW.session_id='{}' BEGIN SELECT RAISE(ABORT,'fixture.audit_failure'); END;", sessions[0].0)).execute(&pool).await?;
+    assert!(repos
+        .reconcile_preparations(&temp.path().join("jobs"))
+        .await
+        .is_err());
+    assert_eq!(
+        transfer.0.lock().unwrap().len(),
+        2,
+        "a failed record must not starve the next one"
+    );
+    let states: Vec<String> =
+        sqlx::query_scalar("SELECT state FROM session_repository_preparations ORDER BY session_id")
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(states, vec!["Fetching", "Failed"]);
+    pool.close().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn bindings_and_clones_are_scoped() -> Result<()> {
     let temp = TempDir::new()?;
     let url = format!("sqlite://{}", temp.path().join("state.db").display()).replace('\\', "/");
@@ -273,11 +374,11 @@ async fn bindings_and_clones_are_scoped() -> Result<()> {
     store
         .fail_repository_preparation(&a.user_id(), &pending[1], false, true)
         .await?;
-    assert_eq!(store.pending_repository_preparations().await?.len(), 2);
+    assert_eq!(store.pending_repository_preparations("").await?.len(), 2);
     store
         .fail_repository_preparation(&a.user_id(), &pending[1], true, true)
         .await?;
-    assert_eq!(store.pending_repository_preparations().await?.len(), 1);
+    assert_eq!(store.pending_repository_preparations("").await?.len(), 1);
     let extra = workspace
         .create_session(a, Some(&w.workspace_id), None)
         .await?;

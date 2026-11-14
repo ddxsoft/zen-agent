@@ -45,7 +45,7 @@ fn grpc_adapter_uses_dedicated_acp_ingress_and_explicit_once_approval() {
     let source = include_str!("../src/zen_client.rs");
     assert!(source.contains("zen_agent_client::submit_acp_prompt("));
     assert!(source.contains("zen_agent_client::respond_approval_scoped("));
-    assert!(source.contains("ApprovalScopeSnapshot::Once"));
+    assert!(source.contains("approval_scope: input.approval_scope"));
     assert!(!source.contains("zen_agent_client::submit_prompt_with_turn("));
     assert!(!source.contains("zen_agent_client::respond_approval_correlated("));
 }
@@ -97,6 +97,21 @@ fn response_decoder_accepts_known_once_options_and_rejects_unknown() {
         .public_code(),
         "acp.permission.cancelled"
     );
+}
+
+#[test]
+fn session_program_scope_is_offered_and_decoded_only_when_server_allows_it() {
+    use zen_agent_acp::permission::{build_permission_request_with_session,
+        decode_permission_response_with_session, ALLOW_SESSION_OPTION_ID};
+    let request = build_permission_request_with_session(&identity(), true).unwrap();
+    assert_eq!(request.options[0].option_id.0.as_ref(), ALLOW_SESSION_OPTION_ID);
+    assert_eq!(request.options[0].kind, agent_client_protocol::schema::v1::PermissionOptionKind::AllowOnce);
+    assert_eq!(request.options.len(), 3);
+    let response = || RequestPermissionResponse::new(RequestPermissionOutcome::Selected(
+        SelectedPermissionOutcome::new(ALLOW_SESSION_OPTION_ID)));
+    assert_eq!(decode_permission_response_with_session(response(), true).unwrap(), PermissionDecision::ApproveSession);
+    assert!(decode_permission_response_with_session(response(), false).is_err());
+    assert!(decode_permission_response(response()).is_err());
 }
 
 #[test]

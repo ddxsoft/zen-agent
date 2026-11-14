@@ -1,12 +1,23 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    PolicyDecision, PromptGuardSourceKind, PromptGuardVerdict, ToolPolicyRequest,
+    PolicyDecision, PromptGuardSourceKind, PromptGuardVerdict, ToolPolicyRequest, ToolRiskClass,
+    ToolSpec,
 };
 
 #[async_trait]
 pub trait PolicyEvaluatorPort: Send + Sync {
     async fn evaluate_tool_request(&self, request: ToolPolicyRequest) -> Result<PolicyDecision>;
+
+    /// Project trusted registry metadata with the same startup policy used by
+    /// admission. Personal policies keep their existing catalog unchanged.
+    fn registered_risk_class(&self, tool: &ToolSpec) -> Option<ToolRiskClass> {
+        tool.risk_class
+    }
+
+    fn policy_revision(&self) -> Option<&str> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

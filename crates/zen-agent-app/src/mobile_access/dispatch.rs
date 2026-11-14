@@ -31,7 +31,7 @@ pub(crate) async fn readonly_policy_decision(
         ));
     }
     request.mcp_risk_class = Some("read_only".into());
-    policy.evaluate_tool_request(request).await
+    policy.evaluate_tool_request(request.with_registered_tool(tool)).await
 }
 #[derive(Clone)]
 pub struct ReadonlyDispatcher {

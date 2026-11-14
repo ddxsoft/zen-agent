@@ -37,6 +37,7 @@ pub fn constrained_process_tool_spec_for_test() -> ToolSpec {
         description: "M6 closed constrained snapshot test fixture".to_owned(),
         execution_mode: ToolExecutionMode::Native,
         backend: ToolBackend::LocalPluginExecutable,
+        risk_class: Some(zen_agent_domain::ToolRiskClass::ExecuteProcess),
         input_schema: ToolInputSchema::object(vec![
             ("descriptor_id".to_owned(), "string".to_owned()),
             ("case_id".to_owned(), "string".to_owned()),

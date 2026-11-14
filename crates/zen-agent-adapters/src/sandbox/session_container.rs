@@ -184,13 +184,27 @@ impl<T: DockerCliTransport + 'static> SessionContainerPort for DockerSessionCont
     }
     fn execution_identity(&self) -> Option<String> {
         Some(format!(
-            "session-v0.23:{}:{}",
-            self.service, self.config.image_identity.config_digest
+            "session-v0.23:{}:{:x}",
+            self.service, Sha256::digest(serde_json::to_vec(&self.config).ok()?)
         ))
     }
     async fn reconcile(&self, spec: &SessionContainerSpec) -> Result<SessionContainerObservation> {
         self.image().await?;
         self.inspect(spec).await
+    }
+    async fn measure_workspace(&self, spec: &SessionContainerSpec) -> Result<u64> {
+        if self.inspect(spec).await? == SessionContainerObservation::Running {
+            let output = self.exec(spec, SessionCommand {
+                argv: vec!["/opt/zen-agent/session-worker".into(), "--measure".into()],
+                cwd: "/workspace".into(), stdin: vec![], timeout_secs: 5, max_output_bytes: 256,
+            }).await?;
+            anyhow::ensure!(output.exit_code == 0, "workspace.meter_failed");
+            let measured: super::workspace_meter::WorkspaceStorageMeasurement = serde_json::from_slice(&output.stdout)?;
+            Ok(measured.bytes)
+        } else {
+            let root = spec.workspace_path.clone();
+            tokio::task::spawn_blocking(move || super::workspace_meter::measure_workspace(&root)).await?
+        }
     }
     async fn ensure_running(&self, spec: &SessionContainerSpec) -> Result<()> {
         self.image().await?;

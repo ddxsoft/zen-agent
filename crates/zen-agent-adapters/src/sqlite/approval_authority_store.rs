@@ -135,16 +135,45 @@ impl SqliteApprovalAuthorityStore {
 
 #[async_trait]
 impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
+    async fn authorize_approval_decision(
+        &self,
+        request_id: &ScopedApprovalRequestId,
+        actor: Option<&zen_agent_domain::ActorContext>,
+        decision: ApprovalDecision,
+    ) -> Result<()> {
+        let mut connection = self.pool.acquire().await?;
+        let result = super::team_execution::authorize_approval_decision(
+            &mut connection,
+            request_id,
+            actor,
+            decision,
+        )
+        .await;
+        if result.is_err() {
+            super::team_audit::append_approval_rejection(
+                &mut connection,
+                actor,
+                request_id,
+                "approval.decision_denied",
+            )
+            .await?;
+        }
+        result
+    }
+
     async fn create_scoped_request(
         &self,
         request: ScopedApprovalRequestRecord,
     ) -> Result<CreateScopedApprovalOutcome> {
+        anyhow::ensure!(request.approver_route == zen_agent_domain::ApproverRoute::SelfApproval,
+            "approval.route_requires_sealed_policy_input");
         if request.tool_name == "brokered.output.apply" {
             bail!("brokered output request requires an atomic candidate binding");
         }
         if request
             .reason_codes
             .contains(zen_agent_domain::POLICY_TOOL_ONCE_REASON_CODE)
+            || request.reason_codes.contains(zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE)
         {
             bail!("policy tool request requires an atomic replay-input binding");
         }
@@ -200,6 +229,8 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
         request: ScopedApprovalRequestRecord,
         binding: PendingBrokeredOutputBinding,
     ) -> Result<CreateScopedApprovalOutcome> {
+        anyhow::ensure!(request.approver_route == zen_agent_domain::ApproverRoute::SelfApproval,
+            "approval.route_requires_sealed_policy_input");
         request.validate(&self.ttl_policy)?;
         binding.validate_request(&request)?;
         if request.state != ApprovalRequestLifecycle::Pending
@@ -405,6 +436,14 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
         super::policy_tool_approval_store::consume_policy_tool_request(self, command).await
     }
 
+    async fn consume_session_program_request(
+        &self,
+        command: zen_agent_domain::ConsumePolicyToolCommand,
+        coverage: zen_agent_domain::GrantCoverageRequest,
+    ) -> Result<ConsumePolicyToolOutcome> {
+        super::policy_tool_approval_store::consume_session_program_request(self, command, coverage).await
+    }
+
     async fn consume_prompt_request(
         &self,
         command: zen_agent_domain::ConsumePolicyToolCommand,
@@ -451,18 +490,13 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
             .execute(&mut *connection)
             .await?;
         let result = async {
-            super::team_execution::authorize_approval(
+            super::team_execution::authorize_approval_decision(
                 &mut *connection,
                 &command.request_id,
                 command.trusted_actor.as_ref(),
+                command.decision,
             )
             .await?;
-            if command.trusted_actor.is_some() {
-                anyhow::ensure!(
-                    command.selected_scope == ApprovalScope::Once,
-                    "team.approval.once_required"
-                );
-            }
             let Some(row) =
                 sqlx::query("SELECT * FROM scoped_approval_requests_v1 WHERE request_id = ?")
                     .bind(command.request_id.to_string())
@@ -472,6 +506,22 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
                 return Ok(DecideScopedApprovalOutcome::ScopeUnavailable);
             };
             let current = map_scoped_request_row(row, &command.ttl_policy)?;
+            if command.trusted_actor.is_some() && command.selected_scope != ApprovalScope::Once {
+                anyhow::ensure!(
+                    command.selected_scope == ApprovalScope::Session,
+                    "team.approval.once_required"
+                );
+                let binding = super::policy_tool_approval_store::load_binding(
+                    &mut connection,
+                    &current.request_id,
+                )
+                .await?;
+                zen_agent_domain::validate_session_program_request(
+                    &current,
+                    &binding,
+                    &command.ttl_policy,
+                )?;
+            }
             if current.state != ApprovalRequestLifecycle::Pending {
                 return Ok(DecideScopedApprovalOutcome::AlreadyResolved(current));
             }
@@ -563,12 +613,46 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
             )
             .await?;
             let row = load_request_row(&mut connection, &current.request_id).await?;
+            if let Some(actor) = command.trusted_actor.as_ref() {
+                let mut audit =
+                    zen_agent_domain::TeamAuditEvent::new(Some(actor), "approval.decision")?;
+                audit.approval_request_id = Some(current.request_id.to_string());
+                audit.on_behalf_of_user_id = sqlx::query_scalar(
+                    "SELECT owner_id FROM scoped_approval_requests_v1 WHERE request_id=?",
+                )
+                .bind(current.request_id.to_string())
+                .fetch_one(&mut *connection)
+                .await?;
+                audit.project_id = current.target_project_id.map(|p| p.0.to_string());
+                audit.tool_name = Some(current.tool_name.clone());
+                audit.policy_outcome = Some(event_kind.to_ascii_lowercase());
+                audit.approved_by_user_id = if event_kind == "APPROVED" {
+                    Some(actor.user_id().0.to_string())
+                } else {
+                    None
+                };
+                audit.dedup_key = Some(format!("decision:{}", current.request_id));
+                super::team_audit::append_team_audit_in_tx(&mut connection, &audit).await?;
+            }
             Ok(DecideScopedApprovalOutcome::Resolved(
                 map_scoped_request_row(row, &command.ttl_policy)?,
             ))
         }
         .await;
-        finish_transaction(&mut connection, result).await
+        let rejected = !matches!(
+            &result,
+            Ok(DecideScopedApprovalOutcome::Resolved(_))
+                | Ok(DecideScopedApprovalOutcome::AlreadyResolved(_))
+        );
+        super::team_audit::finish_approval(
+            &mut connection,
+            result,
+            rejected,
+            command.trusted_actor.as_ref(),
+            &command.request_id,
+            "approval.decision_rejected",
+        )
+        .await
     }
 
     async fn transition_scoped_request(
@@ -1431,7 +1515,7 @@ fn execution_authority_ids(
     }
 }
 
-async fn load_effect_snapshot(
+pub(super) async fn load_effect_snapshot(
     connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
     now: OffsetDateTime,
 ) -> Result<EffectAdmissionSnapshot> {
@@ -1731,6 +1815,13 @@ pub(super) async fn insert_request(
     let valid: bool = sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM sessions s WHERE s.session_id=?1 AND s.owner_id!='00000000-0000-0000-0000-000000000000' AND NOT EXISTS(SELECT 1 FROM tasks t JOIN team_users u ON u.user_id=t.owner_id WHERE t.task_id=?2 AND t.session_id=s.session_id AND t.turn_id=?3 AND t.owner_id=s.owner_id AND t.project_id IS s.project_id AND t.workspace_id=s.workspace_id AND u.enabled=1 AND (t.project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=t.project_id AND p.enabled=1 AND m.user_id=t.owner_id))))")
         .bind(request.session_id.0.to_string()).bind(request.task_id.0.to_string()).bind(&request.turn_id).fetch_one(&mut **connection).await?;
     anyhow::ensure!(valid, "team.approval.task_required");
+    if request.approver_route == zen_agent_domain::ApproverRoute::ProjectMaintainer {
+        let owned: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tasks t JOIN sessions s ON s.session_id=t.session_id JOIN team_users u ON u.user_id=t.owner_id JOIN team_project_members m ON m.user_id=t.owner_id JOIN team_projects p ON p.project_id=m.project_id WHERE t.task_id=? AND t.owner_id=s.owner_id AND t.owner_id!='00000000-0000-0000-0000-000000000000' AND u.enabled=1 AND p.project_id=? AND p.enabled=1)")
+            .bind(request.task_id.0.to_string())
+            .bind(request.target_project_id.map(|project| project.0.to_string()))
+            .fetch_one(&mut **connection).await?;
+        anyhow::ensure!(owned, "team.approval.task_required");
+    }
     sqlx::query(
         r#"INSERT INTO scoped_approval_requests_v1(
             request_id, requested_execution_id, task_id, session_id, turn_id, tool_call_id,
@@ -1738,8 +1829,8 @@ pub(super) async fn insert_request(
             risk_classes_json, reason_codes_json, redacted_summary_json, backend_kind,
             execution_plan_digest, candidate_grant_scope_digest, candidate_grant_scope_json,
             requested_scope, legal_scopes_json, effective_scope, policy_revision,
-            lifecycle_state, expires_at, decision_actor, decision_note, created_at, updated_at,owner_id,project_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,COALESCE((SELECT owner_id FROM tasks WHERE task_id=?),'00000000-0000-0000-0000-000000000000'),(SELECT project_id FROM tasks WHERE task_id=?))"#,
+            lifecycle_state, expires_at, decision_actor, decision_note, created_at, updated_at,owner_id,project_id,approver_route,target_project_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,COALESCE((SELECT owner_id FROM tasks WHERE task_id=?),'00000000-0000-0000-0000-000000000000'),(SELECT project_id FROM tasks WHERE task_id=?),?,?)"#,
     )
     .bind(request.request_id.to_string())
     .bind(request.requested_execution_id.to_string())
@@ -1775,6 +1866,8 @@ pub(super) async fn insert_request(
     .bind(format_timestamp(request.updated_at)?)
     .bind(request.task_id.0.to_string())
     .bind(request.task_id.0.to_string())
+    .bind(request.approver_route.as_str())
+    .bind(request.target_project_id.map(|project| project.0.to_string()))
     .execute(&mut **connection)
     .await?;
     Ok(())
@@ -1867,7 +1960,7 @@ pub(super) async fn insert_approval_event(
     Ok(())
 }
 
-async fn next_approval_sequence(
+pub(super) async fn next_approval_sequence(
     connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
     request_id: &ScopedApprovalRequestId,
 ) -> Result<i64> {
@@ -1948,6 +2041,8 @@ pub(super) fn same_request_binding(
         && existing.tool_call_id == request.tool_call_id
         && existing.origin == request.origin
         && existing.operator_routing_identity == request.operator_routing_identity
+        && existing.approver_route == request.approver_route
+        && existing.target_project_id == request.target_project_id
         && existing.tool_name == request.tool_name
         && existing.tool_descriptor_digest == request.tool_descriptor_digest
         && existing.risk_classes == request.risk_classes
@@ -2063,6 +2158,10 @@ pub(crate) fn map_scoped_request_row(
         tool_call_id: row.try_get("tool_call_id")?,
         origin: parse_origin(row.try_get::<&str, _>("origin")?)?,
         operator_routing_identity: row.try_get("operator_routing_identity")?,
+        approver_route: zen_agent_domain::ApproverRoute::from_persistence(row.try_get("approver_route")?)?,
+        target_project_id: row.try_get::<Option<&str>, _>("target_project_id")?
+            .map(|value| parse_uuid(value, "target project identity").map(zen_agent_domain::ProjectId))
+            .transpose()?,
         tool_name: row.try_get("tool_name")?,
         tool_descriptor_digest: parse_digest(&row, "tool_descriptor_digest")?,
         risk_classes: canonical_json(row.try_get::<&str, _>("risk_classes_json")?, "risk classes")?,

@@ -51,6 +51,9 @@ pub struct RuntimeSemanticMemoryDeps {
     pub admissions: Vec<crate::HybridRecallTriageEvidenceInput>,
 }
 impl RuntimeSemanticMemoryDeps {
+    pub(crate) fn enable_team_budget(&self, ledger: Arc<dyn BudgetLedgerPort>) {
+        self.concrete.enable_team_budget(ledger);
+    }
     pub fn new(
         index: Arc<SemanticMemoryIndex>,
         store: Arc<dyn SemanticMemoryStorePort>,

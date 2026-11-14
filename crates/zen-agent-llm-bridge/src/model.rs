@@ -4,7 +4,9 @@ use async_trait::async_trait;
 use taiyi_llm_catalog::{CapabilityRequirement, CapabilityValidation, ModelCatalog};
 use taiyi_llm_config::LlmProfileRouteConfig;
 use taiyi_llm_core::LlmDriver;
-use taiyi_llm_reliable::{LlmFallbackPolicy, LlmRoute, ReliableLlmDriverBuilder};
+use taiyi_llm_reliable::{
+    FallbackRevertPolicy, LlmFallbackPolicy, LlmRoute, ReliableLlmDriverBuilder,
+};
 use zen_agent_domain::{ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent};
 use zen_agent_ports::{
     ChatCompletionWithUsage, ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream,
@@ -37,6 +39,7 @@ impl SingleRequestLimits {
 #[derive(Clone)]
 pub struct TaiyiChatModel {
     driver: Arc<dyn LlmDriver>,
+    bounded_driver: Option<Arc<dyn LlmDriver>>,
     metadata: TaiyiChatModelMetadata,
     request_timeout_ms: u64,
     max_output_tokens: Option<u32>,
@@ -55,6 +58,7 @@ impl TaiyiChatModel {
     pub fn from_driver(driver: Arc<dyn LlmDriver>, metadata: TaiyiChatModelMetadata) -> Self {
         Self {
             driver,
+            bounded_driver: None,
             metadata,
             request_timeout_ms: crate::factory::DEFAULT_TIMEOUT_MS,
             max_output_tokens: None,
@@ -126,6 +130,17 @@ impl TaiyiChatModel {
         let factory = ZenAgentTaiyiDriverFactory::new(projection.config.providers)
             .with_anthropic_versions(projection.provider_api_versions)
             .with_timeout_ms(timeout_ms);
+        // Team attempts use one route and one SDK attempt. Outer runtime retry
+        // and fallback remain responsible for generating a fresh budget attempt.
+        let bounded = ReliableLlmDriverBuilder::new(factory.clone())
+            .routes(vec![routes[0].clone()])
+            .policy(LlmFallbackPolicy {
+                max_attempts_per_route: 1,
+                suppress_ttl_ms: 0,
+                revert_policy: FallbackRevertPolicy::AfterTtlMs(0),
+                ..Default::default()
+            })
+            .build()?;
         let reliable = ReliableLlmDriverBuilder::new(factory)
             .routes(routes)
             .policy(policy)
@@ -133,6 +148,7 @@ impl TaiyiChatModel {
 
         Ok(Self {
             driver: Arc::new(reliable),
+            bounded_driver: Some(Arc::new(bounded)),
             metadata,
             request_timeout_ms: timeout_ms,
             max_output_tokens: limits.map(|value| value.max_output_tokens),
@@ -267,6 +283,48 @@ impl TaiyiChatModelMetadata {
 
 #[async_trait]
 impl ChatModelPort for TaiyiChatModel {
+    fn supports_bounded_attempts(&self) -> bool {
+        self.bounded_driver.is_some()
+    }
+
+    async fn complete_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        max_output_tokens: u32,
+    ) -> anyhow::Result<ChatCompletionWithUsage> {
+        anyhow::ensure!(max_output_tokens > 0, "team.tokens.invalid_output_cap");
+        let mut bounded = self.clone();
+        bounded.driver = self
+            .bounded_driver
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("team.tokens.bounded_provider_required"))?;
+        bounded.max_output_tokens = Some(
+            self.max_output_tokens
+                .map_or(max_output_tokens, |n| n.min(max_output_tokens)),
+        );
+        bounded.complete_attempt_with_usage(request, attempt).await
+    }
+
+    async fn stream_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        _attempt: &ModelAttemptContext,
+        max_output_tokens: u32,
+    ) -> anyhow::Result<ChatModelStream> {
+        anyhow::ensure!(max_output_tokens > 0, "team.tokens.invalid_output_cap");
+        let mut bounded = self.clone();
+        bounded.driver = self
+            .bounded_driver
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("team.tokens.bounded_provider_required"))?;
+        bounded.max_output_tokens = Some(
+            self.max_output_tokens
+                .map_or(max_output_tokens, |n| n.min(max_output_tokens)),
+        );
+        bounded.stream(request).await
+    }
+
     async fn complete(
         &self,
         request: ChatCompletionRequest,

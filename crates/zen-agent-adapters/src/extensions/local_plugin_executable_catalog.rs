@@ -14,6 +14,7 @@ pub fn local_plugin_executable_tool_spec_from_manifest(
         description: manifest.display_name.clone(),
         execution_mode: ToolExecutionMode::Native,
         backend: ToolBackend::LocalPluginExecutable,
+        risk_class: Some(zen_agent_domain::ToolRiskClass::ExecuteProcess),
         input_schema: ToolInputSchema {
             required_fields: vec![ToolInputField {
                 name: "input_json".to_owned(),

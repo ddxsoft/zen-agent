@@ -426,6 +426,31 @@ impl TaskService {
         )
     }
 
+    pub(crate) async fn get_approval_decision_summary(
+        &self,
+        approval_request_id: String,
+        actor: zen_agent_domain::ActorContext,
+    ) -> Result<crate::ApprovalDecisionSummary> {
+        let policy = self.deps.policy_tool_approvals.as_ref()
+            .ok_or_else(|| anyhow::anyhow!("approval.route_authorization_unsupported"))?;
+        let id = zen_agent_domain::ScopedApprovalRequestId::parse(&approval_request_id)?;
+        policy.authority().authorize_approval_decision(
+            &id, Some(&actor), zen_agent_ports::ApprovalDecision::Approve,
+        ).await?;
+        let record = policy.get_request(&id).await?
+            .ok_or_else(|| anyhow::anyhow!("approval request not found"))?;
+        Ok(crate::ApprovalDecisionSummary {
+            approval_request_id: record.request_id.to_string(),
+            approval_state: serde_json::to_value(record.state)?.as_str().unwrap_or("unknown").to_ascii_uppercase(),
+            approver_route: record.approver_route.as_str().to_owned(),
+            target_project_id: record.target_project_id.map(|id| id.0.to_string()).unwrap_or_default(),
+            safe_action: record.summary.execution_summary.safe_action,
+            argument_shape_json: record.summary.execution_summary.argument_shape_json,
+            expires_at: record.expires_at.format(&time::format_description::well_known::Rfc3339)?,
+            updated_at: record.updated_at.format(&time::format_description::well_known::Rfc3339)?,
+        })
+    }
+
     pub(crate) async fn get_approval_request(
         &self,
         approval_request_id: String,
@@ -564,6 +589,14 @@ impl TaskService {
         turn_context: Option<crate::session::cancellation::TurnExecutionContext>,
     ) -> Result<ApprovalResponseResolution> {
         let trusted_actor = input.ingress.actor().cloned();
+        anyhow::ensure!(input.expected_updated_at.is_none_or(|expected| expected == record.updated_at),
+            "approval.request.conflict");
+        let decision = match input.decision.to_ascii_lowercase().as_str() {
+            "approve" => ApprovalDecision::Approve,
+            "deny" => ApprovalDecision::Deny,
+            _ => bail!("unsupported approval decision"),
+        };
+        let routed = record.approver_route == zen_agent_domain::ApproverRoute::ProjectMaintainer;
         let is_document = record.tool_name == "document.export";
         let is_prompt = record.tool_name == "approval.prompt";
         let policy_binding = match self.deps.policy_tool_approvals.as_ref() {
@@ -578,10 +611,18 @@ impl TaskService {
             .await?
             .ok_or_else(|| anyhow!("task not found for approval request"))?;
 
-        self.deps
-            .sessions
-            .authorize_execution(&task, trusted_actor.as_ref())
-            .await?;
+        let execution_actor = if routed {
+            self.deps.policy_tool_approvals.as_ref()
+                .ok_or_else(|| anyhow!("approval.policy_tool.authority_unavailable"))?
+                .authority().authorize_approval_decision(
+                &record.request_id, trusted_actor.as_ref(), decision,
+            ).await?;
+            Some(self.deps.sessions.restore_execution_actor(&task.task_id).await?
+                .ok_or_else(|| anyhow!("team.execution.denied"))?)
+        } else { trusted_actor.clone() };
+        self.deps.sessions.authorize_execution(&task, execution_actor.as_ref()).await?;
+        let decision_only = routed && trusted_actor.as_ref().map(|actor| actor.user_id())
+            != execution_actor.as_ref().map(|actor| actor.user_id());
         if let Some(context) = turn_context.as_ref() {
             let session = self
                 .deps
@@ -589,7 +630,13 @@ impl TaskService {
                 .get_session(&task.session_id)
                 .await?
                 .ok_or_else(|| anyhow!("session.not_found"))?;
-            context.bind_history_ingress(&session, &input.ingress).await;
+            let mut execution_ingress = if routed {
+                crate::TrustedIngressContext::unclassified_control_plane()
+            } else { input.ingress.clone() };
+            if let Some(owner) = &execution_actor {
+                execution_ingress = execution_ingress.with_actor(owner.clone())?;
+            }
+            context.bind_history_ingress(&session, &execution_ingress).await;
         }
         if is_document {
             anyhow::ensure!(
@@ -625,12 +672,6 @@ impl TaskService {
                 "approval.correlation.mismatch"
             );
         }
-        let normalized = input.decision.to_ascii_lowercase();
-        let decision = match normalized.as_str() {
-            "approve" => ApprovalDecision::Approve,
-            "deny" => ApprovalDecision::Deny,
-            _ => bail!("unsupported approval decision"),
-        };
         if !is_document
             && decision == ApprovalDecision::Approve
             && turn_context
@@ -663,7 +704,8 @@ impl TaskService {
             "approval.output.path_retired"
         );
         let selected_scope = select_approval_scope(
-            input.requested_scope,
+            input.requested_scope.or_else(|| (record.reason_codes.contains(zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE)
+                && !input.remember_for_profile).then_some(record.requested_scope)),
             input.remember_for_profile,
             &record.legal_scopes,
         )?;
@@ -782,7 +824,9 @@ impl TaskService {
                 )?;
             }
             anyhow::ensure!(
-                selected_scope == zen_agent_domain::ApprovalScope::Once,
+                selected_scope == zen_agent_domain::ApprovalScope::Once
+                    || (selected_scope == zen_agent_domain::ApprovalScope::Session
+                        && resolved.reason_codes.contains(zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE)),
                 "approval.policy_tool.once_required"
             );
             if resolved.state == zen_agent_domain::ApprovalRequestLifecycle::Approved {
@@ -793,7 +837,7 @@ impl TaskService {
                     .ok_or_else(|| anyhow!("approval.policy_tool.authority_unavailable"))?;
                 let outcome = handoff
                     .consume_for_actor(
-                        trusted_actor.clone(),
+                        execution_actor.clone(),
                         &resolved.request_id,
                         resolved.updated_at,
                         now,
@@ -883,6 +927,7 @@ impl TaskService {
             projection.requested_action.clone()
         };
         Ok(ApprovalResponseResolution {
+            decision_only,
             document_export: is_document,
             turn_context: if is_document { None } else { turn_context },
             approval_request_id: resolved.request_id.to_string(),
@@ -957,6 +1002,7 @@ impl TaskService {
         );
         let policy_tool_action = parse_policy_tool_approval_action(&approval.requested_action)?
             .map(|action| ApprovalPolicyToolAction {
+                policy_decision: None,
                 tool_name: action.tool_name,
                 input_json: action.input_json,
                 estimated_tool_units: action.estimated_tool_units,
@@ -967,6 +1013,7 @@ impl TaskService {
                 mcp_approval_binding_digest: action.mcp_approval_binding_digest,
             });
         Ok(ApprovalResponseResolution {
+            decision_only: false,
             document_export: false,
             turn_context,
             approval_request_id: approval.approval_request_id.0.to_string(),
@@ -1165,6 +1212,7 @@ impl TaskService {
             None => None,
         };
         let resolution = ApprovalResponseResolution {
+            decision_only: false,
             document_export: false,
             turn_context: None,
             approval_request_id: request.request_id.to_string(),
@@ -1233,6 +1281,7 @@ impl TaskService {
         self.discard_brokered_output_candidate(&request.request_id)
             .await?;
         let resolution = ApprovalResponseResolution {
+            decision_only: false,
             document_export: false,
             turn_context: None,
             approval_request_id: request.request_id.to_string(),
@@ -3487,6 +3536,24 @@ impl ApprovalCommands for TaskService {
                 })?,
             )
             .await?;
+        if admission.record.reason_codes.contains(zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE) {
+            match handoff.consume_for_actor(input.ingress.actor().cloned(), &admission.record.request_id,
+                admission.record.updated_at, OffsetDateTime::now_utc()).await? {
+                ConsumePolicyToolOutcome::Consumed(binding) => {
+                    return Ok(PolicyToolApprovalOutcome::Authorized {
+                        binding: Box::new(binding),
+                        request_id: admission.record.request_id.to_string(),
+                        tool_call_id: admission.record.tool_call_id,
+                        next_sequence_no,
+                    });
+                }
+                ConsumePolicyToolOutcome::Rejected { reason_code }
+                    if reason_code == "approval.session_program.grant_required" => {}
+                ConsumePolicyToolOutcome::Rejected { reason_code } => bail!(reason_code),
+                ConsumePolicyToolOutcome::AlreadyConsumed => bail!("approval.request.conflict"),
+                ConsumePolicyToolOutcome::Expired => bail!("approval.request.expired"),
+            }
+        }
         let waiting_task = self
             .transition_record_and_runtime_event(
                 &input.session.session_id,
@@ -3766,6 +3833,7 @@ mod pending_output_process_tests {
         let resolution = service
             .resolve_approval_response(
                 ApprovalResponseResolutionInput {
+                    expected_updated_at: None,
                     approval_request_id: request_id,
                     decision: "approve".into(),
                     note: "approve process once".into(),
@@ -3898,6 +3966,7 @@ mod pending_output_process_tests {
             let resolution = service
                 .resolve_approval_response(
                     ApprovalResponseResolutionInput {
+                        expected_updated_at: None,
                         approval_request_id: request_id.clone(),
                         decision: decision.into(),
                         note: "local once decision".into(),
@@ -4038,6 +4107,8 @@ mod pending_output_process_tests {
             tool_call_id: Uuid::new_v4().to_string(),
             origin: ExecutionOrigin::LocalInteractive,
             operator_routing_identity: "local-user".to_owned(),
+            approver_route: zen_agent_domain::ApproverRoute::SelfApproval,
+            target_project_id: None,
             tool_name: crate::sandbox_execution::BROKERED_OUTPUT_TOOL_NAME.to_owned(),
             tool_descriptor_digest: digest.clone(),
             risk_classes: [RiskClass::WorkspaceWrite].into_iter().collect(),
@@ -4254,6 +4325,9 @@ mod pending_output_process_tests {
                 estimated_tool_units: 1,
                 risk_reason: None,
                 approval_pattern_key: None,
+                risk_class: None,
+                approval_mode: None,
+                policy_revision: None,
             },
             sequence_start: 1,
             completion_mode: "model_turn_loop".into(),
@@ -4272,6 +4346,15 @@ mod pending_output_process_tests {
             .as_ref()
             .unwrap();
         let first = policy.admit(input.clone()).await?.record;
+        let changed = policy.as_ref().clone().with_policy_revision(&format!("sha256:{}", "f".repeat(64)));
+        let error = changed.decide_for_actor(
+            None, &first, ApprovalDecision::Approve, zen_agent_domain::ApprovalScope::Once,
+            "operator".into(), String::new(), OffsetDateTime::now_utc(),
+        ).await.unwrap_err();
+        assert!(error.to_string().contains("policy_changed"));
+        let error = changed.consume(&first.request_id, first.updated_at, OffsetDateTime::now_utc())
+            .await.err().expect("old policy cannot consume");
+        assert!(error.to_string().contains("policy_changed"));
         let retried = policy.admit(input.clone()).await?.record;
         assert_eq!(first.request_id, retried.request_id);
         input.provider_tool_call_id = Some("call-2".into());

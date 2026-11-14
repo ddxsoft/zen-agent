@@ -514,7 +514,16 @@ fn reusable_approval_is_safe(protocol: &zen_agent_client::SandboxApprovalProtoco
     ) else {
         return false;
     };
-    protocol.origin == "local_interactive"
+    (protocol.origin == "local_interactive"
+        || (protocol.requested_scope == ApprovalScopeSnapshot::Session
+            && protocol.legal_scopes.len() == 2
+            && protocol.legal_scopes.contains(&ApprovalScopeSnapshot::Once)
+            && protocol.legal_scopes.contains(&ApprovalScopeSnapshot::Session)
+            && execution.backend == "docker"
+            && reusable.operation_family == "session_container_program"
+            && execution.policy_revision.starts_with("sha256:")
+            && execution.risks == ["process_execute"]
+            && reusable.risks == execution.risks))
         && protocol.legal_scopes.iter().all(|scope| {
             matches!(
                 scope,
@@ -1389,6 +1398,20 @@ mod approval_safety_tests {
         let restored = TypedClientEffectHandler::project_loaded_approval(&scope, Some(&snapshot))
             .expect("saved command");
         assert!(crate::app::approval_block_is_informed(&restored.block));
+
+        snapshot.command = None;
+        let protocol = snapshot.sandbox_approval.as_mut().unwrap();
+        protocol.origin = "acp".into();
+        protocol.legal_scopes = vec![ApprovalScopeSnapshot::Once, ApprovalScopeSnapshot::Session];
+        protocol.requested_scope = ApprovalScopeSnapshot::Session;
+        let execution = protocol.execution_summary.as_mut().unwrap();
+        execution.operation_family = "session_container_program".into();
+        execution.policy_revision = format!("sha256:{}", "a".repeat(64));
+        protocol.reusable_scope_summary = Some(execution.clone());
+        let session = TypedClientEffectHandler::project_loaded_approval(&scope, Some(&snapshot))
+            .expect("bounded Session program approval");
+        assert!(session.reusable_approval_allowed);
+        assert!(crate::app::session_program_envelope_is_informed(&session.block));
     }
 
     #[test]
@@ -1517,6 +1540,15 @@ mod approval_safety_tests {
             .legal_scopes
             .push(ApprovalScopeSnapshot::Unknown(91));
         assert!(!reusable_approval_is_safe(&unknown));
+        let mut session = protocol("acp", vec!["process_execute".into()]);
+        session.legal_scopes = vec![ApprovalScopeSnapshot::Once, ApprovalScopeSnapshot::Session];
+        session.requested_scope = ApprovalScopeSnapshot::Session;
+        session.execution_summary.as_mut().unwrap().backend = "docker".into();
+        session.execution_summary.as_mut().unwrap().policy_revision = format!("sha256:{}", "a".repeat(64));
+        session.reusable_scope_summary.as_mut().unwrap().operation_family = "session_container_program".into();
+        assert!(reusable_approval_is_safe(&session));
+        session.legal_scopes.push(ApprovalScopeSnapshot::ExactRule);
+        assert!(!reusable_approval_is_safe(&session));
     }
 }
 

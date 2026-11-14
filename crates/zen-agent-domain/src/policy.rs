@@ -1,6 +1,28 @@
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::{ToolBackend, ToolRiskClass, ToolSpec};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolApprovalMode {
+    Allow,
+    ApproveSession,
+    ApproveOnce,
+    ApproveMaintainer,
+}
+
+impl ToolApprovalMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::ApproveSession => "approve_session",
+            Self::ApproveOnce => "approve_once",
+            Self::ApproveMaintainer => "approve_maintainer",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PolicyDecisionOutcome {
     Allow,
@@ -127,6 +149,13 @@ pub struct ToolPolicyRequest {
     pub mcp_grant_verified: bool,
     #[serde(default)]
     pub mcp_grant_reason: Option<String>,
+    /// Server-populated registry facts, never populated from model arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_class: Option<ToolRiskClass>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registered_backend: Option<ToolBackend>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_config_digest: Option<String>,
 }
 
 impl ToolPolicyRequest {
@@ -146,11 +175,25 @@ impl ToolPolicyRequest {
             mcp_risk_class: None,
             mcp_grant_verified: false,
             mcp_grant_reason: None,
+            risk_class: None,
+            registered_backend: None,
+            execution_config_digest: None,
         }
     }
 
     pub fn test_tool(tool_name: &str) -> Self {
         Self::for_tool("workspace-1", "session-1", "task-1", tool_name, 1)
+    }
+
+    pub fn with_registered_tool(mut self, tool: &ToolSpec) -> Self {
+        self.risk_class = None;
+        self.registered_backend = None;
+        self.execution_config_digest = None;
+        if tool.name == self.tool_name {
+            self.risk_class = tool.effective_risk_class();
+            self.registered_backend = Some(tool.backend.clone());
+        }
+        self
     }
 
     pub fn with_mcp_risk_class(mut self, risk_class: impl Into<String>) -> Self {
@@ -173,6 +216,12 @@ pub struct PolicyDecision {
     pub estimated_tool_units: u32,
     pub risk_reason: Option<String>,
     pub approval_pattern_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_class: Option<ToolRiskClass>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_mode: Option<ToolApprovalMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_revision: Option<String>,
 }
 
 impl PolicyDecision {
@@ -185,6 +234,9 @@ impl PolicyDecision {
             estimated_tool_units: 1,
             risk_reason: None,
             approval_pattern_key: None,
+            risk_class: None,
+            approval_mode: None,
+            policy_revision: None,
         }
     }
 
@@ -197,6 +249,9 @@ impl PolicyDecision {
             estimated_tool_units: 1,
             risk_reason: None,
             approval_pattern_key: None,
+            risk_class: None,
+            approval_mode: None,
+            policy_revision: None,
         }
     }
 
@@ -209,6 +264,9 @@ impl PolicyDecision {
             estimated_tool_units: 1,
             risk_reason: None,
             approval_pattern_key: None,
+            risk_class: None,
+            approval_mode: None,
+            policy_revision: None,
         }
     }
 

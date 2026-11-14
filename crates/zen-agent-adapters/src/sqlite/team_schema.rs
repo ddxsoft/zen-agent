@@ -51,11 +51,20 @@ pub async fn apply_team_schema(pool: &SqlitePool) -> Result<()> {
             project_id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
             enabled INTEGER NOT NULL DEFAULT 1,
+            max_storage_bytes INTEGER NOT NULL DEFAULT 21474836480 CHECK(max_storage_bytes>=0),
             created_at TEXT NOT NULL
         )
         "#,
     )
     .execute(pool)
+    .await?;
+
+    super::schema::ensure_column(
+        pool,
+        "team_projects",
+        "max_storage_bytes",
+        "INTEGER NOT NULL DEFAULT 21474836480 CHECK(max_storage_bytes>=0)",
+    )
     .await?;
 
     sqlx::query(
@@ -121,5 +130,13 @@ pub async fn apply_team_schema(pool: &SqlitePool) -> Result<()> {
         );
     "#).execute(pool).await?;
     sqlx::query("CREATE TABLE IF NOT EXISTS team_knowledge_sources(project_id TEXT NOT NULL REFERENCES team_projects(project_id),backend_id TEXT NOT NULL,source_id TEXT NOT NULL,PRIMARY KEY(project_id,backend_id,source_id))").execute(pool).await?;
+    sqlx::Executor::execute(pool, include_str!("team_tokens.sql")).await?;
+    for column in ["usage_recorded", "usage_recovery_attempted_at"] {
+        super::schema::ensure_column(pool, "team_token_attempts", column,
+            "INTEGER NOT NULL DEFAULT 0").await?;
+    }
+    sqlx::query("CREATE INDEX IF NOT EXISTS team_token_recovery ON team_token_attempts(state,usage_recovery_attempted_at,attempt_id)")
+        .execute(pool).await?;
+    super::approval_cards::install(pool).await?;
     Ok(())
 }

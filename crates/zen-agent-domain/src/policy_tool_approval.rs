@@ -9,6 +9,7 @@ use crate::ScopedApprovalRequestId;
 
 /// Reason code that marks a scoped request as a single-use policy-tool approval.
 pub const POLICY_TOOL_ONCE_REASON_CODE: &str = "policy_tool_once";
+pub const POLICY_TOOL_SESSION_REASON_CODE: &str = "policy_tool_session_program";
 pub const MAX_POLICY_TOOL_INPUT_BYTES: usize = 1024 * 1024;
 pub const MAX_POLICY_TOOL_BINDING_BYTES: usize = 64 * 1024;
 pub const MAX_POLICY_TOOL_ESTIMATED_UNITS: u32 = 100_000;
@@ -32,10 +33,78 @@ pub struct PolicyToolReplayInput {
     pub web_binding_json: Option<String>,
     pub mcp_binding_json: Option<String>,
     pub mcp_approval_binding_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_decision: Option<crate::PolicyDecision>,
 }
 
 impl PolicyToolReplayInput {
+    /// Derive the route only from server-sealed target input and policy facts.
+    pub fn approval_route(&self, tool_name: &str) -> Result<(crate::ApproverRoute, Option<crate::ProjectId>)> {
+        let Some(decision) = &self.policy_decision else {
+            return Ok((crate::ApproverRoute::SelfApproval, None));
+        };
+        if decision.approval_mode != Some(crate::ToolApprovalMode::ApproveMaintainer) {
+            return Ok((crate::ApproverRoute::SelfApproval, None));
+        }
+        anyhow::ensure!(decision.tool_name == tool_name
+            && decision.risk_class == Some(crate::ToolRiskClass::SensitiveShared),
+            "approval.route_policy_invalid");
+        let input: serde_json::Value = serde_json::from_str(&self.input_json)?;
+        let project = match tool_name {
+            "workspace.publish_document" => {
+                let seal = input.get("__zen_workspace_binding")
+                    .ok_or_else(|| anyhow::anyhow!("approval.route_target_unsealed"))?;
+                let arguments = input.get("arguments")
+                    .ok_or_else(|| anyhow::anyhow!("approval.route_target_unsealed"))?;
+                anyhow::ensure!(seal.get("tool").and_then(serde_json::Value::as_str) == Some(tool_name)
+                    && seal.get("artifact_id").is_some()
+                    && seal.get("artifact_id") == arguments.get("artifact_id"),
+                    "approval.route_target_unsealed");
+                Some(serde_json::from_value::<crate::ProjectId>(arguments.get("project_id")
+                    .cloned().ok_or_else(|| anyhow::anyhow!("approval.route_project_required"))?)?)
+            }
+            "repository.publish_branch" => {
+                let candidate: crate::RepositoryPublishCandidate = serde_json::from_value(
+                    input.get("__zen_repository_binding").cloned()
+                        .ok_or_else(|| anyhow::anyhow!("approval.route_target_unsealed"))?)?;
+                candidate.binding.project_id
+            }
+            _ => None,
+        }.ok_or_else(|| anyhow::anyhow!("approval.route_project_required"))?;
+        Ok((crate::ApproverRoute::ProjectMaintainer, Some(project)))
+    }
+
+    /// Only sealed R2 input may carry reusable private-container authority.
+    pub fn session_program_configuration(&self) -> Result<Option<crate::SecurityDigest>> {
+        let Some(decision) = &self.policy_decision else { return Ok(None) };
+        if decision.risk_class != Some(crate::ToolRiskClass::ExecuteProcess)
+            || decision.approval_mode != Some(crate::ToolApprovalMode::ApproveSession)
+        {
+            return Ok(None);
+        }
+        let input: serde_json::Value = serde_json::from_str(&self.input_json)?;
+        let Some(digest) = input.get("__zen_session_binding").and_then(serde_json::Value::as_str)
+        else { return Ok(None) };
+        anyhow::ensure!(input.get("arguments").is_some(), "approval.session_binding_invalid");
+        Ok(Some(crate::SecurityDigest::parse(&format!("sha256:{digest}"))?))
+    }
+
     pub fn validate(&self) -> Result<()> {
+        if let Some(decision) = &self.policy_decision {
+            if decision.outcome != crate::PolicyDecisionOutcome::RequireApproval
+                || decision.risk_class.is_none()
+                || decision.approval_mode.is_none()
+                || !decision.policy_revision.as_deref().is_some_and(|revision| {
+                    revision.strip_prefix("sha256:").is_some_and(|digest| {
+                        digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    })
+                })
+                || decision.sandbox_profile_name != self.sandbox_profile_name
+                || decision.estimated_tool_units != self.estimated_tool_units
+            {
+                bail!("approval.policy_tool.policy_facts_invalid");
+            }
+        }
         if self.workspace_id.is_empty()
             || self.workspace_id.len() > 256
             || self.workspace_id.trim() != self.workspace_id
@@ -92,6 +161,44 @@ impl PolicyToolReplayInput {
         }
         Ok(())
     }
+}
+
+/// The family is server-derived. A stdio approval covers one server/config;
+/// other programs retain their exact registered executable descriptor.
+pub fn session_program_family(tool_name: &str) -> String {
+    if let Some(rest) = tool_name.strip_prefix("mcp.") {
+        if let Some((server, _)) = rest.split_once('.') {
+            return format!("mcp.{server}");
+        }
+    }
+    tool_name.to_owned()
+}
+
+pub fn validate_session_program_request(
+    record: &crate::ScopedApprovalRequestRecord,
+    binding: &PolicyToolReplayInput,
+    ttl_policy: &crate::ApprovalTtlPolicy,
+) -> Result<crate::GrantCoverageRequest> {
+    let configuration = binding.session_program_configuration()?
+        .ok_or_else(|| anyhow::anyhow!("approval.session_program.r2_required"))?;
+    anyhow::ensure!(record.reason_codes.contains(POLICY_TOOL_SESSION_REASON_CODE)
+        && !record.reason_codes.contains(POLICY_TOOL_ONCE_REASON_CODE),
+        "approval.session_program.reason_invalid");
+    let grant = crate::GrantScope::from_persistence_json(
+        record.candidate_grant_scope_json.as_deref()
+            .ok_or_else(|| anyhow::anyhow!("approval.session_program.candidate_missing"))?,
+        record.created_at, ttl_policy,
+    )?;
+    let coverage = grant.coverage_request();
+    anyhow::ensure!(coverage.process_operation == Some(crate::ProcessOperationKind::SessionContainerProgram)
+        && coverage.process_contract_digest.as_ref() == Some(&configuration)
+        && coverage.workspace_id == binding.workspace_id
+        && coverage.allowed_tool_family == session_program_family(&record.tool_name)
+        && binding.policy_decision.as_ref().is_some_and(|decision|
+            decision.tool_name == record.tool_name
+                && decision.policy_revision.as_deref() == Some(record.policy_revision.as_str())),
+        "approval.session_program.binding_mismatch");
+    Ok(coverage)
 }
 
 #[derive(Debug, Clone)]

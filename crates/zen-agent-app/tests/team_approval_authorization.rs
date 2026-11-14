@@ -215,11 +215,8 @@ async fn team_execution_requires_current_owner_through_once_and_resume() -> Resu
     store
         .set_project_member(&project.project_id, &a.user_id(), ProjectRole::Developer)
         .await?;
-    assert_eq!(
-        service.resume_actor(&project_task.task_id).await?.user_id(),
-        a.user_id()
-    );
-    assert_eq!(
+    assert!(service.resume_actor(&project_task.task_id).await.is_err());
+    assert_ne!(
         store
             .begin_background_job_execution(claim.claim, now)
             .await?,
@@ -330,6 +327,8 @@ fn scoped_request_fixture(
         tool_call_id: uuid::Uuid::new_v4().to_string(),
         origin: ExecutionOrigin::LocalInteractive,
         operator_routing_identity: "local-user".to_owned(),
+        approver_route: zen_agent_domain::ApproverRoute::SelfApproval,
+        target_project_id: None,
         tool_name: tool_name.to_owned(),
         tool_descriptor_digest: security_digest('a'),
         risk_classes,
@@ -381,6 +380,7 @@ fn policy_fixture(
         provider_tool_call_id: Some(request.tool_call_id.clone()),
         web_binding_json: None,
         mcp_binding_json: None,
+        policy_decision: None,
         mcp_approval_binding_digest: None,
     };
     (request, binding)

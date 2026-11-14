@@ -25,6 +25,10 @@ impl From<ApprovalScopeArg> for zen_agent_client::ApprovalScopeSnapshot {
 
 #[derive(Debug, Subcommand)]
 pub enum ApprovalCommand {
+    /// Read the redacted decision summary using the current team identity.
+    Inspect {
+        approval_request_id: String,
+    },
     Approve {
         approval_request_id: String,
         #[arg(long, default_value = "approved from cli")]

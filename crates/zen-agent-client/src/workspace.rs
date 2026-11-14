@@ -63,6 +63,7 @@ impl<B: ProtectedSecretBackend> WorkspaceClient<B> {
             return Ok(response);
         }
         let code = match response.status().as_u16() {
+            400 => "INVALID_ARGUMENT",
             401 => "UNAUTHENTICATED",
             403 => "PERMISSION_DENIED",
             404 => "NOT_FOUND",
@@ -249,8 +250,7 @@ impl<B: ProtectedSecretBackend> WorkspaceClient<B> {
         .await
     }
     async fn download(&self, segments: &[&str], destination: &Path) -> Result<(), ClientError> {
-        use tokio::io::AsyncWriteExt;
-        let mut response = Self::success(
+        let response = Self::success(
             self.request(Method::GET, segments)
                 .await?
                 .send()
@@ -258,6 +258,72 @@ impl<B: ProtectedSecretBackend> WorkspaceClient<B> {
                 .map_err(|_| failure("UNAVAILABLE"))?,
         )
         .await?;
+        Self::write_download(response, destination).await
+    }
+    pub async fn team_quotas(&self, kind: &str, id: &str) -> Result<Value, ClientError> {
+        self.team_quota_request(kind, id, None).await
+    }
+    pub async fn set_team_user_enabled(&self, id: &str, enabled: bool) -> Result<Value, ClientError> {
+        let response = self.request(Method::PATCH, &["api","v1","team","users",id]).await?
+            .json(&serde_json::json!({"enabled":enabled})).send().await.map_err(|_| failure("UNAVAILABLE"))?;
+        Self::json(response).await
+    }
+    pub async fn set_team_project_member(&self, project: &str, user: &str, role: Option<&str>) -> Result<Value, ClientError> {
+        if role.is_some_and(|r| !matches!(r,"maintainer"|"developer")) {
+            return Err(failure("INVALID_ARGUMENT"));
+        }
+        let request = self.request(if role.is_some() { Method::PUT } else { Method::DELETE },
+            &["api","v1","team","projects",project,"members",user]).await?;
+        let request = if let Some(role) = role { request.json(&serde_json::json!({"role":role})) } else { request };
+        Self::json(request.send().await.map_err(|_| failure("UNAVAILABLE"))?).await
+    }
+    pub async fn set_team_quotas(&self, kind: &str, id: &str, patch: &Value) -> Result<Value, ClientError> {
+        self.team_quota_request(kind, id, Some(patch)).await
+    }
+    async fn team_quota_request(&self, kind: &str, id: &str, patch: Option<&Value>) -> Result<Value, ClientError> {
+        if !matches!(kind, "users" | "projects") || id.is_empty() {
+            return Err(failure("INVALID_ARGUMENT"));
+        }
+        let request = self.request(if patch.is_some() { Method::PATCH } else { Method::GET },
+            &["api", "v1", "team", kind, id, "quotas"]).await?;
+        let request = if let Some(patch) = patch { request.json(patch) } else { request };
+        Self::json(request.send().await.map_err(|_| failure("UNAVAILABLE"))?).await
+    }
+
+    /// Reuses the shared login, no-redirect policy, streaming size bound and
+    /// create-new destination behavior of workspace downloads.
+    pub async fn export_team_audit(
+        &self,
+        format: &str,
+        query: &[(&str, &str)],
+        destination: &Path,
+    ) -> Result<(), ClientError> {
+        if !matches!(format, "csv" | "jsonl") {
+            return Err(failure("INVALID_ARGUMENT"));
+        }
+        if query
+            .iter()
+            .any(|(key, _)| !matches!(*key, "from" | "to" | "project_id" | "session_id"))
+        {
+            return Err(failure("INVALID_ARGUMENT"));
+        }
+        let response = Self::success(
+            self.request(Method::GET, &["api", "v1", "team", "audit", "export"])
+                .await?
+                .query(&query)
+                .query(&[("format", format)])
+                .send()
+                .await
+                .map_err(|_| failure("UNAVAILABLE"))?,
+        )
+        .await?;
+        Self::write_download(response, destination).await
+    }
+    async fn write_download(
+        mut response: reqwest::Response,
+        destination: &Path,
+    ) -> Result<(), ClientError> {
+        use tokio::io::AsyncWriteExt;
         if response.content_length().is_some_and(|s| s > MAX_BYTES) {
             return Err(failure("workspace.file_too_large"));
         }

@@ -28,6 +28,7 @@ pub struct AnthropicCompatibleChatModel {
     model: String,
     api_key: String,
     api_version: String,
+    max_output_tokens: Option<u32>,
 }
 
 impl AnthropicCompatibleChatModel {
@@ -52,6 +53,7 @@ impl AnthropicCompatibleChatModel {
             model,
             api_key,
             api_version,
+            max_output_tokens: None,
         })
     }
 
@@ -63,7 +65,10 @@ impl AnthropicCompatibleChatModel {
         &self,
         request: ChatCompletionRequest,
     ) -> Result<ChatCompletionWithUsage> {
-        let body = map_request(&self.model, &request)?;
+        let mut body = map_request(&self.model, &request)?;
+        if let Some(cap) = self.max_output_tokens {
+            body["max_tokens"] = json!(cap);
+        }
         let response = self
             .client
             .post(self.endpoint())
@@ -122,6 +127,21 @@ impl AnthropicCompatibleChatModel {
 
 #[async_trait]
 impl ChatModelPort for AnthropicCompatibleChatModel {
+    fn supports_bounded_attempts(&self) -> bool {
+        true
+    }
+    async fn complete_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        _attempt: &ModelAttemptContext,
+        max_output_tokens: u32,
+    ) -> Result<ChatCompletionWithUsage> {
+        anyhow::ensure!(max_output_tokens > 0, "team.tokens.invalid_output_cap");
+        let mut bounded = self.clone();
+        bounded.max_output_tokens = Some(max_output_tokens);
+        bounded.complete_with_usage(request).await
+    }
+
     fn cancellation_safety(&self) -> ExecutionCancellationSafety {
         ExecutionCancellationSafety::Cooperative
     }

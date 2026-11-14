@@ -129,6 +129,12 @@ pub(crate) trait TaskAppRuntimePort: Sync {
         approval_request_id: String,
     ) -> Result<Option<ApprovalRequestSnapshot>>;
 
+    async fn get_approval_decision_summary(
+        &self,
+        approval_request_id: String,
+        actor: zen_agent_domain::ActorContext,
+    ) -> Result<crate::ApprovalDecisionSummary>;
+
     async fn remember_approval_decision_for_test(
         &self,
         pattern_key: String,
@@ -443,6 +449,14 @@ where
         self.runtime.get_approval_request(approval_request_id).await
     }
 
+    pub async fn get_approval_decision_summary(
+        &self,
+        approval_request_id: String,
+        actor: zen_agent_domain::ActorContext,
+    ) -> Result<crate::ApprovalDecisionSummary> {
+        self.runtime.get_approval_decision_summary(approval_request_id, actor).await
+    }
+
     pub async fn remember_approval_decision_for_test(
         &self,
         pattern_key: String,
@@ -522,6 +536,7 @@ where
         let resolution = self
             .runtime
             .resolve_approval_response(ApprovalResponseResolutionInput {
+                expected_updated_at: options.expected_updated_at,
                 approval_request_id,
                 decision,
                 note,
@@ -535,6 +550,14 @@ where
             })
             .await?;
 
+        let decision_reply = resolution.decision_only.then(|| ApprovalResponseResult {
+            approval_request_id: resolution.approval_request_id.clone(),
+            approval_state: resolution.approval_state.clone(),
+            effective_scope: resolution.effective_scope,
+            task_id: String::new(), task_lifecycle_state: String::new(),
+            session_id: String::new(), turn_id: String::new(),
+            tool_call_id: String::new(), request_id: resolution.request_id.clone(),
+        });
         if resolution.document_export {
             return Ok(approval_response_result(&resolution, &resolution.task));
         }
@@ -543,23 +566,35 @@ where
                 || resolution.scoped_process_continuation.is_some()
                 || resolution.scoped_output_request_id.is_some())
         {
-            return self
+            let result = self
                 .approved_tool_continuation_runner
                 .continue_approved_tool_response(resolution)
                 .await;
+            if let Some(reply) = decision_reply {
+                if result.is_err() {
+                    tracing::warn!(approval_request_id=%reply.approval_request_id,
+                        "approved owner continuation failed");
+                }
+                return Ok(reply);
+            }
+            return result;
         }
 
         let task = self
             .runtime
             .complete_resolved_approval_without_tool_continuation(resolution.clone())
-            .await?;
+            .await;
+        if task.is_err() {
+            if let Some(reply) = decision_reply { return Ok(reply) }
+        }
+        let task = task?;
         if is_terminal_task_state(&task.lifecycle_state) {
             self.terminal_observer
                 .observe_terminal_approval_task(task.clone())
                 .await?;
         }
 
-        Ok(approval_response_result(&resolution, &task))
+        Ok(decision_reply.unwrap_or_else(|| approval_response_result(&resolution, &task)))
     }
 
     pub async fn expire_pending_approvals(

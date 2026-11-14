@@ -417,6 +417,18 @@ async fn repository_bundle(sha: &str) -> Result<()> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    if std::env::args().skip(1).collect::<Vec<_>>() == ["--measure"] {
+        if !Path::new("/.dockerenv").is_file() { std::process::exit(70); }
+        let measured = zen_agent_adapters::workspace_meter::measure_workspace(Path::new("/workspace"));
+        if measured.and_then(|bytes| {
+            serde_json::to_writer(std::io::stdout(),
+                &zen_agent_adapters::workspace_meter::WorkspaceStorageMeasurement { bytes })?;
+            Ok(())
+        }).is_err() {
+            std::process::exit(70);
+        }
+        return;
+    }
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--repository-bundle") {
         #[cfg(target_os = "linux")]

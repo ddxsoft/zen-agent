@@ -9,6 +9,40 @@ use zen_agent_proto::control::{
     ListRememberedApprovalsRequest, RespondApprovalRequest, RevokeRememberedApprovalRequest,
 };
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalDecisionSummarySnapshot {
+    pub approval_request_id: String,
+    pub approval_state: String,
+    pub approver_route: String,
+    pub target_project_id: String,
+    pub safe_action: String,
+    pub argument_shape_json: String,
+    pub expires_at: String,
+    pub updated_at: String,
+}
+
+/// Fetch just the decision view using the currently authenticated client identity.
+pub async fn get_approval_decision_summary(
+    endpoint: String,
+    approval_request_id: String,
+) -> Result<ApprovalDecisionSummarySnapshot, ClientError> {
+    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
+    let reply = ApprovalControlClient::new(channel)
+        .get_approval_decision_summary(zen_agent_proto::control::GetApprovalDecisionSummaryRequest {
+            approval_request_id,
+        }).await.map_err(crate::connect::map_status)?.into_inner();
+    Ok(ApprovalDecisionSummarySnapshot {
+        approval_request_id: reply.approval_request_id,
+        approval_state: reply.approval_state,
+        approver_route: reply.approver_route,
+        target_project_id: reply.target_project_id,
+        safe_action: reply.safe_action,
+        argument_shape_json: reply.argument_shape_json,
+        expires_at: reply.expires_at,
+        updated_at: reply.updated_at,
+    })
+}
+
 pub async fn respond_approval(
     endpoint: String,
     approval_request_id: String,

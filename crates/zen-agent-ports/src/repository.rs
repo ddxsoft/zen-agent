@@ -6,6 +6,11 @@ use zen_agent_domain::{
 
 #[async_trait]
 pub trait RepositoryStorePort: Send + Sync {
+    /// Exact persisted, potentially active jobs for trusted revocation only.
+    async fn repository_jobs_for_session(&self, _owner: &zen_agent_domain::UserId,
+        _session: &zen_agent_domain::SessionId) -> Result<Vec<String>> {
+        anyhow::bail!("repository.governance_unavailable")
+    }
     async fn begin_repository_candidate(
         &self,
         owner: &UserId,
@@ -42,6 +47,7 @@ pub trait RepositoryStorePort: Send + Sync {
     async fn pending_repository_candidates(
         &self,
         now: i64,
+        after: &str,
     ) -> Result<Vec<zen_agent_domain::RepositoryCandidateRecord>>;
     /// Freezes either no-repository or the exact binding/credential version.
     /// Fetching/uncertain jobs retain quota and one of the two transfer slots.
@@ -67,6 +73,7 @@ pub trait RepositoryStorePort: Send + Sync {
     ) -> Result<()>;
     async fn pending_repository_preparations(
         &self,
+        after: &str,
     ) -> Result<Vec<zen_agent_domain::RepositoryPreparation>>;
     async fn repository_credential(&self, id: &str) -> Result<Option<RepositoryCredential>>;
     /// Registers an existing enabled owner/project; never reassigns a credential ID.

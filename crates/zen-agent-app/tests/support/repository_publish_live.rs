@@ -180,6 +180,7 @@ async fn fixed_publish_conflict_and_reconcile() -> Result<()> {
         (c,sha,newer)
         };
         let app=zen_agent_app::RuntimeBuilder::sqlite_defaults().with_team_enforced(true)
+            .with_team_risk_policy_path(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/policies/team-risk-policy.toml"))
             .with_database_url(format!("sqlite://{}",root.join("state.db").display()))
             .with_sqlite_runtime_state_store((*store).clone()).with_workspace_root(root.join("users"))
             .with_session_workspace(Arc::new(files.clone())).build().await?;

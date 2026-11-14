@@ -20,6 +20,13 @@ struct ApprovalCaptureService {
 
 #[tonic::async_trait]
 impl ApprovalControl for ApprovalCaptureService {
+    async fn get_approval_decision_summary(
+        &self,
+        _: tonic::Request<zen_agent_proto::control::GetApprovalDecisionSummaryRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::GetApprovalDecisionSummaryReply>, tonic::Status> {
+        Err(tonic::Status::unimplemented("not used by correlation fixture"))
+    }
+
     async fn respond_approval(
         &self,
         request: Request<RespondApprovalRequest>,

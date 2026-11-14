@@ -96,3 +96,63 @@ pub struct BudgetUsageSnapshot {
     pub session_id: String,
     pub consumed_tool_units: u32,
 }
+
+/// Trusted application-side admission; never deserialize this from a client.
+#[derive(Debug, Clone)]
+pub struct ReserveUserTokensCommand {
+    pub user_id: crate::UserId,
+    pub attempt_id: String,
+    pub invocation_id: String,
+    pub estimate_tokens: u64,
+    pub max_output_tokens: u64,
+    pub now: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReserveUserTokensOutcome {
+    Reserved {
+        date_utc: String,
+    },
+    QuotaExceeded,
+    /// A duplicate may be observed after a crash; it never authorizes a replay.
+    DuplicateAttempt,
+}
+
+#[derive(Debug, Clone)]
+pub struct SettleUserTokensCommand {
+    pub attempt_id: String,
+    pub total_tokens: Option<u64>,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub now: OffsetDateTime,
+}
+
+impl SettleUserTokensCommand {
+    /// Invalid/missing usage is unknown, rather than a free call. Zero is valid
+    /// only when explicitly reported by the provider.
+    pub fn legal_total(&self) -> Option<i64> {
+        self.total_tokens
+            .and_then(|n| i64::try_from(n).ok())
+            .or_else(|| {
+                self.input_tokens?
+                    .checked_add(self.output_tokens?)
+                    .and_then(|n| i64::try_from(n).ok())
+            })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettleUserTokensOutcome {
+    Settled,
+    AlreadySettled,
+    NeedsReview,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserDailyTokenUsage {
+    pub user_id: crate::UserId,
+    pub date_utc: String,
+    pub quota: u64,
+    pub settled_tokens: u64,
+    pub reserved_tokens: u64,
+}

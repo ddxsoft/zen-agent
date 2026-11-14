@@ -103,6 +103,7 @@ async fn private_resources_are_scoped_before_pagination_and_mutation() -> Result
     resources.require_admin(admin).await?;
     let app = RuntimeBuilder::sqlite_defaults()
         .with_team_enforced(true)
+        .with_team_risk_policy_path(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/policies/team-risk-policy.toml"))
         .with_database_url(url)
         .with_sqlite_runtime_state_store((*store).clone())
         .with_workspace_root(temp.path().join("users"))

@@ -35,9 +35,35 @@ impl ToolService {
         } else {
             String::new()
         };
+        let family = zen_agent_domain::session_program_family(&tool.name);
+        // Dynamic stdio tool discovery must not change the server/config family.
+        let descriptor = if tool.backend == ToolBackend::McpStdio {
+            serde_json::to_value((&family, &tool.backend))?
+        } else if matches!(tool.backend, ToolBackend::LocalPluginExecutable | ToolBackend::LocalSkillExecutable) {
+            let (_, sources, lifecycle) = self.deps.diagnostics_evidence
+                .inspect_tool_diagnostics_evidence(crate::mcp::diagnostics::McpRuntimeDiagnosticsInput::default()).await?;
+            let source = sources.iter().find(|source| source.tools.iter()
+                .any(|manifest| manifest.normalized_tool_name == tool.name))
+                .ok_or_else(|| anyhow!("session.program_descriptor_unavailable"))?;
+            let manifest = source.tools.iter().find(|manifest| manifest.normalized_tool_name == tool.name)
+                .ok_or_else(|| anyhow!("session.program_descriptor_unavailable"))?;
+            let evidence = lifecycle.iter().filter(|entry| entry.tool_names.contains(&tool.name))
+                .max_by(|a, b| a.recorded_at.cmp(&b.recorded_at));
+            serde_json::to_value((tool, &source.source_id, &source.source_version,
+                &source.trust_policy_ref, source.enabled, &source.state, manifest, evidence))?
+        } else {
+            serde_json::to_value(tool)?
+        };
         Ok(format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&(identity, tool, mcp))?)
+            Sha256::digest(serde_json::to_vec(&(
+                "session-program-v1", session.owner_id, &session.workspace_id,
+                &session.session_id, &session.authorization_root, &session.working_directory,
+                self.deps.policy.policy_revision(), identity, family, descriptor, mcp,
+                // Fixed M2 contract, including the worker protocol limits. Any
+                // change to these controls invalidates existing authority.
+                "docker;uid=65532;gid=65532;root=ro;mount=/workspace:rw;network=none;ipc=none;cpu=2;memory=4GiB;pids=256;tmp=512MiB;caps=none;no-new-privileges;worker-timeout=60;output=1MiB",
+            ))?)
         ))
     }
 

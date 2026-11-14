@@ -77,7 +77,10 @@ pub(crate) trait ModelLoopContextRuntimePort: Sync {
 
     fn transcript_llm_projection_store(&self) -> Arc<dyn ContextProjectionStorePort>;
 
-    fn transcript_llm_summarizer(&self) -> Arc<dyn LlmCompactionSummarizer>;
+    fn transcript_llm_summarizer(
+        &self,
+        owner: zen_agent_domain::UserId,
+    ) -> Arc<dyn LlmCompactionSummarizer>;
 
     fn transcript_llm_breaker_policy(&self) -> LlmCompactionBreakerPolicy;
 
@@ -254,14 +257,15 @@ impl ModelLoopContextService {
             tool_output_projections,
             request_tools,
             Some(runtime.transcript_llm_projection_store()),
-            Some(runtime.transcript_llm_summarizer()),
+            Some(runtime.transcript_llm_summarizer(session.owner_id)),
             runtime.transcript_llm_breaker_policy(),
             runtime.transcript_llm_provider_label(),
             runtime.transcript_llm_model_label(&reduction_policy),
         )
         .await?;
         let protected_suffix_len = active_tool_chain_suffix_len(&applied_reduction.messages);
-        let semantic = runtime.semantic_fold_runtime_dependencies();
+        let mut semantic = runtime.semantic_fold_runtime_dependencies();
+        semantic.token_owner = Some(session.owner_id);
         crate::app::frontier_rollout::apply_frontier_rollout_to_messages(
             &mut applied_reduction.messages,
             &mut trace,

@@ -19,6 +19,7 @@ pub struct ValidatedResourcePath {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalDecisionInput {
+    pub approval_scope: ApprovalScopeSnapshot,
     pub approval_request_id: String,
     pub zen_session_id: String,
     pub turn_id: String,
@@ -158,7 +159,7 @@ impl ZenTurnPort for ZenGrpcTurnClient {
                 request_id: input.request_id,
                 decision: input.decision,
                 note: input.note,
-                approval_scope: ApprovalScopeSnapshot::Once,
+                approval_scope: input.approval_scope,
             },
         )
         .await

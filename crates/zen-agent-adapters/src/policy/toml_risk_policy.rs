@@ -1,0 +1,221 @@
+use std::{collections::BTreeMap, io::Read, path::Path};
+
+use anyhow::{ensure, Context, Result};
+use async_trait::async_trait;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use zen_agent_domain::{
+    PolicyDecision, ToolApprovalMode, ToolBackend, ToolPolicyRequest, ToolRiskClass, ToolSpec,
+};
+use zen_agent_ports::PolicyEvaluatorPort;
+
+const MAX_POLICY_BYTES: usize = 64 * 1024;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PolicyFile {
+    schema_revision: u32,
+    risk: FixedRiskDecisions,
+    #[serde(default)]
+    tools: BTreeMap<String, ToolRiskOverride>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FixedRiskDecisions {
+    read_workspace: String,
+    write_workspace: String,
+    execute_process: String,
+    external_mutation: String,
+    sensitive_shared: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToolRiskOverride {
+    risk_class: Option<ToolRiskClass>,
+    decision: String,
+}
+
+/// Startup-only team policy. Registry facts and execution bindings come from
+/// the server; tool arguments and remote readOnly hints cannot lower a grade.
+#[derive(Debug, Clone)]
+pub struct TomlRiskPolicyEvaluator {
+    revision: String,
+    tools: BTreeMap<String, ToolRiskOverride>,
+}
+
+impl TomlRiskPolicyEvaluator {
+    pub fn load(path: &Path, registered_tools: &[ToolSpec]) -> Result<Self> {
+        let mut source = String::new();
+        std::fs::File::open(path)
+            .context("policy.config_missing_or_unreadable")?
+            .take((MAX_POLICY_BYTES + 1) as u64)
+            .read_to_string(&mut source)
+            .context("policy.config_unreadable")?;
+        Self::from_toml(&source, registered_tools)
+    }
+
+    pub fn from_toml(source: &str, registered_tools: &[ToolSpec]) -> Result<Self> {
+        ensure!(source.len() <= MAX_POLICY_BYTES, "policy.config_too_large");
+        let file: PolicyFile = toml::from_str(source).context("policy.config_invalid")?;
+        ensure!(file.schema_revision == 1, "policy.schema_unsupported");
+        ensure!(
+            [
+                file.risk.read_workspace.as_str(),
+                file.risk.write_workspace.as_str(),
+                file.risk.execute_process.as_str(),
+                file.risk.external_mutation.as_str(),
+                file.risk.sensitive_shared.as_str(),
+            ] == [
+                "allow",
+                "allow",
+                "approve_session",
+                "approve_once",
+                "approve_maintainer"
+            ],
+            "policy.fixed_risk_decisions_required"
+        );
+        for (name, rule) in &file.tools {
+            let tool = registered_tools
+                .iter()
+                .find(|tool| &tool.name == name)
+                .with_context(|| format!("policy.override_unknown_tool: {name}"))?;
+            ensure!(
+                (rule.decision == "deny" && rule.risk_class.is_none())
+                    || (rule.decision == "approve_maintainer"
+                        && rule.risk_class == Some(ToolRiskClass::SensitiveShared)
+                        && tool.effective_risk_class() == Some(ToolRiskClass::ExternalMutation)),
+                "policy.override_invalid: {name}"
+            );
+        }
+        Ok(Self {
+            revision: format!("sha256:{:x}", Sha256::digest(source.as_bytes())),
+            tools: file.tools,
+        })
+    }
+
+    pub fn revision(&self) -> &str {
+        &self.revision
+    }
+
+    /// Project the same effective grade into the trusted runtime catalog.
+    pub fn annotate_registered_tool(&self, mut tool: ToolSpec) -> ToolSpec {
+        tool.risk_class = self.registered_risk_class(&tool);
+        tool
+    }
+
+    fn denied(&self, request: &ToolPolicyRequest, reason: &str) -> PolicyDecision {
+        let mut decision = PolicyDecision::deny(&request.tool_name, reason);
+        decision.estimated_tool_units = request.estimated_tool_units;
+        decision.risk_class = request.risk_class;
+        decision.policy_revision = Some(self.revision.clone());
+        decision
+    }
+}
+
+#[async_trait]
+impl PolicyEvaluatorPort for TomlRiskPolicyEvaluator {
+    fn policy_revision(&self) -> Option<&str> {
+        Some(&self.revision)
+    }
+    fn registered_risk_class(&self, tool: &ToolSpec) -> Option<ToolRiskClass> {
+        let risk = tool.effective_risk_class()?;
+        Some(if risk == ToolRiskClass::ExternalMutation
+            && self.tools.get(&tool.name)
+                .is_some_and(|rule| rule.decision == "approve_maintainer")
+        {
+            ToolRiskClass::SensitiveShared
+        } else {
+            risk
+        })
+    }
+
+    async fn evaluate_tool_request(&self, request: ToolPolicyRequest) -> Result<PolicyDecision> {
+        use ToolApprovalMode as Approval;
+        use ToolRiskClass as Risk;
+        let (Some(mut risk), Some(backend)) = (request.risk_class, &request.registered_backend)
+        else {
+            return Ok(self.denied(&request, "policy.registered_risk_required"));
+        };
+        let floor = match backend {
+            ToolBackend::Mcp => Risk::ExternalMutation,
+            ToolBackend::McpStdio
+            | ToolBackend::LocalPluginExecutable
+            | ToolBackend::LocalSkillExecutable => Risk::ExecuteProcess,
+            _ if request.tool_name == "native.shell.run" => Risk::ExecuteProcess,
+            _ => Risk::ReadWorkspace,
+        };
+        risk = risk.max(floor);
+        match request.mcp_risk_class.as_deref() {
+            Some("vcs_mutation" | "write_external") => risk = risk.max(Risk::ExternalMutation),
+            Some("write_workspace") => risk = risk.max(Risk::WriteWorkspace),
+            _ => {}
+        }
+        // Approval never replaces the existing MCP mutation scope grant.
+        if matches!(backend, ToolBackend::Mcp | ToolBackend::McpStdio)
+            && request
+                .mcp_risk_class
+                .as_deref()
+                .is_some_and(|risk| risk != "read_only")
+            && !request.mcp_grant_verified
+        {
+            return Ok(self.denied(
+                &request,
+                request
+                    .mcp_grant_reason
+                    .as_deref()
+                    .unwrap_or("mcp.tool.grant_missing"),
+            ));
+        }
+        if let Some(rule) = self.tools.get(&request.tool_name) {
+            if rule.decision == "deny" {
+                return Ok(self.denied(&request, "policy.tool_denied"));
+            }
+            if !matches!(risk, Risk::ExternalMutation | Risk::SensitiveShared) {
+                return Ok(self.denied(&request, "policy.override_risk_changed"));
+            }
+            risk = Risk::SensitiveShared;
+        }
+        if risk == Risk::ExecuteProcess
+            && !request
+                .execution_config_digest
+                .as_deref()
+                .is_some_and(|digest| {
+                    digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+        {
+            return Ok(self.denied(&request, "policy.execution_config_required"));
+        }
+        let mode = match risk {
+            Risk::ReadWorkspace | Risk::WriteWorkspace => Approval::Allow,
+            Risk::ExecuteProcess => Approval::ApproveSession,
+            Risk::ExternalMutation => Approval::ApproveOnce,
+            Risk::SensitiveShared => Approval::ApproveMaintainer,
+        };
+        let mut decision = if mode == Approval::Allow {
+            PolicyDecision::allow(&request.tool_name, "policy.risk_allowed")
+        } else {
+            PolicyDecision::require_approval(&request.tool_name, "policy.risk_approval_required")
+        };
+        decision.sandbox_profile_name = match backend {
+            ToolBackend::Mcp => "NO_EXTERNAL_ACCESS",
+            ToolBackend::McpStdio
+            | ToolBackend::LocalPluginExecutable
+            | ToolBackend::LocalSkillExecutable => "LOCAL_PROCESS",
+            _ => match request.tool_name.as_str() {
+                "native.web.search" | "native.web.fetch" => "WEB_RETRIEVAL",
+                "knowledge.search" | "knowledge.fetch" => "KNOWLEDGE_CONFIGURED",
+                "native.shell.run" => "WORKSPACE_SHELL",
+                _ if risk == Risk::ReadWorkspace => "WORKSPACE_READ",
+                _ => "WORKSPACE_WRITE",
+            },
+        }
+        .to_owned();
+        decision.estimated_tool_units = request.estimated_tool_units;
+        decision.risk_class = Some(risk);
+        decision.approval_mode = Some(mode);
+        decision.policy_revision = Some(self.revision.clone());
+        Ok(decision)
+    }
+}

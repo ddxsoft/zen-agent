@@ -260,6 +260,10 @@ pub enum PlatformResourceIdentity {
     Snapshot {
         content_digest: SecurityDigest,
     },
+    /// Identity of a private Session execution configuration, not a file or snapshot.
+    SessionContainer {
+        configuration_digest: SecurityDigest,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -352,6 +356,13 @@ impl ResourceIdentity {
         &self.platform
     }
 
+    pub fn session_container(configuration_digest: SecurityDigest) -> Self {
+        Self {
+            platform: PlatformResourceIdentity::SessionContainer { configuration_digest },
+            content_digest: None,
+        }
+    }
+
     pub fn content_digest(&self) -> Option<&SecurityDigest> {
         self.content_digest.as_ref()
     }
@@ -399,6 +410,10 @@ impl ResourceIdentity {
             PlatformResourceIdentity::Snapshot { .. } => {
                 bail!("snapshot content identity must be bound consistently")
             }
+            PlatformResourceIdentity::SessionContainer { .. } if self.content_digest.is_none() => {}
+            PlatformResourceIdentity::SessionContainer { .. } => {
+                bail!("Session configuration identity must not claim file contents")
+            }
         }
         Ok(())
     }
@@ -435,6 +450,10 @@ impl ResourceIdentity {
             PlatformResourceIdentity::Snapshot { content_digest } => object(vec![
                 ("content_digest", string(content_digest.as_str())),
                 ("kind", string("snapshot")),
+            ]),
+            PlatformResourceIdentity::SessionContainer { configuration_digest } => object(vec![
+                ("configuration_digest", string(configuration_digest.as_str())),
+                ("kind", string("session_container")),
             ]),
         };
         let mut fields = vec![("platform", platform)];

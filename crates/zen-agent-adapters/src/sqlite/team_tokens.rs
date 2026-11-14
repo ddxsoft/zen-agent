@@ -1,0 +1,363 @@
+//! Daily token accounting. A reservation is admission, never permission to
+//! replay a previously admitted attempt. All arithmetic and audit share one tx.
+use anyhow::{ensure, Context, Result};
+use sha2::{Digest, Sha256};
+use sqlx::{Row, SqliteConnection};
+use time::{format_description::well_known::Rfc3339, OffsetDateTime, UtcOffset};
+use zen_agent_domain::{
+    ReserveUserTokensCommand, ReserveUserTokensOutcome, SettleUserTokensCommand,
+    SettleUserTokensOutcome, TeamAuditEvent, UserDailyTokenUsage, UserId,
+};
+
+use super::{team_audit::append_team_audit_in_tx, SqliteRuntimeStateStore};
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 256
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_:./".contains(&c))
+}
+
+fn stamp(now: OffsetDateTime) -> Result<String> {
+    Ok(now.to_offset(UtcOffset::UTC).format(&Rfc3339)?)
+}
+
+fn usage_from_row(
+    row: &sqlx::sqlite::SqliteRow,
+    now: OffsetDateTime,
+) -> Result<SettleUserTokensCommand> {
+    Ok(SettleUserTokensCommand {
+        attempt_id: String::new(),
+        now,
+        input_tokens: row
+            .try_get::<Option<i64>, _>("input_tokens")?
+            .and_then(|v| u64::try_from(v).ok()),
+        output_tokens: row
+            .try_get::<Option<i64>, _>("output_tokens")?
+            .and_then(|v| u64::try_from(v).ok()),
+        total_tokens: row
+            .try_get::<Option<i64>, _>("total_tokens")?
+            .and_then(|v| u64::try_from(v).ok()),
+    })
+}
+
+async fn audit(
+    tx: &mut SqliteConnection,
+    user: &str,
+    attempt: &str,
+    reason: &str,
+    status: &str,
+) -> Result<()> {
+    let mut event = TeamAuditEvent::new(None, reason)?;
+    event.on_behalf_of_user_id = Some(user.into());
+    event.execution_status = Some(status.into());
+    // Keep bounded audit metadata even for the longest valid attempt identity.
+    event.dedup_key = Some(format!("{reason}:{:x}", Sha256::digest(attempt.as_bytes())));
+    append_team_audit_in_tx(tx, &event).await
+}
+
+impl SqliteRuntimeStateStore {
+    /// Preserve immutable provider evidence even if the later settlement audit
+    /// fails. This is the original attempt row, not another accounting ledger.
+    async fn record_daily_token_usage(&self, cmd: &SettleUserTokensCommand) -> Result<()> {
+        let Some(total) = cmd.legal_total() else {
+            return Ok(());
+        };
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let row = sqlx::query("SELECT user_id,state,settled_tokens,input_tokens,output_tokens,total_tokens,usage_recorded FROM team_token_attempts WHERE attempt_id=?")
+            .bind(&cmd.attempt_id).fetch_optional(&mut *tx).await?.context("team.tokens.attempt_missing")?;
+        let state: String = row.get("state");
+        ensure!(state != "RELEASED", "team.tokens.attempt_released");
+        if state == "SETTLED" {
+            ensure!(
+                row.get::<Option<i64>, _>("settled_tokens") == Some(total),
+                "team.tokens.usage_conflict"
+            );
+        } else if row.get::<bool, _>("usage_recorded") {
+            let evidence = usage_from_row(&row, cmd.now)?;
+            ensure!(
+                evidence.legal_total() == Some(total),
+                "team.tokens.usage_conflict"
+            );
+        } else {
+            sqlx::query("UPDATE team_token_attempts SET input_tokens=?,output_tokens=?,total_tokens=?,usage_recorded=1,updated_at=? WHERE attempt_id=?")
+                .bind(cmd.input_tokens.and_then(|v|i64::try_from(v).ok()))
+                .bind(cmd.output_tokens.and_then(|v|i64::try_from(v).ok()))
+                .bind(cmd.total_tokens.and_then(|v|i64::try_from(v).ok()))
+                .bind(stamp(cmd.now)?).bind(&cmd.attempt_id).execute(&mut *tx).await?;
+            audit(
+                &mut tx,
+                row.try_get("user_id")?,
+                &cmd.attempt_id,
+                "team.tokens.usage_recorded",
+                "recorded",
+            )
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// One bounded, fair maintenance batch. Missing evidence retains the
+    /// reservation; known evidence settles the original admission day only.
+    pub async fn reconcile_team_token_usage(&self, limit: usize) -> Result<usize> {
+        let rows = sqlx::query("SELECT attempt_id,input_tokens,output_tokens,total_tokens FROM team_token_attempts WHERE state='RESERVED' OR (state='NEEDS_REVIEW' AND usage_recorded=1) ORDER BY usage_recovery_attempted_at,attempt_id LIMIT ?")
+            .bind(i64::try_from(limit.clamp(1,100))?).fetch_all(&self.pool).await?;
+        let mut settled = 0;
+        let mut failed = false;
+        for row in rows {
+            let id: String = row.try_get("attempt_id")?;
+            sqlx::query(
+                "UPDATE team_token_attempts SET usage_recovery_attempted_at=? WHERE attempt_id=?",
+            )
+            .bind(i64::try_from(
+                OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000,
+            )?)
+            .bind(&id)
+            .execute(&self.pool)
+            .await?;
+            let mut cmd = usage_from_row(&row, OffsetDateTime::now_utc())?;
+            cmd.attempt_id = id;
+            match self.settle_daily_tokens(cmd).await {
+                Ok(SettleUserTokensOutcome::Settled) => settled += 1,
+                Ok(_) => {}
+                Err(_) => failed = true,
+            }
+        }
+        ensure!(!failed, "team.tokens.recovery_pending");
+        Ok(settled)
+    }
+
+    pub(super) async fn reserve_daily_tokens(
+        &self,
+        cmd: ReserveUserTokensCommand,
+    ) -> Result<ReserveUserTokensOutcome> {
+        ensure!(
+            !cmd.user_id.0.is_nil() && valid_id(&cmd.attempt_id) && valid_id(&cmd.invocation_id),
+            "team.tokens.invalid_admission"
+        );
+        let amount = cmd
+            .estimate_tokens
+            .checked_add(cmd.max_output_tokens)
+            .and_then(|n| i64::try_from(n).ok())
+            .filter(|n| *n > 0)
+            .context("team.tokens.invalid_reservation")?;
+        let user = cmd.user_id.0.to_string();
+        let day = cmd.now.to_offset(UtcOffset::UTC).date().to_string();
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let quota: i64 = sqlx::query_scalar(
+            "SELECT daily_token_quota FROM team_users WHERE user_id=? AND enabled=1",
+        )
+        .bind(&user)
+        .fetch_optional(&mut *tx)
+        .await?
+        .context("team.tokens.user_disabled_or_missing")?;
+        ensure!(quota >= 0, "team.tokens.invalid_quota");
+        let existing =
+            sqlx::query("SELECT user_id,invocation_id FROM team_token_attempts WHERE attempt_id=?")
+                .bind(&cmd.attempt_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if let Some(existing) = existing {
+            ensure!(
+                existing.get::<String, _>("user_id") == user
+                    && existing.get::<String, _>("invocation_id") == cmd.invocation_id,
+                "team.tokens.attempt_conflict"
+            );
+            tx.commit().await?;
+            return Ok(ReserveUserTokensOutcome::DuplicateAttempt);
+        }
+        let unsettled_evidence: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM team_token_attempts WHERE user_id=? AND usage_recorded=1 AND state IN ('RESERVED','NEEDS_REVIEW'))")
+            .bind(&user).fetch_one(&mut *tx).await?;
+        if unsettled_evidence {
+            // Known usage may exceed its estimate. Until its atomic settlement
+            // succeeds, do not admit another provider request against the cap.
+            audit(
+                &mut tx,
+                &user,
+                &cmd.attempt_id,
+                "team.tokens.recovery_pending",
+                "needs_review",
+            )
+            .await?;
+            tx.commit().await?;
+            return Ok(ReserveUserTokensOutcome::QuotaExceeded);
+        }
+        sqlx::query("INSERT INTO team_user_daily_tokens(user_id,date_utc) VALUES(?,?) ON CONFLICT DO NOTHING")
+            .bind(&user).bind(&day).execute(&mut *tx).await?;
+        let usage = sqlx::query("SELECT reserved_tokens,settled_tokens FROM team_user_daily_tokens WHERE user_id=? AND date_utc=?")
+            .bind(&user).bind(&day).fetch_one(&mut *tx).await?;
+        let new_total = usage
+            .get::<i64, _>("reserved_tokens")
+            .checked_add(usage.get::<i64, _>("settled_tokens"))
+            .and_then(|n| n.checked_add(amount));
+        if new_total.is_none_or(|n| n > quota) {
+            audit(
+                &mut tx,
+                &user,
+                &cmd.attempt_id,
+                "team.tokens.quota_exceeded",
+                "denied",
+            )
+            .await?;
+            tx.commit().await?;
+            return Ok(ReserveUserTokensOutcome::QuotaExceeded);
+        }
+        sqlx::query("INSERT INTO team_token_attempts(attempt_id,invocation_id,user_id,date_utc,reserved_tokens,state,updated_at) VALUES(?,?,?,?,?,'RESERVED',?)")
+            .bind(&cmd.attempt_id).bind(&cmd.invocation_id).bind(&user).bind(&day)
+            .bind(amount).bind(stamp(cmd.now)?).execute(&mut *tx).await?;
+        sqlx::query("UPDATE team_user_daily_tokens SET reserved_tokens=reserved_tokens+? WHERE user_id=? AND date_utc=?")
+            .bind(amount).bind(&user).bind(&day).execute(&mut *tx).await?;
+        audit(
+            &mut tx,
+            &user,
+            &cmd.attempt_id,
+            "team.tokens.reserved",
+            "reserved",
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(ReserveUserTokensOutcome::Reserved { date_utc: day })
+    }
+
+    pub(super) async fn settle_daily_tokens(
+        &self,
+        cmd: SettleUserTokensCommand,
+    ) -> Result<SettleUserTokensOutcome> {
+        ensure!(valid_id(&cmd.attempt_id), "team.tokens.invalid_attempt");
+        self.record_daily_token_usage(&cmd).await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let attempt = sqlx::query("SELECT user_id,date_utc,reserved_tokens,settled_tokens,state FROM team_token_attempts WHERE attempt_id=?")
+            .bind(&cmd.attempt_id).fetch_optional(&mut *tx).await?
+            .context("team.tokens.attempt_missing")?;
+        let state: String = attempt.get("state");
+        let total = cmd.legal_total();
+        if state == "SETTLED" {
+            if let Some(total) = total {
+                ensure!(
+                    attempt.get::<Option<i64>, _>("settled_tokens") == Some(total),
+                    "team.tokens.usage_conflict"
+                );
+            }
+            tx.commit().await?;
+            return Ok(SettleUserTokensOutcome::AlreadySettled);
+        }
+        ensure!(state != "RELEASED", "team.tokens.attempt_released");
+        let user: String = attempt.get("user_id");
+        let Some(total) = total else {
+            if state != "NEEDS_REVIEW" {
+                sqlx::query("UPDATE team_token_attempts SET state='NEEDS_REVIEW',updated_at=? WHERE attempt_id=?")
+                    .bind(stamp(cmd.now)?).bind(&cmd.attempt_id).execute(&mut *tx).await?;
+                audit(
+                    &mut tx,
+                    &user,
+                    &cmd.attempt_id,
+                    "team.tokens.usage_unknown",
+                    "needs_review",
+                )
+                .await?;
+            }
+            tx.commit().await?;
+            return Ok(SettleUserTokensOutcome::NeedsReview);
+        };
+        // Use the admission day even after midnight, and account the complete
+        // actual usage even if it exceeds both the reservation and current cap.
+        let day: String = attempt.get("date_utc");
+        let reserved: i64 = attempt.get("reserved_tokens");
+        let usage = sqlx::query("SELECT reserved_tokens,settled_tokens FROM team_user_daily_tokens WHERE user_id=? AND date_utc=?")
+            .bind(&user).bind(&day).fetch_one(&mut *tx).await?;
+        let remaining = usage
+            .get::<i64, _>("reserved_tokens")
+            .checked_sub(reserved)
+            .filter(|n| *n >= 0)
+            .context("team.tokens.corrupt_reservation")?;
+        let settled = usage
+            .get::<i64, _>("settled_tokens")
+            .checked_add(total)
+            .context("team.tokens.usage_overflow")?;
+        sqlx::query("UPDATE team_user_daily_tokens SET reserved_tokens=?,settled_tokens=? WHERE user_id=? AND date_utc=?")
+            .bind(remaining).bind(settled).bind(&user).bind(&day).execute(&mut *tx).await?;
+        // The separately durable evidence stays immutable. Settlement and its
+        // audit still commit together; recovery never resends the provider call.
+        sqlx::query("UPDATE team_token_attempts SET settled_tokens=?,state='SETTLED',updated_at=? WHERE attempt_id=?")
+            .bind(total)
+            .bind(stamp(cmd.now)?).bind(&cmd.attempt_id).execute(&mut *tx).await?;
+        audit(
+            &mut tx,
+            &user,
+            &cmd.attempt_id,
+            "team.tokens.settled",
+            "settled",
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(SettleUserTokensOutcome::Settled)
+    }
+
+    pub(super) async fn release_daily_tokens(&self, attempt_id: &str, reason: &str) -> Result<()> {
+        ensure!(valid_id(attempt_id), "team.tokens.invalid_attempt");
+        ensure!(
+            matches!(reason, "pre_send_failed" | "admission_cancelled"),
+            "team.tokens.invalid_release_reason"
+        );
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let attempt = sqlx::query("SELECT user_id,date_utc,reserved_tokens,state,usage_recorded FROM team_token_attempts WHERE attempt_id=?")
+            .bind(attempt_id).fetch_optional(&mut *tx).await?.context("team.tokens.attempt_missing")?;
+        let state: String = attempt.get("state");
+        if state == "RELEASED" {
+            tx.commit().await?;
+            return Ok(());
+        }
+        ensure!(state == "RESERVED", "team.tokens.release_requires_unsent");
+        ensure!(
+            !attempt.get::<bool, _>("usage_recorded"),
+            "team.tokens.release_requires_unsent"
+        );
+        let user: String = attempt.get("user_id");
+        let changed = sqlx::query("UPDATE team_user_daily_tokens SET reserved_tokens=reserved_tokens-? WHERE user_id=? AND date_utc=? AND reserved_tokens>=?")
+            .bind(attempt.get::<i64,_>("reserved_tokens")).bind(&user)
+            .bind(attempt.get::<String,_>("date_utc")).bind(attempt.get::<i64,_>("reserved_tokens"))
+            .execute(&mut *tx).await?.rows_affected();
+        ensure!(changed == 1, "team.tokens.corrupt_reservation");
+        sqlx::query(
+            "UPDATE team_token_attempts SET state='RELEASED',updated_at=? WHERE attempt_id=?",
+        )
+        .bind(stamp(OffsetDateTime::now_utc())?)
+        .bind(attempt_id)
+        .execute(&mut *tx)
+        .await?;
+        audit(
+            &mut tx,
+            &user,
+            attempt_id,
+            "team.tokens.released_unsent",
+            "released",
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(super) async fn daily_token_usage(
+        &self,
+        user_id: &UserId,
+        day: &str,
+    ) -> Result<UserDailyTokenUsage> {
+        let format = time::format_description::parse("[year]-[month]-[day]")?;
+        ensure!(
+            !user_id.0.is_nil() && day.len() == 10 && time::Date::parse(day, &format).is_ok(),
+            "team.tokens.invalid_query"
+        );
+        let row = sqlx::query("SELECT u.daily_token_quota,COALESCE(d.reserved_tokens,0) AS reserved_tokens,COALESCE(d.settled_tokens,0) AS settled_tokens FROM team_users u LEFT JOIN team_user_daily_tokens d ON d.user_id=u.user_id AND d.date_utc=? WHERE u.user_id=?")
+            .bind(day).bind(user_id.0.to_string()).fetch_optional(&self.pool).await?
+            .context("team.tokens.user_missing")?;
+        Ok(UserDailyTokenUsage {
+            user_id: *user_id,
+            date_utc: day.into(),
+            quota: u64::try_from(row.get::<i64, _>("daily_token_quota"))?,
+            reserved_tokens: u64::try_from(row.get::<i64, _>("reserved_tokens"))?,
+            settled_tokens: u64::try_from(row.get::<i64, _>("settled_tokens"))?,
+        })
+    }
+}

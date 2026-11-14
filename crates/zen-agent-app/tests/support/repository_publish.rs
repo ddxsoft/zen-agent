@@ -42,6 +42,8 @@ pub(super) async fn approve_candidate(
         tool_call_id: uuid::Uuid::new_v4().to_string(),
         origin: ExecutionOrigin::LocalInteractive,
         operator_routing_identity: "candidate-fixture".into(),
+        approver_route: zen_agent_domain::ApproverRoute::SelfApproval,
+        target_project_id: None,
         tool_name: "repository.publish_branch".into(),
         tool_descriptor_digest: digest.clone(),
         risk_classes: BTreeSet::from([RiskClass::Network]),
@@ -66,7 +68,7 @@ pub(super) async fn approve_candidate(
         created_at: now,
         updated_at: now,
     };
-    let binding=PolicyToolReplayInput {workspace_id:session.workspace_id.clone(),authorization_root:session.authorization_root.clone(),working_directory:session.working_directory.clone(),sandbox_profile_name:"restricted".into(),estimated_tool_units:1,completion_mode:"tool_prompt".into(),input_json:serde_json::json!({"__zen_repository_binding":candidate,"arguments":{"candidate_id":candidate.candidate_id}}).to_string(),provider_tool_call_id:None,web_binding_json:None,mcp_binding_json:None,mcp_approval_binding_digest:None};
+    let binding=PolicyToolReplayInput {workspace_id:session.workspace_id.clone(),authorization_root:session.authorization_root.clone(),working_directory:session.working_directory.clone(),sandbox_profile_name:"restricted".into(),estimated_tool_units:1,completion_mode:"tool_prompt".into(),input_json:serde_json::json!({"__zen_repository_binding":candidate,"arguments":{"candidate_id":candidate.candidate_id}}).to_string(),provider_tool_call_id:None,web_binding_json:None,mcp_binding_json:None,mcp_approval_binding_digest:None,policy_decision:None};
     ensure!(
         matches!(
             authority

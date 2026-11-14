@@ -98,7 +98,7 @@ pub(crate) async fn configure_feishu_channel(
             base_url_host_summary: "open.feishu.cn".into(),
             callback_public_url_summary: profile.callback_public_url.clone(),
             event_mode: FeishuCallbackEventMode::CallbackHttp,
-            enabled_event_types: vec!["im.message.receive_v1".into()],
+            enabled_event_types: vec!["im.message.receive_v1".into(), "card.action.trigger".into()],
             allowed_chat_types: vec!["p2p".into(), "group".into()],
             outbound_text_enabled: true,
             network_egress_policy_ref: None,

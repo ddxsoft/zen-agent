@@ -443,6 +443,7 @@ impl<'a> ChannelAppService<'a> {
             .await?
         {
             FeishuCallbackIngressWorkflowStep::Complete(result) => Ok(result),
+            FeishuCallbackIngressWorkflowStep::SubmitApproval(_, _) => Err(anyhow::anyhow!("approval.card.runtime_required")),
             FeishuCallbackIngressWorkflowStep::SubmitPrompt(prepared) => {
                 let result = self
                     .prompt_submit_runner

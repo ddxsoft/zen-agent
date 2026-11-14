@@ -11,6 +11,27 @@ pub struct StubChatModel;
 
 #[async_trait]
 impl ChatModelPort for StubChatModel {
+    fn supports_bounded_attempts(&self) -> bool {
+        true
+    }
+    async fn complete_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        _attempt: &zen_agent_ports::ModelAttemptContext,
+        max_output_tokens: u32,
+    ) -> Result<zen_agent_ports::ChatCompletionWithUsage> {
+        anyhow::ensure!(max_output_tokens > 0, "team.tokens.invalid_output_cap");
+        Ok(zen_agent_ports::ChatCompletionWithUsage {
+            completion: self.complete(request).await?,
+            // The deterministic fixture performs no model inference.
+            usage: Some(zen_agent_ports::NormalizedProviderUsage {
+                input_tokens: Some(0),
+                output_tokens: Some(0),
+                total_tokens: Some(0),
+            }),
+        })
+    }
+
     fn cancellation_safety(&self) -> ExecutionCancellationSafety {
         ExecutionCancellationSafety::Cooperative
     }

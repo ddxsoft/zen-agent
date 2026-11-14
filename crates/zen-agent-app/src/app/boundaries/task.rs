@@ -190,6 +190,14 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
         RuntimeArchitecture::get_approval_request(self, approval_request_id).await
     }
 
+    async fn get_approval_decision_summary(
+        &self,
+        approval_request_id: String,
+        actor: zen_agent_domain::ActorContext,
+    ) -> anyhow::Result<crate::ApprovalDecisionSummary> {
+        self.services.task.get_approval_decision_summary(approval_request_id, actor).await
+    }
+
     async fn remember_approval_decision_for_test(
         &self,
         pattern_key: String,

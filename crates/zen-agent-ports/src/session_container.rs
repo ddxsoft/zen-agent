@@ -54,6 +54,10 @@ pub trait SessionProcessPort: Send {
 
 #[async_trait]
 pub trait SessionContainerPort: Send + Sync {
+    /// Trusted fixed action, never a user-supplied command. Also works stopped.
+    async fn measure_workspace(&self, _spec: &SessionContainerSpec) -> Result<u64> {
+        anyhow::bail!("workspace.meter_unavailable")
+    }
     /// Fixed image and execution policy identity, bound into pending Once input.
     fn execution_identity(&self) -> Option<String> {
         None
@@ -79,6 +83,17 @@ pub trait SessionContainerPort: Send + Sync {
 
 #[async_trait]
 pub trait SessionWorkspaceStorePort: Send + Sync {
+    /// Persist truth even when over quota. None retains prior bytes as unknown.
+    /// Returns whether new consumption is admitted, after committing the truth.
+    async fn record_session_storage(
+        &self,
+        _owner: &UserId,
+        _session: &SessionId,
+        _bytes: Option<u64>,
+        _platform_limit: u64,
+    ) -> Result<bool> {
+        anyhow::bail!("workspace.meter_unavailable")
+    }
     async fn session_workspace(
         &self,
         owner: &UserId,
@@ -111,6 +126,7 @@ pub trait SessionWorkspaceStorePort: Send + Sync {
         session: &SessionId,
         now: i64,
     ) -> Result<()>;
-    async fn session_workspace_maintenance(&self) -> Result<Vec<SessionWorkspaceMaintenance>>;
+    /// At most 100 entries in stable Session ID order; resume strictly after ID.
+    async fn session_workspace_maintenance(&self, after: &str) -> Result<Vec<SessionWorkspaceMaintenance>>;
     async fn set_session_needs_attention(&self, owner: &UserId, session: &SessionId) -> Result<()>;
 }

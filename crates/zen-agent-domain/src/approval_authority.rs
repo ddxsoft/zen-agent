@@ -188,6 +188,36 @@ impl GrantScope {
         &self.input
     }
 
+    /// An exact structured coverage request. Callers may only replace the
+    /// presented digest when looking up an existing grant with its original TTL.
+    pub fn coverage_request(&self) -> GrantCoverageRequest {
+        let input = &self.input;
+        GrantCoverageRequest {
+            presented_grant_scope_digest: self.grant_scope_digest.clone(),
+            schema_revision: input.schema_revision,
+            policy_revision: input.policy_revision.clone(),
+            scope: input.scope,
+            session_id: input.session_id.clone(),
+            workspace_id: input.workspace_id.clone(),
+            allowed_tool_family: input.allowed_tool_family.clone(),
+            allowed_tool_family_digest: input.allowed_tool_family_digest.clone(),
+            process_operation: input.process_operation,
+            process_executable: input.process_executable.clone(),
+            process_contract_digest: input.process_contract_digest.clone(),
+            risk_classes: input.allowed_risk_classes.clone(),
+            resolved_decision: input.approval_ceiling,
+            backend: input.backend,
+            backend_trust_revision: input.backend_trust_revision.clone(),
+            authorization_root: input.authorization_root.clone(),
+            requested_mounts: input.mount_ceiling.clone(),
+            network: input.network_ceiling,
+            environment: input.environment_ceiling.clone(),
+            resources: input.resource_ceiling.clone(),
+            brokered_writeback: input.brokered_writeback,
+            normalized_action_digest: input.normalized_action_digest.clone(),
+        }
+    }
+
     pub fn covers(
         &self,
         candidate: &GrantCoverageRequest,
@@ -416,6 +446,7 @@ fn validate_grant(
     }
 
     match input.process_operation {
+        Some(ProcessOperationKind::SessionContainerProgram) => validate_session_program_grant(input),
         None => validate_brokered_workspace_grant(input),
         Some(
             ProcessOperationKind::ManagedRuntimeVersionProbe
@@ -427,6 +458,31 @@ fn validate_grant(
         ) => validate_constrained_snapshot_grant(input),
         Some(_) => bail!("open-ended process operations are once-only"),
     }
+}
+
+fn validate_session_program_grant(input: &GrantScopeInput) -> Result<()> {
+    let PlatformResourceIdentity::SessionContainer { configuration_digest } =
+        input.authorization_root.resource_identity().platform()
+    else {
+        bail!("Session program grants require a private configuration identity");
+    };
+    if input.scope != ApprovalScope::Session
+        || input.backend != BackendKind::Docker
+        || input.process_contract_digest.as_ref() != Some(configuration_digest)
+        || input.process_executable.as_ref().is_none_or(|executable| {
+            executable.display_path() != "/opt/zen-agent/session-worker"
+                || executable.resource_identity() != input.authorization_root.resource_identity()
+        })
+        || input.authorization_root.display_path() != "/workspace"
+        || input.brokered_writeback
+        || input.allowed_risk_classes != BTreeSet::from([RiskClass::ProcessExecute])
+        || !input.mount_ceiling.is_empty()
+    {
+        bail!("Session program grants require exact private-container authority");
+    }
+    // Mounts, image environment and container limits are sealed by the complete
+    // configuration digest. They are not one-shot snapshot mount permissions.
+    Ok(())
 }
 
 fn validate_brokered_workspace_grant(input: &GrantScopeInput) -> Result<()> {

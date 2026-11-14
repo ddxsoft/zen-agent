@@ -361,6 +361,37 @@ fn loaded_pending_approval_restores_typed_overlay() {
 }
 
 #[test]
+fn session_program_approval_defaults_to_session_without_relaxing_shell_once_review() {
+    let mut state = AppState::default();
+    let load = reduce(&mut state, Action::Session(SessionAction::Select("session-1".into())))
+        .effects.into_iter().find(|effect| matches!(effect.kind, EffectKind::LoadSession { .. })).unwrap();
+    let mut block = safe_approval();
+    block.fields = [
+        ("action", "native.shell.run"), ("operation_family", "session_container_program"),
+        ("backend", "docker"), ("risks", "process_execute"),
+        ("requested_scope", "session"), ("reusable_scope", "session envelope: native.shell.run"),
+    ].into_iter().map(|(key, value)| PresentationField { key, value: value.into() }).collect();
+    reduce(&mut state, Action::EffectCompleted(EffectCompletion {
+        id: load.id, scope: load.scope,
+        result: EffectResult::SessionLoaded {
+            session_id: "session-1".into(), blocks: vec![], applied_sequence: 0,
+            pending_approval: Some(LoadedApproval {
+                approval_request_id: REQUEST_ID.into(), block,
+                legal_scopes: vec![ApprovalScopeSnapshot::Once, ApprovalScopeSnapshot::Session],
+                reusable_approval_allowed: true,
+            }),
+        },
+    }));
+    assert_eq!(state.approval.as_ref().unwrap().selected_scope, ApprovalScopeSnapshot::Session);
+    reduce(&mut state, Action::Approval(ApprovalAction::MoveScopePrevious));
+    assert!(reduce(&mut state, Action::Approval(ApprovalAction::Submit)).effects.is_empty());
+    reduce(&mut state, Action::Approval(ApprovalAction::MoveScopeNext));
+    let submitted = reduce(&mut state, Action::Approval(ApprovalAction::Submit));
+    assert!(matches!(submitted.effects[0].kind,
+        EffectKind::RespondApproval { approval_scope: ApprovalScopeSnapshot::Session, .. }));
+}
+
+#[test]
 fn scoped_approval_starts_once_navigates_only_legal_reuse_and_submits_selected_scope() {
     let mut state = AppState::default();
     let selected = reduce(

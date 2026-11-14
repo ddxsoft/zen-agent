@@ -12,6 +12,7 @@ pub(super) async fn install(pool: &SqlitePool) -> Result<()> {
     for statement in [
         "CREATE TABLE IF NOT EXISTS session_containers(session_id TEXT PRIMARY KEY REFERENCES sessions(session_id),owner_id TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('Preparing','Ready','Failed','Cleaned')),slot_reserved INTEGER NOT NULL DEFAULT 0,last_activity INTEGER NOT NULL,needs_attention INTEGER NOT NULL DEFAULT 0)",
         "CREATE INDEX IF NOT EXISTS session_containers_capacity ON session_containers(slot_reserved,owner_id)",
+        "CREATE TABLE IF NOT EXISTS session_storage_measurements(session_id TEXT PRIMARY KEY REFERENCES session_containers(session_id),owner_id TEXT NOT NULL,bytes INTEGER CHECK(bytes>=0),needs_review INTEGER NOT NULL,admitted INTEGER NOT NULL DEFAULT 0,measured_at INTEGER NOT NULL)",
         "CREATE TABLE IF NOT EXISTS session_input_snapshots(session_id TEXT NOT NULL REFERENCES session_containers(session_id),input_index INTEGER NOT NULL,input_json TEXT NOT NULL,size INTEGER NOT NULL CHECK(size>=0),copied INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(session_id,input_index))",
     ] {sqlx::query(statement).execute(pool).await?;}
     Ok(())
@@ -19,6 +20,11 @@ pub(super) async fn install(pool: &SqlitePool) -> Result<()> {
 
 #[async_trait]
 impl SessionWorkspaceStorePort for SqliteRuntimeStateStore {
+    async fn record_session_storage(
+        &self, owner: &UserId, session: &SessionId, bytes: Option<u64>, platform_limit: u64,
+    ) -> Result<bool> {
+        super::team_storage::record_session_storage(self, owner, session, bytes, platform_limit).await
+    }
     async fn session_workspace(
         &self,
         owner: &UserId,
@@ -73,12 +79,14 @@ impl SessionWorkspaceStorePort for SqliteRuntimeStateStore {
         .fetch_one(&mut *tx)
         .await?;
         ensure!(!exists, "session.inputs_already_frozen");
-        let used:i64=sqlx::query_scalar("SELECT COALESCE((SELECT SUM(v.size) FROM workspace_file_versions v JOIN workspace_files f ON f.file_id=v.file_id WHERE f.owner_id=?1),0)+COALESCE((SELECT SUM(size) FROM workspace_artifacts WHERE owner_id=?1),0)+COALESCE((SELECT SUM(size) FROM workspace_file_reservations WHERE owner_id=?1),0)+COALESCE((SELECT SUM(i.size) FROM session_input_snapshots i JOIN session_containers c ON c.session_id=i.session_id WHERE c.owner_id=?1 AND c.state!='Cleaned'),0)+COALESCE((SELECT SUM(size) FROM session_repository_preparations WHERE owner_id=?1),0)+COALESCE((SELECT SUM(bytes) FROM repository_publish_candidates WHERE owner_id=?1),0)").bind(&uid).fetch_one(&mut *tx).await?;
-        let total = inputs.iter().try_fold(used as u64, |sum, i| {
+        let additional = inputs.iter().try_fold(0_u64, |sum, i| {
             sum.checked_add(i.size)
                 .ok_or_else(|| anyhow::anyhow!("workspace.quota_exceeded"))
         })?;
-        ensure!(total <= private_limit, "workspace.quota_exceeded");
+        super::team_storage::ensure_owner_storage_capacity(
+            &mut tx, owner, additional, private_limit,
+        )
+        .await?;
         sqlx::query("INSERT INTO session_containers(session_id,owner_id,state,last_activity) VALUES(?,?,'Preparing',unixepoch())").bind(&id).bind(&uid).execute(&mut *tx).await?;
         for (index, input) in inputs.iter().enumerate() {
             if let SessionInput::WorkspaceFile {
@@ -124,6 +132,15 @@ impl SessionWorkspaceStorePort for SqliteRuntimeStateStore {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let id = session.0.to_string();
         let uid = owner.0.to_string();
+        let quota: i64 = sqlx::query_scalar(
+            "SELECT u.max_concurrent_sessions FROM team_users u JOIN sessions s ON s.owner_id=u.user_id WHERE u.user_id=? AND u.enabled=1 AND s.session_id=? AND s.governance_stop_required=0 AND (s.project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=u.user_id))",
+        )
+        .bind(&uid)
+        .bind(&id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
+        ensure!(quota >= 0, "session.invalid_quota");
         let reserved:Option<bool>=sqlx::query_scalar("SELECT slot_reserved FROM session_containers WHERE session_id=? AND owner_id=? AND state!='Cleaned'").bind(&id).bind(&uid).fetch_optional(&mut *tx).await?;
         ensure!(reserved.is_some(), "session.not_prepared");
         if reserved == Some(false) {
@@ -137,7 +154,7 @@ impl SessionWorkspaceStorePort for SqliteRuntimeStateStore {
             .bind(&uid)
             .fetch_one(&mut *tx)
             .await?;
-            ensure!(count < 10 && own < 2, "session.container_capacity");
+            ensure!(count < 10 && own < quota, "session.container_capacity");
             sqlx::query(
                 "UPDATE session_containers SET slot_reserved=1 WHERE session_id=? AND owner_id=?",
             )
@@ -187,8 +204,8 @@ impl SessionWorkspaceStorePort for SqliteRuntimeStateStore {
         .await?;
         Ok(())
     }
-    async fn session_workspace_maintenance(&self) -> Result<Vec<SessionWorkspaceMaintenance>> {
-        let rows=sqlx::query("SELECT c.owner_id,c.session_id,c.last_activity,(EXISTS(SELECT 1 FROM tasks t WHERE t.session_id=c.session_id AND t.lifecycle_state NOT IN ('SUCCEEDED','FAILED','CANCELED','COMPLETED')) OR EXISTS(SELECT 1 FROM scoped_approval_requests_v1 a WHERE a.session_id=c.session_id AND a.lifecycle_state IN ('PENDING','APPROVED')) OR EXISTS(SELECT 1 FROM background_jobs b WHERE b.session_id=c.session_id AND b.lifecycle_state NOT IN ('SUCCEEDED','FAILED','CANCELED','COMPLETED'))) AS busy FROM session_containers c WHERE c.state!='Cleaned' ORDER BY c.last_activity").fetch_all(&self.pool).await?;
+    async fn session_workspace_maintenance(&self, after: &str) -> Result<Vec<SessionWorkspaceMaintenance>> {
+        let rows=sqlx::query("SELECT c.owner_id,c.session_id,c.last_activity,(EXISTS(SELECT 1 FROM tasks t WHERE t.session_id=c.session_id AND t.lifecycle_state NOT IN ('SUCCEEDED','FAILED','CANCELED','COMPLETED')) OR EXISTS(SELECT 1 FROM scoped_approval_requests_v1 a WHERE a.session_id=c.session_id AND a.lifecycle_state IN ('PENDING','APPROVED')) OR EXISTS(SELECT 1 FROM background_jobs b WHERE b.session_id=c.session_id AND b.lifecycle_state NOT IN ('SUCCEEDED','FAILED','CANCELED','COMPLETED'))) AS busy FROM session_containers c WHERE c.state!='Cleaned' AND c.session_id>? ORDER BY c.session_id LIMIT 100").bind(after).fetch_all(&self.pool).await?;
         rows.iter()
             .map(|r| {
                 Ok(SessionWorkspaceMaintenance {

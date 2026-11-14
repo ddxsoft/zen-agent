@@ -205,10 +205,14 @@ pub(crate) type McpPkceCallbackSessionStore =
 #[derive(Clone, Default)]
 pub(crate) struct RuntimeOptions {
     pub team_enforced: bool,
+    pub team_model_max_output_tokens: Option<u32>,
+    pub team_risk_policy_path: Option<std::path::PathBuf>,
     pub session_workspace: Option<
         Arc<crate::workspace::WorkspaceService<zen_agent_adapters::SqliteRuntimeStateStore>>,
     >,
     pub team_feishu: Option<zen_agent_core::FeishuProfileConfig>,
+    pub im_approval_card_transport: Option<Arc<dyn zen_agent_ports::ImApprovalCardPort>>,
+    pub approval_cards: Option<Arc<crate::team_approval_cards::TeamApprovalCards>>,
     pub prompt_guard: Option<Arc<dyn zen_agent_ports::PromptGuardPort>>,
     pub result_admission: Option<crate::mobile_access::dispatch::ResultAdmissionConfig>,
     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
@@ -1078,13 +1082,25 @@ impl RuntimeArchitecture {
     }
 
     pub(crate) fn new(
-        handles: RuntimeDependencyHandles,
+        mut handles: RuntimeDependencyHandles,
         mut options: RuntimeOptions,
         skill_attachment_policy_source: SkillAttachmentPolicySource,
         workspace_root: PathBuf,
         session_tool_budget_limit: PersonalBudgetLimit,
     ) -> Self {
         options.retrieval_state = Some(options.retrieval_state.unwrap_or_default());
+        if options.team_enforced || options.team_feishu.is_some() {
+            if let Some(semantic) = &options.semantic_memory {
+                semantic.enable_team_budget(handles.budget.clone());
+            }
+            handles.chat_model = Arc::new(crate::team_tokens::TeamBudgetChatModel::new(
+                handles.chat_model.clone(), handles.budget.clone(),
+                options.team_model_max_output_tokens.unwrap_or(crate::team_tokens::DEFAULT_TEAM_MAX_OUTPUT_TOKENS),
+            ));
+            if options.semantic_fold_runtime_config.enabled {
+                options.semantic_renderer = Some(Arc::new(crate::ChatModelSemanticRenderer::new(handles.chat_model.clone())));
+            }
+        }
         let services = Arc::new(RuntimeServices::build(
             &handles,
             &options,
@@ -1524,10 +1540,80 @@ impl RuntimeArchitecture {
     where
         V: FeishuCallbackVerifierPort + ?Sized,
     {
-        self.services
+        let step = self
+            .services
             .channel
             .submit_feishu_callback_ingress(request, verifier)
-            .await
+            .await?;
+        let FeishuCallbackIngressWorkflowStep::SubmitApproval(event, receipt) = step else {
+            return Ok(step);
+        };
+        let Some(cards) = self.options.approval_cards.clone() else {
+            return Ok(FeishuCallbackIngressWorkflowStep::Complete(
+                crate::team_approval_cards::toast(false, false, "审批卡片未启用，请使用 CLI"),
+            ));
+        };
+        let prepared = tokio::time::timeout(
+            std::time::Duration::from_millis(1500),
+            cards.prepare(event, receipt, time::OffsetDateTime::now_utc()),
+        )
+        .await;
+        let prepared = match prepared {
+            Ok(Ok(Some(prepared))) => prepared,
+            Ok(Ok(None)) => {
+                return Ok(FeishuCallbackIngressWorkflowStep::Complete(
+                    crate::team_approval_cards::toast(true, true, "此审批已处理"),
+                ))
+            }
+            _ => {
+                return Ok(FeishuCallbackIngressWorkflowStep::Complete(
+                    crate::team_approval_cards::toast(
+                        false,
+                        false,
+                        "审批无效、已过期或当前无权操作",
+                    ),
+                ))
+            }
+        };
+        let app = super::runtime::ZenAgentApp::from_architecture(self.clone());
+        tokio::spawn(async move {
+            let request_id = prepared.event.action.request_id;
+            let ingress = crate::TrustedIngressContext::channel().with_actor(prepared.actor);
+            if let Ok(ingress) = ingress {
+                let result = app
+                    .task()
+                    .respond_approval_from_ingress(
+                        request_id.to_string(),
+                        if prepared.event.action.decision == "approve" {
+                            "approve"
+                        } else {
+                            "deny"
+                        }
+                        .into(),
+                        "Feishu approval card".into(),
+                        crate::RespondApprovalOptions {
+                            expected_updated_at: Some(prepared.event.action.expected_updated_at),
+                            requested_scope: Some(prepared.scope),
+                            ..Default::default()
+                        },
+                        ingress,
+                    )
+                    .await;
+                if result.is_err() {
+                    tracing::warn!(reason_code = "approval.card.decision_or_continuation_failed");
+                }
+            }
+            if cards
+                .record_if_decided(&request_id, prepared.receipt)
+                .await
+                .is_err()
+            {
+                tracing::warn!(reason_code = "approval.card.receipt_failed");
+            }
+        });
+        Ok(FeishuCallbackIngressWorkflowStep::Complete(
+            crate::team_approval_cards::toast(true, false, "审批正在处理"),
+        ))
     }
 
     pub(crate) async fn upsert_feishu_channel_config(
@@ -5657,8 +5743,9 @@ impl RuntimeArchitecture {
             replay_baseline_ranges,
             snapshot.replay_events.clone(),
             Some(self.handles.context_projections.clone()),
-            Some(Arc::new(OwnedChatModelLlmCompactionSummarizer::new(
+            Some(Arc::new(OwnedChatModelLlmCompactionSummarizer::for_owner(
                 self.handles.chat_model.clone(),
+                session.owner_id,
             ))),
             self.options.llm_compaction_breaker_policy.clone(),
             Some("chat_model".to_owned()),
@@ -6156,5 +6243,49 @@ pub(crate) mod boundaries;
 impl crate::app::composition::RuntimeArchitecture {
     pub(crate) fn readonly_tools(&self) -> crate::mobile_access::dispatch::ReadonlyDispatcher {
         self.services.tool.readonly_tools()
+    }
+}
+
+#[cfg(test)]
+mod team_risk_catalog_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn merged_catalog_uses_the_admission_policy_risk() -> anyhow::Result<()> {
+        use zen_agent_domain::{ToolBackend, ToolInputSchema, ToolPolicyRequest, ToolRiskClass, ToolSpec};
+        let dir = tempfile::tempdir()?;
+        let app = crate::RuntimeBuilder::sqlite_defaults()
+            .with_database_url(format!("sqlite://{}", dir.path().join("state.db").display()))
+            .with_workspace_root(dir.path().join("workspace"))
+            .build().await?;
+        let original = app.architecture();
+        // Inject a registry projection after the startup wrapper, as dynamic
+        // MCP snapshots and Session tools do. Its backend still imposes R3.
+        let tool = ToolSpec::native("mcp.docs.search", "remote query", ToolInputSchema::object(vec![]))
+            .with_backend(ToolBackend::Mcp)
+            .with_risk_class(ToolRiskClass::ReadWorkspace);
+        let source = format!("{}\n[tools.\"mcp.docs.search\"]\nrisk_class = \"sensitive_shared\"\ndecision = \"approve_maintainer\"\n",
+            include_str!("../../../../packaging/policies/team-risk-policy.toml"));
+        let mut handles = original.handles.clone();
+        handles.policy = Arc::new(zen_agent_adapters::TomlRiskPolicyEvaluator::from_toml(&source, &[tool.clone()])?);
+        handles.tool_registry = Arc::new(zen_agent_adapters::CompositeToolRegistry::from_sources(vec![
+            zen_agent_adapters::ToolRegistrySource { source_name: "dynamic-test".into(), tools: vec![tool] },
+        ]));
+        let services = RuntimeServices::build(&handles, &original.options,
+            original.skill_attachment_policy_source.clone(), original.workspace_root.clone(),
+            original.session_tool_budget_limit.clone());
+        let started = app.session().start_session().await?;
+        let session = handles.sessions.get_session(&zen_agent_domain::SessionId(Uuid::parse_str(&started.session_id)?)).await?.unwrap();
+        for tools in [
+            services.tool.list_registered_tools(ToolSpecQuery::all()).await?,
+            services.tool.registered_tools_for_session(&session, None).await?,
+        ] {
+            let projected = tools.iter().find(|tool| tool.name == "mcp.docs.search").unwrap();
+            assert_eq!(projected.risk_class, Some(ToolRiskClass::SensitiveShared));
+            let decision = handles.policy.evaluate_tool_request(
+                ToolPolicyRequest::test_tool(&projected.name).with_registered_tool(projected)).await?;
+            assert_eq!(projected.risk_class, decision.risk_class);
+        }
+        Ok(())
     }
 }

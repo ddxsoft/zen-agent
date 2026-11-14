@@ -4,7 +4,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     CoderToolKind, ExecutableSourceKind, ExecutableSourceState, LocalExecutableSourceSnapshot,
-    ToolAvailability, ToolCategory, ToolInputSchema, ToolPermissionLevel, ToolSpec,
+    ToolAvailability, ToolCategory, ToolInputSchema, ToolPermissionLevel, ToolRiskClass, ToolSpec,
 };
 use zen_agent_ports::{ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery};
 
@@ -48,6 +48,27 @@ fn filter_tools(tools: &[ToolSpec], query: ToolSpecQuery) -> Vec<ToolSpec> {
         })
         .cloned()
         .collect()
+}
+
+// Exact builtin registrations only. Unknown names keep None and fail closed.
+fn builtin_risk(mut tool: ToolSpec) -> ToolSpec {
+    use ToolRiskClass as Risk;
+    tool.risk_class = match tool.name.as_str() {
+        "native.echo" | "legacy.echo" | "native.fs.read" | "native.fs.list"
+        | "native.fs.glob" | "native.fs.grep" | "native.git.status" | "native.git.log"
+        | "native.git.diff" | "native.git.show" | "native.history.search"
+        | "native.history.read" | "knowledge.search" | "knowledge.fetch"
+        | "knowledge.usage_report" | "memory.recall_on_demand" | "skill.discover"
+        | "skill.recommend" | "skill.preview" => Some(Risk::ReadWorkspace),
+        "native.fs.write" | "native.fs.edit" | "native.fs.patch" | "knowledge.feedback"
+        | "workspace.deliver_artifact" | "workspace.save_artifact"
+        | "repository.prepare_publish" => Some(Risk::WriteWorkspace),
+        "native.shell.run" => Some(Risk::ExecuteProcess),
+        "native.web.search" | "native.web.fetch" | "workspace.publish_document"
+        | "repository.publish_branch" => Some(Risk::ExternalMutation),
+        _ => tool.risk_class,
+    };
+    tool
 }
 
 #[derive(Debug, Clone)]
@@ -150,6 +171,7 @@ fn workspace_delivery_tools() -> ToolRegistrySource {
                 .with_requires_approval_hint(write)
                 .with_max_result_bytes(Some(8192))
             })
+            .map(builtin_risk)
             .collect(),
     }
 }
@@ -527,7 +549,7 @@ impl StaticNativeToolRegistry {
     pub fn into_source(self) -> ToolRegistrySource {
         ToolRegistrySource {
             source_name: "static_builtin".to_owned(),
-            tools: self.tools,
+            tools: self.tools.into_iter().map(builtin_risk).collect(),
         }
     }
 }
@@ -535,7 +557,7 @@ impl StaticNativeToolRegistry {
 #[async_trait]
 impl ToolRegistryPort for StaticNativeToolRegistry {
     async fn list_tools(&self, query: ToolSpecQuery) -> Result<Vec<ToolSpec>> {
-        Ok(filter_tools(&self.tools, query))
+        Ok(filter_tools(&self.tools, query).into_iter().map(builtin_risk).collect())
     }
 
     async fn get_tool(&self, tool_name: &str) -> Result<Option<ToolSpec>> {
@@ -543,7 +565,7 @@ impl ToolRegistryPort for StaticNativeToolRegistry {
             .tools
             .iter()
             .find(|tool| tool.name == tool_name)
-            .cloned())
+            .cloned().map(builtin_risk))
     }
 }
 
@@ -566,7 +588,7 @@ impl LegacyCompatToolRegistry {
     pub fn into_source(self) -> ToolRegistrySource {
         ToolRegistrySource {
             source_name: "legacy_compat".to_owned(),
-            tools: self.tools,
+            tools: self.tools.into_iter().map(builtin_risk).collect(),
         }
     }
 }
@@ -574,7 +596,7 @@ impl LegacyCompatToolRegistry {
 #[async_trait]
 impl ToolRegistryPort for LegacyCompatToolRegistry {
     async fn list_tools(&self, query: ToolSpecQuery) -> Result<Vec<ToolSpec>> {
-        Ok(filter_tools(&self.tools, query))
+        Ok(filter_tools(&self.tools, query).into_iter().map(builtin_risk).collect())
     }
 
     async fn get_tool(&self, tool_name: &str) -> Result<Option<ToolSpec>> {
@@ -582,7 +604,7 @@ impl ToolRegistryPort for LegacyCompatToolRegistry {
             .tools
             .iter()
             .find(|tool| tool.name == tool_name)
-            .cloned())
+            .cloned().map(builtin_risk))
     }
 }
 

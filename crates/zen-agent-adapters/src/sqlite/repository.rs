@@ -54,6 +54,10 @@ pub(super) async fn scoped_credential(
 
 #[async_trait]
 impl RepositoryStorePort for SqliteRuntimeStateStore {
+    async fn repository_jobs_for_session(&self, owner: &UserId, session: &SessionId) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar("SELECT job_id FROM session_repository_preparations WHERE owner_id=?1 AND session_id=?2 AND state IN ('Fetching','Uncertain') UNION SELECT candidate_id FROM repository_publish_candidates WHERE owner_id=?1 AND session_id=?2 AND state IN ('Preparing','Publishing','InFlight','Uncertain')")
+            .bind(owner.0.to_string()).bind(session.0.to_string()).fetch_all(&self.pool).await?)
+    }
     async fn begin_repository_candidate(
         &self,
         owner: &UserId,
@@ -99,8 +103,9 @@ impl RepositoryStorePort for SqliteRuntimeStateStore {
     async fn pending_repository_candidates(
         &self,
         now: i64,
+        after: &str,
     ) -> Result<Vec<RepositoryCandidateRecord>> {
-        super::repository_publish::pending(self, now).await
+        super::repository_publish::pending(self, now, after).await
     }
     async fn begin_repository_preparation(
         &self,
@@ -145,15 +150,11 @@ impl RepositoryStorePort for SqliteRuntimeStateStore {
         };
         let (state, size) = if binding.is_some() {
             super::repository_publish::capacity(&mut tx).await?;
-            let used:i64=sqlx::query_scalar("SELECT COALESCE((SELECT SUM(v.size) FROM workspace_file_versions v JOIN workspace_files f ON f.file_id=v.file_id WHERE f.owner_id=?1),0)+COALESCE((SELECT SUM(size) FROM workspace_artifacts WHERE owner_id=?1),0)+COALESCE((SELECT SUM(size) FROM workspace_file_reservations WHERE owner_id=?1),0)+COALESCE((SELECT SUM(i.size) FROM session_input_snapshots i JOIN session_containers c ON c.session_id=i.session_id WHERE c.owner_id=?1 AND c.state!='Cleaned'),0)+COALESCE((SELECT SUM(size) FROM session_repository_preparations WHERE owner_id=?1),0)+COALESCE((SELECT SUM(bytes) FROM repository_publish_candidates WHERE owner_id=?1),0)").bind(&uid).fetch_one(&mut *tx).await?;
-            ensure!(
-                reserve > 0
-                    && reserve <= i64::MAX as u64
-                    && (used as u64)
-                        .checked_add(reserve)
-                        .is_some_and(|n| n <= private_limit),
-                "workspace.quota_exceeded"
-            );
+            ensure!(reserve > 0, "workspace.quota_exceeded");
+            super::team_storage::ensure_owner_storage_capacity(
+                &mut tx, owner, reserve, private_limit,
+            )
+            .await?;
             ("Fetching", reserve)
         } else {
             ("Skipped", 0)
@@ -178,7 +179,7 @@ impl RepositoryStorePort for SqliteRuntimeStateStore {
         session: &SessionId,
         actual: u64,
     ) -> Result<()> {
-        let result=sqlx::query("UPDATE session_repository_preparations SET state='Ready',size=? WHERE session_id=? AND owner_id=? AND state='Fetching' AND size>=? AND EXISTS(SELECT 1 FROM sessions s WHERE s.session_id=session_repository_preparations.session_id AND s.repository_binding_id IS NOT NULL)")
+        let result=sqlx::query("UPDATE session_repository_preparations SET state='Ready',size=? WHERE session_id=? AND owner_id=? AND state='Fetching' AND size>=? AND EXISTS(SELECT 1 FROM sessions s WHERE s.session_id=session_repository_preparations.session_id AND s.repository_binding_id IS NOT NULL AND s.governance_stop_required=0)")
             .bind(i64::try_from(actual)?).bind(session.0.to_string()).bind(owner.0.to_string()).bind(i64::try_from(actual)?).execute(&self.pool).await?;
         ensure!(
             result.rows_affected() == 1,
@@ -208,8 +209,8 @@ impl RepositoryStorePort for SqliteRuntimeStateStore {
         tx.commit().await?;
         Ok(())
     }
-    async fn pending_repository_preparations(&self) -> Result<Vec<RepositoryPreparation>> {
-        sqlx::query("SELECT * FROM session_repository_preparations WHERE state IN ('Fetching','Uncertain') ORDER BY session_id").fetch_all(&self.pool).await?.iter().map(preparation).collect()
+    async fn pending_repository_preparations(&self, after: &str) -> Result<Vec<RepositoryPreparation>> {
+        sqlx::query("SELECT * FROM session_repository_preparations WHERE state IN ('Fetching','Uncertain') AND session_id>? ORDER BY session_id LIMIT 100").bind(after).fetch_all(&self.pool).await?.iter().map(preparation).collect()
     }
     async fn repository_credential(&self, id: &str) -> Result<Option<RepositoryCredential>> {
         sqlx::query("SELECT * FROM repository_credentials WHERE credential_id=?")

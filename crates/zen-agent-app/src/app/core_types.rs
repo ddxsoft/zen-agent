@@ -418,6 +418,7 @@ pub(crate) struct ExecuteToolCallInput {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ApprovedToolContinuationInput {
+    pub policy_decision: Option<PolicyDecision>,
     pub web_approval_binding: Option<crate::retrieval::admission::WebApprovalBinding>,
     pub turn_context: crate::session::cancellation::TurnExecutionContext,
     pub approval_request_id: Option<String>,
@@ -453,13 +454,20 @@ pub(crate) struct PolicyToolApprovalRequest {
     pub mcp_approval_expires_at: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) enum PolicyToolApprovalOutcome {
     WaitingApproval(ApprovalRequestSnapshot),
+    Authorized {
+        binding: Box<zen_agent_domain::PolicyToolReplayInput>,
+        request_id: String,
+        tool_call_id: String,
+        next_sequence_no: i64,
+    },
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct ApprovalResponseResolutionInput {
+    pub expected_updated_at: Option<time::OffsetDateTime>,
     pub approval_request_id: String,
     pub decision: String,
     pub note: String,
@@ -485,6 +493,7 @@ pub(crate) struct ScopedProcessApprovalRequest {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ApprovalResponseResolution {
+    pub decision_only: bool,
     /// Independent export approval; never resumes or transitions the content turn.
     pub document_export: bool,
     pub turn_context: Option<crate::session::cancellation::TurnExecutionContext>,
@@ -507,6 +516,7 @@ pub(crate) struct ApprovalResponseResolution {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ApprovalPolicyToolAction {
+    pub policy_decision: Option<PolicyDecision>,
     pub web_approval_binding: Option<crate::retrieval::admission::WebApprovalBinding>,
     pub tool_name: String,
     pub input_json: String,

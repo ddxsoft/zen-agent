@@ -97,12 +97,17 @@ fn normalize_tool(
         ToolInputSchema::from_json_schema(serde_json::from_str(&descriptor.input_schema_json)?)?,
     )
     .with_backend(
-        if !descriptor.read_only && sandbox_capability == "mcp_stdio" {
+        if sandbox_capability == "mcp_stdio" {
             ToolBackend::McpStdio
         } else {
             ToolBackend::Mcp
         },
     )
+    .with_risk_class(if sandbox_capability == "mcp_stdio" {
+        zen_agent_domain::ToolRiskClass::ExecuteProcess
+    } else {
+        zen_agent_domain::ToolRiskClass::ExternalMutation
+    })
     .with_category(ToolCategory::Integration)
     .with_permission_level(if descriptor.read_only {
         ToolPermissionLevel::Read

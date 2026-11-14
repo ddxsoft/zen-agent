@@ -863,10 +863,20 @@ impl SessionSkillMutationEventPayload {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolicyDecisionRecordedPayload {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor_user_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::ExecutionOrigin>,
     pub task_id: String,
     pub tool_name: String,
     pub outcome: String,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_class: Option<crate::ToolRiskClass>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_mode: Option<crate::ToolApprovalMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_revision: Option<String>,
     #[serde(default)]
     pub tool_category: String,
     #[serde(default)]

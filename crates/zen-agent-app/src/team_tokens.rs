@@ -1,0 +1,310 @@
+//! Team model admission at the actual provider boundary.
+use anyhow::{ensure, Context, Result};
+use async_trait::async_trait;
+use futures::StreamExt;
+use std::sync::Arc;
+use zen_agent_domain::{
+    ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent, ReserveUserTokensCommand,
+    ReserveUserTokensOutcome, SettleUserTokensCommand,
+};
+use zen_agent_ports::{
+    BudgetLedgerPort, ChatCompletionWithUsage, ChatModelPort, ChatModelStream, ModelAttemptContext,
+    NormalizedProviderUsage,
+};
+
+pub const DEFAULT_TEAM_MAX_OUTPUT_TOKENS: u32 = 4096;
+
+/// Called only after the recall scope has been authorized. Maintenance indexing
+/// continues through its explicit, separate rebuild path, never this user path.
+pub async fn embed_user_request(
+    ledger: &dyn BudgetLedgerPort,
+    embedding: &dyn zen_agent_ports::EmbeddingPort,
+    owner: zen_agent_domain::UserId,
+    request: zen_agent_domain::EmbeddingRequest,
+    deadline: std::time::Instant,
+    cancel: tokio_util::sync::CancellationToken,
+) -> Result<zen_agent_domain::EmbeddingBatch> {
+    ensure!(!owner.0.is_nil(), "team.tokens.owner_required");
+    let cap = embedding
+        .metered_input_token_limit()
+        .filter(|n| *n > 0)
+        .context("team.tokens.embedding_meter_required")?;
+    ensure!(
+        !request.texts.is_empty()
+            && request.texts.len() <= 8
+            && request.texts.iter().map(String::len).sum::<usize>() <= 256 * 1024,
+        "semantic.input_budget_exceeded"
+    );
+    ensure!(
+        deadline > std::time::Instant::now() && !cancel.is_cancelled(),
+        "semantic.cancelled"
+    );
+    let id = format!("embedding:{}", uuid::Uuid::new_v4());
+    match ledger
+        .reserve_user_tokens(ReserveUserTokensCommand {
+            user_id: owner,
+            attempt_id: id.clone(),
+            invocation_id: id.clone(),
+            estimate_tokens: u64::from(cap) * request.texts.len() as u64,
+            max_output_tokens: 0,
+            now: time::OffsetDateTime::now_utc(),
+        })
+        .await?
+    {
+        ReserveUserTokensOutcome::Reserved { .. } => {}
+        ReserveUserTokensOutcome::QuotaExceeded => anyhow::bail!("team.tokens.quota_exceeded"),
+        ReserveUserTokensOutcome::DuplicateAttempt => {
+            anyhow::bail!("team.tokens.duplicate_attempt")
+        }
+    }
+    settle(ledger, &id, None).await?;
+    let (batch, tokens) = embedding
+        .embed_with_usage(request, deadline, cancel)
+        .await?;
+    ledger
+        .settle_user_tokens(SettleUserTokensCommand {
+            attempt_id: id,
+            total_tokens: tokens,
+            input_tokens: tokens,
+            output_tokens: Some(0),
+            now: time::OffsetDateTime::now_utc(),
+        })
+        .await?;
+    Ok(batch)
+}
+
+pub struct TeamBudgetChatModel {
+    model: Arc<dyn ChatModelPort>,
+    ledger: Arc<dyn BudgetLedgerPort>,
+    max_output_tokens: u32,
+}
+impl TeamBudgetChatModel {
+    pub fn new(
+        model: Arc<dyn ChatModelPort>,
+        ledger: Arc<dyn BudgetLedgerPort>,
+        max_output_tokens: u32,
+    ) -> Self {
+        Self {
+            model,
+            ledger,
+            max_output_tokens,
+        }
+    }
+
+    async fn admit(
+        &self,
+        request: &ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+    ) -> Result<()> {
+        let owner = attempt
+            .token_owner
+            .filter(|u| !u.0.is_nil())
+            .context("team.tokens.owner_required")?;
+        ensure!(self.max_output_tokens > 0, "team.tokens.invalid_output_cap");
+        ensure!(
+            self.model.supports_bounded_attempts(),
+            "team.tokens.bounded_provider_required"
+        );
+        // Conservative input estimate of the constructed messages/tool schemas;
+        // never use this estimate as settled provider usage.
+        let bytes = serde_json::to_vec(&(&request.messages, &request.tools))?.len();
+        let estimate = u64::try_from(bytes)?
+            .checked_add(
+                64_u64
+                    .checked_mul(request.messages.len() as u64 + 1)
+                    .context("team.tokens.estimate_overflow")?,
+            )
+            .context("team.tokens.estimate_overflow")?;
+        match self
+            .ledger
+            .reserve_user_tokens(ReserveUserTokensCommand {
+                user_id: owner,
+                attempt_id: attempt.identity.attempt_id.clone(),
+                invocation_id: attempt.identity.model_call_id.clone(),
+                estimate_tokens: estimate,
+                max_output_tokens: u64::from(self.max_output_tokens),
+                now: time::OffsetDateTime::now_utc(),
+            })
+            .await?
+        {
+            ReserveUserTokensOutcome::Reserved { .. } => {}
+            ReserveUserTokensOutcome::QuotaExceeded => anyhow::bail!("team.tokens.quota_exceeded"),
+            ReserveUserTokensOutcome::DuplicateAttempt => {
+                anyhow::bail!("team.tokens.duplicate_attempt")
+            }
+        }
+        // Write ahead of the send: cancellation or process death must leave a
+        // durable reservation for review. Preflight failures above send nothing
+        // and reserve nothing. Transport errors cannot prove a request unsent.
+        settle(self.ledger.as_ref(), &attempt.identity.attempt_id, None).await
+    }
+}
+
+async fn settle(
+    ledger: &dyn BudgetLedgerPort,
+    attempt: &str,
+    usage: Option<&NormalizedProviderUsage>,
+) -> Result<()> {
+    ledger
+        .settle_user_tokens(SettleUserTokensCommand {
+            attempt_id: attempt.into(),
+            total_tokens: usage.and_then(|u| u.total_tokens).map(u64::from),
+            input_tokens: usage.and_then(|u| u.input_tokens).map(u64::from),
+            output_tokens: usage.and_then(|u| u.output_tokens).map(u64::from),
+            now: time::OffsetDateTime::now_utc(),
+        })
+        .await?;
+    Ok(())
+}
+
+struct MeteredStream {
+    stream: ChatModelStream,
+    ledger: Arc<dyn BudgetLedgerPort>,
+    attempt_id: String,
+    usage: Option<NormalizedProviderUsage>,
+    ended: bool,
+}
+
+#[async_trait]
+impl ChatModelPort for TeamBudgetChatModel {
+    async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        anyhow::bail!("team.tokens.owner_required")
+    }
+    async fn stream(&self, _request: ChatCompletionRequest) -> Result<ChatModelStream> {
+        anyhow::bail!("team.tokens.owner_required")
+    }
+    async fn complete_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+    ) -> Result<ChatCompletionResult> {
+        Ok(self
+            .complete_attempt_with_usage(request, attempt)
+            .await?
+            .completion)
+    }
+    async fn complete_attempt_with_usage(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+    ) -> Result<ChatCompletionWithUsage> {
+        self.admit(&request, attempt).await?;
+        let result = self
+            .model
+            .complete_bounded_attempt(request, attempt, self.max_output_tokens)
+            .await?;
+        settle(
+            self.ledger.as_ref(),
+            &attempt.identity.attempt_id,
+            result.usage.as_ref(),
+        )
+        .await?;
+        Ok(result)
+    }
+    async fn stream_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+    ) -> Result<ChatModelStream> {
+        self.admit(&request, attempt).await?;
+        let stream = self
+            .model
+            .stream_bounded_attempt(request, attempt, self.max_output_tokens)
+            .await?;
+        let state = MeteredStream {
+            stream,
+            ledger: self.ledger.clone(),
+            attempt_id: attempt.identity.attempt_id.clone(),
+            usage: None,
+            ended: false,
+        };
+        Ok(Box::pin(futures::stream::try_unfold(
+            state,
+            |mut state| async move {
+                let Some(event) = state.stream.next().await else {
+                    ensure!(state.ended, "team.tokens.stream_incomplete");
+                    // OpenAI usage may arrive after the choice finish_reason.
+                    // Drain to verified EOF before settling the final usage.
+                    settle(
+                        state.ledger.as_ref(),
+                        &state.attempt_id,
+                        state.usage.as_ref(),
+                    )
+                    .await?;
+                    return Ok(None);
+                };
+                let event = event?;
+                match &event {
+                    ChatModelStreamEvent::Usage {
+                        input_tokens,
+                        output_tokens,
+                        total_tokens,
+                    } => {
+                        if input_tokens.is_none()
+                            && output_tokens.is_none()
+                            && total_tokens.is_none()
+                        {
+                            // An explicitly unknown final usage cannot borrow a
+                            // previous partial snapshot and appear fully billed.
+                            state.usage = None;
+                        } else {
+                            let usage = state.usage.get_or_insert(NormalizedProviderUsage {
+                                input_tokens: None,
+                                output_tokens: None,
+                                total_tokens: None,
+                            });
+                            if input_tokens.is_some() {
+                                usage.input_tokens = *input_tokens;
+                            }
+                            if output_tokens.is_some() {
+                                usage.output_tokens = *output_tokens;
+                            }
+                            // A later usage fragment invalidates any earlier total unless
+                            // it supplies its own. This avoids settling stale chunk totals.
+                            usage.total_tokens = *total_tokens;
+                        }
+                    }
+                    ChatModelStreamEvent::MessageEnded { .. } => {
+                        state.ended = true;
+                    }
+                    _ => {}
+                }
+                Ok::<_, anyhow::Error>(Some((event, state)))
+            },
+        )))
+    }
+
+    fn tool_name_policy(&self) -> zen_agent_domain::EffectiveToolNamePolicy {
+        self.model.tool_name_policy()
+    }
+    fn provider_label(&self) -> String {
+        self.model.provider_label()
+    }
+    fn model_label(&self) -> String {
+        self.model.model_label()
+    }
+    fn supports_tools(&self) -> bool {
+        self.model.supports_tools()
+    }
+    fn supports_streaming(&self) -> bool {
+        self.model.supports_streaming()
+    }
+    fn max_context_units(&self) -> Option<u32> {
+        self.model.max_context_units()
+    }
+    fn cancellation_safety(&self) -> zen_agent_ports::ExecutionCancellationSafety {
+        self.model.cancellation_safety()
+    }
+    fn capability_metadata(&self) -> zen_agent_ports::ChatModelCapabilityMetadata {
+        self.model.capability_metadata()
+    }
+    fn reliability_policy(&self) -> zen_agent_domain::ModelReliabilityPolicy {
+        self.model.reliability_policy()
+    }
+    fn primary_route(&self) -> zen_agent_ports::ModelRouteDescriptor {
+        self.model.primary_route()
+    }
+    fn fallback_routes(&self) -> Vec<zen_agent_ports::ModelRouteDescriptor> {
+        self.model.fallback_routes()
+    }
+}

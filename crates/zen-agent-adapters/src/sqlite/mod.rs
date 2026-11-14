@@ -10,6 +10,10 @@ pub use approval_request_store::SqliteLegacyApprovalHistory;
 mod autonomy_store;
 mod background_job_store;
 mod budget_ledger;
+mod team_tokens;
+mod team_storage;
+mod team_quotas;
+mod team_governance;
 mod calibration_store;
 mod canary_promotion_store;
 mod channel_delivery_governance_store;
@@ -74,6 +78,9 @@ mod task_event_store;
 mod task_graph_store;
 mod task_store;
 mod team_execution;
+mod team_audit;
+pub use team_audit::append_team_audit_in_tx;
+mod approval_cards;
 mod team_open_gate;
 pub use team_open_gate::{TeamOpenGateIssue, TeamOpenGateReport};
 mod team_login_store;
@@ -119,6 +126,7 @@ impl SqliteRuntimeStateStore {
             frontier_fault: Arc::new(AtomicU8::new(0)),
         };
         store.ensure_memory_fts_backfill_scheduled().await?;
+        team_audit::recover_unfinished(&store.pool).await?;
         Ok(store)
     }
 

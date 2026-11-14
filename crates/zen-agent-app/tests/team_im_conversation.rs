@@ -63,6 +63,7 @@ async fn fixture() -> Result<(
         .with_sqlite_runtime_state_store(store.clone())
         .with_workspace_root(dir.path().join("workspace"))
         .with_team_feishu(profile())
+        .with_team_risk_policy_path(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/policies/team-risk-policy.toml"))
         .build()
         .await?;
     Ok((dir, store, app, a, b))

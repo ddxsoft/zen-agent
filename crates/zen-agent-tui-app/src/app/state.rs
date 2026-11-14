@@ -395,9 +395,21 @@ pub(crate) fn approval_block_is_informed(block: &ApprovalBlock) -> bool {
         .any(|field| matches!(field.key, "action" | "target") && !field.value.trim().is_empty())
 }
 
+pub(crate) fn session_program_envelope_is_informed(block: &ApprovalBlock) -> bool {
+    let has = |key, value| block.fields.iter().any(|field| field.key == key && field.value == value);
+    block.meta.sensitivity == zen_agent_presentation::Sensitivity::OperatorSafe
+        && has("operation_family", "session_container_program")
+        && has("backend", "docker")
+        && has("risks", "process_execute")
+        && has("requested_scope", "session")
+        && block.fields.iter().any(|field| field.key == "reusable_scope")
+}
+
 impl ApprovalUiState {
     pub(crate) fn can_approve(&self) -> bool {
         approval_block_is_informed(&self.block)
+            || (self.selected_scope == zen_agent_client::ApprovalScopeSnapshot::Session
+                && session_program_envelope_is_informed(&self.block))
     }
 
     pub fn selected_scope_label(&self) -> &'static str {

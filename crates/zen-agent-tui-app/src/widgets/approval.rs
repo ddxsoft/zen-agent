@@ -155,6 +155,10 @@ fn can_approve_in_area(approval: &ApprovalUiState, area: Rect) -> bool {
 }
 
 fn is_shell_approval(approval: &ApprovalUiState) -> bool {
+    if approval.selected_scope == zen_agent_client::ApprovalScopeSnapshot::Session
+        && crate::app::session_program_envelope_is_informed(&approval.block) {
+        return false;
+    }
     approval.block.fields.iter().any(|field| {
         matches!(field.key, "action" | "requested_tool") && field.value == "native.shell.run"
     })

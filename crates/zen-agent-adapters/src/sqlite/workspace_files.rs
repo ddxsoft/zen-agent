@@ -87,12 +87,21 @@ impl WorkspaceFileStorePort for SqliteRuntimeStateStore {
         let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM workspace_artifacts a JOIN team_workspaces w ON w.workspace_id=a.workspace_id AND w.owner_id=a.owner_id JOIN team_users u ON u.user_id=a.owner_id JOIN sessions s ON s.session_id=? AND s.owner_id=a.owner_id JOIN team_workspaces sw ON sw.workspace_id=s.workspace_id AND sw.owner_id=s.owner_id WHERE a.artifact_id=? AND a.owner_id=? AND a.sha256=? AND a.blob_id=? AND a.size=? AND a.deleted_at IS NULL AND u.enabled=1 AND w.archived=0 AND sw.archived=0 AND (w.project_id IS NULL OR EXISTS(SELECT 1 FROM team_project_members m JOIN team_projects p ON p.project_id=m.project_id WHERE m.project_id=w.project_id AND m.user_id=a.owner_id AND p.enabled=1)) AND (sw.project_id IS NULL OR EXISTS(SELECT 1 FROM team_project_members m JOIN team_projects p ON p.project_id=m.project_id WHERE m.project_id=sw.project_id AND m.user_id=a.owner_id AND p.enabled=1)) AND EXISTS(SELECT 1 FROM team_project_members m JOIN team_projects p ON p.project_id=m.project_id WHERE m.project_id=? AND m.user_id=a.owner_id AND p.enabled=1))")
             .bind(session.0.to_string()).bind(&file.artifact_id).bind(&uid).bind(&file.sha256).bind(&file.blob_id).bind(file.size as i64).bind(&pid).fetch_one(&mut *tx).await?;
         ensure!(allowed, "workspace.not_found");
+        let configured: i64 = sqlx::query_scalar(
+            "SELECT max_storage_bytes FROM team_projects WHERE project_id=? AND enabled=1",
+        )
+        .bind(&pid)
+        .fetch_one(&mut *tx)
+        .await?;
+        let project_limit = u64::try_from(configured)
+            .map_err(|_| anyhow::anyhow!("workspace.invalid_storage_quota"))?
+            .min(limits.project_bytes);
         let used: i64 = sqlx::query_scalar("SELECT coalesce(sum(v.size),0) FROM project_document_versions v JOIN project_documents d ON d.document_id=v.document_id WHERE d.project_id=?").bind(&pid).fetch_one(&mut *tx).await?;
         ensure!(
             file.size <= limits.file_bytes
                 && (used as u64)
                     .checked_add(file.size)
-                    .is_some_and(|n| n <= limits.project_bytes),
+                    .is_some_and(|n| n <= project_limit),
             "workspace.quota_exceeded"
         );
         let current = sqlx::query("SELECT document_id,current_version FROM project_documents WHERE project_id=? AND document_path=?").bind(&pid).bind(path).fetch_optional(&mut *tx).await?;
@@ -258,40 +267,10 @@ impl WorkspaceFileStorePort for SqliteRuntimeStateStore {
         let allowed: i64 = sqlx::query_scalar("SELECT count(*) FROM team_workspaces w JOIN team_users u ON u.user_id=w.owner_id WHERE w.owner_id=? AND w.workspace_id=? AND w.archived=0 AND u.enabled=1 AND (w.project_id IS NULL OR EXISTS(SELECT 1 FROM team_project_members m JOIN team_projects p ON p.project_id=m.project_id WHERE m.project_id=w.project_id AND m.user_id=w.owner_id AND p.enabled=1))")
             .bind(owner.0.to_string()).bind(&workspace.0).fetch_one(&mut *tx).await?;
         ensure!(allowed == 1, "workspace.not_found");
-        let used: i64 = sqlx::query_scalar("SELECT coalesce(sum(v.size),0) FROM workspace_file_versions v JOIN workspace_files f ON f.file_id=v.file_id WHERE f.owner_id=?")
-            .bind(owner.0.to_string()).fetch_one(&mut *tx).await?;
-        let artifacts: i64 = sqlx::query_scalar(
-            "SELECT coalesce(sum(size),0) FROM workspace_artifacts WHERE owner_id=?",
+        super::team_storage::ensure_owner_storage_capacity(
+            &mut tx, owner, size, limits.private_bytes,
         )
-        .bind(owner.0.to_string())
-        .fetch_one(&mut *tx)
         .await?;
-        let reserved: i64 = sqlx::query_scalar(
-            "SELECT coalesce(sum(size),0) FROM workspace_file_reservations WHERE owner_id=?",
-        )
-        .bind(owner.0.to_string())
-        .fetch_one(&mut *tx)
-        .await?;
-        let sessions:i64=sqlx::query_scalar("SELECT coalesce(sum(i.size),0) FROM session_input_snapshots i JOIN session_containers c ON c.session_id=i.session_id WHERE c.owner_id=? AND c.state!='Cleaned'").bind(owner.0.to_string()).fetch_one(&mut *tx).await?;
-        let repositories: i64 = sqlx::query_scalar(
-            "SELECT coalesce(sum(size),0) FROM session_repository_preparations WHERE owner_id=?",
-        )
-        .bind(owner.0.to_string())
-        .fetch_one(&mut *tx)
-        .await?;
-        let candidates:i64=sqlx::query_scalar("SELECT coalesce(sum(bytes),0) FROM repository_publish_candidates WHERE owner_id=?")
-            .bind(owner.0.to_string()).fetch_one(&mut *tx).await?;
-        ensure!(
-            (used as u64)
-                .checked_add(artifacts as u64)
-                .and_then(|n| n.checked_add(reserved as u64))
-                .and_then(|n| n.checked_add(sessions as u64))
-                .and_then(|n| n.checked_add(repositories as u64))
-                .and_then(|n| n.checked_add(candidates as u64))
-                .and_then(|n| n.checked_add(size))
-                .is_some_and(|n| n <= limits.private_bytes),
-            "workspace.quota_exceeded"
-        );
         let id = uuid::Uuid::new_v4().to_string();
         sqlx::query("INSERT INTO workspace_file_reservations VALUES(?,?,?,?,unixepoch())")
             .bind(&id)

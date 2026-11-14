@@ -24,6 +24,7 @@ pub struct OpenAiCompatibleChatModel {
     base_url: String,
     model: String,
     api_key: String,
+    max_output_tokens: Option<u32>,
 }
 
 impl OpenAiCompatibleChatModel {
@@ -43,6 +44,7 @@ impl OpenAiCompatibleChatModel {
             base_url: base_url.trim_end_matches('/').to_owned(),
             model,
             api_key,
+            max_output_tokens: None,
         })
     }
 
@@ -54,11 +56,14 @@ impl OpenAiCompatibleChatModel {
         &self,
         request: ChatCompletionRequest,
     ) -> Result<ChatCompletionWithUsage> {
-        let body = json!({
+        let mut body = json!({
             "model": self.model,
             "messages": request.messages.iter().map(map_message).collect::<Vec<_>>(),
             "tools": request.tools.iter().map(map_tool_spec).collect::<Vec<_>>(),
         });
+        if let Some(cap) = self.max_output_tokens {
+            body["max_tokens"] = json!(cap);
+        }
         let response = self
             .client
             .post(self.endpoint())
@@ -108,6 +113,21 @@ impl OpenAiCompatibleChatModel {
 
 #[async_trait]
 impl ChatModelPort for OpenAiCompatibleChatModel {
+    fn supports_bounded_attempts(&self) -> bool {
+        true
+    }
+    async fn complete_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        _attempt: &ModelAttemptContext,
+        max_output_tokens: u32,
+    ) -> Result<ChatCompletionWithUsage> {
+        anyhow::ensure!(max_output_tokens > 0, "team.tokens.invalid_output_cap");
+        let mut bounded = self.clone();
+        bounded.max_output_tokens = Some(max_output_tokens);
+        bounded.complete_with_usage(request).await
+    }
+
     fn cancellation_safety(&self) -> ExecutionCancellationSafety {
         ExecutionCancellationSafety::Cooperative
     }

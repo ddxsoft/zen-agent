@@ -20,6 +20,8 @@ fn approved(request: &CoordinateExecutionRequest) -> ScopedApprovalRequestRecord
         tool_call_id: uuid::Uuid::new_v4().to_string(),
         origin: ExecutionOrigin::RemoteHttp,
         operator_routing_identity: "local-operator".into(),
+        approver_route: zen_agent_domain::ApproverRoute::SelfApproval,
+        target_project_id: None,
         tool_name: plan.tool_name().into(),
         tool_descriptor_digest: plan.tool_descriptor_digest().clone(),
         risk_classes: plan.risk().classes().clone(),

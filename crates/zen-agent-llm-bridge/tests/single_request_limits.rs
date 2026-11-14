@@ -111,3 +111,48 @@ async fn one_request_success_enforces_provider_output_token_cap() -> Result<()> 
 fn zero_token_budget_is_refused_before_dispatch() {
     assert!(SingleRequestLimits::new(0).is_err());
 }
+
+#[tokio::test]
+async fn team_bounded_attempt_uses_one_send_and_the_reserved_output_cap() -> Result<()> {
+    let primary = TestHttpServer::spawn(vec![
+        HttpResponseSpec::json(503, r#"{"error":{"message":"temporary"}}"#),
+        HttpResponseSpec::json(200, r#"{"choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}"#),
+    ]).await?;
+    let fallback = TestHttpServer::spawn(vec![HttpResponseSpec::json(
+        200,
+        r#"{"choices":[{"message":{"role":"assistant","content":"must not fallback"}}]}"#,
+    )])
+    .await?;
+    let projection =
+        provider_status_to_runtime_config(&status(primary.base_url(), fallback.base_url()))?;
+    // Normal local mode still has its SDK recovery policy; the bounded method
+    // must choose a separate single-send driver without environment switches.
+    let model = TaiyiChatModel::from_runtime_projection_with_timeout(
+        projection,
+        TaiyiChatModelMetadata::new("test", "test-model"),
+        2000,
+    )?;
+    assert!(model.supports_bounded_attempts());
+    let route = zen_agent_ports::ModelRouteDescriptor::from_metadata(model.capability_metadata());
+    let first = zen_agent_ports::ModelAttemptContext::for_route("turn", "call", 1, 1, None, &route);
+    assert!(model
+        .complete_bounded_attempt(request(), &first, 17)
+        .await
+        .is_err());
+    assert_eq!(primary.requests().await.len(), 1);
+    assert!(fallback.requests().await.is_empty());
+    let second =
+        zen_agent_ports::ModelAttemptContext::for_route("turn", "call", 2, 1, None, &route);
+    let result = model
+        .complete_bounded_attempt(request(), &second, 17)
+        .await?;
+    assert_eq!(result.usage.unwrap().total_tokens, Some(12));
+    let sent = primary.requests().await;
+    assert_eq!(sent.len(), 2);
+    for request in sent {
+        let body: serde_json::Value = serde_json::from_slice(&request.body)?;
+        assert_eq!(body["max_tokens"], 17);
+    }
+    assert!(fallback.requests().await.is_empty());
+    Ok(())
+}

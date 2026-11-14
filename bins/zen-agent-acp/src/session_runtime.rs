@@ -777,11 +777,11 @@ impl AcpSessionRegistry {
             .map(|turn| turn.state)
             .ok_or_else(permission_state_conflict)?;
         let restore_streaming = match (selected, turn_state) {
-            (Some(PermissionDecision::ApproveOnce), TurnState::SubmittingPermissionDecision) => {
+            (Some(PermissionDecision::ApproveOnce | PermissionDecision::ApproveSession), TurnState::SubmittingPermissionDecision) => {
                 true
             }
             (
-                Some(PermissionDecision::ApproveOnce | PermissionDecision::RejectOnce),
+                Some(PermissionDecision::ApproveOnce | PermissionDecision::ApproveSession | PermissionDecision::RejectOnce),
                 TurnState::CancelRequested | TurnState::Cancelling | TurnState::Cancelled,
             ) => false,
             (Some(PermissionDecision::RejectOnce), TurnState::SubmittingPermissionDecision) => {

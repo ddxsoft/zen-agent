@@ -64,7 +64,7 @@ impl ApprovalResolutionCoordinator {
     ) -> Result<ResolutionAction, BridgeError> {
         self.validate(approval_request_id, turn_id, tool_call_id)?;
         match (self.decision, resolution) {
-            (PermissionDecision::ApproveOnce, ApprovalResolution::Approved) => {
+            (PermissionDecision::ApproveOnce | PermissionDecision::ApproveSession, ApprovalResolution::Approved) => {
                 Ok(ResolutionAction::Resume)
             }
             (PermissionDecision::RejectOnce, ApprovalResolution::Denied) if self.terminal_acked => {

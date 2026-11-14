@@ -21,7 +21,7 @@ fn logical_path(path: &str) -> Result<()> {
 
 impl<S> WorkspaceService<S>
 where
-    S: TeamIdentityStorePort
+    S: zen_agent_ports::TeamAuditPort + TeamIdentityStorePort
         + WorkspaceStorePort
         + SessionStorePort
         + RuntimeEventStorePort
@@ -50,13 +50,22 @@ where
     }
 
     pub async fn read_artifact(&self, actor: &ActorContext, id: &str) -> Result<Vec<u8>> {
-        let file = self.artifact_metadata(actor, id).await?;
-        let bytes = zen_agent_adapters::workspace_storage::WorkspaceFileStorage::new(
-            &self.data_root.join("file-bytes"),
-        )?
-        .read(&file.blob_id, file.size, &file.sha256)?;
-        self.artifact_metadata(actor, id).await?;
-        Ok(bytes)
+        let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "artifact.download")?;
+        event.artifact_id = uuid::Uuid::parse_str(id).ok().map(|v| v.to_string());
+        crate::team_audit::observe(
+            self.store.as_ref(),
+            event,
+            Box::pin(async {
+                let file = self.artifact_metadata(actor, id).await?;
+                let bytes = zen_agent_adapters::workspace_storage::WorkspaceFileStorage::new(
+                    &self.data_root.join("file-bytes"),
+                )?
+                .read(&file.blob_id, file.size, &file.sha256)?;
+                self.artifact_metadata(actor, id).await?;
+                Ok(bytes)
+            }),
+        )
+        .await
     }
 
     async fn export_artifact(
@@ -171,9 +180,18 @@ where
         session: &SessionId,
         path: &str,
     ) -> Result<WorkspaceArtifact> {
-        logical_path(path)?;
-        self.export_artifact(actor, session, &format!("outputs/{path}"))
-            .await
+        let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "artifact.export")?;
+        event.session_id = Some(session.0.to_string());
+        crate::team_audit::observe(
+            self.store.as_ref(),
+            event,
+            Box::pin(async {
+                logical_path(path)?;
+                self.export_artifact(actor, session, &format!("outputs/{path}"))
+                    .await
+            }),
+        )
+        .await
     }
 
     /// Freeze the source before Once approval; never select the latest version on replay.
@@ -250,38 +268,54 @@ where
         session: &SessionId,
         input: WorkspaceSaveInput,
     ) -> Result<WorkspaceSaveOutcome> {
-        let input = self.freeze_save_input(actor, session, input).await?;
-        let artifact = self
-            .artifact_metadata(actor, input.artifact_id.as_deref().unwrap())
-            .await?;
-        let bytes = self.read_artifact(actor, &artifact.artifact_id).await?;
-        let record = self
-            .store
-            .get_session_for_owner(&actor.user_id(), session)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
-        match self
-            .upload_file(
-                actor,
-                &WorkspaceId(record.workspace_id),
-                &input.logical_path,
-                input.expected_version,
-                &bytes,
-            )
-            .await
-        {
-            Ok(file) => Ok(WorkspaceSaveOutcome {
-                artifact,
-                file: Some(file),
-                conflict: None,
+        let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "workspace.save")?;
+        event.artifact_id = input
+            .artifact_id
+            .as_deref()
+            .and_then(|id| uuid::Uuid::parse_str(id).ok())
+            .map(|v| v.to_string());
+        event.session_id = Some(session.0.to_string());
+        crate::team_audit::observe(
+            self.store.as_ref(),
+            event,
+            Box::pin(async {
+                let input = self.freeze_save_input(actor, session, input).await?;
+                let artifact = self
+                    .artifact_metadata(actor, input.artifact_id.as_deref().unwrap())
+                    .await?;
+                let bytes = self.read_artifact(actor, &artifact.artifact_id).await?;
+                let record = self
+                    .store
+                    .get_session_for_owner(&actor.user_id(), session)
+                    .await?
+                    .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
+                match self
+                    .upload_file(
+                        actor,
+                        &WorkspaceId(record.workspace_id),
+                        &input.logical_path,
+                        input.expected_version,
+                        &bytes,
+                    )
+                    .await
+                {
+                    Ok(file) => Ok(WorkspaceSaveOutcome {
+                        artifact,
+                        file: Some(file),
+                        conflict: None,
+                    }),
+                    Err(e) if e.to_string() == "workspace.version_conflict" => {
+                        Ok(WorkspaceSaveOutcome {
+                            artifact,
+                            file: None,
+                            conflict: Some(e.to_string()),
+                        })
+                    }
+                    Err(e) => Err(e),
+                }
             }),
-            Err(e) if e.to_string() == "workspace.version_conflict" => Ok(WorkspaceSaveOutcome {
-                artifact,
-                file: None,
-                conflict: Some(e.to_string()),
-            }),
-            Err(e) => Err(e),
-        }
+        )
+        .await
     }
 
     pub async fn publish_document(
@@ -293,21 +327,32 @@ where
         path: &str,
         expected: Option<u64>,
     ) -> Result<ProjectDocumentVersion> {
-        logical_path(path)?;
-        self.authorized_container_spec(actor, session).await?;
-        let artifact = self.artifact_metadata(actor, artifact).await?;
-        self.check_project_reader(actor, project).await?;
-        self.store
-            .publish_project_document(
-                &actor.user_id(),
-                session,
-                &artifact,
-                project,
-                path,
-                expected,
-                self.file_limits,
-            )
-            .await
+        let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "document.publish")?;
+        event.artifact_id = uuid::Uuid::parse_str(artifact).ok().map(|v| v.to_string());
+        event.session_id = Some(session.0.to_string());
+        event.project_id = Some(project.0.to_string());
+        crate::team_audit::observe(
+            self.store.as_ref(),
+            event,
+            Box::pin(async {
+                logical_path(path)?;
+                self.authorized_container_spec(actor, session).await?;
+                let artifact = self.artifact_metadata(actor, artifact).await?;
+                self.check_project_reader(actor, project).await?;
+                self.store
+                    .publish_project_document(
+                        &actor.user_id(),
+                        session,
+                        &artifact,
+                        project,
+                        path,
+                        expected,
+                        self.file_limits,
+                    )
+                    .await
+            }),
+        )
+        .await
     }
 
     pub(crate) async fn check_project_reader(
@@ -352,14 +397,23 @@ where
         document: &str,
         version: u64,
     ) -> Result<Vec<u8>> {
-        let file = self
-            .project_document_version(actor, project, document, version)
-            .await?;
-        let bytes = zen_agent_adapters::workspace_storage::WorkspaceFileStorage::new(
-            &self.data_root.join("file-bytes"),
-        )?
-        .read(&file.blob_id, file.size, &file.sha256)?;
-        self.check_project_reader(actor, project).await?;
-        Ok(bytes)
+        let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "document.download")?;
+        event.project_id = Some(project.0.to_string());
+        crate::team_audit::observe(
+            self.store.as_ref(),
+            event,
+            Box::pin(async {
+                let file = self
+                    .project_document_version(actor, project, document, version)
+                    .await?;
+                let bytes = zen_agent_adapters::workspace_storage::WorkspaceFileStorage::new(
+                    &self.data_root.join("file-bytes"),
+                )?
+                .read(&file.blob_id, file.size, &file.sha256)?;
+                self.check_project_reader(actor, project).await?;
+                Ok(bytes)
+            }),
+        )
+        .await
     }
 }

@@ -24,4 +24,4 @@ zen-agent-presentation.workspace = true
 tokio-stream.workspace = true
 tonic.workspace = true
 zen-agent-proto = { path = "../zen-agent-proto" }
-zen-agent-service = { path = "../../bins/zen-agent-service" }
+zen-agent-service = { path = "../../bins/zen-agent-service", default-features = false }

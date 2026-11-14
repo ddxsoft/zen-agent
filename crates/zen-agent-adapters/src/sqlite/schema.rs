@@ -4077,6 +4077,8 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     super::session_workspace::install(pool).await?;
     super::repository::install(pool).await?;
     super::team_execution::install(pool).await?;
+    super::team_audit::install(pool).await?;
+    super::team_governance::install(pool).await?;
 
     Ok(())
 }
@@ -4265,10 +4267,11 @@ pub(crate) async fn apply_v0200_authority_schema(pool: &SqlitePool) -> Result<()
     )
     .await?;
     super::team_execution::install(pool).await?;
+    super::team_governance::install(pool).await?;
     Ok(())
 }
 
-async fn ensure_column(
+pub(super) async fn ensure_column(
     pool: &SqlitePool,
     table_name: &str,
     column_name: &str,

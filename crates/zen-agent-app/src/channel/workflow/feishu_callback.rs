@@ -15,6 +15,7 @@ use crate::channel::api::{
 };
 
 pub enum FeishuCallbackWorkflowStep {
+    SubmitApproval(zen_agent_domain::FeishuCallbackNormalizedCardAction, zen_agent_domain::FeishuCallbackReceipt),
     Complete(FeishuCallbackIngressResult),
     SubmitIngress(
         ChannelIngressRequest,
@@ -57,6 +58,10 @@ where
         .await?;
 
     match verification.disposition {
+        FeishuCallbackHandlerDisposition::AcceptedApproval(event) => {
+            let receipt = verification.receipt.ok_or_else(|| anyhow::anyhow!("approval.card.receipt_missing"))?;
+            Ok(FeishuCallbackWorkflowStep::SubmitApproval(event, receipt))
+        }
         FeishuCallbackHandlerDisposition::Challenge { challenge } => Ok(
             FeishuCallbackWorkflowStep::Complete(challenge_result(challenge)),
         ),

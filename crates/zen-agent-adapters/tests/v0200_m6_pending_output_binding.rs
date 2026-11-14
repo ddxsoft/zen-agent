@@ -303,6 +303,8 @@ fn output_request(now: OffsetDateTime) -> Result<ScopedApprovalRequestRecord> {
         tool_call_id: format!("call-{request_id}"),
         origin: ExecutionOrigin::LocalInteractive,
         operator_routing_identity: "local-user".to_owned(),
+        approver_route: zen_agent_domain::ApproverRoute::SelfApproval,
+        target_project_id: None,
         tool_name: "brokered.output.apply".to_owned(),
         tool_descriptor_digest: digest('a'),
         risk_classes: [RiskClass::WorkspaceWrite].into_iter().collect(),

@@ -124,6 +124,14 @@ pub enum KnowledgeCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Team governance commands using the current authenticated login.
+    Team {
+        /// CLI result rendering (the audit export uses --output for its file).
+        #[arg(long = "output-mode", global = true, value_enum)]
+        output: Option<crate::output::OutputMode>,
+        #[command(subcommand)]
+        command: TeamCommand,
+    },
     /// Manage the shared CLI/TUI/ACP service login.
     Auth {
         #[command(subcommand)]
@@ -1395,3 +1403,7 @@ pub enum MemoryImportanceCommand {
         operator_note: String,
     },
 }
+
+mod team;
+pub use team::{TeamCommand, TeamAuditCommand, TeamQuotaCommand, TeamQuotaScope,
+    TeamUserCommand, TeamProjectCommand, TeamProjectMemberCommand};

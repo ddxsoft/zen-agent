@@ -32,16 +32,30 @@ pub(super) async fn create_policy_tool_request(
     {
         bail!("new policy tool request must be pristine and pending");
     }
-    if !request.reason_codes.contains(POLICY_TOOL_ONCE_REASON_CODE) {
+    let session_program = request.reason_codes.contains(zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE);
+    if !session_program && !request.reason_codes.contains(POLICY_TOOL_ONCE_REASON_CODE) {
         bail!("policy tool request requires the policy_tool_once reason code");
     }
-    if request.legal_scopes != BTreeSet::from([ApprovalScope::Once])
+    if !session_program && (request.legal_scopes != BTreeSet::from([ApprovalScope::Once])
         || request.candidate_grant_scope_digest.is_some()
-        || request.candidate_grant_scope_json.is_some()
+        || request.candidate_grant_scope_json.is_some())
     {
         bail!("policy tool request must be Once-only without a candidate grant");
     }
     binding.validate()?;
+    let route = binding.approval_route(&request.tool_name)?;
+    anyhow::ensure!(route == (request.approver_route, request.target_project_id),
+        "approval.route_binding_mismatch");
+    if session_program {
+        zen_agent_domain::validate_session_program_request(&request, &binding, &store.ttl_policy)?;
+    }
+    if let Some(decision) = &binding.policy_decision {
+        anyhow::ensure!(
+            decision.tool_name == request.tool_name
+                && decision.policy_revision.as_deref() == Some(request.policy_revision.as_str()),
+            "approval.policy_tool.policy_binding_mismatch"
+        );
+    }
     let binding_json = serde_json::to_string(&binding)?;
 
     let mut connection = store.pool.acquire().await?;
@@ -166,7 +180,145 @@ pub(super) async fn consume_policy_tool_request(
         })
     }
     .await;
-    finish_transaction(&mut connection, result).await
+    let rejected=!matches!(&result,Ok(ConsumePolicyToolOutcome::Consumed(_)) | Ok(ConsumePolicyToolOutcome::AlreadyConsumed));
+    super::team_audit::finish_approval(&mut connection,result,rejected,command.trusted_actor.as_ref(),&command.request_id,"approval.consume_rejected").await
+}
+
+pub(super) async fn load_binding(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    request_id: &ScopedApprovalRequestId,
+) -> Result<PolicyToolReplayInput> {
+    let raw: String = sqlx::query_scalar("SELECT binding_json FROM policy_tool_bindings WHERE request_id=?")
+        .bind(request_id.to_string()).fetch_one(&mut **connection).await?;
+    parse_binding(&raw)
+}
+
+/// A separate, narrow R2 transaction. The generic Once consumer remains strict.
+pub(super) async fn consume_session_program_request(
+    store: &SqliteApprovalAuthorityStore,
+    command: zen_agent_domain::ConsumePolicyToolCommand,
+    coverage: zen_agent_domain::GrantCoverageRequest,
+) -> Result<ConsumePolicyToolOutcome> {
+    use super::approval_authority_store::{load_effect_snapshot, map_grant_row, next_approval_sequence};
+    use zen_agent_domain::{ApprovalGrantState, AuditBreakerHealth, GrantCoverage};
+    let actor = command.trusted_actor.as_ref()
+        .ok_or_else(|| anyhow::anyhow!("approval.session_program.actor_required"))?;
+    let mut connection = store.pool.acquire().await?;
+    sqlx::query("BEGIN IMMEDIATE").execute(&mut *connection).await?;
+    let result = async {
+        super::team_execution::authorize_approval(&mut connection, &command.request_id, Some(actor)).await?;
+        let row = sqlx::query("SELECT * FROM scoped_approval_requests_v1 WHERE request_id=?")
+            .bind(command.request_id.to_string()).fetch_one(&mut *connection).await?;
+        let current = map_scoped_request_row(row, &store.ttl_policy)?;
+        if current.state == ApprovalRequestLifecycle::Consumed {
+            return Ok(ConsumePolicyToolOutcome::AlreadyConsumed);
+        }
+        if !matches!(current.state, ApprovalRequestLifecycle::Pending | ApprovalRequestLifecycle::Approved) {
+            return Ok(session_rejected("approval.consume.not_approved"));
+        }
+        if command.now >= current.expires_at { return Ok(ConsumePolicyToolOutcome::Expired) }
+        if current.updated_at != command.expected_updated_at {
+            return Ok(session_rejected("approval.consume.conflict"));
+        }
+        let binding = load_binding(&mut connection, &current.request_id).await?;
+        let expected = zen_agent_domain::validate_session_program_request(&current, &binding, &store.ttl_policy)?;
+        // Compare against the persisted candidate before using any presented
+        // coverage. The caller cannot substitute another program or policy.
+        let candidate = zen_agent_domain::GrantScope::from_persistence_json(
+            current.candidate_grant_scope_json.as_deref().context("candidate missing")?,
+            current.created_at, &store.ttl_policy,
+        )?;
+        if expected.presented_grant_scope_digest != coverage.presented_grant_scope_digest
+            || candidate.covers(&coverage, current.created_at, false) != GrantCoverage::Covered
+        {
+            return Ok(session_rejected("approval.session_program.configuration_changed"));
+        }
+        let live: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM session_containers WHERE session_id=? AND owner_id=? AND state='Ready' AND needs_attention=0)",
+        ).bind(current.session_id.0.to_string()).bind(actor.user_id().0.to_string())
+            .fetch_one(&mut *connection).await?;
+        if !live { return Ok(session_rejected("approval.session_program.session_unavailable")) }
+        let admission = load_effect_snapshot(&mut connection, command.now).await?;
+        if admission.health != AuditBreakerHealth::Closed || admission.epoch != command.expected_breaker_epoch {
+            return Ok(session_rejected("approval.consume.audit_unavailable"));
+        }
+        // Explicit Once is still exact-input, never a reusable authorization.
+        if current.state == ApprovalRequestLifecycle::Approved && current.effective_scope == Some(ApprovalScope::Once) {
+            return Ok(match consume_scoped_once(&mut connection, &current.request_id,
+                command.expected_updated_at, command.expected_breaker_epoch, command.now,
+                &store.ttl_policy, true, Some(actor)).await? {
+                ScopedOnceConsumeOutcome::Consumed => ConsumePolicyToolOutcome::Consumed(binding),
+                ScopedOnceConsumeOutcome::AlreadyConsumed => ConsumePolicyToolOutcome::AlreadyConsumed,
+                ScopedOnceConsumeOutcome::Expired => ConsumePolicyToolOutcome::Expired,
+                ScopedOnceConsumeOutcome::Rejected { reason_code } => session_rejected(reason_code),
+            });
+        }
+        if current.state == ApprovalRequestLifecycle::Approved && current.effective_scope != Some(ApprovalScope::Session) {
+            return Ok(session_rejected("approval.session_program.scope_invalid"));
+        }
+        // The stored grant retains its own TTL/digest; a newly sealed request
+        // has a new candidate TTL. Compare structured coverage with the stored
+        // digest, not with the fresh candidate's expiry-dependent digest.
+        // Include an Approved source for the first consume. A source denied,
+        // stale or orphaned can never lend authority to another call.
+        let rows = sqlx::query(
+            "SELECT g.* FROM approval_grants_v1 g \
+             JOIN scoped_approval_requests_v1 source ON source.request_id=g.source_request_id \
+             JOIN scoped_approval_requests_v1 current ON current.request_id=?1 \
+             WHERE source.owner_id=?2 AND source.owner_id=current.owner_id \
+               AND source.project_id IS current.project_id AND source.session_id=current.session_id \
+               AND source.lifecycle_state IN ('APPROVED','CONSUMED') \
+               AND source.effective_scope='SESSION' AND source.policy_revision=current.policy_revision \
+               AND source.tool_descriptor_digest=current.tool_descriptor_digest \
+               AND g.grant_state='ACTIVE' ORDER BY g.created_at DESC",
+        ).bind(current.request_id.to_string()).bind(actor.user_id().0.to_string())
+            .fetch_all(&mut *connection).await?;
+        let mut covered = None;
+        for row in rows {
+            let grant = map_grant_row(row, &store.ttl_policy)?;
+            if current.state == ApprovalRequestLifecycle::Approved && grant.source_request_id != current.request_id { continue }
+            let mut presented = coverage.clone();
+            presented.presented_grant_scope_digest = grant.scope.grant_scope_digest().clone();
+            if grant.scope.covers(&presented, command.now, grant.state != ApprovalGrantState::Active) == GrantCoverage::Covered {
+                covered = Some(grant);
+                break;
+            }
+        }
+        let Some(grant) = covered else { return Ok(session_rejected("approval.session_program.grant_required")) };
+        if current.state == ApprovalRequestLifecycle::Pending {
+            let changed = sqlx::query(
+                "UPDATE scoped_approval_requests_v1 SET lifecycle_state='APPROVED',effective_scope='SESSION',decision_actor=?,decision_note='covered by Session grant',updated_at=? \
+                 WHERE request_id=? AND lifecycle_state='PENDING' AND updated_at=?",
+            ).bind(actor.user_id().0.to_string()).bind(format_timestamp(command.now)?)
+                .bind(current.request_id.to_string()).bind(format_timestamp(current.updated_at)?)
+                .execute(&mut *connection).await?;
+            anyhow::ensure!(changed.rows_affected()==1, "approval.consume.conflict");
+            let sequence = next_approval_sequence(&mut connection, &current.request_id).await?;
+            insert_approval_event(&mut connection, &current.request_id, sequence, "APPROVED", command.now).await?;
+        }
+        let expected_time = if current.state == ApprovalRequestLifecycle::Pending { command.now } else { current.updated_at };
+        let changed = sqlx::query(
+            "UPDATE scoped_approval_requests_v1 SET lifecycle_state='CONSUMED',updated_at=? \
+             WHERE request_id=? AND lifecycle_state='APPROVED' AND effective_scope='SESSION' AND updated_at=?",
+        ).bind(format_timestamp(command.now)?).bind(current.request_id.to_string())
+            .bind(format_timestamp(expected_time)?).execute(&mut *connection).await?;
+        anyhow::ensure!(changed.rows_affected()==1, "approval.consume.conflict");
+        sqlx::query("UPDATE approval_grants_v1 SET use_count=use_count+1,updated_at=? WHERE grant_id=? AND grant_state='ACTIVE'")
+            .bind(format_timestamp(command.now)?).bind(grant.grant_id.to_string()).execute(&mut *connection).await?;
+        let sequence = next_approval_sequence(&mut connection, &current.request_id).await?;
+        sqlx::query("INSERT INTO approval_audit_events_v1(audit_event_id,request_id,sequence_no,event_kind,redacted_payload_json,recorded_at) VALUES (?,?,?,'CONSUMED',?,?)")
+            .bind(zen_agent_domain::ApprovalAuditEventId::new().to_string())
+            .bind(current.request_id.to_string()).bind(sequence)
+            .bind(serde_json::json!({"grant_id":grant.grant_id.to_string(),"grant_scope_digest":grant.scope.grant_scope_digest().as_str()}).to_string())
+            .bind(format_timestamp(command.now)?).execute(&mut *connection).await?;
+        Ok(ConsumePolicyToolOutcome::Consumed(binding))
+    }.await;
+    let rejected=!matches!(&result,Ok(ConsumePolicyToolOutcome::Consumed(_)) | Ok(ConsumePolicyToolOutcome::AlreadyConsumed));
+    super::team_audit::finish_approval(&mut connection,result,rejected,command.trusted_actor.as_ref(),&command.request_id,"approval.consume_rejected").await
+}
+
+fn session_rejected(reason_code: &str) -> ConsumePolicyToolOutcome {
+    ConsumePolicyToolOutcome::Rejected { reason_code: reason_code.into() }
 }
 
 pub(super) async fn consume_prompt_request(
@@ -221,7 +373,8 @@ pub(super) async fn consume_prompt_request(
         })
     }
     .await;
-    finish_transaction(&mut connection, result).await
+    let rejected=!matches!(&result,Ok(ConsumePromptOutcome::Consumed) | Ok(ConsumePromptOutcome::AlreadyConsumed));
+    super::team_audit::finish_approval(&mut connection,result,rejected,command.trusted_actor.as_ref(),&command.request_id,"approval.consume_rejected").await
 }
 
 pub(super) async fn list_consumed_policy_tool_requests_without_terminal_call(

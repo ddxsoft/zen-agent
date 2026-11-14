@@ -4,7 +4,7 @@ use zen_agent_ports::{SessionCommand, SessionCommandOutput, SessionWorkspaceStor
 
 impl<S> WorkspaceService<S>
 where
-    S: TeamIdentityStorePort
+    S: zen_agent_ports::TeamAuditPort + TeamIdentityStorePort
         + WorkspaceStorePort
         + SessionStorePort
         + RuntimeEventStorePort
@@ -18,44 +18,39 @@ where
         command: SessionCommand,
         cancel: CancellationToken,
     ) -> Result<Box<dyn zen_agent_ports::SessionProcessPort>> {
-        self.prepare_session(actor, session, &[]).await?;
-        let lock = super::session::session_lock(&self.data_root, session)?;
-        let _guard = tokio::select! {guard=lock.lock()=>guard,_=cancel.cancelled()=>return Err(anyhow::anyhow!("turn.cancelled"))};
-        let spec = self.authorized_container_spec(actor, session).await?;
-        let state = self
-            .store
-            .session_workspace(&actor.user_id(), session)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("session.not_prepared"))?;
-        ensure!(
-            state.state == "Ready" && state.slot_reserved,
-            "session.not_prepared"
-        );
-        let port = self
-            .session_containers
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("session.container_unavailable"))?;
-        ensure!(!cancel.is_cancelled(), "turn.cancelled");
-        let result = tokio::select! {result=port.open_process(&spec,command)=>result,_=cancel.cancelled()=>Err(anyhow::anyhow!("turn.cancelled"))};
-        if result.is_err() {
-            let stopped = port.stop(&spec).await.is_ok();
+        let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "container.process_open")?;
+        event.session_id = Some(session.0.to_string());
+        crate::team_audit::observe(self.store.as_ref(), event, Box::pin(async {
+            self.prepare_session(actor, session, &[]).await?;
+            let lock = super::session::session_lock(&self.data_root, session)?;
+            let _guard = tokio::select! {guard=lock.lock()=>guard,_=cancel.cancelled()=>return Err(anyhow::anyhow!("turn.cancelled"))};
+            let spec = self.authorized_container_spec(actor, session).await?;
+            let state = self
+                .store
+                .session_workspace(&actor.user_id(), session)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("session.not_prepared"))?;
+            ensure!(
+                state.state == "Ready" && state.slot_reserved,
+                "session.not_prepared"
+            );
+            let port = self
+                .session_containers
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("session.container_unavailable"))?;
+            self.enforce_session_storage(&spec).await?;
+            ensure!(!cancel.is_cancelled(), "turn.cancelled");
+            let result = tokio::select! {result=port.open_process(&spec,command)=>result,_=cancel.cancelled()=>Err(anyhow::anyhow!("turn.cancelled"))};
+            let result = self.finish_session_operation(&spec, result).await;
             self.store
-                .set_session_container_state(&actor.user_id(), session, "Failed", stopped)
+                .touch_session_container(
+                    &actor.user_id(),
+                    session,
+                    time::OffsetDateTime::now_utc().unix_timestamp(),
+                )
                 .await?;
-            if !stopped {
-                self.store
-                    .set_session_needs_attention(&actor.user_id(), session)
-                    .await?;
-            }
-        }
-        self.store
-            .touch_session_container(
-                &actor.user_id(),
-                session,
-                time::OffsetDateTime::now_utc().unix_timestamp(),
-            )
-            .await?;
-        result
+            result
+        })).await
     }
 
     /// None closes the process; Some exchanges bytes through the original bounded protocol.
@@ -89,6 +84,9 @@ where
                         == zen_agent_ports::SessionContainerObservation::Running,
                 "session.stdio_closed"
             );
+            if payload.is_some() {
+                self.enforce_session_storage(&spec).await?;
+            }
             match payload {
                 Some(bytes) => {
                     process
@@ -99,17 +97,7 @@ where
             }
         };
         let result = tokio::select! {result=operation=>result,_=cancel.cancelled()=>Err(anyhow::anyhow!("turn.cancelled"))};
-        if result.is_err() {
-            let stopped = port.stop(&spec).await.is_ok();
-            self.store
-                .set_session_container_state(&actor.user_id(), session, "Failed", stopped)
-                .await?;
-            if !stopped {
-                self.store
-                    .set_session_needs_attention(&actor.user_id(), session)
-                    .await?;
-            }
-        }
+        let result = self.finish_session_operation(&spec, result).await;
         self.store
             .touch_session_container(
                 &actor.user_id(),
@@ -135,52 +123,46 @@ where
         command: SessionCommand,
         cancel: CancellationToken,
     ) -> Result<SessionCommandOutput> {
-        ensure!(!cancel.is_cancelled(), "turn.cancelled");
-        self.prepare_session(actor, session, &[]).await?;
-        let lock = super::session::session_lock(&self.data_root, session)?;
-        let _guard = tokio::select! { guard=lock.lock()=>guard, _=cancel.cancelled()=>return Err(anyhow::anyhow!("turn.cancelled")) };
-        let spec = self.authorized_container_spec(actor, session).await?;
-        let state = self
-            .store
-            .session_workspace(&actor.user_id(), session)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("session.not_prepared"))?;
-        ensure!(
-            state.state == "Ready" && state.slot_reserved,
-            "session.not_prepared"
-        );
-        let port = self
-            .session_containers
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("session.container_unavailable"))?;
-        ensure!(!cancel.is_cancelled(), "turn.cancelled");
-        let result = tokio::select! {
-            result=port.exec(&spec,command)=>result,
-            _=cancel.cancelled()=>Err(anyhow::anyhow!("turn.cancelled")),
-        };
-        let result = result.and_then(|output| {
-            ensure!(output.exit_code != 75, "session.command_limit");
-            Ok(output)
-        });
-        if result.is_err() {
-            // Killing the Docker client alone cannot prove its exec process died.
-            let stopped = port.stop(&spec).await.is_ok();
+        let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "container.command")?;
+        event.session_id = Some(session.0.to_string());
+        crate::team_audit::observe(self.store.as_ref(), event, Box::pin(async {
+            ensure!(!cancel.is_cancelled(), "turn.cancelled");
+            self.prepare_session(actor, session, &[]).await?;
+            let lock = super::session::session_lock(&self.data_root, session)?;
+            let _guard = tokio::select! { guard=lock.lock()=>guard, _=cancel.cancelled()=>return Err(anyhow::anyhow!("turn.cancelled")) };
+            let spec = self.authorized_container_spec(actor, session).await?;
+            let state = self
+                .store
+                .session_workspace(&actor.user_id(), session)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("session.not_prepared"))?;
+            ensure!(
+                state.state == "Ready" && state.slot_reserved,
+                "session.not_prepared"
+            );
+            let port = self
+                .session_containers
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("session.container_unavailable"))?;
+            self.enforce_session_storage(&spec).await?;
+            ensure!(!cancel.is_cancelled(), "turn.cancelled");
+            let result = tokio::select! {
+                result=port.exec(&spec,command)=>result,
+                _=cancel.cancelled()=>Err(anyhow::anyhow!("turn.cancelled")),
+            };
+            let result = result.and_then(|output| {
+                ensure!(output.exit_code != 75, "session.command_limit");
+                Ok(output)
+            });
+            let result = self.finish_session_operation(&spec, result).await;
             self.store
-                .set_session_container_state(&actor.user_id(), session, "Failed", stopped)
+                .touch_session_container(
+                    &actor.user_id(),
+                    session,
+                    time::OffsetDateTime::now_utc().unix_timestamp(),
+                )
                 .await?;
-            if !stopped {
-                self.store
-                    .set_session_needs_attention(&actor.user_id(), session)
-                    .await?;
-            }
-        }
-        self.store
-            .touch_session_container(
-                &actor.user_id(),
-                session,
-                time::OffsetDateTime::now_utc().unix_timestamp(),
-            )
-            .await?;
-        result
+            result
+        })).await
     }
 }

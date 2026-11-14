@@ -334,6 +334,7 @@ mod linux {
             let authority=zen_agent_adapters::SqliteApprovalAuthorityStore::connect_v0200_fenced(&temp.path().join("state.db"),zen_agent_domain::ApprovalTtlPolicy::new(600,28800,86400)?).await?;
             let catalog=zen_agent_adapters::StaticExtensionCatalog::for_p5_m1().with_local_executable_sources(vec![source(include_str!("fixtures/session_programs/plugin.session.probe/manifest.json"))?,source(include_str!("fixtures/session_programs/skill.session.probe/manifest.json"))?]);
             let app=zen_agent_app::RuntimeBuilder::sqlite_defaults().with_team_enforced(true)
+                .with_team_risk_policy_path(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/policies/team-risk-policy.toml"))
                 .with_database_url(format!("sqlite://{}",temp.path().join("state.db").display()))
                 .with_sqlite_runtime_state_store((*store).clone()).with_workspace_root(temp.path().join("users"))
                 .with_session_workspace(Arc::new(files.clone())).with_mcp_operator_config_catalog(mcp_config())
@@ -378,7 +379,8 @@ mod linux {
                 let created=files.execute_session_command(&actor,&session.session_id,run(include_str!("fixtures/session_programs/export-check.py")),Default::default()).await?;
                 ensure!(created.exit_code==0 && created.stdout==b"M2_EXPORT_GUARDS_PASS\n","export boundaries failed: {}",String::from_utf8_lossy(&created.stderr));
                 ensure!(files.read_artifact(&actor,artifact).await?==pdf,"artifact changed with source");
-                approved_tool(&app,&store,&authority,&actor,&session.session_id,"tool:workspace.save_artifact {\"source_path\":\"/workspace/files/input.txt\",\"logical_path\":\"input.txt\"}").await?;
+                let saved_task=tool(&app,&store,&actor,&session.session_id,"tool:workspace.save_artifact {\"source_path\":\"/workspace/files/input.txt\",\"logical_path\":\"input.txt\"}").await?;
+                ensure!(saved_task.lifecycle_state==zen_agent_domain::TaskLifecycleState::Completed,"R1 save did not complete directly");
                 let saved=files.list_files(&actor,&workspace.workspace_id).await?.into_iter().find(|f|f.logical_path=="input.txt").context("saved file")?;
                 ensure!(saved.version==2,"selected source version was not used for save");
                 files.stop_session_container(&actor,&session.session_id).await?;
@@ -440,6 +442,7 @@ mod linux {
             ensure!(broken.ensure_running(&spec).await.is_err(),"unexpected host fallback");
             let broken_files=files.clone().with_session_containers(broken);
             let broken_app=zen_agent_app::RuntimeBuilder::sqlite_defaults().with_team_enforced(true)
+                .with_team_risk_policy_path(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/policies/team-risk-policy.toml"))
                 .with_database_url(format!("sqlite://{}",temp.path().join("state.db").display()))
                 .with_sqlite_runtime_state_store((*store).clone()).with_workspace_root(temp.path().join("users"))
                 .with_session_workspace(Arc::new(broken_files)).build().await?;

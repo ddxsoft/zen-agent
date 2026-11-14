@@ -386,6 +386,31 @@ impl SwitchableChatModel {
 
 #[tonic::async_trait]
 impl ChatModelPort for ConfiguredChatModel {
+    fn supports_bounded_attempts(&self) -> bool {
+        match self {
+            Self::Stub(m) => m.supports_bounded_attempts(),
+            Self::OpenAiCompatible(m) => m.supports_bounded_attempts(),
+            Self::AnthropicCompatible(m) => m.supports_bounded_attempts(),
+            Self::Taiyi(m) => m.supports_bounded_attempts(),
+        }
+    }
+    async fn complete_bounded_attempt(&self, request: ChatCompletionRequest, attempt: &ModelAttemptContext, cap: u32) -> Result<ChatCompletionWithUsage> {
+        match self {
+            Self::Stub(m) => m.complete_bounded_attempt(request, attempt, cap).await,
+            Self::OpenAiCompatible(m) => m.complete_bounded_attempt(request, attempt, cap).await,
+            Self::AnthropicCompatible(m) => m.complete_bounded_attempt(request, attempt, cap).await,
+            Self::Taiyi(m) => m.complete_bounded_attempt(request, attempt, cap).await,
+        }
+    }
+    async fn stream_bounded_attempt(&self, request: ChatCompletionRequest, attempt: &ModelAttemptContext, cap: u32) -> Result<ChatModelStream> {
+        match self {
+            Self::Stub(m) => m.stream_bounded_attempt(request, attempt, cap).await,
+            Self::OpenAiCompatible(m) => m.stream_bounded_attempt(request, attempt, cap).await,
+            Self::AnthropicCompatible(m) => m.stream_bounded_attempt(request, attempt, cap).await,
+            Self::Taiyi(m) => m.stream_bounded_attempt(request, attempt, cap).await,
+        }
+    }
+
     async fn complete(
         &self,
         request: zen_agent_domain::ChatCompletionRequest,
@@ -441,6 +466,18 @@ impl ConfiguredChatModel {
 
 #[tonic::async_trait]
 impl ChatModelPort for SwitchableChatModel {
+    fn supports_bounded_attempts(&self) -> bool { true }
+    async fn complete_bounded_attempt(&self, request: ChatCompletionRequest, attempt: &ModelAttemptContext, cap: u32) -> Result<ChatCompletionWithUsage> {
+        let model = self.model_for_attempt(attempt)?;
+        tokio::time::timeout(attempt.request_timeout, model.complete_bounded_attempt(request, attempt, cap)).await
+            .map_err(|_| NormalizedProviderError::timeout("bounded model request timeout"))?
+    }
+    async fn stream_bounded_attempt(&self, request: ChatCompletionRequest, attempt: &ModelAttemptContext, cap: u32) -> Result<ChatModelStream> {
+        let model = self.model_for_attempt(attempt)?;
+        tokio::time::timeout(attempt.request_timeout, model.stream_bounded_attempt(request, attempt, cap)).await
+            .map_err(|_| NormalizedProviderError::timeout("bounded model stream timeout"))?
+    }
+
     async fn complete(
         &self,
         request: zen_agent_domain::ChatCompletionRequest,
@@ -650,6 +687,14 @@ pub struct ControlPlaneGrpc {
 struct RetrievalFixtureChatModel(Arc<dyn ChatModelPort>);
 #[tonic::async_trait]
 impl ChatModelPort for RetrievalFixtureChatModel {
+    fn supports_bounded_attempts(&self) -> bool { self.0.supports_bounded_attempts() }
+    async fn complete_bounded_attempt(&self, request: ChatCompletionRequest, attempt: &ModelAttemptContext, cap: u32) -> Result<ChatCompletionWithUsage> {
+        self.0.complete_bounded_attempt(request, attempt, cap).await
+    }
+    async fn stream_bounded_attempt(&self, request: ChatCompletionRequest, attempt: &ModelAttemptContext, cap: u32) -> Result<ChatModelStream> {
+        self.0.stream_bounded_attempt(request, attempt, cap).await
+    }
+
     async fn complete(
         &self,
         request: ChatCompletionRequest,
@@ -741,7 +786,7 @@ impl ProviderCheckRunner for AnthropicProviderCheckRunner {
 impl ControlPlaneGrpc {
     /// Compose the authenticated ingress and its shared Workspace runtime.
     pub fn with_team_ingress(mut self, ingress: crate::team_auth::TeamIngress) -> Self {
-        self.team_ingress = ingress;
+        self.team_ingress = ingress.with_governance_app(self.app.clone());
         self
     }
 
@@ -1057,6 +1102,8 @@ impl ControlPlaneGrpc {
         )?;
         let mut app_builder = RuntimeBuilder::sqlite_defaults()
             .with_team_enforced(team_ingress.team_enforced())
+            .with_team_model_max_output_tokens(crate::config::single_request_output_tokens()?.unwrap_or(zen_agent_app::team_tokens::DEFAULT_TEAM_MAX_OUTPUT_TOKENS))
+            .with_team_risk_policy_path(config.profile_dir.join("risk-policy.toml"))
             .with_database_url(&config.database_url)
             .with_sqlite_runtime_state_store(provider_profiles.clone())
             .with_workspace_root(config.workspace_root.clone())
@@ -1170,6 +1217,7 @@ impl ControlPlaneGrpc {
             }
         };
 
+        let team_ingress = team_ingress.with_governance_app(app.clone());
         Ok(Self {
             team_ingress,
             semantic_memory: semantic_memory.start(),
@@ -4572,6 +4620,27 @@ impl ProviderControl for ControlPlaneGrpc {
 
 #[tonic::async_trait]
 impl ApprovalControl for ControlPlaneGrpc {
+    async fn get_approval_decision_summary(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::GetApprovalDecisionSummaryRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::GetApprovalDecisionSummaryReply>, tonic::Status> {
+        let actor = self.resource_actor(&request)?
+            .ok_or_else(|| tonic::Status::unauthenticated("team actor required"))?;
+        let summary = self.app.task().get_approval_decision_summary(
+            request.into_inner().approval_request_id, actor,
+        ).await.map_err(map_approval_error)?;
+        Ok(tonic::Response::new(zen_agent_proto::control::GetApprovalDecisionSummaryReply {
+            approval_request_id: summary.approval_request_id,
+            approval_state: summary.approval_state,
+            approver_route: summary.approver_route,
+            target_project_id: summary.target_project_id,
+            safe_action: summary.safe_action,
+            argument_shape_json: summary.argument_shape_json,
+            expires_at: summary.expires_at,
+            updated_at: summary.updated_at,
+        }))
+    }
+
     async fn respond_approval(
         &self,
         request: tonic::Request<RespondApprovalRequest>,
@@ -4581,22 +4650,8 @@ impl ApprovalControl for ControlPlaneGrpc {
             .get::<tonic::transport::server::TcpConnectInfo>()
             .and_then(|info| info.remote_addr);
         let ingress = if let Some(actor) = self.resource_actor(&request)? {
-            let approval = self
-                .app
-                .task()
-                .get_approval_request(request.get_ref().approval_request_id.clone())
-                .await
-                .map_err(internal_error)?
-                .ok_or_else(|| tonic::Status::not_found("resource not found"))?;
-            let task_id = zen_agent_domain::TaskId(
-                uuid::Uuid::parse_str(&approval.task_id)
-                    .map_err(|_| tonic::Status::not_found("resource not found"))?,
-            );
-            self.team_resources()
-                .get_task(&actor, &task_id)
-                .await
-                .map_err(team_resource_error)?
-                .ok_or_else(|| tonic::Status::not_found("resource not found"))?;
+            // The approval application authorizes this single decision route.
+            // A project reviewer never needs access to the owner's private Task.
             zen_agent_app::TrustedIngressContext::remote_http()
                 .with_actor(actor)
                 .map_err(internal_error)?
@@ -4624,6 +4679,7 @@ impl ApprovalControl for ControlPlaneGrpc {
                     request.decision,
                     request.note,
                     zen_agent_app::RespondApprovalOptions {
+                        expected_updated_at: None,
                         remember_for_profile: request.remember_for_profile,
                         requested_scope,
                         session_id: optional_non_blank(request.session_id),
@@ -5477,6 +5533,12 @@ impl SessionControl for ControlPlaneGrpc {
         request: tonic::Request<WatchSessionEventsRequest>,
     ) -> Result<tonic::Response<Self::WatchSessionEventsStream>, tonic::Status> {
         let actor = self.resource_actor(&request)?;
+        let stream_token = if actor.is_some() {
+            let bearer = request.metadata().get("authorization").and_then(|v| v.to_str().ok())
+                .and_then(|v| v.strip_prefix("Bearer "))
+                .ok_or_else(|| tonic::Status::unauthenticated("invalid_token"))?;
+            Some(crate::team_auth::TeamTokenHash(zen_agent_app::team_auth::credential_hash(bearer)))
+        } else { None };
         if let Some(actor) = &actor {
             self.require_resource_session(actor, &request.get_ref().session_id)
                 .await?;
@@ -5532,6 +5594,12 @@ impl SessionControl for ControlPlaneGrpc {
 
             loop {
                 if let Some(actor) = &actor {
+                    if let Some(token) = &stream_token {
+                        if token.require_current(&resource_store,actor).await.is_err() {
+                            let _ = tx.send(Err(tonic::Status::unauthenticated("invalid_token"))).await;
+                            return;
+                        }
+                    }
                     let resources = zen_agent_app::team_resources::TeamResourceService::new(
                         Arc::new(resource_store.clone()),
                     );
@@ -5609,8 +5677,17 @@ impl SessionControl for ControlPlaneGrpc {
                         for event in events {
                             last_seen = event.sequence_no;
                             let replay_kind = if caught_up_once { "LIVE" } else { "REPLAY" };
-                            if tx
-                                .send(Ok(WatchSessionEventsReply {
+                            let Ok(permit) = tx.reserve().await else { return; };
+                            if let (Some(actor),Some(token)) = (&actor,&stream_token) {
+                                let resources = zen_agent_app::team_resources::TeamResourceService::new(Arc::new(resource_store.clone()));
+                                let id = zen_agent_domain::SessionId(uuid::Uuid::parse_str(&session_id).expect("validated session"));
+                                if token.require_current(&resource_store,actor).await.is_err()
+                                    || !resources.get_session(actor,&id).await.is_ok_and(|s| s.is_some()) {
+                                    permit.send(Err(tonic::Status::permission_denied("resource not permitted")));
+                                    return;
+                                }
+                            }
+                            permit.send(Ok(WatchSessionEventsReply {
                                     session_id: session_id.clone(),
                                     sequence_no: event.sequence_no as u64,
                                     event_type: event.event_kind,
@@ -5620,12 +5697,7 @@ impl SessionControl for ControlPlaneGrpc {
                                     latest_sequence_no,
                                     replay_kind: replay_kind.to_owned(),
                                     stream_terminal: false,
-                                }))
-                                .await
-                                .is_err()
-                            {
-                                return;
-                            }
+                                }));
                         }
                         if had_events && last_seen >= latest_sequence_no as i64 {
                             caught_up_once = true;
@@ -10236,6 +10308,9 @@ fn parse_rfc3339(value: &str) -> anyhow::Result<OffsetDateTime> {
 
 fn map_approval_error(error: anyhow::Error) -> tonic::Status {
     match error.to_string().as_str() {
+        "team.approval.denied" | "team.approval.self_forbidden"
+        | "team.approval.maintainer_required" | "team.approval.actor_required"
+        | "team.execution.denied" => tonic::Status::permission_denied("approval decision denied"),
         "approval request not found" => tonic::Status::not_found("approval request not found"),
         "approval request already resolved" => {
             tonic::Status::failed_precondition("approval request already resolved")
@@ -11841,7 +11916,10 @@ fn map_typed_approval_summary(
                     },
                 )
             });
-    let operation_family = if summary.safe_action.contains("output")
+    let operation_family = if arguments.get("process_operation").and_then(serde_json::Value::as_str)
+        == Some("session_container_program") {
+        "session_container_program"
+    } else if summary.safe_action.contains("output")
         || protocol.risks.iter().any(|risk| risk.contains("write"))
     {
         "write"
@@ -11863,7 +11941,8 @@ fn map_typed_approval_summary(
         network_mode,
         environment_policy,
         resource_ceilings,
-        expires_at: protocol.expires_at.clone(),
+        expires_at: arguments.get("grant_expires_at").and_then(serde_json::Value::as_str)
+            .unwrap_or(&protocol.expires_at).to_owned(),
         execution_state: protocol.execution_state.clone(),
         breaker_state: "unknown".to_owned(),
     }

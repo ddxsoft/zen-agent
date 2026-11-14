@@ -198,7 +198,7 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
                 started_at = COALESCE(started_at, ?4),
                 updated_at = ?4
             WHERE background_job_id = ?1
-              AND EXISTS(SELECT 1 FROM tasks t JOIN sessions s ON s.session_id=t.session_id WHERE t.task_id=background_jobs.task_id AND t.session_id=background_jobs.session_id AND t.owner_id=background_jobs.owner_id AND t.project_id IS background_jobs.project_id AND t.owner_id=s.owner_id AND t.project_id IS s.project_id AND t.workspace_id=s.workspace_id AND (t.owner_id='00000000-0000-0000-0000-000000000000' OR EXISTS(SELECT 1 FROM team_users u WHERE u.user_id=t.owner_id AND u.enabled=1)) AND (t.project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=t.project_id AND p.enabled=1 AND m.user_id=t.owner_id)))
+              AND EXISTS(SELECT 1 FROM tasks t JOIN sessions s ON s.session_id=t.session_id WHERE t.task_id=background_jobs.task_id AND t.session_id=background_jobs.session_id AND t.owner_id=background_jobs.owner_id AND t.project_id IS background_jobs.project_id AND t.owner_id=s.owner_id AND t.project_id IS s.project_id AND t.workspace_id=s.workspace_id AND s.governance_stop_required=0 AND (t.owner_id='00000000-0000-0000-0000-000000000000' OR EXISTS(SELECT 1 FROM team_users u WHERE u.user_id=t.owner_id AND u.enabled=1)) AND (t.project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=t.project_id AND p.enabled=1 AND m.user_id=t.owner_id)))
               AND execution_state = 'CLAIMED'
               AND claimed_by = ?2
               AND fencing_token = ?3

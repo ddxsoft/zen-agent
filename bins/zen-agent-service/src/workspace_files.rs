@@ -123,30 +123,66 @@ async fn create_session(
     }
 }
 
-fn attachment(bytes: Vec<u8>) -> Response {
+enum DownloadScope {
+    Workspace(WorkspaceId),
+    Artifact(String),
+    Project(zen_agent_domain::ProjectId, String, u64),
+}
+fn attachment(ingress: TeamIngress, actor: ActorContext, token: crate::team_auth::TeamTokenHash,
+    scope: DownloadScope, bytes: Vec<u8>) -> Response {
+    let (sender, receiver) = tokio::sync::mpsc::channel::<Result<axum::body::Bytes,std::io::Error>>(1);
+    tokio::spawn(async move {
+        let bytes = axum::body::Bytes::from(bytes);
+        let result: anyhow::Result<()> = async {
+            let store = ingress.team_audit.as_ref().ok_or_else(|| anyhow::anyhow!("workspace.unavailable"))?;
+            for start in (0..bytes.len()).step_by(64*1024) {
+                // Wait for backpressure before checking authority, then send
+                // synchronously; no stale check is held while waiting to send.
+                let permit = sender.reserve().await?;
+                token.require_current(store, &actor).await?;
+                match &scope {
+                    DownloadScope::Workspace(id) => {
+                        let resources = zen_agent_app::team_resources::TeamResourceService::new(store.clone());
+                        anyhow::ensure!(resources.get_workspace(&actor,id).await?.is_some(), "workspace.not_found");
+                    }
+                    DownloadScope::Artifact(id) => { service(&ingress)?.artifact_metadata(&actor,id).await?; }
+                    DownloadScope::Project(project,document,version) => {
+                        service(&ingress)?.project_document_version(&actor,project,document,*version).await?;
+                    }
+                }
+                permit.send(Ok(bytes.slice(start..(start+64*1024).min(bytes.len()))));
+            }
+            Ok(())
+        }.await;
+        if result.is_err() {
+            let _ = sender.send(Err(std::io::Error::other("workspace.download_revoked_or_unavailable"))).await;
+        }
+    });
     (
         [
             ("content-type", "application/octet-stream"),
             ("content-disposition", "attachment"),
         ],
-        bytes,
+        axum::body::Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(receiver)),
     )
         .into_response()
 }
 async fn artifact_content(
     State(ingress): State<TeamIngress>,
     Extension(actor): Extension<ActorContext>,
+    Extension(token): Extension<crate::team_auth::TeamTokenHash>,
     Path(id): Path<String>,
 ) -> Response {
     let result = async { service(&ingress)?.read_artifact(&actor, &id).await }.await;
     match result {
-        Ok(bytes) => attachment(bytes),
+        Ok(bytes) => attachment(ingress, actor, token, DownloadScope::Artifact(id), bytes),
         Err(e) => error(e),
     }
 }
 async fn project_content(
     State(ingress): State<TeamIngress>,
     Extension(actor): Extension<ActorContext>,
+    Extension(token): Extension<crate::team_auth::TeamTokenHash>,
     Path((project, document, version)): Path<(uuid::Uuid, String, u64)>,
 ) -> Response {
     let result = async {
@@ -161,7 +197,8 @@ async fn project_content(
     }
     .await;
     match result {
-        Ok(bytes) => attachment(bytes),
+        Ok(bytes) => attachment(ingress, actor, token,
+            DownloadScope::Project(zen_agent_domain::ProjectId(project),document,version), bytes),
         Err(e) => error(e),
     }
 }
@@ -288,23 +325,17 @@ async fn delete(
 async fn content(
     State(ingress): State<TeamIngress>,
     Extension(actor): Extension<ActorContext>,
+    Extension(token): Extension<crate::team_auth::TeamTokenHash>,
     Path((id, file, version)): Path<(String, String, u64)>,
 ) -> Response {
     let result = async {
         service(&ingress)?
-            .read_file_version(&actor, &WorkspaceId(id), &file, version)
+            .read_file_version(&actor, &WorkspaceId(id.clone()), &file, version)
             .await
     }
     .await;
     match result {
-        Ok(bytes) => (
-            [
-                ("content-type", "application/octet-stream"),
-                ("content-disposition", "attachment"),
-            ],
-            bytes,
-        )
-            .into_response(),
+        Ok(bytes) => attachment(ingress, actor, token, DownloadScope::Workspace(WorkspaceId(id)), bytes),
         Err(e) => error(e),
     }
 }

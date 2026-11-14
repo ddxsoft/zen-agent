@@ -78,6 +78,8 @@ fn reusable_request(now: OffsetDateTime) -> ScopedApprovalRequestRecord {
         tool_call_id: "call-1".to_owned(),
         origin: ExecutionOrigin::LocalInteractive,
         operator_routing_identity: "local-user".to_owned(),
+        approver_route: zen_agent_domain::ApproverRoute::SelfApproval,
+        target_project_id: None,
         tool_name: "workspace.edit".to_owned(),
         tool_descriptor_digest: digest('b'),
         risk_classes: BTreeSet::from([RiskClass::Read, RiskClass::WorkspaceWrite]),

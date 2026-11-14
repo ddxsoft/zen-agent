@@ -61,6 +61,8 @@ pub use sandbox::session_container::DockerSessionContainers;
 #[cfg(feature = "full")]
 pub use sandbox::workspace_export;
 #[cfg(feature = "full")]
+pub use sandbox::workspace_meter;
+#[cfg(feature = "full")]
 mod tools;
 #[cfg(feature = "full")]
 mod web;
@@ -76,13 +78,15 @@ use zen_agent_ports::WorkspacePort;
 
 #[cfg(feature = "full")]
 mod sqlite;
+#[cfg(feature = "full")]
+pub use sqlite::append_team_audit_in_tx;
 
 #[cfg(feature = "full")]
 pub struct InMemoryWorkspacePort;
 #[cfg(feature = "channels")]
 pub use channels::{
     BoundedFeishuHttpClient, EmailChannelAdapter, EnvFeishuOutboundSecretResolver,
-    FeishuCallbackSecretResolverPort, FeishuCallbackVerifier, FeishuChannelAdapter,
+    FeishuCallbackSecretResolverPort, FeishuCallbackVerifier, FeishuChannelAdapter, FeishuApprovalCardTransport,
     FeishuHttpFailure, FeishuHttpResponse, FeishuOutboundSecretResolverPort,
     FeishuOutboundTransport, ScriptedFeishuHttpClient, StaticFeishuCallbackSecretResolver,
     StaticFeishuOutboundSecretResolver,
@@ -180,6 +184,7 @@ pub use mcp_stdio_session::{McpStdioFramedRequest, McpStdioFraming};
 #[cfg(feature = "full")]
 pub use policy::{
     BuiltinPromptInjectionGuard, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
+    TomlRiskPolicyEvaluator,
 };
 #[cfg(feature = "full")]
 pub use sandbox::docker::{
@@ -254,6 +259,7 @@ pub use sqlite::SqliteLegacyApprovalHistory;
 mod repository_credentials;
 #[cfg(feature = "full")]
 pub mod team_iam;
+#[cfg(feature = "full")]
 pub mod workspace_storage;
 #[cfg(feature = "full")]
 pub use repository_credentials::RepositorySecrets;

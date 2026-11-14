@@ -60,6 +60,8 @@ impl ModelRouteDescriptor {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelAttemptContext {
+    /// Set only by the trusted execution boundary; never deserialized from HTTP.
+    pub token_owner: Option<zen_agent_domain::UserId>,
     pub identity: ModelAttemptIdentity,
     pub provider_generation: u32,
     pub fallback_route_index: Option<usize>,
@@ -78,6 +80,7 @@ impl ModelAttemptContext {
         route: &ModelRouteDescriptor,
     ) -> Self {
         Self {
+            token_owner: None,
             identity: ModelAttemptIdentity::new(
                 turn_id,
                 model_call_id,
@@ -130,6 +133,54 @@ pub struct ChatModelCapabilityMetadata {
 #[async_trait]
 pub trait ChatModelPort: Send + Sync {
     async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult>;
+
+    /// True only when bounded methods send exactly once, with the supplied cap.
+    /// SDK retries and fallback must be disabled on this path.
+    fn supports_bounded_attempts(&self) -> bool {
+        false
+    }
+
+    async fn complete_bounded_attempt(
+        &self,
+        _request: ChatCompletionRequest,
+        _attempt: &ModelAttemptContext,
+        _max_output_tokens: u32,
+    ) -> Result<ChatCompletionWithUsage> {
+        anyhow::bail!("team.tokens.bounded_provider_required")
+    }
+
+    async fn stream_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        max_output_tokens: u32,
+    ) -> Result<ChatModelStream> {
+        let result = self
+            .complete_bounded_attempt(request, attempt, max_output_tokens)
+            .await?;
+        let mut events = vec![Ok(ChatModelStreamEvent::MessageStarted)];
+        match result.completion.outcome {
+            ChatCompletionOutcome::FinalAssistantMessage { assistant_message } => {
+                events.push(Ok(ChatModelStreamEvent::AssistantTextDelta {
+                    delta: assistant_message.content,
+                }))
+            }
+            ChatCompletionOutcome::ToolCalls { tool_calls } => {
+                events.push(Ok(ChatModelStreamEvent::ToolCallsReady { tool_calls }))
+            }
+        }
+        if let Some(usage) = result.usage {
+            events.push(Ok(ChatModelStreamEvent::Usage {
+                input_tokens: usage.input_tokens,
+                output_tokens: usage.output_tokens,
+                total_tokens: usage.total_tokens,
+            }));
+        }
+        events.push(Ok(ChatModelStreamEvent::MessageEnded {
+            finish_reason: Some("bounded_complete_fallback".into()),
+        }));
+        Ok(Box::pin(tokio_stream::iter(events)))
+    }
 
     async fn complete_attempt(
         &self,

@@ -300,9 +300,12 @@ pub use task_delegation_plan_store::TaskDelegationPlanStorePort;
 pub use task_event_store::TaskEventStorePort;
 pub use task_graph_store::TaskGraphStorePort;
 pub use task_store::TaskStorePort;
+pub mod im_approval_card;
+pub use im_approval_card::*;
 pub use team_iam::{
     IdentityProviderPort, LoginRequestSummary, StoredLoginPoll, TeamApiToken,
-    TeamIdentityStorePort, TeamLoginRequest, TeamLoginStorePort,
+    TeamIdentityStorePort, TeamLoginRequest, TeamLoginStorePort, TeamProviderIdentity,
+    TeamGovernanceChange, TeamStopRequest,
 };
 pub use tool_call_store::ToolCallStorePort;
 pub use tool_executor::{
@@ -333,4 +336,6 @@ pub use history::HistoryStorePort;
 pub use semantic_memory::{EmbeddingPort, SemanticMemoryStorePort};
 mod knowledge_feedback;
 pub use knowledge_feedback::KnowledgeFeedbackStorePort;
+mod team_audit;
+pub use team_audit::*;
 pub mod mobile_outputs;

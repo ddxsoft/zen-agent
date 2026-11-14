@@ -224,55 +224,99 @@ impl ToolRuntime for ToolService {
         &self,
         input: ApprovedToolContinuationInput,
     ) -> Result<RegisteredToolExecutionResult> {
-        // MCP mutations were already consumed exactly once on the single scoped
-        // authority before continuation. The legacy approval table is no longer a
-        // second authorization source; only the sealed digest shape is verified.
-        if let Some(binding_digest) = input.mcp_approval_binding_digest.as_deref() {
-            let _ = McpApprovalBindingDigest::parse(binding_digest.to_owned())?;
+        let mut audit = zen_agent_domain::TeamAuditEvent::new(
+            input.turn_context.actor(),
+            "tool.approved_execution",
+        )?;
+        audit.workspace_id = Some(input.session.workspace_id.clone());
+        audit.session_id = Some(input.session.session_id.0.to_string());
+        audit.task_id = Some(input.task.task_id.0.to_string());
+        audit.tool_name = Some(input.tool_name.clone());
+        audit.approval_request_id = input.approval_request_id.clone();
+        let operation_id = audit.event_id.clone();
+        audit.execution_status = Some("intent".into());
+        audit.dedup_key = Some(format!("approved:{operation_id}:intent"));
+        if let Some(workspace) = &self.session_workspace {
+            workspace.append_audit_event(&audit).await?;
         }
-        let policy_decision = zen_agent_domain::PolicyDecision {
-            tool_name: input.tool_name.clone(),
-            outcome: PolicyDecisionOutcome::Allow,
-            reason: "approval granted".to_owned(),
-            sandbox_profile_name: input.sandbox_profile_name,
-            estimated_tool_units: input.estimated_tool_units,
-            risk_reason: None,
-            approval_pattern_key: None,
-        };
-        let mcp_mutation_audit = input
-            .mcp_approval_binding_digest
-            .as_ref()
-            .map(|binding_digest| {
-                enrich_mcp_mutation_audit_context(
-                    McpMutationExecutionAuditContext {
-                        approval_request_id: input
-                            .approval_request_id
-                            .clone()
-                            .expect("mcp mutation approval id"),
-                        approval_binding_digest: binding_digest.clone(),
-                        preview_summary_json: String::new(),
-                        input_digest: String::new(),
-                        rollback_hint: None,
-                    },
-                    &input.input_json,
-                )
-            })
-            .transpose()?;
-        self.execute_allowed_tool_request(
-            Some(input.turn_context),
-            input.session,
-            input.task,
-            ParsedToolPrompt {
-                requested_tool_name: input.tool_name,
-                input_json: input.input_json,
-                provider_tool_call_id: input.provider_tool_call_id,
-            },
-            policy_decision,
-            input.sequence_start,
-            mcp_mutation_audit,
-            input.scoped_process_continuation,
-            input.web_approval_binding,
-        )
-        .await
+        let started = std::time::Instant::now();
+        let result = Box::pin(async {
+            // MCP mutations were already consumed exactly once on the single scoped
+            // authority before continuation. The legacy approval table is no longer a
+            // second authorization source; only the sealed digest shape is verified.
+            if let Some(binding_digest) = input.mcp_approval_binding_digest.as_deref() {
+                let _ = McpApprovalBindingDigest::parse(binding_digest.to_owned())?;
+            }
+            let mut policy_decision =
+                input
+                    .policy_decision
+                    .unwrap_or_else(|| zen_agent_domain::PolicyDecision {
+                        tool_name: input.tool_name.clone(),
+                        outcome: PolicyDecisionOutcome::Allow,
+                        reason: "approval granted".to_owned(),
+                        sandbox_profile_name: input.sandbox_profile_name,
+                        estimated_tool_units: input.estimated_tool_units,
+                        risk_reason: None,
+                        approval_pattern_key: None,
+                        risk_class: None,
+                        approval_mode: None,
+                        policy_revision: None,
+                    });
+            policy_decision.outcome = PolicyDecisionOutcome::Allow;
+            policy_decision.reason = "approval granted".to_owned();
+            let mcp_mutation_audit = input
+                .mcp_approval_binding_digest
+                .as_ref()
+                .map(|binding_digest| {
+                    enrich_mcp_mutation_audit_context(
+                        McpMutationExecutionAuditContext {
+                            approval_request_id: input
+                                .approval_request_id
+                                .clone()
+                                .expect("mcp mutation approval id"),
+                            approval_binding_digest: binding_digest.clone(),
+                            preview_summary_json: String::new(),
+                            input_digest: String::new(),
+                            rollback_hint: None,
+                        },
+                        &input.input_json,
+                    )
+                })
+                .transpose()?;
+            self.execute_allowed_tool_request(
+                Some(input.turn_context),
+                input.session,
+                input.task,
+                ParsedToolPrompt {
+                    requested_tool_name: input.tool_name,
+                    input_json: input.input_json,
+                    provider_tool_call_id: input.provider_tool_call_id,
+                },
+                policy_decision,
+                input.sequence_start,
+                mcp_mutation_audit,
+                input.scoped_process_continuation,
+                input.web_approval_binding,
+            )
+            .await
+        })
+        .await;
+        audit.event_id = uuid::Uuid::new_v4().to_string();
+        audit.occurred_at =
+            OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339)?;
+        audit.execution_status = Some(
+            match &result {
+                Ok(RegisteredToolExecutionResult::Executed(_)) => "returned",
+                Ok(RegisteredToolExecutionResult::WaitingApproval(_)) => "waiting_approval",
+                _ => "failed",
+            }
+            .into(),
+        );
+        audit.duration_ms = Some(started.elapsed().as_millis().min(i64::MAX as u128) as i64);
+        audit.dedup_key = Some(format!("approved:{operation_id}:outcome"));
+        if let Some(workspace) = &self.session_workspace {
+            workspace.append_audit_event(&audit).await?;
+        }
+        result
     }
 }

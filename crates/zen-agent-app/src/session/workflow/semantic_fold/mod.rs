@@ -1,6 +1,7 @@
 mod assemble;
 mod breaker;
 mod coordinator;
+pub(crate) use coordinator::execute_semantic_fold_with_owner;
 mod extract;
 mod preflight;
 mod render;

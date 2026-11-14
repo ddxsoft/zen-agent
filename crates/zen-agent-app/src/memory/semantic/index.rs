@@ -19,6 +19,7 @@ pub struct SemanticRecallPolicy {
     pub calibration: SemanticCalibration,
 }
 pub struct SemanticMemoryIndex {
+    team_budget: std::sync::RwLock<Option<Arc<dyn BudgetLedgerPort>>>,
     memory: Arc<dyn MemoryStorePort>,
     store: Arc<dyn SemanticMemoryStorePort>,
     embedding: Arc<dyn EmbeddingPort>,
@@ -50,6 +51,7 @@ impl SemanticMemoryIndex {
         embedding.identity().validate()?;
         let builder = Arc::new(SemanticIndexBuilder::new(store.clone(), embedding.clone()));
         Ok(Self {
+            team_budget: std::sync::RwLock::new(None),
             memory,
             store,
             embedding,
@@ -61,6 +63,9 @@ impl SemanticMemoryIndex {
     }
     pub fn builder(&self) -> Arc<SemanticIndexBuilder> {
         self.builder.clone()
+    }
+    pub(crate) fn enable_team_budget(&self, ledger: Arc<dyn BudgetLedgerPort>) {
+        *self.team_budget.write().expect("team budget lock poisoned") = Some(ledger);
     }
     pub fn demand(&self) -> Arc<super::SemanticDemand> {
         self.demand.clone()
@@ -145,17 +150,30 @@ impl SemanticMemoryIndex {
             for generation in &generations {
                 leases.push(self.store.lease_active(generation).await?);
             }
-            let batch = self
-                .embedding
-                .embed(
-                    EmbeddingRequest {
-                        purpose: EmbeddingPurpose::Query,
-                        texts: vec![privacy.sanitized_query.unwrap()],
-                    },
+            let input = EmbeddingRequest {
+                purpose: EmbeddingPurpose::Query,
+                texts: vec![privacy.sanitized_query.unwrap()],
+            };
+            let budget = self
+                .team_budget
+                .read()
+                .map_err(|_| anyhow!("team.tokens.ledger_unavailable"))?
+                .clone();
+            let batch = if let Some(ledger) = budget {
+                crate::team_tokens::embed_user_request(
+                    ledger.as_ref(),
+                    self.embedding.as_ref(),
+                    query.owner_id,
+                    input,
                     deadline,
                     cancel.child_token(),
                 )
-                .await?;
+                .await?
+            } else {
+                self.embedding
+                    .embed(input, deadline, cancel.child_token())
+                    .await?
+            };
             ensure!(
                 batch.identity == *self.embedding.identity() && batch.vectors.len() == 1,
                 "semantic.embedding_identity_mismatch"

@@ -230,6 +230,7 @@ impl ApprovedToolContinuationService {
                 .and_then(|action| action.mcp_approval_binding_digest.clone());
             let outcome = match runtime
                 .execute_approved_tool_call(ApprovedToolContinuationInput {
+                    policy_decision: action.as_ref().and_then(|action| action.policy_decision.clone()),
                     web_approval_binding: action
                         .as_ref()
                         .and_then(|a| a.web_approval_binding.clone()),

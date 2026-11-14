@@ -2,7 +2,11 @@ use anyhow::Result;
 use async_trait::async_trait;
 use sqlx::Row;
 use uuid::Uuid;
-use zen_agent_domain::{BudgetChargeId, BudgetChargeRecord, BudgetUsageSnapshot};
+use zen_agent_domain::{
+    BudgetChargeId, BudgetChargeRecord, BudgetUsageSnapshot, ReserveUserTokensCommand,
+    ReserveUserTokensOutcome, SettleUserTokensCommand, SettleUserTokensOutcome,
+    UserDailyTokenUsage, UserId,
+};
 use zen_agent_ports::{BudgetLedgerPort, BudgetUsageQuery};
 
 use super::session_store::parse_timestamp;
@@ -10,6 +14,32 @@ use super::SqliteRuntimeStateStore;
 
 #[async_trait]
 impl BudgetLedgerPort for SqliteRuntimeStateStore {
+    async fn reserve_user_tokens(
+        &self,
+        cmd: ReserveUserTokensCommand,
+    ) -> Result<ReserveUserTokensOutcome> {
+        self.reserve_daily_tokens(cmd).await
+    }
+
+    async fn settle_user_tokens(
+        &self,
+        cmd: SettleUserTokensCommand,
+    ) -> Result<SettleUserTokensOutcome> {
+        self.settle_daily_tokens(cmd).await
+    }
+
+    async fn release_user_tokens(&self, attempt_id: &str, reason_code: &str) -> Result<()> {
+        self.release_daily_tokens(attempt_id, reason_code).await
+    }
+
+    async fn user_daily_token_usage(
+        &self,
+        user_id: &UserId,
+        date_utc: &str,
+    ) -> Result<UserDailyTokenUsage> {
+        self.daily_token_usage(user_id, date_utc).await
+    }
+
     async fn record_budget_charge(&self, charge: BudgetChargeRecord) -> Result<()> {
         sqlx::query(
             r#"

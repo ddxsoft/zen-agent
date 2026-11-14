@@ -1008,6 +1008,8 @@ async fn reconstructed_coordinator_with_real_sqlite_duplicate_start_never_activa
         tool_call_id: format!("call-{}", uuid::Uuid::new_v4()),
         origin: ExecutionOrigin::LocalInteractive,
         operator_routing_identity: "local-user".to_owned(),
+        approver_route: zen_agent_domain::ApproverRoute::SelfApproval,
+        target_project_id: None,
         tool_name: "native.shell.run".to_owned(),
         tool_descriptor_digest: zen_agent_domain::SecurityDigest::parse(format!(
             "sha256:{}",

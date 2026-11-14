@@ -11,7 +11,10 @@ mod hook;
 mod knowledge;
 pub mod team_auth;
 pub mod team_execution;
+pub mod team_tokens;
 pub mod team_iam;
+mod team_audit;
+mod team_approval_cards;
 pub mod team_resources;
 pub mod team_retrieval;
 pub mod workspace;
@@ -870,7 +873,7 @@ pub fn recurrence_upcoming_for_test(
     scheduler::recurrence::RecurrenceCalculator.upcoming(recurrence, timezone, after, limit)
 }
 pub use task::api::{
-    ApprovalExpirySweepResult, ApprovalResponseResult, ExpirePendingApprovalsInput,
+    ApprovalDecisionSummary, ApprovalExpirySweepResult, ApprovalResponseResult, ExpirePendingApprovalsInput,
     RespondApprovalOptions, SchedulerTickResult,
 };
 pub use task::snapshot::{

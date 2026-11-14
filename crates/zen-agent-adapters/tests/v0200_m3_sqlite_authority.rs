@@ -388,6 +388,8 @@ fn request_fixture(now: time::OffsetDateTime) -> ScopedApprovalRequestRecord {
         tool_call_id: format!("call-{call_identity}"),
         origin: ExecutionOrigin::LocalInteractive,
         operator_routing_identity: "local-user".to_owned(),
+        approver_route: zen_agent_domain::ApproverRoute::SelfApproval,
+        target_project_id: None,
         tool_name: "workspace.read".to_owned(),
         tool_descriptor_digest: security_digest('a'),
         risk_classes: [RiskClass::Read].into_iter().collect(),

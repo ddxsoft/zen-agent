@@ -11,6 +11,18 @@ use zen_agent_domain::{
 #[async_trait]
 pub trait EmbeddingPort: Send + Sync {
     fn identity(&self) -> &EmbeddingIdentity;
+    /// Trusted per-text bound, only for a metered single inference path.
+    fn metered_input_token_limit(&self) -> Option<u32> {
+        None
+    }
+    async fn embed_with_usage(
+        &self,
+        input: EmbeddingRequest,
+        deadline: Instant,
+        cancel: CancellationToken,
+    ) -> Result<(EmbeddingBatch, Option<u64>)> {
+        Ok((self.embed(input, deadline, cancel).await?, None))
+    }
     /// Terminal worker health; a busy worker can still be available.
     fn is_available(&self) -> bool {
         true

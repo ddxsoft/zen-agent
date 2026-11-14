@@ -51,8 +51,23 @@ const REVOKE: &str = "/zenagent.control.v1.TeamAuthControl/RevokeCurrentToken";
 const BRIDGE: &str = "/zenagent.control.v1.ChannelControl/ForwardFeishuCallback";
 const COOKIE: &str = "__Host-zen-login";
 
+/// Only a hash is retained by long-lived responses; never the bearer secret.
+#[derive(Clone)]
+pub(crate) struct TeamTokenHash(pub(crate) String);
+impl TeamTokenHash {
+    pub(crate) async fn require_current(&self, store: &SqliteRuntimeStateStore,
+        actor: &zen_agent_domain::ActorContext) -> Result<()> {
+        use zen_agent_ports::TeamLoginStorePort;
+        ensure!(store.token_user(&self.0, time::OffsetDateTime::now_utc().unix_timestamp()).await?
+            == Some(actor.user_id()), "team.auth.token_revoked");
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
 pub struct TeamIngress {
+    pub(crate) governance_app: Option<zen_agent_app::ZenAgentApp>,
+    pub(crate) team_audit: Option<Arc<SqliteRuntimeStateStore>>,
     auth: Option<Arc<TeamAuthService>>,
     data_ready: bool,
     verification_uri: String,
@@ -68,6 +83,10 @@ pub struct TeamIngress {
     )>,
 }
 impl TeamIngress {
+    pub fn with_governance_app(mut self, app: zen_agent_app::ZenAgentApp) -> Self {
+        self.governance_app = Some(app);
+        self
+    }
     pub fn new(
         auth: Arc<TeamAuthService>,
         public_origin: &str,
@@ -87,6 +106,8 @@ impl TeamIngress {
         let origin = url.origin().ascii_serialization();
         let authority = url[url::Position::BeforeHost..url::Position::AfterPort].to_owned();
         Ok(Self {
+            governance_app: None,
+            team_audit: None,
             auth: Some(auth),
             data_ready: false,
             verification_uri: format!("{origin}/auth/device"),
@@ -103,6 +124,7 @@ impl TeamIngress {
         runtime: Arc<SqliteRuntimeStateStore>,
         access: Arc<zen_agent_adapters::mobile_access::sqlite::SqliteAccessStore>,
     ) -> Self {
+        self.team_audit = Some(runtime.clone());
         self.resources = Some((runtime, access));
         self
     }
@@ -131,6 +153,7 @@ impl TeamIngress {
             )),
             crate::repository::origins_from_env()?,
         )?);
+        self.team_audit = Some(runtime.clone());
         self.workspace_files = Some(Arc::new(
             zen_agent_app::workspace::WorkspaceService::new(runtime, root)?
                 .with_file_limits(limits)?
@@ -157,6 +180,8 @@ impl TeamIngress {
     ) -> Result<Self> {
         if !team_mode(config)? {
             return Ok(Self {
+                governance_app: None,
+                team_audit: None,
                 auth: None,
                 data_ready: false,
                 verification_uri: String::new(),
@@ -505,6 +530,7 @@ fn poll_json(value: LoginPoll) -> Value {
 pub fn router(ingress: TeamIngress) -> Router {
     Router::new()
         .merge(crate::workspace_files::router())
+        .merge(crate::team_governance::router())
         .merge(crate::repository::router())
         .route("/auth/device/start", post(start))
         .route("/auth/device/poll", post(poll))
@@ -572,6 +598,8 @@ async fn http_authorize(
         } else if let (Some(auth), Some(token)) = (&ingress.auth, bearer(request.headers())) {
             match auth.authenticate(token, ExecutionOrigin::RemoteHttp).await {
                 Ok(actor) => {
+                    let token_hash = TeamTokenHash(zen_agent_app::team_auth::credential_hash(token));
+                    request.extensions_mut().insert(token_hash);
                     request.extensions_mut().insert(actor);
                     next.run(request).await
                 }

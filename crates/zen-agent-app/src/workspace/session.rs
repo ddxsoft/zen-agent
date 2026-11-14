@@ -84,7 +84,8 @@ fn is_link(meta: &std::fs::Metadata) -> bool {
 
 impl<S> WorkspaceService<S>
 where
-    S: TeamIdentityStorePort
+    S: zen_agent_ports::TeamAuditPort
+        + TeamIdentityStorePort
         + WorkspaceStorePort
         + SessionStorePort
         + RuntimeEventStorePort
@@ -107,7 +108,7 @@ where
         self.container_spec(&record)
     }
 
-    fn container_spec(&self, record: &SessionRecord) -> Result<SessionContainerSpec> {
+    pub(super) fn container_spec(&self, record: &SessionRecord) -> Result<SessionContainerSpec> {
         let root = &record.authorization_root;
         ensure!(
             root.is_absolute() && root.starts_with(&self.data_root),
@@ -211,179 +212,187 @@ where
         session: &SessionId,
         inputs: &[SessionInput],
     ) -> Result<()> {
-        let lock = session_lock(&self.data_root, session)?;
-        let _guard = lock.lock().await;
-        ensure!(
-            !self
-                .store
-                .session_workspace(&actor.user_id(), session)
-                .await?
-                .is_some_and(|s| s.state == "Cleaned"),
-            "session.workspace_cleaned"
-        );
-        let spec = self.authorized_container_spec(actor, session).await?;
-        let container = self
-            .session_containers
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("session.container_not_configured"))?;
-        ensure!(inputs.len() <= 100, "session.too_many_inputs");
-        let mut names = BTreeSet::new();
-        for input in inputs {
-            relative_file(input.target_path())?;
-            ensure!(
-                names.insert(input.target_path()),
-                "session.duplicate_input_target"
-            );
-        }
-        let mut state = self
-            .store
-            .session_workspace(&actor.user_id(), session)
-            .await?;
-        if state.is_none() {
-            let record = self
-                .store
-                .get_session_for_owner(&actor.user_id(), session)
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
-            let workspace = WorkspaceId(record.workspace_id);
-            let mut snapshots = Vec::new();
-            for input in inputs {
-                let (size, _) = self.resolve_input(actor, &workspace, input).await?;
-                snapshots.push(SessionInputSnapshot {
-                    input: input.clone(),
-                    size,
-                    copied: false,
-                });
-            }
-            self.store
-                .freeze_session_inputs(
-                    &actor.user_id(),
-                    session,
-                    &snapshots,
-                    self.file_limits.private_bytes,
-                )
-                .await?;
-            state = self
-                .store
-                .session_workspace(&actor.user_id(), session)
-                .await?;
-        }
-        let state = state.ok_or_else(|| anyhow::anyhow!("session.not_prepared"))?;
-        ensure!(state.state != "Cleaned", "session.workspace_cleaned");
-        ensure!(
-            inputs.is_empty() || inputs.iter().eq(state.inputs.iter().map(|s| &s.input)),
-            "session.inputs_already_frozen"
-        );
-        self.store
-            .reserve_session_container(&actor.user_id(), session)
-            .await?;
-        let result = async {
-            // Never copy into a workspace whose previous creation is ambiguous.
-            if state.state != "Ready" {
-                container.reconcile(&spec).await?;
-                container.stop(&spec).await?;
-            }
-            plain_directory(&spec.workspace_path, Path::new("files"))?;
-            plain_directory(&spec.workspace_path, Path::new("outputs"))?;
-            if state.state != "Ready" {
-                self.store
-                    .set_session_container_state(&actor.user_id(), session, "Preparing", false)
-                    .await?;
-                let record = self
-                    .store
-                    .get_session_for_owner(&actor.user_id(), session)
-                    .await?
-                    .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
-                let workspace = WorkspaceId(record.workspace_id);
-                for (index, snapshot) in state.inputs.iter().enumerate() {
-                    if snapshot.copied {
-                        continue;
-                    }
-                    let (_, bytes) = self
-                        .resolve_input(actor, &workspace, &snapshot.input)
-                        .await?;
-                    let relative = Path::new(snapshot.input.target_path());
-                    let parent = relative.parent().filter(|p| !p.as_os_str().is_empty());
-                    let files = spec.workspace_path.join("files");
-                    let dir = match parent {
-                        Some(p) => plain_directory(&files, p)?,
-                        None => files,
-                    };
-                    let destination = dir.join(
-                        relative
-                            .file_name()
-                            .ok_or_else(|| anyhow::anyhow!("session.invalid_input_path"))?,
+        let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "container.prepare")?;
+        event.session_id = Some(session.0.to_string());
+        crate::team_audit::observe(
+            self.store.as_ref(),
+            event,
+            Box::pin(async {
+                let lock = session_lock(&self.data_root, session)?;
+                let _guard = lock.lock().await;
+                ensure!(
+                    !self
+                        .store
+                        .session_workspace(&actor.user_id(), session)
+                        .await?
+                        .is_some_and(|s| s.state == "Cleaned"),
+                    "session.workspace_cleaned"
+                );
+                let spec = self.authorized_container_spec(actor, session).await?;
+                let container = self
+                    .session_containers
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("session.container_not_configured"))?;
+                ensure!(inputs.len() <= 100, "session.too_many_inputs");
+                let mut names = BTreeSet::new();
+                for input in inputs {
+                    relative_file(input.target_path())?;
+                    ensure!(
+                        names.insert(input.target_path()),
+                        "session.duplicate_input_target"
                     );
-                    // Install without overwriting. A crash between installation and its
-                    // copied marker is resumed only if the already-installed bytes match.
-                    if destination.try_exists()? {
-                        let meta = std::fs::symlink_metadata(&destination)?;
-                        ensure!(
-                            meta.is_file() && !is_link(&meta) && meta.len() == snapshot.size,
-                            "session.input_copy_changed"
-                        );
-                        ensure!(
-                            format!("{:x}", Sha256::digest(std::fs::read(&destination)?))
-                                == snapshot.input.sha256(),
-                            "session.input_copy_changed"
-                        );
-                    } else {
-                        let mut temporary = tempfile::NamedTempFile::new_in(&dir)?;
-                        use std::io::Write;
-                        temporary.write_all(&bytes)?;
-                        temporary.as_file().sync_all()?;
-                        temporary
-                            .persist_noclobber(&destination)
-                            .map_err(|e| e.error)?;
-                    }
-                    #[cfg(unix)]
-                    set_copy_permissions(&destination, false)?;
-                    self.store
-                        .mark_session_input_copied(&actor.user_id(), session, index)
-                        .await?;
                 }
-                if let Some(repositories) = &self.repositories {
-                    repositories
-                        .prepare_repository(
-                            actor,
+                let mut state = self
+                    .store
+                    .session_workspace(&actor.user_id(), session)
+                    .await?;
+                if state.is_none() {
+                    let record = self
+                        .store
+                        .get_session_for_owner(&actor.user_id(), session)
+                        .await?
+                        .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
+                    let workspace = WorkspaceId(record.workspace_id);
+                    let mut snapshots = Vec::new();
+                    for input in inputs {
+                        let (size, _) = self.resolve_input(actor, &workspace, input).await?;
+                        snapshots.push(SessionInputSnapshot {
+                            input: input.clone(),
+                            size,
+                            copied: false,
+                        });
+                    }
+                    self.store
+                        .freeze_session_inputs(
+                            &actor.user_id(),
                             session,
-                            &self.data_root.join("repository-jobs"),
+                            &snapshots,
                             self.file_limits.private_bytes,
                         )
                         .await?;
+                    state = self
+                        .store
+                        .session_workspace(&actor.user_id(), session)
+                        .await?;
                 }
-            }
-            // Docker's fixed UID must be able to use its private copied files.
-            #[cfg(unix)]
-            {
-                set_copy_permissions(&spec.workspace_path, true)?;
-                for name in ["files", "outputs"] {
-                    set_copy_permissions(&spec.workspace_path.join(name), true)?;
+                let state = state.ok_or_else(|| anyhow::anyhow!("session.not_prepared"))?;
+                ensure!(state.state != "Cleaned", "session.workspace_cleaned");
+                ensure!(
+                    inputs.is_empty() || inputs.iter().eq(state.inputs.iter().map(|s| &s.input)),
+                    "session.inputs_already_frozen"
+                );
+                self.store
+                    .reserve_session_container(&actor.user_id(), session)
+                    .await?;
+                let result = async {
+                    // Never copy into a workspace whose previous creation is ambiguous.
+                    if state.state != "Ready" {
+                        container.reconcile(&spec).await?;
+                        container.stop(&spec).await?;
+                    }
+                    plain_directory(&spec.workspace_path, Path::new("files"))?;
+                    plain_directory(&spec.workspace_path, Path::new("outputs"))?;
+                    if state.state != "Ready" {
+                        self.store
+                            .set_session_container_state(
+                                &actor.user_id(),
+                                session,
+                                "Preparing",
+                                false,
+                            )
+                            .await?;
+                        let record = self
+                            .store
+                            .get_session_for_owner(&actor.user_id(), session)
+                            .await?
+                            .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
+                        let workspace = WorkspaceId(record.workspace_id);
+                        for (index, snapshot) in state.inputs.iter().enumerate() {
+                            if snapshot.copied {
+                                continue;
+                            }
+                            let (_, bytes) = self
+                                .resolve_input(actor, &workspace, &snapshot.input)
+                                .await?;
+                            let relative = Path::new(snapshot.input.target_path());
+                            let parent = relative.parent().filter(|p| !p.as_os_str().is_empty());
+                            let files = spec.workspace_path.join("files");
+                            let dir = match parent {
+                                Some(p) => plain_directory(&files, p)?,
+                                None => files,
+                            };
+                            let destination =
+                                dir.join(relative.file_name().ok_or_else(|| {
+                                    anyhow::anyhow!("session.invalid_input_path")
+                                })?);
+                            // Install without overwriting. A crash between installation and its
+                            // copied marker is resumed only if the already-installed bytes match.
+                            if destination.try_exists()? {
+                                let meta = std::fs::symlink_metadata(&destination)?;
+                                ensure!(
+                                    meta.is_file()
+                                        && !is_link(&meta)
+                                        && meta.len() == snapshot.size,
+                                    "session.input_copy_changed"
+                                );
+                                ensure!(
+                                    format!("{:x}", Sha256::digest(std::fs::read(&destination)?))
+                                        == snapshot.input.sha256(),
+                                    "session.input_copy_changed"
+                                );
+                            } else {
+                                let mut temporary = tempfile::NamedTempFile::new_in(&dir)?;
+                                use std::io::Write;
+                                temporary.write_all(&bytes)?;
+                                temporary.as_file().sync_all()?;
+                                temporary
+                                    .persist_noclobber(&destination)
+                                    .map_err(|e| e.error)?;
+                            }
+                            #[cfg(unix)]
+                            set_copy_permissions(&destination, false)?;
+                            self.store
+                                .mark_session_input_copied(&actor.user_id(), session, index)
+                                .await?;
+                        }
+                        if let Some(repositories) = &self.repositories {
+                            repositories
+                                .prepare_repository(
+                                    actor,
+                                    session,
+                                    &self.data_root.join("repository-jobs"),
+                                    self.file_limits.private_bytes,
+                                )
+                                .await?;
+                        }
+                    }
+                    // Docker's fixed UID must be able to use its private copied files.
+                    #[cfg(unix)]
+                    {
+                        set_copy_permissions(&spec.workspace_path, true)?;
+                        for name in ["files", "outputs"] {
+                            set_copy_permissions(&spec.workspace_path.join(name), true)?;
+                        }
+                    }
+                    self.authorized_container_spec(actor, session).await?;
+                    container.ensure_running(&spec).await?;
+                    self.store
+                        .set_session_container_state(&actor.user_id(), session, "Ready", false)
+                        .await?;
+                    self.store
+                        .touch_session_container(
+                            &actor.user_id(),
+                            session,
+                            OffsetDateTime::now_utc().unix_timestamp(),
+                        )
+                        .await?;
+                    Ok(())
                 }
-            }
-            self.authorized_container_spec(actor, session).await?;
-            container.ensure_running(&spec).await?;
-            self.store
-                .set_session_container_state(&actor.user_id(), session, "Ready", false)
-                .await?;
-            self.store
-                .touch_session_container(
-                    &actor.user_id(),
-                    session,
-                    OffsetDateTime::now_utc().unix_timestamp(),
-                )
-                .await?;
-            Ok(())
-        }
-        .await;
-        if result.is_err() {
-            // An ambiguous/unknown Docker object keeps its capacity reservation.
-            let safely_stopped = container.stop(&spec).await.is_ok();
-            self.store
-                .set_session_container_state(&actor.user_id(), session, "Failed", safely_stopped)
-                .await?;
-        }
-        result
+                .await;
+                self.finish_session_operation(&spec, result).await
+            }),
+        )
+        .await
     }
 
     pub async fn stop_session_container(
@@ -391,22 +400,47 @@ where
         actor: &ActorContext,
         session: &SessionId,
     ) -> Result<()> {
-        let lock = session_lock(&self.data_root, session)?;
-        let _guard = lock.lock().await;
-        let spec = self.authorized_container_spec(actor, session).await?;
-        self.session_containers
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("session.container_not_configured"))?
-            .stop(&spec)
-            .await?;
-        let state = self
-            .store
-            .session_workspace(&actor.user_id(), session)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("session.not_prepared"))?;
-        self.store
-            .set_session_container_state(&actor.user_id(), session, &state.state, true)
-            .await
+        let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "container.stop")?;
+        event.session_id = Some(session.0.to_string());
+        crate::team_audit::observe(
+            self.store.as_ref(),
+            event,
+            Box::pin(async {
+                let lock = session_lock(&self.data_root, session)?;
+                let _guard = lock.lock().await;
+                let spec = self.authorized_container_spec(actor, session).await?;
+                let container = self
+                    .session_containers
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("session.container_not_configured"))?;
+                if let Err(error) = container.stop(&spec).await {
+                    self.store
+                        .record_session_storage(
+                            &actor.user_id(),
+                            session,
+                            None,
+                            self.file_limits.private_bytes,
+                        )
+                        .await?;
+                    self.store
+                        .set_session_needs_attention(&actor.user_id(), session)
+                        .await?;
+                    return Err(error);
+                }
+                let state = self
+                    .store
+                    .session_workspace(&actor.user_id(), session)
+                    .await?
+                    .ok_or_else(|| anyhow::anyhow!("session.not_prepared"))?;
+                self.store
+                    .set_session_container_state(&actor.user_id(), session, &state.state, true)
+                    .await?;
+                // Stop/cleanup remains available even if usage is over quota.
+                let _ = self.measure_session_storage(&spec).await?;
+                Ok(())
+            }),
+        )
+        .await
     }
 
     /// Called by the existing service maintenance loop; `now` makes retention
@@ -417,60 +451,108 @@ where
             .session_containers
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("session.container_not_configured"))?;
-        for item in self.store.session_workspace_maintenance().await? {
-            if item.busy || now.saturating_sub(item.last_activity) < 30 * 60 {
-                continue;
-            }
-            let lock = session_lock(&self.data_root, &item.session_id)?;
-            let Ok(_guard) = lock.try_lock() else {
-                continue;
-            };
-            let Some(state) = self
-                .store
-                .session_workspace(&item.owner_id, &item.session_id)
-                .await?
-            else {
-                continue;
-            };
-            if now.saturating_sub(state.last_activity) < 30 * 60 {
-                continue;
-            }
-            let Some(session) = self
-                .store
-                .get_session_for_owner(&item.owner_id, &item.session_id)
-                .await?
-            else {
-                continue;
-            };
-            let spec = self.container_spec(&session)?;
-            if container.stop(&spec).await.is_err() {
+        let mut after = String::new();
+        loop {
+            let page = self.store.session_workspace_maintenance(&after).await?;
+            let count = page.len();
+            for item in page {
+                after = item.session_id.0.to_string();
+                if item.busy || now.saturating_sub(item.last_activity) < 30 * 60 {
+                    continue;
+                }
+                let lock = session_lock(&self.data_root, &item.session_id)?;
+                let Ok(_guard) = lock.try_lock() else {
+                    continue;
+                };
+                let Some(state) = self
+                    .store
+                    .session_workspace(&item.owner_id, &item.session_id)
+                    .await?
+                else {
+                    continue;
+                };
+                if now.saturating_sub(state.last_activity) < 30 * 60 {
+                    continue;
+                }
+                let Some(session) = self
+                    .store
+                    .get_session_for_owner(&item.owner_id, &item.session_id)
+                    .await?
+                else {
+                    continue;
+                };
+                let spec = self.container_spec(&session)?;
+                let mut stop_audit =
+                    zen_agent_domain::TeamAuditEvent::new(None, "container.retention_stop")?;
+                stop_audit.on_behalf_of_user_id = Some(item.owner_id.0.to_string());
+                stop_audit.session_id = Some(item.session_id.0.to_string());
+                stop_audit.workspace_id = Some(session.workspace_id.clone());
+                if crate::team_audit::observe(
+                    self.store.as_ref(),
+                    stop_audit,
+                    Box::pin(container.stop(&spec)),
+                )
+                .await
+                .is_err()
+                {
+                    self.store
+                        .set_session_needs_attention(&item.owner_id, &item.session_id)
+                        .await?;
+                    continue;
+                }
                 self.store
-                    .set_session_needs_attention(&item.owner_id, &item.session_id)
+                    .set_session_container_state(
+                        &item.owner_id,
+                        &item.session_id,
+                        &state.state,
+                        true,
+                    )
                     .await?;
-                continue;
-            }
-            self.store
-                .set_session_container_state(&item.owner_id, &item.session_id, &state.state, true)
-                .await?;
-            if now.saturating_sub(state.last_activity) < 7 * 86400 {
-                continue;
-            }
-            // A failed/partial preparation cannot prove that user content is absent.
-            if state.state != "Ready"
-                // Preserve every repository in the first release. This also
-                // protects untracked, dirty and unpushed data without trusting
-                // mutable Git config during host cleanup.
-                || session.repository_binding_id.is_some()
-                || clean_workspace(&spec.workspace_path, &state.inputs).is_err()
-            {
+                // Stopping remains available; fresh protection below gates cleanup.
+                let _ = self.measure_session_storage(&spec).await?;
+                if now.saturating_sub(state.last_activity) < 7 * 86400 {
+                    continue;
+                }
+                // Metering may have just made the snapshot uncertain. Re-read its
+                // protection and current authority before any filesystem removal.
+                if self
+                    .store
+                    .session_workspace(&item.owner_id, &item.session_id)
+                    .await?
+                    .is_none_or(|current| current.needs_attention)
+                    || self
+                        .store
+                        .get_session_for_owner(&item.owner_id, &item.session_id)
+                        .await?
+                        .is_none()
+                {
+                    continue;
+                }
+                let mut cleanup_audit =
+                    zen_agent_domain::TeamAuditEvent::new(None, "container.cleanup")?;
+                cleanup_audit.on_behalf_of_user_id = Some(item.owner_id.0.to_string());
+                cleanup_audit.session_id = Some(item.session_id.0.to_string());
+                cleanup_audit.workspace_id = Some(session.workspace_id.clone());
+                // A failed/partial preparation cannot prove that user content is absent.
+                if state.state != "Ready"
+                    // Preserve every repository in the first release. This also
+                    // protects untracked, dirty and unpushed data without trusting
+                    // mutable Git config during host cleanup.
+                    || session.repository_binding_id.is_some()
+                    || crate::team_audit::observe(self.store.as_ref(),cleanup_audit,Box::pin(async {clean_workspace(&spec.workspace_path, &state.inputs)})).await.is_err()
+                {
+                    self.store
+                        .set_session_needs_attention(&item.owner_id, &item.session_id)
+                        .await?;
+                    continue;
+                }
                 self.store
-                    .set_session_needs_attention(&item.owner_id, &item.session_id)
+                    .set_session_container_state(&item.owner_id, &item.session_id, "Cleaned", true)
                     .await?;
-                continue;
             }
-            self.store
-                .set_session_container_state(&item.owner_id, &item.session_id, "Cleaned", true)
-                .await?;
+            if count < 100 {
+                break;
+            }
         }
         Ok(())
     }
@@ -478,75 +560,96 @@ where
     /// Startup visits only persisted, owned Sessions. It never adopts or removes
     /// arbitrary containers discovered on the daemon.
     pub async fn reconcile_session_containers(&self) -> Result<()> {
-        self.reconcile_repository_candidates().await?;
-        if let Some(repositories) = &self.repositories {
-            repositories
-                .reconcile_preparations(&self.data_root.join("repository-jobs"))
-                .await?;
-        }
-        let container = self
-            .session_containers
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("session.container_not_configured"))?;
-        for item in self.store.session_workspace_maintenance().await? {
-            let Some(session) = self
-                .store
-                .get_session_for_owner(&item.owner_id, &item.session_id)
-                .await?
-            else {
-                continue;
-            };
-            let spec = self.container_spec(&session)?;
-            match container.reconcile(&spec).await {
-                Ok(zen_agent_ports::SessionContainerObservation::Running) => {
-                    if self
-                        .store
-                        .reserve_session_container(&item.owner_id, &item.session_id)
-                        .await
-                        .is_err()
-                    {
-                        container.stop(&spec).await?;
-                        self.store
-                            .set_session_container_state(
-                                &item.owner_id,
-                                &item.session_id,
-                                "Failed",
-                                true,
-                            )
-                            .await?;
+        let event = zen_agent_domain::TeamAuditEvent::new(None, "container.reconcile")?;
+        crate::team_audit::observe(
+            self.store.as_ref(),
+            event,
+            Box::pin(async {
+                self.reconcile_repository_candidates().await?;
+                if let Some(repositories) = &self.repositories {
+                    repositories
+                        .reconcile_preparations(&self.data_root.join("repository-jobs"))
+                        .await?;
+                }
+                let container = self
+                    .session_containers
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("session.container_not_configured"))?;
+                let mut after = String::new();
+                loop {
+                    let page = self.store.session_workspace_maintenance(&after).await?;
+                    let count = page.len();
+                    for item in page {
+                        after = item.session_id.0.to_string();
+                        let Some(session) = self
+                            .store
+                            .get_session_for_owner(&item.owner_id, &item.session_id)
+                            .await?
+                        else {
+                            continue;
+                        };
+                        let spec = self.container_spec(&session)?;
+                        if !self.measure_session_storage(&spec).await? {
+                            self.stop_failed_storage_session(&spec).await?;
+                            continue;
+                        }
+                        match container.reconcile(&spec).await {
+                            Ok(zen_agent_ports::SessionContainerObservation::Running) => {
+                                if self
+                                    .store
+                                    .reserve_session_container(&item.owner_id, &item.session_id)
+                                    .await
+                                    .is_err()
+                                {
+                                    container.stop(&spec).await?;
+                                    self.store
+                                        .set_session_container_state(
+                                            &item.owner_id,
+                                            &item.session_id,
+                                            "Failed",
+                                            true,
+                                        )
+                                        .await?;
+                                }
+                            }
+                            Ok(_) => {
+                                let state = self
+                                    .store
+                                    .session_workspace(&item.owner_id, &item.session_id)
+                                    .await?
+                                    .ok_or_else(|| anyhow::anyhow!("session.not_prepared"))?;
+                                self.store
+                                    .set_session_container_state(
+                                        &item.owner_id,
+                                        &item.session_id,
+                                        &state.state,
+                                        true,
+                                    )
+                                    .await?;
+                            }
+                            Err(_) => {
+                                self.store
+                                    .set_session_container_state(
+                                        &item.owner_id,
+                                        &item.session_id,
+                                        "Failed",
+                                        false,
+                                    )
+                                    .await?;
+                                self.store
+                                    .set_session_needs_attention(&item.owner_id, &item.session_id)
+                                    .await?;
+                            }
+                        }
+                    }
+                    if count < 100 {
+                        break;
                     }
                 }
-                Ok(_) => {
-                    let state = self
-                        .store
-                        .session_workspace(&item.owner_id, &item.session_id)
-                        .await?
-                        .ok_or_else(|| anyhow::anyhow!("session.not_prepared"))?;
-                    self.store
-                        .set_session_container_state(
-                            &item.owner_id,
-                            &item.session_id,
-                            &state.state,
-                            true,
-                        )
-                        .await?;
-                }
-                Err(_) => {
-                    self.store
-                        .set_session_container_state(
-                            &item.owner_id,
-                            &item.session_id,
-                            "Failed",
-                            false,
-                        )
-                        .await?;
-                    self.store
-                        .set_session_needs_attention(&item.owner_id, &item.session_id)
-                        .await?;
-                }
-            }
-        }
-        Ok(())
+                Ok(())
+            }),
+        )
+        .await
     }
 }
 

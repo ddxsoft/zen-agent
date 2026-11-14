@@ -21,6 +21,12 @@ pub struct ZenAgentApp {
 }
 
 impl ZenAgentApp {
+    pub async fn maintain_approval_cards(&self, now: time::OffsetDateTime) -> anyhow::Result<()> {
+        if let Some(cards) = &self.architecture.options().approval_cards {
+            cards.maintain(now).await?;
+        }
+        Ok(())
+    }
     pub async fn close_mcp_process_sessions(&self) -> anyhow::Result<()> {
         if let Some(bridge) = &self.architecture.options().sandbox_process_bridge {
             bridge.shutdown_mcp_sessions().await?;

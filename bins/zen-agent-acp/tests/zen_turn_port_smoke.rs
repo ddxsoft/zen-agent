@@ -42,6 +42,7 @@ async fn correlated_approval_maps_unreachable_without_leaking_inputs() {
     let client = ZenGrpcTurnClient::new("http://127.0.0.1:1");
     let error = client
         .respond_approval(ApprovalDecisionInput {
+            approval_scope: zen_agent_client::ApprovalScopeSnapshot::Once,
             approval_request_id: "secret-approval".into(),
             zen_session_id: "secret-session".into(),
             turn_id: "secret-turn".into(),

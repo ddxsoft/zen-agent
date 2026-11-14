@@ -31,13 +31,14 @@ use crate::session::{
         frontier_commit::{FrontierCommitAttempt, FrontierConflictRecomputeStep},
         replay::SessionPromptContext,
         replay_projection::{ReplayProjectionDecodeStatus, ReplayProjectionPayload},
-        semantic_fold::{execute_semantic_fold, SemanticAttemptRegistry},
+        semantic_fold::{execute_semantic_fold_with_owner, SemanticAttemptRegistry},
         submit_prompt::PromptAssemblyTrace,
     },
 };
 
 #[derive(Clone)]
 pub(crate) struct SemanticFoldRuntimeDependencies {
+    pub token_owner: Option<zen_agent_domain::UserId>,
     pub config: SemanticFoldRuntimeConfig,
     pub renderer: Option<std::sync::Arc<dyn SemanticRendererPort>>,
     pub provider_cost_estimator: Option<crate::app::core_types::ProviderCostEstimator>,
@@ -114,6 +115,15 @@ impl RuntimeArchitecture {
         &self,
         snapshot: &mut PromptContextSnapshot,
     ) -> Result<()> {
+        let token_owner = if let Some(invocation) =
+            snapshot.session_prompt_context.frontier_invocation.as_ref()
+        {
+            self.get_session_record(&invocation.session_id)
+                .await?
+                .map(|s| s.owner_id)
+        } else {
+            None
+        };
         apply_frontier_rollout_to_messages(
             &mut snapshot.messages,
             &mut snapshot.prompt_trace,
@@ -123,6 +133,7 @@ impl RuntimeArchitecture {
             &self.options().context_budget_policy,
             self.context_projection_store(),
             &SemanticFoldRuntimeDependencies {
+                token_owner,
                 config: self.options().semantic_fold_runtime_config.clone(),
                 renderer: self.options().semantic_renderer.clone(),
                 provider_cost_estimator: self.options().provider_cost_estimator.clone(),
@@ -246,7 +257,7 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
             .as_ref()
             .ok_or_else(|| anyhow!("semantic rebuild context missing for candidate"))?;
         let mut registry = SemanticAttemptRegistry::default();
-        let execution = execute_semantic_fold(
+        let execution = execute_semantic_fold_with_owner(
             &semantic.config,
             semantic.renderer.as_deref(),
             store,
@@ -257,6 +268,7 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
             deterministic,
             &plan.fact_seeds,
             &mut registry,
+            semantic.token_owner,
         )
         .await?;
         trace.semantic_fold_attempt_state = execution.attempt_state.as_str().to_owned();

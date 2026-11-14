@@ -13,6 +13,32 @@ use super::SqliteRuntimeStateStore;
 
 #[async_trait]
 impl TeamIdentityStorePort for SqliteRuntimeStateStore {
+    async fn apply_team_governance(&self, actor: &zen_agent_domain::ActorContext,
+        change: &zen_agent_ports::TeamGovernanceChange) -> Result<()> {
+        super::team_governance::apply(self, actor, change).await
+    }
+    async fn pending_team_stops(&self, limit: usize) -> Result<Vec<zen_agent_ports::TeamStopRequest>> {
+        super::team_governance::pending(self, limit).await
+    }
+    async fn finish_team_stop(&self, request: &zen_agent_ports::TeamStopRequest, stopped: bool) -> Result<()> {
+        super::team_governance::finish(self, request, stopped).await
+    }
+    async fn user_quotas(&self, actor: &zen_agent_domain::ActorContext, user: &UserId,
+        platform_limit: u64) -> Result<zen_agent_domain::TeamUserQuotas> {
+        super::team_quotas::user(self, actor, user, None, platform_limit).await
+    }
+    async fn set_user_quotas(&self, actor: &zen_agent_domain::ActorContext, user: &UserId,
+        patch: &zen_agent_domain::TeamUserQuotaPatch, platform_limit: u64) -> Result<zen_agent_domain::TeamUserQuotas> {
+        super::team_quotas::user(self, actor, user, Some(patch), platform_limit).await
+    }
+    async fn project_quotas(&self, actor: &zen_agent_domain::ActorContext, project: &ProjectId,
+        platform_limit: u64) -> Result<zen_agent_domain::TeamProjectQuotas> {
+        super::team_quotas::project(self, actor, project, None, platform_limit).await
+    }
+    async fn set_project_quotas(&self, actor: &zen_agent_domain::ActorContext, project: &ProjectId,
+        patch: &zen_agent_domain::TeamProjectQuotaPatch, platform_limit: u64) -> Result<zen_agent_domain::TeamProjectQuotas> {
+        super::team_quotas::project(self, actor, project, Some(patch), platform_limit).await
+    }
     async fn create_user(&self, user: &TeamUser) -> Result<TeamUser> {
         let now = now_rfc3339()?;
         sqlx::query(
@@ -48,6 +74,29 @@ impl TeamIdentityStorePort for SqliteRuntimeStateStore {
         .fetch_all(&self.pool)
         .await?;
         rows.iter().map(map_user_row).collect()
+    }
+
+    async fn list_enabled_project_maintainers(&self, project_id: &ProjectId) -> Result<Vec<TeamUser>> {
+        let rows = sqlx::query(
+            "SELECT u.user_id,u.display_name,u.org_role,u.enabled FROM team_users u \
+             JOIN team_project_members m ON m.user_id=u.user_id \
+             JOIN team_projects p ON p.project_id=m.project_id \
+             WHERE p.project_id=? AND p.enabled=1 AND m.project_role='maintainer' AND u.enabled=1 \
+             ORDER BY u.user_id",
+        ).bind(project_id.0.to_string()).fetch_all(&self.pool).await?;
+        rows.iter().map(map_user_row).collect()
+    }
+
+    async fn list_provider_identities(&self, user_id: &UserId) -> Result<Vec<zen_agent_ports::TeamProviderIdentity>> {
+        let rows = sqlx::query(
+            "SELECT i.provider,i.external_user_id FROM team_user_identities i \
+             JOIN team_users u ON u.user_id=i.user_id \
+             WHERE i.user_id=? AND u.enabled=1 ORDER BY i.provider,i.external_user_id",
+        ).bind(user_id.0.to_string()).fetch_all(&self.pool).await?;
+        rows.into_iter().map(|row| Ok(zen_agent_ports::TeamProviderIdentity {
+            provider: row.try_get("provider")?,
+            external_user_id: row.try_get("external_user_id")?,
+        })).collect()
     }
 
     async fn find_user_by_identity(

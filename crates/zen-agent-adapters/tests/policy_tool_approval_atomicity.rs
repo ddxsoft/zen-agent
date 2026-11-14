@@ -125,6 +125,8 @@ fn scoped_request_fixture(
         tool_call_id: uuid::Uuid::new_v4().to_string(),
         origin: ExecutionOrigin::LocalInteractive,
         operator_routing_identity: "local-user".to_owned(),
+        approver_route: zen_agent_domain::ApproverRoute::SelfApproval,
+        target_project_id: None,
         tool_name: tool_name.to_owned(),
         tool_descriptor_digest: security_digest('a'),
         risk_classes,
@@ -176,6 +178,7 @@ fn policy_fixture(
         provider_tool_call_id: Some(request.tool_call_id.clone()),
         web_binding_json: None,
         mcp_binding_json: None,
+        policy_decision: None,
         mcp_approval_binding_digest: None,
     };
     (request, binding)

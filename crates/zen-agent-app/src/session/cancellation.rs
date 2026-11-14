@@ -438,6 +438,15 @@ impl TurnCancellationRegistry {
                 registry: self.clone(),
             }))
     }
+    pub(crate) fn governance_cancel_input(&self, session_id: &str) -> Option<CancelTurnInput> {
+        let state = self.state.lock().unwrap();
+        let key = state.active_by_session.get(session_id)?;
+        Some(CancelTurnInput {
+            session_id: key.session_id.clone(), turn_id: key.turn_id.clone(),
+            reason: "team.authority_revoked".into(),
+            request_id: format!("team-revoke-{}", key.turn_id),
+        })
+    }
     pub(crate) fn request_cancel(&self, input: CancelTurnInput) -> Result<CancelRegistration> {
         if input.request_id.is_empty() {
             return Err(anyhow!("session.cancel_turn.request_id_required"));

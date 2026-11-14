@@ -43,6 +43,13 @@ struct ApprovalGrpcService {
 
 #[tonic::async_trait]
 impl ApprovalControl for ApprovalGrpcService {
+    async fn get_approval_decision_summary(
+        &self,
+        _: tonic::Request<zen_agent_proto::control::GetApprovalDecisionSummaryRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::GetApprovalDecisionSummaryReply>, tonic::Status> {
+        Err(tonic::Status::unimplemented("not used by owner approval fixture"))
+    }
+
     async fn respond_approval(
         &self,
         request: Request<RespondApprovalRequest>,

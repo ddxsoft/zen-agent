@@ -378,7 +378,7 @@ impl ToolService {
         turn_context: Option<TurnExecutionContext>,
         session: zen_agent_domain::SessionRecord,
         executing_task: zen_agent_domain::TaskRecord,
-        tool_prompt: ParsedToolPrompt,
+        mut tool_prompt: ParsedToolPrompt,
         sequence_start: i64,
         completion_mode: String,
         approval_source: zen_agent_domain::ApprovalSource,
@@ -476,6 +476,16 @@ impl ToolService {
             tool_prompt.requested_tool_name.clone(),
             1,
         );
+        if let Some(tool) = registered_tool.as_ref() {
+            policy_request = policy_request.with_registered_tool(tool);
+            if tool.effective_risk_class() == Some(zen_agent_domain::ToolRiskClass::ExecuteProcess)
+                && self.session_workspace.is_some()
+            {
+                // Missing or invalid configuration stays None and the team
+                // evaluator denies it; approval cannot repair a missing binding.
+                policy_request.execution_config_digest = self.session_program_binding(&session, tool).await.ok();
+            }
+        }
         if let Some(tool) = registered_tool
             .as_ref()
             .filter(|tool| tool.source == ToolSource::Mcp)
@@ -489,7 +499,7 @@ impl ToolService {
                 .to_owned(),
             );
             if tool.permission_level != ToolPermissionLevel::Read {
-                let (verified, reason) = self
+                let (verified, reason, grant_risk) = self
                     .resolve_mcp_mutation_grant(
                         &tool_prompt.requested_tool_name,
                         &tool_prompt.input_json,
@@ -497,12 +507,15 @@ impl ToolService {
                     .await?;
                 policy_request.mcp_grant_verified = verified;
                 policy_request.mcp_grant_reason = reason;
+                if matches!(grant_risk, Some(McpToolRiskClass::VcsMutation | McpToolRiskClass::WriteExternal)) {
+                    policy_request.risk_class = policy_request.risk_class.map(|risk| risk.max(zen_agent_domain::ToolRiskClass::ExternalMutation));
+                }
             }
         } else if tool_prompt.requested_tool_name.starts_with("mcp.") {
             // Stdio MCP stays out of the catalog projection. Still classify the
             // stored grant so expiry is distinct, and keep a verified grant from
             // becoming execution authority without a contextful process session.
-            let (verified, reason) = self
+            let (verified, reason, _) = self
                 .resolve_mcp_mutation_grant(
                     &tool_prompt.requested_tool_name,
                     &tool_prompt.input_json,
@@ -545,6 +558,7 @@ impl ToolService {
                 .await?
         };
         if self.session_workspace.is_some()
+            && policy_decision.policy_revision.is_none()
             && !matches!(policy_decision.outcome, PolicyDecisionOutcome::Deny)
             && registered_tool.as_ref().is_some_and(|tool| {
                 matches!(
@@ -575,6 +589,8 @@ impl ToolService {
                 &mut next_sequence_no,
                 RuntimeEventKind::PolicyDecisionRecorded,
                 serde_json::to_string(&PolicyDecisionRecordedPayload {
+                    actor_user_id: turn_context.as_ref().and_then(TurnExecutionContext::actor).map(|a|a.user_id().0.to_string()),
+                    origin: turn_context.as_ref().and_then(TurnExecutionContext::actor).map(|a|a.origin()),
                     task_id: executing_task.task_id.0.to_string(),
                     tool_name: tool_prompt.requested_tool_name.clone(),
                     outcome: match policy_decision.outcome {
@@ -583,6 +599,9 @@ impl ToolService {
                         PolicyDecisionOutcome::Deny => "DENY".to_owned(),
                     },
                     reason: policy_decision.reason.clone(),
+                    risk_class: policy_decision.risk_class,
+                    approval_mode: policy_decision.approval_mode,
+                    policy_revision: policy_decision.policy_revision.clone(),
                     tool_category: tool_metadata.category.clone(),
                     tool_scope: tool_metadata.scope.clone(),
                     tool_permission_level: tool_metadata.permission_level.clone(),
@@ -746,6 +765,7 @@ impl ToolService {
                                 RegisteredToolCallAppOutcome::WaitingApproval(approval),
                             ))
                         }
+                        _ => Err(anyhow!("approval.scoped_remembered_authority_forbidden")),
                     }
                 }
             };
@@ -793,6 +813,7 @@ impl ToolService {
                                 RegisteredToolCallAppOutcome::WaitingApproval(approval),
                             ))
                         }
+                        _ => Err(anyhow!("approval.scoped_remembered_authority_forbidden")),
                     }
                 }
             };
@@ -830,11 +851,6 @@ impl ToolService {
                     )
                     .await?;
             }
-            if self.session_workspace.is_some()
-                && super::container_dispatcher::session_tools::is_local_program(_tool_spec)
-            {
-                approval_input_json=serde_json::json!({"__zen_session_binding":self.session_program_binding(&session,_tool_spec).await?,"arguments":serde_json::from_str::<serde_json::Value>(&tool_prompt.input_json)?}).to_string();
-            }
             let mut mcp_approval_binding_digest = None;
             let mut mcp_preview_summary_json = None;
             let mut mcp_input_digest = None;
@@ -850,6 +866,11 @@ impl ToolService {
                 mcp_preview_summary_json = Some(metadata.preview_summary_json);
                 mcp_input_digest = Some(metadata.input_digest);
                 mcp_approval_expires_at = Some(metadata.expires_at);
+            }
+            if self.session_workspace.is_some()
+                && super::container_dispatcher::session_tools::is_local_program(_tool_spec)
+            {
+                approval_input_json=serde_json::json!({"__zen_session_binding":self.session_program_binding(&session,_tool_spec).await?,"arguments":serde_json::from_str::<serde_json::Value>(&approval_input_json)?}).to_string();
             }
             let web_approval_binding = if matches!(
                 tool_prompt.requested_tool_name.as_str(),
@@ -896,17 +917,18 @@ impl ToolService {
             } else {
                 None
             };
+            let mut approval_ingress = crate::session::api::TrustedIngressContext::from_session_restriction(
+                self.deps.sessions.session_authority_restriction(&session.session_id).await?,
+            );
+            if let Some(actor) = turn_context.as_ref().and_then(TurnExecutionContext::actor) {
+                approval_ingress = approval_ingress.with_actor(actor.clone())?;
+            }
             return match self
                 .deps
                 .approvals
                 .request_policy_tool_approval(PolicyToolApprovalRequest {
                     web_approval_binding,
-                    ingress: crate::session::api::TrustedIngressContext::from_session_restriction(
-                        self.deps
-                            .sessions
-                            .session_authority_restriction(&session.session_id)
-                            .await?,
-                    ),
+                    ingress: approval_ingress,
                     session: session.clone(),
                     task: executing_task.clone(),
                     tool_name: tool_prompt.requested_tool_name.clone(),
@@ -928,9 +950,37 @@ impl ToolService {
                         RegisteredToolCallAppOutcome::WaitingApproval(approval),
                     ))
                 }
+                PolicyToolApprovalOutcome::Authorized { binding, request_id, tool_call_id, next_sequence_no } => {
+                    let outcome = self.execute_approved(ApprovedToolContinuationInput {
+                        policy_decision: binding.policy_decision,
+                        web_approval_binding: None,
+                        turn_context: turn_context.ok_or_else(|| anyhow!("team.execution.denied"))?,
+                        approval_request_id: Some(request_id),
+                        session,
+                        task: executing_task,
+                        tool_name: tool_prompt.requested_tool_name,
+                        input_json: binding.input_json,
+                        provider_tool_call_id: Some(tool_call_id),
+                        sandbox_profile_name: binding.sandbox_profile_name,
+                        estimated_tool_units: binding.estimated_tool_units,
+                        sequence_start: next_sequence_no,
+                        mcp_approval_binding_digest: binding.mcp_approval_binding_digest,
+                        scoped_process_continuation: None,
+                    }).await?;
+                    Ok(self.tool_execution_result_to_call_outcome(outcome))
+                }
             };
         }
 
+        if self.session_workspace.is_some()
+            && tool_prompt.requested_tool_name == "workspace.save_artifact"
+            && policy_decision.policy_revision.is_some()
+        {
+            tool_prompt.input_json = self.freeze_workspace_approval(
+                &session, &executing_task, &tool_prompt.requested_tool_name,
+                &tool_prompt.input_json, turn_context.as_ref(),
+            ).await?;
+        }
         let outcome = self
             .execute_allowed_tool_request(
                 turn_context,
@@ -1045,9 +1095,9 @@ impl ToolService {
         &self,
         normalized_tool_name: &str,
         input_json: &str,
-    ) -> Result<(bool, Option<String>)> {
+    ) -> Result<(bool, Option<String>, Option<McpToolRiskClass>)> {
         let Some(store) = self.deps.mcp_tool_grants.as_deref() else {
-            return Ok((false, Some("mcp.tool.grant_missing".to_owned())));
+            return Ok((false, Some("mcp.tool.grant_missing".to_owned()), None));
         };
         let (server_id, _) = parse_normalized_mcp_tool_name(normalized_tool_name)?;
         let server_id = McpServerId::new(server_id)?;
@@ -1055,7 +1105,7 @@ impl ToolService {
             .get_mcp_tool_grant(&server_id, normalized_tool_name)
             .await?
         else {
-            return Ok((false, Some("mcp.tool.grant_missing".to_owned())));
+            return Ok((false, Some("mcp.tool.grant_missing".to_owned()), None));
         };
         if !matches!(
             grant.risk_class(),
@@ -1066,22 +1116,22 @@ impl ToolService {
             || grant.workspace_scope().is_none()
             || grant.network_scope().is_none()
         {
-            return Ok((false, Some("mcp.tool.grant_invalid".to_owned())));
+            return Ok((false, Some("mcp.tool.grant_invalid".to_owned()), Some(grant.risk_class())));
         }
         if grant
             .max_input_bytes()
             .is_some_and(|limit| input_json.len() > limit)
         {
-            return Ok((false, Some("mcp.tool.input_too_large".to_owned())));
+            return Ok((false, Some("mcp.tool.input_too_large".to_owned()), Some(grant.risk_class())));
         }
         if let Some(expires_at) = grant.expires_at() {
             let expires_at =
                 OffsetDateTime::parse(expires_at, &time::format_description::well_known::Rfc3339)?;
             if expires_at <= OffsetDateTime::now_utc() {
-                return Ok((false, Some("mcp.tool.grant_expired".to_owned())));
+                return Ok((false, Some("mcp.tool.grant_expired".to_owned()), Some(grant.risk_class())));
             }
         }
-        Ok((true, None))
+        Ok((true, None, Some(grant.risk_class())))
     }
 }
 

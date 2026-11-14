@@ -315,7 +315,7 @@ impl FeishuHttpClientPort for ScriptedFeishuHttpClient {
 #[derive(Debug, Clone)]
 pub struct FeishuOutboundTransport<R, H> {
     resolver: R,
-    http: H,
+    pub(super) http: H,
 }
 
 impl<R, H> FeishuOutboundTransport<R, H>
@@ -561,7 +561,7 @@ where
     R: FeishuOutboundSecretResolverPort,
     H: FeishuHttpClientPort,
 {
-    async fn resolve_tenant_token(
+    pub(super) async fn resolve_tenant_token(
         &self,
         config: &zen_agent_domain::FeishuChannelConfig,
         timeout_ms: u64,
