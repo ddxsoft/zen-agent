@@ -34,3 +34,17 @@ GREEN 日志 `.dsh-tmp/m4-t21-management-core.log`：同命令 exit 0，**2 pass
 按用户禁止子代理的要求完成主工作区源码自审；检查 SQL 先限定 scope 再分页、创建事务与审计原子性、固定 Member、policy 从同一运行时实例取得、未知字段拒绝及既有路由匹配。自审未扩建角色编辑器、通用 CRUD、秘密管理或 IM 接入。T2.2 将继续顺序执行。
 
 M1–M3 后置运行出口、真实备份迁移及 M4 试点均未验，`release_ready=false`。
+
+## T2.2：内嵌工作台（编码及核心验证完成，浏览器运行待验）
+
+三个固定资源内嵌至原 TeamIngress：`/team/`、`/team/app.js`、`/team/style.css`。仅精确 GET 匿名可用，仍经过原 Host/Origin 校验；其他方法、未知路径和 API 不随页面开放。响应 no-store，同源 script/style/connect CSP，不允许 inline/eval；API 原 CSP 保持。
+
+无框架、CDN、Node 构建步骤或新监听端口。原设备登录与飞书确认页仍负责确认，新增 `web` 设备类型；Token 仅在页面闭包内存，401 清身份，退出复用 revoke（204），刷新重新登录。请求与下载有 120 秒取消边界，退出取消在途请求；不将 bearer 写 URL/HTML/存储/日志。页面用 textContent 构造服务数据，管理员界面消费原创建/启停/项目成员/配额/审计 API；202 如实显示停止待处理。策略只读，身份关联保留 host-only 命令。
+
+审计筛选固定时间窗后翻页，CSV/JSONL 带 Authorization fetch，完整接收且不超过 100MiB 才生成本地 Blob；中断不生成部分文件。无 Git 秘密编辑器、Web 聊天或任务控制台。
+
+唯一用例 `team_web_static_assets_keep_api_private` 首次 RED：`/team/` 401（预期 200），`.dsh-tmp/m4-t22-web-red.log`。静态路由实现后一次 GREEN：1 passed/0 failed，0.29 秒，编译 43.05 秒，`.dsh-tmp/m4-t22-web-core.log`。自审沿登录调用发现原 device kind 仅 cli/tui/acp；在同一用例加真实 start 入口断言，RED 为 400（预期 200），`.dsh-tmp/m4-t22-login-red.log`；没有运行其他历史目标。最小修复仅扩原类型白名单，确认/发 token 规则不变。
+
+`node --check bins/zen-agent-service/assets/team/app.js` 及改动空白检查通过。最终同一用例复验 `.dsh-tmp/m4-t22-login-core.log`：exit 0，1 passed/0 failed，0.29 秒，关联编译 2m10s；未重跑 T2.1 或其他历史用例。主工作区自审补正了 revoke 的 204 处理、登录错误提示、退出后的在途响应和审计分页固定时间窗。
+
+尚未提供并连接部署 HTTPS/真实飞书登录环境，浏览器登录→管理→退出实测仍未验，归入 T3.3；源代码/替身入口结果不能替代真实登录。

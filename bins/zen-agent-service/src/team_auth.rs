@@ -532,6 +532,7 @@ pub fn router(ingress: TeamIngress) -> Router {
         .merge(crate::workspace_files::router())
         .merge(crate::team_governance::router())
         .merge(crate::team_management::router())
+        .merge(crate::team_web::router())
         .merge(crate::repository::router())
         .route("/auth/device/start", post(start))
         .route("/auth/device/poll", post(poll))
@@ -565,6 +566,7 @@ async fn http_authorize(
     mut request: Request,
     next: Next,
 ) -> Response {
+    let is_team_web = crate::team_web::is_public_asset(request.method(), request.uri().path());
     let mut response = if zen_agent_http::validate_request_headers(
         request.headers(),
         request.uri(),
@@ -594,7 +596,7 @@ async fn http_authorize(
                 != Some(&ingress.origin)
         {
             failure(StatusCode::FORBIDDEN, "request_not_permitted")
-        } else if public {
+        } else if public || is_team_web {
             next.run(request).await
         } else if let (Some(auth), Some(token)) = (&ingress.auth, bearer(request.headers())) {
             match auth.authenticate(token, ExecutionOrigin::RemoteHttp).await {
@@ -625,7 +627,11 @@ async fn http_authorize(
         ("x-content-type-options", "nosniff"),
         (
             "content-security-policy",
-            "default-src 'none'; form-action 'self'; frame-ancestors 'none'",
+            if is_team_web {
+                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+            } else {
+                "default-src 'none'; form-action 'self'; frame-ancestors 'none'"
+            },
         ),
     ] {
         response.headers_mut().insert(

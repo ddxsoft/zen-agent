@@ -16,8 +16,11 @@ pub mod team_admin;
 pub mod team_auth;
 pub mod team_governance;
 mod team_management;
+mod team_web;
 #[cfg(test)]
 mod team_management_tests;
+#[cfg(test)]
+mod team_web_tests;
 mod web_retrieval;
 mod workspace_files;
 

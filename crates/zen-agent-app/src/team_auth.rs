@@ -65,7 +65,7 @@ impl TeamAuthService {
     pub async fn start(&self, kind: &str, label: &str) -> Result<DeviceLogin> {
         ensure!(self.provider.is_some(), "team.login.not_configured");
         ensure!(
-            matches!(kind, "cli" | "tui" | "acp")
+            matches!(kind, "cli" | "tui" | "acp" | "web")
                 && label.len() <= 128
                 && !label.chars().any(char::is_control),
             "team.login.invalid_input"
