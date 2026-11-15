@@ -84,7 +84,7 @@ SQLite 每库一个只读事务，有界 16 行读取生成表/记录摘要、�
 新增 [M4 部署运行说明](m4-deployment-runbook.md) 引用原 M3 停写/SQLite backup API/同窗文件备份/独立根恢复规范。**尚未取得真实部署清单、实际备份或恢复证据，不能给出“无需真实迁移”结论**；T3.1 运行出口保持未验。
 
 `cargo check -p zen-agent-service --bin zen-agent-service --no-default-features -j1 --locked --offline` exit 0，1m14s，日志 `.dsh-tmp/m4-t31-cli-check.log`；只检查新增 CLI 与关联库，不链接完整服务、不以此替代 T3.4 最终默认 features/all-targets 回归。新文件 rustfmt、改动空白检查通过。主工作区自审已核对无可写源连接、无启动恢复/归属回填、tuple 归一与 hash、缺源/不可读表显式失败、报告新建 ACL 及实际路径基准；不使用子代理。
-## T3.2：提议与本人确认（进行中，尚无 apply）
+## T3.2：提议与本人确认（本节为先前提交记录，后续 apply 见下节）
 
 已新增 `team_data_migration_issues`：源库/表/行唯一键、源项摘要、依赖集合及摘要、问题分类、状态、目标/管理员/确认用户、有效期与处理结果。源正文、凭据不进入此表。提议重新只读盘点，与报告的实际源项、完整旧证明和文件摘要逐一比较；按共享资源引用及旧 owner 组保守合并依赖集合，不以用户/项目身份作为资源连接边。已登记用户的现有数据（包括停用用户）不能被认领转走。只对记录元数据进行提议，未修改源归属或文件字节。
 
@@ -100,4 +100,26 @@ SQLite 每库一个只读事务，有界 16 行读取生成表/记录摘要、�
 
 依用户要求在主工作区自审，未使用子代理；核对维护路由白名单、Host/Origin 与当前身份复用、JSON 严格字段、实际管理员来源、现有用户不可转移、摘要/目标变化后的确认失效和事务审计。没有新增迁移管理平台、秘密编辑器或通用权限模型。
 
-**尚未实现 apply、跨库中断重入、完整依赖隔离后的局部开放或真实数据迁移；T3.2 未完成。** 当前普通开放门对任何迁移非 complete 集合均拒绝，因此不会把“已提议/已确认”当作已迁移放行。没有真实备份或“无需真实迁移”结论，`release_ready=false`。
+**截至本节提交，尚未实现 apply、跨库中断重入、完整依赖隔离后的局部开放或真实数据迁移；T3.2 未完成。** 当前普通开放门对任何迁移非 complete 集合均拒绝，因此不会把“已提议/已确认”当作已迁移放行。没有真实备份或“无需真实迁移”结论，`release_ready=false`。
+
+## T3.2：已覆盖来源的 apply 与中断重入（进行中）
+
+新增 host-only `team-data apply`，明确要求升级根、备份根、备份配置及备份报告，取得两个 profile 锁，不装配 Runtime/模型/通道/容器。核对根不重叠、无重解析点/硬链接、实际 Session 路径位于升级副本、独立备份 SQLite integrity、全部基线表的数量/摘要、源项及文件长度/散列。backup scan 仅将保留在备份库中的 Session 升级根前缀映射到对应备份文件目录，不改数据库内容，不回读升级文件。
+
+来源聚合按保留的 owner/资源 ID 与依赖边处理；简单 Session/Task、记忆/历史、Workspace 文件元数据、审批及 access 记录保留原 ID、旧 tuple/hash、正文/字节和历史引用。项目文档保持已有项目与发布者，不猜为个人归属；全局审批/记忆 schema、retention 配置表继续进入表级清单，但不生成个人认领项。默认 Workspace 幂等建立，旧未决审批终止、grant 撤销，Task 非终态取消，不重放执行或新建 Git 绑定，未清空配额账本或已有内容。
+
+提议、确认和 apply 的源行摘要与文件载荷绑定；SQLite/WAL/SHM/journal 原始文件散列不作行归属证明，避免合法登录/审计提交和 SQLite snapshot 布局变化使确认失效。核心库先持久化关闭标记，再建立 access 屏障；access 逐源项事务持久化结果摘要，核心依赖集合与完成审计同事务。中断保留 needs_review 和屏障，重入核对原摘要或完成摘要后续做；最终引用及普通开放门核对后才释放屏障，不声称跨 WAL 原子提交。
+
+初始 apply RED `.dsh-tmp/m4-t32-apply-red.log` 为未实现行为，1 failed，2.09 秒。首次实现 `.dsh-tmp/m4-t32-apply-core.log` 中认领用例通过、迁移用例被原 `tasks_execution_immutable` 正确拒绝（SQLite 1811）。初次临时移除 Task 保护的补丁因未展示恢复路径，被自动审批审查拒绝，未执行。随后用独立临时 SQLite/WAL 的双连接小检查证明 BEGIN IMMEDIATE 中原样恢复后 COMMIT、失败 ROLLBACK 均保留原触发器，且并发 writer 拒绝；再通过完整补丁在同一事务内校验原触发器、临时移除、提交前原样恢复，自动审批接受。正常执行触发器定义未改，fixture 验证成功后普通 owner 更新仍拒绝，核心审计失败同时回滚 owner 与触发器。
+
+`.dsh-tmp/m4-t32-apply-guard-core.log` 的 `unresolved_claims` 经唯一失败用例内来源分类断言定位为全局 `knowledge_feedback_retention`、`memory_reliability_metadata` 被误归私有来源；诊断日志 `.dsh-tmp/m4-t32-apply-project-diagnosis.log`。只排除这两个已核对配置表的个人认领，表级计数/摘要仍保留。后续 `.dsh-tmp/m4-t32-apply-core-fixed.log` 到达 Session 读取，暴露 fixture 缺必填 authorization_root；补齐真实绝对目录，并据此修正独立备份扫描的目录读取路径，没有放宽 Session 必填或根边界。
+
+`.dsh-tmp/m4-t32-apply-and-claims-core.log` exit 0：两个直接受影响用例通过，4.36 秒，关联编译 45.73 秒。自审补齐全部备份表摘要和释放屏障前普通开放门核对后，`.dsh-tmp/m4-t32-apply-final-core.log` exit 0：**2 passed / 0 failed，5.74 秒**，关联编译 44.99 秒。覆盖真实双库、第一条 access 写入后失败仍不可下载、核心审计失败回滚、重入及再次幂等运行、原 ID/Task 输入/字节/项目共享关系、审批终态与 grant 撤销；另一用例覆盖确认前 apply 拒绝、本人确认后应用及他人仍不可读。T3.1 和其他历史目标未重跑。
+
+`cargo check -p zen-agent-service --bin zen-agent-service --no-default-features -j1 --locked --offline` exit 0，1m34s，`.dsh-tmp/m4-t32-apply-cli-check.log`，新 Scan 参数及 Apply CLI 关联检查通过。原 no-default-features 警告保留；未链接完整服务、未重跑维护 HTTP 用例、未运行默认 features/workspace 回归。
+
+主代理自审还补出确认后权威身份映射变化的反例，`.dsh-tmp/m4-t32-claim-binding-red.log`：旧确认仍可应用，1 failed，2.49 秒。在未完成集合的 apply 事务中添加与原报告一致的完整身份表摘要核对，映射变化拒绝沿用旧确认；自动证明核对保持。最终 `.dsh-tmp/m4-t32-identity-bound-core.log` exit 0：**2 passed / 0 failed，6.93 秒**，关联编译 1m07s。仅复验这两个直接受影响用例，没有扩展矩阵。该修正只改 adapters 私有实现和原用例，公开 CLI 接口及装配不变，已有 CLI 编译结果继续作为对应接口证据，不额外重复服务构建。
+
+最终 `node --check bins/zen-agent-service/assets/team/app.js` 与改动空白检查通过。自审已核对身份变更拒绝、当前目标 enabled、完整备份表/文件、事务触发器恢复、失败屏障、每库进度和正常开放门；未使用子代理。构建前移除已结束维护路由测试的单个服务 PDB（642953216 字节），确认无构建进程且路径位于本仓库 target/debug/deps，沿用此前清理授权；本轮未递归清理缓存或业务目录。
+
+**限制：T3.2 整体仍未完成。** 未知/冲突或未覆盖索引、知识、后台运行状态/仓库恢复等继续使整个升级副本关闭，尚未实现完整隔离后的局部开放。现有配额内容保持，不等同实际账实对账；未取得真实存量清单、备份、独立根完整恢复或“无需真实迁移”结论。T3.3–T3.5 依赖真实环境/既有出口，未启动 Docker、飞书、Git 写入或团队试点，`release_ready=false`。

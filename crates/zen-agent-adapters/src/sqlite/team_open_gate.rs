@@ -59,6 +59,10 @@ impl SqliteRuntimeStateStore {
                 issues: Vec::new(),
             };
             let mut session_columns = Vec::new();
+            if !columns(&mut tx,"team_data_migration_control").await?.is_empty() {
+                let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM team_data_migration_control WHERE active=1)").fetch_one(&mut *tx).await?;
+                if active { report.issue("team_data_migration_control","1","migration.finalization_pending"); }
+            }
             // A metadata proposal is not a completed quarantine or migration.
             // Until every source is finished, no ordinary Runtime may start.
             if !columns(&mut tx, "team_data_migration_issues").await?.is_empty() {
@@ -69,16 +73,18 @@ impl SqliteRuntimeStateStore {
                     report.issue("team_data_migration_issues", id, "migration.aggregate_incomplete");
                 }
             }
+            let mut schema_ready = true;
             for table in ["sessions", "team_users", "team_workspaces"] {
                 let columns = columns(&mut tx, table).await?;
                 if columns.is_empty() {
+                    schema_ready = false;
                     report.issue(table, "*", "schema.required");
                 }
                 if table == "sessions" {
                     session_columns = columns;
                 }
             }
-            if report.issues.is_empty() {
+            if schema_ready {
                 // Missing columns are evidence, never an invitation to ALTER or assign owners.
                 let owner = if session_columns.iter().any(|c| c == "owner_id") {
                     "s.owner_id"

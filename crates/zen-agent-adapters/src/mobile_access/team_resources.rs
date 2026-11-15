@@ -9,12 +9,16 @@ use zen_agent_ports::{
     SessionStorePort,
 };
 impl SqliteAccessStore {
+    async fn migration_blocked(&self)->AccessResult<bool> {
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM team_data_migration_barrier WHERE active=1)").fetch_one(&self.pool).await.map_err(db_error)
+    }
     /// Real file bytes are the PDF/PNG blobs. Receipt/artifact/output JSON stays in
     /// its existing metadata tables and is never guessed into a file attachment.
     pub async fn owned_document_files(
         &self,
         owner: &UserId,
     ) -> AccessResult<Vec<LegacyDocumentFile>> {
+        if self.migration_blocked().await? {return Err(db_error("migration_pending"));}
         if *owner == UserId::local_single_user() {
             return Ok(Vec::new());
         }
@@ -62,6 +66,7 @@ impl SqliteAccessStore {
         &self,
         runtime: &crate::SqliteRuntimeStateStore,
     ) -> AccessResult<()> {
+        if self.migration_blocked().await? {return Err(db_error("migration_pending"));}
         let sessions: Vec<String> =
             sqlx::query_scalar("SELECT DISTINCT session_id FROM outputs WHERE user_id IS NULL")
                 .fetch_all(&self.pool)
@@ -108,6 +113,7 @@ impl TeamAccessStorePort for SqliteAccessStore {
         kind: TeamStoredResourceKind,
         id: &str,
     ) -> AccessResult<Option<TeamStoredResource>> {
+        if self.migration_blocked().await? {return Ok(None);}
         if *owner == UserId::local_single_user() {
             return Ok(None);
         }

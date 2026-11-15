@@ -11,6 +11,8 @@ use std::{
 use zen_agent_domain::mobile_access::OwnerKey;
 pub(super) mod claims;
 pub use claims::{TeamDataMapping, TeamDataMappingItem};
+mod apply;
+pub use apply::TeamDataApplyGuard;
 
 #[derive(Debug, Clone)]
 pub struct TeamDataScanSources {
@@ -200,7 +202,35 @@ const REF_KEYS: &[&str] = &[
     "blob_id",
     "turn_id",
     "source_result_id",
+    "source_request_id",
+    "source_task_id",
+    "source_memory_id",
+    "source_file_id",
+    "source_document_id",
 ];
+
+// Database/WAL bytes change on metadata commits; rows are pinned separately.
+fn immutable_files(report: &TeamDataScanReport) -> Vec<(PathBuf, u64, String)> {
+    let mut files = Vec::new();
+    for root in &report.file_roots {
+        for file in &root.files {
+            let path = root.path.join(&file.relative_path);
+            if report.databases.iter().any(|db| {
+                ["", "-wal", "-shm", "-journal"].iter().any(|suffix| {
+                    let mut name = db.path.as_os_str().to_os_string();
+                    name.push(suffix);
+                    path == PathBuf::from(name)
+                })
+            }) {
+                continue;
+            }
+            files.push((path, file.bytes, file.sha256.clone()));
+        }
+    }
+    files.sort();
+    files.dedup();
+    files
+}
 fn references(
     value: &serde_json::Value,
     into: &mut BTreeMap<String, BTreeSet<String>>,
@@ -229,6 +259,16 @@ fn references(
     }
 }
 fn inventory_entity(table: &str) -> bool {
+    // These are global schema/retention controls, still counted and hashed in
+    // the table inventory, but never personal records eligible for a claim.
+    if matches!(
+        table,
+        "approval_authority_metadata_v1"
+            | "knowledge_feedback_retention"
+            | "memory_reliability_metadata"
+    ) {
+        return false;
+    }
     table == "sessions"
         || table == "tasks"
         || table == "memories"
@@ -514,6 +554,67 @@ fn scan_files(path: &Path, report: &mut TeamDataScanReport) -> Result<()> {
     Ok(())
 }
 pub async fn scan_team_data(sources: &TeamDataScanSources) -> Result<TeamDataScanReport> {
+    scan_sources(sources, None).await
+}
+
+/// Inspect an independent backup without following retained Session paths back
+/// into the upgrade copy. Database rows and their digests stay unchanged.
+pub async fn scan_team_data_backup(
+    sources: &TeamDataScanSources,
+    upgrade_root: &Path,
+    backup_root: &Path,
+) -> Result<TeamDataScanReport> {
+    reject_links(upgrade_root)?;
+    reject_links(backup_root)?;
+    let upgrade = std::fs::canonicalize(upgrade_root)?;
+    let backup = std::fs::canonicalize(backup_root)?;
+    ensure!(
+        !upgrade.starts_with(&backup) && !backup.starts_with(&upgrade),
+        "team.data.independent_backup_required"
+    );
+    for path in std::iter::once(&sources.runtime_database)
+        .chain(sources.access_database.iter())
+        .chain(sources.file_roots.iter())
+    {
+        apply::contained(path, &backup)?;
+    }
+    scan_sources(sources, Some((&upgrade, &backup))).await
+}
+
+fn backup_directory(path: &Path, upgrade: &Path, backup: &Path) -> Result<PathBuf> {
+    ensure!(
+        !path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir)),
+        "team.data.path_not_copied"
+    );
+    fn lexical(path: &Path) -> PathBuf {
+        #[cfg(windows)]
+        {
+            let text = path.to_string_lossy();
+            if let Some(suffix) = text.strip_prefix(r"\\?\UNC\") {
+                return PathBuf::from(format!(r"\\{suffix}"));
+            }
+            if let Some(suffix) = text.strip_prefix(r"\\?\") {
+                return PathBuf::from(suffix);
+            }
+        }
+        path.to_path_buf()
+    }
+    let path = lexical(path);
+    let root = lexical(upgrade);
+    let relative = path
+        .strip_prefix(&root)
+        .context("team.data.path_not_copied")?;
+    let copied = backup.join(relative);
+    apply::contained(&copied, backup)?;
+    Ok(copied)
+}
+
+async fn scan_sources(
+    sources: &TeamDataScanSources,
+    backup: Option<(&Path, &Path)>,
+) -> Result<TeamDataScanReport> {
     reject_links(&sources.runtime_database)?;
     let core_path = if sources.runtime_database.is_dir() {
         sources.runtime_database.join("runtime-v0200.sqlite3")
@@ -536,6 +637,15 @@ pub async fn scan_team_data(sources: &TeamDataScanSources) -> Result<TeamDataSca
     let mut tx = core.begin().await?;
     let mut users = BTreeSet::new();
     let mut mappings = BTreeMap::<[String; 3], BTreeSet<String>>::new();
+    let projects: BTreeSet<String> = if has_table(&mut tx, "team_projects").await? {
+        sqlx::query_scalar("SELECT project_id FROM team_projects")
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     for table in [
         "sessions",
         "tasks",
@@ -563,7 +673,9 @@ pub async fn scan_team_data(sources: &TeamDataScanSources) -> Result<TeamDataSca
         {
             for directory in sqlx::query_scalar::<_,String>("SELECT DISTINCT working_directory FROM sessions WHERE working_directory IS NOT NULL AND trim(working_directory)<>''").fetch_all(&mut *tx).await? {
                 let path=PathBuf::from(directory);
-                if path.is_absolute() {session_roots.push(path);} else {report.issue(core_path.display().to_string(),"session.relative_directory_unresolved");}
+                if path.is_absolute() {
+                    session_roots.push(if let Some((upgrade,backup))=backup {backup_directory(&path,upgrade,backup)?}else{path});
+                } else {report.issue(core_path.display().to_string(),"session.relative_directory_unresolved");}
             }
         }
     }
@@ -746,6 +858,41 @@ pub async fn scan_team_data(sources: &TeamDataScanSources) -> Result<TeamDataSca
             .into();
             item.target_user_id = candidates.into_iter().next();
         }
+    }
+    // Preserve authoritative M2 shared-project scope and publisher history.
+    let documents = report
+        .items
+        .iter()
+        .filter(|i| i.table == "project_documents")
+        .filter_map(|i| {
+            Some((
+                i.references.get("document_id")?.first()?.clone(),
+                i.project_id.clone()?,
+            ))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut project_issues = Vec::new();
+    for item in report.items.iter_mut().filter(|i| {
+        matches!(
+            i.table.as_str(),
+            "project_documents" | "project_document_versions"
+        )
+    }) {
+        let project = item
+            .references
+            .get("document_id")
+            .and_then(|ids| ids.first())
+            .and_then(|id| documents.get(id));
+        if let Some(project) = project.filter(|id| projects.contains(*id)) {
+            item.project_id = Some(project.clone());
+            item.classification = "current_project".into();
+            item.target_user_id = None;
+        } else {
+            project_issues.push(item.source_item_id.clone());
+        }
+    }
+    for id in project_issues {
+        report.issue(id, "project.scope_unresolved");
     }
     let roots = sources
         .file_roots

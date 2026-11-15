@@ -14,6 +14,11 @@ pub enum TeamDataCommand {
         config: PathBuf,
         #[arg(long)]
         output: PathBuf,
+        /// Original upgrade root retained in backup Session path fields.
+        #[arg(long, requires = "backup_root")]
+        backup_of_root: Option<PathBuf>,
+        #[arg(long, requires = "backup_of_root")]
+        backup_root: Option<PathBuf>,
     },
     /// Stage hash-bound proposals as the currently authenticated administrator.
     Propose {
@@ -31,6 +36,21 @@ pub enum TeamDataCommand {
     ServeConfirmations {
         #[arg(long)]
         config: PathBuf,
+    },
+    /// Apply approved ownership changes only to a stopped independent copy.
+    Apply {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long)]
+        report: PathBuf,
+        #[arg(long)]
+        upgrade_root: PathBuf,
+        #[arg(long)]
+        backup_root: PathBuf,
+        #[arg(long)]
+        backup_config: PathBuf,
+        #[arg(long)]
+        backup_report: PathBuf,
     },
 }
 
@@ -144,10 +164,21 @@ fn require_team(
 
 pub async fn run(command: TeamDataCommand) -> Result<()> {
     match command {
-        TeamDataCommand::Scan { config, output } => {
+        TeamDataCommand::Scan {
+            config,
+            output,
+            backup_of_root,
+            backup_root,
+        } => {
             ensure!(!output.try_exists()?, "team.data.output_already_exists");
             let (_, _, sources) = load_sources(config)?;
-            let report = scan_team_data(&sources).await?;
+            let report = match (backup_of_root, backup_root) {
+                (Some(upgrade), Some(backup)) => {
+                    zen_agent_adapters::scan_team_data_backup(&sources, &upgrade, &backup).await?
+                }
+                (None, None) => scan_team_data(&sources).await?,
+                _ => anyhow::bail!("team.data.backup_roots_required"),
+            };
             report.write_new(&output)?;
             // Keep old identities and paths in the protected report, never stdout/logs.
             println!(
@@ -233,6 +264,56 @@ pub async fn run(command: TeamDataCommand) -> Result<()> {
             axum::serve(listener, crate::team_auth::confirmations_router(ingress))
                 .with_graceful_shutdown(crate::mobile::shutdown_signal())
                 .await?;
+            Ok(())
+        }
+        TeamDataCommand::Apply {
+            config,
+            report,
+            upgrade_root,
+            backup_root,
+            backup_config,
+            backup_report,
+        } => {
+            let (profile, profile_dir, sources) = load_sources(config)?;
+            require_team(&profile)?;
+            let (_, backup_profile_dir, backup_sources) = load_sources(backup_config)?;
+            let upgrade = std::fs::canonicalize(&upgrade_root)?;
+            let backup = std::fs::canonicalize(&backup_root)?;
+            ensure!(
+                !upgrade.starts_with(&backup) && !backup.starts_with(&upgrade),
+                "team.data.independent_backup_required"
+            );
+            ensure!(
+                profile_dir.starts_with(&upgrade) && backup_profile_dir.starts_with(&backup),
+                "team.data.profile_not_copied"
+            );
+            // The ordinary service and confirmation listener use the same lock.
+            // Also exclude a service opening the backup while it is verified.
+            let _owner = crate::mobile::ProfileOwner::acquire(&profile_dir)?;
+            let _backup_owner = crate::mobile::ProfileOwner::acquire(&backup_profile_dir)?;
+            let report: zen_agent_adapters::TeamDataScanReport =
+                load_json(&report, 64 * 1024 * 1024)?;
+            let backup_report = load_json(&backup_report, 64 * 1024 * 1024)?;
+            let store = zen_agent_adapters::SqliteRuntimeStateStore::connect_team_data_maintenance(
+                &sources.runtime_database,
+            )
+            .await?;
+            store
+                .apply_team_data(
+                    &sources,
+                    &report,
+                    &zen_agent_adapters::TeamDataApplyGuard {
+                        upgrade_root: upgrade,
+                        backup_root: backup,
+                        backup_sources,
+                        backup_report,
+                    },
+                )
+                .await?;
+            println!(
+                "team.data.apply_complete: source_items={}",
+                report.items.len()
+            );
             Ok(())
         }
     }

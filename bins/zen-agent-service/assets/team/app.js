@@ -116,7 +116,7 @@
       table(area,['来源摘要','记录数','有效期','状态'],items.map(item=>[
         el('code',item.source_sha256,'mono'),item.item_count,new Date(item.expires_at*1000).toLocaleString(),
         item.confirmed ? '已确认，等待维护处理' : button('确认归本人所有',async()=>{
-          if(!window.confirm('请核对管理员提供的来源说明。确认这一组旧记录确实属于您本人？')) return;
+          if(!window.confirm('请核对管理员提供的来源说明。确认其中需要个人归属的旧记录属于您本人？已有项目共享关系将保留。')) return;
           await api(`/api/v1/team/data-claims/${encodeURIComponent(item.claim_id)}/confirm`,'POST',{source_sha256:item.source_sha256});
           if(area.isConnected) await show('claims');
         })

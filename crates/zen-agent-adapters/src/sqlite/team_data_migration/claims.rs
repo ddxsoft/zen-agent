@@ -12,6 +12,13 @@ pub(crate) async fn install(pool: &SqlitePool) -> Result<()> {
     sqlx::raw_sql(include_str!("claims.sql"))
         .execute(pool)
         .await?;
+    crate::sqlite::schema::ensure_column(
+        pool,
+        "team_data_migration_issues",
+        "source_after_sha256",
+        "TEXT",
+    )
+    .await?;
     Ok(())
 }
 
@@ -51,6 +58,11 @@ pub(super) fn aggregates(items: &[TeamDataSourceItem]) -> Vec<Vec<usize>> {
                 "owner_id" | "user_id" | "project_id" => continue,
                 "source_session_id" => "session_id",
                 "approval_request_id" => "request_id",
+                "source_request_id" => "request_id",
+                "source_task_id" => "task_id",
+                "source_memory_id" => "memory_id",
+                "source_file_id" => "file_id",
+                "source_document_id" => "document_id",
                 other => other,
             };
             for id in ids {
@@ -81,6 +93,14 @@ pub(super) async fn validate_report(
 ) -> Result<TeamDataScanReport> {
     ensure!(expected.format_revision == 1, "team.data.report_revision");
     let actual = scan_team_data(sources).await?;
+    validate_actual_report(actual, expected)
+}
+
+pub(super) fn validate_actual_report(
+    actual: TeamDataScanReport,
+    expected: &TeamDataScanReport,
+) -> Result<TeamDataScanReport> {
+    ensure!(expected.format_revision == 1, "team.data.report_revision");
     ensure!(
         actual.issues.is_empty() && expected.issues.is_empty(),
         "team.data.inventory_unresolved"
@@ -88,11 +108,30 @@ pub(super) async fn validate_report(
     ensure!(
         serde_json::to_value(&actual.items)? == serde_json::to_value(&expected.items)?
             && serde_json::to_value(&actual.owners)? == serde_json::to_value(&expected.owners)?
-            && serde_json::to_value(&actual.file_roots)?
-                == serde_json::to_value(&expected.file_roots)?,
+            && super::immutable_files(&actual) == super::immutable_files(expected)
+            && actual
+                .file_roots
+                .iter()
+                .map(|r| (&r.path, &r.status))
+                .collect::<Vec<_>>()
+                == expected
+                    .file_roots
+                    .iter()
+                    .map(|r| (&r.path, &r.status))
+                    .collect::<Vec<_>>(),
         "team.data.source_changed"
     );
     Ok(actual)
+}
+
+pub(super) fn aggregate_digest(
+    rows: &[&TeamDataSourceItem],
+    report: &TeamDataScanReport,
+) -> Result<String> {
+    Ok(hash(serde_json::to_vec(&(
+        rows,
+        super::immutable_files(report),
+    ))?))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -203,7 +242,12 @@ impl SqliteRuntimeStateStore {
                 .filter_map(|i| targets.get(&i.source_item_id).map(|u| u.0.to_string()))
                 .collect::<BTreeSet<_>>();
             ensure!(requested.len() <= 1, "team.data.aggregate_target_conflict");
-            if rows.iter().all(|i| i.classification == "current_owner") {
+            if rows.iter().all(|i| {
+                matches!(
+                    i.classification.as_str(),
+                    "current_owner" | "current_project"
+                )
+            }) {
                 ensure!(requested.is_empty(), "team.data.current_owner_immutable");
                 continue;
             }
@@ -211,10 +255,20 @@ impl SqliteRuntimeStateStore {
                 .iter()
                 .filter_map(|i| i.target_user_id.clone())
                 .collect::<BTreeSet<_>>();
-            let proven = rows
-                .iter()
-                .all(|i| matches!(i.classification.as_str(), "proven" | "current_owner"))
-                && proofs.len() == 1;
+            let proven = rows.iter().all(|i| {
+                matches!(
+                    i.classification.as_str(),
+                    "proven" | "current_owner" | "current_project"
+                ) || (i.classification == "unknown"
+                    && i.owner_hash.is_none()
+                    && matches!(
+                        i.table.as_str(),
+                        "approval_grants_v1"
+                            | "approval_audit_events_v1"
+                            | "document_export_blobs"
+                            | "workspace_file_versions"
+                    ))
+            }) && proofs.len() == 1;
             let target = requested
                 .first()
                 .cloned()
@@ -240,7 +294,7 @@ impl SqliteRuntimeStateStore {
             let mut ids = rows.iter().map(|i| &i.source_item_id).collect::<Vec<_>>();
             ids.sort();
             let aggregate_id = hash(serde_json::to_vec(&ids)?);
-            let digest = hash(serde_json::to_vec(&(&rows, &actual.file_roots))?);
+            let digest = aggregate_digest(&rows, &actual)?;
             let existing = sqlx::query("SELECT claim_id,aggregate_sha256,target_user_id,state,expires_at FROM team_data_migration_issues WHERE aggregate_id=? LIMIT 1").bind(&aggregate_id).fetch_optional(&mut *tx).await?;
             if let Some(old) = &existing {
                 let state: String = old.try_get("state")?;

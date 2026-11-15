@@ -38,9 +38,9 @@ scan 的各库只读事务各自一致，不代表多 WAL 库与目录具有跨�
 
 ## 后续维护与阶段出口
 
-### 提议与本人确认（T3.2 开发中）
+### 提议、本人确认与 apply（T3.2 开发中）
 
-已实现的维护命令如下；实际部署仍应等待 T3.2 apply/重入能力及真实环境验收完成，仅在隔离副本上演练：
+已实现的维护命令如下；当前仅有隔离核心证据，真实部署前仍需完成 T3.1–T3.3 的清单、备份、恢复及适用性核对：
 
 ```text
 zen-agent-service team-data propose --config <升级副本 service.json> --report <该副本 scan.json> --mapping <mapping.json> --admin-token-ref env:ZEN_MIGRATION_ADMIN_TOKEN
@@ -52,6 +52,25 @@ mapping 只含 `items: [{source_item_id, target_user_id}]`。source_item_id 必�
 维护确认模式只监听原 `auth.listen_address`（受保护 loopback），复用原 HTTPS 代理及 Host/Origin/登录/Token 校验；不启动 gRPC、Runtime、普通文件/管理/任务路由、通道、调度或容器。只解析飞书登录实际所需的 Secret，不解析模型或通道桥 Secret。维护页登录后只显示本人提议的摘要、记录数、有效期和确认按钮，不展示旧正文、OwnerKey 或宿主路径。提议有效 24 小时，更改目标或源摘要会使原确认失效。管理员不能替其他用户确认。
 
 当前维护连接要求已有可识别的团队 IAM、登录和审计模式，缺少这些模式会明确拒绝，不对未知 pre-M1 schema 自动 bootstrap/猜测身份。提议、确认及其审计同事务；确认不是 apply。未完成的迁移源项始终阻断普通启动，`quarantined` 记录尚不代表可局部开放的完整隔离。此阶段不能通过改状态或删除问题表放行普通服务。
+
+停止确认监听后，在已核对的独立升级副本执行 apply。明确提供备份配置和受保护报告，而非勾选“已有备份”：
+
+```text
+zen-agent-service team-data scan --config <backup-service.json> --backup-of-root <upgrade-root> --backup-root <backup-root> --output <new-backup-scan.json>
+zen-agent-service team-data apply --config <upgrade-service.json> --report <upgrade-scan.json> --upgrade-root <upgrade-root> --backup-root <backup-root> --backup-config <backup-service.json> --backup-report <new-backup-scan.json>
+```
+
+两个根必须为完整、互不包含的独立目录，两个配置也必须位于各自根内。备份配置只用于定位备份库/目录，路径应明确指向备份根；备份库中的 Session 历史绝对路径保留原值，backup 扫描仅将其升级根前缀映射为备份根以读取对应文件，不改数据库内容、不读取原路径下的文件。路径越界、链接/重解析点、文件硬链接和备份缺项会拒绝。升级副本中的实际 Session 路径必须已核对在升级根内，不接受相对目录或指回原生产根，不做全库文本替换。
+
+备份应对应升级报告的停写基线，且在 propose/确认之前取得，包含完整 IAM、配额及其他业务表。apply 重新只读盘点备份、检查 SQLite integrity、全部基线表的记录/摘要、私人源项及持久文件长度/散列。升级库的归属源行按原摘要或已提交进度摘要核对。SQLite/WAL/SHM/journal 的原始文件散列不作为行归属证明：提议/登录/审计可合法改变它们，VACUUM/backup 也不保证二进制布局相同；文件载荷和 fencing 文件仍逐一核对。
+
+apply 同时取得升级/备份 profile 锁，不启动 Runtime/容器/模型。先持久化核心关闭标记，再启用 access 下载屏障；access 每源项与其结果摘要同事务，核心依赖集合与结果审计同事务。失败保留关闭标记和 needs_review，重跑沿用原升级报告/备份，不重建提议或手工清进度。所有集合完成、引用和普通开放门核对后才依次释放屏障；多个 WAL 库没有跨库原子提交。成功复跑只核对已完成结果。
+
+未完成集合还在核心事务中核对原报告的身份映射表摘要；确认后新增/改绑身份也不能沿用旧报告应用。源项、身份或目标发生变化时须重新核对；若已经进入 applying/部分提交，不可直接重提议或删进度，应先按完整独立备份恢复流程回到一致基线，再生成新清单及本人确认。
+
+目前自动处理限于已识别的 Session/Task、简单记忆/历史、Workspace 文件元数据、审批及 access 来源；已有项目文档保持原项目和发布者。未覆盖的索引/知识来源、运行中后台状态、仓库绑定或其他恢复需求明确拒绝，未知/冲突或未确认集合继续使整副本关闭，**尚无完整隔离后的局部开放**。Task 归属变更仅在排他写事务内临时移除已核对的原保护触发器，提交前原样恢复；失败回滚同时恢复数据和触发器，正常执行保护不变。旧审批置终态、grant 撤销，不继承旧授权，不重放 Task/Provider/Git。
+
+现有配额账本及内容保持原样；完整字节/引用/配额对账与独立根完整恢复仍是 T3.3 待验出口，不能把这两个 SQL fixture 记作真实恢复或整个 T3.2 通过。
 
 T3.2 的 propose/serve-confirmations/apply 及认领入口在对应编码/核心证据完成前不得用于真实数据。实际写入只对有完整备份的独立升级副本执行；管理员提议、目标本人确认、系统 apply 分别留审计。中断后核对并重入，整组完成前不能半开放。
 
