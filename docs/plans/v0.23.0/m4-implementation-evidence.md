@@ -66,3 +66,21 @@ M1–M3 后置运行出口、真实备份迁移及 M4 试点均未验，`release
 本机 Node/Python 均未安装 Playwright，不为本项新装框架。真实浏览器文件操作及容器 Session 准备待部署 T3.3，不能以 HTTP fixture 冒充浏览器或真实 Docker 验收。
 
 主工作区自审确认新查询在同一只读事务中校验当前 scope 后分页，仓库 GET 删除敏感标识不修改内部绑定 DTO/执行流程，上传保持原始流限额，固定输入不会随新版本漂移。JS 语法及改动空白检查通过；未发现本次必须同步修改的 CLI/TUI/ACP 合同。
+
+## T3.1：只读存量盘点（编码、核心及 CLI 关联检查完成，真实盘点/备份待验）
+
+新增 host-only `team-data scan --config --output`，不使用正常可写连接/迁移/Runtime，不解析模型或飞书秘密。显式配置拒绝进程路径覆盖，沿正常服务路径语义定位真实核心库及独立 access（含保留的 disabled mobile 配置）；代码核对 providers 当前与核心库共用连接，在报告 roles 中明确，不虚构独立库。核心 fenced 目录、持久 file-bytes/候选、UserId 私有目录、Session 实际 working_directory 及配置语义索引根纳入文件清单。
+
+SQLite 每库一个只读事务，有界 16 行读取生成表/记录摘要、数量、键/引用、owner/项目、记录字节与可确认文件逻辑字节；文件流式 SHA256/长度及前后元数据检查。旧正文、blob 原文、凭据不写报告。缺表/不可读 schema 有固定问题与 null 计数，缺失源直接失败，不能冒充零行。文件根缺失明确标记 missing。多库/文件没有跨源原子快照保证，正式清单需停写窗口。
+
+旧证明按原 `OwnerKey` 规范对象序列化 hash 校验，`legacy_owner` 紧凑/带空白三元组归一再判唯一；不同 instance 不因 subject 相同合并，映射多目标为冲突，目标停用/未知不算可证明。来源记录缺少可校验 tuple 的裸 hash 不直接认定证明；Session/输出依赖记录保留原键/摘要，scan 不回填 owner、不改变可见性。current_owner 只表示当前字段引用启用 UserId，不代表聚合迁移/开放门已通过。
+
+报告拒绝覆盖和写入扫描文件根；Unix 0600，Windows 在 CREATE_NEW 时设置 owner-only protected DACL。报告在主机私有目录留存，不进仓库/Web。
+
+唯一 adapters 用例 `scan_preserves_source_and_reports_ambiguous_owners` 使用真实核心/access 双库：RED `.dsh-tmp/m4-t31-scan-red.log` 为预期未实现错误。初次 GREEN 运行发现 Windows canonical 路径祖先检查错误；调用栈及 0.47 秒最小路径诊断确认 VerbatimDisk prefix 的 has_root=true 但自身不可打开（os error 1），改为跳过 Prefix 组件、从 RootDir 检查，未放宽实际祖先/重解析点检查。失败与修复日志分别 `.dsh-tmp/m4-t31-scan-core.log`、`m4-t31-scan-core-fixed.log`、`m4-t31-scan-failure-trace.log`、`m4-path-probe.rs`，全部留本地。
+
+最终 `.dsh-tmp/m4-t31-scan-core-prefix.log` exit 0，**1 passed/0 failed，0.50 秒**，关联编译 44.83 秒。验证源 DB/文件字节不变、完整三元组证明/未知/冲突、空表明确零行、文件散列/字节、受保护新报告与拒绝覆盖、缺源拒绝且不创建。命令使用单 `-j1 --locked --offline` 和 adapters 包测试 debug=0，未运行其他目标。构建前仅清除上轮已结束的服务 PDB（550014976 字节），无递归缓存清理。
+
+新增 [M4 部署运行说明](m4-deployment-runbook.md) 引用原 M3 停写/SQLite backup API/同窗文件备份/独立根恢复规范。**尚未取得真实部署清单、实际备份或恢复证据，不能给出“无需真实迁移”结论**；T3.1 运行出口保持未验。
+
+`cargo check -p zen-agent-service --bin zen-agent-service --no-default-features -j1 --locked --offline` exit 0，1m14s，日志 `.dsh-tmp/m4-t31-cli-check.log`；只检查新增 CLI 与关联库，不链接完整服务、不以此替代 T3.4 最终默认 features/all-targets 回归。新文件 rustfmt、改动空白检查通过。主工作区自审已核对无可写源连接、无启动恢复/归属回填、tuple 归一与 hash、缺源/不可读表显式失败、报告新建 ACL 及实际路径基准；不使用子代理。
