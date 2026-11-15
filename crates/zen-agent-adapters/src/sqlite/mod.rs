@@ -83,7 +83,7 @@ pub use team_audit::append_team_audit_in_tx;
 mod approval_cards;
 mod team_open_gate;
 mod team_data_migration;
-pub use team_data_migration::{scan_team_data, TeamDataOwnerProof, TeamDataScanReport, TeamDataScanSources};
+pub use team_data_migration::{scan_team_data, TeamDataMapping, TeamDataMappingItem, TeamDataOwnerProof, TeamDataScanReport, TeamDataScanSources};
 pub use team_open_gate::{TeamOpenGateIssue, TeamOpenGateReport};
 mod team_login_store;
 mod team_schema;

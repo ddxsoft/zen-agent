@@ -9,6 +9,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use zen_agent_domain::mobile_access::OwnerKey;
+pub(super) mod claims;
+pub use claims::{TeamDataMapping, TeamDataMappingItem};
 
 #[derive(Debug, Clone)]
 pub struct TeamDataScanSources {
@@ -196,6 +198,8 @@ const REF_KEYS: &[&str] = &[
     "request_id",
     "candidate_id",
     "blob_id",
+    "turn_id",
+    "source_result_id",
 ];
 fn references(
     value: &serde_json::Value,
@@ -372,6 +376,12 @@ async fn inventory_database(
                 for key in REF_KEYS {
                     if let Some(value) = string(&row, key) {
                         refs.entry((*key).into()).or_default().insert(value);
+                    }
+                }
+                // These schemas use a generic primary key; preserve its typed edge.
+                if name == "artifacts" {
+                    if let Some(id) = string(&row, "id") {
+                        refs.entry("artifact_id".into()).or_default().insert(id);
                     }
                 }
                 let owner_hash = string(&row, "owner");

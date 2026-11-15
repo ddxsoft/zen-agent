@@ -70,6 +70,7 @@ pub struct TeamIngress {
     pub(crate) team_audit: Option<Arc<SqliteRuntimeStateStore>>,
     auth: Option<Arc<TeamAuthService>>,
     data_ready: bool,
+    confirmations_only: bool,
     verification_uri: String,
     authority: String,
     origin: String,
@@ -110,6 +111,7 @@ impl TeamIngress {
             team_audit: None,
             auth: Some(auth),
             data_ready: false,
+            confirmations_only: false,
             verification_uri: format!("{origin}/auth/device"),
             authority,
             origin,
@@ -174,6 +176,29 @@ impl TeamIngress {
         ));
         Ok(self)
     }
+    /// Shared login construction, without any business Runtime or data gate bypass.
+    pub async fn authentication_only(
+        feishu: Option<&zen_agent_core::FeishuProfileConfig>,
+        store: Arc<SqliteRuntimeStateStore>,
+        bridge_ref: Option<String>,
+    ) -> Result<Self> {
+        let mut provider: Option<Arc<dyn IdentityProviderPort>> = None;
+        let mut origin = "https://localhost".to_owned();
+        if let Some(feishu) = feishu {
+            feishu.validate()?;
+            if let Some(login) = &feishu.login {
+                let url = url::Url::parse(&login.redirect_uri)?;
+                ensure!(url.path() == "/auth/feishu/callback", "feishu.login.redirect_uri must end in /auth/feishu/callback");
+                origin = url.origin().ascii_serialization();
+                let secret = crate::config::resolve_feishu_secret(&feishu.app_secret_ref)?;
+                provider = Some(Arc::new(FeishuIdentityProvider::new(&feishu.app_id,&feishu.tenant_key,&secret,&login.redirect_uri)?));
+            }
+        }
+        let auth=Arc::new(TeamAuthService::new(store.clone(),store.clone(),provider).await?);
+        let mut ingress=Self::new(auth,&origin,bridge_ref)?;
+        ingress.team_audit=Some(store);
+        Ok(ingress)
+    }
     pub async fn from_config(
         config: &ResolvedServiceConfig,
         store: SqliteRuntimeStateStore,
@@ -184,6 +209,7 @@ impl TeamIngress {
                 team_audit: None,
                 auth: None,
                 data_ready: false,
+                confirmations_only: false,
                 verification_uri: String::new(),
                 authority: String::new(),
                 origin: String::new(),
@@ -196,37 +222,16 @@ impl TeamIngress {
         crate::inspect_team_open_gate(&config.database_url)
             .await?
             .require_ready()?;
-        let mut provider: Option<Arc<dyn IdentityProviderPort>> = None;
-        let mut origin = "https://localhost".to_owned();
-        if let Some(feishu) = &config.feishu {
-            feishu.validate()?;
-            if let Some(login) = &feishu.login {
-                let url = url::Url::parse(&login.redirect_uri)?;
-                ensure!(
-                    url.path() == "/auth/feishu/callback",
-                    "feishu.login.redirect_uri must end in /auth/feishu/callback"
-                );
-                origin = url.origin().ascii_serialization();
-                let secret = crate::config::resolve_feishu_secret(&feishu.app_secret_ref)?;
-                provider = Some(Arc::new(FeishuIdentityProvider::new(
-                    &feishu.app_id,
-                    &feishu.tenant_key,
-                    &secret,
-                    &login.redirect_uri,
-                )?));
-            }
-        }
         let store = Arc::new(store);
-        let auth = Arc::new(TeamAuthService::new(store.clone(), store.clone(), provider).await?);
-        let mut ingress = Self::new(
-            auth,
-            &origin,
+        let mut ingress = Self::authentication_only(
+            config.feishu.as_ref(),
+            store.clone(),
             config
                 .auth
                 .as_ref()
                 .map(|a| a.channel_bridge_secret_ref.clone())
                 .filter(|s| !s.is_empty()),
-        )?;
+        ).await?;
         ingress.data_ready = true;
         ingress = ingress.with_workspace_file_limits(
             store.clone(),
@@ -532,6 +537,7 @@ pub fn router(ingress: TeamIngress) -> Router {
         .merge(crate::workspace_files::router())
         .merge(crate::team_governance::router())
         .merge(crate::team_management::router())
+        .merge(crate::team_data_claims::router())
         .merge(crate::team_web::router())
         .merge(crate::repository::router())
         .route("/auth/device/start", post(start))
@@ -559,6 +565,30 @@ pub fn router(ingress: TeamIngress) -> Router {
             ingress.clone(),
             http_authorize,
         ))
+        .with_state(ingress)
+}
+/// Explicit maintenance entry; the implementation must expose only auth/claims.
+pub fn confirmations_router(mut ingress: TeamIngress) -> Router {
+    ingress.confirmations_only=true;
+    ingress.data_ready=false;
+    ingress.governance_app=None;
+    ingress.workspace_files=None;
+    ingress.resources=None;
+    ingress.bridge_ref=None;
+    Router::new()
+        .merge(crate::team_web::router())
+        .merge(crate::team_data_claims::router())
+        .route("/auth/device/start",post(start))
+        .route("/auth/device/poll",post(poll))
+        .route("/auth/device",get(confirm_page).post(confirm))
+        .route("/auth/feishu/callback",get(callback))
+        .route("/api/v1/me",get(me))
+        .route("/auth/token/revoke",post(revoke))
+        .route("/health/live",get(||async{Json(json!({"live":true}))}))
+        .route("/health/ready",get(||async{Json(json!({"ready":true,"data_ready":false,"maintenance_mode":true}))}))
+        .fallback(||async{failure(StatusCode::FORBIDDEN,"team.migration_required")})
+        .layer(axum::extract::DefaultBodyLimit::max(8192))
+        .layer(axum::middleware::from_fn_with_state(ingress.clone(),http_authorize))
         .with_state(ingress)
 }
 async fn http_authorize(
@@ -753,10 +783,10 @@ async fn callback(
         Err(_)=>failure(StatusCode::BAD_REQUEST,"login_failed_restart_required"),
     }
 }
-async fn me(axum::Extension(actor): axum::Extension<ActorContext>) -> Json<Value> {
-    Json(
-        json!({"user_id":actor.user_id().0.to_string(),"display_name":actor.display_name(),"org_role":actor.org_role().as_str()}),
-    )
+async fn me(State(ingress): State<TeamIngress>,axum::Extension(actor): axum::Extension<ActorContext>) -> Json<Value> {
+    let mut value=json!({"user_id":actor.user_id().0.to_string(),"display_name":actor.display_name(),"org_role":actor.org_role().as_str()});
+    if ingress.confirmations_only {value["maintenance_mode"]=json!(true);}
+    Json(value)
 }
 async fn revoke(State(s): State<TeamIngress>, headers: HeaderMap) -> Response {
     match (s.auth, bearer(&headers)) {

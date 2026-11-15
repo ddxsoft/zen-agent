@@ -59,6 +59,16 @@ impl SqliteRuntimeStateStore {
                 issues: Vec::new(),
             };
             let mut session_columns = Vec::new();
+            // A metadata proposal is not a completed quarantine or migration.
+            // Until every source is finished, no ordinary Runtime may start.
+            if !columns(&mut tx, "team_data_migration_issues").await?.is_empty() {
+                let pending: Vec<String> = sqlx::query_scalar(
+                    "SELECT DISTINCT aggregate_id FROM team_data_migration_issues WHERE state!='complete' ORDER BY aggregate_id"
+                ).fetch_all(&mut *tx).await?;
+                for id in pending {
+                    report.issue("team_data_migration_issues", id, "migration.aggregate_incomplete");
+                }
+            }
             for table in ["sessions", "team_users", "team_workspaces"] {
                 let columns = columns(&mut tx, table).await?;
                 if columns.is_empty() {

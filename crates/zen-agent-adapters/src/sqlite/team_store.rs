@@ -13,6 +13,14 @@ use super::SqliteRuntimeStateStore;
 
 #[async_trait]
 impl TeamIdentityStorePort for SqliteRuntimeStateStore {
+    async fn data_claims(&self, actor: &zen_agent_domain::ActorContext, after: Option<&str>, limit: usize)
+        -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamDataClaimSummary>> {
+        super::team_data_migration::claims::list(self, actor, after, limit).await
+    }
+    async fn confirm_data_claim(&self, actor: &zen_agent_domain::ActorContext, claim: &str, digest: &str)
+        -> Result<()> {
+        super::team_data_migration::claims::confirm(self, actor, claim, digest).await
+    }
     async fn managed_users(&self, actor: &zen_agent_domain::ActorContext, after: Option<&str>, limit: usize)
         -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamUserSummary>> {
         super::team_management::users(self, actor, after, limit).await

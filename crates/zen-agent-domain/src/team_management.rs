@@ -63,3 +63,12 @@ pub struct WorkspaceFileVersionSummary {
     /// Unix seconds. Pre-M4 versions have no recorded timestamp.
     pub created_at: Option<i64>,
 }
+/// A target user sees only this proposal metadata, never legacy content or paths.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct TeamDataClaimSummary {
+    pub claim_id: String,
+    pub source_sha256: String,
+    pub item_count: u64,
+    pub expires_at: i64,
+    pub confirmed: bool,
+}

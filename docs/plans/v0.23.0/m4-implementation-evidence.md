@@ -84,3 +84,20 @@ SQLite 每库一个只读事务，有界 16 行读取生成表/记录摘要、�
 新增 [M4 部署运行说明](m4-deployment-runbook.md) 引用原 M3 停写/SQLite backup API/同窗文件备份/独立根恢复规范。**尚未取得真实部署清单、实际备份或恢复证据，不能给出“无需真实迁移”结论**；T3.1 运行出口保持未验。
 
 `cargo check -p zen-agent-service --bin zen-agent-service --no-default-features -j1 --locked --offline` exit 0，1m14s，日志 `.dsh-tmp/m4-t31-cli-check.log`；只检查新增 CLI 与关联库，不链接完整服务、不以此替代 T3.4 最终默认 features/all-targets 回归。新文件 rustfmt、改动空白检查通过。主工作区自审已核对无可写源连接、无启动恢复/归属回填、tuple 归一与 hash、缺源/不可读表显式失败、报告新建 ACL 及实际路径基准；不使用子代理。
+## T3.2：提议与本人确认（进行中，尚无 apply）
+
+已新增 `team_data_migration_issues`：源库/表/行唯一键、源项摘要、依赖集合及摘要、问题分类、状态、目标/管理员/确认用户、有效期与处理结果。源正文、凭据不进入此表。提议重新只读盘点，与报告的实际源项、完整旧证明和文件摘要逐一比较；按共享资源引用及旧 owner 组保守合并依赖集合，不以用户/项目身份作为资源连接边。已登记用户的现有数据（包括停用用户）不能被认领转走。只对记录元数据进行提议，未修改源归属或文件字节。
+
+`claim_requires_target_confirmation_and_keeps_unknown_hidden` 使用真实 fenced 核心库和真实 access 库。初次导出修正后 RED `.dsh-tmp/m4-t32-claims-red.log`：`team.data.claims_not_implemented`，1 failed，0.42 秒。首次 GREEN 尝试 `.dsh-tmp/m4-t32-claims-core.log` 因夹具使用普通 runtime 连接而缺审批 authority 表，被 `inventory_unresolved` 拒绝；仅给失败用例补充问题断言定位，`.dsh-tmp/m4-t32-claims-diagnosis.log` 显示缺 `scoped_approval_requests_v1`。改为真实 `connect_v0200_fenced` 初始化夹具，未放宽盘点拒绝规则。
+
+修正后 `.dsh-tmp/m4-t32-claims-core-fixed.log` exit 0：**1 passed / 0 failed，1.88 秒**，关联编译 47.98 秒。覆盖管理员当前权限、目标本人列表、管理员/其他用户拒绝代确认、错误摘要、审计触发失败回滚、重复提议保留确认、更换目标清旧确认、停用/过期拒绝、源变化拒绝旧报告，以及确认前本人 Session 查询不可见、普通开放门拒绝。没有重跑已通过的 T3.1 盘点用例。
+
+维护连接只打开已有模式并安装迁移问题表，不运行普通 schema/bootstrap/recovery。host-only propose 从环境变量引用取得原 Zen 管理员 Token，认证后事务重查角色；不会信任命令行 UserId 或代填确认。serve-confirmations 使用原 profile 锁、原认证 HTTP 监听地址和原飞书登录，路由只含登录/退出、me、本人认领及三个固定 Web 资源。工作台维护导航仅显示认领，普通模式可显示同一认领入口。未知 schema/源项仍失败关闭。
+
+维护路由边界 RED `.dsh-tmp/m4-t32-maintenance-red.log`：装入原普通 router 后 `/api/v1/workspaces` 返回 200（预期 403），1 failed，0.36 秒，关联编译 4m48s。实现专用路由后 `.dsh-tmp/m4-t32-maintenance-core.log` 在非法确认字段的状态码断言失败：Axum 已拒绝并返回标准 422，测试原写 400；计划没有约定必须返回 400，因此保留原行为，将断言修正为 422，没有放宽字段拒绝。
+
+最终 `.dsh-tmp/m4-t32-maintenance-core-fixed.log` exit 0：**1 passed / 0 failed，0.32 秒**，服务库关联编译 46.28 秒。覆盖误装普通依赖仍拒绝文件/用户/项目/策略/Session/gRPC 路径、只显示本人提议、Admin 不能代确认、拒绝客户端 target、匿名/停用 Token 拒绝、静态页和原设备确认页可达，以及维护 me/health 标记。新增 CLI 实现亦被该服务库编译覆盖；未链接/启动完整服务，未另跑历史目标。复验前确认无构建/测试运行，仅移除已结束 RED 的单个服务 PDB（551817216 字节，绝对路径核验位于本仓库 target/debug/deps），沿用缓存清理授权。`node --check` 和改动空白检查通过；真实浏览器登录仍留 T3.3。
+
+依用户要求在主工作区自审，未使用子代理；核对维护路由白名单、Host/Origin 与当前身份复用、JSON 严格字段、实际管理员来源、现有用户不可转移、摘要/目标变化后的确认失效和事务审计。没有新增迁移管理平台、秘密编辑器或通用权限模型。
+
+**尚未实现 apply、跨库中断重入、完整依赖隔离后的局部开放或真实数据迁移；T3.2 未完成。** 当前普通开放门对任何迁移非 complete 集合均拒绝，因此不会把“已提议/已确认”当作已迁移放行。没有真实备份或“无需真实迁移”结论，`release_ready=false`。

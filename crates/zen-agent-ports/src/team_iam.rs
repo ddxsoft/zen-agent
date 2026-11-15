@@ -26,6 +26,14 @@ pub struct TeamStopRequest {
 /// `zen-agent-domain`; this port only defines behavior.
 #[async_trait]
 pub trait TeamIdentityStorePort: Send + Sync {
+    async fn data_claims(&self, _actor: &zen_agent_domain::ActorContext, _after: Option<&str>, _limit: usize)
+        -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamDataClaimSummary>> {
+        anyhow::bail!("team.data.unavailable")
+    }
+    async fn confirm_data_claim(&self, _actor: &zen_agent_domain::ActorContext, _claim_id: &str, _source_sha256: &str)
+        -> Result<()> {
+        anyhow::bail!("team.data.unavailable")
+    }
     async fn managed_users(&self, _actor: &zen_agent_domain::ActorContext, _after: Option<&str>, _limit: usize)
         -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamUserSummary>> {
         anyhow::bail!("team.management.unavailable")

@@ -38,6 +38,21 @@ scan 的各库只读事务各自一致，不代表多 WAL 库与目录具有跨�
 
 ## 后续维护与阶段出口
 
+### 提议与本人确认（T3.2 开发中）
+
+已实现的维护命令如下；实际部署仍应等待 T3.2 apply/重入能力及真实环境验收完成，仅在隔离副本上演练：
+
+```text
+zen-agent-service team-data propose --config <升级副本 service.json> --report <该副本 scan.json> --mapping <mapping.json> --admin-token-ref env:ZEN_MIGRATION_ADMIN_TOKEN
+zen-agent-service team-data serve-confirmations --config <同一升级副本 service.json>
+```
+
+mapping 只含 `items: [{source_item_id, target_user_id}]`。source_item_id 必须取自该副本新盘点，不接受 SQL、目标目录、确认用户或布尔确认字段。管理员 Token 使用原设备登录取得，秘密只放在维护进程环境，不放 argv/配置/文档/日志。提议前停止普通服务和维护监听；两个命令沿用 profile 的 `service-owner.lock`，不能同时占用。propose 重新盘点并核对源项、完整旧证明及文件摘要，拒绝旧报告和当前停用/非管理员凭据；不转移已经登记到其他用户（含停用用户）的数据。
+
+维护确认模式只监听原 `auth.listen_address`（受保护 loopback），复用原 HTTPS 代理及 Host/Origin/登录/Token 校验；不启动 gRPC、Runtime、普通文件/管理/任务路由、通道、调度或容器。只解析飞书登录实际所需的 Secret，不解析模型或通道桥 Secret。维护页登录后只显示本人提议的摘要、记录数、有效期和确认按钮，不展示旧正文、OwnerKey 或宿主路径。提议有效 24 小时，更改目标或源摘要会使原确认失效。管理员不能替其他用户确认。
+
+当前维护连接要求已有可识别的团队 IAM、登录和审计模式，缺少这些模式会明确拒绝，不对未知 pre-M1 schema 自动 bootstrap/猜测身份。提议、确认及其审计同事务；确认不是 apply。未完成的迁移源项始终阻断普通启动，`quarantined` 记录尚不代表可局部开放的完整隔离。此阶段不能通过改状态或删除问题表放行普通服务。
+
 T3.2 的 propose/serve-confirmations/apply 及认领入口在对应编码/核心证据完成前不得用于真实数据。实际写入只对有完整备份的独立升级副本执行；管理员提议、目标本人确认、系统 apply 分别留审计。中断后核对并重入，整组完成前不能半开放。
 
 T3.3 统一补齐 M1–M3 后置运行出口与 M4 浏览器闭环，复用已有有效证据，不重复历史拒绝路径矩阵。先无 Git 文件闭环，再使用已授权测试远端和受控 ref 做 M2 后置验收；远端结果不确定时只读探测，不重复 push。完整恢复单独留证据。

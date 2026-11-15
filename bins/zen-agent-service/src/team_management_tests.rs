@@ -20,6 +20,48 @@ struct Fixture {
     tokens: Vec<String>,
 }
 
+#[tokio::test]
+async fn team_data_claims_mode_keeps_normal_routes_closed() -> Result<()> {
+    let mut f = Fixture::new().await?;
+    sqlx::query("INSERT INTO sessions(session_id,owner_id,workspace_id,lifecycle_state,created_at,updated_at) VALUES(?,'00000000-0000-0000-0000-000000000000','legacy','IDLE',datetime('now'),datetime('now'))")
+        .bind(uuid::Uuid::new_v4().to_string()).execute(&f.pool).await?;
+    let claim = uuid::Uuid::new_v4().to_string();
+    let digest = "a".repeat(64);
+    sqlx::query("INSERT INTO team_data_migration_issues(source_item_id,source_database,source_table,source_row_id,source_sha256,aggregate_id,aggregate_sha256,reason,state,claim_id,target_user_id,proposed_by,expires_at) VALUES(?,'fixture','sessions','fixture',?,? ,?,'unknown','proposed',?,?,?,unixepoch()+3600)")
+        .bind("b".repeat(64)).bind(&digest).bind("c".repeat(64)).bind(&digest).bind(&claim)
+        .bind(f.users[0].user_id.0.to_string()).bind(f.users[2].user_id.0.to_string()).execute(&f.pool).await?;
+    let auth = Arc::new(zen_agent_app::team_auth::TeamAuthService::new(f.store.clone(), f.store.clone(), None).await?);
+    // Even accidentally configured ordinary dependencies must not add routes.
+    f.router = crate::team_auth::confirmations_router(
+        crate::team_auth::TeamIngress::new(auth,"https://zen.example",None)?
+            .with_workspace_files(f.store.clone(),f._temp.path().join("data"))?
+    );
+    for path in ["/api/v1/workspaces", "/api/v1/team/users", "/api/v1/team/projects", "/api/v1/team/policy", "/api/v1/sessions", "/zenagent.control.v1.SessionControl/ListSessions", "/api/v1/artifacts/example/content"] {
+        assert_eq!(f.request(0,"GET",path,None).await?.0, StatusCode::FORBIDDEN, "{path}");
+    }
+    assert_eq!(f.request(0,"POST","/api/v1/workspaces",Some(json!({"name":"must not create"}))).await?.0,StatusCode::FORBIDDEN);
+    let (status,who)=f.request(0,"GET","/api/v1/me",None).await?;
+    assert_eq!(status,StatusCode::OK);
+    assert_eq!(who["maintenance_mode"],true);
+    assert_eq!(f.request(0,"GET","/health/ready",None).await?.1["data_ready"],false);
+    let (status,own)=f.request(0,"GET","/api/v1/team/data-claims",None).await?;
+    assert_eq!(status,StatusCode::OK); assert_eq!(own["items"].as_array().unwrap().len(),1);
+    assert!(f.request(1,"GET","/api/v1/team/data-claims",None).await?.1["items"].as_array().unwrap().is_empty());
+    let path=format!("/api/v1/team/data-claims/{claim}/confirm");
+    assert_eq!(f.request(2,"POST",&path,Some(json!({"source_sha256":digest}))).await?.0,StatusCode::NOT_FOUND);
+    assert_eq!(f.request(0,"POST",&path,Some(json!({"source_sha256":digest,"target_user_id":f.users[1].user_id.0.to_string()}))).await?.0,StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(f.request(0,"POST",&path,Some(json!({"source_sha256":digest}))).await?.0,StatusCode::OK);
+    assert_eq!(f.request(0,"GET","/api/v1/team/data-claims",None).await?.1["items"][0]["confirmed"],true);
+    let anonymous=f.router.clone().oneshot(Request::builder().uri("/api/v1/team/data-claims").header("host","zen.example").body(Body::empty())?).await?;
+    assert_eq!(anonymous.status(),StatusCode::UNAUTHORIZED);
+    let web=f.router.clone().oneshot(Request::builder().uri("/team/").header("host","zen.example").body(Body::empty())?).await?;
+    assert_eq!(web.status(),StatusCode::OK);
+    assert_eq!(f.request(0,"GET","/auth/device",None).await?.0,StatusCode::OK);
+    f.store.set_user_enabled(&f.users[0].user_id,false).await?;
+    assert_eq!(f.request(0,"POST",&path,Some(json!({"source_sha256":digest}))).await?.0,StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
 impl Fixture {
     async fn new() -> Result<Self> {
         let temp = tempfile::tempdir()?;
