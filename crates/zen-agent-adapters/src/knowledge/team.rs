@@ -7,12 +7,12 @@ use zen_agent_domain::*;
 use zen_agent_ports::*;
 pub struct TeamKnowledgeRegistry {
     inner: Arc<dyn KnowledgeBackendRegistryPort>,
-    store: Arc<SqliteRuntimeStateStore>,
+    store: Arc<dyn TeamKnowledgeStorePort>,
 }
 impl TeamKnowledgeRegistry {
     pub fn new(
         inner: Arc<dyn KnowledgeBackendRegistryPort>,
-        store: Arc<SqliteRuntimeStateStore>,
+        store: Arc<dyn TeamKnowledgeStorePort>,
     ) -> Self {
         Self { inner, store }
     }
@@ -21,11 +21,11 @@ impl TeamKnowledgeRegistry {
         scope: &KnowledgeRequestScope,
         id: &KnowledgeBackendId,
     ) -> Result<Vec<KnowledgeSourceId>> {
-        sources(&self.store, scope, id).await
+        sources(self.store.as_ref(), scope, id).await
     }
 }
 async fn sources(
-    store: &SqliteRuntimeStateStore,
+    store: &dyn TeamKnowledgeStorePort,
     scope: &KnowledgeRequestScope,
     id: &KnowledgeBackendId,
 ) -> Result<Vec<KnowledgeSourceId>> {
@@ -47,9 +47,30 @@ async fn sources(
             && session.authorization_root == scope.authorization_root(),
         "knowledge.access_denied"
     );
-    let ids:Vec<String>=sqlx::query_scalar("SELECT k.source_id FROM team_knowledge_sources k JOIN team_projects p ON p.project_id=k.project_id JOIN team_project_members m ON m.project_id=k.project_id WHERE k.project_id=? AND k.backend_id=? AND p.enabled=1 AND m.user_id=? ORDER BY k.source_id").bind(owner.project_id.unwrap().0.to_string()).bind(id.as_str()).bind(owner.user_id.0.to_string()).fetch_all(&store.pool).await?;
+    let project_id = owner.project_id.unwrap();
+    let ids = store
+        .list_project_knowledge_sources(&project_id, &owner.user_id, id)
+        .await?;
     ensure!(!ids.is_empty(), "knowledge.binding_unavailable");
-    ids.into_iter().map(KnowledgeSourceId::new).collect()
+    Ok(ids)
+}
+
+#[async_trait]
+impl TeamKnowledgeSourceBindingPort for SqliteRuntimeStateStore {
+    async fn list_project_knowledge_sources(
+        &self,
+        project_id: &ProjectId,
+        user_id: &UserId,
+        backend_id: &KnowledgeBackendId,
+    ) -> Result<Vec<KnowledgeSourceId>> {
+        let ids: Vec<String> = sqlx::query_scalar("SELECT k.source_id FROM team_knowledge_sources k JOIN team_projects p ON p.project_id=k.project_id JOIN team_project_members m ON m.project_id=k.project_id WHERE k.project_id=? AND k.backend_id=? AND p.enabled=1 AND m.user_id=? ORDER BY k.source_id")
+            .bind(project_id.0.to_string())
+            .bind(backend_id.as_str())
+            .bind(user_id.0.to_string())
+            .fetch_all(&self.pool)
+            .await?;
+        ids.into_iter().map(KnowledgeSourceId::new).collect()
+    }
 }
 #[async_trait]
 impl KnowledgeBackendRegistryPort for TeamKnowledgeRegistry {
@@ -121,7 +142,7 @@ impl KnowledgeBackendRegistryPort for TeamKnowledgeRegistry {
 }
 struct TeamRetriever {
     inner: Arc<dyn KnowledgeRetrieverPort>,
-    store: Arc<SqliteRuntimeStateStore>,
+    store: Arc<dyn TeamKnowledgeStorePort>,
     scope: KnowledgeRequestScope,
     backend: KnowledgeBackendId,
 }
@@ -131,7 +152,7 @@ impl KnowledgeRetrieverPort for TeamRetriever {
         true
     }
     async fn capabilities(&self) -> Result<KnowledgeBackendCapabilities> {
-        sources(&self.store, &self.scope, &self.backend).await?;
+        sources(self.store.as_ref(), &self.scope, &self.backend).await?;
         self.inner.capabilities().await
     }
     async fn search(&self, mut query: KnowledgeQuery) -> Result<KnowledgeSearchResult> {
@@ -139,7 +160,7 @@ impl KnowledgeRetrieverPort for TeamRetriever {
             query.scope == self.scope && query.backend_ids.iter().all(|id| *id == self.backend),
             "knowledge.access_denied"
         );
-        let allowed = sources(&self.store, &self.scope, &self.backend).await?;
+        let allowed = sources(self.store.as_ref(), &self.scope, &self.backend).await?;
         ensure!(
             query.source_ids.iter().all(|id| allowed.contains(id)),
             "knowledge.access_denied"
@@ -157,7 +178,7 @@ impl KnowledgeRetrieverPort for TeamRetriever {
             "knowledge.backend_scope_escaped"
         );
         ensure!(
-            sources(&self.store, &self.scope, &self.backend).await? == allowed,
+            sources(self.store.as_ref(), &self.scope, &self.backend).await? == allowed,
             "knowledge.authorization_changed"
         );
         Ok(result)
@@ -178,7 +199,7 @@ impl KnowledgeRetrieverPort for TeamRetriever {
             request.scope.as_ref().is_none_or(|s| *s == self.scope),
             "knowledge.access_denied"
         );
-        let allowed = sources(&self.store, &self.scope, &self.backend).await?;
+        let allowed = sources(self.store.as_ref(), &self.scope, &self.backend).await?;
         ensure!(
             request.reference.backend_id == self.backend
                 && allowed.contains(&request.reference.source_id),
@@ -194,7 +215,7 @@ impl KnowledgeRetrieverPort for TeamRetriever {
             "knowledge.backend_scope_escaped"
         );
         ensure!(
-            sources(&self.store, &self.scope, &self.backend).await? == allowed,
+            sources(self.store.as_ref(), &self.scope, &self.backend).await? == allowed,
             "knowledge.authorization_changed"
         );
         Ok(result)

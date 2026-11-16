@@ -248,7 +248,7 @@ pub struct RuntimeDependencyConfig {
     team_enforced: bool,
     team_model_max_output_tokens: Option<u32>,
     team_risk_policy_path: Option<PathBuf>,
-    session_workspace: Option<Arc<crate::workspace::WorkspaceService<SqliteRuntimeStateStore>>>,
+    session_workspace: Option<Arc<crate::workspace::WorkspaceService>>,
     team_feishu: Option<zen_agent_core::FeishuProfileConfig>,
     im_approval_card_transport: Option<Arc<dyn zen_agent_ports::ImApprovalCardPort>>,
     prompt_guard: Option<Arc<dyn zen_agent_ports::PromptGuardPort>>,
@@ -452,7 +452,7 @@ impl RuntimeBuilder {
 
     pub fn with_session_workspace(
         mut self,
-        workspace: Arc<crate::workspace::WorkspaceService<SqliteRuntimeStateStore>>,
+        workspace: Arc<crate::workspace::WorkspaceService>,
     ) -> Self {
         self.config.session_workspace = Some(workspace);
         self
@@ -820,6 +820,7 @@ impl RuntimeBuilder {
         self.validate_semantic_fold_config()?;
         let config = self.config.clone();
         let runtime_options = self.runtime_options_with_sandbox().await?;
+        let preopened_store = config.sqlite_runtime_state_store.clone();
         let architecture = match (
             config.database_url,
             config.workspace_root,
@@ -833,6 +834,7 @@ impl RuntimeBuilder {
                     StaticExtensionCatalog::for_p5_m1(),
                     default_session_tool_budget(),
                     runtime_options.clone(),
+                    preopened_store,
                 )
                 .await?
             }
@@ -845,6 +847,7 @@ impl RuntimeBuilder {
                     StaticExtensionCatalog::for_p5_m1(),
                     default_session_tool_budget(),
                     runtime_options.clone(),
+                    preopened_store,
                 )
                 .await?
             }
@@ -857,6 +860,7 @@ impl RuntimeBuilder {
                     StaticExtensionCatalog::for_p5_m1(),
                     default_session_tool_budget(),
                     runtime_options.clone(),
+                    preopened_store,
                 )
                 .await?
             }
@@ -866,6 +870,7 @@ impl RuntimeBuilder {
                     unique_workspace_root(),
                     max_tool_units,
                     runtime_options.clone(),
+                    preopened_store,
                 )
                 .await?
             }
@@ -878,6 +883,7 @@ impl RuntimeBuilder {
                     StaticExtensionCatalog::for_p5_m1(),
                     default_session_tool_budget(),
                     runtime_options.clone(),
+                    preopened_store,
                 )
                 .await?
             }
@@ -887,6 +893,7 @@ impl RuntimeBuilder {
                     workspace_root.unwrap_or_else(unique_workspace_root),
                     max_tool_units,
                     runtime_options.clone(),
+                    preopened_store,
                 )
                 .await?
             }
@@ -899,6 +906,7 @@ impl RuntimeBuilder {
         M: ChatModelPort + Clone + 'static,
     {
         self.validate_semantic_fold_config()?;
+        let preopened_store = self.config.sqlite_runtime_state_store.clone();
         let runtime_options = self.runtime_options_with_sandbox().await?;
         let database_url = self.config.database_url.ok_or_else(|| {
             anyhow::anyhow!("RuntimeBuilder requires database_url for configured chat model")
@@ -914,6 +922,7 @@ impl RuntimeBuilder {
             StaticExtensionCatalog::for_p5_m1(),
             PersonalBudgetLimit::from_configured_session_cap(session_tool_budget),
             runtime_options,
+            preopened_store,
         )
         .await?;
         Ok(ZenAgentApp::from_architecture(architecture))
@@ -929,6 +938,7 @@ impl RuntimeBuilder {
         K: ExtensionCatalogPort + Clone + 'static,
     {
         self.validate_semantic_fold_config()?;
+        let preopened_store = self.config.sqlite_runtime_state_store.clone();
         let runtime_options = self.runtime_options_with_sandbox().await?;
         let database_url = self.config.database_url.clone().ok_or_else(|| {
             anyhow::anyhow!("RuntimeBuilder requires database_url for configured catalog")
@@ -944,6 +954,7 @@ impl RuntimeBuilder {
             extension_catalog,
             PersonalBudgetLimit::from_configured_session_cap(session_tool_budget),
             runtime_options,
+            preopened_store,
         )
         .await?;
         Ok(ZenAgentApp::from_architecture(architecture))
@@ -989,7 +1000,8 @@ impl RuntimeBuilder {
             config.approval.session_grant_ttl_seconds,
             config.approval.exact_rule_grant_ttl_seconds,
         )?;
-        let store = runtime_options
+        let store = self
+            .config
             .sqlite_runtime_state_store
             .as_ref()
             .ok_or_else(|| {
@@ -1287,7 +1299,26 @@ impl RuntimeBuilder {
             knowledge_use_tracker: self.config.knowledge_use_tracker,
             knowledge_feedback: self.config.knowledge_feedback,
             session_skill_deps: self.config.session_skills,
-            sqlite_runtime_state_store: self.config.sqlite_runtime_state_store,
+            team_stores: self
+                .config
+                .sqlite_runtime_state_store
+                .as_ref()
+                .map(|store| zen_agent_ports::TeamWorkspaceStoreBundle::from_store(Arc::new(store.clone()))),
+            team_knowledge_store: self
+                .config
+                .sqlite_runtime_state_store
+                .as_ref()
+                .map(|store| Arc::new(store.clone()) as Arc<dyn zen_agent_ports::TeamKnowledgeStorePort>),
+            calibration_store: self
+                .config
+                .sqlite_runtime_state_store
+                .as_ref()
+                .map(|store| Arc::new(store.clone()) as Arc<dyn CalibrationStorePort>),
+            legacy_approval_store_for_test: self
+                .config
+                .sqlite_runtime_state_store
+                .as_ref()
+                .map(|store| Arc::new(store.clone()) as Arc<dyn zen_agent_ports::ApprovalRequestStorePort>),
             ..RuntimeOptions::default()
         }
     }
@@ -1341,6 +1372,7 @@ async fn build_budgeted_sqlite_runtime_architecture(
     workspace_root: PathBuf,
     max_tool_units: u32,
     runtime_options: RuntimeOptions,
+    preopened_store: Option<SqliteRuntimeStateStore>,
 ) -> anyhow::Result<RuntimeArchitecture> {
     build_sqlite_runtime_architecture(
         &database_url,
@@ -1349,6 +1381,7 @@ async fn build_budgeted_sqlite_runtime_architecture(
         StaticExtensionCatalog::for_p5_m1(),
         PersonalBudgetLimit::session_tool_units(max_tool_units),
         runtime_options,
+        preopened_store,
     )
     .await
 }
@@ -1360,13 +1393,14 @@ pub(crate) async fn build_sqlite_runtime_architecture<M, K>(
     extension_catalog: K,
     session_tool_budget_limit: PersonalBudgetLimit,
     runtime_options: RuntimeOptions,
+    preopened_store: Option<SqliteRuntimeStateStore>,
 ) -> anyhow::Result<RuntimeArchitecture>
 where
     M: ChatModelPort + Clone + 'static,
     K: ExtensionCatalogPort + Clone + 'static,
 {
     std::fs::create_dir_all(&workspace_root)?;
-    let store = match runtime_options.sqlite_runtime_state_store.clone() {
+    let store = match preopened_store {
         Some(store) => store,
         None if runtime_options.scoped_approval_handoff.is_some()
             || runtime_options.policy_tool_approval_handoff.is_some() =>
@@ -1572,8 +1606,19 @@ where
     } else {
         None
     };
-    if runtime_options.sqlite_runtime_state_store.is_none() {
-        runtime_options.sqlite_runtime_state_store = Some(store.clone());
+    if runtime_options.team_stores.is_none() {
+        runtime_options.team_stores = Some(zen_agent_ports::TeamWorkspaceStoreBundle::from_store(
+            Arc::new(store.clone()),
+        ));
+    }
+    if runtime_options.team_knowledge_store.is_none() {
+        runtime_options.team_knowledge_store = Some(Arc::new(store.clone()));
+    }
+    if runtime_options.calibration_store.is_none() {
+        runtime_options.calibration_store = Some(Arc::new(store.clone()));
+    }
+    if runtime_options.legacy_approval_store_for_test.is_none() {
+        runtime_options.legacy_approval_store_for_test = Some(Arc::new(store.clone()));
     }
     if runtime_options.semantic_fold_runtime_config.enabled
         && runtime_options.semantic_renderer.is_none()
@@ -1921,9 +1966,8 @@ where
         .clone()
         .expect("runtime session skill dependencies must be configured");
     let calibration: Arc<dyn CalibrationStorePort> = runtime_options
-        .sqlite_runtime_state_store
+        .calibration_store
         .clone()
-        .map(|store| Arc::new(store) as Arc<dyn CalibrationStorePort>)
         .unwrap_or_else(|| Arc::new(UnavailableCalibrationStore));
     let memory_vector_index = runtime_options
         .semantic_memory

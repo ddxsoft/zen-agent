@@ -63,7 +63,7 @@ pub(crate) use crate::channel::workflow::ingress::{
 
 #[derive(Clone)]
 pub(crate) struct ChannelServiceDeps {
-    pub team_identity: Option<zen_agent_adapters::SqliteRuntimeStateStore>,
+    pub team_identity: Option<Arc<dyn zen_agent_ports::TeamIdentityStorePort>>,
     pub team_feishu: Option<zen_agent_core::FeishuProfileConfig>,
     pub gateway_bindings: Arc<dyn GatewayBindingStorePort>,
     pub channels: Arc<dyn ChannelStorePort>,
@@ -460,7 +460,6 @@ impl ChannelService {
         adapter_id: &str,
         enabled: bool,
     ) -> Result<ChannelSnapshot> {
-        use zen_agent_ports::TeamIdentityStorePort;
         let store = self
             .deps
             .team_identity

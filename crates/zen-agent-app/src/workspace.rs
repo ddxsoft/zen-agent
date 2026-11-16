@@ -9,13 +9,11 @@ use uuid::Uuid;
 use zen_agent_domain::{
     ActorContext, SessionId, SessionLifecycleState, SessionRecord, Workspace, WorkspaceId,
 };
-use zen_agent_ports::{
-    RuntimeEventStorePort, SessionStorePort, TeamIdentityStorePort, WorkspaceStorePort,
-};
+
 
 #[derive(Clone)]
-pub struct WorkspaceService<S> {
-    store: Arc<S>,
+pub struct WorkspaceService {
+    store: zen_agent_ports::TeamWorkspaceStoreBundle,
     data_root: PathBuf,
     file_limits: zen_agent_domain::WorkspaceFileLimits,
     session_containers: Option<Arc<dyn zen_agent_ports::SessionContainerPort>>,
@@ -31,7 +29,7 @@ mod governance;
 #[path = "repository_publish.rs"]
 mod repository_publish;
 
-impl<S: zen_agent_ports::TeamAuditPort> WorkspaceService<S> {
+impl WorkspaceService {
     pub fn file_limits(&self) -> zen_agent_domain::WorkspaceFileLimits {
         self.file_limits
     }
@@ -39,22 +37,16 @@ impl<S: zen_agent_ports::TeamAuditPort> WorkspaceService<S> {
         &self,
         event: &zen_agent_domain::TeamAuditEvent,
     ) -> Result<()> {
-        self.store.append_detached(event).await
+        self.store.audit.append_detached(event).await
     }
 }
 
-impl<S> WorkspaceService<S>
-where
-    S: zen_agent_ports::TeamAuditPort + TeamIdentityStorePort
-        + WorkspaceStorePort
-        + SessionStorePort
-        + RuntimeEventStorePort
-        + zen_agent_ports::WorkspaceFileStorePort,
-{
+impl WorkspaceService {
     async fn check_file_workspace(&self, actor: &ActorContext, id: &WorkspaceId) -> Result<()> {
         self.check_actor(actor).await?;
         let workspace = self
             .store
+            .workspaces
             .get_workspace(&actor.user_id(), id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
@@ -62,11 +54,13 @@ where
         if let Some(project) = workspace.project_id {
             ensure!(
                 self.store
+                    .identities
                     .get_project(&project)
                     .await?
                     .is_some_and(|p| p.enabled)
                     && self
                         .store
+                        .identities
                         .project_role(&project, &actor.user_id())
                         .await?
                         .is_some(),
@@ -107,7 +101,7 @@ where
         let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "file.upload")?;
         event.workspace_id = Some(workspace.0.clone());
         crate::team_audit::observe(
-            self.store.as_ref(),
+            self.store.audit.as_ref(),
             event,
             Box::pin(async {
                 self.check_file_workspace(actor, workspace).await?;
@@ -126,6 +120,7 @@ where
                 )?;
                 let reservation = self
                     .store
+                    .workspace_files
                     .reserve_file_bytes(&actor.user_id(), workspace, size, self.file_limits)
                     .await?;
                 let blob_id = Uuid::new_v4().to_string();
@@ -133,6 +128,7 @@ where
                     let sha256 = storage.write_stream(&blob_id, size, reader).await?;
                     self.check_file_workspace(actor, workspace).await?;
                     self.store
+                        .workspace_files
                         .commit_file_version(
                             &actor.user_id(),
                             workspace,
@@ -153,6 +149,7 @@ where
                 if result.is_err() {
                     let _ = storage.discard(&blob_id);
                     self.store
+                        .workspace_files
                         .release_file_reservation(&actor.user_id(), &reservation)
                         .await?;
                 }
@@ -171,11 +168,12 @@ where
         let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "file.delete")?;
         event.workspace_id = Some(workspace.0.clone());
         crate::team_audit::observe(
-            self.store.as_ref(),
+            self.store.audit.as_ref(),
             event,
             Box::pin(async {
                 self.check_file_workspace(actor, workspace).await?;
                 self.store
+                    .workspace_files
                     .delete_workspace_file(&actor.user_id(), workspace, file)
                     .await
             }),
@@ -190,6 +188,7 @@ where
     ) -> Result<Vec<zen_agent_domain::WorkspaceFileVersion>> {
         self.check_file_workspace(actor, workspace).await?;
         self.store
+            .workspace_files
             .list_workspace_files(&actor.user_id(), workspace)
             .await
     }
@@ -199,7 +198,7 @@ where
         cursor: Option<u64>, limit: usize,
     ) -> Result<zen_agent_domain::TeamPage<zen_agent_domain::WorkspaceFileVersionSummary>> {
         self.check_file_workspace(actor, workspace).await?;
-        self.store.workspace_file_versions(&actor.user_id(), workspace, file, cursor, limit).await
+        self.store.workspace_files.workspace_file_versions(&actor.user_id(), workspace, file, cursor, limit).await
     }
 
     pub async fn read_file_version(
@@ -212,12 +211,13 @@ where
         let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "file.download")?;
         event.workspace_id = Some(workspace.0.clone());
         crate::team_audit::observe(
-            self.store.as_ref(),
+            self.store.audit.as_ref(),
             event,
             Box::pin(async {
                 self.check_file_workspace(actor, workspace).await?;
                 let file = self
                     .store
+                    .workspace_files
                     .get_file_version(&actor.user_id(), workspace, file, version)
                     .await?
                     .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
@@ -236,13 +236,13 @@ where
     pub async fn recover_file_storage(&self) -> Result<usize> {
         let event = zen_agent_domain::TeamAuditEvent::new(None, "file.recovery")?;
         crate::team_audit::observe(
-            self.store.as_ref(),
+            self.store.audit.as_ref(),
             event,
             Box::pin(async {
                 let storage = zen_agent_adapters::workspace_storage::WorkspaceFileStorage::new(
                     &self.data_root.join("file-bytes"),
                 )?;
-                let visible = self.store.recover_workspace_file_storage().await?;
+                let visible = self.store.workspace_files.recover_workspace_file_storage().await?;
                 storage.recover(&visible)
             }),
         )
@@ -259,6 +259,7 @@ where
         self.check_actor(actor).await?;
         let session = self
             .store
+            .sessions
             .get_session_for_owner(&actor.user_id(), &file.session_id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
@@ -269,6 +270,7 @@ where
         )?;
         if let Some(old) = self
             .store
+            .workspace_files
             .get_legacy_artifact(&actor.user_id(), &file.legacy)
             .await?
         {
@@ -292,6 +294,7 @@ where
         ensure!(bytes.len() as u64 == file.size, "workspace.file_corrupt");
         let reservation = self
             .store
+            .workspace_files
             .reserve_file_bytes(&actor.user_id(), &workspace, file.size, self.file_limits)
             .await?;
         let blob_id = Uuid::new_v4().to_string();
@@ -302,6 +305,7 @@ where
             ensure!(sha256 == file.sha256, "workspace.file_corrupt");
             self.check_file_workspace(actor, &workspace).await?;
             self.store
+                .workspace_files
                 .commit_legacy_artifact(
                     &actor.user_id(),
                     &workspace,
@@ -329,6 +333,7 @@ where
             Err(error) => {
                 let _ = storage.discard(&blob_id);
                 self.store
+                    .workspace_files
                     .release_file_reservation(&actor.user_id(), &reservation)
                     .await?;
                 Err(error)
@@ -343,7 +348,7 @@ where
     ) -> Result<usize> {
         let event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "file.migration")?;
         crate::team_audit::observe(
-            self.store.as_ref(),
+            self.store.audit.as_ref(),
             event,
             Box::pin(async {
                 self.check_actor(actor).await?;
@@ -352,6 +357,7 @@ where
                     // Missing/unknown Session provenance never grants ownership.
                     if self
                         .store
+                        .sessions
                         .get_session_for_owner(&actor.user_id(), &file.session_id)
                         .await?
                         .is_none()
@@ -376,7 +382,7 @@ where
     ) -> Result<Vec<u8>> {
         let event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "file.legacy_download")?;
         crate::team_audit::observe(
-            self.store.as_ref(),
+            self.store.audit.as_ref(),
             event,
             Box::pin(async {
                 self.check_actor(actor).await?;
@@ -398,6 +404,7 @@ where
                     actor,
                     &WorkspaceId(
                         self.store
+                            .sessions
                             .get_session_for_owner(&actor.user_id(), &file.session_id)
                             .await?
                             .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?
@@ -411,15 +418,12 @@ where
         .await
     }
 }
-impl<S> WorkspaceService<S>
-where
-    S: zen_agent_ports::TeamAuditPort + TeamIdentityStorePort + WorkspaceStorePort + SessionStorePort + RuntimeEventStorePort,
-{
+impl WorkspaceService {
     /// `data_root` is control-plane configuration, never a client path.
-    pub fn new(store: Arc<S>, data_root: PathBuf) -> Result<Self> {
+    pub fn new(store: impl Into<zen_agent_ports::TeamWorkspaceStoreBundle>, data_root: PathBuf) -> Result<Self> {
         std::fs::create_dir_all(&data_root)?;
         Ok(Self {
-            store,
+            store: store.into(),
             data_root: std::fs::canonicalize(data_root)?,
             file_limits: zen_agent_domain::WorkspaceFileLimits::default(),
             session_containers: None,
@@ -471,7 +475,7 @@ where
     }
 
     async fn check_actor(&self, actor: &ActorContext) -> Result<()> {
-        let user = self.store.get_user(&actor.user_id()).await?;
+        let user = self.store.identities.get_user(&actor.user_id()).await?;
         ensure!(
             user.is_some_and(|u| u.enabled),
             "team.user.disabled_or_unknown"
@@ -485,16 +489,16 @@ where
 
     pub async fn ensure_default(&self, actor: &ActorContext) -> Result<Workspace> {
         self.check_actor(actor).await?;
-        self.store.ensure_default_workspace(&actor.user_id()).await
+        self.store.workspaces.ensure_default_workspace(&actor.user_id()).await
     }
 
     pub async fn owned_workspace_page(&self, actor: &ActorContext, after: Option<&str>, limit: usize)
         -> Result<zen_agent_domain::OwnedWorkspacePage> {
-        self.store.owned_workspace_page(actor, after, limit).await
+        self.store.workspaces.owned_workspace_page(actor, after, limit).await
     }
 
     pub async fn create_owned_workspace(&self, actor: &ActorContext, name: &str, project: Option<&zen_agent_domain::ProjectId>) -> Result<Workspace> {
-        self.store.create_owned_workspace(actor, name, project).await
+        self.store.workspaces.create_owned_workspace(actor, name, project).await
     }
 
     pub async fn create_session(
@@ -507,6 +511,7 @@ where
         let workspace = match workspace_id {
             Some(id) => self
                 .store
+                .workspaces
                 .get_workspace(&actor.user_id(), id)
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?,
@@ -516,6 +521,7 @@ where
         if let Some(project_id) = workspace.project_id {
             ensure!(
                 self.store
+                    .identities
                     .get_project(&project_id)
                     .await?
                     .is_some_and(|p| p.enabled),
@@ -523,6 +529,7 @@ where
             );
             ensure!(
                 self.store
+                    .identities
                     .project_role(&project_id, &actor.user_id())
                     .await?
                     .is_some(),
@@ -590,6 +597,7 @@ where
         let now = OffsetDateTime::now_utc();
         let session = self
             .store
+            .sessions
             .create_session(SessionRecord {
                 session_id,
                 owner_id: actor.user_id(),
@@ -608,10 +616,12 @@ where
             .await?;
         if actor.origin() != zen_agent_domain::ExecutionOrigin::LocalInteractive {
             self.store
+                .sessions
                 .restrict_session_ingress(&session.session_id, Some(actor.origin()))
                 .await?;
         }
         self.store
+            .runtime_events
             .append_event(zen_agent_domain::RuntimeEventRecord {
                 event_id: zen_agent_domain::RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),

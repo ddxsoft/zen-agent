@@ -492,7 +492,7 @@ fn workspace_containers() -> Result<Arc<dyn zen_agent_ports::SessionContainerPor
 }
 
 async fn cleanup_live_container(
-    service: &WorkspaceService<SqliteRuntimeStateStore>,
+    service: &WorkspaceService,
     actor: &ActorContext,
     session: &zen_agent_domain::SessionId,
 ) -> Result<()> {

@@ -338,4 +338,6 @@ mod knowledge_feedback;
 pub use knowledge_feedback::KnowledgeFeedbackStorePort;
 mod team_audit;
 pub use team_audit::*;
+pub mod team_workspace;
+pub use team_workspace::*;
 pub mod mobile_outputs;

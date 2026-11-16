@@ -20,13 +20,7 @@ impl ApprovalExpirySupervisor {
 
     pub async fn start_with_workspace(
         app: ZenAgentApp,
-        workspace: Option<
-            std::sync::Arc<
-                zen_agent_app::workspace::WorkspaceService<
-                    zen_agent_adapters::SqliteRuntimeStateStore,
-                >,
-            >,
-        >,
+        workspace: Option<std::sync::Arc<zen_agent_app::workspace::WorkspaceService>>,
     ) -> Result<Self> {
         let startup = reconcile_once(&app, OffsetDateTime::now_utc()).await?;
         log_summary("approval.expiry.startup_reconcile", startup);

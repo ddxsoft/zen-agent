@@ -78,9 +78,7 @@ pub(crate) struct ToolServiceDeps {
 pub(crate) struct ToolService {
     deps: ToolServiceDeps,
     session_mcp: Arc<tokio::sync::Mutex<container_dispatcher::session_mcp::SessionMcpPool>>,
-    session_workspace: Option<
-        Arc<crate::workspace::WorkspaceService<zen_agent_adapters::SqliteRuntimeStateStore>>,
-    >,
+    session_workspace: Option<Arc<crate::workspace::WorkspaceService>>,
 }
 
 impl ToolService {
@@ -94,9 +92,7 @@ impl ToolService {
 
     pub(crate) fn with_session_workspace(
         mut self,
-        workspace: Option<
-            Arc<crate::workspace::WorkspaceService<zen_agent_adapters::SqliteRuntimeStateStore>>,
-        >,
+        workspace: Option<Arc<crate::workspace::WorkspaceService>>,
     ) -> Self {
         self.session_workspace = workspace;
         self

@@ -2,12 +2,11 @@
 use anyhow::{anyhow, ensure, Result};
 use std::sync::Arc;
 use time::OffsetDateTime;
-use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::*;
 use zen_agent_ports::*;
 
 pub(crate) struct TeamApprovalCards {
-    store: Arc<SqliteRuntimeStateStore>,
+    store: Arc<dyn TeamApprovalCardRuntimeStorePort>,
     authority: Arc<dyn ApprovalAuthorityStorePort>,
     transport: Arc<dyn ImApprovalCardPort>,
     config: FeishuChannelConfig,
@@ -23,7 +22,7 @@ pub(crate) struct PreparedCardDecision {
 
 impl TeamApprovalCards {
     pub(crate) fn new(
-        store: Arc<SqliteRuntimeStateStore>,
+        store: Arc<dyn TeamApprovalCardRuntimeStorePort>,
         authority: Arc<dyn ApprovalAuthorityStorePort>,
         transport: Arc<dyn ImApprovalCardPort>,
         config: FeishuChannelConfig,
@@ -215,7 +214,8 @@ impl TeamApprovalCards {
         );
         let identity =
             ExternalIdentity::feishu(&event.app_id, &event.tenant_key, &event.operator_open_id)?;
-        let user = crate::team_iam::TeamIdentityService::new(self.store.clone())
+        let identities: Arc<dyn TeamIdentityStorePort> = self.store.clone();
+        let user = crate::team_iam::TeamIdentityService::new(identities)
             .resolve_enabled(&identity)
             .await?;
         let card = self

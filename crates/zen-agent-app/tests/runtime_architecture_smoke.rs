@@ -10324,3 +10324,35 @@ fn v0191_m3_frontier_commit_is_bounded_and_not_product_wired() {
     assert!(!submit.contains("commit_frontier_with_recompute("));
     assert!(!tool_loop.contains("commit_frontier_with_recompute("));
 }
+
+#[test]
+fn v0231_s1_app_services_and_workspace_do_not_depend_on_sqlite_runtime_state_store() {
+    for rel in [
+        "workspace.rs",
+        "workspace/command.rs",
+        "workspace/session.rs",
+        "workspace/storage.rs",
+        "workspace_delivery.rs",
+        "repository_publish.rs",
+        "team_governance.rs",
+        "team_approval_cards.rs",
+        "team_iam.rs",
+        "app/composition.rs",
+        "app/services/channel.rs",
+        "app/services/session.rs",
+        "app/services/tool.rs",
+    ] {
+        let content = app_source(rel);
+        let prod_only = content.split("\n#[cfg(test)]").next().unwrap_or(&content);
+        assert!(
+            !prod_only.contains("SqliteRuntimeStateStore"),
+            "{rel} production code must not reference SqliteRuntimeStateStore"
+        );
+    }
+
+    let workspace = app_source("workspace.rs");
+    assert!(
+        workspace.contains("pub struct WorkspaceService {"),
+        "WorkspaceService must be non-generic after S1-T1"
+    );
+}

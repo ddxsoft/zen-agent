@@ -56,10 +56,8 @@ pub(crate) struct SessionServiceDeps {
 #[derive(Clone)]
 pub(crate) struct SessionService {
     deps: SessionServiceDeps,
-    team_store: Option<zen_agent_adapters::SqliteRuntimeStateStore>,
-    session_workspace: Option<
-        Arc<crate::workspace::WorkspaceService<zen_agent_adapters::SqliteRuntimeStateStore>>,
-    >,
+    team_store: Option<zen_agent_ports::TeamWorkspaceStoreBundle>,
+    session_workspace: Option<Arc<crate::workspace::WorkspaceService>>,
 }
 
 #[async_trait]
@@ -86,16 +84,14 @@ impl ChannelControlSessionPort for SessionService {
 impl SessionService {
     pub(crate) fn with_session_workspace(
         mut self,
-        workspace: Option<
-            Arc<crate::workspace::WorkspaceService<zen_agent_adapters::SqliteRuntimeStateStore>>,
-        >,
+        workspace: Option<Arc<crate::workspace::WorkspaceService>>,
     ) -> Self {
         self.session_workspace = workspace;
         self
     }
     pub(crate) fn with_team_identity_store(
         mut self,
-        store: Option<zen_agent_adapters::SqliteRuntimeStateStore>,
+        store: Option<zen_agent_ports::TeamWorkspaceStoreBundle>,
     ) -> Self {
         self.team_store = store;
         self
@@ -839,7 +835,7 @@ impl ChannelSessionResolver for SessionService {
             .team_store
             .clone()
             .ok_or_else(|| anyhow!("team.channel.not_configured"))?;
-        let user = crate::team_iam::TeamIdentityService::new(Arc::new(store))
+        let user = crate::team_iam::TeamIdentityService::new(store.identities)
             .resolve_enabled(identity)
             .await?;
         Ok(zen_agent_domain::ActorContext::from_verified(
@@ -863,7 +859,7 @@ impl ChannelSessionResolver for SessionService {
             .clone()
             .ok_or_else(|| anyhow!("team.channel.not_configured"))?;
         let workspace = crate::workspace::WorkspaceService::new(
-            Arc::new(store),
+            store,
             self.deps.authorization_root.clone(),
         )?;
         workspace.create_session(actor, None, None).await

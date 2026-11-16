@@ -3,7 +3,7 @@ use zen_agent_domain::{
     ProjectDocumentVersion, ProjectId, SessionInput, WorkspaceArtifact, WorkspaceSaveInput,
     WorkspaceSaveOutcome,
 };
-use zen_agent_ports::{SessionCommand, SessionWorkspaceStorePort, WorkspaceFileStorePort};
+use zen_agent_ports::SessionCommand;
 
 fn logical_path(path: &str) -> Result<()> {
     ensure!(
@@ -19,15 +19,7 @@ fn logical_path(path: &str) -> Result<()> {
     Ok(())
 }
 
-impl<S> WorkspaceService<S>
-where
-    S: zen_agent_ports::TeamAuditPort + TeamIdentityStorePort
-        + WorkspaceStorePort
-        + SessionStorePort
-        + RuntimeEventStorePort
-        + WorkspaceFileStorePort
-        + SessionWorkspaceStorePort,
-{
+impl WorkspaceService {
     pub async fn artifact_metadata(
         &self,
         actor: &ActorContext,
@@ -36,11 +28,13 @@ where
         self.check_actor(actor).await?;
         let file = self
             .store
+            .workspace_files
             .get_workspace_artifact(&actor.user_id(), id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
         let source = self
             .store
+            .sessions
             .get_session_for_owner(&actor.user_id(), &file.session_id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
@@ -53,7 +47,7 @@ where
         let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "artifact.download")?;
         event.artifact_id = uuid::Uuid::parse_str(id).ok().map(|v| v.to_string());
         crate::team_audit::observe(
-            self.store.as_ref(),
+            self.store.audit.as_ref(),
             event,
             Box::pin(async {
                 let file = self.artifact_metadata(actor, id).await?;
@@ -79,6 +73,7 @@ where
         let spec = self.authorized_container_spec(actor, session).await?;
         let record = self
             .store
+            .sessions
             .get_session_for_owner(&actor.user_id(), session)
             .await?
             .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
@@ -119,6 +114,7 @@ where
         )?;
         let reservation = self
             .store
+            .workspace_files
             .reserve_file_bytes(&actor.user_id(), &workspace, info.size, self.file_limits)
             .await?;
         let blob = Uuid::new_v4().to_string();
@@ -150,6 +146,7 @@ where
                 "workspace.not_found"
             );
             self.store
+                .workspace_files
                 .commit_workspace_artifact(
                     &actor.user_id(),
                     &workspace,
@@ -168,6 +165,7 @@ where
         if result.is_err() {
             let _ = storage.discard(&blob);
             self.store
+                .workspace_files
                 .release_file_reservation(&actor.user_id(), &reservation)
                 .await?;
         }
@@ -183,7 +181,7 @@ where
         let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "artifact.export")?;
         event.session_id = Some(session.0.to_string());
         crate::team_audit::observe(
-            self.store.as_ref(),
+            self.store.audit.as_ref(),
             event,
             Box::pin(async {
                 logical_path(path)?;
@@ -215,11 +213,13 @@ where
             if input.expected_version.is_none() {
                 let record = self
                     .store
+                    .sessions
                     .get_session_for_owner(&actor.user_id(), session)
                     .await?
                     .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
                 if let Some(state) = self
                     .store
+                    .session_workspaces
                     .session_workspace(&actor.user_id(), session)
                     .await?
                 {
@@ -234,6 +234,7 @@ where
                             if relative == format!("files/{target_path}") {
                                 let file = self
                                     .store
+                                    .workspace_files
                                     .get_file_version(
                                         &actor.user_id(),
                                         &WorkspaceId(record.workspace_id.clone()),
@@ -276,7 +277,7 @@ where
             .map(|v| v.to_string());
         event.session_id = Some(session.0.to_string());
         crate::team_audit::observe(
-            self.store.as_ref(),
+            self.store.audit.as_ref(),
             event,
             Box::pin(async {
                 let input = self.freeze_save_input(actor, session, input).await?;
@@ -286,6 +287,7 @@ where
                 let bytes = self.read_artifact(actor, &artifact.artifact_id).await?;
                 let record = self
                     .store
+                    .sessions
                     .get_session_for_owner(&actor.user_id(), session)
                     .await?
                     .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
@@ -332,7 +334,7 @@ where
         event.session_id = Some(session.0.to_string());
         event.project_id = Some(project.0.to_string());
         crate::team_audit::observe(
-            self.store.as_ref(),
+            self.store.audit.as_ref(),
             event,
             Box::pin(async {
                 logical_path(path)?;
@@ -340,6 +342,7 @@ where
                 let artifact = self.artifact_metadata(actor, artifact).await?;
                 self.check_project_reader(actor, project).await?;
                 self.store
+                    .workspace_files
                     .publish_project_document(
                         &actor.user_id(),
                         session,
@@ -363,11 +366,13 @@ where
         self.check_actor(actor).await?;
         ensure!(
             self.store
+                .identities
                 .get_project(project)
                 .await?
                 .is_some_and(|p| p.enabled)
                 && self
                     .store
+                    .identities
                     .project_role(project, &actor.user_id())
                     .await?
                     .is_some(),
@@ -385,6 +390,7 @@ where
     ) -> Result<ProjectDocumentVersion> {
         self.check_project_reader(actor, project).await?;
         self.store
+            .workspace_files
             .get_project_document(&actor.user_id(), project, document, version)
             .await?
             .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))
@@ -400,7 +406,7 @@ where
         let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "document.download")?;
         event.project_id = Some(project.0.to_string());
         crate::team_audit::observe(
-            self.store.as_ref(),
+            self.store.audit.as_ref(),
             event,
             Box::pin(async {
                 let file = self

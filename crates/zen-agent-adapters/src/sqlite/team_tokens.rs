@@ -361,3 +361,10 @@ impl SqliteRuntimeStateStore {
         })
     }
 }
+
+#[async_trait::async_trait]
+impl zen_agent_ports::TeamTokenStorePort for SqliteRuntimeStateStore {
+    async fn reconcile_team_token_usage(&self, limit: usize) -> Result<usize> {
+        SqliteRuntimeStateStore::reconcile_team_token_usage(self, limit).await
+    }
+}

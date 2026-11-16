@@ -3,22 +3,13 @@ use zen_agent_adapters::workspace_storage::WorkspaceFileStorage;
 use zen_agent_domain::{
     RepositoryCandidateRecord, RepositoryPublishCandidate, RepositoryPublishOutcome,
 };
-use zen_agent_ports::{SessionCommand, SessionWorkspaceStorePort};
+use zen_agent_ports::SessionCommand;
 
 const BUNDLE_LIMIT: usize = 16 * 1024 * 1024;
 // Retained while Ready: bundle plus a bounded, fresh verification/publish job.
 const CANDIDATE_RESERVE: u64 = 116 * 1024 * 1024;
 
-impl<S> WorkspaceService<S>
-where
-    S: zen_agent_ports::TeamAuditPort
-        + TeamIdentityStorePort
-        + WorkspaceStorePort
-        + SessionStorePort
-        + RuntimeEventStorePort
-        + zen_agent_ports::WorkspaceFileStorePort
-        + SessionWorkspaceStorePort,
-{
+impl WorkspaceService {
     fn candidate_storage(&self) -> Result<WorkspaceFileStorage> {
         WorkspaceFileStorage::new(&self.data_root.join("repository-candidates"))
     }
@@ -33,7 +24,7 @@ where
             zen_agent_domain::TeamAuditEvent::new(Some(actor), "repository.candidate_prepare")?;
         event.session_id = Some(id.0.to_string());
         crate::team_audit::observe(
-            self.store.as_ref(),
+            self.store.audit.as_ref(),
             event,
             Box::pin(async {
                 self.check_actor(actor).await?;
@@ -188,7 +179,7 @@ where
         event.candidate_id = Some(sealed.candidate_id.clone());
         event.head_sha = Some(sealed.head_sha.clone());
         crate::team_audit::observe(
-            self.store.as_ref(),
+            self.store.audit.as_ref(),
             event,
             Box::pin(async {
                 let record = self
@@ -304,7 +295,7 @@ where
                         audit.candidate_id = Some(record.candidate.candidate_id.clone());
                         audit.head_sha = Some(record.candidate.head_sha.clone());
                         crate::team_audit::observe(
-                            self.store.as_ref(),
+                            self.store.audit.as_ref(),
                             audit,
                             Box::pin(async {
                                 self.discard_candidate_bytes(&record.candidate)?;
@@ -343,7 +334,7 @@ where
     pub(crate) async fn reconcile_repository_candidates(&self) -> Result<()> {
         let event = zen_agent_domain::TeamAuditEvent::new(None, "repository.candidate_reconcile")?;
         crate::team_audit::observe(
-            self.store.as_ref(),
+            self.store.audit.as_ref(),
             event,
             Box::pin(async {
                 let Some(repos) = &self.repositories else {

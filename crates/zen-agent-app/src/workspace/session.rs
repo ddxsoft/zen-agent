@@ -6,8 +6,7 @@ use std::{
 };
 use zen_agent_domain::{SessionInput, SessionInputSnapshot};
 use zen_agent_ports::{
-    SessionContainerIdentity, SessionContainerSpec, SessionWorkspaceStorePort,
-    WorkspaceFileStorePort,
+    SessionContainerIdentity, SessionContainerSpec,
 };
 
 type SessionLocks = Mutex<BTreeMap<(PathBuf, uuid::Uuid), Weak<tokio::sync::Mutex<()>>>>;
@@ -82,16 +81,7 @@ fn is_link(meta: &std::fs::Metadata) -> bool {
     }
 }
 
-impl<S> WorkspaceService<S>
-where
-    S: zen_agent_ports::TeamAuditPort
-        + TeamIdentityStorePort
-        + WorkspaceStorePort
-        + SessionStorePort
-        + RuntimeEventStorePort
-        + WorkspaceFileStorePort
-        + SessionWorkspaceStorePort,
-{
+impl WorkspaceService {
     pub async fn authorized_container_spec(
         &self,
         actor: &ActorContext,
@@ -100,6 +90,7 @@ where
         self.check_actor(actor).await?;
         let record = self
             .store
+            .sessions
             .get_session_for_owner(&actor.user_id(), session)
             .await?
             .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
@@ -153,6 +144,7 @@ where
             } => {
                 let file = self
                     .store
+                    .workspace_files
                     .get_file_version(&actor.user_id(), workspace, file_id, *version)
                     .await?
                     .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
@@ -169,11 +161,13 @@ where
             } => {
                 let file = self
                     .store
+                    .workspace_files
                     .get_workspace_artifact(&actor.user_id(), artifact_id)
                     .await?
                     .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
                 let source = self
                     .store
+                    .sessions
                     .get_session_for_owner(&actor.user_id(), &file.session_id)
                     .await?
                     .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
@@ -215,7 +209,7 @@ where
         let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "container.prepare")?;
         event.session_id = Some(session.0.to_string());
         crate::team_audit::observe(
-            self.store.as_ref(),
+            self.store.audit.as_ref(),
             event,
             Box::pin(async {
                 let lock = session_lock(&self.data_root, session)?;
@@ -223,6 +217,7 @@ where
                 ensure!(
                     !self
                         .store
+                        .session_workspaces
                         .session_workspace(&actor.user_id(), session)
                         .await?
                         .is_some_and(|s| s.state == "Cleaned"),
@@ -244,11 +239,13 @@ where
                 }
                 let mut state = self
                     .store
+                    .session_workspaces
                     .session_workspace(&actor.user_id(), session)
                     .await?;
                 if state.is_none() {
                     let record = self
                         .store
+                        .sessions
                         .get_session_for_owner(&actor.user_id(), session)
                         .await?
                         .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
@@ -263,6 +260,7 @@ where
                         });
                     }
                     self.store
+                        .session_workspaces
                         .freeze_session_inputs(
                             &actor.user_id(),
                             session,
@@ -272,6 +270,7 @@ where
                         .await?;
                     state = self
                         .store
+                        .session_workspaces
                         .session_workspace(&actor.user_id(), session)
                         .await?;
                 }
@@ -282,6 +281,7 @@ where
                     "session.inputs_already_frozen"
                 );
                 self.store
+                    .session_workspaces
                     .reserve_session_container(&actor.user_id(), session)
                     .await?;
                 let result = async {
@@ -294,6 +294,7 @@ where
                     plain_directory(&spec.workspace_path, Path::new("outputs"))?;
                     if state.state != "Ready" {
                         self.store
+                            .session_workspaces
                             .set_session_container_state(
                                 &actor.user_id(),
                                 session,
@@ -303,6 +304,7 @@ where
                             .await?;
                         let record = self
                             .store
+                            .sessions
                             .get_session_for_owner(&actor.user_id(), session)
                             .await?
                             .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
@@ -352,6 +354,7 @@ where
                             #[cfg(unix)]
                             set_copy_permissions(&destination, false)?;
                             self.store
+                                .session_workspaces
                                 .mark_session_input_copied(&actor.user_id(), session, index)
                                 .await?;
                         }
@@ -377,9 +380,11 @@ where
                     self.authorized_container_spec(actor, session).await?;
                     container.ensure_running(&spec).await?;
                     self.store
+                        .session_workspaces
                         .set_session_container_state(&actor.user_id(), session, "Ready", false)
                         .await?;
                     self.store
+                        .session_workspaces
                         .touch_session_container(
                             &actor.user_id(),
                             session,
@@ -403,7 +408,7 @@ where
         let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "container.stop")?;
         event.session_id = Some(session.0.to_string());
         crate::team_audit::observe(
-            self.store.as_ref(),
+            self.store.audit.as_ref(),
             event,
             Box::pin(async {
                 let lock = session_lock(&self.data_root, session)?;
@@ -415,6 +420,7 @@ where
                     .ok_or_else(|| anyhow::anyhow!("session.container_not_configured"))?;
                 if let Err(error) = container.stop(&spec).await {
                     self.store
+                        .session_workspaces
                         .record_session_storage(
                             &actor.user_id(),
                             session,
@@ -423,16 +429,19 @@ where
                         )
                         .await?;
                     self.store
+                        .session_workspaces
                         .set_session_needs_attention(&actor.user_id(), session)
                         .await?;
                     return Err(error);
                 }
                 let state = self
                     .store
+                    .session_workspaces
                     .session_workspace(&actor.user_id(), session)
                     .await?
                     .ok_or_else(|| anyhow::anyhow!("session.not_prepared"))?;
                 self.store
+                    .session_workspaces
                     .set_session_container_state(&actor.user_id(), session, &state.state, true)
                     .await?;
                 // Stop/cleanup remains available even if usage is over quota.
@@ -453,7 +462,7 @@ where
             .ok_or_else(|| anyhow::anyhow!("session.container_not_configured"))?;
         let mut after = String::new();
         loop {
-            let page = self.store.session_workspace_maintenance(&after).await?;
+            let page = self.store.session_workspaces.session_workspace_maintenance(&after).await?;
             let count = page.len();
             for item in page {
                 after = item.session_id.0.to_string();
@@ -466,6 +475,7 @@ where
                 };
                 let Some(state) = self
                     .store
+                    .session_workspaces
                     .session_workspace(&item.owner_id, &item.session_id)
                     .await?
                 else {
@@ -476,6 +486,7 @@ where
                 }
                 let Some(session) = self
                     .store
+                    .sessions
                     .get_session_for_owner(&item.owner_id, &item.session_id)
                     .await?
                 else {
@@ -488,7 +499,7 @@ where
                 stop_audit.session_id = Some(item.session_id.0.to_string());
                 stop_audit.workspace_id = Some(session.workspace_id.clone());
                 if crate::team_audit::observe(
-                    self.store.as_ref(),
+                    self.store.audit.as_ref(),
                     stop_audit,
                     Box::pin(container.stop(&spec)),
                 )
@@ -496,11 +507,13 @@ where
                 .is_err()
                 {
                     self.store
+                        .session_workspaces
                         .set_session_needs_attention(&item.owner_id, &item.session_id)
                         .await?;
                     continue;
                 }
                 self.store
+                    .session_workspaces
                     .set_session_container_state(
                         &item.owner_id,
                         &item.session_id,
@@ -517,11 +530,13 @@ where
                 // protection and current authority before any filesystem removal.
                 if self
                     .store
+                    .session_workspaces
                     .session_workspace(&item.owner_id, &item.session_id)
                     .await?
                     .is_none_or(|current| current.needs_attention)
                     || self
                         .store
+                        .sessions
                         .get_session_for_owner(&item.owner_id, &item.session_id)
                         .await?
                         .is_none()
@@ -539,14 +554,16 @@ where
                     // protects untracked, dirty and unpushed data without trusting
                     // mutable Git config during host cleanup.
                     || session.repository_binding_id.is_some()
-                    || crate::team_audit::observe(self.store.as_ref(),cleanup_audit,Box::pin(async {clean_workspace(&spec.workspace_path, &state.inputs)})).await.is_err()
+                    || crate::team_audit::observe(self.store.audit.as_ref(),cleanup_audit,Box::pin(async {clean_workspace(&spec.workspace_path, &state.inputs)})).await.is_err()
                 {
                     self.store
+                        .session_workspaces
                         .set_session_needs_attention(&item.owner_id, &item.session_id)
                         .await?;
                     continue;
                 }
                 self.store
+                    .session_workspaces
                     .set_session_container_state(&item.owner_id, &item.session_id, "Cleaned", true)
                     .await?;
             }
@@ -562,7 +579,7 @@ where
     pub async fn reconcile_session_containers(&self) -> Result<()> {
         let event = zen_agent_domain::TeamAuditEvent::new(None, "container.reconcile")?;
         crate::team_audit::observe(
-            self.store.as_ref(),
+            self.store.audit.as_ref(),
             event,
             Box::pin(async {
                 self.reconcile_repository_candidates().await?;
@@ -577,12 +594,13 @@ where
                     .ok_or_else(|| anyhow::anyhow!("session.container_not_configured"))?;
                 let mut after = String::new();
                 loop {
-                    let page = self.store.session_workspace_maintenance(&after).await?;
+                    let page = self.store.session_workspaces.session_workspace_maintenance(&after).await?;
                     let count = page.len();
                     for item in page {
                         after = item.session_id.0.to_string();
                         let Some(session) = self
                             .store
+                            .sessions
                             .get_session_for_owner(&item.owner_id, &item.session_id)
                             .await?
                         else {
@@ -597,12 +615,14 @@ where
                             Ok(zen_agent_ports::SessionContainerObservation::Running) => {
                                 if self
                                     .store
+                                    .session_workspaces
                                     .reserve_session_container(&item.owner_id, &item.session_id)
                                     .await
                                     .is_err()
                                 {
                                     container.stop(&spec).await?;
                                     self.store
+                                        .session_workspaces
                                         .set_session_container_state(
                                             &item.owner_id,
                                             &item.session_id,
@@ -615,10 +635,12 @@ where
                             Ok(_) => {
                                 let state = self
                                     .store
+                                    .session_workspaces
                                     .session_workspace(&item.owner_id, &item.session_id)
                                     .await?
                                     .ok_or_else(|| anyhow::anyhow!("session.not_prepared"))?;
                                 self.store
+                                    .session_workspaces
                                     .set_session_container_state(
                                         &item.owner_id,
                                         &item.session_id,
@@ -629,6 +651,7 @@ where
                             }
                             Err(_) => {
                                 self.store
+                                    .session_workspaces
                                     .set_session_container_state(
                                         &item.owner_id,
                                         &item.session_id,
@@ -637,6 +660,7 @@ where
                                     )
                                     .await?;
                                 self.store
+                                    .session_workspaces
                                     .set_session_needs_attention(&item.owner_id, &item.session_id)
                                     .await?;
                             }

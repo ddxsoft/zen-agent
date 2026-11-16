@@ -226,9 +226,7 @@ fn error(error: anyhow::Error) -> Response {
 }
 fn service(
     ingress: &TeamIngress,
-) -> anyhow::Result<
-    &zen_agent_app::workspace::WorkspaceService<zen_agent_adapters::SqliteRuntimeStateStore>,
-> {
+) -> anyhow::Result<&zen_agent_app::workspace::WorkspaceService> {
     ingress
         .workspace_files
         .as_deref()

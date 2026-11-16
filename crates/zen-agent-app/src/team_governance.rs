@@ -2,18 +2,14 @@
 use super::WorkspaceService;
 use crate::ZenAgentApp;
 use anyhow::{ensure, Result};
-use zen_agent_adapters::SqliteRuntimeStateStore;
-use zen_agent_ports::{
-    RepositoryStorePort, SessionStorePort, SessionWorkspaceStorePort, TeamIdentityStorePort,
-    TeamStopRequest,
-};
+use zen_agent_ports::TeamStopRequest;
 
-impl WorkspaceService<SqliteRuntimeStateStore> {
+impl WorkspaceService {
     pub async fn reconcile_team_token_usage(&self) -> Result<usize> {
-        self.store.reconcile_team_token_usage(100).await
+        self.store.tokens.reconcile_team_token_usage(100).await
     }
     pub async fn reconcile_team_governance(&self, app: &ZenAgentApp) -> Result<usize> {
-        let pending = self.store.pending_team_stops(100).await?;
+        let pending = self.store.identities.pending_team_stops(100).await?;
         let mut stopped = 0;
         for request in pending {
             let input = app
@@ -39,14 +35,17 @@ impl WorkspaceService<SqliteRuntimeStateStore> {
             if !proven
                 && self
                     .store
+                    .session_workspaces
                     .session_workspace(&request.owner_id, &request.session_id)
                     .await?
                     .is_some()
             {
                 self.store
+                    .session_workspaces
                     .set_session_needs_attention(&request.owner_id, &request.session_id)
                     .await?;
                 self.store
+                    .session_workspaces
                     .record_session_storage(
                         &request.owner_id,
                         &request.session_id,
@@ -55,7 +54,13 @@ impl WorkspaceService<SqliteRuntimeStateStore> {
                     )
                     .await?;
             }
-            if self.store.finish_team_stop(&request, proven).await.is_err() {
+            if self
+                .store
+                .identities
+                .finish_team_stop(&request, proven)
+                .await
+                .is_err()
+            {
                 tracing::warn!(reason_code = "team.governance.stop_record_failed");
                 continue;
             }
@@ -68,6 +73,7 @@ impl WorkspaceService<SqliteRuntimeStateStore> {
         // These identities came from the persistent queue, never from a client.
         let record = self
             .store
+            .sessions
             .get_session(&request.session_id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("team.governance.not_found"))?;
@@ -77,6 +83,7 @@ impl WorkspaceService<SqliteRuntimeStateStore> {
         );
         let jobs = self
             .store
+            .repositories
             .repository_jobs_for_session(&request.owner_id, &request.session_id)
             .await?;
         if !jobs.is_empty() {
@@ -124,6 +131,7 @@ impl WorkspaceService<SqliteRuntimeStateStore> {
         let _guard = lock.lock().await;
         let Some(state) = self
             .store
+            .session_workspaces
             .session_workspace(&request.owner_id, &request.session_id)
             .await?
         else {
@@ -139,6 +147,7 @@ impl WorkspaceService<SqliteRuntimeStateStore> {
             .ok_or_else(|| anyhow::anyhow!("session.container_unavailable"))?;
         if let Err(error) = port.stop(&spec).await {
             self.store
+                .session_workspaces
                 .record_session_storage(
                     &request.owner_id,
                     &request.session_id,
@@ -147,11 +156,13 @@ impl WorkspaceService<SqliteRuntimeStateStore> {
                 )
                 .await?;
             self.store
+                .session_workspaces
                 .set_session_needs_attention(&request.owner_id, &request.session_id)
                 .await?;
             return Err(error);
         }
         self.store
+            .session_workspaces
             .set_session_container_state(&request.owner_id, &request.session_id, "Failed", true)
             .await?;
         let _ = self.measure_session_storage(&spec).await?;

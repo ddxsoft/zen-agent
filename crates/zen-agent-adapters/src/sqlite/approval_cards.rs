@@ -136,3 +136,55 @@ fn map_card(row: &SqliteRow) -> Result<ApprovalCardRecord> {
         updated_at: OffsetDateTime::parse(row.try_get("updated_at")?, &Rfc3339)?,
     })
 }
+
+#[async_trait::async_trait]
+impl zen_agent_ports::TeamApprovalCardStorePort for SqliteRuntimeStateStore {
+    async fn recover_uncertain_approval_cards(&self) -> Result<()> {
+        SqliteRuntimeStateStore::recover_uncertain_approval_cards(self).await
+    }
+
+    async fn approval_card_candidates(
+        &self,
+        limit: usize,
+        now: OffsetDateTime,
+    ) -> Result<Vec<(ScopedApprovalRequestId, UserId)>> {
+        SqliteRuntimeStateStore::approval_card_candidates(self, limit, now).await
+    }
+
+    async fn reserve_approval_card(&self, card: &ApprovalCardRecord) -> Result<bool> {
+        SqliteRuntimeStateStore::reserve_approval_card(self, card).await
+    }
+
+    async fn save_approval_card_delivery(
+        &self,
+        card: &ApprovalCardRecord,
+        provider_message_id: Option<&str>,
+        delivered_updated_at: Option<OffsetDateTime>,
+        delivery_status: &str,
+        last_error_code: Option<&str>,
+        updated_at: OffsetDateTime,
+    ) -> Result<()> {
+        SqliteRuntimeStateStore::save_approval_card_delivery(
+            self,
+            card,
+            provider_message_id,
+            delivered_updated_at,
+            delivery_status,
+            last_error_code,
+            updated_at,
+        )
+        .await
+    }
+
+    async fn approval_cards_needing_update(&self, limit: usize) -> Result<Vec<ApprovalCardRecord>> {
+        SqliteRuntimeStateStore::approval_cards_needing_update(self, limit).await
+    }
+
+    async fn get_approval_card(
+        &self,
+        request_id: &ScopedApprovalRequestId,
+        approver_user_id: &UserId,
+    ) -> Result<Option<ApprovalCardRecord>> {
+        SqliteRuntimeStateStore::get_approval_card(self, request_id, approver_user_id).await
+    }
+}

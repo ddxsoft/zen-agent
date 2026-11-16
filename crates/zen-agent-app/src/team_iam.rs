@@ -69,11 +69,10 @@ impl TeamIdentityService {
 
 /// Project the operator profile once at startup. Summaries never serve as IDs.
 pub(crate) async fn configure_feishu_channel(
-    store: &zen_agent_adapters::SqliteRuntimeStateStore,
+    store: &dyn zen_agent_ports::ChannelStorePort,
     profile: &zen_agent_core::FeishuProfileConfig,
 ) -> Result<()> {
     use zen_agent_domain::*;
-    use zen_agent_ports::ChannelStorePort;
     profile.validate()?;
     let now = time::OffsetDateTime::now_utc();
     let existing = store

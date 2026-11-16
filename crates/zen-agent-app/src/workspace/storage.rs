@@ -1,8 +1,8 @@
 use super::WorkspaceService;
 use anyhow::{ensure, Result};
-use zen_agent_ports::{SessionContainerSpec, SessionWorkspaceStorePort};
+use zen_agent_ports::SessionContainerSpec;
 
-impl<S: SessionWorkspaceStorePort> WorkspaceService<S> {
+impl WorkspaceService {
     /// Caller holds the existing Session lock. A failed meter records unknown
     /// truth before any new execution can proceed.
     pub(super) async fn measure_session_storage(
@@ -15,6 +15,7 @@ impl<S: SessionWorkspaceStorePort> WorkspaceService<S> {
             .ok_or_else(|| anyhow::anyhow!("session.container_unavailable"))?;
         let bytes = port.measure_workspace(spec).await.ok();
         self.store
+            .session_workspaces
             .record_session_storage(
                 &spec.identity.owner_id,
                 &spec.identity.session_id,
@@ -34,6 +35,7 @@ impl<S: SessionWorkspaceStorePort> WorkspaceService<S> {
             .ok_or_else(|| anyhow::anyhow!("session.container_unavailable"))?;
         let stopped = port.stop(spec).await.is_ok();
         self.store
+            .session_workspaces
             .set_session_container_state(
                 &spec.identity.owner_id,
                 &spec.identity.session_id,
@@ -47,6 +49,7 @@ impl<S: SessionWorkspaceStorePort> WorkspaceService<S> {
             let _ = self.measure_session_storage(spec).await?;
         } else {
             self.store
+                .session_workspaces
                 .record_session_storage(
                     &spec.identity.owner_id,
                     &spec.identity.session_id,
@@ -55,6 +58,7 @@ impl<S: SessionWorkspaceStorePort> WorkspaceService<S> {
                 )
                 .await?;
             self.store
+                .session_workspaces
                 .set_session_needs_attention(&spec.identity.owner_id, &spec.identity.session_id)
                 .await?;
         }
@@ -67,8 +71,10 @@ impl<S: SessionWorkspaceStorePort> WorkspaceService<S> {
             if admitted {
                 // Also recheck current project authority and persistent stop
                 // markers for already-reserved, long-lived executions.
-                self.store.reserve_session_container(&spec.identity.owner_id,
-                    &spec.identity.session_id).await?;
+                self.store
+                    .session_workspaces
+                    .reserve_session_container(&spec.identity.owner_id, &spec.identity.session_id)
+                    .await?;
             }
             Ok(admitted)
         }.await;

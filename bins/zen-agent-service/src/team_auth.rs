@@ -75,8 +75,7 @@ pub struct TeamIngress {
     origin: String,
     grpc_authority: String,
     bridge_ref: Option<String>,
-    pub(crate) workspace_files:
-        Option<Arc<zen_agent_app::workspace::WorkspaceService<SqliteRuntimeStateStore>>>,
+    pub(crate) workspace_files: Option<Arc<zen_agent_app::workspace::WorkspaceService>>,
     resources: Option<(
         Arc<SqliteRuntimeStateStore>,
         Arc<zen_agent_adapters::mobile_access::sqlite::SqliteAccessStore>,

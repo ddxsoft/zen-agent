@@ -207,9 +207,7 @@ pub(crate) struct RuntimeOptions {
     pub team_enforced: bool,
     pub team_model_max_output_tokens: Option<u32>,
     pub team_risk_policy_path: Option<std::path::PathBuf>,
-    pub session_workspace: Option<
-        Arc<crate::workspace::WorkspaceService<zen_agent_adapters::SqliteRuntimeStateStore>>,
-    >,
+    pub session_workspace: Option<Arc<crate::workspace::WorkspaceService>>,
     pub team_feishu: Option<zen_agent_core::FeishuProfileConfig>,
     pub im_approval_card_transport: Option<Arc<dyn zen_agent_ports::ImApprovalCardPort>>,
     pub approval_cards: Option<Arc<crate::team_approval_cards::TeamApprovalCards>>,
@@ -287,10 +285,10 @@ pub(crate) struct RuntimeOptions {
     pub knowledge_feedback: Option<crate::RuntimeKnowledgeFeedbackDeps>,
     pub retrieval_state: Option<crate::retrieval::runtime::RetrievalState>,
     pub session_skill_deps: Option<crate::RuntimeSessionSkillDeps>,
-    /// Optional pre-opened runtime state store (shared pool). Prefer this in
-    /// service wiring so provider / MCP / session stores do not open independent
-    /// SQLite pools against the same database file.
-    pub sqlite_runtime_state_store: Option<zen_agent_adapters::SqliteRuntimeStateStore>,
+    pub team_stores: Option<zen_agent_ports::TeamWorkspaceStoreBundle>,
+    pub team_knowledge_store: Option<Arc<dyn zen_agent_ports::TeamKnowledgeStorePort>>,
+    pub calibration_store: Option<Arc<dyn zen_agent_ports::CalibrationStorePort>>,
+    pub legacy_approval_store_for_test: Option<Arc<dyn zen_agent_ports::ApprovalRequestStorePort>>,
 }
 impl std::fmt::Debug for RuntimeOptions {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -652,7 +650,7 @@ impl RuntimeServices {
                 options
                     .team_feishu
                     .as_ref()
-                    .and(options.sqlite_runtime_state_store.clone()),
+                    .and(options.team_stores.clone()),
             )
             .with_session_workspace(options.session_workspace.clone()),
         );
@@ -666,10 +664,10 @@ impl RuntimeServices {
             .clone()
             .unwrap_or_else(crate::RuntimeKnowledgeDeps::empty);
         if options.team_enforced || options.team_feishu.is_some() {
-            knowledge_deps.registry = match options.sqlite_runtime_state_store.clone() {
+            knowledge_deps.registry = match options.team_knowledge_store.clone() {
                 Some(store) => Arc::new(zen_agent_adapters::TeamKnowledgeRegistry::new(
                     knowledge_deps.registry.clone(),
-                    Arc::new(store),
+                    store,
                 )),
                 None => Arc::new(zen_agent_adapters::EmptyKnowledgeBackendRegistry),
             };
@@ -728,7 +726,10 @@ impl RuntimeServices {
             ));
         let channel = Arc::new(ChannelService::new(ChannelServiceDeps {
             team_identity: if options.team_enforced || options.team_feishu.is_some() {
-                options.sqlite_runtime_state_store.clone()
+                options
+                    .team_stores
+                    .as_ref()
+                    .map(|stores| stores.identities.clone())
             } else {
                 None
             },
@@ -4054,8 +4055,8 @@ impl RuntimeArchitecture {
     ) -> anyhow::Result<()> {
         let store = self
             .options()
-            .sqlite_runtime_state_store
-            .as_ref()
+            .legacy_approval_store_for_test
+            .as_deref()
             .ok_or_else(|| anyhow::anyhow!("legacy fixture store unavailable"))?;
         zen_agent_ports::ApprovalRequestStorePort::remember_approval_decision(
             store,

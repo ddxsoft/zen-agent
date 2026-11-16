@@ -153,7 +153,7 @@ async fn approve(
 async fn build_app(
     temp: &TempDir,
     store: &SqliteRuntimeStateStore,
-    workspace: Arc<WorkspaceService<SqliteRuntimeStateStore>>,
+    workspace: Arc<WorkspaceService>,
 ) -> Result<ZenAgentApp> {
     build_app_with_cards(temp, store, workspace, None).await
 }
@@ -175,7 +175,7 @@ fn approval_feishu_profile() -> zen_agent_core::FeishuProfileConfig {
 async fn build_app_with_cards(
     temp: &TempDir,
     store: &SqliteRuntimeStateStore,
-    workspace: Arc<WorkspaceService<SqliteRuntimeStateStore>>,
+    workspace: Arc<WorkspaceService>,
     cards: Option<Arc<dyn zen_agent_ports::ImApprovalCardPort>>,
 ) -> Result<ZenAgentApp> {
     let mut builder = RuntimeBuilder::sqlite_defaults()

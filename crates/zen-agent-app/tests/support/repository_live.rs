@@ -12,7 +12,7 @@ use zen_agent_ports::{
 };
 
 async fn run(
-    files: &WorkspaceService<SqliteRuntimeStateStore>,
+    files: &WorkspaceService,
     actor: &ActorContext,
     id: &SessionId,
     argv: Vec<String>,
