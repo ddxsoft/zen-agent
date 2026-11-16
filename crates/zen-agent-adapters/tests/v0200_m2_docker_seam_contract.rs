@@ -321,6 +321,42 @@ fn docker_invocation_and_environment_are_bounded_and_redacted() {
 }
 
 #[test]
+fn team_template_metadata_layout_satisfies_runtime_confinement() {
+    let template: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../packaging/team/service.team.example.json"
+    ))
+    .unwrap();
+    let relative = template["sandbox"]["docker"]["image_identity"]["metadata_path"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("/var/lib/zen-agent/team/")
+        .unwrap();
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path().join("sandbox-runtime");
+    std::fs::create_dir(&root).unwrap();
+    let metadata = profile.path().join(relative);
+    std::fs::write(&metadata, b"{}").unwrap();
+    let service_root = service_policy(&root);
+    let mut docker: DockerSandboxProfileConfig =
+        serde_json::from_value(template["sandbox"]["docker"].clone()).unwrap();
+    // Adapt only host-specific CLI paths; preserve the template's metadata layout.
+    let host = config(metadata.clone());
+    docker.control.cli_path = host.control.cli_path;
+    docker.control.cli_trust_root = host.control.cli_trust_root;
+    docker.image_identity.metadata_path = metadata.to_string_lossy().into_owned();
+    DockerSandboxRuntime::new(
+        docker,
+        service_root,
+        BackendGeneration::new(1).unwrap(),
+        Arc::new(Transport),
+        Arc::new(EnvironmentProvider {
+            identity: digest('e'),
+        }),
+    )
+    .expect("deployment metadata must be accepted by the production runtime constructor");
+}
+
+#[test]
 fn docker_runtime_constructor_is_fail_closed_and_does_not_spawn() {
     let _collect_successful_output =
         DockerSandboxRuntime::<Transport, EnvironmentProvider>::collect_successful_output;

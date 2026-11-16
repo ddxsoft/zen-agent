@@ -12,6 +12,7 @@ scripts/test-v0.19.2-m5-semantic-fold-rollback.ps1 text eol=lf
 scripts/v0192-m5-semantic-fold-canary-diagnostics.ps1 text eol=lf
 examples/document-delivery/** text eol=lf
 packaging/document/** text eol=lf
+packaging/team/** text eol=lf
 crates/zen-agent-app/tests/fixtures/document_delivery/** text eol=lf
 scripts/fixtures/v0192-m6-qualification-inputs.json text eol=lf
 scripts/v0192-m6-qualification-common.ps1 text eol=lf

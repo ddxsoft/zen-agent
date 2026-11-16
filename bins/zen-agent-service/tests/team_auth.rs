@@ -431,7 +431,10 @@ async fn http_login_routes_are_bound_and_default_deny() -> Result<()> {
         .split('"')
         .filter(|s| {
             s.starts_with("/api/v1/")
-                && !matches!(*s, "/api/v1/me" | "/api/v1/sessions" | "/api/v1/sessions/:id")
+                && !matches!(
+                    *s,
+                    "/api/v1/me" | "/api/v1/sessions" | "/api/v1/sessions/:id"
+                )
         })
     {
         let path = literal
@@ -586,9 +589,7 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
                 allowed_cli_versions: std::collections::BTreeSet::from(["27.3.1".into()]),
                 cli_sha256: None,
                 endpoint: "unix:///var/run/docker.sock".into(),
-                allowed_endpoint_owners: std::collections::BTreeSet::from([
-                    "service-owner".into()
-                ]),
+                allowed_endpoint_owners: std::collections::BTreeSet::from(["service-owner".into()]),
                 windows_pipe_servers: Vec::new(),
                 control_timeout_seconds: 15,
             },
@@ -926,19 +927,12 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
             &admin_token,
         ))
         .await?;
-    // Owner-scoped Start/Get/Watch are checked on the real server too.
-    // Live Docker container preparation runs when ZEN_AGENT_LIVE_DOCKER is enabled on Linux;
-    // without a Docker daemon, fail-closed Internal is asserted and the owner's session is seeded
-    // so Get/Watch/Submit/Approve authorization still runs end-to-end against the server.
-    let own = if cfg!(target_os = "linux") && std::env::var_os("ZEN_AGENT_LIVE_DOCKER").is_some() {
-        session
-            .start_session(authenticated(
-                zen_agent_proto::control::StartSessionRequest::default(),
-                &token,
-            ))
-            .await?
-            .into_inner()
-    } else {
+    // This authorization fixture deliberately uses a non-Docker CLI and synthetic
+    // image metadata. StartSession must fail closed on every host, even if a live
+    // Docker environment is exported. Real preparation is covered separately by
+    // packaging/team/verify-live.sh. Seed an owner session to exercise Get/Watch/
+    // Submit/Approve authorization end-to-end against the real server.
+    let own = {
         assert_eq!(
             session
                 .start_session(authenticated(

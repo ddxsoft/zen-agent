@@ -12,6 +12,20 @@ TEAM_HTTP_PORT="${TEAM_HTTP_PORT:-8089}"
 TEAM_GRPC_PORT="${TEAM_GRPC_PORT:-50051}"
 FEISHU_WEBHOOK_PORT="${FEISHU_WEBHOOK_PORT:-8088}"
 GENERATE_SELF_SIGNED="${GENERATE_SELF_SIGNED:-0}"
+PYTHON="${PYTHON:-python3}"
+
+if [[ "${PROFILE_DIR}" == *'$'* ]]; then
+  echo 'PROFILE_DIR must not contain $: Nginx interprets variables in certificate paths.' >&2
+  exit 1
+fi
+
+# Python 3.9+ standard library provides JSON encoding and literal template values.
+"${PYTHON}" -c 'import sys; assert sys.version_info >= (3, 9), "Python 3.9+ is required"'
+RENDER_ARGS=(
+  --profile-dir "${PROFILE_DIR}" --workspace-root "${WORKSPACE_ROOT}"
+  --domain "${TEAM_DOMAIN}" --http-port "${TEAM_HTTP_PORT}"
+  --grpc-port "${TEAM_GRPC_PORT}" --webhook-port "${FEISHU_WEBHOOK_PORT}"
+)
 
 echo "[1/5] Preparing profile and workspace directories..."
 mkdir -p "${PROFILE_DIR}" "${PROFILE_DIR}/sandbox-runtime" "${WORKSPACE_ROOT}"
@@ -29,14 +43,7 @@ fi
 echo "[3/5] Rendering service.json template..."
 SERVICE_DEST="${PROFILE_DIR}/service.json"
 if [[ ! -f "${SERVICE_DEST}" ]]; then
-  sed \
-    -e "s|/var/lib/zen-agent/team|${PROFILE_DIR}|g" \
-    -e "s|/var/lib/zen-agent/workspaces|${WORKSPACE_ROOT}|g" \
-    -e "s|zen.internal.example|${TEAM_DOMAIN}|g" \
-    -e "s|127.0.0.1:8089|127.0.0.1:${TEAM_HTTP_PORT}|g" \
-    -e "s|127.0.0.1:50051|127.0.0.1:${TEAM_GRPC_PORT}|g" \
-    -e "s|127.0.0.1:8088|127.0.0.1:${FEISHU_WEBHOOK_PORT}|g" \
-    "${SCRIPT_DIR}/service.team.example.json" > "${SERVICE_DEST}"
+  "${PYTHON}" "${SCRIPT_DIR}/render-team-config.py" service "${SERVICE_DEST}" "${RENDER_ARGS[@]}"
   chmod 600 "${SERVICE_DEST}"
 else
   echo "  kept existing ${SERVICE_DEST}"
@@ -69,14 +76,7 @@ if [[ "${GENERATE_SELF_SIGNED}" == "1" && ! -f "${TLS_CERT_FILE}" ]]; then
 fi
 
 NGINX_DEST="${PROFILE_DIR}/nginx-team.conf"
-sed \
-  -e "s|\${TEAM_DOMAIN}|${TEAM_DOMAIN}|g" \
-  -e "s|\${TEAM_HTTP_PORT}|${TEAM_HTTP_PORT}|g" \
-  -e "s|\${TEAM_GRPC_PORT}|${TEAM_GRPC_PORT}|g" \
-  -e "s|\${FEISHU_WEBHOOK_PORT}|${FEISHU_WEBHOOK_PORT}|g" \
-  -e "s|\${TLS_CERT_FILE}|${TLS_CERT_FILE}|g" \
-  -e "s|\${TLS_KEY_FILE}|${TLS_KEY_FILE}|g" \
-  "${SCRIPT_DIR}/nginx-team.conf.template" > "${NGINX_DEST}"
+"${PYTHON}" "${SCRIPT_DIR}/render-team-config.py" nginx "${NGINX_DEST}" "${RENDER_ARGS[@]}"
 
 echo "[5/5] Initialization complete. Next steps on this host:"
 cat <<EOF
