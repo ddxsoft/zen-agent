@@ -81,3 +81,9 @@ unicode-width = "0.2"
 unicode-segmentation = "1.12"
 url = "2.5"
 uuid = { version = "1", features = ["serde", "v4", "v5"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+debug = 0
