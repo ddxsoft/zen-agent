@@ -9,7 +9,7 @@
 - 已有 Session 的 owner 有且只有一个可用默认 Workspace；同一 owner 不能存在重复默认项。无 Session 的新登记用户仍在首次使用时创建默认 Workspace。
 - T4.3 已使缺少可信身份的旧 Pending/Approved 审批失效；Consumed 历史可保留。本检查不会将活动审批改为 STALE。
 - fenced 数据根布局、数据库完整性和审批 epoch 满足现有 M0 合同。
-- 检查范围说明：本检查只打开运行时库，覆盖 sessions/team_users/team_workspaces 与旧审批表。独立 access 库中的 artifacts/outputs/document_exports 以及 memories/history 的归属**不在**检查内；这些旧行在团队模式下不可见（统一 `not_found` 或按 owner 过滤），不会让开放判定失败。需要保留这些数据的部署先按 M4-T3 的认领流程处理，不能把本检查通过当成全库归属完整的证明。
+- 检查范围说明：本检查只打开运行时库，覆盖 sessions/team_users/team_workspaces 与旧审批表。独立 access 库中的 artifacts/outputs/document_exports 以及 memories/history 的归属**不在**检查内；这些旧行在团队模式下不可见（统一 `not_found` 或按 owner 过滤），不会让开放判定失败。2026-11-16 已移除 M4-T3 的存量认领流程；团队上线采用干净初始化的库，详见 [M4 部署说明](m4-deployment-runbook.md)。不能把本检查通过当成全库归属完整的证明。
 
 任一检查不满足，返回非零并保留原库；业务服务不得开放。报告包含 UTC 检查时间、实际 SQLite 路径、表/行 ID/原因。schema/路径/读取错误也拒绝开放。报告属于主机维护证据，不放入公共健康响应。
 
@@ -26,9 +26,9 @@ cargo run -p zen-agent-service --no-default-features -- serve --profile-dir 'E:/
 
 检查命令不加载登录凭据、不启动监听、不创建不存在的库、不执行迁移或本地 owner 回填。尚不存在的空数据根无需预建假库：首次团队启动先初始化，再执行同一检查；已有库在任何自动 schema 安装前先检查，避免启动过程掩盖旧活动授权问题。
 
-`team_enforced` 启动失败时完整错误含 `team.migration_required` 和具体问题行（读取错误保留原始错误）。不能切换成 local_dev_single_user 为团队数据补 owner，也不能将数据统一归给管理员。身份登记/启用仅用于已确认成员；旧无主数据和旧活动授权应由既定维护流程处理，T5 不提供修复命令。
+`team_enforced` 启动失败时完整错误含 `team.migration_required` 和具体问题行（读取错误保留原始错误）。不能切换成 local_dev_single_user 为团队数据补 owner，也不能将数据统一归给管理员。身份登记/启用仅用于已确认成员；T5 不提供旧无主数据修复命令，旧活动授权继续遵循 M0 审批 epoch 升级规则。
 
-本检查不覆盖 access 库（artifacts/outputs/document_exports）和 memories/history 的归属，也不扫描它们的 NULL 行；这些资源在团队模式下对所有人不可见，不是"已迁移"。若部署方需要保留旧产物，先记录风险并经 M4-T3 处理，再开放团队模式。
+本检查不覆盖 access 库（artifacts/outputs/document_exports）和 memories/history 的归属，也不扫描它们的 NULL 行；这些资源在团队模式下对所有人不可见，不是"已迁移"。当前上线流程采用干净团队库；旧数据保留需求需另行确定处置方案，不再提供 M4-T3 的认领或双库迁移命令。
 
 团队服务启动成功后，`/health/ready` 的 `data_ready=true` 表示本次启动归属检查已通过，并非持续全库扫描；每个受保护请求仍核验当前用户和资源授权。健康端点不暴露问题行和主机路径。停止服务后重新检查可获得新的逐行证据。
 
@@ -48,8 +48,8 @@ cargo run -p zen-agent-service --no-default-features -- serve --profile-dir 'E:/
 - 命令：`cargo test -p zen-agent-adapters --test team_open_gate -q -j1`，集中真实 SQLite fixture 检查完整库、无主/未知/停用 owner、重复默认 Workspace、缺列旧 schema、旧活动审批、重复结论与无写入。
 - 服务命令：`cargo test -p zen-agent-service --no-default-features --test team_auth grpc_server_authenticates_all_descriptor_entries -q -j1`，复用真实监听 fixture 检查开放后 readiness、入口认证、跨 owner 拒绝，以及停用 Session owner 后重新装配拒绝并报告行 ID。
 - 实际通过数和编译范围以 [实施证据](m1-implementation-evidence.md) 的 T5 记录为准。没有执行真实部署开放；飞书真机、HTTPS/系统 keyring 联调未验，不以 fixture 替代。
-- 本次证据只覆盖运行时库，未包含 artifacts/outputs/document_exports 与 memories/history 的归属；这些检查与统计仍待 M4-T3。
+- 本次证据只覆盖运行时库，未包含 artifacts/outputs/document_exports 与 memories/history 的归属；不能将本次证据当成全库归属或完整恢复证据；原 M4-T3 存量扫描/认领能力已移除。
 
 ## M4 试点前待办
 
-有真实多用户存量后再实施隔离原件、认领提议/用户确认、跨库引用处理；执行备份、散列、重入和回滚演练。若实际存在旧 mobile 用户，验证 legacy_owner 的完整元组映射。上述项目不在 T5 增建设计或测试。
+按 [M4 部署说明](m4-deployment-runbook.md) 使用干净初始化的团队库，完成备份、散列/引用/配额对账及独立根恢复演练。原存量扫描、认领提议/用户确认和双库迁移能力已于 2026-11-16 移除，不再作为本版本待办。旧版半完成迁移副本不在当前上线流程的支持范围内，不能仅因本检查通过就开放。

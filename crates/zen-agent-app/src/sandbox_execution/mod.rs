@@ -16,7 +16,7 @@ pub(crate) use coordinator::EffectAdmissionGate;
 pub(crate) use output_broker::prepare_brokered_output_approval;
 pub use output_broker::BrokeredOutputApplyRequest;
 pub(crate) use output_broker::{
-    brokered_output_tool_descriptor_digest, BrokeredOutputApprovalContext,
+    brokered_output_tool_descriptor_digest,
     PreparedBrokeredOutputApproval, BROKERED_OUTPUT_POLICY_REVISION, BROKERED_OUTPUT_TOOL_NAME,
 };
 

@@ -12,10 +12,10 @@ use zen_agent_ports::{
 };
 
 use crate::sandbox_execution::{
-    BrokeredOutputApplyRequest, BrokeredOutputApprovalContext, CoordinateExecutionRequest,
+    BrokeredOutputApplyRequest, CoordinateExecutionRequest,
     CoordinatedOneShotResult, CoordinatedOutputApplyResult, CoordinatedProcessSession,
     CoordinatorError, CoordinatorErrorCode, CrashSafeExecutionCoordinator, EffectAdmissionGate,
-    PreparedBrokeredOutputApproval, ProcessSessionDisposition, StartupRecoveryFailure,
+    ProcessSessionDisposition, StartupRecoveryFailure,
     StartupRecoverySummary, REASON_ADMISSION_DENIED,
 };
 

@@ -1,98 +1,41 @@
-use std::{collections::BTreeSet, future::Future, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 use anyhow::{anyhow, Result};
-use async_trait::async_trait;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use uuid::Uuid;
-use zen_agent_adapters::build_mcp_mutation_preview;
 use zen_agent_domain::{
-    suggested_exact_tool_names, ApprovalRequestId, BudgetChargeId, BudgetChargeRecord,
-    BudgetChargedPayload, LocalEcosystemSnapshot, McpApprovalBinding, McpApprovalBindingDigest,
-    McpApprovalBindingInput, McpApprovalConsumeOutcome, McpServerId, McpToolRiskClass,
-    ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecisionOutcome,
-    PolicyDecisionRecordedPayload, RuntimeEventKind, SandboxProfileSelectedPayload, TaskId,
-    ToolBackend, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
-    ToolCallRequestedPayload, ToolCallStartedPayload, ToolPermissionLevel, ToolRuntimeContractKind,
-    ToolRuntimeOutcome, ToolSource, ToolSpec, WorkspaceId, VISIBLE_TOOL_NAME_LIST_CAP,
+    BudgetChargeId, BudgetChargeRecord,
+    BudgetChargedPayload,
+    ModelMessage, RuntimeEventKind, SandboxProfileSelectedPayload,
+    ToolBackend, ToolCallCompletedPayload, ToolCallLifecycleState, ToolCallRecord,
+    ToolCallRequestedPayload, ToolCallStartedPayload, ToolSpec,
 };
 use zen_agent_ports::{
-    BudgetLedgerPort, BudgetUsageQuery, ExecutionCancellationSafety, McpToolGrantStorePort,
-    PolicyEvaluatorPort, SandboxProfileCatalogPort, SessionStorePort, ToolCallStorePort,
-    ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort,
-    ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
-    MCP_STDIO_SESSION_CONTEXT_REQUIRED,
+    BudgetUsageQuery,
+    ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult,
 };
 
 use crate::{
     app::{
-        constrained_process_descriptor::{
-            ConstrainedProcessBuildContext, ConstrainedProcessDescriptor,
-        },
-        contracts::{
-            ApprovalCommands, McpCatalogRegistryReader, MemoryRecallToolRuntime,
-            ReadinessToolReader, RuntimeEventJournal, RuntimeSideEffects,
-            SessionToolEcosystemDiagnosticsInput, SkillDiscoveryToolRuntime,
-            ToolDiagnosticsEvidenceReader, ToolRuntime,
-        },
         core_types::{
-            ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
-            PolicyToolApprovalRequest, PromptExecutionMode, RegisteredToolCallAppOutcome,
+            ExecuteToolCallInput, RegisteredToolCallAppOutcome,
             RegisteredToolExecutionOutcome, RegisteredToolExecutionResult,
-            TaskTransitionRecommendation, ToolCallExecutionOutcome, ToolCallFailureOutcome,
-            ToolTaskTransitionIntent,
+            TaskTransitionRecommendation, ToolCallExecutionOutcome,
         },
-        opaque_shell_admission::{
-            opaque_shell_display_command, prepare_opaque_shell, shell_command_and_repeat_intent,
-            OpaqueShellBuildContext,
-        },
-        sandbox_process_bridge::{McpProcessSessionContext, SandboxProcessBridge},
-        scoped_approval_handoff::{PreparedSandboxContinuation, ScopedApprovalHandoff},
+        scoped_approval_handoff::PreparedSandboxContinuation,
     },
     autonomy::workflow::audit::{
-        extract_mcp_mutation_scope_summary, mcp_mutation_risk_class,
         project_mcp_mutation_failure_output, project_mcp_mutation_success_output,
-        McpMutationAuditInput,
     },
-    ecosystem::{
-        snapshot::{
-            EcosystemSourceProjectionInput, EcosystemToolProjectionInput, LocalEcosystemBuildInput,
-        },
-        workflow::build_local_ecosystem_snapshot,
-    },
-    mcp::diagnostics::McpRuntimeDiagnosticsInput,
-    memory::workflow::on_demand_recall::{
-        MemoryOnDemandRecallInput, MemoryOnDemandRecallProjection,
-    },
-    readiness::{
-        snapshot::ReadinessCheckSnapshot,
-        workflow::{
-            build_ecosystem_readiness_check, build_policy_sandbox_budget_readiness_check,
-            build_tool_readiness_check, EcosystemReadinessInput, PolicySandboxBudgetReadinessInput,
-            ToolReadinessInput,
-        },
-    },
-    session::{
-        cancellation::{TurnExecutionContext, TurnPhase},
-        snapshot::BudgetUsageAppSnapshot,
-    },
-    task::{
-        diagnostics::build_tool_diagnostics_snapshot_with_runtime_evidence,
-        snapshot::{ToolCallSnapshot, ToolDiagnosticsSnapshot},
-        workflow::{
-            tool_calls::{
-                build_tool_call_snapshot, tool_event_output_projection,
+    session::cancellation::{TurnExecutionContext, TurnPhase},
+    task::workflow::tool_calls::{
+                tool_event_output_projection,
                 tool_execution_failure_message, tool_failed_output_json,
-                tool_failed_output_json_with_evidence, tool_runtime_contract_output_json,
+                tool_failed_output_json_with_evidence,
                 ParsedToolPrompt,
             },
-            visible_tools::{
-                resolve_visible_tools, runtime_visible_tool_sandbox_capabilities,
-                VisibleToolPromptMode, VisibleToolResolution, VisibleToolResolverContext,
-            },
-        },
-    },
 };
 
 use super::ToolService;
@@ -105,15 +48,14 @@ pub(super) mod special_tools;
 pub(super) mod workspace_tools;
 
 use self::outcome::{
-    await_tool_execution, build_unknown_or_invisible_tool_result_json, registered_tool_call_id,
+    await_tool_execution, registered_tool_call_id,
     tool_metadata_for_event, validate_session_tool_binding,
 };
 use self::process::{
     process_backend_requires_v0200_authority, trusted_mcp_process_session_context,
 };
 use super::admission_gate::{
-    build_mcp_mutation_audit_input, is_mcp_mutation_tool, mcp_mutation_reason_code,
-    McpMutationApprovalMetadata, McpMutationExecutionAuditContext,
+    build_mcp_mutation_audit_input, is_mcp_mutation_tool, mcp_mutation_reason_code, McpMutationExecutionAuditContext,
 };
 
 impl ToolService {

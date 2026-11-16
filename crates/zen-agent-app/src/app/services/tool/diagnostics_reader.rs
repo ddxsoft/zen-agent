@@ -1,62 +1,21 @@
-use std::{collections::BTreeSet, future::Future, path::PathBuf, sync::Arc};
 
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use async_trait::async_trait;
-use serde::Deserialize;
-use sha2::{Digest, Sha256};
-use time::OffsetDateTime;
 use uuid::Uuid;
-use zen_agent_adapters::build_mcp_mutation_preview;
 use zen_agent_domain::{
-    suggested_exact_tool_names, ApprovalRequestId, BudgetChargeId, BudgetChargeRecord,
-    BudgetChargedPayload, LocalEcosystemSnapshot, McpApprovalBinding, McpApprovalBindingDigest,
-    McpApprovalBindingInput, McpApprovalConsumeOutcome, McpServerId, McpToolRiskClass,
-    ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecisionOutcome,
-    PolicyDecisionRecordedPayload, RuntimeEventKind, SandboxProfileSelectedPayload, TaskId,
-    ToolBackend, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
-    ToolCallRequestedPayload, ToolCallStartedPayload, ToolPermissionLevel, ToolRuntimeContractKind,
-    ToolRuntimeOutcome, ToolSource, ToolSpec, WorkspaceId, VISIBLE_TOOL_NAME_LIST_CAP,
+    LocalEcosystemSnapshot, TaskId,
 };
 use zen_agent_ports::{
-    BudgetLedgerPort, BudgetUsageQuery, ExecutionCancellationSafety, McpToolGrantStorePort,
-    PolicyEvaluatorPort, SandboxProfileCatalogPort, SessionStorePort, ToolCallStorePort,
-    ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort,
-    ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
-    MCP_STDIO_SESSION_CONTEXT_REQUIRED,
+    BudgetUsageQuery, ToolSpecQuery,
 };
 
 use crate::{
     app::{
-        constrained_process_descriptor::{
-            ConstrainedProcessBuildContext, ConstrainedProcessDescriptor,
-        },
         contracts::{
-            ApprovalCommands, McpCatalogRegistryReader, MemoryRecallToolRuntime,
-            ReadinessToolReader, RuntimeEventJournal, RuntimeSideEffects,
-            SessionToolEcosystemDiagnosticsInput, SkillDiscoveryToolRuntime,
-            ToolDiagnosticsEvidenceReader, ToolRuntime,
+            ReadinessToolReader,
+            SessionToolEcosystemDiagnosticsInput,
         },
-        core_types::{
-            ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
-            PolicyToolApprovalRequest, PromptExecutionMode, RegisteredToolCallAppOutcome,
-            RegisteredToolExecutionOutcome, RegisteredToolExecutionResult,
-            ScopedProcessApprovalRequest, TaskTransitionRecommendation, ToolCallExecutionOutcome,
-            ToolCallFailureOutcome, ToolTaskTransitionIntent,
-        },
-        opaque_shell_admission::{
-            opaque_shell_display_command, prepare_opaque_shell, shell_command_and_repeat_intent,
-            OpaqueShellBuildContext,
-        },
-        sandbox_process_bridge::{McpProcessSessionContext, SandboxProcessBridge},
-        scoped_approval_handoff::{
-            PreparedSandboxContinuation, ScopedApprovalHandoff, ScopedOutputApprovalAdmission,
-            ScopedOutputApprovalHandoffInput,
-        },
-    },
-    autonomy::workflow::audit::{
-        extract_mcp_mutation_scope_summary, mcp_mutation_risk_class,
-        project_mcp_mutation_failure_output, project_mcp_mutation_success_output,
-        McpMutationAuditInput,
+        core_types::PromptExecutionMode,
     },
     ecosystem::{
         snapshot::{
@@ -65,9 +24,6 @@ use crate::{
         workflow::build_local_ecosystem_snapshot,
     },
     mcp::diagnostics::McpRuntimeDiagnosticsInput,
-    memory::workflow::on_demand_recall::{
-        MemoryOnDemandRecallInput, MemoryOnDemandRecallProjection,
-    },
     readiness::{
         snapshot::ReadinessCheckSnapshot,
         workflow::{
@@ -76,25 +32,11 @@ use crate::{
             ToolReadinessInput,
         },
     },
-    session::{
-        cancellation::{TurnExecutionContext, TurnPhase},
-        snapshot::BudgetUsageAppSnapshot,
-    },
+    session::snapshot::BudgetUsageAppSnapshot,
     task::{
         diagnostics::build_tool_diagnostics_snapshot_with_runtime_evidence,
         snapshot::{ToolCallSnapshot, ToolDiagnosticsSnapshot},
-        workflow::{
-            tool_calls::{
-                build_tool_call_snapshot, tool_event_output_projection,
-                tool_execution_failure_message, tool_failed_output_json,
-                tool_failed_output_json_with_evidence, tool_runtime_contract_output_json,
-                ParsedToolPrompt,
-            },
-            visible_tools::{
-                resolve_visible_tools, runtime_visible_tool_sandbox_capabilities,
-                VisibleToolPromptMode, VisibleToolResolution, VisibleToolResolverContext,
-            },
-        },
+        workflow::tool_calls::build_tool_call_snapshot,
     },
 };
 

@@ -5818,7 +5818,7 @@ impl RuntimeArchitecture {
         executing_task: TaskRecord,
         mut task_events: Vec<TaskEventRecord>,
         requested_action: String,
-        approval_source: zen_agent_domain::ApprovalSource,
+        _approval_source: zen_agent_domain::ApprovalSource,
         ingress: crate::session::api::TrustedIngressContext,
     ) -> anyhow::Result<SubmitPromptResult> {
         let scoped = self

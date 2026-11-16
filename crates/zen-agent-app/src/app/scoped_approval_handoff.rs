@@ -1007,7 +1007,7 @@ impl ScopedApprovalHandoff {
     pub(crate) async fn deny_pending_for_task(
         &self,
         task_id: &TaskId,
-        note: &str,
+        _note: &str,
         now: OffsetDateTime,
     ) -> Result<Option<ScopedApprovalRequestRecord>> {
         let Some(record) = self

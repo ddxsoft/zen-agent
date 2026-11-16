@@ -39,7 +39,7 @@ async fn process(
     let mut child = command
         .spawn()
         .map_err(|_| anyhow::anyhow!("session.dependency_unavailable"))?;
-    let pid = child
+    let _pid = child
         .id()
         .ok_or_else(|| anyhow::anyhow!("session.process_failed"))?;
     let mut input = child.stdin.take().unwrap();
