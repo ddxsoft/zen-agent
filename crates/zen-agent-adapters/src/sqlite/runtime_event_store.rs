@@ -26,6 +26,16 @@ impl RuntimeEventStorePort for SqliteRuntimeStateStore {
             .bind(owner.0.to_string()).bind(session.0.to_string()).bind(after).bind(limit.clamp(1,512) as i64).fetch_all(&self.pool).await?;
         rows.into_iter().map(map_event_row).collect()
     }
+    async fn list_session_transcript_events_for_owner(
+        &self,
+        owner: &zen_agent_domain::UserId,
+        session: &SessionId,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        let rows = sqlx::query("SELECT * FROM (SELECT e.* FROM runtime_events e JOIN sessions s ON s.session_id=e.session_id WHERE s.owner_id=?1 AND s.governance_stop_required=0 AND EXISTS (SELECT 1 FROM team_users u WHERE u.user_id=s.owner_id AND u.enabled=1 AND u.user_id!='00000000-0000-0000-0000-000000000000') AND (s.project_id IS NULL OR EXISTS (SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)) AND s.session_id=?2 AND e.event_kind IN ('UserPromptSubmitted','AssistantTurnCompleted','AssistantTurnInterrupted','ToolCallCompleted','ToolCallFailed') ORDER BY e.sequence_no DESC LIMIT ?3) ORDER BY sequence_no ASC")
+            .bind(owner.0.to_string()).bind(session.0.to_string()).bind(limit.clamp(1,500) as i64).fetch_all(&self.pool).await?;
+        rows.into_iter().map(map_event_row).collect()
+    }
 
     async fn get_latest_submitted_skill_turn(
         &self,

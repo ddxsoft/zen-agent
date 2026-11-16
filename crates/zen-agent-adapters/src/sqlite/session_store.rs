@@ -71,8 +71,24 @@ impl SessionStorePort for SqliteRuntimeStateStore {
         query: SessionListQuery,
         after: Option<&SessionId>,
     ) -> Result<Vec<SessionRecord>> {
-        let rows = sqlx::query("SELECT s.* FROM sessions s WHERE s.owner_id=?1 AND s.governance_stop_required=0 AND EXISTS (SELECT 1 FROM team_users u WHERE u.user_id=s.owner_id AND u.enabled=1 AND u.user_id!='00000000-0000-0000-0000-000000000000') AND (s.project_id IS NULL OR EXISTS (SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)) AND (?2 IS NULL OR s.lifecycle_state=?2) AND (?3 IS NULL OR s.session_id<?3) ORDER BY s.session_id DESC LIMIT ?4")
-            .bind(owner.0.to_string()).bind(query.status_filter.as_ref().map(|state| state.as_str())).bind(after.map(|id| id.0.to_string())).bind(query.bounded_limit() as i64).fetch_all(&self.pool).await?;
+        self.list_sessions_for_owner_in_workspace(owner, None, query, after)
+            .await
+    }
+    async fn list_sessions_for_owner_in_workspace(
+        &self,
+        owner: &zen_agent_domain::UserId,
+        workspace_id: Option<&str>,
+        query: SessionListQuery,
+        after: Option<&SessionId>,
+    ) -> Result<Vec<SessionRecord>> {
+        let rows = sqlx::query("SELECT s.* FROM sessions s LEFT JOIN sessions c ON c.session_id=?4 AND c.owner_id=?1 WHERE s.owner_id=?1 AND s.governance_stop_required=0 AND EXISTS (SELECT 1 FROM team_users u WHERE u.user_id=s.owner_id AND u.enabled=1 AND u.user_id!='00000000-0000-0000-0000-000000000000') AND (s.project_id IS NULL OR EXISTS (SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)) AND (?2 IS NULL OR s.workspace_id=?2) AND (?3 IS NULL OR s.lifecycle_state=?3) AND (?4 IS NULL OR (c.session_id IS NOT NULL AND (julianday(s.created_at)<julianday(c.created_at) OR (julianday(s.created_at)=julianday(c.created_at) AND s.session_id<c.session_id)))) ORDER BY julianday(s.created_at) DESC, s.session_id DESC LIMIT ?5")
+            .bind(owner.0.to_string())
+            .bind(workspace_id)
+            .bind(query.status_filter.as_ref().map(|state| state.as_str()))
+            .bind(after.map(|id| id.0.to_string()))
+            .bind(query.bounded_limit() as i64)
+            .fetch_all(&self.pool)
+            .await?;
         rows.into_iter().map(map_session_row).collect()
     }
 

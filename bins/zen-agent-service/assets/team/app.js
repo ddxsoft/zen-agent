@@ -89,8 +89,12 @@
     const f = el('form'), values = setup(f), b = el('button', submitText, 'primary'); b.type = 'submit'; f.append(b);
     f.addEventListener('submit', event => { event.preventDefault(); perform(b, () => submit(values)); }); parent.append(f); return f;
   }
+  function textarea(parent, title, placeholder = '') {
+    const label = el('label', title), input = document.createElement('textarea');
+    input.placeholder = placeholder; label.append(input); parent.append(label); return input;
+  }
   function navigation() {
-    const tabs = [['overview','工作文件']];
+    const tabs = [['overview','工作文件'],['approvals','待办审批']];
     if (me.org_role === 'admin') tabs.push(['members','成员与项目'],['quotas','用量与配额'],['policy','策略与审计']);
     $('navigation').replaceChildren(...tabs.map(([id, name]) => { const b = button(name, () => show(id)); b.setAttribute('aria-current', page === id ? 'page' : 'false'); return b; }));
   }
@@ -98,14 +102,42 @@
     if (!me || !token) return;
     page = id; const current = ++view, generation = epoch; navigation(); notice();
     const root = el('div'); $('content').replaceChildren(root);
-    $('title').textContent = ({overview:'工作文件',members:'成员与项目',quotas:'用量与配额',policy:'策略与审计'})[id];
+    $('title').textContent = ({overview:'工作文件',approvals:'待办审批',members:'成员与项目',quotas:'用量与配额',policy:'策略与审计'})[id];
     try {
-      if (id === 'overview') {
-        await workspaces(root);
-      } else if (id === 'members') await members(root);
+      if (id === 'overview') await workspaces(root);
+      else if (id === 'approvals') await approvalsInbox(root);
+      else if (id === 'members') await members(root);
       else if (id === 'quotas') await quotas(root);
       else if (id === 'policy') await policy(root);
     } catch (error) { if (current === view && generation === epoch && error.name !== 'AbortError') notice(error.message, true); }
+  }
+  function renderApprovalActions(box, item, afterDecide) {
+    const actions = el('div', undefined, 'actions');
+    const decide = async (decision, scope) => {
+      await api(`/api/v1/sessions/${encodeURIComponent(item.session_id)}/approvals/${encodeURIComponent(item.request_id)}/decide`, 'POST', { decision, ...(scope ? { scope } : {}), expected_updated_at: item.updated_at });
+      notice(decision === 'approve' ? '已批准，任务将继续执行' : '已拒绝审批');
+      await afterDecide();
+    };
+    if (item.can_approve && item.legal_scopes.includes('once')) actions.append(button('单次批准', () => decide('approve', 'once'), 'primary'));
+    if (item.can_approve && item.legal_scopes.includes('session')) actions.append(button('本会话批准', () => decide('approve', 'session')));
+    if (item.can_deny) actions.append(button('拒绝', () => decide('deny'), 'danger'));
+    if (!item.can_approve && item.approver_route === 'project_maintainer') box.append(el('p', '等待项目 Maintainer 审批；本人可选择拒绝取消。', 'muted'));
+    box.append(actions);
+  }
+  async function approvalsInbox(root) {
+    const p = panel(root, '待办审批', '包含本人等待确认的操作，以及您作为项目 Maintainer 需复核的跨成员请求。');
+    const host = el('div'); p.append(button('刷新待办', loadInbox), host);
+    async function loadInbox() {
+      const data = await api('/api/v1/approvals/pending'); if (!host.isConnected) return;
+      host.replaceChildren();
+      if (!data.items.length) { host.append(el('p', '当前没有待处理的审批请求', 'empty')); return; }
+      for (const item of data.items) {
+        const card = el('div', undefined, 'approval-card');
+        card.append(el('strong', `${item.tool_name} · ${item.safe_action}`), el('p', `风险：${item.risk_classes.join(', ')} · 路由：${item.approver_route} · 会话：${item.session_id.slice(0, 8)} · 过期：${new Date(item.expires_at).toLocaleString()}`, 'muted'));
+        renderApprovalActions(card, item, loadInbox); host.append(card);
+      }
+    }
+    await loadInbox();
   }
   async function workspaces(root) {
     const p=panel(root,'我的 Workspace','文件按本人保存；无需绑定 Git 仓库即可工作。'), detail=el('div');
@@ -183,15 +215,91 @@
       }));
     }
     p.append(button('刷新文件列表',refreshFiles),filesArea); root.append(history);
-    const session=panel(root,'用固定输入创建 Session','输入版本固定后不会随新上传变化。创建成功后，在 CLI、TUI、ACP 或飞书继续处理；实际准备需要服务端容器可用。'); session.append(picked); renderInputs();
+    const sessionsArea=el('div'), activeSession=el('div'), sessionsPanel=panel(root,'本 Workspace 会话','查看并进入已有会话，在线发送消息、审批工具执行与保存产物。');
+    sessionsPanel.append(button('刷新会话',refreshSessions),sessionsArea); root.append(sessionsPanel,activeSession);
+    async function openSession(sid) {
+      activeSession.replaceChildren();
+      const sPanel=panel(activeSession,`会话 · ${sid.slice(0,8)}`,'支持轮询最新对话状态、处理待决审批并下载或保存产物回当前 Workspace。');
+      const headerRow=el('div',undefined,'actions'), approvalsBox=el('div'), msgBox=el('div'), tasksBox=el('div'), artifactsBox=el('div');
+      let timer=null, activeGen=epoch;
+      async function refreshDetail() {
+        clearTimeout(timer);
+        if (!sPanel.isConnected || activeGen !== epoch) return;
+        const d=await api(`/api/v1/sessions/${encodeURIComponent(sid)}`);
+        if (!sPanel.isConnected || activeGen !== epoch) return;
+        approvalsBox.replaceChildren();
+        for (const req of d.pending_approvals) {
+          const card=el('div',undefined,'approval-card');
+          card.append(el('strong',`${req.tool_name} · ${req.safe_action}`),el('p',`风险：${req.risk_classes.join(', ')} · 过期：${new Date(req.expires_at).toLocaleString()}`,'muted'));
+          renderApprovalActions(card,req,async () => { await refreshDetail(); await refreshSessions(); });
+          approvalsBox.append(card);
+        }
+        msgBox.replaceChildren(); const list=el('div',undefined,'msg-list');
+        if (!d.messages.length) msgBox.append(el('p','暂无对话消息，可在下方输入首条指令。','empty'));
+        else {
+          for (const m of d.messages) {
+            const box=el('div',undefined,`msg msg-${m.role}`), head=el('div',undefined,'msg-head');
+            head.append(el('span',({user:'我',assistant:'助手',tool:'工具'})[m.role] || m.role),el('span',new Date(m.recorded_at).toLocaleTimeString()));
+            box.append(head,el('pre',m.text)); list.append(box);
+          }
+          msgBox.append(list); list.scrollTop=list.scrollHeight;
+        }
+        tasksBox.replaceChildren();
+        table(tasksBox,['任务指令','状态','更新时间'],d.tasks.map(t => [t.input_text,el('span',t.lifecycle_state,'badge'),new Date(t.updated_at).toLocaleString()]));
+        artifactsBox.replaceChildren();
+        table(artifactsBox,['Artifact ID','大小 / 字节','保存路径与操作'],d.artifacts.map(a => {
+          const wrap=el('div',undefined,'row'), pathInput=field(wrap,'保存逻辑路径','text',`outputs/${a.artifact_id.slice(0,8)}.bin`);
+          wrap.append(button('下载',() => download(`/api/v1/artifacts/${encodeURIComponent(a.artifact_id)}/content`,`${a.artifact_id.slice(0,8)}.bin`)),
+            button('保存回 Workspace',async () => {
+              const targetPath=pathInput.value.trim(); if (!targetPath) throw Error('请输入保存路径');
+              try {
+                await api(`/api/v1/sessions/${encodeURIComponent(sid)}/artifacts/${encodeURIComponent(a.artifact_id)}/save`,'POST',{logical_path:targetPath});
+              } catch (error) {
+                const existing=current.find(f => f.logical_path===targetPath);
+                if (error.status===409 && existing && confirm(`文件“${targetPath}”已存在（v${existing.version}）。确认覆盖为下一版本？`)) {
+                  await api(`/api/v1/sessions/${encodeURIComponent(sid)}/artifacts/${encodeURIComponent(a.artifact_id)}/save`,'POST',{logical_path:targetPath,expected_version:existing.version});
+                } else throw error;
+              }
+              await refreshFiles(); notice(`已保存至 Workspace：${targetPath}`);
+            },'primary'));
+          return [el('span',a.artifact_id,'mono'),a.size,wrap];
+        }));
+        if (d.tasks.some(t => ['QUEUED','PLANNED','EXECUTING','WAITING_TOOL','WAITING_APPROVAL'].includes(t.lifecycle_state))) {
+          timer=setTimeout(() => { if (sPanel.isConnected && activeGen===epoch) refreshDetail().catch(() => {}); }, 2500);
+        }
+      }
+      headerRow.append(button('刷新对话',refreshDetail),el('span',`Session ID: ${sid}`,'mono'));
+      sPanel.append(headerRow,el('h3','待决审批'),approvalsBox,el('h3','对话记录'),msgBox);
+      form(sPanel,'发送消息',f => ({prompt:textarea(f,'输入指令或消息','向助手发送工作指令…')}),async values => {
+        const text=values.prompt.value.trim(); if (!text) throw Error('请输入消息内容');
+        const reply=await api(`/api/v1/sessions/${encodeURIComponent(sid)}/prompts`,'POST',{prompt_text:text});
+        if (!sPanel.isConnected) return; values.prompt.value='';
+        await refreshDetail(); await refreshSessions();
+        notice(reply.approval_request_id ? '任务已暂停等待审批，请核对上方审批卡片' : '消息已处理完成');
+      });
+      sPanel.append(el('h3','任务与执行状态'),tasksBox,el('h3','本会话产物（Artifacts）'),artifactsBox);
+      await refreshDetail();
+    }
+    async function refreshSessions() {
+      const data=await api(`/api/v1/sessions?workspace_id=${encodeURIComponent(ws.workspace_id)}&limit=50`);
+      if (!root.isConnected) return; sessionsArea.replaceChildren();
+      table(sessionsArea,['会话摘要 / ID','状态','待决审批','更新时间','操作'],data.items.map(s => [
+        el('span',s.title_summary || s.session_id.slice(0,8),s.title_summary ? '' : 'mono'),
+        el('span',s.latest_task_state || s.lifecycle_state,'badge'),
+        s.pending_approval_count ? el('span',`${s.pending_approval_count} 条待批`,'badge') : '0',
+        new Date(s.updated_at).toLocaleString(),
+        button('打开对话',() => openSession(s.session_id),'primary')
+      ]));
+    }
+    const session=panel(root,'用固定输入创建 Session','输入版本固定后不会随新上传变化。创建成功后可直接在上方会话面板对话与审批。'); session.append(picked); renderInputs();
     session.append(button('创建 Session',async () => {
       const selected=[...inputs.values()].map(item => ({kind:'workspace_file',file_id:item.file_id,version:item.version,target_path:item.target_path}));
       const result=await api(`${base}/sessions`,'POST',{inputs:selected}); if(!root.isConnected) return;
-      session.append(el('p',`Session / ${result.session_id} · ${result.state}`,'mono')); notice('Session 已准备，请在原客户端继续');
+      await refreshSessions(); await openSession(result.session_id); notice(`Session ${result.session_id.slice(0,8)} 已就绪`);
     },'primary'));
     const repo=panel(root,'可选仓库','凭据登记及绑定继续使用既有主机命令 / session repository CLI；此处只读。');
     // File access remains usable even when optional repository configuration is unavailable.
-    await refreshFiles();
+    await refreshFiles(); await refreshSessions();
     try { const binding=await api(`${base}/repository`); if(!root.isConnected) return;
       if(!binding) repo.append(el('p','未绑定，可直接处理文件','empty'));
       else table(repo,['远端','Ref','绑定版本','发布'],[[binding.remote_url,binding.default_ref,binding.binding_version,binding.publish_enabled ? '启用（遵循审批）' : '停用']]);

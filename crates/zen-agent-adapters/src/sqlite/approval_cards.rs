@@ -3,7 +3,10 @@ use super::SqliteRuntimeStateStore;
 use anyhow::Result;
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
-use zen_agent_domain::{ApprovalCardRecord, ScopedApprovalRequestId, UserId};
+use zen_agent_domain::{
+    ApprovalCardRecord, ApprovalTtlPolicy, ScopedApprovalRequestId, ScopedApprovalRequestRecord,
+    SessionId, UserId,
+};
 
 pub(super) async fn install(pool: &SqlitePool) -> Result<()> {
     sqlx::query(r#"CREATE TABLE IF NOT EXISTS team_approval_cards (
@@ -58,6 +61,97 @@ impl SqliteRuntimeStateStore {
                     UserId(uuid::Uuid::parse_str(r.try_get("user_id")?)?),
                 ))
             })
+            .collect()
+    }
+
+    pub async fn list_pending_approvals_for_session_owner(
+        &self,
+        owner: &UserId,
+        session_id: &SessionId,
+        limit: usize,
+        now: OffsetDateTime,
+        ttl_policy: &ApprovalTtlPolicy,
+    ) -> Result<Vec<ScopedApprovalRequestRecord>> {
+        let has_table: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='scoped_approval_requests_v1')",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        if !has_table {
+            return Ok(Vec::new());
+        }
+        let rows = sqlx::query(
+            r#"SELECT r.* FROM scoped_approval_requests_v1 r
+            JOIN team_users owner ON owner.user_id=r.owner_id AND owner.enabled=1
+            JOIN tasks t ON t.task_id=r.task_id AND t.owner_id=r.owner_id AND t.session_id=r.session_id
+                AND t.turn_id=r.turn_id AND t.project_id IS r.project_id
+            JOIN sessions s ON s.session_id=t.session_id AND s.owner_id=t.owner_id
+                AND s.workspace_id=t.workspace_id AND s.project_id IS t.project_id
+            WHERE r.lifecycle_state='PENDING' AND julianday(r.expires_at)>julianday(?1)
+            AND s.governance_stop_required=0
+            AND r.owner_id!='00000000-0000-0000-0000-000000000000'
+            AND (t.project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id
+                WHERE p.project_id=t.project_id AND p.enabled=1 AND m.user_id=t.owner_id))
+            AND r.owner_id=?2 AND r.session_id=?3
+            ORDER BY r.created_at DESC, r.request_id DESC LIMIT ?4"#,
+        )
+        .bind(now.format(&Rfc3339)?)
+        .bind(owner.0.to_string())
+        .bind(session_id.0.to_string())
+        .bind(limit.clamp(1, 100) as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| super::approval_authority_store::map_scoped_request_row(row, ttl_policy))
+            .collect()
+    }
+
+    pub async fn list_pending_approvals_for_decider(
+        &self,
+        decider: &UserId,
+        limit: usize,
+        now: OffsetDateTime,
+        ttl_policy: &ApprovalTtlPolicy,
+    ) -> Result<Vec<ScopedApprovalRequestRecord>> {
+        let has_table: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='scoped_approval_requests_v1')",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        if !has_table {
+            return Ok(Vec::new());
+        }
+        let rows = sqlx::query(
+            r#"SELECT r.* FROM scoped_approval_requests_v1 r
+            JOIN team_users owner ON owner.user_id=r.owner_id AND owner.enabled=1
+            JOIN team_users u ON u.user_id=?2 AND u.enabled=1 AND u.user_id!='00000000-0000-0000-0000-000000000000'
+            JOIN tasks t ON t.task_id=r.task_id AND t.owner_id=r.owner_id AND t.session_id=r.session_id
+                AND t.turn_id=r.turn_id AND t.project_id IS r.project_id
+            JOIN sessions s ON s.session_id=t.session_id AND s.owner_id=t.owner_id
+                AND s.workspace_id=t.workspace_id AND s.project_id IS t.project_id
+            WHERE r.lifecycle_state='PENDING' AND julianday(r.expires_at)>julianday(?1)
+            AND s.governance_stop_required=0
+            AND r.owner_id!='00000000-0000-0000-0000-000000000000'
+            AND (t.project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id
+                WHERE p.project_id=t.project_id AND p.enabled=1 AND m.user_id=t.owner_id))
+            AND (
+                r.owner_id=u.user_id
+                OR (
+                    r.approver_route='project_maintainer' AND u.user_id!=r.owner_id
+                    AND EXISTS(SELECT 1 FROM team_project_members om WHERE om.project_id=r.target_project_id AND om.user_id=r.owner_id)
+                    AND EXISTS(SELECT 1 FROM team_project_members m JOIN team_projects p ON p.project_id=m.project_id
+                        WHERE m.project_id=r.target_project_id AND m.user_id=u.user_id AND m.project_role='maintainer' AND p.enabled=1)
+                )
+            )
+            ORDER BY r.created_at DESC, r.request_id DESC LIMIT ?3"#,
+        )
+        .bind(now.format(&Rfc3339)?)
+        .bind(decider.0.to_string())
+        .bind(limit.clamp(1, 100) as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| super::approval_authority_store::map_scoped_request_row(row, ttl_policy))
             .collect()
     }
 

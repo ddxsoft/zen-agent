@@ -131,6 +131,11 @@ impl ToolService {
         &self,
         session: &zen_agent_domain::SessionRecord,
     ) -> Result<bool> {
+        // Legacy mobile-HTTP restriction applies only to local single-user mobile sessions;
+        // team sessions enforce actor/workspace/project/container & team-risk-policy governance instead.
+        if session.owner_id != zen_agent_domain::UserId::local_single_user() {
+            return Ok(false);
+        }
         let restriction = self
             .deps
             .sessions

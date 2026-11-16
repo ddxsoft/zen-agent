@@ -28,6 +28,16 @@ impl TaskStorePort for SqliteRuntimeStateStore {
             .bind(owner.0.to_string()).bind(limit.clamp(1,100) as i64).fetch_all(&self.pool).await?;
         rows.into_iter().map(map_task_row).collect()
     }
+    async fn list_session_tasks_for_owner(
+        &self,
+        owner: &zen_agent_domain::UserId,
+        session_id: &SessionId,
+        limit: usize,
+    ) -> Result<Vec<TaskRecord>> {
+        let rows = sqlx::query("SELECT t.task_id,t.session_id,COALESCE(t.turn_id,'') AS turn_id,t.workspace_id,t.input_text,t.lifecycle_state,t.created_at,t.updated_at FROM tasks t JOIN sessions s ON s.session_id=t.session_id WHERE s.owner_id=?1 AND s.governance_stop_required=0 AND EXISTS (SELECT 1 FROM team_users u WHERE u.user_id=s.owner_id AND u.enabled=1 AND u.user_id!='00000000-0000-0000-0000-000000000000') AND (s.project_id IS NULL OR EXISTS (SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)) AND t.session_id=?2 ORDER BY t.created_at DESC,t.task_id DESC LIMIT ?3")
+            .bind(owner.0.to_string()).bind(session_id.0.to_string()).bind(limit.clamp(1,100) as i64).fetch_all(&self.pool).await?;
+        rows.into_iter().map(map_task_row).collect()
+    }
 
     async fn update_task_for_owner(
         &self,

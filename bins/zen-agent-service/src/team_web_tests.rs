@@ -111,3 +111,31 @@ async fn team_web_static_assets_keep_api_private() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn team_web_assets_stay_vanilla_csp_safe_and_within_line_budget() {
+    let app_js = include_str!("../assets/team/app.js");
+    let line_count = app_js.lines().count();
+    assert!(
+        line_count <= 500,
+        "embedded team web app.js must stay <= 500 lines without build toolchain, found {line_count}"
+    );
+    for forbidden in ["innerHTML", "outerHTML", "insertAdjacentHTML", "eval(", "http://", "https://"] {
+        assert!(
+            !app_js.contains(forbidden),
+            "app.js must remain CSP/XSS clean without `{forbidden}`"
+        );
+    }
+    for required in [
+        "/api/v1/sessions",
+        "/api/v1/approvals/pending",
+        "/prompts",
+        "/decide",
+        "/artifacts/",
+    ] {
+        assert!(
+            app_js.contains(required),
+            "app.js missing S2 collaboration endpoint `{required}`"
+        );
+    }
+}

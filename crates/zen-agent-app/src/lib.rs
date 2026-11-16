@@ -62,6 +62,7 @@ pub use app::calibration_rollout::{
     CalibrationRuntimeDecision, ResolvedAttemptCalibration,
 };
 
+pub use session::workflow::replay::project_transcript;
 #[doc(hidden)]
 pub use session::workflow::calibration::{
     observe_prepared_calibration, prepare_calibration_usage, CalibrationObservationOutcome,

@@ -1,0 +1,803 @@
+//! Owner-scoped HTTP collaboration API for Team Web Workbench (S2).
+use crate::team_auth::TeamIngress;
+use anyhow::Result;
+use axum::{
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Extension, Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+use zen_agent_app::team_resources::TeamResourceService;
+use zen_agent_app::{project_transcript, RespondApprovalOptions, SubmitPromptInput, TrustedIngressContext};
+use zen_agent_domain::{
+    ActorContext, ApprovalScope, ApprovalTtlPolicy, ApproverRoute, ScopedApprovalRequestId,
+    ScopedApprovalRequestRecord, SessionId, SessionLifecycleState, SessionRecord, TaskRecord,
+    WorkspaceArtifact, WorkspaceSaveInput, DEFAULT_APPROVAL_REQUEST_TTL_SECONDS,
+    MAX_EXACT_RULE_GRANT_TTL_SECONDS, MAX_SESSION_GRANT_TTL_SECONDS,
+};
+use zen_agent_ports::{
+    ApprovalAuthorityStorePort, RuntimeEventStorePort, SessionListQuery, SessionStorePort,
+    TaskStorePort, TeamIdentityStorePort, WorkspaceFileStorePort,
+};
+
+pub(crate) fn router() -> Router<TeamIngress> {
+    Router::new()
+        .route("/api/v1/sessions", get(list_sessions))
+        .route("/api/v1/sessions/:id", get(session_detail))
+        .route(
+            "/api/v1/sessions/:id/prompts",
+            post(submit_prompt).layer(DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            "/api/v1/sessions/:id/approvals/:req_id/decide",
+            post(decide_approval),
+        )
+        .route(
+            "/api/v1/sessions/:id/artifacts/:artifact_id/save",
+            post(save_session_artifact),
+        )
+        .route("/api/v1/approvals/pending", get(list_pending_approvals))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SessionsQuery {
+    workspace_id: Option<String>,
+    status: Option<String>,
+    cursor: Option<uuid::Uuid>,
+    limit: Option<u16>,
+}
+
+#[derive(Serialize)]
+struct SessionSummaryView {
+    session_id: String,
+    workspace_id: String,
+    project_id: Option<String>,
+    lifecycle_state: String,
+    created_at: String,
+    updated_at: String,
+    latest_task_state: Option<String>,
+    title_summary: Option<String>,
+    pending_approval_count: usize,
+}
+
+#[derive(Serialize)]
+struct SessionsPageView {
+    items: Vec<SessionSummaryView>,
+    next_cursor: Option<String>,
+}
+
+#[derive(Serialize)]
+struct SessionMetaView {
+    session_id: String,
+    workspace_id: String,
+    project_id: Option<String>,
+    lifecycle_state: String,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Serialize)]
+struct SessionMessageView {
+    sequence_no: i64,
+    role: String,
+    text: String,
+    source_event_type: String,
+    recorded_at: String,
+}
+
+#[derive(Serialize)]
+struct SessionTaskView {
+    task_id: String,
+    turn_id: String,
+    workspace_id: String,
+    input_text: String,
+    lifecycle_state: String,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Serialize)]
+struct PendingApprovalView {
+    request_id: String,
+    session_id: String,
+    task_id: String,
+    turn_id: String,
+    tool_call_id: String,
+    tool_name: String,
+    risk_classes: Vec<String>,
+    reason_codes: Vec<String>,
+    approver_route: String,
+    requested_scope: String,
+    legal_scopes: Vec<String>,
+    safe_action: String,
+    argument_shape_json: String,
+    state: String,
+    expires_at: String,
+    created_at: String,
+    updated_at: String,
+    can_approve: bool,
+    can_deny: bool,
+    is_owner: bool,
+}
+
+#[derive(Serialize)]
+struct SessionDetailView {
+    session: SessionMetaView,
+    messages: Vec<SessionMessageView>,
+    tasks: Vec<SessionTaskView>,
+    pending_approvals: Vec<PendingApprovalView>,
+    artifacts: Vec<WorkspaceArtifact>,
+}
+
+fn store(ingress: &TeamIngress) -> Result<&zen_agent_adapters::SqliteRuntimeStateStore> {
+    ingress
+        .team_audit
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("session.unavailable"))
+}
+
+fn max_ttl_policy() -> Result<ApprovalTtlPolicy> {
+    ApprovalTtlPolicy::new(
+        DEFAULT_APPROVAL_REQUEST_TTL_SECONDS,
+        MAX_SESSION_GRANT_TTL_SECONDS,
+        MAX_EXACT_RULE_GRANT_TTL_SECONDS,
+    )
+}
+
+fn rfc3339(value: OffsetDateTime) -> Result<String> {
+    Ok(value.format(&Rfc3339)?)
+}
+
+fn map_status_filter(status: Option<&str>) -> Result<Option<SessionLifecycleState>> {
+    let Some(raw) = status.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    match raw.to_ascii_uppercase().as_str() {
+        "IDLE" => Ok(Some(SessionLifecycleState::Idle)),
+        "INTERRUPTED" => Ok(Some(SessionLifecycleState::Interrupted)),
+        _ => anyhow::bail!("session.invalid_status"),
+    }
+}
+
+fn session_meta(record: &SessionRecord) -> Result<SessionMetaView> {
+    Ok(SessionMetaView {
+        session_id: record.session_id.0.to_string(),
+        workspace_id: record.workspace_id.clone(),
+        project_id: record.project_id.map(|id| id.0.to_string()),
+        lifecycle_state: record.lifecycle_state.as_str().to_owned(),
+        created_at: rfc3339(record.created_at)?,
+        updated_at: rfc3339(record.updated_at)?,
+    })
+}
+
+fn map_task(task: TaskRecord) -> Result<SessionTaskView> {
+    Ok(SessionTaskView {
+        task_id: task.task_id.0.to_string(),
+        turn_id: task.turn_id,
+        workspace_id: task.workspace_id,
+        input_text: task.input_text,
+        lifecycle_state: task.lifecycle_state.as_str().to_owned(),
+        created_at: rfc3339(task.created_at)?,
+        updated_at: rfc3339(task.updated_at)?,
+    })
+}
+
+fn pending_approval_view(
+    is_owner: bool,
+    record: ScopedApprovalRequestRecord,
+) -> Result<PendingApprovalView> {
+    let can_approve = match record.approver_route {
+        ApproverRoute::SelfApproval => is_owner,
+        ApproverRoute::ProjectMaintainer => !is_owner,
+    };
+    let can_deny = true;
+    Ok(PendingApprovalView {
+        request_id: record.request_id.to_string(),
+        session_id: record.session_id.0.to_string(),
+        task_id: record.task_id.0.to_string(),
+        turn_id: record.turn_id,
+        tool_call_id: record.tool_call_id,
+        tool_name: record.tool_name,
+        risk_classes: record
+            .risk_classes
+            .into_iter()
+            .map(|r| r.as_str().to_owned())
+            .collect(),
+        reason_codes: record.reason_codes.into_iter().collect(),
+        approver_route: record.approver_route.as_str().to_owned(),
+        requested_scope: record.requested_scope.as_str().to_owned(),
+        legal_scopes: record
+            .legal_scopes
+            .into_iter()
+            .map(|s| s.as_str().to_owned())
+            .collect(),
+        safe_action: record.summary.execution_summary.safe_action,
+        argument_shape_json: record.summary.execution_summary.argument_shape_json,
+        state: serde_json::to_value(record.state)?
+            .as_str()
+            .unwrap_or("pending")
+            .to_ascii_uppercase(),
+        expires_at: rfc3339(record.expires_at)?,
+        created_at: rfc3339(record.created_at)?,
+        updated_at: rfc3339(record.updated_at)?,
+        can_approve,
+        can_deny,
+        is_owner,
+    })
+}
+
+fn truncate_preview(input: &str) -> String {
+    let clean = input.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = clean.chars();
+    let head: String = chars.by_ref().take(48).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+fn error_response(error: anyhow::Error) -> Response {
+    let code = error.to_string();
+    let status = match code.as_str() {
+        "session.not_found"
+        | "session not found"
+        | "workspace.not_found"
+        | "team.resource.not_found"
+        | "approval.not_found"
+        | "approval request not found" => StatusCode::NOT_FOUND,
+        "team.resource.denied"
+        | "team.execution.denied"
+        | "team.approval.denied"
+        | "team.approval.self_forbidden"
+        | "team.approval.maintainer_required"
+        | "team.approval.actor_required" => StatusCode::FORBIDDEN,
+        "session.interrupted"
+        | "session interrupted"
+        | "prompt.turn_id.conflict"
+        | "workspace.version_conflict"
+        | "approval.request.conflict"
+        | "approval request already resolved"
+        | "approval.correlation.mismatch" => StatusCode::CONFLICT,
+        "workspace.file_too_large" | "workspace.quota_exceeded" => StatusCode::PAYLOAD_TOO_LARGE,
+        "session.invalid_status"
+        | "session.invalid_cursor"
+        | "session.invalid_prompt"
+        | "prompt.turn_id.invalid"
+        | "workspace.invalid_logical_path"
+        | "workspace.version_invalid"
+        | "approval.invalid_request_id"
+        | "approval.invalid_decision"
+        | "approval.invalid_scope"
+        | "approval.invalid_timestamp"
+        | "approval.invalid_note"
+        | "unsupported approval decision"
+        | "approval.scope.explicit_with_legacy_remember"
+        | "approval.scope.unavailable"
+        | "approval.correlation.partial" => StatusCode::BAD_REQUEST,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    };
+    let body_code = if status == StatusCode::SERVICE_UNAVAILABLE {
+        "session.unavailable"
+    } else {
+        match code.as_str() {
+            "session not found" => "session.not_found",
+            "session interrupted" => "session.interrupted",
+            "approval request not found" => "approval.not_found",
+            "approval request already resolved" => "approval.request.conflict",
+            _ => &code,
+        }
+    };
+    (status, Json(serde_json::json!({ "error": body_code }))).into_response()
+}
+
+async fn list_sessions(
+    State(ingress): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Query(query): Query<SessionsQuery>,
+) -> Response {
+    let result = async {
+        let store = store(&ingress)?;
+        let resources = TeamResourceService::new(std::sync::Arc::new(store.clone()));
+        resources.check_actor(&actor).await?;
+
+        let workspace_filter = query
+            .workspace_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let status_filter = map_status_filter(query.status.as_deref())?;
+        let limit = usize::from(query.limit.unwrap_or(50)).clamp(1, 100);
+        let fetch_limit = (limit + 1).min(100);
+        let after = query.cursor.map(SessionId);
+
+        let mut records = store
+            .list_sessions_for_owner_in_workspace(
+                &actor.user_id(),
+                workspace_filter,
+                SessionListQuery {
+                    limit: fetch_limit,
+                    status_filter,
+                },
+                after.as_ref(),
+            )
+            .await?;
+
+        let has_more = records.len() > limit;
+        if has_more {
+            records.truncate(limit);
+        }
+
+        let now = OffsetDateTime::now_utc();
+        let ttl_policy = max_ttl_policy()?;
+        let mut items = Vec::with_capacity(records.len());
+        for record in &records {
+            let tasks = store
+                .list_session_tasks_for_owner(&actor.user_id(), &record.session_id, 1)
+                .await?;
+            let latest_task = tasks.first();
+            let pending = store
+                .list_pending_approvals_for_session_owner(
+                    &actor.user_id(),
+                    &record.session_id,
+                    50,
+                    now,
+                    &ttl_policy,
+                )
+                .await?;
+            items.push(SessionSummaryView {
+                session_id: record.session_id.0.to_string(),
+                workspace_id: record.workspace_id.clone(),
+                project_id: record.project_id.map(|id| id.0.to_string()),
+                lifecycle_state: record.lifecycle_state.as_str().to_owned(),
+                created_at: rfc3339(record.created_at)?,
+                updated_at: rfc3339(record.updated_at)?,
+                latest_task_state: latest_task.map(|t| t.lifecycle_state.as_str().to_owned()),
+                title_summary: latest_task
+                    .map(|t| truncate_preview(&t.input_text))
+                    .filter(|s| !s.is_empty()),
+                pending_approval_count: pending.len(),
+            });
+        }
+        let next_cursor = if has_more {
+            items.last().map(|item| item.session_id.clone())
+        } else {
+            None
+        };
+        Ok::<_, anyhow::Error>(SessionsPageView { items, next_cursor })
+    }
+    .await;
+
+    match result {
+        Ok(page) => Json(page).into_response(),
+        Err(err) => error_response(err),
+    }
+}
+
+async fn session_detail(
+    State(ingress): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path(id): Path<uuid::Uuid>,
+) -> Response {
+    let result = async {
+        let store = store(&ingress)?;
+        let resources = TeamResourceService::new(std::sync::Arc::new(store.clone()));
+        resources.check_actor(&actor).await?;
+
+        let session_id = SessionId(id);
+        let record = resources
+            .get_session(&actor, &session_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("session.not_found"))?;
+
+        let events = store
+            .list_session_transcript_events_for_owner(&actor.user_id(), &session_id, 200)
+            .await?;
+        let messages = project_transcript(&events)?
+            .into_iter()
+            .map(|item| {
+                Ok(SessionMessageView {
+                    sequence_no: item.sequence_no,
+                    role: item.role.as_str().to_owned(),
+                    text: item.text,
+                    source_event_type: item.source_event_type,
+                    recorded_at: rfc3339(item.recorded_at)?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+
+        let tasks = store
+            .list_session_tasks_for_owner(&actor.user_id(), &session_id, 50)
+            .await?
+            .into_iter()
+            .map(map_task)
+            .collect::<Result<Vec<_>>>()?;
+
+        let now = OffsetDateTime::now_utc();
+        let ttl_policy = max_ttl_policy()?;
+        let pending_approvals = store
+            .list_pending_approvals_for_session_owner(
+                &actor.user_id(),
+                &session_id,
+                50,
+                now,
+                &ttl_policy,
+            )
+            .await?
+            .into_iter()
+            .map(|req| pending_approval_view(true, req))
+            .collect::<Result<Vec<_>>>()?;
+
+        let artifacts = store
+            .list_session_artifacts_for_owner(&actor.user_id(), &session_id)
+            .await?;
+
+        Ok::<_, anyhow::Error>(SessionDetailView {
+            session: session_meta(&record)?,
+            messages,
+            tasks,
+            pending_approvals,
+            artifacts,
+        })
+    }
+    .await;
+
+    match result {
+        Ok(detail) => Json(detail).into_response(),
+        Err(err) => error_response(err),
+    }
+}
+
+async fn list_pending_approvals(
+    State(ingress): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+) -> Response {
+    let result = async {
+        let store = store(&ingress)?;
+        let resources = TeamResourceService::new(std::sync::Arc::new(store.clone()));
+        resources.check_actor(&actor).await?;
+
+        let now = OffsetDateTime::now_utc();
+        let ttl_policy = max_ttl_policy()?;
+        let owned_sessions: std::collections::HashSet<SessionId> = store
+            .list_sessions_for_owner(
+                &actor.user_id(),
+                SessionListQuery {
+                    limit: 100,
+                    status_filter: None,
+                },
+                None,
+            )
+            .await?
+            .into_iter()
+            .map(|s| s.session_id)
+            .collect();
+
+        let rows = store
+            .list_pending_approvals_for_decider(&actor.user_id(), 50, now, &ttl_policy)
+            .await?;
+        let mut items = Vec::with_capacity(rows.len());
+        for req in rows {
+            let is_owner = if owned_sessions.contains(&req.session_id) {
+                true
+            } else {
+                store
+                    .get_session_for_owner(&actor.user_id(), &req.session_id)
+                    .await?
+                    .is_some()
+            };
+            items.push(pending_approval_view(is_owner, req)?);
+        }
+        Ok::<_, anyhow::Error>(serde_json::json!({ "items": items }))
+    }
+    .await;
+
+    match result {
+        Ok(value) => Json(value).into_response(),
+        Err(err) => error_response(err),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SubmitPromptBody {
+    prompt_text: String,
+    #[serde(default)]
+    turn_id: Option<String>,
+    #[serde(default)]
+    skill_names: Vec<String>,
+}
+
+async fn submit_prompt(
+    State(ingress): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path(id): Path<uuid::Uuid>,
+    Json(body): Json<SubmitPromptBody>,
+) -> Response {
+    let result = async {
+        anyhow::ensure!(
+            !body.prompt_text.trim().is_empty() && body.prompt_text.len() <= 32 * 1024,
+            "session.invalid_prompt"
+        );
+        let store = store(&ingress)?;
+        let resources = TeamResourceService::new(std::sync::Arc::new(store.clone()));
+        resources.check_actor(&actor).await?;
+        let session_id = SessionId(id);
+        resources
+            .get_session(&actor, &session_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("session.not_found"))?;
+
+        let app = ingress
+            .governance_app
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("session.unavailable"))?;
+        let trusted = TrustedIngressContext::remote_http().with_actor(actor)?;
+        let turn_id = body
+            .turn_id
+            .map(|t| t.trim().to_owned())
+            .filter(|t| !t.is_empty());
+        let skill_names = body.skill_names;
+        let prompt_text = body.prompt_text;
+        let session_str = session_id.0.to_string();
+
+        let reply = tokio::spawn(async move {
+            let outcome = app
+                .session()
+                .submit_prompt_from_ingress(
+                    SubmitPromptInput {
+                        session_id: session_str.clone(),
+                        turn_id,
+                        prompt_text,
+                        skill_names,
+                    },
+                    trusted,
+                )
+                .await;
+            if let Err(ref err) = outcome {
+                tracing::warn!(
+                    session_id = %session_str,
+                    reason_code = "web.prompt.execution_failed",
+                    error = %err,
+                    "web prompt execution returned error"
+                );
+            }
+            outcome
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!("session.unavailable"))??;
+
+        Ok::<_, anyhow::Error>(serde_json::json!({
+            "session_id": reply.session_id,
+            "turn_id": reply.turn_id,
+            "task_id": reply.task_id,
+            "task_lifecycle_state": reply.task_lifecycle_state,
+            "lifecycle_state": reply.lifecycle_state,
+            "assistant_text": reply.assistant_text,
+            "approval_request_id": reply.approval_request_id,
+            "approval_request_state": reply.approval_request_state,
+        }))
+    }
+    .await;
+
+    match result {
+        Ok(value) => Json(value).into_response(),
+        Err(err) => error_response(err),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecideApprovalBody {
+    decision: String,
+    #[serde(default)]
+    scope: Option<String>,
+    #[serde(default)]
+    note: Option<String>,
+    #[serde(default)]
+    expected_updated_at: Option<String>,
+}
+
+fn parse_decision(raw: &str) -> Result<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "approve" => Ok("approve"),
+        "deny" => Ok("deny"),
+        _ => anyhow::bail!("approval.invalid_decision"),
+    }
+}
+
+fn parse_scope(raw: Option<&str>) -> Result<Option<ApprovalScope>> {
+    let Some(value) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    match value.to_ascii_lowercase().as_str() {
+        "once" => Ok(Some(ApprovalScope::Once)),
+        "session" => Ok(Some(ApprovalScope::Session)),
+        "exact_rule" => Ok(Some(ApprovalScope::ExactRule)),
+        _ => anyhow::bail!("approval.invalid_scope"),
+    }
+}
+
+async fn decide_approval(
+    State(ingress): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path((id, req_id)): Path<(uuid::Uuid, String)>,
+    Json(body): Json<DecideApprovalBody>,
+) -> Response {
+    let result = async {
+        let store = store(&ingress)?;
+        let resources = TeamResourceService::new(std::sync::Arc::new(store.clone()));
+        resources.check_actor(&actor).await?;
+
+        let parsed_req = ScopedApprovalRequestId::parse(req_id.trim())
+            .map_err(|_| anyhow::anyhow!("approval.invalid_request_id"))?;
+        let decision = parse_decision(&body.decision)?;
+        let requested_scope = parse_scope(body.scope.as_deref())?;
+        let expected_updated_at = body
+            .expected_updated_at
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|raw| {
+                OffsetDateTime::parse(raw, &Rfc3339)
+                    .map_err(|_| anyhow::anyhow!("approval.invalid_timestamp"))
+            })
+            .transpose()?;
+        let raw_note = body.note.unwrap_or_default();
+        let trimmed_note = raw_note.trim();
+        let note = if trimmed_note.is_empty() {
+            "Web workbench".to_owned()
+        } else {
+            trimmed_note.to_owned()
+        };
+        anyhow::ensure!(
+            (1..=1024).contains(&note.len()) && !note.chars().any(char::is_control),
+            "approval.invalid_note"
+        );
+
+        let authority = store
+            .v0200_approval_authority_store(max_ttl_policy()?)
+            .await
+            .map_err(|_| anyhow::anyhow!("session.unavailable"))?;
+        let request = authority
+            .get_scoped_request(&parsed_req)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("approval.not_found"))?;
+        let session_id = SessionId(id);
+        anyhow::ensure!(request.session_id == session_id, "approval.not_found");
+
+        let is_owner = store
+            .get_session_for_owner(&actor.user_id(), &session_id)
+            .await?
+            .is_some();
+        if !is_owner {
+            anyhow::ensure!(
+                request.approver_route == ApproverRoute::ProjectMaintainer,
+                "approval.not_found"
+            );
+            if let Some(project_id) = request.target_project_id {
+                anyhow::ensure!(
+                    store
+                        .project_role(&project_id, &actor.user_id())
+                        .await?
+                        .is_some(),
+                    "approval.not_found"
+                );
+            } else {
+                anyhow::bail!("approval.not_found");
+            }
+        }
+
+        let app = ingress
+            .governance_app
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("session.unavailable"))?;
+        let trusted = TrustedIngressContext::remote_http().with_actor(actor)?;
+        let req_str = parsed_req.to_string();
+
+        let reply = tokio::spawn(async move {
+            let outcome = app
+                .task()
+                .respond_approval_from_ingress(
+                    req_str.clone(),
+                    decision.to_owned(),
+                    note,
+                    RespondApprovalOptions {
+                        expected_updated_at,
+                        remember_for_profile: false,
+                        requested_scope,
+                        session_id: None,
+                        turn_id: None,
+                        tool_call_id: None,
+                        request_id: None,
+                    },
+                    trusted,
+                )
+                .await;
+            if let Err(ref err) = outcome {
+                tracing::warn!(
+                    approval_request_id = %req_str,
+                    reason_code = "web.approval.continuation_failed",
+                    error = %err,
+                    "web approval decision ended with error"
+                );
+            }
+            outcome
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!("session.unavailable"))??;
+
+        Ok::<_, anyhow::Error>(serde_json::json!({
+            "approval_request_id": reply.approval_request_id,
+            "approval_state": reply.approval_state,
+            "effective_scope": reply.effective_scope.as_str(),
+            "task_id": reply.task_id,
+            "task_lifecycle_state": reply.task_lifecycle_state,
+            "session_id": reply.session_id,
+            "turn_id": reply.turn_id,
+        }))
+    }
+    .await;
+
+    match result {
+        Ok(value) => Json(value).into_response(),
+        Err(err) => error_response(err),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SaveArtifactBody {
+    logical_path: String,
+    #[serde(default)]
+    expected_version: Option<u64>,
+}
+
+async fn save_session_artifact(
+    State(ingress): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path((id, artifact_id)): Path<(uuid::Uuid, String)>,
+    Json(body): Json<SaveArtifactBody>,
+) -> Response {
+    let result = async {
+        let workspace_service = ingress
+            .workspace_files
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("session.unavailable"))?;
+        workspace_service
+            .save_artifact(
+                &actor,
+                &SessionId(id),
+                WorkspaceSaveInput {
+                    artifact_id: Some(artifact_id),
+                    source_path: None,
+                    logical_path: body.logical_path,
+                    expected_version: body.expected_version,
+                },
+            )
+            .await
+    }
+    .await;
+
+    match result {
+        Ok(outcome) => {
+            if outcome.conflict.is_some() {
+                (
+                    StatusCode::CONFLICT,
+                    Json(serde_json::json!({
+                        "error": "workspace.version_conflict",
+                        "artifact": outcome.artifact,
+                    })),
+                )
+                    .into_response()
+            } else {
+                (StatusCode::CREATED, Json(outcome)).into_response()
+            }
+        }
+        Err(err) => error_response(err),
+    }
+}

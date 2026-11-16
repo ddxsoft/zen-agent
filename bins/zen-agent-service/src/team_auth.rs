@@ -531,6 +531,7 @@ fn poll_json(value: LoginPoll) -> Value {
 pub fn router(ingress: TeamIngress) -> Router {
     Router::new()
         .merge(crate::workspace_files::router())
+        .merge(crate::team_sessions::router())
         .merge(crate::team_governance::router())
         .merge(crate::team_management::router())
         .merge(crate::team_web::router())

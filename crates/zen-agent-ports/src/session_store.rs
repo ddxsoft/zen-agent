@@ -59,6 +59,15 @@ pub trait SessionStorePort: Send + Sync {
     ) -> Result<Vec<SessionRecord>> {
         anyhow::bail!("team.scope.unavailable")
     }
+    async fn list_sessions_for_owner_in_workspace(
+        &self,
+        _owner: &zen_agent_domain::UserId,
+        _workspace_id: Option<&str>,
+        _query: SessionListQuery,
+        _after: Option<&SessionId>,
+    ) -> Result<Vec<SessionRecord>> {
+        anyhow::bail!("team.scope.unavailable")
+    }
 
     /// Stable keyset pagination for trusted history authorization. This is not
     /// the operator-facing latest-100 list. Unsupported stores fail closed.

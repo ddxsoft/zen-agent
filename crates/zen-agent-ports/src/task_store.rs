@@ -25,6 +25,14 @@ pub trait TaskStorePort: Send + Sync {
     ) -> Result<Vec<TaskRecord>> {
         anyhow::bail!("team.scope.unavailable")
     }
+    async fn list_session_tasks_for_owner(
+        &self,
+        _owner: &zen_agent_domain::UserId,
+        _session_id: &SessionId,
+        _limit: usize,
+    ) -> Result<Vec<TaskRecord>> {
+        anyhow::bail!("team.scope.unavailable")
+    }
 
     async fn create_task(&self, task: TaskRecord) -> Result<TaskRecord>;
 

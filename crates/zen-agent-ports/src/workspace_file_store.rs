@@ -46,6 +46,13 @@ pub trait WorkspaceFileStorePort: Send + Sync {
         owner: &UserId,
         artifact_id: &str,
     ) -> Result<Option<WorkspaceArtifact>>;
+    async fn list_session_artifacts_for_owner(
+        &self,
+        _owner: &UserId,
+        _session: &zen_agent_domain::SessionId,
+    ) -> Result<Vec<WorkspaceArtifact>> {
+        anyhow::bail!("workspace.unavailable")
+    }
     async fn delete_workspace_file(
         &self,
         owner: &UserId,

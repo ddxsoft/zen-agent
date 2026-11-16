@@ -206,6 +206,18 @@ impl WorkspaceFileStorePort for SqliteRuntimeStateStore {
         let row=sqlx::query("SELECT * FROM workspace_artifacts WHERE artifact_id=? AND owner_id=? AND deleted_at IS NULL").bind(artifact_id).bind(owner.0.to_string()).fetch_optional(&self.pool).await?;
         row.as_ref().map(artifact).transpose()
     }
+    async fn list_session_artifacts_for_owner(
+        &self,
+        owner: &UserId,
+        session: &SessionId,
+    ) -> Result<Vec<WorkspaceArtifact>> {
+        let rows = sqlx::query("SELECT a.* FROM workspace_artifacts a JOIN sessions s ON s.session_id=a.session_id AND s.owner_id=a.owner_id JOIN team_workspaces w ON w.workspace_id=a.workspace_id AND w.owner_id=a.owner_id JOIN team_users u ON u.user_id=a.owner_id WHERE a.owner_id=?1 AND a.session_id=?2 AND a.deleted_at IS NULL AND w.archived=0 AND s.governance_stop_required=0 AND u.enabled=1 AND (w.project_id IS NULL OR EXISTS(SELECT 1 FROM team_project_members m JOIN team_projects p ON p.project_id=m.project_id WHERE m.project_id=w.project_id AND m.user_id=a.owner_id AND p.enabled=1)) ORDER BY a.rowid DESC LIMIT 100")
+            .bind(owner.0.to_string())
+            .bind(session.0.to_string())
+            .fetch_all(&self.pool)
+            .await?;
+        rows.iter().map(artifact).collect()
+    }
     async fn recover_workspace_file_storage(&self) -> Result<Vec<String>> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("DELETE FROM workspace_file_reservations")
