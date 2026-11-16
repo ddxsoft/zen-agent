@@ -366,6 +366,7 @@ impl PromptExecutionWorkflow {
         }
     }
 
+    #[allow(dead_code)] // Legacy payload helper retained for runtime_architecture_smoke contract
     pub(crate) fn approval_required_payload(
         approval: &zen_agent_domain::ApprovalRequestRecord,
         task: &TaskRecord,

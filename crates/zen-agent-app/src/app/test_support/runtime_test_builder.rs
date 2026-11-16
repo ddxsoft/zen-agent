@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, ops::Deref, path::PathBuf, sync::Arc};
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ApprovalTtlPolicy, CalibrationRolloutPolicy, ChatCompletionRequest, ContextBudgetPolicy,
+    CalibrationRolloutPolicy, ChatCompletionRequest, ContextBudgetPolicy,
     ContextReductionPolicy, ExternalSourceTrustPolicy, FrontierRuntimeMode, LlmCompactionPolicy,
     ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode, MemoryDepositionPolicy,
     ModelMessage, RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
@@ -16,7 +16,7 @@ use zen_agent_ports::{
 
 use crate::{
     app::{
-        composition::RuntimeOptions, policy_tool_approval_handoff::PolicyToolApprovalHandoff,
+        composition::RuntimeOptions,
         runtime_builder::build_runtime_architecture,
         runtime_builder::build_sqlite_runtime_architecture_with_tooling,
     },
@@ -122,27 +122,6 @@ impl MemoryAwareZenAgentApp {
 }
 
 impl RuntimeTestBuilder {
-    async fn in_memory_policy_handoff() -> Result<(
-        Arc<PolicyToolApprovalHandoff>,
-        Arc<crate::app::scoped_approval_handoff::ScopedApprovalHandoff>,
-    )> {
-        let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
-        let authority = Arc::new(
-            zen_agent_adapters::SqliteApprovalAuthorityStore::connect_in_memory_for_test(
-                ttl.clone(),
-            )
-            .await?,
-        );
-        Ok((
-            Arc::new(PolicyToolApprovalHandoff::new(
-                authority.clone(),
-                ttl.clone(),
-            )),
-            Arc::new(
-                crate::app::scoped_approval_handoff::ScopedApprovalHandoff::new(authority, ttl),
-            ),
-        ))
-    }
     pub fn with_result_admission(
         mut self,
         bindings: Arc<dyn zen_agent_ports::mobile_access::BindingRegistryPort>,
@@ -969,9 +948,9 @@ Use this fixture only for runtime setup-needed smoke tests.
             &zen_agent_adapters::BuiltinPromptInjectionGuard,
             &zen_agent_adapters::BuiltinToolOutputCompactor,
             &zen_agent_adapters::StubChatModel,
-            &zen_agent_adapters::StaticPersonalPolicyEvaluator::for_p4_m4(),
+            &zen_agent_adapters::StaticPersonalPolicyEvaluator::new(),
             &store,
-            &zen_agent_adapters::StaticSandboxProfileCatalog::for_p4_m4(),
+            &zen_agent_adapters::StaticSandboxProfileCatalog::standard(),
             &zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
             &store,
             &profile_store,
@@ -1029,9 +1008,9 @@ Use this fixture only for runtime setup-needed smoke tests.
             &zen_agent_adapters::BuiltinPromptInjectionGuard,
             &zen_agent_adapters::BuiltinToolOutputCompactor,
             &chat_model,
-            &zen_agent_adapters::StaticPersonalPolicyEvaluator::for_p4_m4(),
+            &zen_agent_adapters::StaticPersonalPolicyEvaluator::new(),
             &store,
-            &zen_agent_adapters::StaticSandboxProfileCatalog::for_p4_m4(),
+            &zen_agent_adapters::StaticSandboxProfileCatalog::standard(),
             &zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
             &store,
             &store,
@@ -1094,9 +1073,9 @@ Use this fixture only for runtime setup-needed smoke tests.
             &zen_agent_adapters::BuiltinPromptInjectionGuard,
             &zen_agent_adapters::BuiltinToolOutputCompactor,
             &chat_model,
-            &zen_agent_adapters::StaticPersonalPolicyEvaluator::for_p4_m4(),
+            &zen_agent_adapters::StaticPersonalPolicyEvaluator::new(),
             &store,
-            &zen_agent_adapters::StaticSandboxProfileCatalog::for_p4_m4(),
+            &zen_agent_adapters::StaticSandboxProfileCatalog::standard(),
             &zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
             &store,
             &store,
@@ -1152,9 +1131,9 @@ Use this fixture only for runtime setup-needed smoke tests.
             &zen_agent_adapters::BuiltinPromptInjectionGuard,
             &zen_agent_adapters::BuiltinToolOutputCompactor,
             &zen_agent_adapters::StubChatModel,
-            &zen_agent_adapters::StaticPersonalPolicyEvaluator::for_p4_m4(),
+            &zen_agent_adapters::StaticPersonalPolicyEvaluator::new(),
             &store,
-            &zen_agent_adapters::StaticSandboxProfileCatalog::for_p4_m4(),
+            &zen_agent_adapters::StaticSandboxProfileCatalog::standard(),
             &zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
             &store,
             &store,
@@ -1207,9 +1186,9 @@ Use this fixture only for runtime setup-needed smoke tests.
             &zen_agent_adapters::BuiltinPromptInjectionGuard,
             &zen_agent_adapters::BuiltinToolOutputCompactor,
             &zen_agent_adapters::StubChatModel,
-            &zen_agent_adapters::StaticPersonalPolicyEvaluator::for_p4_m4(),
+            &zen_agent_adapters::StaticPersonalPolicyEvaluator::new(),
             &store,
-            &zen_agent_adapters::StaticSandboxProfileCatalog::for_p4_m4(),
+            &zen_agent_adapters::StaticSandboxProfileCatalog::standard(),
             &zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
             &store,
             &store,
@@ -1262,9 +1241,9 @@ Use this fixture only for runtime setup-needed smoke tests.
             &zen_agent_adapters::BuiltinPromptInjectionGuard,
             &zen_agent_adapters::BuiltinToolOutputCompactor,
             &zen_agent_adapters::StubChatModel,
-            &zen_agent_adapters::StaticPersonalPolicyEvaluator::for_p4_m4(),
+            &zen_agent_adapters::StaticPersonalPolicyEvaluator::new(),
             &store,
-            &zen_agent_adapters::StaticSandboxProfileCatalog::for_p4_m4(),
+            &zen_agent_adapters::StaticSandboxProfileCatalog::standard(),
             &zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
             &store,
             &store,

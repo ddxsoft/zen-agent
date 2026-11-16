@@ -13,11 +13,11 @@ pub use contracts::{
 pub use coordinator::CrashSafeExecutionCoordinator;
 pub(crate) use coordinator::EffectAdmissionGate;
 #[cfg(test)]
-pub(crate) use output_broker::prepare_brokered_output_approval;
+pub(crate) use output_broker::{prepare_brokered_output_approval, BrokeredOutputApprovalContext};
 pub use output_broker::BrokeredOutputApplyRequest;
 pub(crate) use output_broker::{
-    brokered_output_tool_descriptor_digest,
-    PreparedBrokeredOutputApproval, BROKERED_OUTPUT_POLICY_REVISION, BROKERED_OUTPUT_TOOL_NAME,
+    brokered_output_tool_descriptor_digest, PreparedBrokeredOutputApproval,
+    BROKERED_OUTPUT_POLICY_REVISION, BROKERED_OUTPUT_TOOL_NAME,
 };
 
 #[cfg(test)]

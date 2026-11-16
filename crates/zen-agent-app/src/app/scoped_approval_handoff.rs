@@ -1265,6 +1265,7 @@ fn deterministic_output_request_id(
     .expect("UUID v5 is lowercase and hyphenated")
 }
 
+#[cfg(test)]
 fn output_binding_for_request(
     input: &ScopedOutputApprovalHandoffInput,
     request_id: ScopedApprovalRequestId,

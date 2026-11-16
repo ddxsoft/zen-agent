@@ -18,6 +18,8 @@ use crate::sandbox_execution::{
     ProcessSessionDisposition, StartupRecoveryFailure,
     StartupRecoverySummary, REASON_ADMISSION_DENIED,
 };
+#[cfg(test)]
+use crate::sandbox_execution::{BrokeredOutputApprovalContext, PreparedBrokeredOutputApproval};
 
 // M5 freezes and tests typed-authority execution APIs; M6 owns their production
 // approval-protocol handoff. Keep the exceptions item-local and production-only:

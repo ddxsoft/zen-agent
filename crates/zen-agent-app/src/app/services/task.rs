@@ -3652,6 +3652,7 @@ async fn fail_bound_output_process_call(
     store.update_tool_call(call).await
 }
 
+#[cfg(test)]
 fn same_output_workspace_root(
     session_root: &std::path::Path,
     binding_root: &std::path::Path,
@@ -3659,6 +3660,7 @@ fn same_output_workspace_root(
     normalized_output_workspace_root(session_root) == normalized_output_workspace_root(binding_root)
 }
 
+#[cfg(test)]
 fn normalized_output_workspace_root(path: &std::path::Path) -> String {
     let text = path.to_string_lossy();
     text.strip_prefix(r"\\?\")

@@ -265,6 +265,7 @@ impl PolicyToolApprovalHandoff {
         Ok(PolicyToolApprovalAdmission { record, snapshot })
     }
 
+    #[cfg(test)]
     pub(crate) async fn decide(
         &self,
         record: &ScopedApprovalRequestRecord,
@@ -305,6 +306,7 @@ impl PolicyToolApprovalHandoff {
             .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn consume(
         &self,
         request_id: &ScopedApprovalRequestId,

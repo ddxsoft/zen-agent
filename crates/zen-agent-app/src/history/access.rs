@@ -56,6 +56,7 @@ impl HistoryTurnGrant {
         );
         Self::bind_authorized(session, ingress, turn).await
     }
+    #[allow(dead_code)] // Exercised via #[path] integration test v0223_history_tools.rs
     pub(crate) async fn bind_team(
         session: &SessionRecord,
         actor: &zen_agent_domain::ActorContext,
