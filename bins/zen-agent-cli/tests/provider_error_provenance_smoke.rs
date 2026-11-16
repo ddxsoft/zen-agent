@@ -42,7 +42,8 @@ fn expected_from_env() -> Option<Provenance> {
 
 #[test]
 fn service_and_client_provider_error_mapping_locations_are_audited() {
-    let service = include_str!("../../zen-agent-service/src/grpc.rs");
+    let service =
+        include_str!("../../zen-agent-service/src/grpc/task_knowledge_diagnostics_control.rs");
     let client = include_str!("../../../crates/zen-agent-client/src/session.rs");
     assert!(service.contains("latest_provider_error_message: snapshot"));
     assert!(service.contains(".latest_provider_error_message"));

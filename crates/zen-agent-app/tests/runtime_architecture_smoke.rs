@@ -8603,10 +8603,15 @@ fn v0_8_2_8_legacy_facade_allowlist_is_empty_or_absent() {
 
 #[test]
 fn v0_8_2_8_service_grpc_has_no_session_runtime_compat_calls() {
-    let grpc = fs::read_to_string(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../bins/zen-agent-service/src/grpc.rs"),
-    )
-    .expect("grpc source should be readable");
+    let grpc_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../bins/zen-agent-service/src");
+    let mut parts = vec![fs::read_to_string(grpc_root.join("grpc.rs")).expect("grpc source should be readable")];
+    for entry in fs::read_dir(grpc_root.join("grpc")).expect("grpc dir") {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            parts.push(fs::read_to_string(path).expect("grpc submodule should be readable"));
+        }
+    }
+    let grpc = parts.join("\n");
     assert!(
         !grpc.contains(".session_runtime("),
         "v0.8.2.8 requires grpc.rs to remove all `.session_runtime()` compatibility calls"
@@ -9656,9 +9661,10 @@ fn skill_recommendation_m3_transport_is_mapping_only_and_ux_free() {
         workspace_root.join("crates/zen-agent-proto/proto/zen_agent/control_plane.proto"),
     )
     .expect("control plane proto");
-    let service =
-        std::fs::read_to_string(workspace_root.join("bins/zen-agent-service/src/grpc.rs"))
-            .expect("grpc service source");
+    let service = std::fs::read_to_string(
+        workspace_root.join("bins/zen-agent-service/src/grpc/runtime_extension_control.rs"),
+    )
+    .expect("grpc service source");
     let client_skill =
         std::fs::read_to_string(workspace_root.join("crates/zen-agent-client/src/skill.rs"))
             .expect("client skill source");
@@ -10086,9 +10092,10 @@ fn v0133_m2_transport_daily_plan_rpc_is_mapping_only() {
         .ancestors()
         .nth(2)
         .expect("workspace root");
-    let service =
-        std::fs::read_to_string(workspace_root.join("bins/zen-agent-service/src/grpc.rs"))
-            .expect("grpc service source");
+    let service = std::fs::read_to_string(
+        workspace_root.join("bins/zen-agent-service/src/grpc/runtime_extension_control.rs"),
+    )
+    .expect("grpc service source");
     let method = method_body(&service, "preview_skill_daily_plan");
 
     assert_eq!(method.matches(".preview_skill_daily_plan(").count(), 1);
@@ -10172,8 +10179,10 @@ fn v0134_m4_typed_feedback_transport_preserves_application_ownership() {
         workspace_root.join("crates/zen-agent-client/src/skill_effectiveness.rs"),
     )
     .expect("skill effectiveness client");
-    let grpc = std::fs::read_to_string(workspace_root.join("bins/zen-agent-service/src/grpc.rs"))
-        .expect("grpc service source");
+    let grpc = std::fs::read_to_string(
+        workspace_root.join("bins/zen-agent-service/src/grpc/runtime_extension_control.rs"),
+    )
+    .expect("grpc service source");
     let recommendation = std::fs::read_to_string(
         workspace_root.join("crates/zen-agent-app/src/extensions/skill_recommendation.rs"),
     )

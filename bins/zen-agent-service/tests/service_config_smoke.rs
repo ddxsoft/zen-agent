@@ -1281,7 +1281,11 @@ fn channel_delivery_worker_lease_profile_and_env_are_bounded() -> anyhow::Result
 
 #[test]
 fn channel_delivery_worker_lease_ttl_ms_is_not_truncated_to_seconds() {
-    let grpc = include_str!("../src/grpc.rs");
+    let grpc = concat!(
+        include_str!("../src/grpc.rs"),
+        "\n",
+        include_str!("../src/grpc/channel_stewardship_control.rs"),
+    );
     assert!(grpc.contains("time::Duration::milliseconds(lease_ttl_ms as i64)"));
     assert!(!grpc.contains("lease_ttl_ms / 1000"));
 }

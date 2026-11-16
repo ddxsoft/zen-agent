@@ -1,0 +1,1114 @@
+#[allow(unused_imports)]
+use super::*;
+
+pub(crate) fn sqlite_database_path(database_url: &str) -> Result<PathBuf> {
+    let path = database_url
+        .strip_prefix("sqlite://")
+        .ok_or_else(|| anyhow::anyhow!("M5 sandbox bootstrap requires a sqlite:// database URL"))?;
+    if path.is_empty() || path.contains(['?', '#']) {
+        anyhow::bail!("M5 sandbox bootstrap requires a plain SQLite filesystem path");
+    }
+    Ok(PathBuf::from(path))
+}
+
+#[derive(Debug, Clone)]
+pub enum ConfiguredChatModel {
+    Stub(StubChatModel),
+    OpenAiCompatible(OpenAiCompatibleChatModel),
+    AnthropicCompatible(AnthropicCompatibleChatModel),
+    Taiyi(TaiyiChatModel),
+}
+
+#[derive(Debug, Clone)]
+pub struct SwitchableChatModel {
+    pub(super) inner: Arc<RwLock<ConfiguredChatModel>>,
+    pub(super) status: Arc<RwLock<ResolvedProviderStatus>>,
+    pub(super) reliability: ResolvedModelReliabilityConfig,
+}
+
+impl SwitchableChatModel {
+    pub fn new(
+        inner: ConfiguredChatModel,
+        status: ResolvedProviderStatus,
+        reliability: ResolvedModelReliabilityConfig,
+    ) -> Self {
+        Self {
+            inner: Arc::new(RwLock::new(inner)),
+            status: Arc::new(RwLock::new(status)),
+            reliability,
+        }
+    }
+
+    fn model_for_attempt(&self, attempt: &ModelAttemptContext) -> Result<ConfiguredChatModel> {
+        if let Some(index) = attempt.fallback_route_index {
+            let status = self
+                .reliability
+                .fallback_routes
+                .get(index)
+                .ok_or_else(|| anyhow::anyhow!("unknown fallback route index {index}"))?;
+            return build_chat_model_from_provider_status(status);
+        }
+        if attempt.provider_generation > 0 {
+            let status = self
+                .status
+                .read()
+                .map_err(|_| anyhow::anyhow!("switchable chat model status lock poisoned"))?
+                .clone();
+            return build_chat_model_from_provider_status(&status);
+        }
+        self.inner
+            .read()
+            .map_err(|_| anyhow::anyhow!("switchable chat model lock poisoned"))
+            .map(|model| model.clone())
+    }
+}
+
+#[tonic::async_trait]
+impl ChatModelPort for ConfiguredChatModel {
+    fn supports_bounded_attempts(&self) -> bool {
+        match self {
+            Self::Stub(m) => m.supports_bounded_attempts(),
+            Self::OpenAiCompatible(m) => m.supports_bounded_attempts(),
+            Self::AnthropicCompatible(m) => m.supports_bounded_attempts(),
+            Self::Taiyi(m) => m.supports_bounded_attempts(),
+        }
+    }
+    async fn complete_bounded_attempt(&self, request: ChatCompletionRequest, attempt: &ModelAttemptContext, cap: u32) -> Result<ChatCompletionWithUsage> {
+        match self {
+            Self::Stub(m) => m.complete_bounded_attempt(request, attempt, cap).await,
+            Self::OpenAiCompatible(m) => m.complete_bounded_attempt(request, attempt, cap).await,
+            Self::AnthropicCompatible(m) => m.complete_bounded_attempt(request, attempt, cap).await,
+            Self::Taiyi(m) => m.complete_bounded_attempt(request, attempt, cap).await,
+        }
+    }
+    async fn stream_bounded_attempt(&self, request: ChatCompletionRequest, attempt: &ModelAttemptContext, cap: u32) -> Result<ChatModelStream> {
+        match self {
+            Self::Stub(m) => m.stream_bounded_attempt(request, attempt, cap).await,
+            Self::OpenAiCompatible(m) => m.stream_bounded_attempt(request, attempt, cap).await,
+            Self::AnthropicCompatible(m) => m.stream_bounded_attempt(request, attempt, cap).await,
+            Self::Taiyi(m) => m.stream_bounded_attempt(request, attempt, cap).await,
+        }
+    }
+
+    async fn complete(
+        &self,
+        request: zen_agent_domain::ChatCompletionRequest,
+    ) -> anyhow::Result<zen_agent_domain::ChatCompletionResult> {
+        match self {
+            Self::Stub(model) => model.complete(request).await,
+            Self::OpenAiCompatible(model) => model.complete(request).await,
+            Self::AnthropicCompatible(model) => model.complete(request).await,
+            Self::Taiyi(model) => model.complete(request).await,
+        }
+    }
+
+    async fn complete_attempt_with_usage(
+        &self,
+        request: zen_agent_domain::ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+    ) -> anyhow::Result<ChatCompletionWithUsage> {
+        match self {
+            Self::Stub(model) => model.complete_attempt_with_usage(request, attempt).await,
+            Self::OpenAiCompatible(model) => {
+                model.complete_attempt_with_usage(request, attempt).await
+            }
+            Self::AnthropicCompatible(model) => {
+                model.complete_attempt_with_usage(request, attempt).await
+            }
+            Self::Taiyi(model) => model.complete_attempt_with_usage(request, attempt).await,
+        }
+    }
+
+    async fn stream(
+        &self,
+        request: zen_agent_domain::ChatCompletionRequest,
+    ) -> anyhow::Result<ChatModelStream> {
+        match self {
+            Self::Stub(model) => model.stream(request).await,
+            Self::OpenAiCompatible(model) => model.stream(request).await,
+            Self::AnthropicCompatible(model) => model.stream(request).await,
+            Self::Taiyi(model) => model.stream(request).await,
+        }
+    }
+}
+
+impl ConfiguredChatModel {
+    pub fn implementation_label(&self) -> &'static str {
+        match self {
+            Self::Stub(_) => "stub",
+            Self::OpenAiCompatible(_) => "openai_compatible",
+            Self::AnthropicCompatible(_) => "anthropic_compatible",
+            Self::Taiyi(_) => "taiyi",
+        }
+    }
+}
+
+#[tonic::async_trait]
+impl ChatModelPort for SwitchableChatModel {
+    fn supports_bounded_attempts(&self) -> bool { true }
+    async fn complete_bounded_attempt(&self, request: ChatCompletionRequest, attempt: &ModelAttemptContext, cap: u32) -> Result<ChatCompletionWithUsage> {
+        let model = self.model_for_attempt(attempt)?;
+        tokio::time::timeout(attempt.request_timeout, model.complete_bounded_attempt(request, attempt, cap)).await
+            .map_err(|_| NormalizedProviderError::timeout("bounded model request timeout"))?
+    }
+    async fn stream_bounded_attempt(&self, request: ChatCompletionRequest, attempt: &ModelAttemptContext, cap: u32) -> Result<ChatModelStream> {
+        let model = self.model_for_attempt(attempt)?;
+        tokio::time::timeout(attempt.request_timeout, model.stream_bounded_attempt(request, attempt, cap)).await
+            .map_err(|_| NormalizedProviderError::timeout("bounded model stream timeout"))?
+    }
+
+    async fn complete(
+        &self,
+        request: zen_agent_domain::ChatCompletionRequest,
+    ) -> anyhow::Result<zen_agent_domain::ChatCompletionResult> {
+        let model = self
+            .inner
+            .read()
+            .map_err(|_| anyhow::anyhow!("switchable chat model lock poisoned"))?
+            .clone();
+        model.complete(request).await
+    }
+
+    async fn complete_attempt(
+        &self,
+        request: zen_agent_domain::ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+    ) -> anyhow::Result<zen_agent_domain::ChatCompletionResult> {
+        let model = self.model_for_attempt(attempt)?;
+        tokio::time::timeout(attempt.request_timeout, model.complete(request))
+            .await
+            .map_err(|_| {
+                NormalizedProviderError::timeout(format!(
+                    "model request exceeded {} ms",
+                    attempt.request_timeout.as_millis()
+                ))
+            })?
+    }
+
+    async fn complete_attempt_with_usage(
+        &self,
+        request: zen_agent_domain::ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+    ) -> anyhow::Result<ChatCompletionWithUsage> {
+        let model = self.model_for_attempt(attempt)?;
+        tokio::time::timeout(
+            attempt.request_timeout,
+            model.complete_attempt_with_usage(request, attempt),
+        )
+        .await
+        .map_err(|_| {
+            NormalizedProviderError::timeout(format!(
+                "model request exceeded {} ms",
+                attempt.request_timeout.as_millis()
+            ))
+        })?
+    }
+
+    async fn stream_attempt(
+        &self,
+        request: zen_agent_domain::ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+    ) -> anyhow::Result<ChatModelStream> {
+        let model = self.model_for_attempt(attempt)?;
+        tokio::time::timeout(attempt.request_timeout, model.stream(request))
+            .await
+            .map_err(|_| {
+                NormalizedProviderError::timeout(format!(
+                    "model stream establishment exceeded {} ms",
+                    attempt.request_timeout.as_millis()
+                ))
+            })?
+    }
+
+    fn reliability_policy(&self) -> zen_agent_domain::ModelReliabilityPolicy {
+        self.reliability.policy.clone()
+    }
+
+    fn primary_route(&self) -> ModelRouteDescriptor {
+        let status = self
+            .status
+            .read()
+            .map(|status| status.clone())
+            .unwrap_or_else(|_| ResolvedProviderStatus {
+                provider: "configured".to_owned(),
+                api_format: "stub".to_owned(),
+                configured_tool_name_policy: ToolNamePolicy::Auto,
+                effective_tool_name_policy: EffectiveToolNamePolicy::Passthrough,
+                provider_family: None,
+                api_version: None,
+                active_model: "configured".to_owned(),
+                base_url: None,
+                api_key_env: None,
+                timeout_secs: self.reliability.request_timeout_secs,
+                stream_idle_timeout_secs: self.reliability.stream_idle_timeout_secs,
+                streaming: false,
+                tool_calls: true,
+                streaming_state: "unsupported".to_owned(),
+                streaming_unsupported_reason: None,
+                tool_calls_state: "supported".to_owned(),
+                tool_calls_unsupported_reason: None,
+                max_context_units: None,
+                unsupported_feature_reason: None,
+                models: Vec::new(),
+            });
+        ModelRouteDescriptor::from_provider_status(
+            "primary",
+            status.provider,
+            status.active_model,
+            status.tool_calls,
+            status.streaming,
+            status.max_context_units,
+            // Reliability config (service.json chat_model.timeout_secs) is SSOT for long-request budgets.
+            StdDuration::from_secs(self.reliability.request_timeout_secs),
+            StdDuration::from_secs(self.reliability.stream_idle_timeout_secs),
+        )
+    }
+
+    fn fallback_routes(&self) -> Vec<ModelRouteDescriptor> {
+        self.reliability
+            .fallback_routes
+            .iter()
+            .enumerate()
+            .map(|(index, status)| provider_status_route(format!("fallback-{index}"), status))
+            .collect()
+    }
+
+    fn tool_name_policy(&self) -> EffectiveToolNamePolicy {
+        self.status
+            .read()
+            .map(|status| status.effective_tool_name_policy)
+            .unwrap_or(EffectiveToolNamePolicy::Passthrough)
+    }
+
+    fn provider_label(&self) -> String {
+        self.status
+            .read()
+            .map(|status| status.provider.clone())
+            .unwrap_or_else(|_| "configured".to_owned())
+    }
+
+    fn model_label(&self) -> String {
+        self.status
+            .read()
+            .map(|status| status.active_model.clone())
+            .unwrap_or_else(|_| "configured".to_owned())
+    }
+
+    fn supports_tools(&self) -> bool {
+        self.status
+            .read()
+            .map(|status| status.tool_calls)
+            .unwrap_or(true)
+    }
+
+    fn supports_streaming(&self) -> bool {
+        self.status
+            .read()
+            .map(|status| status.streaming)
+            .unwrap_or(false)
+    }
+
+    fn max_context_units(&self) -> Option<u32> {
+        self.status
+            .read()
+            .ok()
+            .and_then(|status| status.max_context_units)
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        match self.status.read() {
+            Ok(status) => ChatModelCapabilityMetadata {
+                provider: status.provider.clone(),
+                model: status.active_model.clone(),
+                streaming_state: status.streaming_state.clone(),
+                streaming_unsupported_reason: status.streaming_unsupported_reason.clone(),
+                tool_calls_state: status.tool_calls_state.clone(),
+                tool_calls_unsupported_reason: status.tool_calls_unsupported_reason.clone(),
+                max_context_units: status.max_context_units,
+            },
+            Err(_) => ChatModelCapabilityMetadata {
+                provider: "configured".to_owned(),
+                model: "configured".to_owned(),
+                streaming_state: "unknown".to_owned(),
+                streaming_unsupported_reason: None,
+                tool_calls_state: "supported".to_owned(),
+                tool_calls_unsupported_reason: None,
+                max_context_units: None,
+            },
+        }
+    }
+}
+
+
+pub(super) fn provider_status_route(
+    route_id: impl Into<String>,
+    status: &ResolvedProviderStatus,
+) -> ModelRouteDescriptor {
+    ModelRouteDescriptor::from_provider_status(
+        route_id,
+        status.provider.clone(),
+        status.active_model.clone(),
+        status.tool_calls,
+        status.streaming,
+        status.max_context_units,
+        StdDuration::from_secs(status.timeout_secs),
+        StdDuration::from_secs(status.stream_idle_timeout_secs),
+    )
+}
+
+pub(super) fn apply_service_reliability_timeouts(
+    status: &mut ResolvedProviderStatus,
+    reliability: &ResolvedModelReliabilityConfig,
+) {
+    status.timeout_secs = reliability.request_timeout_secs;
+    status.stream_idle_timeout_secs = reliability.stream_idle_timeout_secs;
+}
+
+#[allow(dead_code)]
+pub(super) fn default_configured_route() -> ModelRouteDescriptor {
+    ModelRouteDescriptor::from_provider_status(
+        "primary",
+        "configured",
+        "configured",
+        true,
+        false,
+        None,
+        StdDuration::from_secs(30),
+        StdDuration::from_secs(30),
+    )
+}
+
+pub(super) fn build_chat_model(config: &ResolvedChatModelConfig) -> Result<ConfiguredChatModel> {
+    let status = config.provider_status();
+    if should_use_taiyi_provider_impl()? && status.api_format.as_str() != "stub" {
+        return build_taiyi_chat_model_from_provider_status(&status);
+    }
+
+    match config {
+        ResolvedChatModelConfig::Stub { .. } => Ok(ConfiguredChatModel::Stub(StubChatModel)),
+        ResolvedChatModelConfig::OpenAiCompatible {
+            base_url,
+            model,
+            api_key_env,
+            timeout_secs,
+            ..
+        } => {
+            let api_key = std::env::var(api_key_env)
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("missing api key env value for {api_key_env}"))?;
+            Ok(ConfiguredChatModel::OpenAiCompatible(
+                OpenAiCompatibleChatModel::new(
+                    base_url.clone(),
+                    model.clone(),
+                    api_key,
+                    std::time::Duration::from_secs(*timeout_secs),
+                )?,
+            ))
+        }
+    }
+}
+
+pub(super) fn build_chat_model_from_provider_status(
+    status: &ResolvedProviderStatus,
+) -> Result<ConfiguredChatModel> {
+    if should_use_taiyi_provider_impl()? && status.api_format.as_str() != "stub" {
+        return build_taiyi_chat_model_from_provider_status(status);
+    }
+
+    match status.api_format.as_str() {
+        "stub" => Ok(ConfiguredChatModel::Stub(StubChatModel)),
+        "openai_compatible" => {
+            let base_url = status
+                .base_url
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("provider status missing base_url"))?;
+            let api_key_env = status
+                .api_key_env
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("provider status missing api_key_env"))?;
+            let api_key = std::env::var(&api_key_env)
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("missing api key env value for {api_key_env}"))?;
+            Ok(ConfiguredChatModel::OpenAiCompatible(
+                OpenAiCompatibleChatModel::new(
+                    base_url,
+                    status.active_model.clone(),
+                    api_key,
+                    std::time::Duration::from_secs(status.timeout_secs),
+                )?,
+            ))
+        }
+        "anthropic_compatible" => {
+            let base_url = status
+                .base_url
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("provider status missing base_url"))?;
+            let api_key_env = status
+                .api_key_env
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("provider status missing api_key_env"))?;
+            let api_key = std::env::var(&api_key_env)
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| NormalizedProviderError::auth_missing(&api_key_env))?;
+            let api_version = status
+                .api_version
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("provider status missing api_version"))?;
+            Ok(ConfiguredChatModel::AnthropicCompatible(
+                AnthropicCompatibleChatModel::new(
+                    base_url,
+                    status.active_model.clone(),
+                    api_key,
+                    api_version,
+                    std::time::Duration::from_secs(status.timeout_secs),
+                )?,
+            ))
+        }
+        provider => Err(anyhow::anyhow!(
+            "unsupported provider api format in runtime status `{provider}`"
+        )),
+    }
+}
+
+pub(super) fn should_use_taiyi_provider_impl() -> Result<bool> {
+    match std::env::var("ZEN_AGENT_LLM_PROVIDER_IMPL")
+        .unwrap_or_else(|_| "taiyi".to_owned())
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "taiyi" => Ok(true),
+        "legacy" | "" => Ok(false),
+        other => Err(anyhow::anyhow!(
+            "unsupported ZEN_AGENT_LLM_PROVIDER_IMPL `{other}`"
+        )),
+    }
+}
+
+pub(super) fn build_taiyi_chat_model_from_provider_status(
+    status: &ResolvedProviderStatus,
+) -> Result<ConfiguredChatModel> {
+    let api_format = parse_provider_api_format(&status.api_format)?;
+    let credential_env_names = status.api_key_env.clone().into_iter().collect::<Vec<_>>();
+    for api_key_env in &credential_env_names {
+        let _ = std::env::var(api_key_env)
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| NormalizedProviderError::auth_missing(api_key_env))?;
+    }
+    let projection = provider_status_to_runtime_config(&ZenAgentProviderStatusInput {
+        profile_id: status.provider.clone(),
+        provider_id: status.provider.clone(),
+        api_format,
+        base_url: status.base_url.clone(),
+        api_version: status.api_version.clone(),
+        credential_ref: status.api_key_env.clone(),
+        credential_env_names,
+        active_model: status.active_model.clone(),
+        supports_tools: status.tool_calls,
+        supports_streaming: status.streaming,
+        max_context_units: status.max_context_units,
+        readiness_state: "ready".to_owned(),
+        trust_state: "trusted".to_owned(),
+        fallback_routes: Vec::new(),
+    })?;
+    let metadata =
+        TaiyiChatModelMetadata::new(status.provider.clone(), status.active_model.clone())
+            .with_tools(
+                status.tool_calls,
+                status.tool_calls_unsupported_reason.clone(),
+            )
+            .with_streaming(
+                status.streaming,
+                status.streaming_unsupported_reason.clone(),
+            )
+            .with_max_context_units(status.max_context_units)
+            .with_provider_profile(Some(status.provider.clone()));
+
+    let limits = crate::config::single_request_output_tokens()?
+        .map(SingleRequestLimits::new)
+        .transpose()?;
+    Ok(ConfiguredChatModel::Taiyi(
+        TaiyiChatModel::from_runtime_projection_with_limits(
+            projection,
+            metadata,
+            status.timeout_secs.saturating_mul(1_000).max(1),
+            limits,
+        )?,
+    ))
+}
+
+pub(super) async fn seed_default_provider_profile(
+    store: &SqliteRuntimeStateStore,
+    status: &ResolvedProviderStatus,
+) -> Result<()> {
+    let default_name = ProviderProfileName::new("default")?;
+    if let Some(existing) = store.get_provider_profile_by_name(&default_name).await? {
+        // Bootstrap profile stays aligned with service.json chat_model on every start so
+        // operator surfaces (GetProviderStatus/ListModels) cannot drift from the
+        // configuration used to construct the in-memory chat model.
+        let profile =
+            build_default_provider_profile_from_status_with_id(status, existing.profile_id)?;
+        store.upsert_provider_profile(profile).await?;
+        return Ok(());
+    }
+
+    if store.get_active_provider_profile().await?.is_some() {
+        // A non-default active profile owns provider runtime; leave it alone.
+        return Ok(());
+    }
+
+    let profile = build_default_provider_profile_from_status_with_id(
+        status,
+        ProviderProfileId(uuid::Uuid::new_v4()),
+    )?;
+    store.upsert_provider_profile(profile).await?;
+    Ok(())
+}
+
+pub(super) fn build_default_provider_profile_from_status_with_id(
+    status: &ResolvedProviderStatus,
+    profile_id: ProviderProfileId,
+) -> Result<ProviderProfile> {
+    let max_context_units = status.max_context_units.unwrap_or(8_000);
+    let credential_ref = status
+        .api_key_env
+        .as_ref()
+        .map(|_| CredentialReference::new("provider.openai-compatible.default"))
+        .transpose()?;
+    ProviderProfile::new(
+        profile_id,
+        ProviderProfileName::new("default")?,
+        status.provider.clone(),
+        api_format_from_provider(&status.provider)?,
+        if credential_ref.is_some() {
+            ProviderAuthSource::CredentialRef
+        } else {
+            ProviderAuthSource::None
+        },
+        credential_ref,
+        status.base_url.clone(),
+        status.api_version.clone(),
+        status.active_model.clone(),
+        status.active_model.clone(),
+        status
+            .models
+            .iter()
+            .map(provider_model_descriptor_from_resolved)
+            .collect(),
+        status.tool_calls_state.clone(),
+        status.tool_calls_unsupported_reason.clone(),
+        status.streaming_state.clone(),
+        status.streaming_unsupported_reason.clone(),
+        max_context_units,
+        auto_compact_threshold(max_context_units),
+        ProviderProfileReadinessState::Ready,
+        Some("provider.default".to_owned()),
+    )
+}
+
+pub(super) async fn seed_default_provider_trust_policy(store: &SqliteRuntimeStateStore) -> Result<()> {
+    let source_id = ExternalSourceId::new("provider.default")?;
+    if store
+        .get_trust_policy_for_source(ExternalSourceKind::Provider, &source_id)
+        .await?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let policy = ExternalSourceTrustPolicy::new(
+        ExternalSourceTrustPolicyId(uuid::Uuid::new_v4()),
+        ExternalSourceKind::Provider,
+        source_id,
+        vec![CredentialScope::Provider],
+        vec![ToolPermissionLevel::Read],
+        vec![SourceTransport::Local],
+        false,
+        false,
+        SecretInjectionMode::EnvReferenceOnly,
+        SourceDiagnosticsVisibility::RedactedSummary,
+        None,
+        Some("default-redaction".to_owned()),
+        ExternalSourceTrustReadinessState::Trusted,
+    )?;
+    store.upsert_trust_policy(policy).await?;
+    Ok(())
+}
+
+pub(super) fn resolved_status_from_provider_profile(profile: &ProviderProfile) -> ResolvedProviderStatus {
+    let active = profile.active_model_descriptor();
+    ResolvedProviderStatus {
+        provider: profile.provider.clone(),
+        api_format: profile.api_format.as_str().to_owned(),
+        configured_tool_name_policy: ToolNamePolicy::Auto,
+        effective_tool_name_policy: ToolNamePolicy::Auto.resolve(profile.api_format),
+        provider_family: Some(profile.provider_family().as_str().to_owned()),
+        api_version: profile.api_version.clone(),
+        active_model: profile.active_model.clone(),
+        base_url: profile.base_url.clone(),
+        api_key_env: profile
+            .credential_ref
+            .as_ref()
+            .map(|credential_ref| credential_ref.as_str().to_owned()),
+        timeout_secs: 30,
+        stream_idle_timeout_secs: 30,
+        streaming: active
+            .map(|model| model.supports_streaming)
+            .unwrap_or(profile.streaming_state == "supported"),
+        tool_calls: active
+            .map(|model| model.supports_tools)
+            .unwrap_or(profile.tool_calls_state == "supported"),
+        streaming_state: active
+            .map(|model| model.streaming_state.clone())
+            .unwrap_or_else(|| profile.streaming_state.clone()),
+        streaming_unsupported_reason: active
+            .and_then(|model| model.streaming_unsupported_reason.clone())
+            .or_else(|| profile.streaming_unsupported_reason.clone()),
+        tool_calls_state: active
+            .map(|model| model.tool_calls_state.clone())
+            .unwrap_or_else(|| profile.tool_calls_state.clone()),
+        tool_calls_unsupported_reason: active
+            .and_then(|model| model.tool_calls_unsupported_reason.clone())
+            .or_else(|| profile.tool_calls_unsupported_reason.clone()),
+        max_context_units: active
+            .and_then(|model| model.max_context_units)
+            .or(Some(profile.max_context_units)),
+        unsupported_feature_reason: None,
+        models: profile
+            .allowed_models
+            .iter()
+            .map(resolved_model_entry_from_provider_descriptor)
+            .collect(),
+    }
+}
+
+pub(super) fn provider_profile_from_json(value: &str) -> Result<ProviderProfile> {
+    let value: serde_json::Value = serde_json::from_str(value)?;
+    let profile_name = string_field(&value, "profile_name")?;
+    let provider = string_field(&value, "provider")?;
+    let api_format = string_field(&value, "api_format")?;
+    let auth_source = string_field(&value, "auth_source")?;
+    let credential_ref = value
+        .get("credential_ref")
+        .and_then(|value| value.as_str())
+        .map(CredentialReference::new)
+        .transpose()?;
+    let allowed_models = value
+        .get("allowed_models")
+        .and_then(|value| value.as_array())
+        .ok_or_else(|| anyhow::anyhow!("allowed_models must be an array"))?
+        .iter()
+        .map(provider_model_descriptor_from_json)
+        .collect::<Result<Vec<_>>>()?;
+    let max_context_units = u32_field(&value, "max_context_units")?;
+    let api_version = value
+        .get("api_version")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned);
+    ProviderProfile::new(
+        ProviderProfileId(uuid::Uuid::new_v4()),
+        ProviderProfileName::new(profile_name)?,
+        provider,
+        parse_provider_api_format(&api_format)?,
+        parse_provider_auth_source(&auth_source)?,
+        credential_ref,
+        value
+            .get("base_url")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned),
+        api_version,
+        string_field(&value, "default_model")?,
+        string_field(&value, "active_model")?,
+        allowed_models,
+        value
+            .get("tool_calls_state")
+            .and_then(|value| value.as_str())
+            .unwrap_or("supported")
+            .to_owned(),
+        value
+            .get("tool_calls_unsupported_reason")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned),
+        value
+            .get("streaming_state")
+            .and_then(|value| value.as_str())
+            .unwrap_or("supported")
+            .to_owned(),
+        value
+            .get("streaming_unsupported_reason")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned),
+        max_context_units,
+        u32_field(&value, "auto_compact_threshold")?,
+        ProviderProfileReadinessState::Ready,
+        value
+            .get("trust_policy_ref")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned),
+    )
+}
+
+pub(super) fn resolve_switched_provider_status(
+    current: &ResolvedProviderStatus,
+    selected: &ResolvedModelEntry,
+) -> ResolvedProviderStatus {
+    let mut next = current.clone();
+    next.active_model = selected.model.clone();
+    next.streaming = selected.supports_streaming;
+    next.tool_calls = selected.supports_tools;
+    next.streaming_state = selected.streaming_state.clone();
+    next.streaming_unsupported_reason = selected.streaming_unsupported_reason.clone();
+    next.tool_calls_state = selected.tool_calls_state.clone();
+    next.tool_calls_unsupported_reason = selected.tool_calls_unsupported_reason.clone();
+    next.max_context_units = selected.max_context_units;
+    next
+}
+
+pub(super) fn provider_model_descriptor_from_resolved(entry: &ResolvedModelEntry) -> ProviderModelDescriptor {
+    let mut descriptor = ProviderModelDescriptor::new(
+        entry.model.clone(),
+        entry.display_name.clone(),
+        entry.max_context_units,
+        entry.supports_tools,
+        entry.supports_streaming,
+    );
+    descriptor.tool_calls_state = entry.tool_calls_state.clone();
+    descriptor.tool_calls_unsupported_reason = entry.tool_calls_unsupported_reason.clone();
+    descriptor.streaming_state = entry.streaming_state.clone();
+    descriptor.streaming_unsupported_reason = entry.streaming_unsupported_reason.clone();
+    descriptor
+}
+
+pub(super) fn resolved_model_entry_from_provider_descriptor(
+    entry: &ProviderModelDescriptor,
+) -> ResolvedModelEntry {
+    ResolvedModelEntry {
+        model: entry.model.clone(),
+        display_name: entry.display_name.clone(),
+        max_context_units: entry.max_context_units,
+        supports_tools: entry.supports_tools,
+        supports_streaming: entry.supports_streaming,
+        timeout_secs: None,
+        stream_idle_timeout_secs: None,
+        tool_calls_state: entry.tool_calls_state.clone(),
+        tool_calls_unsupported_reason: entry.tool_calls_unsupported_reason.clone(),
+        streaming_state: entry.streaming_state.clone(),
+        streaming_unsupported_reason: entry.streaming_unsupported_reason.clone(),
+    }
+}
+
+pub(super) fn provider_model_descriptor_from_json(
+    value: &serde_json::Value,
+) -> Result<ProviderModelDescriptor> {
+    let supports_tools = bool_field(value, "supports_tools")?;
+    let supports_streaming = bool_field(value, "supports_streaming")?;
+    let mut descriptor = ProviderModelDescriptor::new(
+        string_field(value, "model")?,
+        string_field(value, "display_name")?,
+        value
+            .get("max_context_units")
+            .and_then(|value| value.as_u64())
+            .map(u64_to_u32)
+            .transpose()?,
+        supports_tools,
+        supports_streaming,
+    );
+    if let Some(reason) = value
+        .get("tool_calls_unsupported_reason")
+        .and_then(|value| value.as_str())
+    {
+        descriptor.tool_calls_unsupported_reason = Some(reason.to_owned());
+    }
+    if let Some(reason) = value
+        .get("streaming_unsupported_reason")
+        .and_then(|value| value.as_str())
+    {
+        descriptor.streaming_unsupported_reason = Some(reason.to_owned());
+    }
+    Ok(descriptor)
+}
+
+pub(super) fn api_format_from_provider(provider: &str) -> Result<ProviderApiFormat> {
+    match provider {
+        "stub" => Ok(ProviderApiFormat::Stub),
+        "openai-compatible" | "openai_compatible" => Ok(ProviderApiFormat::OpenAiCompatible),
+        "anthropic" => Ok(ProviderApiFormat::AnthropicCompatible),
+        _ => Err(anyhow::anyhow!("unsupported provider profile api format")),
+    }
+}
+
+pub(super) fn parse_provider_api_format(value: &str) -> Result<ProviderApiFormat> {
+    match value {
+        "stub" => Ok(ProviderApiFormat::Stub),
+        "openai_compatible" | "openai-compatible" => Ok(ProviderApiFormat::OpenAiCompatible),
+        "anthropic_compatible" | "anthropic-compatible" => {
+            Ok(ProviderApiFormat::AnthropicCompatible)
+        }
+        _ => Err(anyhow::anyhow!("unknown provider api_format: {value}")),
+    }
+}
+
+pub(super) fn parse_provider_auth_source(value: &str) -> Result<ProviderAuthSource> {
+    match value {
+        "none" => Ok(ProviderAuthSource::None),
+        "credential_ref" => Ok(ProviderAuthSource::CredentialRef),
+        _ => Err(anyhow::anyhow!("unknown provider auth_source: {value}")),
+    }
+}
+
+pub(super) fn auto_compact_threshold(max_context_units: u32) -> u32 {
+    let threshold = max_context_units.saturating_mul(3) / 4;
+    threshold.clamp(1, max_context_units.saturating_sub(1).max(1))
+}
+
+pub(super) fn string_field(value: &serde_json::Value, field: &str) -> Result<String> {
+    value
+        .get(field)
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("{field} must be a string"))
+}
+
+pub(super) fn bool_field(value: &serde_json::Value, field: &str) -> Result<bool> {
+    value
+        .get(field)
+        .and_then(|value| value.as_bool())
+        .ok_or_else(|| anyhow::anyhow!("{field} must be a bool"))
+}
+
+pub(super) fn u32_field(value: &serde_json::Value, field: &str) -> Result<u32> {
+    value
+        .get(field)
+        .and_then(|value| value.as_u64())
+        .map(u64_to_u32)
+        .transpose()?
+        .ok_or_else(|| anyhow::anyhow!("{field} must be a u32"))
+}
+
+pub(super) fn u64_to_u32(value: u64) -> Result<u32> {
+    u32::try_from(value).map_err(|_| anyhow::anyhow!("u32 value out of range: {value}"))
+}
+
+pub(super) fn internal_error(error: anyhow::Error) -> tonic::Status {
+    tonic::Status::internal(error.to_string())
+}
+
+pub(super) fn map_normalized_provider_status(
+    error: &zen_agent_domain::NormalizedProviderError,
+) -> tonic::Status {
+    match error.category.as_str() {
+        "auth_missing" | "auth_rejected" => tonic::Status::unauthenticated(error.message.clone()),
+        "timeout" => tonic::Status::deadline_exceeded(error.message.clone()),
+        "http_error" => tonic::Status::unavailable(error.message.clone()),
+        "unsupported_capability" => tonic::Status::failed_precondition(error.message.clone()),
+        "schema_mismatch" => tonic::Status::data_loss(error.message.clone()),
+        _ => tonic::Status::internal(error.message.clone()),
+    }
+}
+
+pub(super) fn provider_check_output_from_error(error: anyhow::Error) -> ProviderCheckRunOutput {
+    if let Some(normalized) = error.downcast_ref::<NormalizedProviderError>() {
+        let reason_code = match normalized.category.as_str() {
+            "auth_missing" | "auth_rejected" => "provider.anthropic.check.auth_rejected",
+            "rate_limited" => "provider.anthropic.check.rate_limited",
+            "timeout" => "provider.anthropic.check.timeout",
+            "schema_mismatch" => "provider.anthropic.check.schema_mismatch",
+            "prompt_too_long" => "provider.anthropic.check.prompt_too_long",
+            _ => "provider.anthropic.check.failed",
+        };
+        return ProviderCheckRunOutput {
+            status: "failed".to_owned(),
+            reason_code: reason_code.to_owned(),
+            message: normalized.operator_note.clone(),
+        };
+    }
+
+    ProviderCheckRunOutput {
+        status: "failed".to_owned(),
+        reason_code: "provider.anthropic.check.failed".to_owned(),
+        message: "Provider check failed".to_owned(),
+    }
+}
+
+pub(super) fn map_provider_status_snapshot(
+    status: ResolvedProviderStatus,
+    runtime_implementation: String,
+    latest_check: Option<&zen_agent_domain::ProviderCheckEvidence>,
+) -> ProviderStatusSnapshot {
+    let active_route_summary = format!("{}/{}", status.provider, status.active_model);
+    let streaming_mode = if status.streaming {
+        "stream"
+    } else {
+        "complete_fallback"
+    }
+    .to_owned();
+    let latest_provider_check_status = latest_check
+        .map(|check| check.status.as_str().to_owned())
+        .unwrap_or_default();
+    let latest_provider_check_reason = latest_check
+        .map(|check| check.reason_code.as_str().to_owned())
+        .unwrap_or_default();
+    ProviderStatusSnapshot {
+        provider: status.provider,
+        active_model: status.active_model,
+        base_url: status.base_url,
+        api_key_env: status.api_key_env,
+        timeout_secs: status.timeout_secs,
+        streaming: status.streaming,
+        tool_calls: status.tool_calls,
+        max_context_units: status.max_context_units,
+        unsupported_feature_reason: status.unsupported_feature_reason,
+        streaming_state: status.streaming_state,
+        streaming_unsupported_reason: status.streaming_unsupported_reason,
+        tool_calls_state: status.tool_calls_state,
+        tool_calls_unsupported_reason: status.tool_calls_unsupported_reason,
+        api_format: status.api_format,
+        configured_tool_name_policy: status.configured_tool_name_policy.as_str().to_owned(),
+        effective_tool_name_policy: status.effective_tool_name_policy.as_str().to_owned(),
+        provider_family: status.provider_family.unwrap_or_default(),
+        api_version: status.api_version,
+        runtime_implementation,
+        active_route_summary,
+        fallback_routes: Vec::<ProviderRouteSummary>::new(),
+        streaming_mode,
+        catalog_validation_state: "not_enforced".to_owned(),
+        rollback_hint: "set ZEN_AGENT_LLM_PROVIDER_IMPL=legacy".to_owned(),
+        latest_provider_check_status,
+        latest_provider_check_reason,
+        latest_provider_fallback_summary: "none".to_owned(),
+        latest_provider_error_category: String::new(),
+        latest_provider_error_message: String::new(),
+    }
+}
+
+pub(super) async fn map_provider_profile_snapshots_with_latest(
+    store: &SqliteRuntimeStateStore,
+    profiles: &[ProviderProfile],
+) -> Result<Vec<ProtoProviderProfileSnapshot>> {
+    let mut snapshots = Vec::with_capacity(profiles.len());
+    for profile in profiles {
+        snapshots.push(map_provider_profile_snapshot_with_latest(store, profile).await?);
+    }
+    Ok(snapshots)
+}
+
+pub(super) async fn map_provider_profile_snapshot_with_latest(
+    store: &SqliteRuntimeStateStore,
+    profile: &ProviderProfile,
+) -> Result<ProtoProviderProfileSnapshot> {
+    let latest_check = store
+        .latest_provider_check_evidence(profile.profile_name.as_str())
+        .await?
+        .map(zen_agent_app::snapshot_from_evidence)
+        .map(map_provider_check_evidence_snapshot);
+    Ok(map_provider_profile_snapshot(profile, latest_check))
+}
+
+pub(super) fn map_provider_profile_snapshot(
+    profile: &ProviderProfile,
+    latest_check: Option<ProviderCheckEvidenceSnapshot>,
+) -> ProtoProviderProfileSnapshot {
+    let snapshot = zen_agent_app::build_provider_profile_snapshot(profile);
+    ProtoProviderProfileSnapshot {
+        profile_id: snapshot.profile_id,
+        profile_name: snapshot.profile_name,
+        provider: snapshot.provider,
+        api_format: snapshot.api_format,
+        auth_source: snapshot.auth_source,
+        credential_ref: snapshot.credential_ref,
+        base_url_host_summary: snapshot.base_url_host_summary,
+        default_model: snapshot.default_model,
+        active_model: snapshot.active_model,
+        allowed_model_count: snapshot.allowed_model_count,
+        tool_calls_state: snapshot.tool_calls_state,
+        tool_calls_unsupported_reason: snapshot.tool_calls_unsupported_reason,
+        streaming_state: snapshot.streaming_state,
+        streaming_unsupported_reason: snapshot.streaming_unsupported_reason,
+        max_context_units: snapshot.max_context_units,
+        auto_compact_threshold: snapshot.auto_compact_threshold,
+        readiness_state: snapshot.readiness_state,
+        trust_policy_ref: snapshot.trust_policy_ref,
+        provider_family: snapshot.provider_family,
+        api_version: snapshot.api_version,
+        endpoint_posture: snapshot.endpoint_posture,
+        latest_check,
+    }
+}
+
+pub(super) fn map_provider_check_evidence_snapshot(
+    snapshot: AppProviderCheckSnapshot,
+) -> ProviderCheckEvidenceSnapshot {
+    ProviderCheckEvidenceSnapshot {
+        provider: snapshot.provider,
+        provider_family: snapshot.provider_family,
+        profile_name: snapshot.profile_name,
+        profile_id: snapshot.profile_id,
+        active_model: snapshot.active_model,
+        api_format: snapshot.api_format,
+        api_version: snapshot.api_version,
+        base_url_host_summary: snapshot.base_url_host_summary,
+        transport: snapshot.transport,
+        credential_ref: snapshot.credential_ref,
+        trust_state: snapshot.trust_state,
+        endpoint_posture: snapshot.endpoint_posture,
+        redaction_marker: snapshot.redaction_marker,
+        checked_at: snapshot.checked_at,
+        status: snapshot.status,
+        reason_code: snapshot.reason_code,
+        message: snapshot.message,
+    }
+}
+
+pub(super) fn provider_profile_readiness_input(
+    profile: &ProviderProfile,
+) -> zen_agent_app::ProviderProfileReadinessInput {
+    zen_agent_app::ProviderProfileReadinessInput {
+        active_profile_name: Some(profile.profile_name.as_str().to_owned()),
+        provider: Some(profile.provider.clone()),
+        provider_family: Some(profile.provider_family().as_str().to_owned()),
+        api_format: Some(profile.api_format.as_str().to_owned()),
+        api_version: profile.api_version.clone(),
+        endpoint_posture: Some(profile.endpoint_posture(true).as_str().to_owned()),
+        base_url_host_summary: profile.base_url_host_summary.clone(),
+        credential_ref: profile
+            .credential_ref
+            .as_ref()
+            .map(|credential_ref| credential_ref.as_str().to_owned()),
+        credential_state: None,
+        default_model: Some(profile.default_model.clone()),
+        active_model: Some(profile.active_model.clone()),
+        allowed_model_count: profile.allowed_models.len(),
+        tool_calls_state: profile.tool_calls_state.clone(),
+        streaming_state: profile.streaming_state.clone(),
+        max_context_units: Some(profile.max_context_units),
+        auto_compact_threshold: Some(profile.auto_compact_threshold),
+        readiness_state: profile.readiness_state.as_str().to_owned(),
+        trust_policy_ref: profile.trust_policy_ref.clone(),
+        trust_policy_state: profile
+            .trust_policy_ref
+            .as_ref()
+            .map(|_| "trusted".to_owned()),
+        reason_codes: vec![],
+    }
+}
+
+pub(super) fn map_model_descriptor(model: ResolvedModelEntry) -> ModelDescriptor {
+    ModelDescriptor {
+        model: model.model,
+        display_name: model.display_name,
+        max_context_units: model.max_context_units,
+        supports_tools: model.supports_tools,
+        supports_streaming: model.supports_streaming,
+        streaming_state: model.streaming_state,
+        streaming_unsupported_reason: model.streaming_unsupported_reason,
+        tool_calls_state: model.tool_calls_state,
+        tool_calls_unsupported_reason: model.tool_calls_unsupported_reason,
+    }
+}
+

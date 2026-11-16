@@ -1740,7 +1740,7 @@ async fn grpc_session_skill_attach_get_and_detach_use_service_owned_revision() -
 
 #[test]
 fn grpc_skill_preview_is_mapping_only() {
-    let source = include_str!("../src/grpc.rs");
+    let source = include_str!("../src/grpc/runtime_extension_control.rs");
     let method = source
         .split("async fn preview_skill_for_session")
         .nth(1)
@@ -1874,7 +1874,7 @@ async fn grpc_skill_daily_plan_maps_validation_and_not_found_statuses() -> Resul
 }
 #[test]
 fn grpc_skill_daily_plan_is_mapping_only() {
-    let source = include_str!("../src/grpc.rs");
+    let source = include_str!("../src/grpc/runtime_extension_control.rs");
     let method = source
         .split("async fn preview_skill_daily_plan")
         .nth(1)
@@ -1967,7 +1967,7 @@ async fn grpc_skill_effectiveness_records_reads_and_deduplicates_typed_feedback(
 }
 #[test]
 fn grpc_skill_recommendation_is_mapping_only() {
-    let source = include_str!("../src/grpc.rs");
+    let source = include_str!("../src/grpc/runtime_extension_control.rs");
     let method = source
         .split("async fn recommend_skills")
         .nth(1)
@@ -2186,7 +2186,7 @@ async fn grpc_unified_ingress_maps_validation_and_delegated_errors() -> Result<(
 
 #[test]
 fn grpc_unified_ingress_is_transport_mapping_only() {
-    let source = include_str!("../src/grpc.rs");
+    let source = include_str!("../src/grpc/channel_stewardship_control.rs");
     let body = source
         .split("async fn submit_ingress(")
         .nth(1)
@@ -2673,7 +2673,8 @@ fn grpc_feishu_transport_check_does_not_construct_scripted_transport_inline() ->
     let source = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("src")
-            .join("grpc.rs"),
+            .join("grpc")
+            .join("channel_stewardship_control.rs"),
     )?;
     let method = source
         .split("async fn run_feishu_transport_check")
@@ -9239,7 +9240,8 @@ Fixture for lifecycle transport tests.
 #[test]
 fn feishu_transport_check_uses_registry_transport() -> anyhow::Result<()> {
     let source = std::fs::read_to_string(
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/grpc.rs"),
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("src/grpc/channel_stewardship_control.rs"),
     )?;
     let method = source
         .split("async fn run_feishu_transport_check")
@@ -9343,7 +9345,7 @@ async fn grpc_skill_authoring_check_and_dry_run_preserve_ordered_typed_fields() 
 
 #[test]
 fn grpc_skill_authoring_mapping_does_not_recompute_business_decisions() {
-    let source = include_str!("../src/grpc.rs");
+    let source = include_str!("../src/grpc/runtime_extension_control.rs");
     for forbidden in [
         "evaluate_skill_package_attachment",
         "project_skill_authoring_render",
@@ -9589,4 +9591,32 @@ async fn grpc_daily_skill_flags_are_read_only_and_operator_source_is_validated()
         server_task.await??;
     }
     Ok(())
+}
+
+#[test]
+fn v0231_s1_grpc_modules_stay_under_line_ceiling() {
+    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest_dir.join("src/grpc.rs");
+    let root_lines = std::fs::read_to_string(&root).unwrap().lines().count();
+    assert!(
+        root_lines < 2_200,
+        "src/grpc.rs must stay < 2,200 lines; got {root_lines}"
+    );
+
+    let grpc_dir = manifest_dir.join("src/grpc");
+    let entries: Vec<_> = std::fs::read_dir(&grpc_dir)
+        .expect("src/grpc directory")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("rs"))
+        .collect();
+    assert!(entries.len() >= 8, "expected split submodules under src/grpc/");
+    for path in entries {
+        let lines = std::fs::read_to_string(&path).unwrap().lines().count();
+        assert!(
+            lines < 2_200,
+            "{} must stay < 2,200 lines; got {lines}",
+            path.display()
+        );
+    }
 }

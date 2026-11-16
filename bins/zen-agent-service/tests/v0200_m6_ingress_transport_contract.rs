@@ -1,9 +1,24 @@
 use std::{fs, path::PathBuf};
 
+fn read_grpc_module_sources() -> String {
+    let src_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut parts = vec![fs::read_to_string(src_dir.join("grpc.rs")).unwrap()];
+    let mut subfiles: Vec<_> = fs::read_dir(src_dir.join("grpc"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("rs"))
+        .collect();
+    subfiles.sort();
+    for path in subfiles {
+        parts.push(fs::read_to_string(path).unwrap());
+    }
+    parts.join("\n")
+}
+
 #[test]
 fn submit_handler_binds_ingress_to_listener_and_transport_before_decoding() {
-    let source =
-        fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/grpc.rs")).unwrap();
+    let source = read_grpc_module_sources();
     let handler = source
         .split("    async fn submit_prompt(")
         .nth(1)
@@ -36,8 +51,7 @@ fn submit_handler_binds_ingress_to_listener_and_transport_before_decoding() {
 
 #[test]
 fn approval_handler_uses_the_same_transport_owned_ingress_before_decoding() {
-    let source =
-        fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/grpc.rs")).unwrap();
+    let source = read_grpc_module_sources();
     let handler = source
         .split("    async fn respond_approval(")
         .nth(1)

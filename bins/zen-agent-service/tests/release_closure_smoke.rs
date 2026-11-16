@@ -5395,7 +5395,13 @@ fn v0_13_4_boundary_audit_freezes_privacy_attribution_and_advisory_governance() 
         read_workspace_file("crates/zen-agent-app/src/learning/skill_effectiveness.rs");
     let recommendation =
         read_workspace_file("crates/zen-agent-app/src/extensions/skill_recommendation.rs");
-    let grpc = read_workspace_file("bins/zen-agent-service/src/grpc.rs");
+    let grpc = [
+        read_workspace_file("bins/zen-agent-service/src/grpc.rs"),
+        read_workspace_file("bins/zen-agent-service/src/grpc/runtime_extension_control.rs"),
+        read_workspace_file("bins/zen-agent-service/src/grpc/diagnostics_ecosystem_mappers.rs"),
+        read_workspace_file("bins/zen-agent-service/src/grpc/ecosystem_event_mappers.rs"),
+    ]
+    .join("\n");
     let client = read_workspace_file("crates/zen-agent-client/src/skill_effectiveness.rs");
     let cli = read_workspace_file("bins/zen-agent-cli/src/skill_feedback.rs");
     let chat = read_workspace_file("bins/zen-agent-cli/src/chat_repl.rs");
@@ -5745,7 +5751,13 @@ fn v0_14_0_boundary_audit_freezes_scheduler_authority_privacy_and_false_claims()
 #[test]
 fn v0_15_6_model_reliability_api_is_additive_typed_and_secret_free() {
     let proto = read_workspace_file("crates/zen-agent-proto/proto/zen_agent/control_plane.proto");
-    let grpc = read_workspace_file("bins/zen-agent-service/src/grpc.rs");
+    let grpc = [
+        read_workspace_file("bins/zen-agent-service/src/grpc.rs"),
+        read_workspace_file("bins/zen-agent-service/src/grpc/runtime_extension_control.rs"),
+        read_workspace_file("bins/zen-agent-service/src/grpc/diagnostics_ecosystem_mappers.rs"),
+        read_workspace_file("bins/zen-agent-service/src/grpc/ecosystem_event_mappers.rs"),
+    ]
+    .join("\n");
     let client = read_workspace_file("crates/zen-agent-client/src/mapping.rs");
 
     let reliability_proto = proto

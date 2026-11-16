@@ -13,8 +13,15 @@ fn runtime_builder_accepts_only_data_only_sandbox_bootstrap_config() {
 
 #[test]
 fn service_composition_uses_fenced_shared_store_and_passes_bootstrap_data() {
-    let source = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/grpc.rs"))
-        .expect("grpc composition source");
+    let source = [
+        fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/grpc.rs"))
+            .expect("grpc composition source"),
+        fs::read_to_string(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/grpc/chat_model.rs"),
+        )
+        .expect("grpc chat_model source"),
+    ]
+    .join("\n");
 
     assert!(source.contains("SqliteRuntimeStateStore::connect_v0200_fenced"));
     assert!(source.contains("with_sandbox_runtime_bootstrap"));

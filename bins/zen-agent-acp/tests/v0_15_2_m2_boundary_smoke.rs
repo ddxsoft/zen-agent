@@ -7,8 +7,10 @@ fn root() -> std::path::PathBuf {
 #[test]
 fn m2_service_exposes_real_cancel_without_interrupt_coupling() {
     let root = root();
-    let grpc = std::fs::read_to_string(root.join("bins/zen-agent-service/src/grpc.rs"))
-        .expect("read grpc");
+    let grpc = std::fs::read_to_string(
+        root.join("bins/zen-agent-service/src/grpc/session_skill_control.rs"),
+    )
+    .expect("read grpc session_skill_control");
     let service_shell =
         std::fs::read_to_string(root.join("crates/zen-agent-app/src/service_shell.rs"))
             .expect("read service shell");
