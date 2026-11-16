@@ -70,8 +70,13 @@ async fn production_tool_runtime_without_typed_authority_denies_before_legacy_ex
 #[test]
 fn bridge_is_carried_once_via_runtime_options() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let composition = fs::read_to_string(manifest_dir.join("src/app/composition.rs"))
-        .expect("composition source");
+    let composition = format!(
+        "{}\n{}",
+        fs::read_to_string(manifest_dir.join("src/app/composition.rs"))
+            .expect("composition source"),
+        fs::read_to_string(manifest_dir.join("src/app/composition/services_build.rs"))
+            .expect("composition services_build source"),
+    );
     let options_start = composition
         .find("pub(crate) struct RuntimeOptions")
         .expect("RuntimeOptions");

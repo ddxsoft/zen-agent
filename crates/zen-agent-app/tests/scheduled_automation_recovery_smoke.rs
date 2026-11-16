@@ -33,7 +33,7 @@ fn claim_first_dispatch_has_no_legacy_candidate_or_upsert_bypass() {
 #[test]
 fn action_identity_is_threaded_to_every_external_action_reconciliation() {
     let schedules = include_str!("../src/stewardship/workflow/schedules.rs");
-    let composition = include_str!("../src/app/composition.rs");
+    let composition = include_str!("../src/app/composition/channel_stewardship_scheduler.rs");
     let handoff = include_str!("../src/app/boundaries/stewardship_handoff.rs");
     let delivery = include_str!("../src/channel/workflow/delivery.rs");
 

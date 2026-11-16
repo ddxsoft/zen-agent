@@ -50,7 +50,11 @@ fn owning_boundary_recommendation_and_selection_record_after_primary_success() {
 
 #[test]
 fn owning_boundary_attachment_and_terminal_use_factual_context() {
-    let composition = app_source("app/composition.rs");
+    let composition = format!(
+        "{}\n{}",
+        app_source("app/composition.rs"),
+        app_source("app/composition/replay_compaction_helpers.rs")
+    );
     let learning = app_source("app/services/learning.rs");
     assert!(composition.contains("AttachmentFeedbackContext"));
     assert!(composition.contains("record_attachment_decision"));

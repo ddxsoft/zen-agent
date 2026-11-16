@@ -32,7 +32,7 @@ fn v0134_skill_effectiveness_application_boundary_is_narrow_and_privacy_safe() {
     let learning = fs::read_to_string(root.join("learning/skill_effectiveness.rs")).unwrap();
     let extensions = fs::read_to_string(root.join("app/services/extensions.rs")).unwrap();
     let service = fs::read_to_string(root.join("app/services/learning.rs")).unwrap();
-    let composition = fs::read_to_string(root.join("app/composition.rs")).unwrap();
+    let composition = app_source("app/composition.rs");
 
     assert!(learning.contains("SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY: usize = 128"));
     assert_eq!(
@@ -823,16 +823,35 @@ fn diagnostics_reader_glue_does_not_live_on_session_facade() {
 
 #[test]
 fn composition_root_does_not_own_long_runtime_workflows_after_m4() {
-    let composition = app_source("app/composition.rs");
-    let line_count = composition.lines().count();
-    // v0.23 M0 wires the scoped policy approval handoff and the unified
-    // workspace options into the composition root; the maintained ceiling is
-    // raised to the measured size so further growth still trips the guard.
+    let src_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let root_file = src_root.join("app/composition.rs");
+    let root_lines = fs::read_to_string(&root_file).unwrap().lines().count();
     assert!(
-        line_count <= 6250,
-        "app/composition.rs must stay within the maintained composition-root ceiling; got {line_count} lines"
+        root_lines < 2_000,
+        "app/composition.rs must stay < 2,000 lines after S1-T3 split; got {root_lines} lines"
     );
 
+    let sub_dir = src_root.join("app/composition");
+    let sub_files: Vec<_> = fs::read_dir(&sub_dir)
+        .expect("app/composition directory")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("rs"))
+        .collect();
+    assert!(
+        sub_files.len() >= 6,
+        "expected >= 6 split submodules under app/composition/"
+    );
+    for path in sub_files {
+        let lines = fs::read_to_string(&path).unwrap().lines().count();
+        assert!(
+            lines < 2_000,
+            "{} must stay < 2,000 lines; got {lines}",
+            path.display()
+        );
+    }
+
+    let composition = app_source("app/composition.rs");
     for (forbidden, max_count) in [
         ("RuntimeEventRecord {", 6),
         ("TaskEventRecord {", 0),
@@ -9401,6 +9420,26 @@ fn compat_runtime_ref_token() -> &'static str {
 fn app_source(relative: &str) -> String {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
     let path = root.join(relative);
+    if relative == "app/composition.rs" {
+        let mut parts = vec![fs::read_to_string(&path)
+            .expect("app source should be readable")
+            .replace("\r\n", "\n")];
+        let mut subfiles: Vec<_> = fs::read_dir(root.join("app/composition"))
+            .expect("app/composition dir should be readable")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|entry| entry.extension().and_then(|e| e.to_str()) == Some("rs"))
+            .collect();
+        subfiles.sort();
+        for subfile in subfiles {
+            parts.push(
+                fs::read_to_string(subfile)
+                    .expect("composition submodule should be readable")
+                    .replace("\r\n", "\n"),
+            );
+        }
+        return parts.join("\n");
+    }
     if !path.exists() {
         match relative {
             "session_runtime.rs"
@@ -9809,10 +9848,7 @@ fn skill_recommendation_application_path_is_bounded_and_delegating() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/boundaries/extensions.rs"),
     )
     .expect("extensions boundary source");
-    let composition = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/composition.rs"),
-    )
-    .expect("composition source");
+    let composition = app_source("app/composition.rs");
 
     let facade_body = method_body(&facade, "recommend_skills");
     let boundary_body = method_body(&boundary, "recommend_skills");

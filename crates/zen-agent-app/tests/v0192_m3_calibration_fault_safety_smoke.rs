@@ -16,7 +16,7 @@ fn key(provider: &str, model: &str) -> CalibrationKey {
 
 #[test]
 fn authoritative_usage_event_precedes_observation_and_degradation_is_best_effort() {
-    let source = include_str!("../src/app/composition.rs");
+    let source = include_str!("../src/app/composition/prompt_execution_helpers.rs");
     let body = source
         .split("async fn record_provider_usage_and_cost")
         .nth(1)

@@ -100,7 +100,11 @@ fn compatibility_projection_is_safe_and_legacy_resolution_is_read_only() {
 
 #[test]
 fn one_handoff_arc_is_threaded_independently_of_executor_readiness() {
-    let composition = app_source("src/app/composition.rs");
+    let composition = format!(
+        "{}\n{}",
+        app_source("src/app/composition.rs"),
+        app_source("src/app/composition/services_build.rs")
+    );
     let builder = app_source("src/app/runtime_builder.rs");
     assert!(composition.contains("scoped_approval_handoff: Option<Arc<ScopedApprovalHandoff>>"));
     assert!(composition.contains("scoped_approvals: options.scoped_approval_handoff.clone()"));
