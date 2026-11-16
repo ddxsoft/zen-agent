@@ -124,6 +124,68 @@ fn digest(label: &str) -> SecurityDigest {
 }
 
 #[tokio::test]
+async fn team_sessions_maximum_page_keeps_cursor_until_the_last_session() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let ttl = ApprovalTtlPolicy::new(
+        DEFAULT_APPROVAL_REQUEST_TTL_SECONDS,
+        MAX_SESSION_GRANT_TTL_SECONDS,
+        MAX_EXACT_RULE_GRANT_TTL_SECONDS,
+    )?;
+    let store = Arc::new(
+        SqliteRuntimeStateStore::connect_v0200_fenced(&temp.path().join("state.db"), ttl)
+            .await?,
+    );
+    let auth = Arc::new(
+        TeamAuthService::new(store.clone(), store.clone(), Some(Arc::new(Provider))).await?,
+    );
+    let (_, actor, token) = login_user(&auth, &store, "Alice", OrgRole::Member).await?;
+    let service = WorkspaceService::new(store.clone(), temp.path().join("users"))?;
+    let workspace = service.ensure_default(&actor).await?;
+    let mut expected = BTreeSet::new();
+    for _ in 0..100 {
+        let session = service
+            .create_session(&actor, Some(&workspace.workspace_id), None)
+            .await?;
+        expected.insert(session.session_id.0.to_string());
+    }
+    let app = zen_agent_service::team_auth::router(
+        zen_agent_service::team_auth::TeamIngress::new(auth, "https://zen.example", None)?
+            .with_workspace_files(store, temp.path().join("users"))?,
+    );
+    let path = format!(
+        "/api/v1/sessions?workspace_id={}&limit=100",
+        workspace.workspace_id.0
+    );
+    let full_last_page = json_body(http_call(&app, "GET", &path, Some(&token), None).await).await?;
+    assert_eq!(full_last_page["items"].as_array().unwrap().len(), 100);
+    assert!(full_last_page["next_cursor"].is_null(), "exactly 100 sessions is the final page");
+    let extra = service
+        .create_session(&actor, Some(&workspace.workspace_id), None)
+        .await?;
+    expected.insert(extra.session_id.0.to_string());
+    let first = json_body(http_call(&app, "GET", &path, Some(&token), None).await).await?;
+    assert_eq!(first["items"].as_array().unwrap().len(), 100);
+    let cursor = first["next_cursor"]
+        .as_str()
+        .expect("a full maximum-size page must retain a cursor when another session exists");
+    let last = json_body(
+        http_call(&app, "GET", &format!("{path}&cursor={cursor}"), Some(&token), None).await,
+    )
+    .await?;
+    assert_eq!(last["items"].as_array().unwrap().len(), 1);
+    assert!(last["next_cursor"].is_null());
+    let actual: BTreeSet<_> = first["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(last["items"].as_array().unwrap())
+        .map(|item| item["session_id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(actual, expected, "pagination must not skip or duplicate sessions");
+    Ok(())
+}
+
+#[tokio::test]
 async fn team_sessions_overview_and_pending_approvals_enforce_ownership_and_maintainer_scope()
 -> Result<()> {
     let temp = tempfile::tempdir()?;
@@ -618,18 +680,33 @@ async fn team_sessions_prompt_approval_decision_and_artifact_save_end_to_end() -
     );
 
     // 2. Owner submits prompt and reads transcript via GET /api/v1/sessions/:id
+    let prompt_input = serde_json::json!({
+        "prompt_text": "hello from web workbench",
+        "turn_id": uuid::Uuid::new_v4().to_string(),
+    });
     let prompt_resp = http_call(
         &app,
         "POST",
         &format!("/api/v1/sessions/{}/prompts", session.session_id.0),
         Some(&token_a),
-        Some(serde_json::json!({ "prompt_text": "hello from web workbench" })),
+        Some(prompt_input.clone()),
     )
     .await;
     assert_eq!(prompt_resp.status(), StatusCode::OK);
     let prompt_json = json_body(prompt_resp).await?;
     assert_eq!(prompt_json["task_lifecycle_state"], "COMPLETED");
     assert!(!prompt_json["assistant_text"].as_str().unwrap_or("").is_empty());
+    let retry = http_call(
+        &app,
+        "POST",
+        &format!("/api/v1/sessions/{}/prompts", session.session_id.0),
+        Some(&token_a),
+        Some(prompt_input),
+    )
+    .await;
+    // The admission contract rejects duplicate turns instead of executing again.
+    assert_eq!(retry.status(), StatusCode::CONFLICT);
+    assert_eq!(json_body(retry).await?["error"], "prompt.turn_id.conflict");
 
     let detail_after_prompt = json_body(
         http_call(
@@ -643,7 +720,13 @@ async fn team_sessions_prompt_approval_decision_and_artifact_save_end_to_end() -
     )
     .await?;
     let msgs = detail_after_prompt["messages"].as_array().unwrap();
-    assert!(msgs.iter().any(|m| m["role"] == "user" && m["text"] == "hello from web workbench"));
+    assert_eq!(detail_after_prompt["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(detail_after_prompt["tasks"][0]["task_id"], prompt_json["task_id"]);
+    assert_eq!(
+        msgs.iter().filter(|m| m["role"] == "user" && m["text"] == "hello from web workbench").count(),
+        1,
+        "retrying a turn must not execute or append its prompt twice"
+    );
     assert!(msgs.iter().any(|m| m["role"] == "assistant"));
 
     // 3. Submit a maintainer-routed publish_document tool prompt via HTTP

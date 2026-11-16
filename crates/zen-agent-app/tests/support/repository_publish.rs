@@ -323,31 +323,6 @@ pub async fn publish_uses_approved_candidate_once() -> Result<()> {
     stale.size = 12;
     stale.summary = "stale credential".into();
     store.finish_repository_candidate(&stale).await?;
-    let revoked = approve_candidate(&store, &authority, &actor, &session, &stale).await?;
-    store.set_user_enabled(&user.user_id, false).await?;
-    let command = ConsumePolicyToolCommand {
-        trusted_actor: Some(actor.clone()),
-        request_id: revoked.request_id.clone(),
-        expected_updated_at: revoked.updated_at,
-        expected_breaker_epoch: authority.load_effect_admission().await?.epoch,
-        now: OffsetDateTime::now_utc() + Duration::seconds(1),
-    };
-    assert!(
-        !matches!(
-            authority.consume_policy_tool_request(command).await,
-            Ok(ConsumePolicyToolOutcome::Consumed(_))
-        ),
-        "revoked owner consumed approval"
-    );
-    assert_eq!(
-        authority
-            .get_scoped_request(&revoked.request_id)
-            .await?
-            .unwrap()
-            .state,
-        ApprovalRequestLifecycle::Approved
-    );
-    store.set_user_enabled(&user.user_id, true).await?;
     let mut tampered = stale.clone();
     tampered.binding.remote_url = "https://git.example.com/other.git".into();
     let tampered_approval =
@@ -379,7 +354,7 @@ pub async fn publish_uses_approved_candidate_once() -> Result<()> {
         .put_credential(&user.user_id, None, "publish-token", "rotated")
         .await?;
     let command = ConsumePolicyToolCommand {
-        trusted_actor: Some(actor),
+        trusted_actor: Some(actor.clone()),
         request_id: approved_stale.request_id.clone(),
         expected_updated_at: approved_stale.updated_at,
         expected_breaker_epoch: authority.load_effect_admission().await?.epoch,
@@ -395,7 +370,7 @@ pub async fn publish_uses_approved_candidate_once() -> Result<()> {
             .await?
             .unwrap()
             .state,
-        ApprovalRequestLifecycle::Approved
+        ApprovalRequestLifecycle::Stale
     );
     assert_eq!(
         store
@@ -403,7 +378,94 @@ pub async fn publish_uses_approved_candidate_once() -> Result<()> {
             .await?
             .unwrap()
             .state,
-        "Ready"
+        "NeedsAttention"
+    );
+
+    let revoked_session = files
+        .create_session(&actor, Some(&workspace.workspace_id), None)
+        .await?;
+    store
+        .freeze_session_inputs(
+            &user.user_id,
+            &revoked_session.session_id,
+            &[],
+            10 * 1024 * 1024 * 1024,
+        )
+        .await?;
+    store
+        .begin_repository_preparation(
+            &user.user_id,
+            &revoked_session.session_id,
+            1024,
+            10 * 1024 * 1024 * 1024,
+        )
+        .await?;
+    store
+        .freeze_session_repository(
+            &user.user_id,
+            &revoked_session.session_id,
+            &SessionRepositorySnapshot {
+                binding_id: binding.binding_id,
+                binding_version: 1,
+                credential_version: 2,
+                base_sha: "a".repeat(40),
+                head_branch: format!("zen/{}/{}", user.user_id.0, revoked_session.session_id.0),
+            },
+        )
+        .await?;
+    store
+        .finish_repository_preparation(&user.user_id, &revoked_session.session_id, 0)
+        .await?;
+    store
+        .set_session_container_state(&user.user_id, &revoked_session.session_id, "Ready", true)
+        .await?;
+    let mut revoked_candidate = store
+        .begin_repository_candidate(
+            &user.user_id,
+            &revoked_session.session_id,
+            &"b".repeat(40),
+            1024,
+            1024 * 1024,
+            now,
+        )
+        .await?
+        .candidate;
+    revoked_candidate.bundle_hash = "e".repeat(64);
+    revoked_candidate.size = 12;
+    revoked_candidate.summary = "revoked owner".into();
+    store.finish_repository_candidate(&revoked_candidate).await?;
+    let revoked =
+        approve_candidate(&store, &authority, &actor, &revoked_session, &revoked_candidate).await?;
+    store.set_user_enabled(&user.user_id, false).await?;
+    let command = ConsumePolicyToolCommand {
+        trusted_actor: Some(actor),
+        request_id: revoked.request_id.clone(),
+        expected_updated_at: revoked.updated_at,
+        expected_breaker_epoch: authority.load_effect_admission().await?.epoch,
+        now: OffsetDateTime::now_utc() + Duration::seconds(1),
+    };
+    assert!(
+        !matches!(
+            authority.consume_policy_tool_request(command).await,
+            Ok(ConsumePolicyToolOutcome::Consumed(_))
+        ),
+        "revoked owner consumed approval"
+    );
+    assert_eq!(
+        authority
+            .get_scoped_request(&revoked.request_id)
+            .await?
+            .unwrap()
+            .state,
+        ApprovalRequestLifecycle::Stale
+    );
+    assert_eq!(
+        store
+            .repository_candidate(&user.user_id, &revoked_candidate.candidate_id)
+            .await?
+            .unwrap()
+            .state,
+        "NeedsAttention"
     );
     Ok(())
 }

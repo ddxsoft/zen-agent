@@ -1438,12 +1438,10 @@ fn scheduled_automation_approval_handoff_uses_runtime_architecture() {
     );
 
     let composition = app_source("app/composition.rs");
+    let body = method_body(&composition, "create_scheduled_automation_approval_request");
     assert!(
-        composition.contains("async fn create_scheduled_automation_approval_request")
-            && composition.contains(".create_task(")
-            && composition.contains(".request_policy_tool_approval")
-            || composition.contains(".create_approval_request("),
-        "RuntimeArchitecture must own scheduled automation approval task/request creation"
+        body.contains(".create_task(") && body.contains(".admit_scheduled_confirmation("),
+        "RuntimeArchitecture must create the task and admit its scoped scheduled approval"
     );
 }
 
@@ -2784,17 +2782,10 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         !task_state_body.contains("TaskStateChangedPayload {"),
         "task state event helper must not construct task state payloads inline"
     );
-    let approval_body = composition
-        .split("async fn create_prompt_approval_request")
-        .nth(1)
-        .and_then(|tail| {
-            tail.split("pub(crate) async fn register_background_prompt")
-                .next()
-        })
-        .expect("approval prompt body");
+    let approval_body = method_body(&composition, "create_prompt_approval_request");
     assert!(
-        approval_body.contains("PromptExecutionWorkflow::approval_required_payload"),
-        "approval prompt must delegate approval required payload construction to workflow"
+        approval_body.contains("crate::app::scoped_approval_handoff::scoped_approval_required_projection"),
+        "approval prompt must delegate payload construction to the scoped approval projection"
     );
     assert!(
         !approval_body.contains("ApprovalRequiredPayload {"),
@@ -5487,20 +5478,7 @@ fn legacy_core_runtime_method_bodies_are_removed_after_m2() {
 #[test]
 fn background_prompt_registration_runtime_method_is_only_an_architecture_adapter() {
     let composition = app_source("app/composition.rs");
-    let body = composition
-        .split("async fn register_background_prompt")
-        .nth(1)
-        .and_then(|tail| {
-            tail.split("async fn transition_task_record_with_runtime_effects")
-                .next()
-        })
-        .or_else(|| {
-            composition
-                .split("async fn register_background_prompt")
-                .nth(1)
-                .and_then(|tail| tail.split("async fn transition_task").next())
-        })
-        .expect("background prompt registration adapter body");
+    let body = method_body(&composition, "register_background_prompt");
     assert!(
         body.contains(".register_background_prompt(") && body.contains(".await"),
         "background prompt registration should be routed through RuntimeArchitecture/TaskService"
@@ -9463,6 +9441,50 @@ fn app_source(relative: &str) -> String {
         .replace("\r\n", "\n")
 }
 
+fn assert_module_has_no_sqlite_runtime_dependency(root_file: &std::path::Path) {
+    let mut files = vec![root_file.to_path_buf()];
+    if root_file.file_stem().and_then(|stem| stem.to_str()) == Some("composition") {
+        let mut subfiles: Vec<_> = fs::read_dir(root_file.with_extension(""))
+            .expect("composition module directory")
+            .map(|entry| entry.expect("composition source entry").path())
+            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("rs"))
+            .collect();
+        subfiles.sort();
+        files.extend(subfiles);
+    }
+    for path in files {
+        let content = fs::read_to_string(&path)
+            .expect("app source should be readable")
+            .replace("\r\n", "\n");
+        let prod_only = content.split("\n#[cfg(test)]").next().unwrap_or(&content);
+        assert!(
+            !prod_only.contains("SqliteRuntimeStateStore"),
+            "{} production code must not reference SqliteRuntimeStateStore",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn sqlite_dependency_guard_checks_submodules_after_root_tests() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("composition.rs");
+    fs::write(&root, "struct Runtime;\n#[cfg(test)]\nmod tests {}\n").unwrap();
+    fs::create_dir(dir.path().join("composition")).unwrap();
+    let child = dir.path().join("composition/services_build.rs");
+    fs::write(&child, "use zen_agent_adapters::SqliteRuntimeStateStore;\n").unwrap();
+    assert!(
+        std::panic::catch_unwind(|| assert_module_has_no_sqlite_runtime_dependency(&root)).is_err(),
+        "the dependency guard must reject SQLite references in composition submodules"
+    );
+    fs::write(
+        &child,
+        "struct Service;\n#[cfg(test)]\nmod tests { use zen_agent_adapters::SqliteRuntimeStateStore; }\n",
+    )
+    .unwrap();
+    assert_module_has_no_sqlite_runtime_dependency(&root);
+}
+
 fn legacy_compat_runtime_source() -> String {
     if legacy_facade_deleted() {
         return String::new();
@@ -10372,6 +10394,7 @@ fn v0191_m3_frontier_commit_is_bounded_and_not_product_wired() {
 
 #[test]
 fn v0231_s1_app_services_and_workspace_do_not_depend_on_sqlite_runtime_state_store() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
     for rel in [
         "workspace.rs",
         "workspace/command.rs",
@@ -10387,12 +10410,7 @@ fn v0231_s1_app_services_and_workspace_do_not_depend_on_sqlite_runtime_state_sto
         "app/services/session.rs",
         "app/services/tool.rs",
     ] {
-        let content = app_source(rel);
-        let prod_only = content.split("\n#[cfg(test)]").next().unwrap_or(&content);
-        assert!(
-            !prod_only.contains("SqliteRuntimeStateStore"),
-            "{rel} production code must not reference SqliteRuntimeStateStore"
-        );
+        assert_module_has_no_sqlite_runtime_dependency(&root.join(rel));
     }
 
     let workspace = app_source("workspace.rs");

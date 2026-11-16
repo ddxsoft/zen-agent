@@ -216,15 +216,29 @@
     }
     p.append(button('刷新文件列表',refreshFiles),filesArea); root.append(history);
     const sessionsArea=el('div'), activeSession=el('div'), sessionsPanel=panel(root,'本 Workspace 会话','查看并进入已有会话，在线发送消息、审批工具执行与保存产物。');
-    sessionsPanel.append(button('刷新会话',refreshSessions),sessionsArea); root.append(sessionsPanel,activeSession);
+    let sessionCursor=null, nextSessionCursor=null;
+    const moreSessions=button('下一页',() => refreshSessions(nextSessionCursor)); moreSessions.hidden=true;
+    sessionsPanel.append(button('刷新会话',() => refreshSessions(null)),sessionsArea,moreSessions); root.append(sessionsPanel,activeSession);
     async function openSession(sid) {
       activeSession.replaceChildren();
       const sPanel=panel(activeSession,`会话 · ${sid.slice(0,8)}`,'支持轮询最新对话状态、处理待决审批并下载或保存产物回当前 Workspace。');
       const headerRow=el('div',undefined,'actions'), approvalsBox=el('div'), msgBox=el('div'), tasksBox=el('div'), artifactsBox=el('div');
-      let timer=null, activeGen=epoch;
+      let timer=null, activeGen=epoch, posting=false, pollActive=false, detailRequest=null, retryPrompt=null;
+      const artifactControls=new Map(); let artifactSignature=null;
+      function scheduleRefresh() {
+        clearTimeout(timer);
+        if (sPanel.isConnected && activeGen===epoch && (posting || pollActive)) {
+          timer=setTimeout(() => refreshDetail().catch(error => { if (sPanel.isConnected && activeGen===epoch) notice(error.message,true); }),2500);
+        }
+      }
       async function refreshDetail() {
         clearTimeout(timer);
         if (!sPanel.isConnected || activeGen !== epoch) return;
+        if (detailRequest) return detailRequest;
+        detailRequest=loadDetail();
+        try { await detailRequest; } finally { detailRequest=null; scheduleRefresh(); }
+      }
+      async function loadDetail() {
         const d=await api(`/api/v1/sessions/${encodeURIComponent(sid)}`);
         if (!sPanel.isConnected || activeGen !== epoch) return;
         approvalsBox.replaceChildren();
@@ -246,43 +260,75 @@
         }
         tasksBox.replaceChildren();
         table(tasksBox,['任务指令','状态','更新时间'],d.tasks.map(t => [t.input_text,el('span',t.lifecycle_state,'badge'),new Date(t.updated_at).toLocaleString()]));
-        artifactsBox.replaceChildren();
-        table(artifactsBox,['Artifact ID','大小 / 字节','保存路径与操作'],d.artifacts.map(a => {
-          const wrap=el('div',undefined,'row'), pathInput=field(wrap,'保存逻辑路径','text',`outputs/${a.artifact_id.slice(0,8)}.bin`);
-          wrap.append(button('下载',() => download(`/api/v1/artifacts/${encodeURIComponent(a.artifact_id)}/content`,`${a.artifact_id.slice(0,8)}.bin`)),
-            button('保存回 Workspace',async () => {
-              const targetPath=pathInput.value.trim(); if (!targetPath) throw Error('请输入保存路径');
-              try {
-                await api(`/api/v1/sessions/${encodeURIComponent(sid)}/artifacts/${encodeURIComponent(a.artifact_id)}/save`,'POST',{logical_path:targetPath});
-              } catch (error) {
-                const existing=current.find(f => f.logical_path===targetPath);
-                if (error.status===409 && existing && confirm(`文件“${targetPath}”已存在（v${existing.version}）。确认覆盖为下一版本？`)) {
-                  await api(`/api/v1/sessions/${encodeURIComponent(sid)}/artifacts/${encodeURIComponent(a.artifact_id)}/save`,'POST',{logical_path:targetPath,expected_version:existing.version});
-                } else throw error;
-              }
-              await refreshFiles(); notice(`已保存至 Workspace：${targetPath}`);
-            },'primary'));
-          return [el('span',a.artifact_id,'mono'),a.size,wrap];
-        }));
-        if (d.tasks.some(t => ['QUEUED','PLANNED','EXECUTING','WAITING_TOOL','WAITING_APPROVAL'].includes(t.lifecycle_state))) {
-          timer=setTimeout(() => { if (sPanel.isConnected && activeGen===epoch) refreshDetail().catch(() => {}); }, 2500);
+        const signature=JSON.stringify(d.artifacts);
+        if (signature !== artifactSignature) {
+          artifactSignature=signature;
+          artifactsBox.replaceChildren();
+          table(artifactsBox,['Artifact ID','大小 / 字节','保存路径与操作'],d.artifacts.map(a => {
+            let wrap=artifactControls.get(a.artifact_id);
+            if (!wrap) {
+              wrap=el('div',undefined,'row'); const pathInput=field(wrap,'保存逻辑路径','text',`outputs/${a.artifact_id.slice(0,8)}.bin`);
+              wrap.append(button('下载',() => download(`/api/v1/artifacts/${encodeURIComponent(a.artifact_id)}/content`,`${a.artifact_id.slice(0,8)}.bin`)),
+                button('保存回 Workspace',async () => {
+                  const targetPath=pathInput.value.trim(); if (!targetPath) throw Error('请输入保存路径');
+                  try {
+                    await api(`/api/v1/sessions/${encodeURIComponent(sid)}/artifacts/${encodeURIComponent(a.artifact_id)}/save`,'POST',{logical_path:targetPath});
+                  } catch (error) {
+                    const existing=current.find(f => f.logical_path===targetPath);
+                    if (error.status===409 && existing && confirm(`文件“${targetPath}”已存在（v${existing.version}）。确认覆盖为下一版本？`)) {
+                      await api(`/api/v1/sessions/${encodeURIComponent(sid)}/artifacts/${encodeURIComponent(a.artifact_id)}/save`,'POST',{logical_path:targetPath,expected_version:existing.version});
+                    } else throw error;
+                  }
+                  await refreshFiles(); notice(`已保存至 Workspace：${targetPath}`);
+                },'primary'));
+              artifactControls.set(a.artifact_id,wrap);
+            }
+            return [el('span',a.artifact_id,'mono'),a.size,wrap];
+          }));
         }
+        pollActive=d.tasks.some(t => ['QUEUED','PLANNED','EXECUTING','WAITING_TOOL','WAITING_APPROVAL'].includes(t.lifecycle_state));
       }
       headerRow.append(button('刷新对话',refreshDetail),el('span',`Session ID: ${sid}`,'mono'));
       sPanel.append(headerRow,el('h3','待决审批'),approvalsBox,el('h3','对话记录'),msgBox);
       form(sPanel,'发送消息',f => ({prompt:textarea(f,'输入指令或消息','向助手发送工作指令…')}),async values => {
         const text=values.prompt.value.trim(); if (!text) throw Error('请输入消息内容');
-        const reply=await api(`/api/v1/sessions/${encodeURIComponent(sid)}/prompts`,'POST',{prompt_text:text});
-        if (!sPanel.isConnected) return; values.prompt.value='';
-        await refreshDetail(); await refreshSessions();
-        notice(reply.approval_request_id ? '任务已暂停等待审批，请核对上方审批卡片' : '消息已处理完成');
+        if (retryPrompt?.text !== text) retryPrompt={text,turn_id:crypto.randomUUID()};
+        posting=true; refreshDetail().catch(() => {});
+        try {
+          const reply=await api(`/api/v1/sessions/${encodeURIComponent(sid)}/prompts`,'POST',{prompt_text:text,turn_id:retryPrompt.turn_id});
+          retryPrompt=null;
+          if (!sPanel.isConnected || activeGen!==epoch) return; values.prompt.value='';
+          notice(reply.approval_request_id ? '任务已暂停等待审批，请核对上方审批卡片' : '消息已处理完成');
+        } catch(error) {
+          pollActive=true;
+          if (error.status===409 && retryPrompt) {
+            const existing=await api(`/api/v1/sessions/${encodeURIComponent(sid)}`).catch(() => null);
+            if (existing?.tasks.some(t => t.turn_id===retryPrompt.turn_id && t.input_text===text)) {
+              retryPrompt=null;
+              if (sPanel.isConnected && activeGen===epoch) { values.prompt.value=''; notice('此消息已受理，正在同步最新任务状态。'); }
+              return;
+            }
+          }
+          if (sPanel.isConnected && activeGen===epoch) notice('请求未确认完成，正在同步最新状态；任务可能仍在执行，请核对状态后再重试。',true);
+          throw error;
+        } finally {
+          posting=false;
+          // Finish any pre-submit read before requesting the latest server state.
+          if (detailRequest) await detailRequest.catch(() => {});
+          if (sPanel.isConnected && activeGen===epoch) {
+            pollActive=true;
+            await refreshDetail().catch(() => { if (sPanel.isConnected && activeGen===epoch) notice('状态刷新失败，将自动重试。',true); });
+            if (sPanel.isConnected && activeGen===epoch) await refreshSessions();
+          }
+        }
       });
       sPanel.append(el('h3','任务与执行状态'),tasksBox,el('h3','本会话产物（Artifacts）'),artifactsBox);
       await refreshDetail();
     }
-    async function refreshSessions() {
-      const data=await api(`/api/v1/sessions?workspace_id=${encodeURIComponent(ws.workspace_id)}&limit=50`);
+    async function refreshSessions(cursor=sessionCursor) {
+      const data=await api(`/api/v1/sessions?workspace_id=${encodeURIComponent(ws.workspace_id)}&limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
       if (!root.isConnected) return; sessionsArea.replaceChildren();
+      sessionCursor=cursor; nextSessionCursor=data.next_cursor; moreSessions.hidden=!nextSessionCursor;
       table(sessionsArea,['会话摘要 / ID','状态','待决审批','更新时间','操作'],data.items.map(s => [
         el('span',s.title_summary || s.session_id.slice(0,8),s.title_summary ? '' : 'mono'),
         el('span',s.latest_task_state || s.lifecycle_state,'badge'),
@@ -295,7 +341,7 @@
     session.append(button('创建 Session',async () => {
       const selected=[...inputs.values()].map(item => ({kind:'workspace_file',file_id:item.file_id,version:item.version,target_path:item.target_path}));
       const result=await api(`${base}/sessions`,'POST',{inputs:selected}); if(!root.isConnected) return;
-      await refreshSessions(); await openSession(result.session_id); notice(`Session ${result.session_id.slice(0,8)} 已就绪`);
+      await refreshSessions(null); await openSession(result.session_id); notice(`Session ${result.session_id.slice(0,8)} 已就绪`);
     },'primary'));
     const repo=panel(root,'可选仓库','凭据登记及绑定继续使用既有主机命令 / session repository CLI；此处只读。');
     // File access remains usable even when optional repository configuration is unavailable.

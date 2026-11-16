@@ -1,0 +1,115 @@
+{
+  "bind_address": "127.0.0.1:50051",
+  "database_url": "sqlite:///var/lib/zen-agent/team/runtime-v0200.sqlite3",
+  "workspace_root": "/var/lib/zen-agent/workspaces",
+  "auth": {
+    "mode": "team_enforced",
+    "channel_bridge_secret_ref": "env:ZEN_AGENT_CHANNEL_BRIDGE_SECRET",
+    "listen_address": "127.0.0.1:8089"
+  },
+  "feishu": {
+    "app_id": "cli_replace_with_feishu_app_id",
+    "tenant_key": "tenant_replace_with_feishu_tenant_key",
+    "app_secret_ref": "env:ZEN_AGENT_FEISHU_APP_SECRET",
+    "verification_token_ref": "env:ZEN_AGENT_FEISHU_VERIFICATION_TOKEN",
+    "callback_public_url": "https://zen.internal.example/webhook/feishu",
+    "webhook_listen_addr": "127.0.0.1:8088",
+    "login": {
+      "redirect_uri": "https://zen.internal.example/auth/feishu/callback"
+    }
+  },
+  "sandbox": {
+    "enabled": true,
+    "security_schema_revision": "v0.20.0-m2",
+    "fallback": "deny",
+    "routing": {
+      "local_interactive": "native_preferred",
+      "acp": "native_preferred",
+      "channel": "docker_required",
+      "scheduler": "docker_required",
+      "untrusted_extension": "docker_required",
+      "local_executable": "docker_required",
+      "mcp_stdio": "docker_required"
+    },
+    "docker": {
+      "enabled": true,
+      "image": "zen-agent/session-runner@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "pull_policy": "never",
+      "daemon": "local_only",
+      "workspace_mount": "policy",
+      "read_only_rootfs": true,
+      "network": "none",
+      "memory_mb": 2048,
+      "cpu_millis": 2000,
+      "pids_limit": 128,
+      "tmpfs_mb": 512,
+      "writable_layer_mb": 64,
+      "scratch_mb": 512,
+      "output_mb": 64,
+      "timeout_seconds": 120,
+      "max_input_bytes": 1048576,
+      "max_output_bytes": 65536,
+      "cap_drop_all": true,
+      "no_new_privileges": true,
+      "run_as_non_root": true,
+      "control": {
+        "cli_path": "/usr/bin/docker",
+        "cli_trust_root": "/usr/bin",
+        "allowed_cli_owners": ["root"],
+        "allowed_cli_write_principals": ["root"],
+        "allowed_cli_versions": ["27.3.1"],
+        "cli_sha256": null,
+        "endpoint": "unix:///var/run/docker.sock",
+        "allowed_endpoint_owners": ["root"],
+        "windows_pipe_servers": [],
+        "control_timeout_seconds": 15
+      },
+      "image_identity": {
+        "platform": "linux/amd64",
+        "index_digest": null,
+        "manifest_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "config_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "metadata_path": "/var/lib/zen-agent/team/session-image.json",
+        "metadata_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+      },
+      "container_identity": {
+        "uid": 65532,
+        "gid": 65532
+      },
+      "inode_limits": {
+        "tmpfs": 4096,
+        "scratch": 4096,
+        "output": 1024
+      },
+      "snapshot_max_entries": 10000
+    }
+  },
+  "approval": {
+    "enabled": true,
+    "preset": "supervised",
+    "request_ttl_seconds": 600,
+    "default_decision_on_timeout": "deny",
+    "allowed_scopes": ["once", "session"],
+    "session_grant_ttl_seconds": 28800,
+    "exact_rule_grant_ttl_seconds": 86400,
+    "require_execution_audit": true,
+    "background_without_operator": "deny",
+    "risk_rules": {
+      "read": "allow",
+      "workspace_write": "approve",
+      "process_execute": "approve",
+      "network": "approve_once",
+      "install": "approve_once",
+      "destructive": "approve_once",
+      "credential_access": "deny",
+      "host_elevation": "approve_once"
+    }
+  },
+  "chat_model": {
+    "provider": "openai-compatible",
+    "base_url": "https://api.example.invalid/v1",
+    "model": "gpt-4o-mini",
+    "api_key_env": "OPENAI_API_KEY",
+    "timeout_secs": 120
+  }
+}

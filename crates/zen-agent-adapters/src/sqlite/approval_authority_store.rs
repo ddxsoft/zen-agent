@@ -2378,7 +2378,20 @@ fn optional_digest(row: &sqlx::sqlite::SqliteRow, column: &str) -> Result<Option
 
 fn parse_timestamp(value: &str) -> Result<OffsetDateTime> {
     let parsed = OffsetDateTime::parse(value, &Rfc3339)?;
-    if parsed.format(&Rfc3339)? != value {
+    let canonical = parsed.format(&Rfc3339)?;
+    let normalized = value
+        .strip_suffix('Z')
+        .and_then(|stem| {
+            let (head, frac) = stem.split_once('.')?;
+            let trimmed = frac.trim_end_matches('0');
+            if trimmed.is_empty() {
+                Some(format!("{head}Z"))
+            } else {
+                Some(format!("{head}.{trimmed}Z"))
+            }
+        })
+        .unwrap_or_else(|| value.to_owned());
+    if canonical != normalized {
         bail!("timestamp is not canonical RFC3339 UTC text");
     }
     Ok(parsed)

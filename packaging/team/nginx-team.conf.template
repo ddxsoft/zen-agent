@@ -1,0 +1,64 @@
+# zen-agent v0.23.1 单机团队模式 Nginx TLS 反向代理模板
+#
+# 使用前请替换：
+#   ${TEAM_DOMAIN}        -> 内网访问域名（必须与 service.json 中 feishu.login.redirect_uri 的域名和端口完全一致）
+#   ${TEAM_HTTP_PORT}     -> service.json 中 auth.listen_address 端口（默认 8089）
+#   ${TEAM_GRPC_PORT}     -> service.json 中 bind_address 端口（默认 50051，仅需远程 CLI/TUI 时开放）
+#   ${FEISHU_WEBHOOK_PORT}-> service.json 中 feishu.webhook_listen_addr 端口（默认 8088）
+#   ${TLS_CERT_FILE}      -> 服务器 TLS 证书路径（PEM）
+#   ${TLS_KEY_FILE}       -> 服务器 TLS 私钥路径（PEM）
+
+server {
+    listen 80;
+    server_name ${TEAM_DOMAIN};
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name ${TEAM_DOMAIN};
+
+    ssl_certificate     ${TLS_CERT_FILE};
+    ssl_certificate_key ${TLS_KEY_FILE};
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 10m;
+
+    # 允许上传单文件最大 100MiB（对应 WorkspaceFileLimits::default().file_bytes）
+    client_max_body_size 110m;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options "nosniff" always;
+
+    # Web 工作台 (/team/)、OAuth (/auth/*) 与 REST API (/api/v1/*)
+    # 注意：必须保留原始 Host ($http_host)，否则 zen_agent_http::validate_request_headers 返回 403
+    location / {
+        proxy_pass http://127.0.0.1:${TEAM_HTTP_PORT};
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 180s;
+        proxy_send_timeout 180s;
+    }
+
+    # 可选：若启用飞书事件与审批卡片 Webhook，反代至 zen-agent-channeld 本地环回端口
+    location = /webhook/feishu {
+        proxy_pass http://127.0.0.1:${FEISHU_WEBHOOK_PORT};
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 10s;
+    }
+
+    # 可选：远程 gRPC CLI / TUI（需要客户端配置 --endpoint https://${TEAM_DOMAIN}）
+    location /zenagent.control.v1. {
+        grpc_pass grpc://127.0.0.1:${TEAM_GRPC_PORT};
+        grpc_set_header Host $http_host;
+        grpc_read_timeout 300s;
+    }
+}

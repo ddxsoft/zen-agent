@@ -22,6 +22,61 @@ fn read_workspace_file(relative: &str) -> String {
     std::fs::read_to_string(workspace_root().join(relative)).expect(relative)
 }
 
+fn read_grpc_module_sources(root_file: &Path) -> String {
+    let mut parts = vec![std::fs::read_to_string(root_file).expect("gRPC module source")];
+    let mut subfiles: Vec<_> = std::fs::read_dir(root_file.with_extension(""))
+        .expect("gRPC module directory")
+        .map(|entry| entry.expect("gRPC source entry").path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("rs"))
+        .collect();
+    subfiles.sort();
+    for path in subfiles {
+        parts.push(std::fs::read_to_string(path).expect("gRPC submodule source"));
+    }
+    parts.join("\n")
+}
+
+#[test]
+fn grpc_boundary_audit_reads_all_split_modules() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("grpc.rs");
+    std::fs::write(&root, "ROOT_MARKER\n").unwrap();
+    let modules = dir.path().join("grpc");
+    std::fs::create_dir(&modules).unwrap();
+    for name in [
+        "session_skill_control",
+        "chat_model",
+        "channel_stewardship_control",
+        "task_knowledge_diagnostics_control",
+        "ingress_skill_mappers",
+        "runtime_extension_control",
+        "diagnostics_ecosystem_mappers",
+        "ecosystem_event_mappers",
+    ] {
+        std::fs::write(
+            modules.join(format!("{name}.rs")),
+            format!("{name}_MARKER\n"),
+        )
+        .unwrap();
+    }
+    std::fs::write(modules.join("ignored.txt"), "IGNORED_MARKER").unwrap();
+    let source = read_grpc_module_sources(&root);
+    assert!(source.starts_with("ROOT_MARKER"));
+    for entry in std::fs::read_dir(&modules).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+            let marker = std::fs::read_to_string(&path).unwrap();
+            assert!(
+                source.contains(marker.trim()),
+                "audit omitted {}",
+                path.display()
+            );
+        }
+    }
+    assert!(!source.contains("IGNORED_MARKER"));
+    assert!(source.find("chat_model_MARKER") < source.find("session_skill_control_MARKER"));
+}
+
 #[test]
 fn v0_17_release_documents_freeze_governed_skill_contracts() {
     const DOCUMENTS: [&str; 7] = [
@@ -5395,13 +5450,7 @@ fn v0_13_4_boundary_audit_freezes_privacy_attribution_and_advisory_governance() 
         read_workspace_file("crates/zen-agent-app/src/learning/skill_effectiveness.rs");
     let recommendation =
         read_workspace_file("crates/zen-agent-app/src/extensions/skill_recommendation.rs");
-    let grpc = [
-        read_workspace_file("bins/zen-agent-service/src/grpc.rs"),
-        read_workspace_file("bins/zen-agent-service/src/grpc/runtime_extension_control.rs"),
-        read_workspace_file("bins/zen-agent-service/src/grpc/diagnostics_ecosystem_mappers.rs"),
-        read_workspace_file("bins/zen-agent-service/src/grpc/ecosystem_event_mappers.rs"),
-    ]
-    .join("\n");
+    let grpc = read_grpc_module_sources(&workspace_root().join("bins/zen-agent-service/src/grpc.rs"));
     let client = read_workspace_file("crates/zen-agent-client/src/skill_effectiveness.rs");
     let cli = read_workspace_file("bins/zen-agent-cli/src/skill_feedback.rs");
     let chat = read_workspace_file("bins/zen-agent-cli/src/chat_repl.rs");
@@ -5751,13 +5800,7 @@ fn v0_14_0_boundary_audit_freezes_scheduler_authority_privacy_and_false_claims()
 #[test]
 fn v0_15_6_model_reliability_api_is_additive_typed_and_secret_free() {
     let proto = read_workspace_file("crates/zen-agent-proto/proto/zen_agent/control_plane.proto");
-    let grpc = [
-        read_workspace_file("bins/zen-agent-service/src/grpc.rs"),
-        read_workspace_file("bins/zen-agent-service/src/grpc/runtime_extension_control.rs"),
-        read_workspace_file("bins/zen-agent-service/src/grpc/diagnostics_ecosystem_mappers.rs"),
-        read_workspace_file("bins/zen-agent-service/src/grpc/ecosystem_event_mappers.rs"),
-    ]
-    .join("\n");
+    let grpc = read_grpc_module_sources(&workspace_root().join("bins/zen-agent-service/src/grpc.rs"));
     let client = read_workspace_file("crates/zen-agent-client/src/mapping.rs");
 
     let reliability_proto = proto

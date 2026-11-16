@@ -321,13 +321,30 @@ async fn list_sessions(
                 workspace_filter,
                 SessionListQuery {
                     limit: fetch_limit,
-                    status_filter,
+                    status_filter: status_filter.clone(),
                 },
                 after.as_ref(),
             )
             .await?;
 
-        let has_more = records.len() > limit;
+        // The store caps every query at 100, so a maximum-size page cannot
+        // over-fetch. Probe after its last record using the same owner/filter.
+        let has_more = if fetch_limit == limit && records.len() == limit {
+            !store
+                .list_sessions_for_owner_in_workspace(
+                    &actor.user_id(),
+                    workspace_filter,
+                    SessionListQuery {
+                        limit: 1,
+                        status_filter,
+                    },
+                    records.last().map(|record| &record.session_id),
+                )
+                .await?
+                .is_empty()
+        } else {
+            records.len() > limit
+        };
         if has_more {
             records.truncate(limit);
         }

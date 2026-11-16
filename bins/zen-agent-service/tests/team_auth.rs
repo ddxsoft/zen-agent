@@ -425,10 +425,14 @@ async fn http_login_routes_are_bound_and_default_deny() -> Result<()> {
             "{method} {path}"
         );
     }
-    // Inventory comes from the real legacy router, with fallback also covered.
+    // Inventory comes from the real legacy router, with fallback also covered
+    // (excluding `/api/v1/me` and S2 owner-scoped session endpoints mounted on TeamIngress).
     for literal in include_str!("../../../crates/zen-agent-http/src/lib.rs")
         .split('"')
-        .filter(|s| s.starts_with("/api/v1/") && *s != "/api/v1/me")
+        .filter(|s| {
+            s.starts_with("/api/v1/")
+                && !matches!(*s, "/api/v1/me" | "/api/v1/sessions" | "/api/v1/sessions/:id")
+        })
     {
         let path = literal
             .replace(":id", "x")
@@ -521,6 +525,117 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
     drop(http_listener);
     config.auth.as_mut().unwrap().listen_address = http_address.to_string();
     config.auth.as_mut().unwrap().channel_bridge_secret_ref = "env:T31_BRIDGE".into();
+    let sandbox_root = layout.profile_dir.join("sandbox-runtime");
+    std::fs::create_dir_all(&sandbox_root)?;
+    #[cfg(windows)]
+    {
+        let status = std::process::Command::new("icacls")
+            .arg(&sandbox_root)
+            .arg("/inheritance:d")
+            .status()?;
+        anyhow::ensure!(status.success(), "icacls /inheritance:d failed");
+    }
+    let session_metadata = sandbox_root.join("session-image.json");
+    std::fs::write(&session_metadata, br#"{"schema":"v1"}"#)?;
+    std::fs::write(
+        layout.profile_dir.join("risk-policy.toml"),
+        include_str!("../../../packaging/policies/team-risk-policy.toml"),
+    )?;
+    let cli_path = std::env::current_exe()?;
+    config.sandbox = Some(zen_agent_core::SandboxProfileConfig {
+        enabled: true,
+        security_schema_revision: Some("v0.20.0-m2".into()),
+        fallback: zen_agent_core::SandboxFallbackProfile::Deny,
+        routing: zen_agent_core::SandboxRoutingProfileConfig {
+            local_interactive: zen_agent_core::SandboxRouteProfile::NativePreferred,
+            acp: zen_agent_core::SandboxRouteProfile::NativePreferred,
+            channel: zen_agent_core::SandboxRouteProfile::DockerRequired,
+            scheduler: zen_agent_core::SandboxRouteProfile::DockerRequired,
+            untrusted_extension: zen_agent_core::SandboxRouteProfile::DockerRequired,
+            local_executable: zen_agent_core::SandboxRouteProfile::DockerRequired,
+            mcp_stdio: zen_agent_core::SandboxRouteProfile::DockerRequired,
+        },
+        docker: Some(zen_agent_core::DockerSandboxProfileConfig {
+            enabled: true,
+            image: format!("agentos/runner@sha256:{}", "a".repeat(64)),
+            pull_policy: zen_agent_core::DockerPullPolicyProfile::Never,
+            daemon: zen_agent_core::DockerDaemonProfile::LocalOnly,
+            workspace_mount: zen_agent_core::WorkspaceMountProfile::Policy,
+            read_only_rootfs: true,
+            network: zen_agent_core::NetworkProfile::None,
+            memory_mb: 512,
+            cpu_millis: 1000,
+            pids_limit: 32,
+            tmpfs_mb: 64,
+            writable_layer_mb: 64,
+            scratch_mb: 512,
+            output_mb: 64,
+            timeout_seconds: 120,
+            max_input_bytes: 1_048_576,
+            max_output_bytes: 65_536,
+            cap_drop_all: true,
+            no_new_privileges: true,
+            run_as_non_root: true,
+            control: zen_agent_core::DockerControlProfileConfig {
+                cli_path: cli_path.to_string_lossy().into_owned(),
+                cli_trust_root: cli_path.parent().unwrap().to_string_lossy().into_owned(),
+                allowed_cli_owners: std::collections::BTreeSet::from(["service-owner".into()]),
+                allowed_cli_write_principals: std::collections::BTreeSet::from([
+                    "service-owner".into()
+                ]),
+                allowed_cli_versions: std::collections::BTreeSet::from(["27.3.1".into()]),
+                cli_sha256: None,
+                endpoint: "unix:///var/run/docker.sock".into(),
+                allowed_endpoint_owners: std::collections::BTreeSet::from([
+                    "service-owner".into()
+                ]),
+                windows_pipe_servers: Vec::new(),
+                control_timeout_seconds: 15,
+            },
+            image_identity: zen_agent_core::DockerImageIdentityProfileConfig {
+                platform: "linux/amd64".into(),
+                index_digest: None,
+                manifest_digest: format!("sha256:{}", "a".repeat(64)),
+                config_digest: format!("sha256:{}", "c".repeat(64)),
+                metadata_path: session_metadata.to_string_lossy().into_owned(),
+                metadata_sha256: "d".repeat(64),
+            },
+            container_identity: zen_agent_core::DockerContainerIdentityProfileConfig {
+                uid: 65532,
+                gid: 65532,
+            },
+            inode_limits: zen_agent_core::DockerInodeLimitProfileConfig {
+                tmpfs: 4096,
+                scratch: 4096,
+                output: 1024,
+            },
+            snapshot_max_entries: 10_000,
+        }),
+        windows_native: None,
+        linux_native: None,
+        host_elevation: None,
+    });
+    config.approval = Some(serde_json::from_value(serde_json::json!({
+        "enabled": true,
+        "preset": "supervised",
+        "request_ttl_seconds": 600,
+        "default_decision_on_timeout": "deny",
+        "allowed_scopes": ["once", "session"],
+        "session_grant_ttl_seconds": 28800,
+        "exact_rule_grant_ttl_seconds": 86400,
+        "require_execution_audit": true,
+        "background_without_operator": "deny",
+        "risk_rules": {
+            "read": "allow",
+            "workspace_write": "approve",
+            "process_execute": "approve",
+            "network": "approve_once",
+            "install": "approve_once",
+            "destructive": "approve_once",
+            "credential_access": "deny",
+            "host_elevation": "approve_once"
+        }
+    }))?);
     config.feishu = Some(zen_agent_core::FeishuProfileConfig {
         app_id: "app".into(),
         tenant_key: "tenant".into(),
@@ -584,14 +699,29 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
     let http_base = format!("http://{http_address}");
-    let ready: serde_json::Value = http_client
-        .get(format!("{http_base}/health/ready"))
-        .header("host", "zen.example")
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
+    let ready: serde_json::Value = {
+        let mut attempt = 0;
+        loop {
+            if task.is_finished() {
+                task.await??;
+                anyhow::bail!("service task exited before HTTP ingress became ready");
+            }
+            match http_client
+                .get(format!("{http_base}/health/ready"))
+                .header("host", "zen.example")
+                .send()
+                .await
+            {
+                Ok(resp) => break resp.error_for_status()?.json().await?,
+                Err(err) if attempt < 100 => {
+                    attempt += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    let _ = err;
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
+    };
     assert_eq!(ready["data_ready"], true);
 
     assert_eq!(
@@ -797,13 +927,53 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
         ))
         .await?;
     // Owner-scoped Start/Get/Watch are checked on the real server too.
-    let own = session
-        .start_session(authenticated(
-            zen_agent_proto::control::StartSessionRequest::default(),
-            &token,
-        ))
-        .await?
-        .into_inner();
+    // Live Docker container preparation runs when ZEN_AGENT_LIVE_DOCKER is enabled on Linux;
+    // without a Docker daemon, fail-closed Internal is asserted and the owner's session is seeded
+    // so Get/Watch/Submit/Approve authorization still runs end-to-end against the server.
+    let own = if cfg!(target_os = "linux") && std::env::var_os("ZEN_AGENT_LIVE_DOCKER").is_some() {
+        session
+            .start_session(authenticated(
+                zen_agent_proto::control::StartSessionRequest::default(),
+                &token,
+            ))
+            .await?
+            .into_inner()
+    } else {
+        assert_eq!(
+            session
+                .start_session(authenticated(
+                    zen_agent_proto::control::StartSessionRequest::default(),
+                    &token,
+                ))
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::Internal
+        );
+        let ws = zen_agent_app::workspace::WorkspaceService::new(
+            Arc::new(store.clone()),
+            config.workspace_root.clone(),
+        )?;
+        let created = ws
+            .create_session(
+                &zen_agent_domain::ActorContext::from_verified(
+                    &user,
+                    zen_agent_domain::ExecutionOrigin::RemoteHttp,
+                ),
+                None,
+                None,
+            )
+            .await?;
+        zen_agent_proto::control::StartSessionReply {
+            session_id: created.session_id.0.to_string(),
+            lifecycle_state: created.lifecycle_state.as_str().into(),
+            workspace_id: created.workspace_id,
+            runtime_event_count: 1,
+            last_event_type: "SessionStarted".into(),
+            authorization_root: created.authorization_root.to_string_lossy().into_owned(),
+            working_directory: created.working_directory.to_string_lossy().into_owned(),
+        }
+    };
     session
         .get_session(authenticated(
             zen_agent_proto::control::GetSessionRequest {

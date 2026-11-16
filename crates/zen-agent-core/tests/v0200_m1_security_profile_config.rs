@@ -528,3 +528,28 @@ fn profile_loader_runs_security_validation_before_returning_config() -> anyhow::
     assert!(zen_agent_core::load_service_profile_config(&path).is_err());
     Ok(())
 }
+
+#[test]
+fn packaging_team_service_template_validates_against_schema() -> anyhow::Result<()> {
+    let raw = include_str!("../../../packaging/team/service.team.example.json");
+    let mut value: Value = serde_json::from_str(raw)?;
+    let absolute = std::env::current_exe()?;
+    // On Windows hosts, Linux template paths fail Path::is_absolute(); swap to a valid local path for schema check.
+    value["sandbox"]["docker"]["control"]["cli_path"] = json!(absolute.to_string_lossy());
+    value["sandbox"]["docker"]["control"]["cli_trust_root"] =
+        json!(absolute.parent().unwrap().to_string_lossy());
+    value["sandbox"]["docker"]["image_identity"]["metadata_path"] =
+        json!(absolute.to_string_lossy());
+    let config: ServiceProfileConfig = serde_json::from_value(value)?;
+    config.validate_security()?;
+    assert_eq!(
+        config.auth.as_ref().map(|a| a.mode),
+        Some(zen_agent_core::AuthMode::TeamEnforced)
+    );
+    assert!(config
+        .feishu
+        .as_ref()
+        .and_then(|f| f.login.as_ref())
+        .is_some());
+    Ok(())
+}
