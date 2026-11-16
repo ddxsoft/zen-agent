@@ -59,20 +59,6 @@ impl SqliteRuntimeStateStore {
                 issues: Vec::new(),
             };
             let mut session_columns = Vec::new();
-            if !columns(&mut tx,"team_data_migration_control").await?.is_empty() {
-                let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM team_data_migration_control WHERE active=1)").fetch_one(&mut *tx).await?;
-                if active { report.issue("team_data_migration_control","1","migration.finalization_pending"); }
-            }
-            // A metadata proposal is not a completed quarantine or migration.
-            // Until every source is finished, no ordinary Runtime may start.
-            if !columns(&mut tx, "team_data_migration_issues").await?.is_empty() {
-                let pending: Vec<String> = sqlx::query_scalar(
-                    "SELECT DISTINCT aggregate_id FROM team_data_migration_issues WHERE state!='complete' ORDER BY aggregate_id"
-                ).fetch_all(&mut *tx).await?;
-                for id in pending {
-                    report.issue("team_data_migration_issues", id, "migration.aggregate_incomplete");
-                }
-            }
             let mut schema_ready = true;
             for table in ["sessions", "team_users", "team_workspaces"] {
                 let columns = columns(&mut tx, table).await?;

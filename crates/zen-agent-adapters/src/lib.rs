@@ -216,7 +216,6 @@ pub use sqlite::{
     create_v0192_deauthorized_rollback_copy, migrate_approval_authority_v0200,
     ApprovalMigrationKind, ApprovalMigrationOutcome, SqliteApprovalAuthorityStore,
     SqliteFrontierFaultPoint, SqliteRuntimeStateStore, TeamOpenGateIssue, TeamOpenGateReport,
-    scan_team_data, scan_team_data_backup, TeamDataApplyGuard, TeamDataMapping, TeamDataMappingItem, TeamDataOwnerProof, TeamDataScanReport, TeamDataScanSources,
 };
 #[cfg(feature = "full")]
 pub use tools::{

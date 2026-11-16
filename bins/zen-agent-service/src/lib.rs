@@ -14,8 +14,6 @@ pub mod mobile;
 pub mod scheduler;
 pub mod team_admin;
 pub mod team_auth;
-pub mod team_data_migration;
-mod team_data_claims;
 pub mod team_governance;
 mod team_management;
 mod team_web;

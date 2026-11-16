@@ -90,38 +90,22 @@
     f.addEventListener('submit', event => { event.preventDefault(); perform(b, () => submit(values)); }); parent.append(f); return f;
   }
   function navigation() {
-    const tabs = me.maintenance_mode ? [['claims','旧数据确认']] : [['overview','工作文件'],['claims','旧数据确认']];
-    if (!me.maintenance_mode && me.org_role === 'admin') tabs.push(['members','成员与项目'],['quotas','用量与配额'],['policy','策略与审计']);
+    const tabs = [['overview','工作文件']];
+    if (me.org_role === 'admin') tabs.push(['members','成员与项目'],['quotas','用量与配额'],['policy','策略与审计']);
     $('navigation').replaceChildren(...tabs.map(([id, name]) => { const b = button(name, () => show(id)); b.setAttribute('aria-current', page === id ? 'page' : 'false'); return b; }));
   }
   async function show(id) {
     if (!me || !token) return;
-    if (me.maintenance_mode) id = 'claims';
     page = id; const current = ++view, generation = epoch; navigation(); notice();
     const root = el('div'); $('content').replaceChildren(root);
-    $('title').textContent = ({overview:'工作文件',members:'成员与项目',quotas:'用量与配额',policy:'策略与审计',claims:'旧数据确认'})[id];
+    $('title').textContent = ({overview:'工作文件',members:'成员与项目',quotas:'用量与配额',policy:'策略与审计'})[id];
     try {
       if (id === 'overview') {
         await workspaces(root);
       } else if (id === 'members') await members(root);
       else if (id === 'quotas') await quotas(root);
       else if (id === 'policy') await policy(root);
-      else if (id === 'claims') await claims(root);
     } catch (error) { if (current === view && generation === epoch && error.name !== 'AbortError') notice(error.message, true); }
-  }
-  async function claims(root) {
-    const p=panel(root,'确认本人旧数据','仅显示管理员向您提出的迁移摘要。请先与管理员核对来源，只确认确实属于本人的记录；确认不会立即开放旧正文或文件。');
-    if(me.maintenance_mode) p.append(el('p','当前为维护确认模式，普通工作入口保持关闭。','muted'));
-    await pager(p,'/api/v1/team/data-claims',(area,items)=>{
-      table(area,['来源摘要','记录数','有效期','状态'],items.map(item=>[
-        el('code',item.source_sha256,'mono'),item.item_count,new Date(item.expires_at*1000).toLocaleString(),
-        item.confirmed ? '已确认，等待维护处理' : button('确认归本人所有',async()=>{
-          if(!window.confirm('请核对管理员提供的来源说明。确认其中需要个人归属的旧记录属于您本人？已有项目共享关系将保留。')) return;
-          await api(`/api/v1/team/data-claims/${encodeURIComponent(item.claim_id)}/confirm`,'POST',{source_sha256:item.source_sha256});
-          if(area.isConnected) await show('claims');
-        })
-      ]));
-    });
   }
   async function workspaces(root) {
     const p=panel(root,'我的 Workspace','文件按本人保存；无需绑定 Git 仓库即可工作。'), detail=el('div');

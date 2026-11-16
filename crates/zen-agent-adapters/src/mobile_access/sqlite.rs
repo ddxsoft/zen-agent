@@ -115,7 +115,6 @@ impl SqliteAccessStore {
                 .await
                 .map_err(db_error)?;
         }
-        sqlx::raw_sql(include_str!("team_data_migration.sql")).execute(&mut *tx).await.map_err(db_error)?;
         let key = [
             Uuid::new_v4().as_bytes().as_slice(),
             Uuid::new_v4().as_bytes().as_slice(),

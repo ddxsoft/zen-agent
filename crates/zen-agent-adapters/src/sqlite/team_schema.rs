@@ -138,6 +138,5 @@ pub async fn apply_team_schema(pool: &SqlitePool) -> Result<()> {
     sqlx::query("CREATE INDEX IF NOT EXISTS team_token_recovery ON team_token_attempts(state,usage_recovery_attempted_at,attempt_id)")
         .execute(pool).await?;
     super::approval_cards::install(pool).await?;
-    super::team_data_migration::claims::install(pool).await?;
     Ok(())
 }

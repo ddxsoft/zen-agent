@@ -11,11 +11,6 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Offline team data inventory and controlled maintenance.
-    TeamData {
-        #[command(subcommand)]
-        command: zen_agent_service::team_data_migration::TeamDataCommand,
-    },
     /// Host-only repository credential registration and revocation.
     RepositoryCredential {
         #[arg(long)]
@@ -78,7 +73,6 @@ fn main() -> Result<()> {
 async fn service_main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter("info").init();
     match Cli::parse().command {
-        Command::TeamData {command} => zen_agent_service::team_data_migration::run(command).await,
         Command::RepositoryCredential {
             database_url,
             command,
