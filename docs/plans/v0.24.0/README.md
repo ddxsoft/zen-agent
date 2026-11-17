@@ -18,6 +18,7 @@
 | [重构设计方案](../../architecture/v0.24/v0.24.0/2026-11-17-zen-agent-v0.24.0-architecture-convergence-design.md) | RD01–RD09 修订决策、保留职责、候选优化与迁移约束 |
 | [里程碑与任务台账](../../architecture/v0.24/v0.24.0/2026-11-17-zen-agent-v0.24.0-development-milestones.md) | M0–M3 出口、21 项任务依赖、验收矩阵和真实执行记录 |
 | [实施计划](2026-11-17-v0.24.0-architecture-convergence-implementation-plan.md) | 每项文件范围、契约、步骤、验证命令、回退与旧任务映射 |
+| [M0 可实施任务计划](2026-11-17-v0.24.0-m0-implementation-plan.md) | 将 M0 三个父任务拆为 11 个工作包，明确证据格式、操作步骤、依赖、验收与交接；尚未执行 |
 | [v0.23.1 验收报告](../../architecture/v0.23/v0.23.1/2026-11-16-zen-agent-v0.23.1-acceptance-report.md) | S0–S3 既有成果和前置基线 |
 
 ## 阶段范围
