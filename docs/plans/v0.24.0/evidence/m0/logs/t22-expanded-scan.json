@@ -1,0 +1,17 @@
+﻿{
+    "id":  "t22-expanded-scan",
+    "utc":  "2026-11-17T19:06:22.3399507Z",
+    "source_commit":  "d8b73c7f465af99373ac024aa9dd86657685b1a1",
+    "executable":  "rg",
+    "arguments":  [
+                      "-n",
+                      "include_str!|read_to_string|include_bytes!|allowlist",
+                      "crates",
+                      "bins",
+                      "-g",
+                      "*.rs"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.296,
+    "log":  "logs/t22-expanded-scan.log"
+}

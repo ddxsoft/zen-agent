@@ -1,0 +1,136 @@
+﻿{
+    "utc":  "2026-11-17T19:43:20.5453682Z",
+    "source_commit":  "d8b73c7f465af99373ac024aa9dd86657685b1a1",
+    "targets":  [
+                    {
+                        "batch":  "t22-app",
+                        "target":  "runtime_architecture_smoke",
+                        "passed":  232,
+                        "failed":  0,
+                        "ignored":  1,
+                        "filtered":  0,
+                        "seconds":  7.73,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t22-adapters",
+                        "target":  "v0200_m5_source_closure",
+                        "passed":  12,
+                        "failed":  1,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  10.58,
+                        "failures":  [
+                                         "repository_process_sources_match_the_closed_allowlist"
+                                     ]
+                    },
+                    {
+                        "batch":  "t22-cli",
+                        "target":  "cli_canonical_execution_source_contract",
+                        "passed":  3,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0.01,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t22-cli",
+                        "target":  "cli_dispatch_boundary_smoke",
+                        "passed":  8,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0.02,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t22-cli",
+                        "target":  "m4_core_gate_validator_contract",
+                        "passed":  1,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t22-tui",
+                        "target":  "tui_next_crate_boundary_smoke",
+                        "passed":  2,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t22-tui",
+                        "target":  "tui_v0_18_4_retirement_contract",
+                        "passed":  1,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t22-service",
+                        "target":  "grpc_smoke",
+                        "passed":  115,
+                        "failed":  28,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  902.46,
+                        "failures":  [
+                                         "channel_stream_config_is_disabled_by_default_and_redaction_safe",
+                                         "channeld_feishu_callback_bridge_matches_http_challenge_semantics",
+                                         "channeld_feishu_callback_bridge_rejects_oversized_body_without_logging_payload",
+                                         "channeld_feishu_callback_bridge_uses_service_owned_verification",
+                                         "feishu_transport_check_uses_service_owned_transport_without_delivery_side_effects",
+                                         "grpc_aggregated_diagnostics_returns_goal_evidence_graph",
+                                         "grpc_approval_expiry_reconciles_on_restart_and_late_approve_conflicts",
+                                         "grpc_approval_safety_and_remembered_approvals_smoke",
+                                         "grpc_canary_promotion_assessment_list_is_read_only_projection",
+                                         "grpc_canary_promotion_assessment_record_is_explicit_and_sanitized",
+                                         "grpc_channel_delivery_tick_reports_retry_and_degraded_diagnostics",
+                                         "grpc_channel_message_trigger_reports_fired_reason",
+                                         "grpc_get_readiness_reports_provider_credential_metadata_without_secret",
+                                         "grpc_managed_runtime_bootstrap_is_explicit_and_redacted",
+                                         "grpc_managed_runtime_status_is_service_owned_and_records_latest_bootstrap",
+                                         "grpc_mcp_authorization_controls_are_redacted_and_local_first",
+                                         "grpc_memory_evidence_control_lists_session_scoped_chunks",
+                                         "grpc_memory_quality_round_trip_is_metadata_only",
+                                         "grpc_provider_status_reports_explicit_legacy_runtime",
+                                         "grpc_provider_status_reports_runtime_closure_snapshot",
+                                         "grpc_session_diagnostics_maps_compression_retry_surface",
+                                         "grpc_session_diagnostics_returns_tool_catalog_metadata",
+                                         "grpc_task_outcome_trigger_reports_fired_reason",
+                                         "grpc_workspace_llm_canary_metrics_are_sanitized",
+                                         "mcp_registry_apply_maps_redacted_cas_conflict",
+                                         "memory_importance_and_tool_rule_diagnostics_round_trip",
+                                         "memory_importance_review_round_trip_is_metadata_only",
+                                         "memory_recall_and_deposition_diagnostics_round_trip"
+                                     ]
+                    }
+                ],
+    "passed":  374,
+    "failed":  29,
+    "ignored":  1,
+    "source_test_functions":  404,
+    "lexical_assertions":  1926,
+    "legacy_early_return_tests":  42,
+    "legacy_facade_exists":  false
+}

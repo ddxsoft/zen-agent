@@ -1,0 +1,180 @@
+﻿{
+    "utc":  "2026-11-17T19:41:34.7539732Z",
+    "source_commit":  "d8b73c7f465af99373ac024aa9dd86657685b1a1",
+    "cases":  [
+                  {
+                      "batch":  "t22-adapters",
+                      "name":  "repository_process_sources_match_the_closed_allowlist",
+                      "category":  "process_closure_review",
+                      "observation":  "thread \u0027repository_process_sources_match_the_closed_allowlist\u0027 (8532) panicked at crates\\zen-agent-adapters\\tests\\v0200_m5_source_closure.rs:236:6:\r\ncalled `Result::unwrap()` on an `Err` value: ScanError(\"source_closure.allowlist_drift: ToolRunner::run::std::process::Command::new#1\")\r\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "channel_stream_config_is_disabled_by_default_and_redaction_safe",
+                      "category":  "explicit_auth_config_fixture",
+                      "observation":  "Error: auth.mode must explicitly select team_enforced or local_dev_single_user"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "channeld_feishu_callback_bridge_matches_http_challenge_semantics",
+                      "category":  "fenced_path_fixture",
+                      "observation":  "Error: error returned from database: (code: 526) unable to open database file\r\n\r\nCaused by:\r\n    (code: 526) unable to open database file"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "channeld_feishu_callback_bridge_rejects_oversized_body_without_logging_payload",
+                      "category":  "bridge_auth_precondition",
+                      "observation":  "Error: status: Unauthenticated, message: \"channel bridge credential unavailable\", details: [], metadata: MetadataMap { headers: {\"content-type\": \"application/grpc\", \"date\": \"Tue, 17 Nov 2026 19:22:37 GMT\", \"content-length\": \"0\"} }"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "channeld_feishu_callback_bridge_uses_service_owned_verification",
+                      "category":  "fenced_path_fixture",
+                      "observation":  "Error: error returned from database: (code: 526) unable to open database file\r\n\r\nCaused by:\r\n    (code: 526) unable to open database file"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "feishu_transport_check_uses_service_owned_transport_without_delivery_side_effects",
+                      "category":  "fenced_path_fixture",
+                      "observation":  "Error: error returned from database: (code: 526) unable to open database file\r\n\r\nCaused by:\r\n    (code: 526) unable to open database file"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "grpc_aggregated_diagnostics_returns_goal_evidence_graph",
+                      "category":  "fenced_path_fixture",
+                      "observation":  "Error: error returned from database: (code: 526) unable to open database file\r\n\r\nCaused by:\r\n    (code: 526) unable to open database file"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "grpc_approval_expiry_reconciles_on_restart_and_late_approve_conflicts",
+                      "category":  "fenced_path_fixture",
+                      "observation":  "Error: error returned from database: (code: 526) unable to open database file\r\n\r\nCaused by:\r\n    (code: 526) unable to open database file"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "grpc_approval_safety_and_remembered_approvals_smoke",
+                      "category":  "no_verified_backend",
+                      "observation":  "Error: status: Internal, message: \"sandbox.backend_unavailable\", details: [], metadata: MetadataMap { headers: {\"content-type\": \"application/grpc\", \"date\": \"Tue, 17 Nov 2026 19:22:53 GMT\", \"content-length\": \"0\"} }"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "grpc_canary_promotion_assessment_list_is_read_only_projection",
+                      "category":  "fenced_path_fixture",
+                      "observation":  "Error: error returned from database: (code: 526) unable to open database file\r\n\r\nCaused by:\r\n    (code: 526) unable to open database file"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "grpc_canary_promotion_assessment_record_is_explicit_and_sanitized",
+                      "category":  "fenced_path_fixture",
+                      "observation":  "Error: error returned from database: (code: 526) unable to open database file\r\n\r\nCaused by:\r\n    (code: 526) unable to open database file"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "grpc_channel_delivery_tick_reports_retry_and_degraded_diagnostics",
+                      "category":  "fenced_path_fixture",
+                      "observation":  "Error: error returned from database: (code: 526) unable to open database file\r\n\r\nCaused by:\r\n    (code: 526) unable to open database file"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "grpc_channel_message_trigger_reports_fired_reason",
+                      "category":  "fenced_path_fixture",
+                      "observation":  "Error: error returned from database: (code: 526) unable to open database file\r\n\r\nCaused by:\r\n    (code: 526) unable to open database file"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "grpc_get_readiness_reports_provider_credential_metadata_without_secret",
+                      "category":  "explicit_auth_config_fixture",
+                      "observation":  "Error: auth.mode must explicitly select team_enforced or local_dev_single_user"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "grpc_managed_runtime_bootstrap_is_explicit_and_redacted",
+                      "category":  "explicit_auth_config_fixture",
+                      "observation":  "Error: auth.mode must explicitly select team_enforced or local_dev_single_user"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "grpc_managed_runtime_status_is_service_owned_and_records_latest_bootstrap",
+                      "category":  "explicit_auth_config_fixture",
+                      "observation":  "Error: auth.mode must explicitly select team_enforced or local_dev_single_user"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "grpc_mcp_authorization_controls_are_redacted_and_local_first",
+                      "category":  "fenced_path_fixture",
+                      "observation":  "Error: error returned from database: (code: 526) unable to open database file\r\n\r\nCaused by:\r\n    (code: 526) unable to open database file"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "grpc_memory_evidence_control_lists_session_scoped_chunks",
+                      "category":  "fenced_path_fixture",
+                      "observation":  "Error: error returned from database: (code: 526) unable to open database file\r\n\r\nCaused by:\r\n    (code: 526) unable to open database file"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "grpc_memory_quality_round_trip_is_metadata_only",
+                      "category":  "fenced_path_fixture",
+                      "observation":  "Error: error returned from database: (code: 526) unable to open database file\r\n\r\nCaused by:\r\n    (code: 526) unable to open database file"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "grpc_provider_status_reports_explicit_legacy_runtime",
+                      "category":  "explicit_auth_config_fixture",
+                      "observation":  "Error: auth.mode must explicitly select team_enforced or local_dev_single_user"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "grpc_provider_status_reports_runtime_closure_snapshot",
+                      "category":  "explicit_auth_config_fixture",
+                      "observation":  "Error: auth.mode must explicitly select team_enforced or local_dev_single_user"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "grpc_session_diagnostics_maps_compression_retry_surface",
+                      "category":  "fenced_path_fixture",
+                      "observation":  "Error: error returned from database: (code: 526) unable to open database file\r\n\r\nCaused by:\r\n    (code: 526) unable to open database file"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "grpc_session_diagnostics_returns_tool_catalog_metadata",
+                      "category":  "catalog_cardinality_freeze",
+                      "observation":  "thread \u0027grpc_session_diagnostics_returns_tool_catalog_metadata\u0027 (16372) panicked at bins\\zen-agent-service\\tests\\grpc_smoke.rs:7770:5:\r\nassertion `left == right` failed: registered tools=[\"native.echo\", \"native.fs.read\", \"native.fs.write\", \"native.fs.list\", \"native.fs.glob\", \"native.fs.grep\", \"native.shell.run\", \"native.web.search\", \"native.web.fetch\", \"knowledge.search\", \"knowledge.fetch\", \"native.history.search\", \"native.history.read\", \"knowledge.feedback\", \"knowledge.usage_report\", \"native.fs.edit\", \"native.fs.patch\", \"native.git.status\", \"native.git.log\", \"native.git.diff\", \"native.git.show\", \"memory.recall_on_demand\", \"skill.recommend\", \"skill.preview\", \"legacy.echo\"]\r\n  left: 25\r\n right: 21\r\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "grpc_task_outcome_trigger_reports_fired_reason",
+                      "category":  "fenced_path_fixture",
+                      "observation":  "Error: error returned from database: (code: 526) unable to open database file\r\n\r\nCaused by:\r\n    (code: 526) unable to open database file"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "grpc_workspace_llm_canary_metrics_are_sanitized",
+                      "category":  "fenced_path_fixture",
+                      "observation":  "Error: error returned from database: (code: 526) unable to open database file\r\n\r\nCaused by:\r\n    (code: 526) unable to open database file"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "mcp_registry_apply_maps_redacted_cas_conflict",
+                      "category":  "health_startup_unresolved",
+                      "observation":  "Error: grpc test server did not become healthy in time"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "memory_importance_and_tool_rule_diagnostics_round_trip",
+                      "category":  "fenced_path_fixture",
+                      "observation":  "Error: error returned from database: (code: 526) unable to open database file\r\n\r\nCaused by:\r\n    (code: 526) unable to open database file"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "memory_importance_review_round_trip_is_metadata_only",
+                      "category":  "fenced_path_fixture",
+                      "observation":  "Error: error returned from database: (code: 526) unable to open database file\r\n\r\nCaused by:\r\n    (code: 526) unable to open database file"
+                  },
+                  {
+                      "batch":  "t22-service",
+                      "name":  "memory_recall_and_deposition_diagnostics_round_trip",
+                      "category":  "fenced_path_fixture",
+                      "observation":  "Error: error returned from database: (code: 526) unable to open database file\r\n\r\nCaused by:\r\n    (code: 526) unable to open database file"
+                  }
+              ]
+}

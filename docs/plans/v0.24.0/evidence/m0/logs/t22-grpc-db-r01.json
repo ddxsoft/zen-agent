@@ -1,0 +1,26 @@
+﻿{
+    "id":  "t22-grpc-db-r01",
+    "utc":  "2026-11-17T19:41:51.1062911Z",
+    "source_commit":  "d8b73c7f465af99373ac024aa9dd86657685b1a1",
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-p",
+                      "zen-agent-service",
+                      "-j1",
+                      "--target-dir",
+                      "target/v024-m0/win10-x64-rust1991/default",
+                      "--test",
+                      "grpc_smoke",
+                      "grpc_memory_quality_round_trip_is_metadata_only",
+                      "--",
+                      "--exact",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  4.026,
+    "log":  "logs/t22-grpc-db-r01.log"
+}

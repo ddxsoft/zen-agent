@@ -1,0 +1,26 @@
+﻿{
+    "id":  "t22-tui",
+    "utc":  "2026-11-17T19:16:58.3365914Z",
+    "source_commit":  "d8b73c7f465af99373ac024aa9dd86657685b1a1",
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "--no-fail-fast",
+                      "-p",
+                      "zen-agent-tui",
+                      "-j1",
+                      "--target-dir",
+                      "target/v024-m0/win10-x64-rust1991/default",
+                      "--test",
+                      "tui_next_crate_boundary_smoke",
+                      "--test",
+                      "tui_v0_18_4_retirement_contract",
+                      "--",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  278.841,
+    "log":  "logs/t22-tui.log"
+}

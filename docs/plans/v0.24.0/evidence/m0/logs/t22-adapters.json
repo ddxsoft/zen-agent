@@ -1,0 +1,24 @@
+﻿{
+    "id":  "t22-adapters",
+    "utc":  "2026-11-17T19:05:18.0321094Z",
+    "source_commit":  "d8b73c7f465af99373ac024aa9dd86657685b1a1",
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "--no-fail-fast",
+                      "-p",
+                      "zen-agent-adapters",
+                      "-j1",
+                      "--target-dir",
+                      "target/v024-m0/win10-x64-rust1991/default",
+                      "--test",
+                      "v0200_m5_source_closure",
+                      "--",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  14.843,
+    "log":  "logs/t22-adapters.log"
+}

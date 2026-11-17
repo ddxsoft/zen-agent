@@ -1,0 +1,26 @@
+﻿{
+    "id":  "t22-grpc-health-r01",
+    "utc":  "2026-11-17T19:41:55.1952110Z",
+    "source_commit":  "d8b73c7f465af99373ac024aa9dd86657685b1a1",
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-p",
+                      "zen-agent-service",
+                      "-j1",
+                      "--target-dir",
+                      "target/v024-m0/win10-x64-rust1991/default",
+                      "--test",
+                      "grpc_smoke",
+                      "mcp_registry_apply_maps_redacted_cas_conflict",
+                      "--",
+                      "--exact",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  84.601,
+    "log":  "logs/t22-grpc-health-r01.log"
+}

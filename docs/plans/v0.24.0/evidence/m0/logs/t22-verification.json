@@ -1,0 +1,16 @@
+﻿{
+    "id":  "t22-verification",
+    "utc":  "2026-11-17T19:43:19.8565218Z",
+    "source_commit":  "d8b73c7f465af99373ac024aa9dd86657685b1a1",
+    "executable":  "powershell.exe",
+    "arguments":  [
+                      "-NoProfile",
+                      "-ExecutionPolicy",
+                      "Bypass",
+                      "-File",
+                      "docs/plans/v0.24.0/evidence/m0/probes/verify-contracts.ps1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.678,
+    "log":  "logs/t22-verification.log"
+}

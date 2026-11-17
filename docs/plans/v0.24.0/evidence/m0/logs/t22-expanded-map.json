@@ -1,0 +1,6172 @@
+{
+  "kind": "retain_by_default_location_map_not_blanket_gate_classification",
+  "hits": [
+    {
+      "file": "bins/zen-agent-tui/tests/tui_v0_18_4_retirement_contract.rs",
+      "line": 6,
+      "mapping_id": "C16",
+      "test_function": "library_is_a_single_app_facade_and_legacy_runtime_is_absent",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-tui/tests/tui_v0_18_4_retirement_contract.rs",
+      "line": 7,
+      "mapping_id": "C16",
+      "test_function": "library_is_a_single_app_facade_and_legacy_runtime_is_absent",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-tui/tests/tui_next_crate_boundary_smoke.rs",
+      "line": 11,
+      "mapping_id": "C15",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-sandbox-init/tests/v0200_m2_init_contract.rs",
+      "line": 295,
+      "mapping_id": "C32",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-sandbox-init/tests/v0200_m2_init_contract.rs",
+      "line": 303,
+      "mapping_id": "C32",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/examples/v0223_semantic_calibration.rs",
+      "line": 18,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/examples/v0223_embedding_probe.rs",
+      "line": 182,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-sandbox-init/src/lib.rs",
+      "line": 830,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/anthropic_compatible_chat_model_smoke.rs",
+      "line": 16,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-document-worker/tests/v0222_worker_render.rs",
+      "line": 17,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/filesystem_skill_catalog_smoke.rs",
+      "line": 1963,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/filesystem_skill_catalog_smoke.rs",
+      "line": 2086,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/filesystem_skill_catalog_smoke.rs",
+      "line": 2534,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/filesystem_knowledge_smoke.rs",
+      "line": 1312,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/filesystem_knowledge_smoke.rs",
+      "line": 1313,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/filesystem_knowledge_smoke.rs",
+      "line": 1314,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/filesystem_knowledge_smoke.rs",
+      "line": 1315,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/filesystem_knowledge_smoke.rs",
+      "line": 1316,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/filesystem_knowledge_smoke.rs",
+      "line": 1337,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/filesystem_knowledge_smoke.rs",
+      "line": 1340,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/v0_15_3_boundary_smoke.rs",
+      "line": 7,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/v0_15_3_boundary_smoke.rs",
+      "line": 18,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/v0_15_3_boundary_smoke.rs",
+      "line": 131,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/v0_15_2_m5_closure_smoke.rs",
+      "line": 4,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/v0_15_2_m4_boundary_smoke.rs",
+      "line": 3,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/v0_15_2_m4_boundary_smoke.rs",
+      "line": 4,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/v0_15_2_m4_boundary_smoke.rs",
+      "line": 5,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/v0_15_2_m4_boundary_smoke.rs",
+      "line": 6,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/v0_15_2_m3_boundary_smoke.rs",
+      "line": 4,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/v0_15_2_m3_boundary_smoke.rs",
+      "line": 5,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/v0_15_2_m3_boundary_smoke.rs",
+      "line": 6,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/v0_15_2_m2_boundary_smoke.rs",
+      "line": 10,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/v0_15_2_m2_boundary_smoke.rs",
+      "line": 15,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/v0_15_2_m2_boundary_smoke.rs",
+      "line": 34,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/v0_15_2_m2_boundary_smoke.rs",
+      "line": 37,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/v0_15_2_m2_boundary_smoke.rs",
+      "line": 50,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/v0_15_2_m1_boundary_smoke.rs",
+      "line": 6,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/v0_15_2_m1_boundary_smoke.rs",
+      "line": 10,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/v0_15_2_m1_boundary_smoke.rs",
+      "line": 13,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-document-worker/tests/support/mod.rs",
+      "line": 4,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/workspace_format_gate_contract.rs",
+      "line": 6,
+      "mapping_id": "C33",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/mcp_external_contract.rs",
+      "line": 258,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/mcp_external_contract.rs",
+      "line": 260,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/mcp_external_contract.rs",
+      "line": 333,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/mcp_config_smoke.rs",
+      "line": 648,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/mcp_config_smoke.rs",
+      "line": 673,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/mcp_config_smoke.rs",
+      "line": 694,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/v0192_m4_context_evidence_cli_smoke.rs",
+      "line": 211,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/v0192_m4_context_evidence_cli_smoke.rs",
+      "line": 274,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/managed_runtime_cache_smoke.rs",
+      "line": 272,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/managed_runtime_bootstrap_smoke.rs",
+      "line": 114,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/managed_runtime_bootstrap_smoke.rs",
+      "line": 144,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/managed_runtime_bootstrap_smoke.rs",
+      "line": 155,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/managed_runtime_bootstrap_smoke.rs",
+      "line": 184,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/managed_runtime_bootstrap_smoke.rs",
+      "line": 203,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/managed_runtime_bootstrap_smoke.rs",
+      "line": 209,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/managed_runtime_bootstrap_smoke.rs",
+      "line": 246,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/managed_runtime_bootstrap_smoke.rs",
+      "line": 250,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/managed_runtime_bootstrap_smoke.rs",
+      "line": 254,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/tool_event_mapping_smoke.rs",
+      "line": 296,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/support/removal.rs",
+      "line": 11,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-document-worker/src/render.rs",
+      "line": 17,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/skill_daily_boundary_smoke.rs",
+      "line": 1,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/skill_daily_boundary_smoke.rs",
+      "line": 2,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/skill_daily_boundary_smoke.rs",
+      "line": 3,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/skill_daily_boundary_smoke.rs",
+      "line": 4,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/skill_daily_boundary_smoke.rs",
+      "line": 103,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/skill_authoring_boundary_smoke.rs",
+      "line": 22,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/skill_authoring_boundary_smoke.rs",
+      "line": 70,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/skill_authoring_boundary_smoke.rs",
+      "line": 71,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/service_config_smoke.rs",
+      "line": 1285,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/service_config_smoke.rs",
+      "line": 1287,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/provider_error_provenance_smoke.rs",
+      "line": 46,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/provider_error_provenance_smoke.rs",
+      "line": 47,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/v0_18_4_m3_surface_security.rs",
+      "line": 130,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/v0_18_4_m3_surface_security.rs",
+      "line": 143,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/v0_18_4_m3_surface_security.rs",
+      "line": 180,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/v0_18_4_m3_surface_security.rs",
+      "line": 182,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/m4_core_gate_validator_contract.rs",
+      "line": 6,
+      "mapping_id": "C14",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/tool_result_projection_smoke.rs",
+      "line": 87,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/openai_compatible_chat_model_smoke.rs",
+      "line": 16,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/zenkb_config.rs",
+      "line": 141,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/permission_mapping_smoke.rs",
+      "line": 45,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/native_tool_executor_smoke.rs",
+      "line": 235,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/native_tool_executor_smoke.rs",
+      "line": 276,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/native_tool_executor_smoke.rs",
+      "line": 306,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/native_tool_executor_smoke.rs",
+      "line": 361,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/native_tool_executor_smoke.rs",
+      "line": 413,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/native_tool_executor_smoke.rs",
+      "line": 442,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0_18_2_release_closure_smoke.rs",
+      "line": 12,
+      "mapping_id": "C33",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0_18_1_release_closure_smoke.rs",
+      "line": 12,
+      "mapping_id": "C33",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/local_client_config_smoke.rs",
+      "line": 17,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/local_client_config_smoke.rs",
+      "line": 23,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0_18_0_release_closure_smoke.rs",
+      "line": 12,
+      "mapping_id": "C33",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/release_closure_smoke.rs",
+      "line": 22,
+      "mapping_id": "C33",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/release_closure_smoke.rs",
+      "line": 26,
+      "mapping_id": "C33",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/release_closure_smoke.rs",
+      "line": 34,
+      "mapping_id": "C33",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/release_closure_smoke.rs",
+      "line": 68,
+      "mapping_id": "C33",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/native_coder_tools_smoke.rs",
+      "line": 52,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/native_coder_tools_smoke.rs",
+      "line": 180,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/native_coder_tools_smoke.rs",
+      "line": 206,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/native_coder_tools_smoke.rs",
+      "line": 383,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/native_coder_tools_smoke.rs",
+      "line": 439,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/native_coder_tools_smoke.rs",
+      "line": 470,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/native_coder_tools_smoke.rs",
+      "line": 506,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/native_coder_tools_smoke.rs",
+      "line": 549,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/shell_widget_smoke.rs",
+      "line": 158,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/mobile_identity.rs",
+      "line": 42,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/mobile_identity.rs",
+      "line": 50,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/mobile_identity.rs",
+      "line": 52,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/mobile_identity.rs",
+      "line": 84,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/mobile_identity.rs",
+      "line": 129,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0222_document_live.rs",
+      "line": 161,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0222_document_lifecycle.rs",
+      "line": 78,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_v0_18_4_tui_retirement_contract.rs",
+      "line": 30,
+      "mapping_id": "C31",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_v0_18_4_tui_retirement_contract.rs",
+      "line": 31,
+      "mapping_id": "C31",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/phase5_release_contract_smoke.rs",
+      "line": 15,
+      "mapping_id": "C33",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_v0_18_4_source_contract.rs",
+      "line": 21,
+      "mapping_id": "C31",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_v0_18_4_source_contract.rs",
+      "line": 35,
+      "mapping_id": "C31",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0200_m6_product_approval_live.rs",
+      "line": 29,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0200_m6_product_approval_live.rs",
+      "line": 54,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0200_m6_product_approval_live.rs",
+      "line": 63,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0200_m6_product_approval_live.rs",
+      "line": 290,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_v0_18_4_m3_presentation_security.rs",
+      "line": 91,
+      "mapping_id": "C31",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0200_m6_product_approval_count.rs",
+      "line": 10,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0200_m6_ingress_transport_contract.rs",
+      "line": 5,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0200_m6_ingress_transport_contract.rs",
+      "line": 14,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/phase1_contract_smoke.rs",
+      "line": 15,
+      "mapping_id": "C33",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0200_m6_approval_protocol_smoke.rs",
+      "line": 54,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0200_m6_approval_protocol_smoke.rs",
+      "line": 56,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0200_m5_sandbox_composition_smoke.rs",
+      "line": 17,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0200_m5_sandbox_composition_smoke.rs",
+      "line": 19,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/compatibility_fixtures_smoke.rs",
+      "line": 32,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/compatibility_fixtures_smoke.rs",
+      "line": 33,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/compatibility_fixtures_smoke.rs",
+      "line": 34,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/compatibility_fixtures_smoke.rs",
+      "line": 35,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/compatibility_fixtures_smoke.rs",
+      "line": 37,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/compatibility_fixtures_smoke.rs",
+      "line": 39,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/compatibility_fixtures_smoke.rs",
+      "line": 41,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/compatibility_fixtures_smoke.rs",
+      "line": 42,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_smoke.rs",
+      "line": 1021,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_smoke.rs",
+      "line": 1098,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_smoke.rs",
+      "line": 1183,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_smoke.rs",
+      "line": 1240,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_smoke.rs",
+      "line": 1241,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_smoke.rs",
+      "line": 4151,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0200_m0_artifact_identity_smoke.rs",
+      "line": 29,
+      "mapping_id": "C33",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/sqlite_session_skill_store_smoke.rs",
+      "line": 912,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_public_api_compat_smoke.rs",
+      "line": 46,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0192_m6_release_contract_smoke.rs",
+      "line": 2,
+      "mapping_id": "C33",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0192_m6_release_contract_smoke.rs",
+      "line": 4,
+      "mapping_id": "C33",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0192_m6_release_contract_smoke.rs",
+      "line": 6,
+      "mapping_id": "C33",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0192_m6_release_contract_smoke.rs",
+      "line": 8,
+      "mapping_id": "C33",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0192_m6_release_contract_smoke.rs",
+      "line": 9,
+      "mapping_id": "C33",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0192_m5_semantic_fold_config_smoke.rs",
+      "line": 8,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0192_m5_semantic_fold_config_smoke.rs",
+      "line": 24,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0192_m5_semantic_fold_config_smoke.rs",
+      "line": 30,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0192_m5_semantic_fold_config_smoke.rs",
+      "line": 31,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_presentation_parity_smoke.rs",
+      "line": 299,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_presentation_parity_smoke.rs",
+      "line": 311,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_presentation_parity_smoke.rs",
+      "line": 315,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/retirement_coverage_contract.rs",
+      "line": 20,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/v0192_m4_context_evidence_grpc_smoke.rs",
+      "line": 89,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/boundary_smoke.rs",
+      "line": 22,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/boundary_smoke.rs",
+      "line": 35,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/boundary_smoke.rs",
+      "line": 36,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/boundary_smoke.rs",
+      "line": 84,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/boundary_smoke.rs",
+      "line": 105,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/boundary_smoke.rs",
+      "line": 108,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/boundary_smoke.rs",
+      "line": 116,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/boundary_smoke.rs",
+      "line": 117,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/boundary_smoke.rs",
+      "line": 118,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/boundary_smoke.rs",
+      "line": 119,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/boundary_smoke.rs",
+      "line": 120,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/boundary_smoke.rs",
+      "line": 168,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/boundary_smoke.rs",
+      "line": 205,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/boundary_smoke.rs",
+      "line": 213,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/boundary_smoke.rs",
+      "line": 219,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/boundary_smoke.rs",
+      "line": 239,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/team_sessions.rs",
+      "line": 571,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_output_protocol_smoke.rs",
+      "line": 27,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_output_protocol_smoke.rs",
+      "line": 35,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_output_protocol_smoke.rs",
+      "line": 47,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_output_protocol_smoke.rs",
+      "line": 62,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/team_auth.rs",
+      "line": 430,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/team_auth.rs",
+      "line": 545,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-acp/tests/acp_sdk_contract_smoke.rs",
+      "line": 110,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_output_boundary_smoke.rs",
+      "line": 8,
+      "mapping_id": "C31",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_output_boundary_smoke.rs",
+      "line": 49,
+      "mapping_id": "C31",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/mobile_profile_bootstrap.rs",
+      "line": 14,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/operator_views_snapshot.rs",
+      "line": 272,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/operator_views_snapshot.rs",
+      "line": 355,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_launch_policy_smoke.rs",
+      "line": 19,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_launch_policy_smoke.rs",
+      "line": 20,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_launch_policy_smoke.rs",
+      "line": 21,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_launch_policy_smoke.rs",
+      "line": 22,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_launch_policy_smoke.rs",
+      "line": 23,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/operator_effects_grpc_smoke.rs",
+      "line": 190,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/tools/native_input_schema.rs",
+      "line": 71,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/mobile_lifecycle_smoke.rs",
+      "line": 17,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/support/zenkb_product.rs",
+      "line": 171,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/m6_security_closure.rs",
+      "line": 248,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/m6_security_closure.rs",
+      "line": 263,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_input_capture_smoke.rs",
+      "line": 14,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/sqlite_runtime_event_store_smoke.rs",
+      "line": 99,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_help_snapshot.rs",
+      "line": 95,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_help_snapshot.rs",
+      "line": 98,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_help_snapshot.rs",
+      "line": 100,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_help_snapshot.rs",
+      "line": 103,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_help_snapshot.rs",
+      "line": 107,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_help_snapshot.rs",
+      "line": 111,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_help_snapshot.rs",
+      "line": 113,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_help_snapshot.rs",
+      "line": 116,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_help_snapshot.rs",
+      "line": 120,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_help_snapshot.rs",
+      "line": 124,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_help_snapshot.rs",
+      "line": 126,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_help_snapshot.rs",
+      "line": 129,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_help_snapshot.rs",
+      "line": 133,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_help_snapshot.rs",
+      "line": 137,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_help_snapshot.rs",
+      "line": 148,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_help_snapshot.rs",
+      "line": 187,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_empty_turn_request_smoke.rs",
+      "line": 38,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_empty_turn_request_smoke.rs",
+      "line": 42,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/support/document_product.rs",
+      "line": 53,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/support/document_product.rs",
+      "line": 55,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/support/document_product.rs",
+      "line": 56,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/support/document_product.rs",
+      "line": 105,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/support/document_product.rs",
+      "line": 167,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/support/document_product.rs",
+      "line": 182,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/mobile_common/mod.rs",
+      "line": 28,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/mobile_common/mod.rs",
+      "line": 30,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/mobile_common/mod.rs",
+      "line": 32,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/mobile_common/mod.rs",
+      "line": 34,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/mobile_common/mod.rs",
+      "line": 36,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/mobile_common/mod.rs",
+      "line": 293,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_doctor_smoke.rs",
+      "line": 638,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/zenkb_http_smoke.rs",
+      "line": 477,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/zenkb_http_smoke.rs",
+      "line": 479,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_dispatch_boundary_smoke.rs",
+      "line": 7,
+      "mapping_id": "C10",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_dispatch_boundary_smoke.rs",
+      "line": 42,
+      "mapping_id": "C10",
+      "test_function": "dispatch_sources_do_not_call_format_helpers_directly",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_dispatch_boundary_smoke.rs",
+      "line": 80,
+      "mapping_id": "C10",
+      "test_function": "output_sources_do_not_initiate_client_rpc",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_dispatch_boundary_smoke.rs",
+      "line": 106,
+      "mapping_id": "C12",
+      "test_function": "m2_root_responsibilities_match_fixture",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_dispatch_boundary_smoke.rs",
+      "line": 114,
+      "mapping_id": "C12",
+      "test_function": "m2_root_responsibilities_match_fixture",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_dispatch_boundary_smoke.rs",
+      "line": 163,
+      "mapping_id": "C11",
+      "test_function": "only_root_input_capture_may_probe_terminal_or_read_stdin",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_dispatch_boundary_smoke.rs",
+      "line": 164,
+      "mapping_id": "C11",
+      "test_function": "only_root_input_capture_may_probe_terminal_or_read_stdin",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_default_entry_smoke.rs",
+      "line": 3,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_default_entry_smoke.rs",
+      "line": 4,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_default_entry_smoke.rs",
+      "line": 5,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_default_entry_smoke.rs",
+      "line": 6,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/grpc_smoke.rs",
+      "line": 656,
+      "mapping_id": "C22",
+      "test_function": "mcp_registry_apply_maps_redacted_cas_conflict",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/grpc_smoke.rs",
+      "line": 1743,
+      "mapping_id": "C21",
+      "test_function": "grpc_skill_preview_is_mapping_only",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/grpc_smoke.rs",
+      "line": 1877,
+      "mapping_id": "C21",
+      "test_function": "grpc_skill_daily_plan_is_mapping_only",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/grpc_smoke.rs",
+      "line": 1970,
+      "mapping_id": "C21",
+      "test_function": "grpc_skill_recommendation_is_mapping_only",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/grpc_smoke.rs",
+      "line": 2189,
+      "mapping_id": "C21",
+      "test_function": "grpc_unified_ingress_is_transport_mapping_only",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/grpc_smoke.rs",
+      "line": 2673,
+      "mapping_id": "C22",
+      "test_function": "grpc_feishu_transport_check_does_not_construct_scripted_transport_inline",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/grpc_smoke.rs",
+      "line": 9129,
+      "mapping_id": "C22",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/grpc_smoke.rs",
+      "line": 9242,
+      "mapping_id": "C22",
+      "test_function": "feishu_transport_check_uses_registry_transport",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/grpc_smoke.rs",
+      "line": 9348,
+      "mapping_id": "C22",
+      "test_function": "grpc_skill_authoring_mapping_does_not_recompute_business_decisions",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/grpc_smoke.rs",
+      "line": 9600,
+      "mapping_id": "C20",
+      "test_function": "v0231_s1_grpc_modules_stay_under_line_ceiling",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/grpc_smoke.rs",
+      "line": 9615,
+      "mapping_id": "C20",
+      "test_function": "v0231_s1_grpc_modules_stay_under_line_ceiling",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/zenkb_fetch_smoke.rs",
+      "line": 239,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_contract_baseline.rs",
+      "line": 129,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_contract_baseline.rs",
+      "line": 139,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_contract_baseline.rs",
+      "line": 151,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_contract_baseline.rs",
+      "line": 165,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_contract_baseline.rs",
+      "line": 179,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_contract_baseline.rs",
+      "line": 204,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_contract_baseline.rs",
+      "line": 243,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_contract_baseline.rs",
+      "line": 247,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_contract_baseline.rs",
+      "line": 249,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_contract_baseline.rs",
+      "line": 284,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_contract_baseline.rs",
+      "line": 321,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_contract_baseline.rs",
+      "line": 421,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_contract_baseline.rs",
+      "line": 583,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_contract_baseline.rs",
+      "line": 606,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_contract_baseline.rs",
+      "line": 613,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_contract_baseline.rs",
+      "line": 627,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_contract_baseline.rs",
+      "line": 633,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_contract_baseline.rs",
+      "line": 646,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/tests/feishu_callback_http_smoke.rs",
+      "line": 388,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_completion_migration_smoke.rs",
+      "line": 54,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_completions_smoke.rs",
+      "line": 236,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_completions_smoke.rs",
+      "line": 247,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/diagnostics_provider_error_safety.rs",
+      "line": 176,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/diagnostics_provider_error_safety.rs",
+      "line": 298,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/dependency_boundary_smoke.rs",
+      "line": 7,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/dependency_boundary_smoke.rs",
+      "line": 84,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/dependency_boundary_smoke.rs",
+      "line": 90,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/dependency_boundary_smoke.rs",
+      "line": 123,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/dependency_boundary_smoke.rs",
+      "line": 131,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/dependency_boundary_smoke.rs",
+      "line": 163,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/dependency_boundary_smoke.rs",
+      "line": 190,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/policy/toml_risk_policy.rs",
+      "line": 47,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/zenkb_config_smoke.rs",
+      "line": 12,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_chat_plain_smoke.rs",
+      "line": 25,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_chat_plain_smoke.rs",
+      "line": 26,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_chat_plain_smoke.rs",
+      "line": 27,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_chat_plain_smoke.rs",
+      "line": 37,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/sqlite_context_evidence_compat_smoke.rs",
+      "line": 19,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/sqlite/team_schema.rs",
+      "line": 133,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-service/src/zenkb_credential_tests.rs",
+      "line": 10,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-service/src/zenkb_credential_tests.rs",
+      "line": 99,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_chat_ask_mode_matrix.rs",
+      "line": 61,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/policy/static_personal_policy.rs",
+      "line": 126,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_canonical_execution_source_contract.rs",
+      "line": 12,
+      "mapping_id": "C13",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0223_query_quality.rs",
+      "line": 18,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/src/team_web_tests.rs",
+      "line": 117,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-service/src/team_web.rs",
+      "line": 20,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-service/src/team_web.rs",
+      "line": 29,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-service/src/team_web.rs",
+      "line": 38,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_ask_pipe_smoke.rs",
+      "line": 67,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_ask_pipe_smoke.rs",
+      "line": 69,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/chat_preview_snapshot.rs",
+      "line": 414,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/chat_preview_snapshot.rs",
+      "line": 429,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/chat_preview_snapshot.rs",
+      "line": 441,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-tui-app/tests/chat_preview_snapshot.rs",
+      "line": 462,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_ask_each_line_smoke.rs",
+      "line": 160,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_ask_each_line_smoke.rs",
+      "line": 161,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/sqlite/team_audit.rs",
+      "line": 11,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/sqlite/team_audit.rs",
+      "line": 14,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-cli/tests/cli_args_smoke.rs",
+      "line": 93,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-service/src/team_management_tests.rs",
+      "line": 266,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m2_docker_live.rs",
+      "line": 104,
+      "mapping_id": "C32",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m2_docker_live.rs",
+      "line": 2773,
+      "mapping_id": "C32",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0222_document_store.rs",
+      "line": 15,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0222_document_store.rs",
+      "line": 214,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0222_document_store.rs",
+      "line": 221,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0222_document_store.rs",
+      "line": 268,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0222_document_store.rs",
+      "line": 273,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/mobile_access/sqlite.rs",
+      "line": 93,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/mobile_access/sqlite.rs",
+      "line": 101,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/mobile_access/sqlite.rs",
+      "line": 108,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/mobile_access/sqlite.rs",
+      "line": 114,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/mcp_config.rs",
+      "line": 180,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/mcp_config.rs",
+      "line": 484,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m2_docker_control_contract.rs",
+      "line": 234,
+      "mapping_id": "C32",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m2_docker_control_contract.rs",
+      "line": 441,
+      "mapping_id": "C32",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m2_docker_control_contract.rs",
+      "line": 463,
+      "mapping_id": "C32",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m2_docker_control_contract.rs",
+      "line": 464,
+      "mapping_id": "C32",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m2_docker_control_contract.rs",
+      "line": 524,
+      "mapping_id": "C32",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m2_docker_control_contract.rs",
+      "line": 539,
+      "mapping_id": "C32",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/tool_registry_smoke.rs",
+      "line": 115,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/tool_registry_smoke.rs",
+      "line": 130,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/tool_registry_smoke.rs",
+      "line": 155,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/tool_registry_smoke.rs",
+      "line": 171,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/tool_registry_smoke.rs",
+      "line": 195,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/managed_runtime.rs",
+      "line": 443,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/managed_runtime.rs",
+      "line": 480,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/managed_runtime.rs",
+      "line": 587,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/managed_runtime.rs",
+      "line": 650,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-service/src/repository.rs",
+      "line": 54,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/team_risk_policy.rs",
+      "line": 9,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0220_native_input_contract.rs",
+      "line": 58,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0220_native_input_contract.rs",
+      "line": 114,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/zenkb_http.rs",
+      "line": 198,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/sqlite/approval_migration/tests.rs",
+      "line": 15,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/knowledge/zenkb/transport.rs",
+      "line": 334,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-service/src/grpc/ingress_skill_mappers.rs",
+      "line": 1212,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0220_filesystem_safety.rs",
+      "line": 50,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0220_filesystem_safety.rs",
+      "line": 104,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0220_filesystem_safety.rs",
+      "line": 208,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0220_filesystem_read.rs",
+      "line": 13,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0220_filesystem_read.rs",
+      "line": 139,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/knowledge/zenkb/config.rs",
+      "line": 262,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-service/src/config.rs",
+      "line": 1044,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-service/src/config.rs",
+      "line": 1045,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-service/src/config.rs",
+      "line": 1060,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-service/src/config.rs",
+      "line": 2325,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m6_atomic_scope_admission.rs",
+      "line": 772,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m6_atomic_scope_admission.rs",
+      "line": 839,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/sandbox/docker.rs",
+      "line": 1928,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+      "line": 8,
+      "mapping_id": "C07",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+      "line": 120,
+      "mapping_id": "C07",
+      "test_function": "stale_owner_and_anchor_are_rejected",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+      "line": 126,
+      "mapping_id": "C07",
+      "test_function": "stale_owner_and_anchor_are_rejected",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+      "line": 130,
+      "mapping_id": "C07",
+      "test_function": "stale_owner_and_anchor_are_rejected",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+      "line": 137,
+      "mapping_id": "C07",
+      "test_function": "duplicate_unknown_field_and_cardinality_drift_are_rejected",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+      "line": 142,
+      "mapping_id": "C07",
+      "test_function": "duplicate_unknown_field_and_cardinality_drift_are_rejected",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+      "line": 144,
+      "mapping_id": "C07",
+      "test_function": "duplicate_unknown_field_and_cardinality_drift_are_rejected",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+      "line": 148,
+      "mapping_id": "C07",
+      "test_function": "duplicate_unknown_field_and_cardinality_drift_are_rejected",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+      "line": 150,
+      "mapping_id": "C07",
+      "test_function": "duplicate_unknown_field_and_cardinality_drift_are_rejected",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+      "line": 151,
+      "mapping_id": "C07",
+      "test_function": "duplicate_unknown_field_and_cardinality_drift_are_rejected",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+      "line": 153,
+      "mapping_id": "C07",
+      "test_function": "duplicate_unknown_field_and_cardinality_drift_are_rejected",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+      "line": 163,
+      "mapping_id": "C07",
+      "test_function": "third_constructor_beside_two_registered_calls_is_rejected",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+      "line": 166,
+      "mapping_id": "C07",
+      "test_function": "third_constructor_beside_two_registered_calls_is_rejected",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+      "line": 175,
+      "mapping_id": "C07",
+      "test_function": "historical_route_ids_remain_bound_to_frozen_operation_kinds",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+      "line": 201,
+      "mapping_id": "C07",
+      "test_function": "historical_route_ids_remain_bound_to_frozen_operation_kinds",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+      "line": 230,
+      "mapping_id": "C07",
+      "test_function": "repository_process_sources_match_the_closed_allowlist",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+      "line": 234,
+      "mapping_id": "C07",
+      "test_function": "repository_process_sources_match_the_closed_allowlist",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 73,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 82,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 154,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 230,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 291,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 323,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 507,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 557,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 574,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 586,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 764,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 819,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 847,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 1128,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 1982,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 3355,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 3527,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 3770,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 3796,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 3842,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 3866,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 3895,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 3927,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 3945,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 3961,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 3978,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-proto/tests/proto_smoke.rs",
+      "line": 4049,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/sqlite_skill_effectiveness_feedback_store_smoke.rs",
+      "line": 71,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 14,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 96,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 97,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 100,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 117,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 127,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 128,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 129,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 132,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 133,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 134,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 135,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 145,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 148,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 149,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 151,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 156,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 173,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 180,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 538,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 569,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 584,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "line": 589,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/knowledge/config.rs",
+      "line": 267,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/support/document_bundle.rs",
+      "line": 5,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m5_fixed_process_disposition.rs",
+      "line": 124,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m5_fixed_process_disposition.rs",
+      "line": 125,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m3_approval_migration.rs",
+      "line": 16,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m2_docker_seam_contract.rs",
+      "line": 325,
+      "mapping_id": "C32",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-presentation/tests/v0_18_4_m3_security_closure.rs",
+      "line": 87,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-presentation/tests/v0_18_4_m3_security_closure.rs",
+      "line": 95,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-channeld/tests/channeld_registry_smoke.rs",
+      "line": 30,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m2_docker_snapshot_contract.rs",
+      "line": 470,
+      "mapping_id": "C32",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-presentation/tests/unknown_projection_smoke.rs",
+      "line": 2,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-presentation/tests/unknown_projection_smoke.rs",
+      "line": 31,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-presentation/tests/unknown_projection_smoke.rs",
+      "line": 33,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-presentation/tests/unknown_projection_smoke.rs",
+      "line": 47,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-presentation/tests/unknown_projection_smoke.rs",
+      "line": 54,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/extensions/remote_registry_catalog.rs",
+      "line": 128,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/extensions/remote_registry_catalog.rs",
+      "line": 132,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/extensions/remote_registry_catalog.rs",
+      "line": 139,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/extensions/remote_registry_catalog.rs",
+      "line": 142,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/extensions/remote_registry_catalog.rs",
+      "line": 146,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/extensions/remote_registry_catalog.rs",
+      "line": 166,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/extensions/remote_registry_catalog.rs",
+      "line": 179,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/extensions/remote_registry_catalog.rs",
+      "line": 226,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/extensions/remote_registry_catalog.rs",
+      "line": 232,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/extensions/remote_registry_catalog.rs",
+      "line": 238,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/extensions/remote_registry_catalog.rs",
+      "line": 240,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/v0222_document_security.rs",
+      "line": 14,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-channeld/tests/channeld_config_smoke.rs",
+      "line": 201,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-channeld/tests/channeld_config_smoke.rs",
+      "line": 222,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-channeld/tests/channeld_config_smoke.rs",
+      "line": 243,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-channeld/tests/channeld_config_smoke.rs",
+      "line": 263,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-channeld/tests/channeld_config_smoke.rs",
+      "line": 284,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m2_docker_prepare_contract.rs",
+      "line": 487,
+      "mapping_id": "C32",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m2_docker_prepare_contract.rs",
+      "line": 698,
+      "mapping_id": "C32",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/tests/v0200_m2_docker_prepare_contract.rs",
+      "line": 1271,
+      "mapping_id": "C32",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-channeld/tests/channeld_feishu_webhook_smoke.rs",
+      "line": 28,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-channeld/tests/channeld_client_smoke.rs",
+      "line": 57,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-channeld/tests/channeld_client_smoke.rs",
+      "line": 78,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-presentation/tests/operator_projection_smoke.rs",
+      "line": 511,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-presentation/tests/operator_projection_smoke.rs",
+      "line": 542,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/extensions/filesystem_skill_catalog.rs",
+      "line": 355,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-adapters/src/extensions/filesystem_skill_catalog.rs",
+      "line": 1051,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-channeld/tests/channeld_expansion_template_smoke.rs",
+      "line": 3,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-channeld/tests/channeld_expansion_template_smoke.rs",
+      "line": 33,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/v0200_m1_sandbox_runtime_contract.rs",
+      "line": 176,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-presentation/tests/dependency_boundary_smoke.rs",
+      "line": 10,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-presentation/tests/dependency_boundary_smoke.rs",
+      "line": 23,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-presentation/tests/dependency_boundary_smoke.rs",
+      "line": 64,
+      "mapping_id": "C30",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/v0200_m1_sandbox_plan_contract.rs",
+      "line": 645,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/v0200_m1_canonical_contract.rs",
+      "line": 23,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/v0192_m5_semantic_fold_contract.rs",
+      "line": 96,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/v0192_m5_semantic_fold_contract.rs",
+      "line": 100,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/v0192_m5_semantic_fold_contract.rs",
+      "line": 114,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/v0192_m5_semantic_fold_contract.rs",
+      "line": 118,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/v0192_m5_semantic_fold_contract.rs",
+      "line": 136,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/v0192_m5_semantic_fold_contract.rs",
+      "line": 140,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/v0192_m5_semantic_fold_contract.rs",
+      "line": 157,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/v0192_m5_semantic_fold_contract.rs",
+      "line": 161,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/v0192_m5_semantic_fold_contract.rs",
+      "line": 256,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-channel-composition/tests/channel_transport_registry_smoke.rs",
+      "line": 187,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "bins/zen-agent-channeld/src/email_poll.rs",
+      "line": 117,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "bins/zen-agent-channeld/src/config.rs",
+      "line": 208,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-presentation/src/tool.rs",
+      "line": 180,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-presentation/src/tool.rs",
+      "line": 185,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/autonomy_channel_delivery_smoke.rs",
+      "line": 83,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/autonomy_channel_delivery_smoke.rs",
+      "line": 84,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/autonomy_channel_delivery_smoke.rs",
+      "line": 85,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/autonomy_channel_delivery_smoke.rs",
+      "line": 86,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/v0192_m4_context_evidence_wire_smoke.rs",
+      "line": 112,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-presentation/src/project.rs",
+      "line": 30,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-core/tests/v0223_semantic_profile.rs",
+      "line": 7,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-core/src/local_profile.rs",
+      "line": 773,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-core/src/local_profile.rs",
+      "line": 781,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-core/src/local_profile.rs",
+      "line": 796,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-core/src/local_profile.rs",
+      "line": 827,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-core/src/local_profile.rs",
+      "line": 904,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-core/src/local_profile.rs",
+      "line": 1068,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-core/src/local_profile.rs",
+      "line": 1088,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-core/src/local_profile.rs",
+      "line": 1089,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-core/src/local_profile.rs",
+      "line": 1092,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-core/src/local_profile.rs",
+      "line": 1095,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-core/src/local_profile.rs",
+      "line": 1111,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-core/src/local_profile.rs",
+      "line": 1475,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-presentation/src/operator_skills.rs",
+      "line": 12,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/v0192_m4_context_evidence_contract.rs",
+      "line": 39,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/v0192_m4_context_evidence_contract.rs",
+      "line": 627,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-core/tests/v0200_m1_security_profile_config.rs",
+      "line": 121,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-core/tests/v0200_m1_security_profile_config.rs",
+      "line": 494,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-core/tests/v0200_m1_security_profile_config.rs",
+      "line": 534,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-core/tests/v0192_m5_semantic_fold_profile_smoke.rs",
+      "line": 21,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-core/tests/v0192_m5_semantic_fold_profile_smoke.rs",
+      "line": 34,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-core/tests/v0192_m5_semantic_fold_profile_smoke.rs",
+      "line": 38,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-core/tests/v0192_m5_semantic_fold_profile_smoke.rs",
+      "line": 42,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-core/tests/v0192_m5_semantic_fold_profile_smoke.rs",
+      "line": 46,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-core/tests/v0192_m5_semantic_fold_profile_smoke.rs",
+      "line": 78,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/skill_effectiveness_domain_smoke.rs",
+      "line": 485,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/src/mcp.rs",
+      "line": 1284,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/src/managed_runtime.rs",
+      "line": 161,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/src/managed_runtime.rs",
+      "line": 169,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/src/managed_runtime.rs",
+      "line": 217,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/src/managed_runtime.rs",
+      "line": 222,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/src/managed_runtime.rs",
+      "line": 230,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/src/semantic_fold.rs",
+      "line": 170,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/src/semantic_fold.rs",
+      "line": 171,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/src/semantic_fold.rs",
+      "line": 366,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/src/semantic_fold.rs",
+      "line": 367,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/src/semantic_fold.rs",
+      "line": 375,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/src/semantic_fold.rs",
+      "line": 379,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/src/semantic_fold.rs",
+      "line": 385,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/src/semantic_fold.rs",
+      "line": 420,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/src/semantic_fold.rs",
+      "line": 424,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/src/semantic_fold.rs",
+      "line": 450,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/src/semantic_fold.rs",
+      "line": 460,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/policy_budget_sandbox_domain_smoke.rs",
+      "line": 11,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-client/tests/v0192_m4_context_evidence_client_smoke.rs",
+      "line": 82,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-client/tests/v0192_m4_context_evidence_client_smoke.rs",
+      "line": 421,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-client/tests/tui_compat_smoke.rs",
+      "line": 91,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/src/extensions/snapshot.rs",
+      "line": 37,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/src/knowledge.rs",
+      "line": 866,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-domain/src/sandbox_plan.rs",
+      "line": 50,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-client/tests/session_list_smoke.rs",
+      "line": 26,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-client/tests/chat_session_smoke.rs",
+      "line": 220,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-ports/tests/skill_effectiveness_feedback_store_ports_smoke.rs",
+      "line": 55,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-ports/tests/session_skill_store_ports_smoke.rs",
+      "line": 114,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/knowledge_domain_smoke.rs",
+      "line": 619,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/knowledge_domain_smoke.rs",
+      "line": 648,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/managed_runtime_domain_smoke.rs",
+      "line": 238,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/managed_runtime_domain_smoke.rs",
+      "line": 239,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/managed_runtime_domain_smoke.rs",
+      "line": 255,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/managed_runtime_domain_smoke.rs",
+      "line": 282,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/managed_runtime_domain_smoke.rs",
+      "line": 295,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-domain/tests/managed_runtime_domain_smoke.rs",
+      "line": 299,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-ports/tests/semantic_renderer_port_smoke.rs",
+      "line": 48,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-ports/tests/runtime_resolver_ports_smoke.rs",
+      "line": 106,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-ports/tests/knowledge_ports_smoke.rs",
+      "line": 306,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-ports/tests/knowledge_ports_smoke.rs",
+      "line": 343,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-ports/tests/knowledge_ports_smoke.rs",
+      "line": 344,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-ports/tests/policy_budget_sandbox_ports_smoke.rs",
+      "line": 84,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-ports/tests/policy_budget_sandbox_ports_smoke.rs",
+      "line": 88,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-ports/tests/memory_ports_smoke.rs",
+      "line": 557,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/src/channel/workflow/control.rs",
+      "line": 416,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/src/channel/workflow/control.rs",
+      "line": 430,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/src/document_delivery/projection.rs",
+      "line": 9,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0223_retrieval_eval.rs",
+      "line": 41,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0223_retrieval_eval.rs",
+      "line": 42,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0223_retrieval_eval.rs",
+      "line": 72,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0223_retrieval_eval.rs",
+      "line": 76,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0223_retrieval_eval.rs",
+      "line": 80,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0223_retrieval_eval.rs",
+      "line": 84,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0223_retrieval_eval.rs",
+      "line": 111,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0223_retrieval_eval.rs",
+      "line": 140,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/src/session/workflow/semantic_fold/coordinator.rs",
+      "line": 121,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/src/session/workflow/semantic_fold/coordinator.rs",
+      "line": 128,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/src/session/workflow/semantic_fold/coordinator.rs",
+      "line": 134,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/src/session/workflow/semantic_fold/coordinator.rs",
+      "line": 138,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/src/mobile_access/output_presets.rs",
+      "line": 113,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/src/mobile_access/output_presets.rs",
+      "line": 167,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0201_memory_recall_quality.rs",
+      "line": 42,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0201_memory_recall_quality.rs",
+      "line": 123,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0201_memory_recall_quality.rs",
+      "line": 149,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0201_memory_recall_quality.rs",
+      "line": 188,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0201_memory_recall_quality.rs",
+      "line": 191,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0200_m6_scoped_approval_handoff.rs",
+      "line": 4,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0200_m6_process_product_handoff.rs",
+      "line": 6,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0200_m6_process_product_handoff.rs",
+      "line": 39,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0200_m6_process_product_handoff.rs",
+      "line": 47,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0200_m6_process_product_handoff.rs",
+      "line": 61,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0200_m6_process_product_handoff.rs",
+      "line": 85,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0200_m6_docker_output_handoff.rs",
+      "line": 3,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0200_m6_docker_output_handoff.rs",
+      "line": 14,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0200_m6_docker_output_handoff.rs",
+      "line": 20,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0200_m5_shell_routing.rs",
+      "line": 46,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0200_m5_shell_routing.rs",
+      "line": 57,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0200_m5_process_bridge.rs",
+      "line": 75,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0200_m5_process_bridge.rs",
+      "line": 77,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0200_m5_process_bridge.rs",
+      "line": 110,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0200_m5_mcp_session_routing.rs",
+      "line": 176,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0200_m5_mcp_session_routing.rs",
+      "line": 177,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0200_m5_mcp_session_routing.rs",
+      "line": 184,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0200_m5_extension_routing.rs",
+      "line": 10,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0200_m5_extension_routing.rs",
+      "line": 22,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m6_runtime_defaults_smoke.rs",
+      "line": 37,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m6_runtime_defaults_smoke.rs",
+      "line": 41,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m6_integrated_qualification_smoke.rs",
+      "line": 116,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_runtime_smoke.rs",
+      "line": 397,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_runtime_smoke.rs",
+      "line": 401,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_runtime_smoke.rs",
+      "line": 412,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_runtime_smoke.rs",
+      "line": 413,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_preflight_smoke.rs",
+      "line": 50,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_preflight_smoke.rs",
+      "line": 54,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_fold_characterization_smoke.rs",
+      "line": 68,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_fold_characterization_smoke.rs",
+      "line": 130,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_fold_characterization_smoke.rs",
+      "line": 165,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_fold_characterization_smoke.rs",
+      "line": 195,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_fold_characterization_smoke.rs",
+      "line": 196,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_fold_characterization_smoke.rs",
+      "line": 197,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_fault_safety_smoke.rs",
+      "line": 54,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_fault_safety_smoke.rs",
+      "line": 64,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_fact_projection_smoke.rs",
+      "line": 25,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_evidence_smoke.rs",
+      "line": 100,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_config_smoke.rs",
+      "line": 11,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_config_smoke.rs",
+      "line": 12,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_config_smoke.rs",
+      "line": 22,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_config_smoke.rs",
+      "line": 23,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_config_smoke.rs",
+      "line": 38,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m5_semantic_config_smoke.rs",
+      "line": 39,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m4_context_evidence_snapshot_smoke.rs",
+      "line": 19,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m4_context_evidence_characterization_smoke.rs",
+      "line": 18,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m4_context_evidence_characterization_smoke.rs",
+      "line": 174,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/src/memory/semantic/lifecycle.rs",
+      "line": 190,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/channel_ingress_smoke.rs",
+      "line": 20,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/channel_ingress_smoke.rs",
+      "line": 22,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/channel_ingress_smoke.rs",
+      "line": 24,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m3_calibration_replay.rs",
+      "line": 13,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m3_calibration_replay.rs",
+      "line": 14,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/channel_delivery_smoke.rs",
+      "line": 25,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/channel_delivery_smoke.rs",
+      "line": 32,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/channel_delivery_smoke.rs",
+      "line": 33,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/channel_delivery_smoke.rs",
+      "line": 40,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/channel_delivery_smoke.rs",
+      "line": 47,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/channel_delivery_smoke.rs",
+      "line": 56,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/channel_delivery_smoke.rs",
+      "line": 58,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/channel_delivery_smoke.rs",
+      "line": 1782,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m3_calibration_fault_safety_smoke.rs",
+      "line": 19,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m3_calibration_fault_safety_smoke.rs",
+      "line": 139,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/final_context_guard_smoke.rs",
+      "line": 76,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/src/app/services/tool/tests.rs",
+      "line": 56,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/src/app/services/tool/tests.rs",
+      "line": 239,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/src/app/services/tool/tests.rs",
+      "line": 262,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/channel_delivery_governance_smoke.rs",
+      "line": 19,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/channel_delivery_governance_smoke.rs",
+      "line": 160,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/channel_delivery_governance_smoke.rs",
+      "line": 161,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/channel_delivery_governance_smoke.rs",
+      "line": 162,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/channel_delivery_governance_smoke.rs",
+      "line": 163,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/src/mcp/catalog_projection.rs",
+      "line": 181,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/src/mcp/catalog_projection.rs",
+      "line": 209,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/src/mcp/catalog_projection.rs",
+      "line": 259,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/briefing_web_workflow.rs",
+      "line": 106,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/docs_contract_smoke.rs",
+      "line": 2,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/docs_contract_smoke.rs",
+      "line": 3,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/docs_contract_smoke.rs",
+      "line": 7,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/docs_contract_smoke.rs",
+      "line": 9,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/docs_contract_smoke.rs",
+      "line": 10,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/docs_contract_smoke.rs",
+      "line": 13,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/docs_contract_smoke.rs",
+      "line": 17,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/docs_contract_smoke.rs",
+      "line": 18,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/docs_contract_smoke.rs",
+      "line": 21,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/docs_contract_smoke.rs",
+      "line": 25,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/docs_contract_smoke.rs",
+      "line": 26,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/docs_contract_smoke.rs",
+      "line": 30,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/docs_contract_smoke.rs",
+      "line": 31,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/docs_contract_smoke.rs",
+      "line": 35,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/docs_contract_smoke.rs",
+      "line": 36,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/src/app/runtime_options.rs",
+      "line": 40,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/src/app/runtime_options.rs",
+      "line": 42,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/src/app/runtime_options.rs",
+      "line": 44,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/src/app/runtime_options.rs",
+      "line": 46,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/context_planning_promotion_smoke.rs",
+      "line": 113,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/diagnostics_runtime_smoke.rs",
+      "line": 1027,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/diagnostics_runtime_smoke.rs",
+      "line": 1038,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/diagnostics_runtime_smoke.rs",
+      "line": 1039,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/diagnostics_runtime_smoke.rs",
+      "line": 1040,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/diagnostics_runtime_smoke.rs",
+      "line": 1041,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/src/app/services/task.rs",
+      "line": 4395,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0192_m2_recall_quality_corpus.rs",
+      "line": 210,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/src/app/runtime_builder.rs",
+      "line": 184,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/src/app/runtime_builder.rs",
+      "line": 190,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/compression_recovery_smoke.rs",
+      "line": 3658,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/managed_runtime_bootstrap_workflow_smoke.rs",
+      "line": 271,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/managed_runtime_bootstrap_workflow_smoke.rs",
+      "line": 276,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/managed_runtime_bootstrap_workflow_smoke.rs",
+      "line": 280,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/knowledge_coordinator_smoke.rs",
+      "line": 954,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0191_m4_tool_loop_e2e.rs",
+      "line": 35,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/session_skill_state_smoke.rs",
+      "line": 301,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/mcp_operator_workflow_smoke.rs",
+      "line": 333,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/mcp_operator_workflow_smoke.rs",
+      "line": 970,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/mcp_operator_workflow_smoke.rs",
+      "line": 971,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/mcp_operator_workflow_smoke.rs",
+      "line": 972,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/mcp_operator_workflow_smoke.rs",
+      "line": 985,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/mcp_operator_workflow_smoke.rs",
+      "line": 990,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/mcp_operator_workflow_smoke.rs",
+      "line": 993,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/mcp_operator_workflow_smoke.rs",
+      "line": 1000,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/mcp_operator_workflow_smoke.rs",
+      "line": 1004,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/mcp_operator_workflow_smoke.rs",
+      "line": 1005,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/mcp_operator_workflow_smoke.rs",
+      "line": 1006,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/mcp_operator_workflow_smoke.rs",
+      "line": 1009,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/mcp_operator_workflow_smoke.rs",
+      "line": 1010,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/mcp_operator_workflow_smoke.rs",
+      "line": 1013,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/mcp_operator_workflow_smoke.rs",
+      "line": 1014,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/mcp_operator_workflow_smoke.rs",
+      "line": 1016,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/mcp_operator_workflow_smoke.rs",
+      "line": 1017,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/mcp_operator_workflow_smoke.rs",
+      "line": 1019,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/skill_effectiveness_feedback_smoke.rs",
+      "line": 27,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/src/app/opaque_shell_admission.rs",
+      "line": 145,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0191_m4_failure_e2e.rs",
+      "line": 70,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0191_m4_failure_e2e.rs",
+      "line": 71,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0191_m4_failure_e2e.rs",
+      "line": 82,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/session_container_live.rs",
+      "line": 214,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/session_container_live.rs",
+      "line": 232,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/session_container_live.rs",
+      "line": 335,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/session_container_live.rs",
+      "line": 379,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/src/app/services/knowledge.rs",
+      "line": 1659,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/src/app/services/knowledge.rs",
+      "line": 1670,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/support/zenkb_runtime.rs",
+      "line": 157,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/skill_daily_plan_contract_smoke.rs",
+      "line": 148,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/remote_turn_ownership.rs",
+      "line": 26,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/src/app/services/extensions.rs",
+      "line": 472,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/skill_catalog_snapshot_smoke.rs",
+      "line": 15,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/skill_catalog_snapshot_smoke.rs",
+      "line": 451,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/skill_catalog_projection_smoke.rs",
+      "line": 812,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/skill_catalog_projection_smoke.rs",
+      "line": 961,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/skill_catalog_projection_smoke.rs",
+      "line": 965,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/skill_catalog_projection_smoke.rs",
+      "line": 1157,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/skill_catalog_projection_smoke.rs",
+      "line": 1180,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/skill_catalog_projection_smoke.rs",
+      "line": 1197,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0191_m2_frontier_future_smoke.rs",
+      "line": 3,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0191_m2_frontier_future_smoke.rs",
+      "line": 11,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0191_m2_frontier_future_smoke.rs",
+      "line": 12,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/v0191_m2_frontier_future_smoke.rs",
+      "line": 13,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/scheduled_automation_recovery_smoke.rs",
+      "line": 3,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/scheduled_automation_recovery_smoke.rs",
+      "line": 4,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/scheduled_automation_recovery_smoke.rs",
+      "line": 35,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/scheduled_automation_recovery_smoke.rs",
+      "line": 36,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/scheduled_automation_recovery_smoke.rs",
+      "line": 37,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/scheduled_automation_recovery_smoke.rs",
+      "line": 38,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/scheduled_automation_recovery_smoke.rs",
+      "line": 54,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/support/v0223_semantic_live.rs",
+      "line": 82,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/support/v0223_semantic_live.rs",
+      "line": 211,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/support/v0223_semantic_live.rs",
+      "line": 591,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/reduction_replay_corpus_smoke.rs",
+      "line": 205,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/src/app/composition.rs",
+      "line": 322,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/src/app/composition.rs",
+      "line": 323,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/src/app/composition.rs",
+      "line": 709,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "production_io_or_resource_requires_review"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/single_track_approval_convergence.rs",
+      "line": 40,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 32,
+      "mapping_id": "C06",
+      "test_function": "v0134_skill_effectiveness_application_boundary_is_narrow_and_privacy_safe",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 33,
+      "mapping_id": "C06",
+      "test_function": "v0134_skill_effectiveness_application_boundary_is_narrow_and_privacy_safe",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 34,
+      "mapping_id": "C06",
+      "test_function": "v0134_skill_effectiveness_application_boundary_is_narrow_and_privacy_safe",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 69,
+      "mapping_id": "C06",
+      "test_function": "v0134_terminal_attribution_is_single_skill_and_automatic_hooks_are_best_effort",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 70,
+      "mapping_id": "C06",
+      "test_function": "v0134_terminal_attribution_is_single_skill_and_automatic_hooks_are_best_effort",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 71,
+      "mapping_id": "C06",
+      "test_function": "v0134_terminal_attribution_is_single_skill_and_automatic_hooks_are_best_effort",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 376,
+      "mapping_id": "C06",
+      "test_function": "m4_compat_layer_contains_no_business_implementation_after_closure",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 828,
+      "mapping_id": "C06",
+      "test_function": "composition_root_does_not_own_long_runtime_workflows_after_m4",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 846,
+      "mapping_id": "C06",
+      "test_function": "composition_root_does_not_own_long_runtime_workflows_after_m4",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 934,
+      "mapping_id": "C04",
+      "test_function": "m4_dependency_direction_does_not_point_back_to_facade",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 965,
+      "mapping_id": "C04",
+      "test_function": "m4_dependency_direction_does_not_point_back_to_facade",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 8532,
+      "mapping_id": "C06",
+      "test_function": "m3_operator_services_use_reader_contracts",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 8536,
+      "mapping_id": "C06",
+      "test_function": "m3_operator_services_use_reader_contracts",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 8540,
+      "mapping_id": "C06",
+      "test_function": "m3_operator_services_use_reader_contracts",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 8560,
+      "mapping_id": "C06",
+      "test_function": "m3_operator_services_use_reader_contracts",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 8579,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_8_inventory_records_deletion_targets",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 8593,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_8_legacy_facade_allowlist_is_empty_or_absent",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 8594,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_8_legacy_facade_allowlist_is_empty_or_absent",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 8597,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_8_legacy_facade_allowlist_is_empty_or_absent",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 8604,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_8_service_grpc_has_no_session_runtime_compat_calls",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 8608,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_8_service_grpc_has_no_session_runtime_compat_calls",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 8822,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_8_tests_do_not_construct_legacy_facade",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 8888,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_8_production_sources_do_not_name_session_runtime_app_service",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9085,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_6_m3_notes_record_v0_8_3_deletion_preconditions",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9099,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_6_m2_legacy_facade_allowlist_is_explicit_and_sorted",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9100,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_6_m2_legacy_facade_allowlist_is_explicit_and_sorted",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9103,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_6_m2_legacy_facade_allowlist_is_explicit_and_sorted",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9108,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_6_m2_legacy_facade_allowlist_is_explicit_and_sorted",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9114,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_6_m2_legacy_facade_test_usage_matches_allowlist",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9134,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_6_m2_legacy_facade_test_usage_matches_allowlist",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9135,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_6_m2_legacy_facade_test_usage_matches_allowlist",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9143,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_6_m2_default_test_builders_route_through_runtime_test_builder",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9152,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_6_m2_default_test_builders_route_through_runtime_test_builder",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9264,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_6_production_code_does_not_default_to_session_runtime_facade",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9285,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_6_m2_fault_injection_stores_live_in_test_support",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9314,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_6_m2_memory_learning_profile_smokes_do_not_use_default_legacy_builders",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9345,
+      "mapping_id": "C06",
+      "test_function": "v0_8_2_6_m2_memory_learning_profile_smokes_use_runtime_test_builder_fixtures",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9402,
+      "mapping_id": "C06",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9414,
+      "mapping_id": "C06",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9439,
+      "mapping_id": "C06",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9456,
+      "mapping_id": "C06",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9541,
+      "mapping_id": "C06",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9550,
+      "mapping_id": "C06",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9551,
+      "mapping_id": "C06",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9555,
+      "mapping_id": "C06",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9556,
+      "mapping_id": "C06",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9589,
+      "mapping_id": "C06",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9617,
+      "mapping_id": "C01",
+      "test_function": "channel_service_dependency_count_includes_transport_registry",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9632,
+      "mapping_id": "C06",
+      "test_function": "skill_recommendation_scorer_remains_pure_and_transport_free",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9658,
+      "mapping_id": "C06",
+      "test_function": "extensions_service_owns_catalog_backed_skill_recommendation_use_case",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9721,
+      "mapping_id": "C06",
+      "test_function": "skill_recommendation_m3_transport_is_mapping_only_and_ux_free",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9725,
+      "mapping_id": "C06",
+      "test_function": "skill_recommendation_m3_transport_is_mapping_only_and_ux_free",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9730,
+      "mapping_id": "C06",
+      "test_function": "skill_recommendation_m3_transport_is_mapping_only_and_ux_free",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9733,
+      "mapping_id": "C06",
+      "test_function": "skill_recommendation_m3_transport_is_mapping_only_and_ux_free",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9785,
+      "mapping_id": "C06",
+      "test_function": "skill_recommendation_application_source_excludes_llm_tool_session_and_feedback_dependencies",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9825,
+      "mapping_id": "C06",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9865,
+      "mapping_id": "C06",
+      "test_function": "skill_recommendation_application_path_is_bounded_and_delegating",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9869,
+      "mapping_id": "C06",
+      "test_function": "skill_recommendation_application_path_is_bounded_and_delegating",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9921,
+      "mapping_id": "C06",
+      "test_function": "v0132_m1_authoring_contract_has_no_mutation_execution_or_transport_dependencies",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9944,
+      "mapping_id": "C06",
+      "test_function": "v0132_m2_create_check_boundaries_remain_service_owned",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9949,
+      "mapping_id": "C06",
+      "test_function": "v0132_m2_create_check_boundaries_remain_service_owned",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 9970,
+      "mapping_id": "C06",
+      "test_function": "v0132_m2_create_check_boundaries_remain_service_owned",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 10153,
+      "mapping_id": "C06",
+      "test_function": "v0133_m2_transport_daily_plan_rpc_is_mapping_only",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 10187,
+      "mapping_id": "C06",
+      "test_function": "v0133_m2_client_daily_plan_api_is_typed_and_mapping_only",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 10190,
+      "mapping_id": "C06",
+      "test_function": "v0133_m2_client_daily_plan_api_is_typed_and_mapping_only",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 10232,
+      "mapping_id": "C06",
+      "test_function": "v0134_m4_typed_feedback_transport_preserves_application_ownership",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 10236,
+      "mapping_id": "C06",
+      "test_function": "v0134_m4_typed_feedback_transport_preserves_application_ownership",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 10240,
+      "mapping_id": "C06",
+      "test_function": "v0134_m4_typed_feedback_transport_preserves_application_ownership",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 10244,
+      "mapping_id": "C06",
+      "test_function": "v0134_m4_typed_feedback_transport_preserves_application_ownership",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 10300,
+      "mapping_id": "C06",
+      "test_function": "verified_feishu_text_hands_off_through_unified_ingress_once",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 10310,
+      "mapping_id": "C06",
+      "test_function": "verified_feishu_text_hands_off_through_unified_ingress_once",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 10326,
+      "mapping_id": "C06",
+      "test_function": "context_planning_preparation_owns_shared_plan_render_and_shadow_assembly",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 10328,
+      "mapping_id": "C06",
+      "test_function": "context_planning_preparation_owns_shared_plan_render_and_shadow_assembly",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 10361,
+      "mapping_id": "C03",
+      "test_function": "v0191_m2_frontier_planner_is_pure_and_not_product_wired",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 10362,
+      "mapping_id": "C03",
+      "test_function": "v0191_m2_frontier_planner_is_pure_and_not_product_wired",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 10376,
+      "mapping_id": "C03",
+      "test_function": "v0191_m2_frontier_planner_is_pure_and_not_product_wired",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 10377,
+      "mapping_id": "C03",
+      "test_function": "v0191_m2_frontier_planner_is_pure_and_not_product_wired",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 10384,
+      "mapping_id": "C03",
+      "test_function": "v0191_m3_frontier_commit_is_bounded_and_not_product_wired",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 10389,
+      "mapping_id": "C03",
+      "test_function": "v0191_m3_frontier_commit_is_bounded_and_not_product_wired",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+      "line": 10390,
+      "mapping_id": "C03",
+      "test_function": "v0191_m3_frontier_commit_is_bounded_and_not_product_wired",
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/support/v0223_qualification_report.rs",
+      "line": 26,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/support/v0223_qualification_report.rs",
+      "line": 33,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/unified_ingress_contract_smoke.rs",
+      "line": 280,
+      "mapping_id": "C34",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/support/document_registration.rs",
+      "line": 41,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/support/v0192_m5_semantic.rs",
+      "line": 244,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/support/v0192_m5_semantic.rs",
+      "line": 245,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/skill_package_management_smoke.rs",
+      "line": 283,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/support/v0223_history_eval.rs",
+      "line": 12,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/support/v0223_history_eval.rs",
+      "line": 14,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/support/document_delivery.rs",
+      "line": 12,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/support/document_delivery.rs",
+      "line": 19,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/team_governance.rs",
+      "line": 455,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/team_governance.rs",
+      "line": 480,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/team_governance.rs",
+      "line": 1707,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/tool_registry_runtime_smoke.rs",
+      "line": 81,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/tool_registry_runtime_smoke.rs",
+      "line": 92,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/tool_registry_runtime_smoke.rs",
+      "line": 119,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/tool_registry_runtime_smoke.rs",
+      "line": 139,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/tool_registry_runtime_smoke.rs",
+      "line": 942,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/tool_registry_runtime_smoke.rs",
+      "line": 1093,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/tool_turn_loop_smoke.rs",
+      "line": 16,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/tool_turn_loop_smoke.rs",
+      "line": 1421,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/tool_turn_loop_smoke.rs",
+      "line": 1467,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/tool_approval_runtime_smoke.rs",
+      "line": 633,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/tool_approval_runtime_smoke.rs",
+      "line": 688,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/tool_approval_runtime_smoke.rs",
+      "line": 730,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/tool_approval_runtime_smoke.rs",
+      "line": 781,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    },
+    {
+      "file": "crates/zen-agent-app/tests/tool_approval_runtime_smoke.rs",
+      "line": 819,
+      "mapping_id": "C35",
+      "test_function": null,
+      "context": "test_or_test_support"
+    }
+  ]
+}
