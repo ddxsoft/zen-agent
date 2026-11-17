@@ -13,7 +13,7 @@
 | Cargo / Git | 1.99.1 / 2.56.0.windows.4；`logs/t11-cargo.log`、`logs/t11-git-version.log` |
 | Rust target | 仅 x86_64-pc-windows-msvc 已安装；`logs/t11-toolchains.log` |
 | Docker | 客户端可调用；服务端 `dockerDesktopLinuxEngine` 命名管道不存在，退出 1；`logs/t11-docker.log`。live 为 BLOCKED |
-| Node / SQLite CLI | PATH 中均未找到。Team Web 与 sqlite3 CLI 场景暂为 BLOCKED；不代表 Rust SQLite 不可用 |
+| Node / SQLite CLI | T1.1 时 PATH 中均未找到。T1.4 已发现 Codex 自带 Node v24.22.1（绝对路径见 t14-cli-startup.json），内置 SQLite 3.53.4（t14-sql-readiness.log）；可用其运行 Team Web，sqlite3 CLI 仍未发现。Node SQLite 不能冒充 Rust SQLx 后端版本 |
 | 硬件采集 | 沙箱 CIM 拒绝，获准在沙箱外执行只读采集后成功，`logs/t11-host.json` |
 | metadata | `cargo metadata --locked --offline --no-deps --format-version 1` 退出 0；`logs/t11-metadata.log` 及同名 JSON |
 

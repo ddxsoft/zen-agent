@@ -1,0 +1,13 @@
+﻿{
+    "id":  "t14-sample-verification",
+    "utc":  "2026-11-17T13:36:29.0031970Z",
+    "source_commit":  "ab8cfbbcf6301395ccf8f23c445f6d6654a94c53",
+    "exit_code":  0,
+    "cli_measured":  90,
+    "cli_warmup":  15,
+    "sql_measured":  600,
+    "rust_measured":  900,
+    "history_measured":  400,
+    "history_tests_passed":  1,
+    "note":  "Fresh read of actual logs; warmups excluded from measured counts; diagnostic failures retained separately"
+}

@@ -1,0 +1,24 @@
+﻿{
+    "id":  "t14-probe-test-deps",
+    "utc":  "2026-11-17T13:12:20.2182112Z",
+    "source_commit":  "ab8cfbbcf6301395ccf8f23c445f6d6654a94c53",
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-p",
+                      "zen-agent-adapters",
+                      "--features",
+                      "local-embeddings",
+                      "--test",
+                      "sqlite_memory_runtime_smoke",
+                      "--no-run",
+                      "--target-dir",
+                      "target/v024-m0/win10-x64-rust1991/default",
+                      "-j1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  206.437,
+    "log":  "logs/t14-probe-test-deps.log"
+}

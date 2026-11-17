@@ -1,0 +1,12 @@
+﻿{
+    "id":  "t14-memory-runtimer3",
+    "utc":  "2026-11-17T13:21:04.7424135Z",
+    "source_commit":  "ab8cfbbcf6301395ccf8f23c445f6d6654a94c53",
+    "executable":  "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\m0-probes\\memory-runtime.exe",
+    "arguments":  [
+
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  365.422,
+    "log":  "logs/t14-memory-runtimer3.log"
+}

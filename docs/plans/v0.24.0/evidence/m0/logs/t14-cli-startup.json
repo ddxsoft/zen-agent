@@ -1,0 +1,13 @@
+﻿{
+    "id":  "t14-cli-startup",
+    "utc":  "2026-11-17T12:55:47.2504429Z",
+    "source_commit":  "ab8cfbbcf6301395ccf8f23c445f6d6654a94c53",
+    "executable":  "C:/Users/Hasee/AppData/Local/OpenAI/Codex/runtimes/cua_node/bfa21d187eb00b05/bin/node.exe",
+    "arguments":  [
+                      "docs/plans/v0.24.0/evidence/m0/probes/cli-startup.cjs",
+                      "target/v024-m0/win10-x64-rust1991/default/debug/zen.exe"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  7.698,
+    "log":  "logs/t14-cli-startup.log"
+}

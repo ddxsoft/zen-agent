@@ -1,0 +1,9 @@
+﻿{
+    "id":  "t14-probe-binding-validation",
+    "utc":  "2026-11-17T13:27:09.0681663Z",
+    "source_commit":  "ab8cfbbcf6301395ccf8f23c445f6d6654a94c53",
+    "test_target_metadata":  "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\default\\debug\\.fingerprint\\zen-agent-adapters-1f257ad5e574ba72\\test-integration-test-sqlite_memory_runtime_smoke.json",
+    "test_target_sha256":  "6A97798B76D44A66CD2C09E7CA8CBFAC4EF6C9C380F9EFC69EB12D4EAC5E71CC",
+    "matches_recorded_r3_arguments":  true,
+    "probe_sha256":  "469A4DA293D434358B05947534F11D3881FC9379AAD497E5323D5D78051FF963"
+}

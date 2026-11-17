@@ -1,0 +1,20 @@
+﻿{
+    "id":  "t13linuxr2-zen-agent-acp-normal",
+    "utc":  "2026-11-17T13:34:48.6648768Z",
+    "source_commit":  "ab8cfbbcf6301395ccf8f23c445f6d6654a94c53",
+    "executable":  "cargo",
+    "arguments":  [
+                      "tree",
+                      "--locked",
+                      "--offline",
+                      "-p",
+                      "zen-agent-acp",
+                      "--edges",
+                      "normal",
+                      "--target",
+                      "x86_64-unknown-linux-gnu"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.956,
+    "log":  "logs/t13linuxr2-zen-agent-acp-normal.log"
+}

@@ -1,12 +1,14 @@
 # M0-T1.3 依赖、调用链和 Port 基线
 
-基线 `dd1229c5`，环境/配方沿用 01。状态：Windows 依赖树及静态职责核查已建立，Linux 树有环境缺口；本包不调整包或接口。源码无变更。
+基线 `dd1229c5`，环境/配方沿用 01；T1.4 在 `ab8cfbbc` 补采 Linux 图。状态：Windows/Linux 依赖树及静态职责核查已建立，Linux 编译/部署仍未验证；本包不调整包或接口。产品源码无变更。
 
 ## 依赖树实际采集
 
-逐包对 client、CLI、TUI、TUI-app、ACP 运行 `cargo tree --locked --offline -p <包> --edges normal/all --target <平台>`。最终记录为 `logs/t13final-*`：27 条命令中 17 条退出 0（10 条 Windows 树、4 条 CLI/TUI test-helpers、protected-secrets、feature 反向树、源码边界检索），10 条 Linux 树退出 101，缺平台相关缓存包；不计作编译或 Linux 验收通过。每个命令均有 JSON、实际耗时、commit 和完整日志。
+逐包对 client、CLI、TUI、TUI-app、ACP 运行 `cargo tree --locked --offline -p <包> --edges normal/all --target <平台>`。T1.3 的 `logs/t13final-*` 27 条中 17 条退出 0（10 条 Windows 树、4 条 CLI/TUI test-helpers、protected-secrets、feature 反向树、源码边界检索），10 条 Linux 树因缺缓存退出 101。T1.4 补采的 `logs/t13linuxr2-*` **10 条 Linux 树均退出 0**，故上述 27 个检查点现在均有成功记录；原失败日志保留，不覆盖历史。不计作编译或 Linux 运行验收通过。每个命令均有 JSON、实际耗时、commit 和完整日志。
 
-早期 `t13-*`（沙箱索引缺失）、`t13r-*`（部分包未缓存）、`t13-online-probe` 和 `t13-bounded-online` 是诊断及重试记录，不覆盖最终结果。原联网进程长时间无进展后仅终止经 PID/命令行核实的本任务进程；限时重试成功。Windows fetch 的日志单独保留，下载成功条目不等于整条 fetch 已成功退出。
+补采过程：`t13-linux-fetch-late` 退出 0、169.519 秒，但随后 `t13linux-*` 仍缺 memoffset 0.9.1，10 条退出 101；随后限时联网 CLI all 树 `t13-linux-online-cli-all` 退出 0（3.717 秒），再离线重采五包 normal/all 全部成功。仅有 fetch 成功不足以推定所有 tree 配方缓存齐全。本次未安装 Linux Rust target。
+
+早期 `t13-*`（沙箱索引缺失）、`t13r-*`（部分包未缓存）、`t13-online-probe` 和 `t13-bounded-online` 是诊断及重试记录，不覆盖最终结果。原联网进程长时间无进展后仅终止经 PID/命令行核实的本任务进程；限时重试成功。Windows fetch 最终退出 0、耗时 510.671 秒，完整日志随 T1.4 补入；下载缓存齐备不等于编译通过。
 
 | 包 | normal / all（Windows） | 必须处理的路径 |
 |---|---|---|
@@ -22,7 +24,7 @@
 
 | 代表请求 | 链路与职责 | 后续边界 |
 |---|---|---|
-| 会话提交 | session/service.rs:245 的 facade 组装输入→app/boundaries/session.rs:69 转发 RuntimeArchitecture→PromptSubmitExecutor / prompt_execution.rs 编排→SessionService 的 sessions/tasks/runtime_events→SessionStorePort/RuntimeEventStorePort | facade/边界存在纯转发候选；执行编排、授权根、会话状态/事件事务、取消与 shutdown 不是纯转发，M2-T3 先做行为等价 |
+| 会话提交 | session/service.rs:245 的 facade 组装输入→app/boundaries/session.rs:69 转发 RuntimeArchitecture→runtime_architecture_session_delegates.rs:60 的 engine.admit_submit_from_ingress→Background 直接返回，Foreground 由 ModeAwarePromptContinuationScheduler.dispatch→prompt_execution 服务与 sessions/tasks/runtime_events 存储端口 | 生产 delegate 的 `_executor` 参数未使用，不能把旧 coordinator 或测试 PromptSubmitExecutor 当作实际生产编排；facade/边界存在纯转发候选，授权根、状态/事件事务、取消与 shutdown 保留，M2-T3 先做行为等价 |
 | 工具调用 | composition/extensions_memory_task_tool.rs:1419→ToolService 的 ToolRuntime 实现→admission_gate→container_dispatcher→ToolExecutorPort / sandbox bridge | policy、budget、审批和执行 fencing 保留；registry/catalog、输出缩减和 side-effects 回调不能按跳数删除 |
 | 按需记忆 | memory/service.rs:112→MemoryService::recall_memory_on_demand（app/services/memory.rs:218）→on_demand_recall workflow / prompt_context→MemoryStorePort；模型经 special_tools 调 MemoryRecallToolRuntime | 授权主体、scope/预算和 operator 投影有实际职责，M1-T2 先修复，M2 再拍平 |
 | 技能推荐 | extensions/service.rs:460→boundaries/extensions.rs:189→composition/extensions_memory_task_tool.rs:133→ExtensionService::recommend_skills:859→validate_recommend_skills_request / catalog / evaluate_skill_recommendations | 前层纯转发候选，服务校验/检索/排序属于领域行为；不预设整个 boundaries 目录退役 |

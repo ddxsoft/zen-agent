@@ -1,0 +1,15 @@
+﻿{
+    "id":  "t13-linux-fetch-late",
+    "utc":  "2026-11-17T13:27:41.7081259Z",
+    "source_commit":  "ab8cfbbcf6301395ccf8f23c445f6d6654a94c53",
+    "executable":  "cargo",
+    "arguments":  [
+                      "fetch",
+                      "--locked",
+                      "--target",
+                      "x86_64-unknown-linux-gnu"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  169.519,
+    "log":  "logs/t13-linux-fetch-late.log"
+}

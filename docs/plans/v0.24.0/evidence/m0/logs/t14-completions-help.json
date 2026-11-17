@@ -1,0 +1,13 @@
+﻿{
+    "id":  "t14-completions-help",
+    "utc":  "2026-11-17T12:55:46.6581810Z",
+    "source_commit":  "ab8cfbbcf6301395ccf8f23c445f6d6654a94c53",
+    "executable":  "target/v024-m0/win10-x64-rust1991/default/debug/zen.exe",
+    "arguments":  [
+                      "completions",
+                      "--help"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.532,
+    "log":  "logs/t14-completions-help.log"
+}

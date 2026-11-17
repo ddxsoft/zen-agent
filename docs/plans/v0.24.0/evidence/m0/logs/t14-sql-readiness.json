@@ -1,0 +1,13 @@
+﻿{
+    "id":  "t14-sql-readiness",
+    "utc":  "2026-11-17T12:55:55.0125206Z",
+    "source_commit":  "ab8cfbbcf6301395ccf8f23c445f6d6654a94c53",
+    "executable":  "C:/Users/Hasee/AppData/Local/OpenAI/Codex/runtimes/cua_node/bfa21d187eb00b05/bin/node.exe",
+    "arguments":  [
+                      "--disable-warning=ExperimentalWarning",
+                      "docs/plans/v0.24.0/evidence/m0/probes/sqlite-readiness.cjs"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  40.489,
+    "log":  "logs/t14-sql-readiness.log"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "t14-artifacts",
+  "utc": "2026-11-17T13:30:20.6309006Z",
+  "source_commit": "ab8cfbbcf6301395ccf8f23c445f6d6654a94c53",
+  "profile": "dev default CLI + service/local-embeddings",
+  "exit_code": 0,
+  "measurement": "Get-Item Length and SHA256; excludes PDB/dependency cache",
+  "artifacts": [
+    {
+      "path": "target/v024-m0/win10-x64-rust1991/default/debug/zen.exe",
+      "bytes": 40589312,
+      "sha256": "85A8DD5D39CF81D9839FE41C01DE49585EC4645B22870B4A588045A2FF29FCD5"
+    },
+    {
+      "path": "target/v024-m0/win10-x64-rust1991/default/debug/zen-agent-service.exe",
+      "bytes": 100925952,
+      "sha256": "2F9CB706A1378FE3EFCB7BBD9C188E64250A1850CBAA0C943E6E34DC5D9051C5"
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+﻿{
+    "id":  "t14-history-100k",
+    "utc":  "2026-11-17T12:56:35.5670685Z",
+    "source_commit":  "ab8cfbbcf6301395ccf8f23c445f6d6654a94c53",
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-p",
+                      "zen-agent-app",
+                      "--features",
+                      "local-embeddings",
+                      "--test",
+                      "v0223_retrieval_eval",
+                      "history_100k_performance_20_warmup_100_measurements",
+                      "--target-dir",
+                      "target/v024-m0/win10-x64-rust1991/default",
+                      "-j1",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  843.892,
+    "log":  "logs/t14-history-100k.log"
+}

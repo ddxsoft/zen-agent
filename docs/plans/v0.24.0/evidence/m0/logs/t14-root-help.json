@@ -1,0 +1,12 @@
+﻿{
+    "id":  "t14-root-help",
+    "utc":  "2026-11-17T12:55:43.0683422Z",
+    "source_commit":  "ab8cfbbcf6301395ccf8f23c445f6d6654a94c53",
+    "executable":  "target/v024-m0/win10-x64-rust1991/default/debug/zen.exe",
+    "arguments":  [
+                      "--help"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  2.855,
+    "log":  "logs/t14-root-help.log"
+}

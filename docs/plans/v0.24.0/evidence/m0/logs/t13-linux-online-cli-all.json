@@ -1,0 +1,19 @@
+﻿{
+    "id":  "t13-linux-online-cli-all",
+    "utc":  "2026-11-17T13:34:35.9238432Z",
+    "source_commit":  "ab8cfbbcf6301395ccf8f23c445f6d6654a94c53",
+    "executable":  "cargo",
+    "arguments":  [
+                      "tree",
+                      "--locked",
+                      "-p",
+                      "zen-agent-cli",
+                      "--edges",
+                      "all",
+                      "--target",
+                      "x86_64-unknown-linux-gnu"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  3.717,
+    "log":  "logs/t13-linux-online-cli-all.log"
+}
