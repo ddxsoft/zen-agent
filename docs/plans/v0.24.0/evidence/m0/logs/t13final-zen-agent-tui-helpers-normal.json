@@ -1,0 +1,20 @@
+﻿{
+    "id":  "t13final-zen-agent-tui-helpers-normal",
+    "utc":  "2026-11-17T12:33:28.8090098Z",
+    "source_commit":  "dd1229c5100258ad3ed2264052bd58b7db55c7d2",
+    "executable":  "cargo",
+    "arguments":  [
+                      "tree",
+                      "--locked",
+                      "--offline",
+                      "-p",
+                      "zen-agent-tui",
+                      "--features",
+                      "test-helpers",
+                      "--edges",
+                      "normal"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.836,
+    "log":  "logs/t13final-zen-agent-tui-helpers-normal.log"
+}

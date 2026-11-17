@@ -1,0 +1,20 @@
+﻿{
+    "id":  "t13-zen-agent-cli-all-x86_64-unknown-linux-gnu",
+    "utc":  "2026-11-17T11:29:30.0589736Z",
+    "source_commit":  "dd1229c5100258ad3ed2264052bd58b7db55c7d2",
+    "executable":  "cargo",
+    "arguments":  [
+                      "tree",
+                      "--locked",
+                      "--offline",
+                      "-p",
+                      "zen-agent-cli",
+                      "--edges",
+                      "all",
+                      "--target",
+                      "x86_64-unknown-linux-gnu"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  0.334,
+    "log":  "logs/t13-zen-agent-cli-all-x86_64-unknown-linux-gnu.log"
+}

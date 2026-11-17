@@ -1,0 +1,20 @@
+﻿{
+    "id":  "t13final-zen-agent-cli-helpers-all",
+    "utc":  "2026-11-17T12:33:27.3765605Z",
+    "source_commit":  "dd1229c5100258ad3ed2264052bd58b7db55c7d2",
+    "executable":  "cargo",
+    "arguments":  [
+                      "tree",
+                      "--locked",
+                      "--offline",
+                      "-p",
+                      "zen-agent-cli",
+                      "--features",
+                      "test-helpers",
+                      "--edges",
+                      "all"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  1.372,
+    "log":  "logs/t13final-zen-agent-cli-helpers-all.log"
+}

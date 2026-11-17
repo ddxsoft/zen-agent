@@ -1,0 +1,20 @@
+﻿{
+    "id":  "t13r-zen-agent-client-normal-x86_64-pc-windows-msvc",
+    "utc":  "2026-11-17T12:15:26.2731892Z",
+    "source_commit":  "dd1229c5100258ad3ed2264052bd58b7db55c7d2",
+    "executable":  "cargo",
+    "arguments":  [
+                      "tree",
+                      "--locked",
+                      "--offline",
+                      "-p",
+                      "zen-agent-client",
+                      "--edges",
+                      "normal",
+                      "--target",
+                      "x86_64-pc-windows-msvc"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  1.24,
+    "log":  "logs/t13r-zen-agent-client-normal-x86_64-pc-windows-msvc.log"
+}

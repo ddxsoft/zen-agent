@@ -1,0 +1,15 @@
+﻿{
+    "id":  "t13-fetch-windows",
+    "utc":  "2026-11-17T12:23:53.4597704Z",
+    "source_commit":  "dd1229c5100258ad3ed2264052bd58b7db55c7d2",
+    "executable":  "cargo",
+    "arguments":  [
+                      "fetch",
+                      "--locked",
+                      "--target",
+                      "x86_64-pc-windows-msvc"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  510.671,
+    "log":  "logs/t13-fetch-windows.log"
+}

@@ -1,0 +1,20 @@
+﻿{
+    "id":  "t13r-feature-inverse",
+    "utc":  "2026-11-17T12:15:45.7895932Z",
+    "source_commit":  "dd1229c5100258ad3ed2264052bd58b7db55c7d2",
+    "executable":  "cargo",
+    "arguments":  [
+                      "tree",
+                      "--locked",
+                      "--offline",
+                      "-p",
+                      "zen-agent-cli",
+                      "--edges",
+                      "features",
+                      "--invert",
+                      "zen-agent-adapters"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  0.608,
+    "log":  "logs/t13r-feature-inverse.log"
+}

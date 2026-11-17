@@ -1,0 +1,17 @@
+﻿{
+    "id":  "t13-bounded-online",
+    "utc":  "2026-11-17T11:50:55.7637190Z",
+    "source_commit":  "dd1229c5100258ad3ed2264052bd58b7db55c7d2",
+    "executable":  "cargo",
+    "arguments":  [
+                      "tree",
+                      "--locked",
+                      "-p",
+                      "zen-agent-client",
+                      "--edges",
+                      "normal"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.864,
+    "log":  "logs/t13-bounded-online.log"
+}

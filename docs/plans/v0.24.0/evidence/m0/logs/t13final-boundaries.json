@@ -1,0 +1,18 @@
+﻿{
+    "id":  "t13final-boundaries",
+    "utc":  "2026-11-17T12:33:32.6048612Z",
+    "source_commit":  "dd1229c5100258ad3ed2264052bd58b7db55c7d2",
+    "executable":  "rg",
+    "arguments":  [
+                      "-n",
+                      "Profile|ProtectedSecretBackend|SemanticMemoryIndex|with_memory|memory_store|semantic_index|submit_prompt|execute_tool|recall_memory",
+                      "bins/zen-agent-cli/src/doctor.rs",
+                      "crates/zen-agent-client/src",
+                      "crates/zen-agent-app/src/app/runtime_builder.rs",
+                      "crates/zen-agent-app/src/app/composition.rs",
+                      "crates/zen-agent-ports/src/memory_store.rs"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.042,
+    "log":  "logs/t13final-boundaries.log"
+}
