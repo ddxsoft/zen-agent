@@ -1,343 +1,325 @@
 # `zen-agent` 整体框架设计与功能模块架构审评报告
 
-**审评日期**：2026-11-17  
-**审评范围**：`zen-agent` 全工作区（20 个 Cargo 成员包：13 个 `crates/*`、7 个 `bins/*`）  
-**审评重点**：整体分层架构质量、是否存在过度设计与过度实现（Over-Engineering）、跨模块功能重复与职责重叠、收敛与重构路线图
+**审评及修订日期**：2026-11-17
+
+**代码基线**：`f8e51cc4`，源码行号均相对于该基线；后续代码调整可能使行号变化。
+
+**审评范围**：全工作区20个 Cargo 成员包（13个 `crates/*`、7个 `bins/*`）。
+
+**审评重点**：分层与装配成本、功能接线、跨模块重复、兼容与安全边界，以及可验证的收敛顺序。
+
+**方法与限制**：静态阅读源码、追踪生产调用及对照部署/发布契约；本次未运行构建、测试、性能基准或真实 Docker 场景。下文区分已核实事实、待运行验证的风险和候选重构方案，不把代码规模直接等同于过度设计。
 
 ---
 
-## 📋 执行摘要
+## 执行摘要
 
-**核心结论：`zen-agent` 存在严重的过度设计（Over-Engineering）、仪式性抽象膨胀（Ceremonial Abstraction Bloat）以及跨版本的“地质沉积式”功能重叠。**
+**核心结论：项目存在可确认的多层透传、装配重复、源码布局测试耦合，以及部分功能未接通或能力不足；但现有证据不足以把所有多轨机制、安全设施和兼容代码统一判为过度设计。** 优先解决用户可感知的正确性问题，再逐项收敛没有独立职责的抽象。
 
-作为一个以**单机本地 SQLite + Loopback 守护进程**为核心运行形态的个人/小团队 Agent 系统，项目当前膨胀到了 **20 个 Workspace 包（13 个 Crate + 7 个 Binary）、1,095 个源码文件（约 35.8 万行生产代码）、895 个测试文件（约 31.6 万行测试代码，总计 ~67.4 万行 Rust/Proto 代码）以及 2,035 份 Markdown 设计/计划文档**。由于生成的异步状态机与 Clap AST 过于庞大，服务端 `bins/zen-agent-service/src/main.rs:61-70` 与 CLI `bins/zen-agent-cli/src/entry.rs:44-51, 120-127` 甚至必须手动派生 **16 MiB 栈空间的线程**才能避免启动即栈溢出（Stack Overflow）。
+运行形态同时覆盖个人本地服务与10–20人团队的单机节点。团队部署采用 **SQLite WAL + Loopback + Nginx HTTPS反代**，见 `packaging/team/README.md:3,15`；单进程、环回监听不意味着只有一个用户，也不能据此否定RBAC、配额及审计的需求。
 
-造成这一现象的根本原因并非业务复杂度本身，而是 **`v0.1` 至 `v0.23` 共 20+ 个小版本、上百个 Milestone（M1–M6）的演进过程中，每次迭代都通过新增概念、新增表、新增 Trait、新增 Shadow/Canary 门禁和适配层来“包裹”旧实现，却几乎从不彻底删除和合并旧机制**；同时，重达 10,421 行的架构源码字符串断言测试 `crates/zen-agent-app/tests/runtime_architecture_smoke.rs` 反向锁死了重构过程中的临时脚手架。
+源码目录约35.8万非空行，其中包含注释和内嵌测试，不能直接称为纯生产逻辑。服务端与CLI确实设置了16MiB线程栈，但服务端注释仅明确Windows debug下的 `serve` future超出默认主栈；CLI还存在独立的Clap解析线程。拍平app能否降低栈需求、减少多少编译时间，均需分别测量，不能预先承诺。
+
+`runtime_architecture_smoke.rs` 对源码字符串、文件归属和固定依赖数量的断言，确实增加了重构成本。但当前快照无法证明作者动机或整个历史演进的唯一根因。对仍服务于文档交付的 `filesystem_broker`、承担安装/升级/授权退役的 `approval_migration`，以及不同故障域的保护状态，应保留其职责，不能按文件大小或旧版本命名整块删除。
 
 ---
 
-## 📊 一、整体框架画像与五维架构评分
+## 一、整体框架画像与审评口径
 
-### 1.1 工作区规模分布（生产代码 vs 测试代码）
+### 1.1 工作区规模分布
 
-| 包名 (Crate / Bin) | 生产源码文件 | 生产代码行数 | 测试文件 | 测试代码行数 | 架构定位与主要问题 |
+采用统一的目录统计口径：通过 `rg --files --hidden --no-ignore crates bins -g '*.rs' -g '*.proto'` 枚举文件；包根目录下 `src/`、`proto/` 归为源码，`tests/` 归为外部测试。行数统计非空行，包含注释。`src/` 中的 `#[cfg(test)]`、测试子模块仍计入源码；包根的 `build.rs` 不在本表内。文件数和行数反映维护规模，不是业务复杂度、测试覆盖率或运行时开销的直接指标。
+
+| 包名 | 源码文件 | 源码非空行 | 外部测试文件 | 外部测试非空行 | 主要观察 |
 |---|---:|---:|---:|---:|---|
-| `crates/zen-agent-app` | 377 | 141,811 | 273 | 123,581 | **超级巨石 Crate（占生产代码 40%）**，内部叠床架屋达 6 层转发 |
-| `crates/zen-agent-adapters` | 224 | 81,016 | 184 | 64,205 | 单体适配器包，`sqlite/` 目录独占 84 个文件（3.6 万行） |
-| `crates/zen-agent-domain` | 83 | 36,445 | 77 | 20,969 | 领域模型层，混入大量 Wire 投影、版本化策略与精细状态枚举 |
-| `bins/zen-agent-service` | 40 | 22,126 | 63 | 33,212 | 守护进程入口，仅 gRPC DTO 映射就占 ~1.1 万行 |
-| `bins/zen-agent-cli` | 107 | 17,697 | 123 | 16,332 | CLI 客户端，含 31 个未展开 `$d` 的空壳脚本生成文件 |
-| `crates/zen-agent-client` | 36 | 16,946 | 18 | 4,733 | 客户端 SDK，`mapping.rs` (173KB) + `snapshots.rs` (133KB) 占 70% |
-| `crates/zen-agent-tui-app` | 59 | 13,980 | 56 | 16,616 | Ratatui 终端界面实现，含单文件 3,544 行的 `reducer.rs` |
-| `crates/zen-agent-ports` | 86 | 7,427 | 50 | 10,500 | 定义了 **126 个 `pub trait`**（含 79 个细粒度 `*StorePort`） |
-| `bins/zen-agent-acp` | 22 | 5,422 | 59 | 10,687 | Agent Client Protocol 适配进程 |
-| `crates/zen-agent-proto` | 2 | 4,493 | 1 | 3,977 | 单一 `control_plane.proto` 定义 **209 个 RPC、612 个 Message** |
-| `crates/zen-agent-presentation` | 14 | 3,601 | 7 | 1,740 | CLI/TUI 二次视图投影层 |
-| `crates/zen-agent-core` | 7 | 1,681 | 10 | 1,401 | 名义上的 Core，实则 84% 是 `local_profile.rs` 配置解析 |
-| `crates/zen-agent-llm-bridge` | 9 | 1,411 | 20 | 2,658 | `taiyi-llm-*` 到 `ChatModelPort` 的桥接层 |
-| `bins/zen-agent-channeld` | 9 | 1,027 | 7 | 1,051 | **空壳守护进程**：`serve` 启动后仅等待 `ctrl_c()`，未启动任何监听或轮询 |
-| `crates/zen-agent-http` | 11 | 1,010 | 13 | 2,457 | Mobile HTTP 路由层，与 `service/src/team_sessions.rs` 路由冲突 |
-| `bins/zen-agent-sandbox-init` | 2 | 894 | 1 | 774 | 容器 PID 1 初始化进程，同时被作为库依赖链入 `app` 与 `adapters` |
-| `crates/zen-agent-sandbox-protocol` | 1 | 720 | 1 | 255 | 自定义容器二进制帧协议 |
-| `bins/zen-agent-document-worker` | 5 | 584 | 3 | 232 | 单一 Typst 模板渲染与 PDF/PNG 校验进程 |
-| `crates/zen-agent-channel-composition` | 2 | 188 | 1 | 213 | 仅含 1 个结构体 `ChannelTransportRegistry` 的多余包装 Crate |
-| `bins/zen-agent-tui` | 4 | 46 | 4 | 227 | `autobins = false`，无 `main.rs`，仅 23 行转发函数 |
+| `crates/zen-agent-app` | 377 | 141,811 | 243 | 111,424 | 业务与装配集中，多处透传和大型服务值得审计 |
+| `crates/zen-agent-adapters` | 217 | 80,791 | 162 | 64,006 | SQLite、文件系统、容器等适配集中 |
+| `crates/zen-agent-domain` | 83 | 36,445 | 73 | 20,864 | 模型较多，需区分领域差异与真正重复 |
+| `bins/zen-agent-service` | 40 | 22,126 | 62 | 33,003 | 服务装配、鉴权和协议映射集中 |
+| `bins/zen-agent-cli` | 107 | 17,697 | 60 | 14,034 | 命令表面较大，存在占位文件 |
+| `crates/zen-agent-client` | 36 | 16,946 | 18 | 4,733 | SDK映射较多，并存在后端依赖链 |
+| `crates/zen-agent-tui-app` | 59 | 13,980 | 52 | 16,530 | 终端状态与渲染实现 |
+| `crates/zen-agent-ports` | 86 | 7,427 | 50 | 10,500 | 接口多，主要成本需结合消费者与装配分析 |
+| `bins/zen-agent-acp` | 22 | 5,422 | 48 | 10,307 | Agent Client Protocol适配进程 |
+| `crates/zen-agent-proto` | 2 | 4,493 | 1 | 3,977 | 控制面协议包含209个RPC、612个顶层Message |
+| `crates/zen-agent-presentation` | 14 | 3,601 | 7 | 1,740 | 终端视图投影与格式化 |
+| `crates/zen-agent-core` | 7 | 1,681 | 10 | 1,401 | 主要承载配置，与名称表达的职责有偏差 |
+| `crates/zen-agent-llm-bridge` | 9 | 1,411 | 20 | 2,658 | 模型适配桥接 |
+| `bins/zen-agent-channeld` | 9 | 1,027 | 7 | 1,051 | serve入口未接通监听/轮询 |
+| `crates/zen-agent-http` | 11 | 1,010 | 13 | 2,457 | Mobile HTTP，与Team模式存在互斥表面 |
+| `bins/zen-agent-sandbox-init` | 2 | 894 | 1 | 774 | 容器初始化及共享库代码 |
+| `crates/zen-agent-sandbox-protocol` | 1 | 720 | 1 | 255 | 容器帧协议 |
+| `bins/zen-agent-document-worker` | 5 | 584 | 3 | 232 | 文档渲染与产物校验进程 |
+| `crates/zen-agent-channel-composition` | 2 | 188 | 1 | 213 | 小型装配边界，是否合并需看依赖方向 |
+| `bins/zen-agent-tui` | 4 | 46 | 4 | 227 | 小型转发库，`autobins = false` |
+| **合计** | **1,093** | **358,300** | **836** | **300,386** | 两类合计658,686非空行，不等于纯生产/纯测试逻辑量 |
 
-### 1.2 文档膨胀统计
+可在仓库根目录使用以下PowerShell片段复算表内数量；Markdown数量另以 `rg --files --hidden --no-ignore docs -g '*.md'` 为准：
 
-`docs/` 目录下共沉积了 **2,035 份 Markdown 文档**：
-- `docs/plans/`：**1,204** 份
-- `docs/operations/`：**382** 份
-- `docs/architecture/`：**321** 份
-- `docs/superpowers/`：**123** 份
-- 其他：**5** 份
-
-### 1.3 五维审评得分
-
-| 审评维度 | 评分 | 核心评价 |
-|---|---|---|
-| **1. 架构设计 (Architecture)** | **4.5 / 10** | 宏观上采用 Hexagonal（Domain → Ports → Adapters → App → Service），但微观上严重退化为**空转转发链**、**巨型上帝服务**与**跨层反向依赖** |
-| **2. 性能优化 (Performance)** | **5.0 / 10** | 热路径存在大量冗余 SQL 查询、全表扫描后内存过滤、每条记忆写入双写 FTS + `COUNT(*)`、历史回读多次重复鉴权与 SHA-256 重算、16MiB 线程栈开销 |
-| **3. 可观测性 (Observability)** | **6.5 / 10** | 事件溯源（`runtime_events`）与诊断快照极度详尽，但**可观测性本身严重过度设计**（仅上下文证据就有 50KB Wire 投影，诊断烟雾测试单文件达 298KB） |
-| **4. 可测试性 (Testability)** | **5.0 / 10** | 测试数量极其庞大（31.6 万行），但大量测试依赖 `zen-agent-app/src/lib.rs` 暴露的百余个 `*_for_test` 内部函数，且用 `fs::read_to_string` 对源码做字符串匹配，严重阻碍重构 |
-| **5. 代码质量 (Code Quality)** | **5.5 / 10** | Rust 类型安全与错误处理规范较好，但代码重复率极高（5 层 DTO 映射、5 套内存句柄缓存、4 套审批词汇表），且残留大量未完成重构桩文件与假实现 |
-
----
-
-## 🔍 二、过度设计与过度实现的五大核心症状
-
-### 2.1 单一 SQLite 实例被拆成 71 个 Store Trait 并装箱 47+ 次
-
-- **Port Trait 碎片化**：`crates/zen-agent-ports/src/` 在 86 个文件中定义了 **126 个 `pub trait`**，其中 **79 个是持久化 `*StorePort` / `*LedgerPort` / `*Reader`**：
-  - 会话技能被拆成 4 个 Store Trait（`SkillAttachmentProposalStorePort`、`SessionSkillStateStorePort`、`SessionSkillConfirmationStorePort`、`SessionSkillOperationsStorePort`）
-  - 记忆被拆成 5 个 Store Trait（`MemoryStorePort`、`MemoryEvidenceStorePort`、`MemoryFtsMaintenancePort`、`MemoryVectorIndexPort`、`MemoryDepositionStorePort`）
-  - 上下文与压缩被拆成 6 个 Store Trait（`ContextGuardStorePort` [仅 1 个方法]、`ContextProjectionStorePort`、`WorkspaceReductionPolicyStorePort`、`ReductionMetricsStorePort`、`CanaryPromotionStorePort`、`WorkspaceFrontierRuntimePolicyStorePort`）
-  - 通道被拆成 6 个 Store Trait、MCP 被拆成 6+ 个 Store Trait、学习与技能被拆成 6+ 个 Store Trait。
-- **单一实现者**：生产环境中唯一实现这些 Store 的是包裹 `sqlx::SqlitePool` 的同一个结构体 `SqliteRuntimeStateStore`（`crates/zen-agent-adapters/src/sqlite/mod.rs:105-109`），它在 84 个文件中实现了 **71 个 `*Port` Trait**，而 `crates/zen-agent-adapters/src/sqlite/schema.rs` 单文件内联了 **4,036 行（140 KB）** 的 SQL DDL 与迁移逻辑。
-- **装配爆炸**：在 `crates/zen-agent-app/src/app/runtime_builder.rs:1581-1794` 中：
-  1. `build_sqlite_runtime_architecture_with_tooling` 将同一个 `store: SqliteRuntimeStateStore` 克隆成 `Arc::new(store.clone())` **16 次**塞入 `RuntimeOptions`（其中 `TeamWorkspaceStoreBundle::from_store` 内部又将其克隆为 7 个 Trait Object 字段）。
-  2. 随后调用拥有 **24 个泛型参数**（`<S, E, T, TE, TC, AR, BJ, N, CG, P, W, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>`）和 **33 个函数参数**的 `build_runtime_architecture`，把同一个 `&store` 作为参数连续传入 **19 次**（`&store, &store, &store, ...`）。
-  3. 在 `build_runtime_architecture` 内部（`runtime_builder.rs:1978-2030`），这些引用再次被克隆并装箱为 `RuntimeDependencyHandles`（`app/composition.rs:448-496`）上的 **47 个独立 `Arc<dyn *Port>` 字段**，最后分发给 14 个 `*ServiceDeps` 结构体。
-
-### 2.2 `zen-agent-app` 内部 6 层透传（单次调用历经 10 跳与 5 层 1 行转发）
-
-在 `crates/zen-agent-app/src/`（377 个文件，141,811 行）内部，每一个业务域被同时拆散在 **6 套平行的模块层级**中：
-
-1. **顶层领域目录 `src/<domain>/`**：如 `src/session/`（19,869 行）、`src/extensions/`（9,338 行）、`src/channel/`（6,271 行）、`src/memory/`（4,421 行）、`src/task/`（3,079 行）、`src/stewardship/`（2,104 行）等。每个目录下包含 `api.rs`、`snapshot.rs`、`workflow/*.rs` 以及 `service.rs`（定义公开门面 `<Domain>AppService<'a>` 和内部 `<Domain>RuntimeBoundary` Trait）。
-2. **内部边界适配层 `src/app/boundaries/*.rs`**（9 个文件，3,897 行）：将 `<Domain>RuntimeBoundary` 实现在 `RuntimeArchitecture` 上，几乎每个方法都是 **1 行原样转发**：
-   ```rust
-   async fn list_extensions(&self) -> anyhow::Result<ExtensionsCatalogSnapshot> {
-       RuntimeArchitecture::list_extensions(self).await
-   }
-   ```
-3. **组合与固有委托层 `src/app/composition/*.rs` + `src/app/runtime_architecture_*_delegates.rs`**（10 个文件，6,467 行）：在 `RuntimeArchitecture` 上定义固有方法，再次 **1 行转发**给 `self.services.<domain>` 或 `self.coordinator`。其中 `app/runtime_architecture_learning_delegates.rs`（通过 `include!` 引入）顶着 `#[allow(dead_code)]`，包含 **28 个完全无人调用的死方法**。
-4. **运行协调器层 `src/app/coordinator.rs`**（216 行）：包裹 `Arc<RuntimeServices>`，提供 19 个 **1 行转发**方法，外加一个硬编码常量方法 `pub(crate) const fn business_command_count(&self) -> usize { 9 }`。
-5. **内部跨服务契约层 `src/app/contracts.rs`**（1,125 行，文件头 `#![allow(dead_code)]`）：定义 **36 个内部 `pub(crate) trait`**（其中 `PromptSubmitExecutor` 单个 Trait 就有 30+ 个方法）。
-6. **内部上帝服务层 `src/app/services/<domain>.rs`**：
-   - `app/services/task.rs`：**4,371 行（184.7 KB）**
-   - `app/services/extensions.rs`：**4,349 行（179.4 KB）**
-   - `app/services/prompt_context.rs`：**3,227 行（137.0 KB）**
-   - `app/services/stewardship.rs`：**2,482 行（104.5 KB）**
-   - `app/services/memory.rs`：**1,777 行（71.2 KB）**
-   - `app/services/channel.rs`：**1,662 行（64.8 KB）**
-   - `app/services/knowledge.rs`：**1,597 行（68.3 KB）**
-   - `app/services/learning.rs`：**1,594 行（63.0 KB）**
-
-**具体调用链追踪（以 `StartSession` 为例）**：
-```mermaid
-flowchart TD
-    S1["1. ControlPlaneGrpc::start_session<br/>(bins/zen-agent-service/src/grpc/session_skill_control.rs:775)"]
-    S2["2. ZenAgentApp::session()<br/>(crates/zen-agent-app/src/app/runtime.rs:66)<br/>将 &RuntimeArchitecture 同时作为 2 个 dyn Trait 传入"]
-    S3["3. SessionAppService::start_session_with_input<br/>(crates/zen-agent-app/src/session/service.rs:205)<br/>【1行转发 + dyn SessionAppRuntimeBoundary 动态分发】"]
-    S4["4. <RuntimeArchitecture as SessionAppRuntimeBoundary>::start_session_with_input<br/>(crates/zen-agent-app/src/app/boundaries/session.rs:29)<br/>【1行转发】"]
-    S5["5. RuntimeArchitecture::start_session_with_input<br/>(crates/zen-agent-app/src/app/composition/accessors_and_sessions.rs:254)<br/>【1行转发】"]
-    S6["6. RuntimeCoordinator::start_session_with_input<br/>(crates/zen-agent-app/src/app/coordinator.rs:40)<br/>【1行转发】"]
-    S7["7. SessionService::start_session_with_input<br/>(crates/zen-agent-app/src/app/services/session.rs:131)<br/>【真正执行业务逻辑 + 3次 dyn StorePort 动态分发】"]
-    S8["8. <SqliteRuntimeStateStore as SessionStorePort>::create_session<br/>(crates/zen-agent-adapters/src/sqlite/session_store.rs:149)"]
-    S1 --> S2 --> S3 --> S4 --> S5 --> S6 --> S7 --> S8
+```powershell
+$files = @(rg --files --hidden --no-ignore crates bins -g '*.rs' -g '*.proto')
+function Count-Nonblank($paths) {
+    $count = 0
+    foreach ($p in $paths) {
+        foreach ($line in [IO.File]::ReadAllLines((Join-Path (Get-Location) $p))) {
+            if ($line.Trim().Length -gt 0) { $count++ }
+        }
+    }
+    $count
+}
+$files | Group-Object { ($_ -split '[\\/]')[0..1] -join '/' } | ForEach-Object {
+    $source = @($_.Group | Where-Object { ($_ -split '[\\/]')[2] -in @('src', 'proto') })
+    $tests = @($_.Group | Where-Object { ($_ -split '[\\/]')[2] -eq 'tests' })
+    [pscustomobject]@{
+        Package = $_.Name; SourceFiles = $source.Count; SourceNonblank = (Count-Nonblank $source)
+        TestFiles = $tests.Count; TestNonblank = (Count-Nonblank $tests)
+    }
+}
 ```
 
-### 2.3 架构测试反向绑架生产代码（为了凑数字而写假逻辑）
+### 1.2 文档规模
 
-为什么 `session_runtime.rs` 删除后，上述 5 层中间迁移脚手架没有被清理？
-因为全仓最大的文件 `crates/zen-agent-app/tests/runtime_architecture_smoke.rs`（**10,421 行 / 410.7 KB**）使用 `fs::read_to_string` 读取源码文件做子串断言：
-- 强制要求 `contracts.rs`、`boundaries/*.rs`、`composition/*.rs`、`services/*.rs` 中存在特定方法签名字符串；
-- 在 `runtime_service_dependency_counts_match_m1_design`（`runtime_architecture_smoke.rs:5842`）中硬编码断言每个 Service 的 `dependency_count()` 返回值；
-- 导致 `SessionService::dependency_count()`（`app/services/session.rs:112-124`）在 `SessionServiceDeps` 已有 10 个字段的情况下，**故意漏掉 3 个字段不统计，只为了凑出测试要求的返回值 `7`**；
-- 导致 `PromptExecutionEngine`（`app/services/prompt_execution.rs`）为了维持 `dependency_count() == 0`，定义一个空的单元结构体 `PromptExecutionEngineDeps`，再通过 30+ 个方法的 `&dyn PromptSubmitExecutor` 回调 `RuntimeArchitecture`（`app/boundaries/model.rs`，1,679 行）。
+按上述Markdown枚举口径，当前 `docs/` 共 **1,548** 份Markdown：`plans/` 714份、`operations/` 382份、`architecture/` 324份、`superpowers/` 123份、其他5份。统计包含被忽略的文件，不递归跟随目录符号链接；本地新增、删除会改变结果。
 
-### 2.4 表面完备、内里空壳或硬编码的仪式性实现（Theater Implementation）
+历史证据文档多并不直接增加运行时复杂度。治理重点应是明确当前生效的设计、运维入口和归档索引，避免旧计划被误当成当前契约。
 
-1. **空壳守护进程 `bins/zen-agent-channeld`（1,027 行）**：
-   - `bins/zen-agent-channeld/src/lib.rs:23-59` 中的 `run_channeld_runtime` 在校验配置后，将状态设为 `"configured"`，然后**直接执行 `ctrl_c().await` 等待退出**——从未启动 `serve_feishu_webhook_until_shutdown`，从未调用 `run_email_poll_loop`，也从未连接 `ChanneldServiceClient`。
-   - 其 `email_poll.rs:134-179` 中的 `run_email_poll_loop` 根本没有循环（只执行一次 `poll_email_once`），而 `feishu_webhook.rs:146-154` 将时间戳硬编码为 `"2026-07-07T00:00:00Z"`。
-2. **被阉割的 `memory.recall_on_demand` 工具**：
-   - 当 LLM 调用 `memory.recall_on_demand` 时，`crates/zen-agent-app/src/memory/workflow/on_demand_recall.rs:109-173` 中的 `MemoryRecallCitationPayload` 没有 `content` 字段，且第 124–126 行显式执行 `for citation in &mut citations { citation.title.clear(); }`（甚至有单测 `on_demand_recall_projects_metadata_without_raw_content` 专门断言输出 JSON 不含标题和内容），同时系统内没有任何 `memory.read` 工具——LLM 只能拿到 UUID、分数和查询词，拿不到任何记忆文本。
-3. **67 KB 的 Hook 系统仅允许 `AuditOnly`**：
-   - 横跨 `domain/src/hook.rs`、`ports/src/hook_registry.rs`、`adapters/src/sqlite/hook_registry.rs`、`app/src/hook.rs`（共 1,636 行）实现了 5 种 `HookActionKind` 的存储与 Dry-run 投影，但 `domain/src/hook.rs:111-113` 的 `is_allowed_in_v0_6_4()` 硬编码只放行 `Self::AuditOnly`，其余全部报错 `"hook.action.execution_deferred"`。
-4. **55 KB 的 `ManagedRuntime` 硬编码桩**：
-   - `crates/zen-agent-adapters/src/managed_runtime.rs:24` 硬编码 `MANAGED_RUNTIME_PLATFORM = "test-platform"`，手动指定路径时永远返回 `process_probe_unavailable_evidence`（第 55–61 行）；而 `app/services/extensions.rs:2861` 的 `run_dependency_preparation_proposal` 硬编码返回 `"Dependency preparation run is disabled in v0.7.9-M2."`。
-5. **复制粘贴且无条件报错的本地执行器**：
-   - `crates/zen-agent-adapters/src/tools/local_skill_executable_tool_executor.rs` 与 `local_plugin_executable_tool_executor.rs`（共 424 行，98% 代码重复）的 `execute_tool`（第 209–211 行）直接返回 `Err(anyhow!("sandbox.backend_unavailable"))`。
-6. **生产代码混入专用测试 Fixture（`ConstrainedProcessDescriptor`，24.1 KB）**：
-   - `crates/zen-agent-app/src/app/constrained_process_descriptor.rs` 文档注释写明仅用于 M6 Docker 测试（只接受 `emit-alpha`、`emit-beta`），却作为一等字段挂在生产 `ToolServiceDeps` 上，并在每次工具准入（`admission_gate.rs:150, 656`）和容器分发（`container_dispatcher/process.rs:49, 134`）中参与分支判断。
-7. **45 个遗留的 1 行注释空壳文件**：
-   - `bins/zen-agent-cli/src/args/*.rs`（17 个文件）、`commands/*.rs`（11 个文件）、`dispatch/*.rs`（3 个文件）共 **31 个文件**仅含一行未展开 Shell 变量的注释：`//! $d domain clap surface.`。
-   - `crates/zen-agent-app/src/` 下有 **14 个文件**（如 `stewardship/workflow/{follow_ups,goals,watch_triggers}.rs`、`task/workflow/lifecycle.rs`、`autonomy/workflow/{decisions,delegation}.rs` 等）仅含一行 `// ... workflow will move here.`。
+### 1.3 五维定性评价
 
-### 2.5 Crate 边界错位与编译依赖传染
+本次没有统一量化评分尺度，也没有运行性能和覆盖率测量，因此采用定性评价，撤下原有精确到小数的分数。
 
-- **`zen-agent-core` 名不副实**：7 个文件共 1,681 行，其中 `local_profile.rs` 占 1,419 行（84%），其余为 72 行旧版截断函数和 4 个微型配置结构体（如 8 行的 `history_evidence_config.rs`）。`zen-agent-domain` 不依赖它，它反而依赖 `zen-agent-domain`。
-- **`zen-agent-client` 被迫编译全套后端领域层**：`zen-agent-client` 仅为了使用 `crates/zen-agent-adapters/src/mcp_oauth_token_store.rs:14-97` 中 28 行的 `KeyringProtectedSecretBackend`，开启了 `zen-agent-adapters/protected-secrets` 特性，从而将 `zen-agent-domain`（3.6 万行）、`zen-agent-ports`（7,400 行）和 `zen-agent-sandbox-protocol` 全部传染给所有客户端（`cli`、`tui`、`acp`）。
-- **`bins/zen-agent-tui`（46 行）与 `crates/zen-agent-channel-composition`（188 行）无独立存在价值**：`zen-agent-tui` 设置了 `autobins = false` 且无 `main.rs`，仅含 23 行转发函数调用 `zen_agent_tui_app::run_preview`，只因 `cli_v0_18_4_tui_retirement_contract.rs:33` 断言源码中包含 `"zen_agent_tui::launch("` 而保留至今。
+| 维度 | 已核实的观察 | 尚需验证 |
+|---|---|---|
+| 架构设计 | 层间透传与Builder装配重复；部分大型服务跨越多个能力 | 每层的独立职责、公共API兼容要求、变更耦合程度 |
+| 性能 | 存在FTS双写、计数、分页向量扫描及重复校验路径 | 实际SQL次数、数据规模、延迟分位数、CPU/内存和栈使用 |
+| 可观测性 | 事件、快照和诊断投影丰富，映射维护成本较高 | 运维使用情况、事件体积、序列化开销；文件字节数不等于每次响应大小 |
+| 可测试性 | 大量行为测试，也有绑定源码布局和固定数量的断言 | 关键场景覆盖、脆弱断言占比及移除后的行为保护 |
+| 代码质量 | 可见占位文件、重复装配和部分未接通入口 | 真正不可达代码范围；安全、兼容和隔离职责不能按重复外观删除 |
 
 ---
 
-## 🔄 三、八大重复与重叠功能模块深度拆解
+## 二、已核实的结构与实现问题
 
-### 重叠域 1：上下文压缩与折叠 —— **6 套并行机制 + 4 套独立熔断器**
+### 2.1 存储接口与运行时装配复杂
 
-围绕“控制发给 LLM 的上下文窗口占用”这一件事，系统中并存 **6 套机制**：
+`crates/zen-agent-ports/src/` 有134处以 `pub trait` 开头的声明，可用 `rg -n '^pub trait ' crates/zen-agent-ports/src` 复核。接口涉及会话技能、记忆、上下文、MCP、通道等多个领域，数量本身不能决定是否应合并。
 
-1. **Legacy 启发式截断**：`crates/zen-agent-core/src/compression.rs:30-72`（`compress_transcript_for_context`，超过 4 条消息时将旧消息截断为 160 字符）。
-2. **Prompt Section 组装与裁剪**：`crates/zen-agent-app/src/session/workflow/prompt_sections.rs` 与 `submit_prompt.rs:813-820, 901-913`。
-3. **全局候选规划器（Global Context Planner）**：`crates/zen-agent-app/src/session/context_planning/planner.rs:14-208` 与 `preparation.rs:249-399`（将消息/工具/Section 包装为 `ContextCandidate`，带 `Legacy` / `Shadow` / `Planned` 模式切换）。
-4. **四阶段 Reduction 流水线**：`crates/zen-agent-app/src/session/reduction/pipeline.rs:224-450`（依次执行 `ToolProjectionReload` → `Microcompact` → `DeterministicAutocompact` → `TranscriptLlmAutocompact`）。
-5. **Bounded Frontier 确定性折叠**：`crates/zen-agent-app/src/session/workflow/frontier/{planner,fold,semantic_facts}.rs`、`bounded_frontier.rs`、`app/frontier_rollout.rs`：
-   - **严重设计缺陷**：`semantic_facts.rs:28-293` 中的 `project_event` 忽略了 `UserPromptSubmitted`、`AssistantTurnCompleted` 和 `ToolCallCompleted`，只提取任务状态变更和模型调用长度等元数据；而 `app/frontier_rollout.rs:193-252` 的 `apply_frontier_rollout_to_messages` 将保护窗口前的所有历史消息打包成单个 `Foldable` 帧，直接替换为不含任何对话正文的 `ZEN_AGENT_DETERMINISTIC_FRONTIER_V1\n{...}`！
-   - 同时，`bounded_frontier.rs`（20KB）和 `frontier_commit.rs`（12.5KB）实现了复杂的 CAS 冲突重算循环（`FrontierConflictRecomputeStep`），但生产入口 `frontier_rollout.rs:99-111, 312` 传入的是永远返回 `Ok(None)` 的 `NoConflictRecompute`。
-6. **Semantic Fold 语义折叠**：`crates/zen-agent-app/src/session/workflow/semantic_fold/coordinator.rs:81-328`。
+`SqliteRuntimeStateStore` 是大量接口的共同实现，持有同一 `SqlitePool`。`app/runtime_builder.rs:1581-1794,1853-2030` 展示了同一store反复作为参数传递、构造独立 `Arc<dyn ...>` 句柄的装配方式；泛型参数与函数参数较多，维护成本明确。克隆池句柄不等于创建同等数量的数据库连接池，动态分发和分配是否构成瓶颈需测量。
 
-配套还有 **4 套互不共享的压缩熔断器（Circuit Breaker）**：
-- `ContextGuardState`（`domain/src/context.rs:1441-1505`、`sqlite/context_guard_store.rs`）
-- `LlmCompactionBreakerRecord`（`domain/src/context_projection.rs:275-317`）
-- `FrontierStoreBreakerRecord`（`domain/src/context_frontier_store.rs:130-206`）
-- `SemanticFoldBreakerRecord`（`domain/src/semantic_fold.rs:207-307`）
+**不能据此认定所有接口只有一个生产实现。** `memory/semantic/index.rs:251` 的 `SemanticMemoryIndex` 同样实现 `MemoryVectorIndexPort`；`bins/zen-agent-service/src/memory_retrieval.rs:102` 构造它，`app/runtime_builder.rs:1972-1976` 优先注入该索引。
 
-以及横跨 7+ 个结构体的上下文诊断证据重复拷贝（`ContextControlEvidenceV2` 26KB vs `ContextControlEvidenceWireV2` 50KB vs `PromptAssemblyTrace` vs `PromptContextSnapshot`）。
+建议先减少重复装配，再按消费者所需能力、事务边界与替换需求评估接口聚合。保留向量索引等可独立替换能力，不预设“全部合并成8–10个Repository”的数量目标。
 
----
+### 2.2 app内存在多层透传，但不能按目录整删
 
-### 重叠域 2：记忆、知识、历史与检索 —— **6 类记忆注入 + 2 套向量索引 + 2 套 FTS + 5 套内存句柄缓存**
+主要结构包括公开领域门面、`app/boundaries/`、`app/composition/`固有委托、`RuntimeCoordinator`、内部契约和领域Service。这些结构不是每次调用都会完整经过的六层运行时链，内部契约也不天然对应一次额外调用。
 
-1. **每次 Prompt 组装同时查询并注入 6 种重叠的“记忆/事实”表示**（`crates/zen-agent-app/src/app/services/prompt_context.rs:755-942`）：
-   - `MemoryRecord`（`memories` 表的 `USER` / `WORKSPACE` / `SESSION` 记录）
-   - `working_memories`（`prompt_context.rs:986-1072`：全表拉取 `USER` 记忆后在 Rust 中过滤 `title.starts_with("working.user.")`）
-   - `tool_rule_memories`（`prompt_context.rs:1306-1388`：查询 `memory_deposition_candidates WHERE kind = 'tool_rule' AND state = 'accepted'`，随后在循环中执行 **N+1 次 `get_memory(&id)`**）
-   - `MemoryEvidenceChunk`（`memory_evidence_chunks` 表，每轮 Prompt 分别按 `GOAL`、`SESSION`、`WORKSPACE` 查询 3 次；且每次摄入都会在 `app/services/memory.rs:1073-1087` 中派发 `memory_evidence.rescore` 和 `memory_evidence.summary` 两个空操作后台任务）
-   - `MemoryDepositionCandidate` + `MemoryImportanceRecord`
-   - `ProfileFact`（`profile_facts` 表）
-2. **两套并行的向量索引与两套 FTS 表**：
-   - `SqliteRuntimeStateStore` 上的 `MemoryVectorIndexPort`（`sqlite/memory_store.rs:742-942`）在 `memory_vector_index` 表中存分词字符串，用词项重合数 `overlap * 100_000` 冒充向量分数，且只扫描前 `RAW_VECTOR_SCAN_LIMIT = 512` 条记录。
-   - `SemanticMemoryIndex`（`zen-agent-app/src/memory/semantic/index.rs:251-376`）同样实现 `MemoryVectorIndexPort`，底层跨越 **6 张新 SQLite 表**（`semantic_memory_generations`、`semantic_memory_vectors`、`semantic_memory_read_leases` 等），每次查询在 SQLite 中写入 5 秒读租约，并在 Rust 中暴力分页扫描最多 10,000 个 `f32[384]` 向量。
-   - 每次写入记忆（`sqlite/memory_store.rs:991-1026`）在事务内双写 `memory_fts` 和 `memory_fts_v2`，并执行 `SELECT COUNT(*) FROM memory_fts` 更新元数据表；每次 FTS 查询（`memory_fts_v2.rs:58-83`）都先跑一次跨表 `LEFT JOIN` 聚合查询验证 `memory_lexical_revision() == 2`。
-3. **两套并行的记忆召回流水线（`Legacy` vs `Normalized`）与自锁的向量门禁**：
-   - `prompt_context.rs:131-733` 同时维护 Legacy 召回与 Normalized 融合召回，外加 Shadow 对比器 `MemoryRecallShadowDiff`。
-   - 当开启混合召回时，`vector_gate`（`prompt_context.rs:332-441`）每轮扫描最多 10,000 条 `runtime_events`（`sqlite/memory_store.rs:536-638`），且 `determine_vector_candidate_readiness`（`domain/src/memory.rs:634-657`）要求必须同时满足：工作区记忆 ≥50 条、7 天内 `memory.recall_on_demand` 调用 ≥100 次、`skipped_rate > 0.15 || keyword_fallback_rate > 0.20`（即词法搜索效果好时反而禁止启用向量搜索！）等 7 项严苛条件，否则直接阻断向量通道。
-4. **历史证据服务（`HistoryEvidenceService`）的多重偏执校验**：
-   - 在 `sqlite/history_search.rs:16-274`、`history_read.rs:17-231` 与 `zen-agent-app/src/history/service.rs:36-279` 中：每次搜索先建临时表 `temp.history_allowed_sessions`；对每个 FTS 命中不信任 `history_messages.body`，回查 2 次 `runtime_events`、解析 JSON 并重算 SHA-256；接着 `HistoryEvidenceService::search_inner` 第二次解析权限范围并调用 `verify_anchors`，开启第二个事务对每个命中**再跑一遍** 4 表鉴权查询 + 2 次事件查询 + JSON 解析 + SHA-256 重算！
-   - 在 `read_inner` 中更是解析了 **3 次**权限范围，并在 `history_read.rs:178-188` 中对每条超长消息用 `while lo < hi` 二分循环反复调用 `serde_json::to_vec(&page)` 来探测截断长度。
-5. **5 套高度重复的进程内引用句柄/租约缓存**：
-   - `HistoryReferenceStore`（`zen-agent-app/src/history/references.rs:19`）
-   - `KnowledgeReferenceStore`（`zen-agent-app/src/retrieval/knowledge_references.rs:12`）
-   - `WebSnapshotStore`（`zen-agent-app/src/retrieval/snapshots.rs:87`）
-   - `ZenKbBindingStore`（`zen-agent-adapters/src/knowledge/zenkb/bindings.rs:95`）
-   - `KnowledgeUseTracker`（`zen-agent-app/src/knowledge/feedback/tracking.rs:45`）
-   - 5 套实现均手写 `Mutex<BTreeMap/HashMap>` + 15 分钟 TTL + 128/2048 容量上限 + 两阶段 `prepare`/`commit` 租约 + `serde_json::to_vec` 再 `from_slice` 压缩 `String` 容量的重复代码。
+以StartSession为例，确实存在以下访问/调用路径：
 
----
+```mermaid
+flowchart TD
+    A["ControlPlaneGrpc::start_session"] --> B["ZenAgentApp::session"]
+    B --> C["SessionAppService::start_session_with_input"]
+    C --> D["SessionAppRuntimeBoundary实现"]
+    D --> E["RuntimeArchitecture固有方法"]
+    E --> F["RuntimeCoordinator"]
+    F --> G["SessionService::start_session_with_input"]
+    G --> H["SessionStorePort::create_session"]
+```
 
-### 重叠域 3：审批与安全策略 —— **4 代风险词汇表 + 3 套并行审批存储与流转通道（~560 KB / 1.34 万行）**
+对应路径为 `bins/zen-agent-service/src/grpc/session_skill_control.rs:775`、`app/runtime.rs:66`、`session/service.rs:205`、`app/boundaries/session.rs:29`、`app/composition/accessors_and_sessions.rs:254`、`app/coordinator.rs:40`、`app/services/session.rs:131`。多处转发没有明显业务逻辑，是可收敛候选。
 
-| 层级 | 核心文件 | 大小 / 行数 | 角色与重叠点 |
-|---|---|---:|---|
-| Domain | `approval_lifecycle.rs` + `approval_authority.rs` | 53.0 KB / 1,398 行 | v0.20 作用域审批（7 状态生命周期 + 8 状态审计状态机 + 授权范围） |
-| Domain | `policy_tool_approval.rs` + `policy.rs` + `approval.rs` + `security.rs` | 34.5 KB / 979 行 | 混杂 Legacy 审批记录、v0.20 安全风险分级、v0.23 策略工具回放与团队审批模式 |
-| App | `scoped_approval_handoff.rs` | 87.9 KB / 2,148 行 | v0.20 进程/沙箱/输出/提示词审批流转 + 内存 `pending` 映射表 |
-| App | `services/tool/admission_gate.rs` | 57.2 KB / 1,301 行 | 5 路分支的工具准入闸门 |
-| App | `opaque_shell_admission.rs` + `mcp_stdio_admission.rs` | 40.5 KB / 1,062 行 | 为 `native.shell.run` 和 `mcp.__connect` 构建沙箱执行计划 |
-| App | `policy_tool_approval_handoff.rs` + `approved_tool_continuation.rs` | 45.6 KB / 1,107 行 | 非进程工具与 v0.23 会话容器工具的旁路审批包装与恢复 |
-| App | `services/task.rs`（第 124–1560 行） | ~58.0 KB / ~1,430 行 | 审批决议、回合绑定、过期清扫、Legacy 与 Policy 对账 |
-| Adapters | `sqlite/approval_authority_store.rs` | 111.9 KB / 2,492 行 | v0.20 审批存储（实现 25 个方法的 `ApprovalAuthorityStorePort`） |
-| Adapters | `sqlite/approval_migration.rs` + `approval_request_store.rs` | 71.8 KB / 1,748 行 | Legacy 审批表（v0.20 已封禁写入）+ 1,008 行三阶段数据库文件重命名迁移器 |
-| Adapters | `sqlite/policy_tool_approval_store.rs` + `approval_cards.rs` | 38.8 KB / 770 行 | `policy_tool_bindings` 旁路表 + 飞书审批卡片表 |
+应逐条区分纯透传、公共门面、隔离依赖和跨服务契约，保留后几类仍有作用的边界。编译器是否内联、async future大小和线程栈压力，不能由箭头数量直接推断。
 
-- **4 代风险与审批枚举并存**：Gen 1 `PolicyDecisionOutcome`、Gen 2 `McpToolRiskClass`、Gen 3 `RiskClass`/`ApprovalMode`/`ApprovalScope`、Gen 4 `ToolRiskClass`/`ToolApprovalMode`。
-- **3 条审批轨道并存**：
-  1. Legacy `ApprovalRequestRecord`（写入已禁用，但保留全套读取、对账与 1,008 行迁移器）；
-  2. v0.20 `ScopedApprovalHandoff`（内存中保存不可序列化的 `Arc<TempDir>`，进程重启即丢失；其 `brokered.output.apply` 分支已退役报错 `"approval.output.path_retired"`，但数据库表 `pending_output_bindings_v1` 与每 5 秒过期清扫仍在运行）；
-  3. `PolicyToolApprovalHandoff`（为适配 `ScopedApprovalRequestRecord` 表结构而伪造假的 `SandboxExecutionPlan` 摘要，外挂 `policy_tool_bindings` 表，并向工具 `input_json` 注入 `__zen_session_binding`、`__zen_workspace_binding`、`__zen_repository_binding` 等魔术字段）。
+### 2.3 架构测试与实现布局耦合，依赖数量统计已失真
+
+`crates/zen-agent-app/tests/runtime_architecture_smoke.rs` 有10,421物理行，包含读取源码并对文件归属、方法签名、具体字符串做断言的测试。例如 `:427-456` 固定门面与boundary实现的组织方式，`:5842-5864` 固定各Service的依赖数量。
+
+`app/services/session.rs:43-54` 的依赖结构有10个字段；`:112-124` 列举8个字段却返回常量7，测试又要求结果为7。可确认的是指标无法反映当前依赖，不能从快照推断作者“故意凑数”。`PromptExecutionEngine` 的零持有依赖也不等于没有运行依赖，其executor通过方法参数传入。
+
+建议先建立等价行为保护，再替换脆弱的布局断言和失真的数量指标；保留或改进禁止越层依赖等有效约束。不要先删除整份测试，也不要批量删除 `*_for_test` 导出而未迁移其调用者。
+
+### 2.4 功能接线、能力缺口与占位实现
+
+1. **channeld运行入口未接通。** `bins/zen-agent-channeld/src/lib.rs:23-59` 只校验配置、设置状态并等待传入的shutdown；`:61-67` 的包装入口以 `ctrl_c()` 作为shutdown。没有启动webhook监听、邮件轮询或服务端连接。`email_poll.rs:134-179` 名称虽含loop，实际只调用一次poll；`feishu_webhook.rs:150` 还使用固定时间戳。应以实际接收、转发、重试和退出场景验收，而非仅验证状态快照。
+2. **按需记忆召回缺少受控正文读取能力。** `memory/workflow/on_demand_recall.rs:123-126` 清空citation标题，返回metadata和统计摘要；本次未找到配套 `memory.read` 工具。这使模型无法按新查询取得本轮未自动注入的记忆正文。但metadata-only是明确的旧发布契约，见 `docs/operations/2026-06-21-zen-agent-v0.8.3-m3-operatorized-recall-and-deposition-surfaces-notes.md:13-16,44`；自动注入仍通过 `session/workflow/prompt_sections.rs:335-336` 渲染正文。应设计受权限与预算约束的模型读取能力，保留operator诊断投影的无正文边界，不能只删除 `title.clear()` 就宣称修复。
+3. **Hook与依赖准备存在延期能力。** `domain/src/hook.rs:111-113` 只允许 `AuditOnly`；`adapters/src/managed_runtime.rs:24` 使用 `test-platform`；`app/services/extensions.rs:2870` 明确返回依赖准备功能禁用。应说明支持范围并审计是否值得继续维护，不把失败关闭或明确延期本身写成假实现。
+4. **两个本地可执行工具实现重复且拒绝执行。** `adapters/src/tools/local_skill_executable_tool_executor.rs:210` 与 `local_plugin_executable_tool_executor.rs:210` 返回 `sandbox.backend_unavailable`。应核对生产注册和实际执行通道，保留拒绝宿主机非沙箱执行的边界，再评估公共代码提取。
+5. **测试fixture与占位文件增加维护噪声。** `ConstrainedProcessDescriptor` 在生产准入与分发中有分支；应评估迁入显式测试适配器，并保留相关验收覆盖。CLI中31个含 `$d` 注释的占位文件和app中若干 `workflow will move here` 文件可在核对模块声明与调用后清理；清理这些文件不代表修复了对应业务功能。
+
+### 2.5 客户端依赖与小型Crate边界
+
+`zen-agent-client` 通过 `protected-secrets` 依赖adapters以使用keyring后端，这条耦合值得拆解；但还有 **client → core → domain**：`crates/zen-agent-client/Cargo.toml:14`、`crates/zen-agent-core/Cargo.toml:12`，且client确实使用core配置接口。因此抽出keyring并不能使client彻底脱离domain。
+
+core主要承载配置解析，宜先区分客户端配置与服务端配置的使用边界，再决定命名、归属与拆分。直接把core并入domain可能把客户端领域依赖变为直接依赖。
+
+`tui`与 `channel-composition` 的小型包装可作为合并候选，但包大小、测试中的名称断言都不能证明其唯一存在原因。需核对公共调用、发布与依赖方向。仅合并三个包会使20变为17；若另抽新包，数量还会增加，不能承诺精简到14包或编译提速50%。
 
 ---
 
-### 重叠域 4：沙箱与文件系统执行 —— **2 套 Docker 容器架构 + 2 套底层 OS 文件引擎（~730 KB / 1.85 万行）**
+## 三、八个相关能力域的重叠与保留边界
 
-1. **同一代码库维护两套完全割裂的 Docker 运行时**：
-   - **架构 A（v0.20 一次性快照沙箱 `DockerSandboxRuntime`，合计 ~650 KB）**：包含 `adapters/src/sandbox/docker*`（415 KB / 11,358 行）、`domain/src/sandbox_*`（113 KB）、`app/src/sandbox_execution/*`（115 KB）、`zen-agent-sandbox-init`（36 KB）、`zen-agent-sandbox-protocol`（24 KB）。每次执行单条命令都要：全量拷贝并哈希工作区目录（上限 1MB）→ 手写解析 Linux ELF64 头校验静态二进制 → 运行 Canary 容器 → `docker create` → `docker inspect` 逐字段核验 → 更新 6 状态 SQLite 意图日志（`CrashSafeExecutionCoordinator`）→ 启动 `zen-agent-sandbox-init` 走自定义二进制帧协议 → `docker cp` 拷出结果。
-   - **架构 B（v0.23 会话长驻容器 `DockerSessionContainers`，仅 21 KB，528 行）**：位于 `crates/zen-agent-adapters/src/sandbox/session_container.rs`，直接绕过上述 650 KB 的全部组件，使用 `docker create --mount=type=bind,src=<workspace>,dst=/workspace ... python3 -c "time.sleep(2147483647)"` 创建长驻容器，并通过 `docker exec -i` 运行 `/opt/zen-agent/session-worker`！
-2. **两套重复的底层 OS 防穿越文件系统引擎**：
-   - `crates/zen-agent-adapters/src/filesystem_access/`（25 KB，743 行）：实现 `PinnedWorkspace` / `PinnedParent` 句柄逐级打开与重解析点校验，供内置文件与编辑工具使用。
-   - `crates/zen-agent-adapters/src/filesystem_broker/`（70.9 KB，2,061 行）：使用 Windows `ntdll!NtCreateFile` 原生系统调用与 Linux `SYS_openat2` / `RENAME_EXCHANGE` 实现第二套原子文件写回引擎（`FilesystemWorkspaceOutputBroker`），专门服务于已退役的 `brokered.output.apply`。
+### 相关域1：上下文规划、Reduction与Frontier
+
+| 机制 | 关系与职责 | 收敛时应保留的内容 |
+|---|---|---|
+| Legacy启发式截断、Prompt Section裁剪 | 旧路径与Prompt组装阶段，存在版本演进重叠 | 当前生效配置与兼容退出条件 |
+| Global Context Planner | Legacy / Shadow / Planned互斥模式 | Shadow不改变实际请求的语义 |
+| 四阶段Reduction | Planned且pipeline启用时进入的处理阶段 | 各阶段预算、触发条件与回退 |
+| Bounded Frontier | 历史投影、折叠及持久提交 | 保护后缀、来源范围、CAS与故障回退 |
+| Semantic Fold | 确定性Frontier候选的可选语义增强 | 禁用/失败回退和Provider隔离 |
+
+关系见 `session/context_planning/preparation.rs:310-361` 与 `app/frontier_rollout.rs:249-283`；不能将其描述为六条始终同时执行的独立流水线。
+
+**需优先运行验证的正确性风险：默认Bounded折叠可能损失历史正文语义。** 默认模式见 `domain/src/context_frontier_runtime.rs:8-13`；Semantic Fold配置默认关闭，关闭时回退确定性draft，见 `domain/src/semantic_fold.rs:362-367`、`session/workflow/semantic_fold/coordinator.rs:94-109`。`app/frontier_rollout.rs:193-219` 把system消息和保护后缀之间的历史合成Foldable帧，facts主要为事件状态等元数据，缺少完整对话正文语义。
+
+该风险有触发条件：`session/workflow/frontier/selection.rs:68-83` 在未达阈值或replay已足够小时跳过；只有产生Candidate并被选中才替换Prompt消息；Shadow不应用替换。这里没有删除数据库中的原始事件。应通过长对话中的早期约束、用户决定和工具结果保留场景验证，不能写成无条件清空所有历史。
+
+保护状态也应分开分析：
+
+| 状态 | 故障范围 | 证据 |
+|---|---|---|
+| `ContextGuardState` | 会话上下文压缩/容量保护 | `domain/src/context.rs:1441-1504` |
+| `LlmCompactionBreakerRecord` | 会话LLM压缩失败 | `domain/src/context_projection.rs:275-299` |
+| `FrontierStoreBreakerRecord` | 投影读取、存储事务与提交 | `domain/src/context_frontier_store.rs:130-149` |
+| `SemanticFoldBreakerRecord` | workspace / route / provider / model /处理策略 | `domain/src/semantic_fold.rs:207-219` |
+
+可以统一编排入口、指标和可复用保护算法，但应保留各自隔离键、状态与回退，不能简单合成一个共享熔断状态。
+
+### 相关域2：记忆、证据、检索与引用缓存
+
+1. **多种记忆表示并非每轮六路同时注入。** `app/services/prompt_context.rs:755-942` 涉及普通记忆、working memory、tool rule、evidence与profile等。working memory受策略开关控制；deposition/importance参与筛选排序，不是独立正文源；`:853-856` 还去除tool rule与普通记忆的重复。evidence按active goal及剩余额度执行1–3次查询，见 `:1438-1495`。仍应优化 `tool_rule_memories` 逐条 `get_memory` 的N+1读取及可批处理查询。
+2. **两种向量接口实现需明确适用范围。** `sqlite/memory_store.rs:742-942` 的旧实现以词项重合打分，不是真正embedding相似度；`memory/semantic/index.rs:251-376` 使用语义向量。生产可选择后者，不能称为两个索引必定同时执行。移除旧实现前应核对无embedding环境、降级、索引重建和迁移策略。
+3. **FTS兼容成本有明确线索，性能影响待测。** `sqlite/memory_store.rs:991-1026` 双写 `memory_fts` 与 `memory_fts_v2` 并计数；`memory_fts_v2.rs:58-83` 校验词法revision。应在明确升级/回滚窗口后评估退役旧索引，而非跳过兼容期直接删除。
+4. **vector_gate门槛与事件扫描成本需评估，尚不能称为自锁。** 门禁要求记忆数量、调用样本和词法降级率等条件，见 `domain/src/memory.rs:634-657`。`sqlite/memory_store.rs:543-615` 先筛选最多10,000条ToolCallCompleted事件，再筛recall工具。词法召回事件也可满足调用样本，不存在已证明的“必须先向量成功才能启用向量”循环。应按召回质量、成本和用户规模校准阈值，不能把放宽门禁直接列为正确性修复。
+5. **历史证据的重复校验有成本，也有权限职责。** `sqlite/history_search.rs`、`history_read.rs` 和 `history/service.rs` 存在权限范围解析、事件回查、哈希与锚点校验，长消息还有反复序列化的预算探测。应测量并批量化可复用读取，同时保留投影完整性、读取时权限和响应预算校验，不能仅以“重复”删除。
+6. **五类内存状态存在公共机制，生命周期不完全相同。** `HistoryReferenceStore`、`KnowledgeReferenceStore`、`WebSnapshotStore` 具有作用域、配额与提交可见性；`ZenKbBindingStore` 使用LRU及批次发布；`KnowledgeUseTracker` 还维护fetched/deliveries/consumed与持久审计。见 `history/references.rs`、`retrieval/knowledge_references.rs`、`retrieval/snapshots.rs`、`adapters/src/knowledge/zenkb/bindings.rs:160-183`、`knowledge/feedback/tracking.rs:289-328`。可提取TTL、配额等共同算法，不能把五者当成完全相同的prepare/commit缓存整体替换。
+
+### 相关域3：审批、安全决策与数据库迁移
+
+审批实现分散在 `scoped_approval_handoff.rs`、`policy_tool_approval_handoff.rs`、`services/tool/admission_gate.rs`、`services/task.rs` 与多个SQLite store。跨流程的绑定、过期、恢复和重放校验值得梳理，但类型应按语义而非版本分类：
+
+| 类型 | 语义 |
+|---|---|
+| `PolicyDecisionOutcome` | Allow / RequireApproval / Deny，策略决策结果 |
+| `RiskClass` | 网络、安装、凭据访问、宿主提权等能力风险标签 |
+| `McpToolRiskClass` | MCP工具侧风险类别，含Unknown等适配语义 |
+| `ToolRiskClass` | 团队工具R0–R4策略等级，明确区别于沙箱风险标签 |
+| `ApprovalMode` / `ToolApprovalMode` / `ApprovalScope` | 审批方式与授权范围，仍需逐项核对映射关系 |
+
+证据为 `domain/src/policy.rs:8-30`、`security.rs:31-53`、`tool_registry.rs:511-519`。它们不是四代可直接替换的同一种枚举；例如 `ToolApprovalMode` 不含Deny，不能取代决策结果。
+
+Legacy审批禁写、`brokered.output.apply` 入口退役属实；`ScopedApprovalHandoff` 内存pending及策略工具附加绑定也带来复杂度。但 `approval_migration` **仍属于生产安装/升级路径**：`adapters/src/sqlite/mod.rs:116` 主动调用；`sqlite/approval_migration.rs:151-189` 处理恢复、已升级库校验、新安装和旧库备份；`:316-330` 处理历史授权退役与epoch初始化。不能从“旧表禁写”推出“迁移器可删除”。
+
+候选方案是统一公共审批标识与显式绑定接口，保留决策、风险、作用域、批准后重校验及未知结果恢复语义。迁移器的退役必须先明确最低可升级版本，保留新库初始化、升级后的验证及必要的离线迁移工具，并覆盖中断与回滚边界。
+
+### 相关域4：两种容器生命周期与文件系统能力
+
+一次性快照沙箱 `DockerSandboxRuntime` 与长驻 `DockerSessionContainers` 确实并存，但并非完全割裂。后者在 `adapters/src/sandbox/session_container.rs:2-5,36-43` 复用docker控制组件及CLI、endpoint、镜像、service root校验；`:78-87` 复用镜像身份解析，`:121-155` 仍校验容器标签、UID、禁网、只读根和资源上限。
+
+收敛前应比较快照隔离、bind mount、会话状态、产物取出与崩溃恢复的能力差异，再提取公共控制面，不能用两个入口文件的大小证明全部复杂度可被绕过。
+
+文件系统方面，`filesystem_access/` 用于受限文件访问，`filesystem_broker/` 还承担原子写回和密封产物读取。**broker仍被生产文档交付使用**：`app/src/document_delivery/backend.rs:143-152` 构建并注入；`adapters/src/document_delivery/bundle.rs:7-28` 实现 `DocumentBundleReadPort`；`app/src/app/runtime_builder.rs:1111-1142` 参与启动恢复装配。退役旧审批入口与删除共享broker是两件事，只能清理经证明不可达且没有其他消费者的分支。
+
+### 相关域5：Skills、扩展、MCP与学习
+
+`ExtensionService` 横跨技能目录、状态、生命周期、编写、MCP和依赖准备，存在职责集中问题。文件系统技能包、学习候选、会话挂载和效果反馈分别覆盖发现、演进、授权使用和评估，不能仅因最终都会影响Prompt就判为四份相同模型。
+
+多组readiness/reason枚举、MCP配置输入和多种stdio会话实现可审计公共字段与连接生命周期，但应保留校验、公开契约及宿主/沙箱执行差异。
+
+学习能力的覆盖范围偏窄有直接证据：`learning/workflow/profile_projection.rs:14-49`、`skill_candidate.rs:14-140` 和 `memory/workflow/archivist.rs:61-83` 使用少量英文模式；`learning/workflow/experience.rs:142-219` 解析显式学习意图，部分意图在 `app/services/learning.rs:291-299` 延期。应明确标注为启发式/有限支持，并以实际任务评估是否保留、简化或扩展，不把引入LLM后台提炼默认视为更优方案。
+
+### 相关域6：任务、后台作业与调度
+
+后台作业、maintenance与scheduled automation具有相似的due/state/attempt等字段，共享执行机制值得提取；但**单机仍需处理并发worker、进程崩溃、过期claim和重复副作用**，lease/fencing并非分布式部署才需要。
+
+已核实的接线与功能问题：
+
+- `adapters/src/sqlite/mod.rs:129` 安排FTS backfill，但 `run_due_maintenance_jobs_once` 本次仅找到定义与测试调用，未找到生产调用。
+- `app/src/task/workflow/background_jobs.rs:40-47` 的 `memory_evidence.rescore` 与 `memory_evidence.summary` 只返回处理标记，没有实际重算和摘要。
+- 某些后台任务为满足task外键而建立空 `turn_id` 的记录，应核对这是否符合领域语义，而非只看存储字段合法性。
+- `task/graph_service.rs` 存在命名为 `*_for_test` 的写操作及批准后Queued子任务，本次未找到其完整生产执行消费链；但检查/诊断方法本身并非全部转发给测试方法。需区分可用查询表面与尚未接通的执行能力。
+
+任务表合并前应对齐状态机、授权快照和副作用语义。`sqlite/stewardship_store.rs:1240-1293` 区分可重试CLAIMED与执行结果未知的RECOVERY_REQUIRED；公共引擎不得把结果未知的非幂等操作直接自动重试。优先抽取执行状态与恢复算法，再评估是否合表。
+
+### 相关域7：协议映射、SDK与多端交互
+
+领域模型、应用Snapshot、Proto、SDK类型和终端展示构成多种表示，手工映射成本明确。`control_plane.proto` 的209个RPC和612个顶层Message可按 `^\s*rpc ` 与 `^message ` 复算，但数量不等于有同等数量的冗余功能。
+
+映射并非全部逐字段复制：`client/src/mapping.rs:1959-1978` 包含必填ID校验和未知枚举值保留。应区分纯复制、裁剪投影、权限过滤、兼容与用户展示；只对语义一致的部分使用共享DTO或生成转换，保留前后向兼容测试，避免让客户端直接依赖后端领域实现。
+
+CLI REPL与TUI都处理交互状态，可提取真正一致的命令语义；是否合并界面还需看流式输出、终端能力和用户流程，不能从两者都能聊天直接推出合并。
+
+### 相关域8：Mobile与Team HTTP以及部署边界
+
+Mobile使用独立 `SqliteAccessStore` 和OIDC，Team使用主库及飞书/设备登录；两者存在同名但不兼容的HTTP资源。`bins/zen-agent-service/src/mobile.rs:78,125,158` 在Team模式下禁用Mobile入口，因此当前主要问题是模式互斥、接口兼容与产品能力覆盖，不能写成两套路由一定同时注册冲突。
+
+团队部署明确支持10–20人通过HTTPS反代访问loopback节点。`service-owner.lock` 保护运行时单实例所有权，不限制用户数。RBAC、token预算、配额及审计是否投入过多，应对照实际需求和使用情况评估。
+
+`team_auth.rs:379-403` 对未迁移RPC返回 `team.migration_required`，应列为团队模式覆盖限制并制定迁移清单，不能为恢复可调用性直接撤掉鉴权。仓库传输的Linux隔离worker、无网络容器和CONNECT代理也应先明确凭据、网络与宿主保护要求，再评估共享实现和支持平台。
 
 ---
 
-### 重叠域 5：技能（Skills）、扩展、生态、MCP 与学习系统（~1.15 MB / ~3 万行）
+## 四、修订后的优化优先级矩阵
 
-1. **上帝服务 `ExtensionService`（`app/services/extensions.rs`，179.4 KB / 4,544 行）**：
-   - `ExtensionServiceDeps` 注入了 **30 个依赖项**，横跨技能目录、技能包状态、技能生命周期注册表、技能编写服务、工具注册表、5 个 MCP 存储、远程注册表、可执行源生命周期、技能反馈学习、会话技能状态与沙箱进程桥。
-2. **4 套重叠的 Skill 模型（~680 KB / ~17,800 行）**：
-   - **文件系统技能包**：`FilesystemSkillCatalog`（101.9 KB）+ `SkillPackageStateStore`
-   - **学习候选与版本化技能注册表**：`skill_candidate.rs` + `skill_lifecycle.rs` + `SkillRegistryStore`（21.8 KB）
-   - **会话技能提案、确认与使用投影**：为了往会话挂载一段 Prompt（`SkillContextBlock`），构建了提案状态机、V1/V2 双版本绑定摘要、3 张 SQLite 表（`session_skill_store.rs` 42.1 KB + `session_skill_state.rs` 56.0 KB + `skill_preview.rs` 42.5 KB），并在 v0.21 又新增 `skill_usage.rs`（35.4 KB）与 `skill_daily_plan.rs`
-   - **技能有效性反馈**：`skill_effectiveness.rs`（20 KB）+ `sqlite/skill_effectiveness_feedback_store.rs`（24.3 KB）+ `learning/skill_effectiveness.rs`（22.7 KB）
-3. **5 套重叠的技能就绪/原因码枚举**：
-   - `SkillPackageReadinessReasonCode`（13 变体）、`SkillLifecycleReadinessReasonCode`、`SkillReasonCode`（37 变体）、`SessionSkillReasonCode`（25 变体）、`SkillAuthoringDiagnosticReasonCode`（27 变体），外加 `EcosystemReasonCode`（16 变体）。
-4. **3 套重复的 MCP Server 配置结构体与 3 套 MCP Stdio 会话实现**：
-   - 配置结构体重复：`zen_agent_adapters::McpServerConfig`、`McpOperatorConfigInput`、`McpRegistryDraft`。
-   - Stdio 会话重复：v0.20 `SandboxProcessBridge::mcp_sessions`、v0.23 `container_dispatcher/session_mcp.rs`（`SessionMcpPool`）、以及 `adapters/src/mcp_stdio.rs`。
-5. **Learning / Archivist 规则剧场（Rule-based Theater）**：
-   - `learning/workflow/profile_projection.rs:14-49` 与 `skill_candidate.rs:14-140` 仅用 `if/else` 匹配 3 个硬编码英文条件（`concise` + `plan`、`ApprovalDenied`、`cargo test`/`pytest`/`workspace`）。
-   - `memory/workflow/archivist.rs:61-83` 仅匹配单行 `"i prefer "` 或包含 `"decision:"` / `"we chose"` 的文本。
-   - `learning/workflow/experience.rs:142-219` 仅靠匹配回复文本行首 `LEARNING_INTENT: kind=...` 提取学习意图，且 6 种意图中有 4 种在 `app/services/learning.rs:291-299` 中直接返回 `"learning intent target is deferred in M3"`。
+P0表示优先核验并处理正确性或已承诺核心能力风险；并非每一项都已通过运行复现。难度为静态评估，发现额外兼容约束后需调整。**不再以预设删行数、包数量或未经测量的提速比例作为验收目标。**
 
----
-
-### 重叠域 6：Task、Background Job、Maintenance Job、Scheduler、Stewardship 与 Autonomy（~2.15 万行）
-
-1. **3 张同质作业表 + 单机 SQLite 上的 2 套分布式租约引擎**：
-   - `BackgroundJobRecord`（`domain/src/background_job.rs`）与 `MaintenanceJobRecord`（`domain/src/maintenance_job.rs`）字段几乎完全一致。
-   - `maintenance_jobs` 全仓仅用于 `"memory_fts.backfill"`，且消费函数 `run_due_maintenance_jobs_once`（`sqlite/mod.rs:216`）**从未在任何生产代码中被调用**。
-   - `background_jobs` 因强制要求 `task_id` 外键，导致 `TaskService::register_memory_archivist_threshold_check`（`app/services/task.rs:1959-1972`）每次入队后台作业都要先向 `tasks` 表插入一条假的 `TaskRecord`（`turn_id: ""`）；而其中的 `memory_evidence.rescore` 与 `memory_evidence.summary` 在 `task/workflow/background_jobs.rs:40-47` 中是纯空操作（No-op）。
-   - 单机 SQLite 上同时实现了 `BackgroundJobExecutionRecord`（`sqlite/background_job_store.rs` 38KB）和 `ScheduledAutomationExecutionRecord`（`sqlite/stewardship_store.rs` 88KB）**两套分布式租约/Fencing Token/心跳续期/死信引擎**，再用 `scheduler_operations_store.rs:24-60` 的 `UNION ALL` 拼合查询。
-2. **5 层延迟/子任务模型重叠**：
-   - `TaskGraphService`（`task/graph_service.rs:1-335`）中的正式方法全部转发给 `*_for_test`，审批后插入的 `Queued` 子任务在运行时**没有任何执行器去消费**。
-   - `Stewardship` 使用 5 张表（`stewardship_goals`、`schedule_intents`、`watch_triggers`、`follow_up_tasks`、`scheduled_automation_runs`）完成定时任务，激活时将 `schedule_intents` 中的 cron 字段完整拷贝一份到 `watch_triggers` 表中。
-3. **3 套授权/委派范围模型重叠**：`DelegatedTaskScope`（`task.rs`）、`DelegationScope`（`autonomy.rs`）、`ScheduleAuthorizationSnapshot`（`stewardship.rs`）。
-
----
-
-### 重叠域 7：协议映射与多端交互表面 —— **5 层结构体重复定义与手工拷贝（~4.5 万行）**
-
-- `control_plane.proto`（4,487 行）定义了 **209 个 gRPC RPC 与 612 个 Message**。
-- 同一数据结构在 5 个层级中重复定义并逐字段手工转换：
-  1. `zen-agent-domain` 领域模型
-  2. `zen-agent-app/src/*/snapshot.rs` 应用层 `*Snapshot`
-  3. `bins/zen-agent-service/src/grpc/*.rs`（9 个文件，**10,546 行，161 个 `map_*` 函数**）手工映射为 `prost` Proto Message
-  4. `crates/zen-agent-client/src/snapshots.rs`（**3,537 行，299 个公开结构体/枚举**）+ `mapping.rs`（**3,901 行，124 个函数**）手工将 Proto Message 映射回 Client `*Snapshot`
-  5. `bins/zen-agent-cli/src/output/mod.rs`（**4,585 行 / 192 KB**）与 `zen-agent-presentation`（3,601 行）再次格式化输出
-- 终端交互界面同样存在双轨重叠：`bins/zen-agent-cli/src/chat_repl.rs`（1,448 行，独立实现斜杠命令解析与会话状态）与 `crates/zen-agent-tui-app`（13,980 行）。
-
----
-
-### 重叠域 8：双 HTTP API、双 SQLite 库与单机回环上的企业级多租户蔓延
-
-1. **两套路由冲突且互斥的 HTTP REST API 与两个 SQLite 数据库**：
-   - **Mobile Access（~8,424 行，横跨 6 个 Crate）**：打开独立的第二个 SQLite 数据库 `SqliteAccessStore`（`access_database_path`），使用 OIDC JWT 鉴权，挂载 `/api/v1/me`、`/api/v1/sessions`、`/api/v1/artifacts` 等路由。
-   - **Team Web（~8,200 行，横跨 38 个源码文件）**：使用主数据库 `SqliteRuntimeStateStore`，基于飞书 OAuth 与设备码鉴权，挂载 `/api/v1/me`、`/api/v1/sessions` 等**同名但响应结构不兼容**的路由。
-   - 在 `bins/zen-agent-service/src/mobile.rs:78, 125, 158` 中，一旦开启 Team 模式，Mobile HTTP 直接返回 `Ok(None)` 被完全禁用。
-2. **Loopback 限制与企业多租户架构的自相矛盾**：
-   - `bins/zen-agent-service/src/team_auth.rs:10-13` 强制校验 `ensure!(config.bind_address.ip().is_loopback())`，且进程持有本地文件排他锁 `service-owner.lock`。
-   - 但在该单机回环进程上，不仅构建了复杂的组织/项目 RBAC、每日 Token 预扣账本、存储配额与合规审计导出，还在开启 `TeamEnforced` 时通过 `TeamGrpcLayer`（`team_auth.rs:379-403`）硬编码白名单**仅放行 19 个 gRPC RPC，直接封杀其余 190 个 gRPC RPC（返回 `permission_denied("team.migration_required")`）**。
-   - 此外，`DockerRepositoryTransfers`（`adapters/src/repository_transfer/docker_worker.rs:171-684`）每次执行 Git 克隆/发布都要拉起一个 `--network none` 的临时 Docker 容器运行 Python 脚本，校验 22 项 `docker inspect` 不变量，并在宿主机架设自定义字节级 HTTP `CONNECT` 代理隧道（非 Linux 主机直接报错 `"repository.linux_worker_required"`）。
-
----
-
-## 📊 四、优化优先级矩阵
-
-| 优先级 | 优化项 | 影响力 | 实施难度 | 预计代码削减 / 收益 |
+| 优先级 | 工作项 | 前置条件与保留边界 | 验收依据 | 初步难度 |
 |---|---|---|---|---|
-| **P0** | **解绑源码字符串测试并拍平 `zen-agent-app` 6 层转发**（删除 `boundaries/`、`composition/` 委托、`coordinator.rs`、`contracts.rs` 冗余 Trait、45 个 1 行空壳文件） | 🔴 极高 | 🟢 低 | 削减 ~1.5 万行胶水代码，消除 5 层空转调用与 16MiB 栈压力 |
-| **P0** | **修复破坏性/残缺核心功能**（修复 `memory.recall_on_demand` 清空标题/无正文问题；移除或修复 `BoundedFrontier` 清空历史消息问题；放宽自锁的 `vector_gate`） | 🔴 极高 | 🟢 低 | 让已实现的语义记忆与按需召回真正可用 |
-| **P0** | **清理死代码与纯测试桩生产污染**（移除 `zen-agent-channeld` 假守护进程或补齐接线、移除 `ConstrainedProcessDescriptor`、退役的 `brokered.output.apply` + `filesystem_broker`、Legacy `approval_migration`） | 🔴 高 | 🟢 低 | 削减 ~1.2 万行死代码与无效后台轮询 |
-| **P1** | **合并 79 个细粒度 `*StorePort` 为按聚合根划分的 8~10 个 Repository，消除 `RuntimeBuilder` 24 泛型参数** | 🔴 高 | 🟡 中 | 削减 ~8,000 行样板代码，大幅加快编译速度 |
-| **P1** | **收敛 Crate 边界**（将 `zen-agent-tui` 并入 `tui-app`，`channel-composition` 并入 `adapters`，`zen-agent-core` 并入 `domain`，将 28 行 `keyring` 抽出使 `zen-agent-client` 彻底脱离 `adapters`/`domain`） | 🔴 高 | 🟢 低 | Workspace 从 20 个包精简至 14 个，客户端编译时间缩短 50%+ |
-| **P1** | **统一审批模型与上下文压缩流水线**（废除 4 代风险枚举中的前 3 代，合并 `ScopedApprovalHandoff` 与 `PolicyToolApprovalHandoff`；将 6 套上下文压缩收敛为单一 `ContextReductionPipeline` + 1 个熔断器） | 🔴 极高 | 🟡 中 | 削减 ~2.5 万行重叠状态机代码 |
-| **P2** | **合并 5 套内存引用缓存为通用泛型 `BoundedHandleStore<T>`，合并 6 种 Prompt 记忆注入源为 2 种** | 🟡 中 | 🟢 低 | 削减 ~4,000 行重复缓存与每轮 Prompt 的 N+1 SQL 查询 |
-| **P2** | **消除 Client/Server 5 层 DTO 重复定义**（让 `zen-agent-client` 直接复用共享 DTO 或通过宏生成 Proto 映射，合并 `chat_repl` 与 `tui-app`） | 🟡 中 | 🟡 中 | 削减 ~1.5 万行手工 `map_*` 与镜像 Snapshot 代码 |
-| **P3** | **收敛 Task / BackgroundJob / MaintenanceJob / Stewardship 调度模型，明确单机 vs Team HTTP 定位** | 🔴 高 | 🔴 高 | 消除双分布式租约引擎与双 HTTP/双 SQLite 割裂架构 |
+| P0 | 验证并修复Frontier历史语义保留风险 | 覆盖阈值、默认配置、Semantic关闭/失败、Shadow及保护后缀 | 长对话早期约束、事实和工具结果在折叠后仍可用于回答；原始历史可回读 | 中–高 |
+| P0 | 补齐按需记忆正文获取能力 | 明确模型读取权限/预算，保留operator metadata-only契约 | 新查询取得未自动注入的授权记忆正文；越权与超预算被拒绝 | 中 |
+| P1；若发布承诺受影响则提升P0 | 补通channeld、maintenance和已声明后台能力 | 明确支持范围、重试、幂等、shutdown；延期能力应如实显示 | 真实入口接收/处理/退出，任务产生可验证结果而非只改变状态 | 中–高 |
+| P1 | 替换脆弱架构断言并逐条消除纯透传 | 先补行为保护，保留依赖方向与公共API契约 | 行为不变、越层约束有效；调用链和装配复杂度下降 | 中 |
+| P1 | 减少Builder重复并审计Store接口聚合 | 按消费者、事务和替换能力分析；保留语义索引等独立注入 | 装配更清晰，事务/替换行为不变；编译收益单独测量 | 中 |
+| P1 | 拆解client依赖链并评估小型Crate合并 | 同时处理keyring和client→core→domain；核对发布边界 | 依赖图达到明确目标，冷/增量构建时间有前后对照 | 中 |
+| P1–P2 | 统一上下文编排与审批公共机制 | 保留模式、故障隔离、拒绝决策、授权范围、重校验和恢复 | 故障不扩散、权限不扩大、回退及重启行为正确 | 高 |
+| P2 | 优化检索查询、FTS兼容成本与缓存公共算法 | 先测SQL/延迟/规模，保留读取时授权、TTL及提交可见性 | 对照负载下减少开销，召回质量和权限行为不退化 | 中 |
+| P2 | 简化纯复制DTO与交互公共语义 | 保留投影、校验、未知值与协议版本兼容 | 旧客户端/新字段/未知枚举及现有交互场景通过 | 中 |
+| P2–P3 | 提取作业执行与恢复机制，规划HTTP模式兼容 | 保留fencing、结果未知处理；明确Mobile/Team的支持承诺 | 崩溃/重启/过期claim不造成重复副作用，模式迁移可验收 | 高 |
+| P2 | 清理不可达分支、占位文件和测试fixture耦合 | 先确认消费者并迁移验收；不整删broker、迁移器或保护状态 | 引用与注册闭合、行为覆盖不减少，兼容职责有明确去向 | 低–中 |
 
 ---
 
-## 🚀 五、分阶段收敛与重构路线图
+## 五、分阶段收敛路线图与退出条件
 
-### 第一阶段（1–2 周）：止血、清障与功能修复（P0）
-1. **解除测试枷锁**：重写或删除 `crates/zen-agent-app/tests/runtime_architecture_smoke.rs` 中基于 `fs::read_to_string` 和 `dependency_count()` 硬编码数字的源码文本断言，只保留真实行为回归测试。
-2. **删除空壳与退役通道**：
-   - 删除 CLI 中 31 个 `//! $d ...` 空壳文件和 `zen-agent-app` 中 14 个 1 行注释文件。
-   - 删除已退役的 `brokered.output.apply` 路径、`filesystem_broker/`、Legacy `approval_requests` 迁移器及生产中的 `ConstrainedProcessDescriptor` 测试桩。
-   - 清理 `crates/zen-agent-app/src/lib.rs` 中上百个 `#[doc(hidden)] pub ... _for_test` 导出。
-3. **修复核心可用性**：
-   - 在 `crates/zen-agent-app/src/memory/workflow/on_demand_recall.rs:124-126` 中保留记忆标题与受预算控制的摘要/正文（或提供配套读取动作）。
-   - 关闭或修复会抹除对话正文的 `BoundedFrontier` 默认折叠路径，并移除 `sqlite/memory_store.rs` 中的词项重合假向量索引（统一使用 `SemanticMemoryIndex`）。
+原有“1–2周、2–4周、1–2月”缺少容量、基准和兼容性评估，不作为交付承诺。各阶段按退出条件推进，完成首阶段后再估算后续工期。
 
-### 第二阶段（2–4 周）：拍平分层与收敛重叠模块（P1）
-4. **拍平 `zen-agent-app` 内部调用链**：让 `ZenAgentApp` 直接持有各领域 Service，删除 `app/boundaries/*.rs`、`app/composition/*.rs` 转发方法、`app/runtime_architecture_*_delegates.rs` 及 `app/coordinator.rs`。
-5. **精简 Workspace Crate 与客户端依赖**：合并 `zen-agent-tui`、`zen-agent-channel-composition`、`zen-agent-core`；切断 `zen-agent-client` 对 `zen-agent-adapters` 的依赖。
-6. **收敛上下文与审批子系统**：
-   - 保留 `Session` → `ContextReductionPipeline`（Tool 截断 → Microcompact → Autocompact）单一路径与单一熔断器。
-   - 将进程审批与策略工具审批统一为单一的持久化 `ToolApprovalRequest` 模型，不再向 `input_json` 注入魔术字段。
+### 第一阶段：建立基线并处理正确性与接线
 
-### 第三阶段（1–2 月）：存储、任务引擎与多端协议整合（P2–P3）
-7. **合并 Store Ports 与作业调度表**：将 `background_jobs`、`maintenance_jobs`、`scheduled_automation_runs` 合并为统一的单机异步任务表；将 79 个 `*StorePort` 聚合为按领域划分的少量存储接口。
-8. **统一知识/历史/网页引用句柄缓存**：提取泛型 `BoundedHandleCache<K, V>` 替代 5 套重复的 `Mutex<BTreeMap>` 缓存。
-9. **清理伪学习（Rule-based Theater）与明确产品边界**：将仅靠 3 条 `if/else` 字符串匹配的 `ProfileFact` / `SkillCandidate` 推导逻辑简化为明确的显式记忆工具或真实 LLM 后台提炼；统一 `mobile_access` 与 `team_*` 的 HTTP 会话接口。
+1. **固化行为与性能基线。** 记录代码/配置、数据规模与测试环境；覆盖Frontier、按需召回、channeld、后台任务和现有文档交付。性能分别记录Windows/Linux、debug/release、CLI解析与serve启动、冷/增量构建、关键请求SQL次数和延迟分位数；缺少环境的项明确标记未验证。
+2. **补充并运行针对性回归。** 优先复现长对话折叠后的信息保留、按需查询取得未注入记忆、真实daemon入口及后台结果。依据复现选择修复或受配置控制的回退，不直接删除整个Frontier或放宽vector_gate。
+3. **保留数据与安全边界。** 新正文读取能力与operator诊断分开；功能未完成时暴露明确的支持状态。验证原始历史回读、文档交付和授权拒绝路径。
+
+**退出条件**：上述高优先级风险有运行结果、修复证据或明确受控降级；没有把仅靠状态快照通过的测试当作端到端验收。阻塞项明确保留，不能以本报告的静态结论代替测试。
+
+### 第二阶段：以行为保护支持增量结构收敛
+
+1. 先迁移源码字符串/固定数量断言对应的行为保护，再删除脆弱约束；保留有效的依赖方向检查。
+2. 按领域逐条去除无职责转发，迁移调用者后再删除对应方法/文件；不预设整删 `boundaries/`、`composition/`、`contracts.rs` 或coordinator。
+3. 减少Builder重复装配，按消费者评估接口组合；处理client的两条依赖链后再决定core、tui和channel-composition的归属。
+4. 分别提取上下文编排和审批公共机制，保留独立故障状态、权限判断、授权绑定及重启恢复。
+
+**退出条件**：公开行为和依赖隔离不退化；目标调用链与依赖图有前后对照；栈、编译速度或内存收益只报告实际测量值。每个领域作为可独立审查的变更，不把大范围删除集中到一次提交。
+
+### 第三阶段：在兼容窗口内整合存储与多端表示
+
+1. 明确最低可升级版本、旧索引/旧授权数据的支持窗口和回滚边界，再决定迁移器、旧FTS与旧向量实现的退役方式。保留初始化、升级后验证与必要离线迁移能力。
+2. 先共用作业执行/恢复算法，再评估合表。保留授权快照、幂等、lease/fencing及结果未知处理，覆盖崩溃和并发worker场景。
+3. 按语义提取缓存配额/TTL公共算法和纯复制DTO转换，保留作用域、提交可见性、审计状态及未知协议值。
+4. 明确Mobile/Team共存、互斥或迁移策略，并列出团队RPC覆盖范围；对有限学习规则依据真实使用数据决定保留、简化或扩展。
+5. 对退役审批入口、文件系统能力和文档交付做消费者矩阵，只清理经证明不可达的分支。`filesystem_broker` 的文档产物职责没有替代前继续保留。
+
+**退出条件**：新安装、受支持旧版本升级、迁移中断恢复和可支持的回滚路径均有证据；回滚不得恢复已失效授权。旧客户端/未知枚举、文档产物校验与任务结果未知等边界通过验收后，才能移除兼容实现。
+
+---
+
+## 六、执行前审查清单
+
+- [ ] 每项变更都有当前调用者、触发配置和用户场景，而不只是文件大小或类型名称。
+- [ ] 已区分结构重复、业务差异、安全校验和迁移兼容职责。
+- [ ] 先建立等价行为保护，再移除源码布局断言；有效架构约束继续保留。
+- [ ] 删除项已证明不可达，共享broker、数据库初始化和授权退役职责有明确承接。
+- [ ] 保留各故障域的隔离与回退，不把Provider失败扩大为整个上下文系统不可用。
+- [ ] 涉及审批、任务、存储的改动覆盖越权、重启、并发、迁移中断和结果未知场景。
+- [ ] 编译、栈、延迟、内存与代码削减收益均有前后对照；未测量项目明确标记待验证。
+
+本报告是审评与候选收敛路线，未声称上述修复、迁移或基准已经完成。

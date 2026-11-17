@@ -1,32 +1,42 @@
 # v0.24.0 架构收敛与减法重构
 
-日期：2026-11-17。状态：**设计与实施计划已就绪，开发未开始，0/12 项（M1–M3）**。分析与源码基线 `00d7a7c7`（紧接 `v0.23.1` S0–S3 收口）；实际 Cargo 版本 `0.20.0-alpha.1`、`implementation_complete=false`、`release_ready=false`。
+日期及修订日期：2026-11-17。状态：**已按架构审评修订，开发未开始，0/21 项（M0–M3）**。M0 基线、契约和迁移决策出口尚未通过，文档完成不代表运行验证或发布就绪。
+
+审评基线 f8e51cc4；原设计源码基线 00d7a7c7，两者 crates/、bins/ 无源码差异。执行时记录实际 commit。Cargo 0.20.0-alpha.1，implementation_complete=false、release_ready=false。
 
 ## 版本定位与开发次序
 
-基于 [整体架构审评报告](../../architecture/2026-11-17-zen-agent-architecture-overdesign-and-overlap-review.md)，本版（`v0.24.0`）定位为**架构减法收敛与核心缺陷修复专项版本**，覆盖 `M1` / `M2` / `M3` 三个里程碑。
+本版优先修复上下文、记忆及已承诺能力，再按消费者逐项收敛纯透传和装配重复，保持数据、安全、协议及部署契约。按 **M0 → M1 → M2 → M3** 推进，本版收口后再推进 [v0.22.4 日常编程代理](../v0.22.4/README.md) 等新特性。
 
-**开发次序约定**：先集中完成 **`v0.24.0`（`M1` → `M2` → `M3`）** 的结构收敛与核心缺陷修复，再基于收敛后的清晰代码基线推进此前顺延的 [v0.22.4 日常编程代理](../v0.22.4/README.md) 等新特性开发。
+工作区同时支持个人本地服务和 10–20 人团队单机节点；保留团队权限、配额、审计与沙箱 fail-closed。删行数、包/trait/缓存/表数量、映射缩减比例、提速比例和移除 16MiB 配置均不作为硬出口。
 
 ## 文档入口
 
 | 文档 | 用途 |
 |---|---|
-| [架构审评报告](../../architecture/2026-11-17-zen-agent-architecture-overdesign-and-overlap-review.md) | 20 个包体量统计、五维评分、五大过度设计症状与八大重叠域取证 |
-| [重构设计方案](../../architecture/v0.24/v0.24.0/2026-11-17-zen-agent-v0.24.0-architecture-convergence-design.md) | RD01–RD09 核心重构决策、量化收敛目标与风险回退措施 |
-| [里程碑与任务台账](../../architecture/v0.24/v0.24.0/2026-11-17-zen-agent-v0.24.0-development-milestones.md) | M1–M3 阶段硬出口、12 项任务台账、需求覆盖与工程纪律 |
-| [分步实施计划](2026-11-17-v0.24.0-architecture-convergence-implementation-plan.md) | 12 项任务逐文件修改清单、验证命令与 Git 提交步骤 |
-| [前置版本：v0.23.1 验收报告](../../architecture/v0.23/v0.23.1/2026-11-16-zen-agent-v0.23.1-acceptance-report.md) | 团队平台稳定化 S0–S3 既有成果与基线边界 |
-| [后续版本：v0.22.4 编程代理](../v0.22.4/README.md) | 待 `v0.24.0` 收敛完成后重启的新特性规划 |
+| [整体架构审评](../../architecture/2026-11-17-zen-agent-architecture-overdesign-and-overlap-review.md) | 统一规模口径、生产消费者取证、风险边界及优化优先级 |
+| [重构设计方案](../../architecture/v0.24/v0.24.0/2026-11-17-zen-agent-v0.24.0-architecture-convergence-design.md) | RD01–RD09 修订决策、保留职责、候选优化与迁移约束 |
+| [里程碑与任务台账](../../architecture/v0.24/v0.24.0/2026-11-17-zen-agent-v0.24.0-development-milestones.md) | M0–M3 出口、21 项任务依赖、验收矩阵和真实执行记录 |
+| [实施计划](2026-11-17-v0.24.0-architecture-convergence-implementation-plan.md) | 每项文件范围、契约、步骤、验证命令、回退与旧任务映射 |
+| [v0.23.1 验收报告](../../architecture/v0.23/v0.23.1/2026-11-16-zen-agent-v0.23.1-acceptance-report.md) | S0–S3 既有成果和前置基线 |
 
-## 本版范围（M1–M3）
+## 阶段范围
 
-| 阶段 | 任务数 | 核心交付 | 阶段硬出口 |
+| 阶段 | 任务数 | 核心交付 | 出口重点 |
 |---|---:|---|---|
-| **M1 (P0)** | 4 (`M1-T1`~`M1-T4`) | 解绑源码文本断言测试；清理 45 个空壳文件与退役通道；修复 `memory.recall_on_demand` 空正文与 `BoundedFrontier` 抹除对话缺陷 | 全工作区编译 0 警告；记忆召回与长会话压缩可用 |
-| **M2 (P1)** | 4 (`M2-T1`~`M2-T4`) | Workspace 收敛至 14 包并切断客户端后端依赖；拍平 `zen-agent-app` 6 层转发与拆分上帝服务；聚合 79 Store Port；统一上下文压缩与审批模型 | `zen-agent-client` 脱离后端依赖；6 层转发与 24 泛型签名消除 |
-| **M3 (P2–P3)** | 4 (`M3-T1`~`M3-T4`) | 泛型 `BoundedHandleCache<K, V>` 合并 5 套缓存；收敛 Prompt 记忆注入消除 N+1；合并 3 张异步作业表；宏化 DTO 映射、统一 HTTP 入口并移除 16MiB 线程栈 | 冗余缓存/作业表/手工映射收敛；默认栈测试全绿 |
+| M0：基线与决策校正 | 3 | 消费者/normal+all 依赖/性能基线、回归矩阵、支持及迁移决策 | 删除候选（含 `http.rs`）逐项核实；跨包源码/allowlist 门禁与基线失败建档；数据/入口兼容与回退明确 |
+| M1：正确性与核心能力 | 5 | Frontier 事实保留、模型授权正文、语义接线、daemon 和后台能力 | 真实入口鉴权/循环与 `RUNNING` 崩溃恢复可验收；Team 分区一致、operator 契约、授权、预算、降级及历史回读保持 |
+| M2：结构收敛与公共机制 | 7 | 等价测试、逐包依赖、逐域拍平、Builder、上下文/审批公共机制、已证实清理 | 跨包源码/allowlist 保护先于旧断言退役；剥离 `adapters` 穿透；独立语义索引、故障域、权限维度和迁移职责保持 |
+| M3：专项兼容迁移与测量 | 6 | 缓存、查询、作业、DTO、HTTP、线程栈分别验收 | 堆预算、FTS 全表扫描、恢复/结果未知、Team/Mobile HTTP 与前端兼容、5 处 16MiB 栈平台证据齐备 |
 
-## 下一步
+任务 ID 已从旧版 12 项重新分配，不能继续执行旧删除清单；对照表位于实施计划末尾。当前没有工期承诺，M0 出口后按范围、容量和兼容成本重估。
 
-准备启动实施时，建议按 **M1 → M2 → M3** 顺序在隔离工作区或子代理驱动下逐项执行 [分步实施计划](2026-11-17-v0.24.0-architecture-convergence-implementation-plan.md) 中的 Task，并在每个里程碑出口更新 [里程碑与任务台账](../../architecture/v0.24/v0.24.0/2026-11-17-zen-agent-v0.24.0-development-milestones.md) 状态与验证记录。
+## 启动与完成规则
+
+从 M0-T1 开始建立执行证据。实现前加载对应执行技能，按任务依赖在隔离工作区推进；本文档修订本身不启动实现、数据库迁移或发布。
+
+活跃 filesystem_broker、approval_migration、Frontier 保护状态及 Wire 校验职责不能整块删除。兼容层按“补保护→建立兼容→切换→验证恢复/回退→满足窗口后删除”退役，并记录负责人、条件与期限。
+
+每项任务须有真实命令/场景、环境、commit、结果和日志。21 项均有可审阅处置、阶段出口及适用平台/集成证据通过后，才能宣称本版完成；候选优化可凭证据保留现状，核心承诺未满足或环境未验证仍是缺口。发布另遵循既有流程，不由文档状态推导 release_ready。
+
+本次修订仅更新设计、台账、实施计划与此入口；未运行 cargo、性能基准或真实容器/模型测试。
