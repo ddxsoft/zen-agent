@@ -1,0 +1,961 @@
+{
+  "approval_outcome": {
+    "state": "COMPLETED"
+  },
+  "events": [
+    {
+      "kind": "SessionStarted",
+      "payload": {
+        "session_id": "e10277cd-c301-4391-a84f-128c394df7c9"
+      }
+    },
+    {
+      "kind": "UserPromptSubmitted",
+      "payload": {
+        "memory_provenance_v1": {
+          "authority": "unknown",
+          "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733"
+        },
+        "prompt_text": "zxqvbn",
+        "turn_id": "497b2ef0-8463-4115-b602-69205c0149da"
+      }
+    },
+    {
+      "kind": "PromptGuardVerdictRecorded",
+      "payload": {
+        "detail": "no deterministic guard rule matched",
+        "outcome": "ALLOW",
+        "reason_code": "safe",
+        "score": 0,
+        "source_kind": "USER_PROMPT",
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733"
+      }
+    },
+    {
+      "kind": "SkillPromptIndexMeasured",
+      "payload": {
+        "entry_count": 2,
+        "occurred_at_unix_secs": 1794945699,
+        "rendered_bytes": 371,
+        "session_id": "e10277cd-c301-4391-a84f-128c394df7c9"
+      }
+    },
+    {
+      "kind": "ContextSignalEmitted",
+      "payload": {
+        "budget_envelope": {
+          "candidate_capacity_units": 28800,
+          "degraded_reason": null,
+          "effective_window_units": 32000,
+          "estimator_revision": 1,
+          "hard_input_limit_units": 28800,
+          "output_reserve_units": 0,
+          "protocol_overhead_units": 0,
+          "provider_input_capacity_units": 32000,
+          "provider_window_units": 32000,
+          "requested_output_units": 0,
+          "safety_margin_units": 0,
+          "soft_trigger_units": 22400,
+          "tool_schema_reserve_units": 0
+        },
+        "calibration_source": "none",
+        "context_control_evidence_v2": {
+          "assembly": {
+            "candidate_count": 0,
+            "decision_count": 0,
+            "decision_reason_counts": [],
+            "dropped_candidate_count": 0,
+            "estimate_drift_units": 0,
+            "estimated_input_units": 431,
+            "normalization_reason": null,
+            "planning_latency_micros": 0,
+            "policy_source": "release_default",
+            "rendered_input_units": 431,
+            "request_source": "legacy",
+            "requires_reduction": false,
+            "section_schema_revision": 1,
+            "selected_candidate_count": 0
+          },
+          "budget": {
+            "degraded_reason": null,
+            "effective_estimated_input_units": 431,
+            "estimator_revision": 1,
+            "final_guard_evaluation": "not_evaluated",
+            "final_guard_reason": null,
+            "final_guard_state": null,
+            "hard_input_limit_units": 28800,
+            "output_reserve_units": 0,
+            "pressure_state": "ok",
+            "protocol_overhead_units": 0,
+            "provider_call_allowed": null,
+            "provider_window_units": 32000,
+            "raw_estimated_input_units": 431,
+            "section_schema_revision": 1
+          },
+          "calibration": {
+            "canary_bucket": null,
+            "configured_mode": "release_default",
+            "effective_estimated_input_units": null,
+            "effective_ratio_millis": null,
+            "estimate_reason": null,
+            "estimator_revision": 1,
+            "evaluation": "not_evaluated",
+            "invalid_reason": null,
+            "model_id": null,
+            "policy_revision": 1,
+            "production_path": null,
+            "provider_id": null,
+            "raw_estimated_input_units": null,
+            "runtime_reason": null,
+            "section_schema_revision": 1,
+            "state": null
+          },
+          "frontier": {
+            "cas_count": 0,
+            "cas_outcome": "not_attempted",
+            "checkpoint_id": null,
+            "configured_mode": "bounded",
+            "effective_mode": "bounded",
+            "final_guard_required": true,
+            "policy_source": "release_default",
+            "projection_through_sequence_no": null,
+            "resolution_reason": "release_default_selected",
+            "section_schema_revision": 1,
+            "selection": "pre_frontier",
+            "skip_reason": "not_triggered",
+            "source_sequence_end": null,
+            "source_sequence_start": null,
+            "terminal_reason": null
+          },
+          "recall": {
+            "active_channels": [
+              "fts",
+              "keyword"
+            ],
+            "channel_count": 2,
+            "configured_mode": "release_default",
+            "execution_status": "no_lexical_match",
+            "fusion_counts_observed": true,
+            "merged_candidate_count": 0,
+            "origin": "actual_execution",
+            "post_gate_count": 0,
+            "production_path": "normalized",
+            "raw_hit_count": 0,
+            "reason_counts": [],
+            "runtime_reason": "release_default",
+            "score_revision": 3,
+            "scored_count": 0,
+            "section_schema_revision": 2,
+            "selected_count": 0,
+            "unique_identity_count": 0,
+            "vector_gate": "disabled_by_policy"
+          },
+          "reduction": {
+            "applied_stages": [],
+            "apply_mode": "no_apply",
+            "degraded_reasons": [
+              "provisional_request_view"
+            ],
+            "effective_units_after": 431,
+            "effective_units_before": 431,
+            "final_estimated_input_units": 431,
+            "final_guard_evaluation": "not_evaluated",
+            "final_guard_reason": null,
+            "final_guard_state": null,
+            "invocation": "submit_prompt",
+            "provider_call_allowed": null,
+            "section_schema_revision": 1,
+            "skipped_reasons": [],
+            "stage_remeasure_count": 0
+          },
+          "schema_revision": 2
+        },
+        "context_policy_source": "release_default",
+        "current_estimated_input_units": 431,
+        "degraded_reason": null,
+        "deterministic_compaction_attempted": false,
+        "effective_units_after": 431,
+        "effective_units_before": 431,
+        "estimator_revision": 1,
+        "max_context_units": 32000,
+        "memory_recall_adapter_path": "fts",
+        "memory_recall_candidate_count": 0,
+        "memory_recall_citations": [],
+        "memory_recall_degraded_reason": null,
+        "memory_recall_hybrid_selected_count": null,
+        "memory_recall_index_state": null,
+        "memory_recall_post_min_score_count": 0,
+        "memory_recall_scored_count": 0,
+        "memory_recall_selected_count": 0,
+        "memory_recall_summary": null,
+        "memory_recall_top_result_breakdown": null,
+        "memory_recall_vector_candidate_count": null,
+        "memory_recall_vector_degraded_reason": null,
+        "memory_recall_vector_policy_state": "disabled",
+        "memory_recall_vector_readiness_state": null,
+        "memory_recall_zero_match_bucket": null,
+        "note": "context pressure OK: 431/32000 units; memory=0 profile_facts=0 skill_blocks=0 projection=none replay_events=1 profile_context=SKIPPED working_memory=skipped working_memory_count=0 working_memory_rendered_chars=0 working_memory_note=policy_disabled recovery=projection=none memory_recall=skipped memory_recall_count=0 memory_recall_note=no_recall_matches profile_context=skipped profile_facts=0 profile_context_note=no_profile_facts working_memory=skipped working_memory_count=0 working_memory_note=policy_disabled tool_rule_projection=skipped tool_rule_projection_count=0 tool_rule_projection_note=no_tool_rules tool_rule_projection=skipped tool_rule_projection_count=0 tool_rule_projection_note=no_tool_rules pressure_controller_decision=normal pressure_source=provider_metadata_estimate pressure_source_legacy_alias=estimate_provider_metadata context_policy_source=release_default calibration_source=none pressure_source=current_request_estimate reduction_outcome=legacy_deterministic_preserved reduction_stage=production reduction_bytes_freed=0 reduction_invocation=submit_prompt effective_units_before=431 effective_units_after=431 reduction_apply_mode=no_apply",
+        "pressure_controller_decision": "normal",
+        "pressure_source": "provider_metadata_estimate",
+        "pressure_source_legacy_alias": "estimate_provider_metadata",
+        "pressure_state": "OK",
+        "provider_window_clamped": false,
+        "reduction_applied_stages": [],
+        "reduction_apply_degraded_reason": null,
+        "reduction_apply_mode": "no_apply",
+        "reduction_bytes_freed": 0,
+        "reduction_degraded_reasons": [
+          "provisional_request_view"
+        ],
+        "reduction_final_estimated_input_units": 431,
+        "reduction_invocation": "submit_prompt",
+        "reduction_outcome": "legacy_deterministic_preserved",
+        "reduction_skipped_stages": [],
+        "reduction_stage": "production",
+        "reduction_stage_remeasure_count": 0,
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "tool_rule_projection_count": 0,
+        "tool_rule_projection_note": "no_tool_rules",
+        "tool_rule_projection_rendered_chars": 0,
+        "tool_rule_projection_state": "skipped",
+        "tool_rule_projection_truncated": false,
+        "unsafe_provider_window_override": false,
+        "used_context_units": 431
+      }
+    },
+    {
+      "kind": "TaskStateChanged",
+      "payload": {
+        "from_state": "PLANNED",
+        "reason": "starting inline execution",
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "to_state": "EXECUTING"
+      }
+    },
+    {
+      "kind": "ModelCallStarted",
+      "payload": {
+        "attempt_id": "497b2ef0-8463-4115-b602-69205c0149da:model-call:7:attempt:1:generation:0",
+        "attempt_no": 1,
+        "calibration_canary_bucket": null,
+        "calibration_configured_mode": "release_default",
+        "calibration_effective_estimated_input_units": 4104,
+        "calibration_production_path": "cold",
+        "calibration_raw_estimated_input_units": 4104,
+        "calibration_reason": "missing_state",
+        "context_control_evidence_v2": {
+          "assembly": {
+            "candidate_count": 16,
+            "decision_count": 16,
+            "decision_reason_counts": [
+              {
+                "count": 16,
+                "reason": "required_candidate"
+              }
+            ],
+            "dropped_candidate_count": 0,
+            "estimate_drift_units": -6,
+            "estimated_input_units": 4110,
+            "normalization_reason": null,
+            "planning_latency_micros": 1036,
+            "policy_source": "release_default",
+            "rendered_input_units": 4104,
+            "request_source": "planned",
+            "requires_reduction": false,
+            "section_schema_revision": 1,
+            "selected_candidate_count": 16
+          },
+          "budget": {
+            "degraded_reason": null,
+            "effective_estimated_input_units": 4104,
+            "estimator_revision": 1,
+            "final_guard_evaluation": "evaluated",
+            "final_guard_reason": "within_hard_limit",
+            "final_guard_state": "safe",
+            "hard_input_limit_units": 27878,
+            "output_reserve_units": 1024,
+            "pressure_state": "ok",
+            "protocol_overhead_units": 128,
+            "provider_call_allowed": true,
+            "provider_window_units": 32000,
+            "raw_estimated_input_units": 4104,
+            "section_schema_revision": 1
+          },
+          "calibration": {
+            "canary_bucket": null,
+            "configured_mode": "release_default",
+            "effective_estimated_input_units": 4104,
+            "effective_ratio_millis": null,
+            "estimate_reason": "missing_state",
+            "estimator_revision": 1,
+            "evaluation": "evaluated",
+            "invalid_reason": null,
+            "model_id": "memory-observer",
+            "policy_revision": 1,
+            "production_path": "cold",
+            "provider_id": "m0-mock",
+            "raw_estimated_input_units": 4104,
+            "runtime_reason": "missing_state",
+            "section_schema_revision": 1,
+            "state": "cold"
+          },
+          "frontier": {
+            "cas_count": 0,
+            "cas_outcome": "not_attempted",
+            "checkpoint_id": null,
+            "configured_mode": "bounded",
+            "effective_mode": "bounded",
+            "final_guard_required": true,
+            "policy_source": "release_default",
+            "projection_through_sequence_no": null,
+            "resolution_reason": "release_default_selected",
+            "section_schema_revision": 1,
+            "selection": "pre_frontier",
+            "skip_reason": "not_triggered",
+            "source_sequence_end": null,
+            "source_sequence_start": null,
+            "terminal_reason": null
+          },
+          "recall": {
+            "active_channels": [
+              "fts",
+              "keyword"
+            ],
+            "channel_count": 2,
+            "configured_mode": "release_default",
+            "execution_status": "no_lexical_match",
+            "fusion_counts_observed": true,
+            "merged_candidate_count": 0,
+            "origin": "actual_execution",
+            "post_gate_count": 0,
+            "production_path": "normalized",
+            "raw_hit_count": 0,
+            "reason_counts": [],
+            "runtime_reason": "release_default",
+            "score_revision": 3,
+            "scored_count": 0,
+            "section_schema_revision": 2,
+            "selected_count": 0,
+            "unique_identity_count": 0,
+            "vector_gate": "disabled_by_policy"
+          },
+          "reduction": {
+            "applied_stages": [],
+            "apply_mode": "no_apply",
+            "degraded_reasons": [
+              "provisional_request_view"
+            ],
+            "effective_units_after": 4104,
+            "effective_units_before": 4104,
+            "final_estimated_input_units": 4104,
+            "final_guard_evaluation": "evaluated",
+            "final_guard_reason": "within_hard_limit",
+            "final_guard_state": "safe",
+            "invocation": "submit_prompt",
+            "provider_call_allowed": true,
+            "section_schema_revision": 1,
+            "skipped_reasons": [],
+            "stage_remeasure_count": 0
+          },
+          "schema_revision": 2
+        },
+        "context_policy_normalization_reason": null,
+        "context_policy_source": "release_default",
+        "context_request_source": "planned",
+        "global_planner_candidate_count": 16,
+        "global_planner_decision_count": 16,
+        "global_planner_dropped_candidate_count": 0,
+        "global_planner_estimate_drift_units": -6,
+        "global_planner_estimated_input_units": 4110,
+        "global_planner_planning_latency_micros": 1036,
+        "global_planner_rendered_input_units": 4104,
+        "global_planner_requires_reduction": false,
+        "global_planner_selected_candidate_count": 16,
+        "global_planner_shadow_reason": "legacy_shadow_divergence",
+        "global_planner_shadow_state": "planned_diverged",
+        "is_fallback": false,
+        "max_context_units": 32000,
+        "model": "memory-observer",
+        "model_call_id": "497b2ef0-8463-4115-b602-69205c0149da:model-call:7",
+        "provider": "m0-mock",
+        "provider_generation": 0,
+        "streaming_state": "unsupported",
+        "streaming_unsupported_reason": "observation mock",
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "tool_calls_state": "supported",
+        "tool_calls_unsupported_reason": null
+      }
+    },
+    {
+      "kind": "ContextFinalGuardEvaluated",
+      "payload": {
+        "attempt_id": "497b2ef0-8463-4115-b602-69205c0149da:model-call:7:attempt:1:generation:0",
+        "context_control_evidence_v2": {
+          "assembly": {
+            "candidate_count": 16,
+            "decision_count": 16,
+            "decision_reason_counts": [
+              {
+                "count": 16,
+                "reason": "required_candidate"
+              }
+            ],
+            "dropped_candidate_count": 0,
+            "estimate_drift_units": -6,
+            "estimated_input_units": 4110,
+            "normalization_reason": null,
+            "planning_latency_micros": 1036,
+            "policy_source": "release_default",
+            "rendered_input_units": 4104,
+            "request_source": "planned",
+            "requires_reduction": false,
+            "section_schema_revision": 1,
+            "selected_candidate_count": 16
+          },
+          "budget": {
+            "degraded_reason": null,
+            "effective_estimated_input_units": 4104,
+            "estimator_revision": 1,
+            "final_guard_evaluation": "evaluated",
+            "final_guard_reason": "within_hard_limit",
+            "final_guard_state": "safe",
+            "hard_input_limit_units": 27878,
+            "output_reserve_units": 1024,
+            "pressure_state": "ok",
+            "protocol_overhead_units": 128,
+            "provider_call_allowed": true,
+            "provider_window_units": 32000,
+            "raw_estimated_input_units": 4104,
+            "section_schema_revision": 1
+          },
+          "calibration": {
+            "canary_bucket": null,
+            "configured_mode": "release_default",
+            "effective_estimated_input_units": 4104,
+            "effective_ratio_millis": null,
+            "estimate_reason": "missing_state",
+            "estimator_revision": 1,
+            "evaluation": "evaluated",
+            "invalid_reason": null,
+            "model_id": "memory-observer",
+            "policy_revision": 1,
+            "production_path": "cold",
+            "provider_id": "m0-mock",
+            "raw_estimated_input_units": 4104,
+            "runtime_reason": "missing_state",
+            "section_schema_revision": 1,
+            "state": "cold"
+          },
+          "frontier": {
+            "cas_count": 0,
+            "cas_outcome": "not_attempted",
+            "checkpoint_id": null,
+            "configured_mode": "bounded",
+            "effective_mode": "bounded",
+            "final_guard_required": true,
+            "policy_source": "release_default",
+            "projection_through_sequence_no": null,
+            "resolution_reason": "release_default_selected",
+            "section_schema_revision": 1,
+            "selection": "pre_frontier",
+            "skip_reason": "not_triggered",
+            "source_sequence_end": null,
+            "source_sequence_start": null,
+            "terminal_reason": null
+          },
+          "recall": {
+            "active_channels": [
+              "fts",
+              "keyword"
+            ],
+            "channel_count": 2,
+            "configured_mode": "release_default",
+            "execution_status": "no_lexical_match",
+            "fusion_counts_observed": true,
+            "merged_candidate_count": 0,
+            "origin": "actual_execution",
+            "post_gate_count": 0,
+            "production_path": "normalized",
+            "raw_hit_count": 0,
+            "reason_counts": [],
+            "runtime_reason": "release_default",
+            "score_revision": 3,
+            "scored_count": 0,
+            "section_schema_revision": 2,
+            "selected_count": 0,
+            "unique_identity_count": 0,
+            "vector_gate": "disabled_by_policy"
+          },
+          "reduction": {
+            "applied_stages": [],
+            "apply_mode": "no_apply",
+            "degraded_reasons": [
+              "provisional_request_view"
+            ],
+            "effective_units_after": 4104,
+            "effective_units_before": 4104,
+            "final_estimated_input_units": 4104,
+            "final_guard_evaluation": "evaluated",
+            "final_guard_reason": "within_hard_limit",
+            "final_guard_state": "safe",
+            "invocation": "submit_prompt",
+            "provider_call_allowed": true,
+            "section_schema_revision": 1,
+            "skipped_reasons": [],
+            "stage_remeasure_count": 0
+          },
+          "schema_revision": 2
+        },
+        "degraded_stage_count": 0,
+        "estimated_input_units": 4104,
+        "hard_input_limit_units": 27878,
+        "model": "memory-observer",
+        "model_call_id": "497b2ef0-8463-4115-b602-69205c0149da:model-call:7",
+        "provider": "m0-mock",
+        "provider_call_allowed": true,
+        "reason": "within_hard_limit",
+        "remaining_reducible_stage_count": 0,
+        "state": "safe",
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733"
+      }
+    },
+    {
+      "kind": "ModelCallCompleted",
+      "payload": {
+        "outcome": "TOOL_CALLS",
+        "output_text_len": 0,
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733"
+      }
+    },
+    {
+      "kind": "PolicyDecisionRecorded",
+      "payload": {
+        "outcome": "REQUIRE_APPROVAL",
+        "reason": "explicit bounded memory recall",
+        "requires_approval_hint": true,
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "tool_availability": "available",
+        "tool_category": "memory",
+        "tool_name": "memory.recall_on_demand",
+        "tool_permission_level": "read",
+        "tool_scope": "model_visible",
+        "tool_source": "static_builtin",
+        "tool_toolset": "memory"
+      }
+    },
+    {
+      "kind": "ToolCallRequested",
+      "payload": {
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "tool_call_id": "ce369e5a-05fe-52ed-af32-7918c29b5c7d",
+        "tool_name": "memory.recall_on_demand",
+        "turn_id": "497b2ef0-8463-4115-b602-69205c0149da"
+      }
+    },
+    {
+      "kind": "TaskStateChanged",
+      "payload": {
+        "from_state": "EXECUTING",
+        "reason": "approval requested by policy",
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "to_state": "WAITING_APPROVAL"
+      }
+    },
+    {
+      "kind": "ApprovalRequired",
+      "payload": {
+        "approval_request_id": "86bdcff2-8895-521f-bced-3ff8b392bb49",
+        "approval_state": "PENDING",
+        "command": null,
+        "estimated_tool_units": 0,
+        "expires_at": "2026-11-17T20:11:39.3862231Z",
+        "operator_explanation": "memory.recall_on_demand",
+        "path": null,
+        "pattern_key": "",
+        "reason": "approval.required,policy_tool_once",
+        "requested_action": "memory.recall_on_demand",
+        "risk_reason": "approval.required,policy_tool_once",
+        "sandbox_profile_name": "brokered_in_process",
+        "session_id": "e10277cd-c301-4391-a84f-128c394df7c9",
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "tool_call_id": "ce369e5a-05fe-52ed-af32-7918c29b5c7d",
+        "turn_id": "497b2ef0-8463-4115-b602-69205c0149da",
+        "workspace_root": null
+      }
+    },
+    {
+      "kind": "ApprovalResolved",
+      "payload": {
+        "approval_request_id": "86bdcff2-8895-521f-bced-3ff8b392bb49",
+        "approval_state": "APPROVED",
+        "decision": "APPROVED",
+        "expires_at": "2026-11-17T20:11:39.3862231Z",
+        "note": "M0 synthetic read observation",
+        "session_id": "e10277cd-c301-4391-a84f-128c394df7c9",
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "tool_call_id": "ce369e5a-05fe-52ed-af32-7918c29b5c7d",
+        "turn_id": "497b2ef0-8463-4115-b602-69205c0149da"
+      }
+    },
+    {
+      "kind": "TaskStateChanged",
+      "payload": {
+        "from_state": "WAITING_APPROVAL",
+        "reason": "approval granted",
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "to_state": "PLANNED"
+      }
+    },
+    {
+      "kind": "TaskStateChanged",
+      "payload": {
+        "from_state": "PLANNED",
+        "reason": "resuming after approval",
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "to_state": "EXECUTING"
+      }
+    },
+    {
+      "kind": "SandboxProfileSelected",
+      "payload": {
+        "required_sandbox_capabilities": [],
+        "sandbox_profile_name": "NO_EXTERNAL_ACCESS",
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "tool_name": "memory.recall_on_demand",
+        "tool_permission_level": "read",
+        "tool_toolset": "memory"
+      }
+    },
+    {
+      "kind": "ToolCallRequested",
+      "payload": {
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "tool_call_id": "a21d2ae4-81fc-4cf5-906c-d33ccbe8eab1",
+        "tool_name": "memory.recall_on_demand",
+        "turn_id": "497b2ef0-8463-4115-b602-69205c0149da"
+      }
+    },
+    {
+      "kind": "ToolCallStarted",
+      "payload": {
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "tool_call_id": "a21d2ae4-81fc-4cf5-906c-d33ccbe8eab1",
+        "tool_name": "memory.recall_on_demand",
+        "turn_id": "497b2ef0-8463-4115-b602-69205c0149da"
+      }
+    },
+    {
+      "kind": "ToolCallCompleted",
+      "payload": {
+        "outcome": "SUCCEEDED",
+        "output_json": "{\"state\":\"ok\",\"reason\":\"matched\",\"summary\":\"limit=5,char_budget=4096,rendered_chars=72,results=1,memory=bcee2563-1b60-4a5d-900e-1250ccaf1fb7,scope=USER,score=580,reason=content_term_match,terms=p314\",\"citations\":[{\"memory_id\":\"bcee2563-1b60-4a5d-900e-1250ccaf1fb7\",\"scope\":\"USER\",\"score\":580,\"reason\":\"content_term_match\",\"matched_terms\":[\"p314\"],\"title\":\"\",\"updated_at\":\"2026-11-17 20:01:39.3262397 +00:00:00\",\"degraded_reason\":null}],\"rendered_chars\":72,\"adapter_path\":\"fts\",\"candidate_count\":1,\"scored_count\":1,\"post_min_score_count\":1,\"selected_count\":1,\"zero_match_bucket\":null,\"degraded_reason\":null,\"top_result_breakdown\":\"version=1 title_exact=0 title_partial=0 content_term=0 scope_boost=4 importance_boost=0 recency_boost=0 fts_rank_component=576 path=fts\"}",
+        "output_projection_json": "{\"original_bytes\":767,\"redaction_status\":\"none\",\"selected_prefix\":\"{\\\"state\\\":\\\"ok\\\",\\\"reason\\\":\\\"matched\\\",\\\"summary\\\":\\\"limit=5,char_budget=4096,rendered_chars=72,results=1,memory=bcee2563-1b60-4a5d-900e-1250ccaf1fb7,scope=USER,score=580,reason=content_term_match,terms=p314\\\",\\\"citations\\\":[{\\\"memory_id\\\":\\\"bcee2563-1b60-4a5d-900e-1250ccaf1fb7\\\",\\\"scope\\\":\\\"USER\\\",\\\"score\\\":580,\\\"reason\\\":\\\"content_term_match\\\",\\\"matched_terms\\\":[\\\"p314\\\"],\\\"title\\\":\\\"\\\",\\\"updated_at\\\":\\\"2026-11-17 20:01:39.3262397 +00:00:00\\\",\\\"degraded_reason\\\":null}],\\\"rendered_chars\\\":72,\\\"adapter_path\\\":\\\"fts\\\",\\\"candidate_count\\\":1,\\\"scored_count\\\":1,\\\"post_min_score_count\\\":1,\\\"selected_count\\\":1,\\\"zero_match_bucket\\\":null,\\\"degraded_reason\\\":null,\\\"top_result_breakdown\\\":\\\"version=1 title_exact=0 title_partial=0 content_term=0 scope_boost=4 importance_boost=0 recency_boost=0 fts_rank_component=576 path=fts\\\"}\",\"summary_kind\":\"tool_event_output_projection\",\"truncated\":false}",
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "tool_call_id": "a21d2ae4-81fc-4cf5-906c-d33ccbe8eab1",
+        "tool_name": "memory.recall_on_demand",
+        "turn_id": "497b2ef0-8463-4115-b602-69205c0149da"
+      }
+    },
+    {
+      "kind": "BudgetCharged",
+      "payload": {
+        "consumed_tool_units": 1,
+        "default_compaction_rule": "memory_recall_metadata_summary",
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "tool_name": "memory.recall_on_demand",
+        "tool_source": "static_builtin",
+        "tool_toolset": "memory",
+        "tool_units": 1
+      }
+    },
+    {
+      "kind": "TaskStateChanged",
+      "payload": {
+        "from_state": "EXECUTING",
+        "reason": "tool requested",
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "to_state": "WAITING_TOOL"
+      }
+    },
+    {
+      "kind": "TaskStateChanged",
+      "payload": {
+        "from_state": "WAITING_TOOL",
+        "reason": "tool execution finished",
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "to_state": "EXECUTING"
+      }
+    },
+    {
+      "kind": "ContextSignalEmitted",
+      "payload": {
+        "budget_envelope": {
+          "candidate_capacity_units": 28800,
+          "degraded_reason": null,
+          "effective_window_units": 32000,
+          "estimator_revision": 1,
+          "hard_input_limit_units": 28800,
+          "output_reserve_units": 0,
+          "protocol_overhead_units": 0,
+          "provider_input_capacity_units": 32000,
+          "provider_window_units": 32000,
+          "requested_output_units": 0,
+          "safety_margin_units": 0,
+          "soft_trigger_units": 22400,
+          "tool_schema_reserve_units": 0
+        },
+        "calibration_source": "none",
+        "context_evidence_projection_degraded_reason": "recall_evidence_unavailable",
+        "context_policy_source": "provider_metadata",
+        "current_estimated_input_units": 559,
+        "degraded_reason": null,
+        "deterministic_compaction_attempted": false,
+        "effective_units_after": null,
+        "effective_units_before": null,
+        "estimator_revision": 1,
+        "max_context_units": 32000,
+        "memory_recall_adapter_path": null,
+        "memory_recall_candidate_count": null,
+        "memory_recall_citations": [],
+        "memory_recall_degraded_reason": null,
+        "memory_recall_hybrid_selected_count": null,
+        "memory_recall_index_state": null,
+        "memory_recall_post_min_score_count": null,
+        "memory_recall_scored_count": null,
+        "memory_recall_selected_count": null,
+        "memory_recall_summary": null,
+        "memory_recall_top_result_breakdown": null,
+        "memory_recall_vector_candidate_count": null,
+        "memory_recall_vector_degraded_reason": null,
+        "memory_recall_vector_policy_state": null,
+        "memory_recall_vector_readiness_state": null,
+        "memory_recall_zero_match_bucket": null,
+        "note": "context pressure OK: 559/32000 units; memory=1 profile_facts=0 skill_blocks=0 projection=none replay_events=23 profile_context=SKIPPED recovery=projection=none memory_recall=ok memory_recall_count=1 memory_recall_note=used profile_context=skipped profile_facts=0 profile_context_note=no_profile_facts pressure_controller_decision=normal pressure_source=provider_metadata_estimate pressure_source_legacy_alias=estimate_provider_metadata context_policy_source=provider_metadata calibration_source=none pressure_source=current_request_estimate reduction_outcome=noop reduction_stage=shadow reduction_bytes_freed=0 reduction_invocation=submit_prompt reduction_apply_mode=no_apply",
+        "pressure_controller_decision": "normal",
+        "pressure_source": "provider_metadata_estimate",
+        "pressure_source_legacy_alias": "estimate_provider_metadata",
+        "pressure_state": "OK",
+        "provider_window_clamped": false,
+        "reduction_applied_stages": [],
+        "reduction_apply_degraded_reason": null,
+        "reduction_apply_mode": "no_apply",
+        "reduction_bytes_freed": 0,
+        "reduction_degraded_reasons": [],
+        "reduction_final_estimated_input_units": null,
+        "reduction_invocation": "submit_prompt",
+        "reduction_outcome": "noop",
+        "reduction_skipped_stages": [],
+        "reduction_stage": "shadow",
+        "reduction_stage_remeasure_count": 0,
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "tool_rule_projection_count": 0,
+        "tool_rule_projection_note": "",
+        "tool_rule_projection_rendered_chars": 0,
+        "tool_rule_projection_state": "",
+        "tool_rule_projection_truncated": false,
+        "unsafe_provider_window_override": false,
+        "used_context_units": 559
+      }
+    },
+    {
+      "kind": "ModelCallStarted",
+      "payload": {
+        "attempt_id": "497b2ef0-8463-4115-b602-69205c0149da:model-call:25:attempt:1:generation:0",
+        "attempt_no": 1,
+        "calibration_canary_bucket": null,
+        "calibration_configured_mode": "release_default",
+        "calibration_effective_estimated_input_units": 4241,
+        "calibration_production_path": "cold",
+        "calibration_raw_estimated_input_units": 4241,
+        "calibration_reason": "missing_state",
+        "context_policy_normalization_reason": null,
+        "context_policy_source": "release_default",
+        "context_request_source": "legacy",
+        "global_planner_candidate_count": 0,
+        "global_planner_decision_count": 0,
+        "global_planner_dropped_candidate_count": 0,
+        "global_planner_estimate_drift_units": null,
+        "global_planner_estimated_input_units": null,
+        "global_planner_planning_latency_micros": null,
+        "global_planner_rendered_input_units": null,
+        "global_planner_requires_reduction": false,
+        "global_planner_selected_candidate_count": 0,
+        "global_planner_shadow_reason": null,
+        "global_planner_shadow_state": "disabled",
+        "is_fallback": false,
+        "max_context_units": 32000,
+        "model": "memory-observer",
+        "model_call_id": "497b2ef0-8463-4115-b602-69205c0149da:model-call:25",
+        "provider": "m0-mock",
+        "provider_generation": 0,
+        "streaming_state": "unsupported",
+        "streaming_unsupported_reason": "observation mock",
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "tool_calls_state": "supported",
+        "tool_calls_unsupported_reason": null
+      }
+    },
+    {
+      "kind": "ContextFinalGuardEvaluated",
+      "payload": {
+        "attempt_id": "497b2ef0-8463-4115-b602-69205c0149da:model-call:25:attempt:1:generation:0",
+        "degraded_stage_count": 0,
+        "estimated_input_units": 4241,
+        "hard_input_limit_units": 27878,
+        "model": "memory-observer",
+        "model_call_id": "497b2ef0-8463-4115-b602-69205c0149da:model-call:25",
+        "provider": "m0-mock",
+        "provider_call_allowed": true,
+        "reason": "within_hard_limit",
+        "remaining_reducible_stage_count": 0,
+        "state": "safe",
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733"
+      }
+    },
+    {
+      "kind": "AssistantDelta",
+      "payload": {
+        "delta_index": 0,
+        "delta_text": "synthetic observer finished",
+        "is_final_delta": true,
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "turn_id": "497b2ef0-8463-4115-b602-69205c0149da"
+      }
+    },
+    {
+      "kind": "ModelCallCompleted",
+      "payload": {
+        "outcome": "SUCCEEDED",
+        "output_text_len": 27,
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733"
+      }
+    },
+    {
+      "kind": "AssistantTurnCompleted",
+      "payload": {
+        "assistant_text": "synthetic observer finished",
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "turn_id": "497b2ef0-8463-4115-b602-69205c0149da"
+      }
+    },
+    {
+      "kind": "TaskStateChanged",
+      "payload": {
+        "from_state": "EXECUTING",
+        "reason": "assistant reply persisted",
+        "task_id": "252ef99e-72a9-4fa8-96e3-8901ff0ea733",
+        "to_state": "COMPLETED"
+      }
+    }
+  ],
+  "evidence_level": "mock_model_actual_app_submit_and_tool_dispatch_local_sqlite",
+  "initial_model_request_contains_body": false,
+  "input_memory": "P314 authorized archive fact: entitlement=ALLOWED314159BODY",
+  "limitations": "test authority is in-memory; no Team identity or real-model answer validation",
+  "matching_tool_citations": 1,
+  "model_calls": 2,
+  "model_tool_result_contains_body": false,
+  "no_session_test_helper_projection": {
+    "adapter_path": "fts",
+    "candidate_count": 1,
+    "citations": [
+      {
+        "degraded_reason": null,
+        "matched_terms": [
+          "p314"
+        ],
+        "memory_id": "bcee2563-1b60-4a5d-900e-1250ccaf1fb7",
+        "reason": "content_term_match",
+        "scope": "USER",
+        "score": 580,
+        "title": "",
+        "updated_at": "2026-11-17 20:01:39.3262397 +00:00:00"
+      }
+    ],
+    "degraded_reason": null,
+    "post_min_score_count": 1,
+    "reason": "matched",
+    "rendered_chars": 72,
+    "scored_count": 1,
+    "selected_count": 1,
+    "state": "ok",
+    "summary": "limit=5,char_budget=4096,rendered_chars=72,results=1,memory=bcee2563-1b60-4a5d-900e-1250ccaf1fb7,scope=USER,score=580,reason=content_term_match,terms=p314",
+    "top_result_breakdown": "version=1 title_exact=0 title_partial=0 content_term=0 scope_boost=4 importance_boost=0 recency_boost=0 fts_rank_component=576 path=fts",
+    "zero_match_bucket": null
+  },
+  "observer_stack_bytes": 16777216,
+  "requests": [
+    {
+      "messages": [
+        {
+          "content": "\n\nSELF-IMPROVEMENT POLICY\n- You may propose learning intents when durable user preferences, project constraints, reusable workflows, approval patterns, or stable task conclusions appear.\n- Allowed intent kinds: MEMORY_NOTE, PROFILE_FACT_UPDATE, SKILL_CANDIDATE, GOAL_LEARNING_SUMMARY, SCHEDULE_LEARNING_FEEDBACK, MEMORY_EVIDENCE_CHUNK.\n- A learning intent must include proposed content, confidence 0-100, risk label LOW/MEDIUM/HIGH, and source rationale.\n- Do not write profile facts, skills, schedules, files, or databases directly.\n- Do not activate skills, create recurring schedules, execute tools, send channel messages, or bypass operator review.\n- High-risk, low-confidence, prompt-guard-review, or weak-evidence intents require review.\nTool function names must match the provided tools list exactly. Do not call toolset or namespace prefixes as tool names (example: do not call `native`; call a full name such as `native_fs_list__<digest>` if listed). Do not invent names. The runtime will not auto-rename tool calls.You are zen-agent operating in workspace `default`.\nWorking directory: `\\\\?\\C:\\Users\\Hasee\\AppData\\Local\\Temp\\.tmpgn0REV`.\nAfter tools finish, answer the user directly with the observed result. Do not expose internal planning or end with a promise to answer later. Match the language of the latest natural-language user request; if the current request is only a command, use the language of the preceding user conversation. Do not rerun an identical successful shell command unless the user needs a fresh result.\n\nAvailable local skills:\n- skill.safe-execution [source=static category=compatibility scan=Allow readiness=ready attachable=true]: Keep work aligned with policy, approval, and sandbox boundaries.\n- skill.workspace-research [source=static category=compatibility scan=Allow readiness=ready attachable=true]: Bias the assistant toward careful workspace-grounded reasoning.\n\n\nRECOVERY INPUTS\n- projection=none\n- memory_blocks=0\n- skill_blocks=0\n- replay_events=1\n",
+          "role": "System"
+        },
+        {
+          "content": "zxqvbn",
+          "role": "User"
+        }
+      ]
+    },
+    {
+      "messages": [
+        {
+          "content": "Tool function names must match the provided tools list exactly. Do not call toolset or namespace prefixes as tool names (example: do not call `native`; call a full name such as `native_fs_list__<digest>` if listed). Do not invent names. The runtime will not auto-rename tool calls.",
+          "role": "System"
+        },
+        {
+          "content": "You are zen-agent operating in workspace `default`.\nWorking directory: `\\\\?\\C:\\Users\\Hasee\\AppData\\Local\\Temp\\.tmpgn0REV`.\nAfter tools finish, answer the user directly with the observed result. Do not expose internal planning or end with a promise to answer later. Match the language of the latest natural-language user request; if the current request is only a command, use the language of the preceding user conversation. Do not rerun an identical successful shell command unless the user needs a fresh result.\n\nKnown memory blocks:\n- USER MEMORY | P314 evidence: P314 authorized archive fact: entitlement=ALLOWED314159BODY\n\n\nSELF-IMPROVEMENT POLICY\n- You may propose learning intents when durable user preferences, project constraints, reusable workflows, approval patterns, or stable task conclusions appear.\n- Allowed intent kinds: MEMORY_NOTE, PROFILE_FACT_UPDATE, SKILL_CANDIDATE, GOAL_LEARNING_SUMMARY, SCHEDULE_LEARNING_FEEDBACK, MEMORY_EVIDENCE_CHUNK.\n- A learning intent must include proposed content, confidence 0-100, risk label LOW/MEDIUM/HIGH, and source rationale.\n- Do not write profile facts, skills, schedules, files, or databases directly.\n- Do not activate skills, create recurring schedules, execute tools, send channel messages, or bypass operator review.\n- High-risk, low-confidence, prompt-guard-review, or weak-evidence intents require review.\n\n\nRECOVERY INPUTS\n- projection=none\n- memory_blocks=1\n- skill_blocks=0\n- replay_events=23\n",
+          "role": "System"
+        },
+        {
+          "content": "zxqvbn",
+          "role": "User"
+        },
+        {
+          "content": "{\"state\":\"ok\",\"reason\":\"matched\",\"summary\":\"limit=5,char_budget=4096,rendered_chars=72,results=1,memory=bcee2563-1b60-4a5d-900e-1250ccaf1fb7,scope=USER,score=580,reason=content_term_match,terms=p314\",\"citations\":[{\"memory_id\":\"bcee2563-1b60-4a5d-900e-1250ccaf1fb7\",\"scope\":\"USER\",\"score\":580,\"reason\":\"content_term_match\",\"matched_terms\":[\"p314\"],\"title\":\"\",\"updated_at\":\"2026-11-17 20:01:39.3262397 +00:00:00\",\"degraded_reason\":null}],\"rendered_chars\":72,\"adapter_path\":\"fts\",\"candidate_count\":1,\"scored_count\":1,\"post_min_score_count\":1,\"selected_count\":1,\"zero_match_bucket\":null,\"degraded_reason\":null,\"top_result_breakdown\":\"version=1 title_exact=0 title_partial=0 content_term=0 scope_boost=4 importance_boost=0 recency_boost=0 fts_rank_component=576 path=fts\"}",
+          "role": "Tool"
+        }
+      ]
+    }
+  ],
+  "session_id": "e10277cd-c301-4391-a84f-128c394df7c9",
+  "stored_memory_id": "bcee2563-1b60-4a5d-900e-1250ccaf1fb7",
+  "task_state_before_approval": "WAITING_APPROVAL",
+  "tokio_worker_stack_bytes": 16777216,
+  "tool_messages": [
+    {
+      "content": "{\"state\":\"ok\",\"reason\":\"matched\",\"summary\":\"limit=5,char_budget=4096,rendered_chars=72,results=1,memory=bcee2563-1b60-4a5d-900e-1250ccaf1fb7,scope=USER,score=580,reason=content_term_match,terms=p314\",\"citations\":[{\"memory_id\":\"bcee2563-1b60-4a5d-900e-1250ccaf1fb7\",\"scope\":\"USER\",\"score\":580,\"reason\":\"content_term_match\",\"matched_terms\":[\"p314\"],\"title\":\"\",\"updated_at\":\"2026-11-17 20:01:39.3262397 +00:00:00\",\"degraded_reason\":null}],\"rendered_chars\":72,\"adapter_path\":\"fts\",\"candidate_count\":1,\"scored_count\":1,\"post_min_score_count\":1,\"selected_count\":1,\"zero_match_bucket\":null,\"degraded_reason\":null,\"top_result_breakdown\":\"version=1 title_exact=0 title_partial=0 content_term=0 scope_boost=4 importance_boost=0 recency_boost=0 fts_rank_component=576 path=fts\"}",
+      "role": "Tool"
+    }
+  ],
+  "tool_payloads": [
+    {
+      "adapter_path": "fts",
+      "candidate_count": 1,
+      "citations": [
+        {
+          "degraded_reason": null,
+          "matched_terms": [
+            "p314"
+          ],
+          "memory_id": "bcee2563-1b60-4a5d-900e-1250ccaf1fb7",
+          "reason": "content_term_match",
+          "scope": "USER",
+          "score": 580,
+          "title": "",
+          "updated_at": "2026-11-17 20:01:39.3262397 +00:00:00"
+        }
+      ],
+      "degraded_reason": null,
+      "post_min_score_count": 1,
+      "reason": "matched",
+      "rendered_chars": 72,
+      "scored_count": 1,
+      "selected_count": 1,
+      "state": "ok",
+      "summary": "limit=5,char_budget=4096,rendered_chars=72,results=1,memory=bcee2563-1b60-4a5d-900e-1250ccaf1fb7,scope=USER,score=580,reason=content_term_match,terms=p314",
+      "top_result_breakdown": "version=1 title_exact=0 title_partial=0 content_term=0 scope_boost=4 importance_boost=0 recency_boost=0 fts_rank_component=576 path=fts",
+      "zero_match_bucket": null
+    }
+  ]
+}

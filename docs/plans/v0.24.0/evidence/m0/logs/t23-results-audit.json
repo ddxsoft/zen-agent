@@ -1,0 +1,284 @@
+﻿{
+    "utc":  "2026-11-17T20:22:15.1815306Z",
+    "source_commit":  "d897a4fac3d3f00b1043f69f685f09545b4491d1",
+    "targets":  [
+                    {
+                        "batch":  "t23-app",
+                        "target":  "background_job_recovery_smoke",
+                        "passed":  6,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  10.75,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-app",
+                        "target":  "background_job_runtime_smoke",
+                        "passed":  17,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  21.79,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-app",
+                        "target":  "bounded_frontier_workflow_smoke",
+                        "passed":  6,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-app",
+                        "target":  "frontier_selection_smoke",
+                        "passed":  6,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-app",
+                        "target":  "frontier_store_breaker_smoke",
+                        "passed":  3,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-app",
+                        "target":  "team_retrieval_authorization",
+                        "passed":  1,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0.92,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-app",
+                        "target":  "v0192_m5_semantic_assembler_smoke",
+                        "passed":  4,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0.01,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-app",
+                        "target":  "v0192_m5_semantic_breaker_smoke",
+                        "passed":  2,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-app",
+                        "target":  "v0192_m5_semantic_fault_safety_smoke",
+                        "passed":  4,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0.03,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-app",
+                        "target":  "v0192_m5_semantic_preflight_smoke",
+                        "passed":  7,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-adapters",
+                        "target":  "sqlite_background_job_runtime_smoke",
+                        "passed":  2,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  1.44,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-adapters",
+                        "target":  "sqlite_frontier_breaker_smoke",
+                        "passed":  1,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0.8,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-adapters",
+                        "target":  "sqlite_semantic_fold_breaker_smoke",
+                        "passed":  1,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0.63,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-domain",
+                        "target":  "v0192_m4_context_evidence_wire_smoke",
+                        "passed":  9,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0.01,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-domain",
+                        "target":  "v0192_m5_semantic_breaker_contract",
+                        "passed":  2,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-channeld",
+                        "target":  "channeld_client_smoke",
+                        "passed":  3,
+                        "failed":  1,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0.06,
+                        "failures":  [
+                                         "channeld_client_source_keeps_legacy_and_adds_typed_unified_ingress"
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-channeld",
+                        "target":  "channeld_config_smoke",
+                        "passed":  16,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0.02,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-channeld",
+                        "target":  "channeld_email_poll_smoke",
+                        "passed":  7,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0.01,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-channeld",
+                        "target":  "channeld_expansion_template_smoke",
+                        "passed":  2,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-channeld",
+                        "target":  "channeld_feishu_webhook_smoke",
+                        "passed":  4,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-channeld",
+                        "target":  "channeld_registry_smoke",
+                        "passed":  2,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t23-channeld",
+                        "target":  "channeld_supervision_smoke",
+                        "passed":  3,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0,
+                        "failures":  [
+
+                                     ]
+                    }
+                ],
+    "passed":  108,
+    "failed":  1,
+    "ignored":  0,
+    "source_snapshots_verified":  [
+                                      "t23-model-memory-r01",
+                                      "t23-model-memory-r02",
+                                      "t23-model-memory-r03",
+                                      "t23-frontier-context-r01",
+                                      "t23-maintenance-r01"
+                                  ],
+    "memory_second_request_body_roles":  [
+                                             "System"
+                                         ],
+    "interpretation":  "evidence consistency only; product failures and upper-layer gaps remain"
+}

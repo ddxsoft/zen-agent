@@ -1,0 +1,80 @@
+{
+  "evidence_level": "real_windows_child_synthetic_config_tcp_bridge_not_real_grpc",
+  "executable": "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\default\\debug\\zen-agent-channeld.exe",
+  "executable_sha256": "9296069d9131c42075a878e08aa4e33467acf2acac5b94f2e8c15d51583401d6",
+  "config": "[service]\ngrpc_endpoint=\"http://127.0.0.1:53270\"\nconnect_timeout_ms=500\nrequest_timeout_ms=500\n[feishu_webhook]\nenabled=true\nlisten_addr=\"127.0.0.1:53271\"\n[email_poll]\nenabled=true\ninterval_ms=50\nbatch_limit=2\n[health]\nenabled=true\nlisten_addr=\"127.0.0.1:53272\"\n",
+  "config_fixture": "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\daemon-fixtures\\r04-OURRPi\\channeld.toml",
+  "check_config_exit": 0,
+  "config_summary": {
+    "service_grpc_endpoint": "http://127.0.0.1:53270",
+    "feishu_webhook_enabled": true,
+    "feishu_webhook_listen_addr": "127.0.0.1:53271",
+    "feishu_webhook_adapter_id": "feishu.default",
+    "feishu_webhook_path": "/webhook/feishu",
+    "email_poll_enabled": true,
+    "email_poll_adapter_id": "email.default",
+    "email_poll_interval_ms": 50,
+    "email_poll_batch_limit": 2,
+    "email_poll_checkpoint_path_configured": false,
+    "health_enabled": true,
+    "health_listen_addr": "127.0.0.1:53272",
+    "initial_backoff_ms": 250,
+    "max_backoff_ms": 30000,
+    "health_log_interval_ms": 30000
+  },
+  "snapshot_exit": 0,
+  "configuration_snapshot": {
+    "process": "zen-agent-channeld",
+    "health_endpoint_kind": "loopback_http",
+    "service_grpc_endpoint": "http://127.0.0.1:53270",
+    "service_connection_state": "not_started",
+    "feishu_webhook_enabled": true,
+    "feishu_webhook_adapter_id": "feishu.default",
+    "feishu_webhook_listen_addr": "127.0.0.1:53271",
+    "feishu_webhook_path": "/webhook/feishu",
+    "email_poll_enabled": true,
+    "email_poll_adapter_id": "email.default",
+    "email_poll_interval_ms": 50,
+    "email_poll_batch_limit": 2,
+    "email_poll_checkpoint_path_configured": false,
+    "health_enabled": true,
+    "health_listen_addr": "127.0.0.1:53272",
+    "listener_state": "not_started",
+    "poll_state": "not_started",
+    "last_error_reason_code": null,
+    "email_checkpoint_cursor_summary": null,
+    "shutdown_requested": false
+  },
+  "observations": [
+    {
+      "elapsed_ms": 315,
+      "webhook_connectable": false,
+      "health_connectable": false,
+      "bridge_connections": 0,
+      "child_alive": true
+    },
+    {
+      "elapsed_ms": 826,
+      "webhook_connectable": false,
+      "health_connectable": false,
+      "bridge_connections": 0,
+      "child_alive": true
+    },
+    {
+      "elapsed_ms": 1636,
+      "webhook_connectable": false,
+      "health_connectable": false,
+      "bridge_connections": 0,
+      "child_alive": true
+    }
+  ],
+  "bridge_connections": 0,
+  "stdout": "",
+  "stderr": "",
+  "exit": {
+    "code": null,
+    "signal": "SIGTERM"
+  },
+  "cleanup": "owned child terminated; graceful Ctrl-C shutdown NOT_RUN",
+  "limitations": "No real service, Feishu, email, authenticated delivery or Linux evidence; no listener is negative evidence only"
+}

@@ -1,0 +1,13 @@
+﻿{
+    "id":  "t23-daemon-syntax",
+    "utc":  "2026-11-17T20:08:51.7129549Z",
+    "source_commit":  "d897a4fac3d3f00b1043f69f685f09545b4491d1",
+    "executable":  "C:/Users/Hasee/AppData/Local/OpenAI/Codex/runtimes/cua_node/bfa21d187eb00b05/bin/node.exe",
+    "arguments":  [
+                      "--check",
+                      "docs/plans/v0.24.0/evidence/m0/probes/daemon-process.cjs"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.224,
+    "log":  "logs/t23-daemon-syntax.log"
+}

@@ -1,0 +1,26 @@
+﻿{
+    "id":  "t23-domain",
+    "utc":  "2026-11-17T19:51:05.9566482Z",
+    "source_commit":  "d897a4fac3d3f00b1043f69f685f09545b4491d1",
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "--no-fail-fast",
+                      "-p",
+                      "zen-agent-domain",
+                      "-j1",
+                      "--target-dir",
+                      "target/v024-m0/win10-x64-rust1991/default",
+                      "--test",
+                      "v0192_m4_context_evidence_wire_smoke",
+                      "--test",
+                      "v0192_m5_semantic_breaker_contract",
+                      "--",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  70.363,
+    "log":  "logs/t23-domain.log"
+}

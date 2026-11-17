@@ -1,0 +1,28 @@
+﻿{
+    "id":  "t23-adapters",
+    "utc":  "2026-11-17T19:50:49.0867478Z",
+    "source_commit":  "d897a4fac3d3f00b1043f69f685f09545b4491d1",
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "--no-fail-fast",
+                      "-p",
+                      "zen-agent-adapters",
+                      "-j1",
+                      "--target-dir",
+                      "target/v024-m0/win10-x64-rust1991/default",
+                      "--test",
+                      "sqlite_semantic_fold_breaker_smoke",
+                      "--test",
+                      "sqlite_frontier_breaker_smoke",
+                      "--test",
+                      "sqlite_background_job_runtime_smoke",
+                      "--",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  16.808,
+    "log":  "logs/t23-adapters.log"
+}

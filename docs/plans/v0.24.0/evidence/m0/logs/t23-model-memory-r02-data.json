@@ -1,0 +1,58 @@
+{
+  "evidence_level": "mock_model_actual_app_submit_and_tool_dispatch_local_sqlite",
+  "initial_model_request_contains_body": false,
+  "input_memory": "P314 authorized archive fact: entitlement=ALLOWED314159BODY",
+  "limitations": "test authority is in-memory; no Team identity or real-model answer validation",
+  "matching_tool_citations": 0,
+  "model_calls": 1,
+  "model_tool_result_contains_body": false,
+  "no_session_test_helper_projection": {
+    "adapter_path": "fts",
+    "candidate_count": 1,
+    "citations": [
+      {
+        "degraded_reason": null,
+        "matched_terms": [
+          "p314"
+        ],
+        "memory_id": "7704d02a-e7c0-451e-8dc9-3cb0a7f9123b",
+        "reason": "content_term_match",
+        "scope": "USER",
+        "score": 580,
+        "title": "",
+        "updated_at": "2026-11-17 19:59:33.7019458 +00:00:00"
+      }
+    ],
+    "degraded_reason": null,
+    "post_min_score_count": 1,
+    "reason": "matched",
+    "rendered_chars": 72,
+    "scored_count": 1,
+    "selected_count": 1,
+    "state": "ok",
+    "summary": "limit=5,char_budget=4096,rendered_chars=72,results=1,memory=7704d02a-e7c0-451e-8dc9-3cb0a7f9123b,scope=USER,score=580,reason=content_term_match,terms=p314",
+    "top_result_breakdown": "version=1 title_exact=0 title_partial=0 content_term=0 scope_boost=4 importance_boost=0 recency_boost=0 fts_rank_component=576 path=fts",
+    "zero_match_bucket": null
+  },
+  "observer_stack_bytes": 16777216,
+  "requests": [
+    {
+      "messages": [
+        {
+          "content": "\n\nSELF-IMPROVEMENT POLICY\n- You may propose learning intents when durable user preferences, project constraints, reusable workflows, approval patterns, or stable task conclusions appear.\n- Allowed intent kinds: MEMORY_NOTE, PROFILE_FACT_UPDATE, SKILL_CANDIDATE, GOAL_LEARNING_SUMMARY, SCHEDULE_LEARNING_FEEDBACK, MEMORY_EVIDENCE_CHUNK.\n- A learning intent must include proposed content, confidence 0-100, risk label LOW/MEDIUM/HIGH, and source rationale.\n- Do not write profile facts, skills, schedules, files, or databases directly.\n- Do not activate skills, create recurring schedules, execute tools, send channel messages, or bypass operator review.\n- High-risk, low-confidence, prompt-guard-review, or weak-evidence intents require review.\nTool function names must match the provided tools list exactly. Do not call toolset or namespace prefixes as tool names (example: do not call `native`; call a full name such as `native_fs_list__<digest>` if listed). Do not invent names. The runtime will not auto-rename tool calls.You are zen-agent operating in workspace `default`.\nWorking directory: `\\\\?\\C:\\Users\\Hasee\\AppData\\Local\\Temp\\.tmpCCnZuq`.\nAfter tools finish, answer the user directly with the observed result. Do not expose internal planning or end with a promise to answer later. Match the language of the latest natural-language user request; if the current request is only a command, use the language of the preceding user conversation. Do not rerun an identical successful shell command unless the user needs a fresh result.\n\nAvailable local skills:\n- skill.safe-execution [source=static category=compatibility scan=Allow readiness=ready attachable=true]: Keep work aligned with policy, approval, and sandbox boundaries.\n- skill.workspace-research [source=static category=compatibility scan=Allow readiness=ready attachable=true]: Bias the assistant toward careful workspace-grounded reasoning.\n\n\nRECOVERY INPUTS\n- projection=none\n- memory_blocks=0\n- skill_blocks=0\n- replay_events=1\n",
+          "role": "System"
+        },
+        {
+          "content": "zxqvbn",
+          "role": "User"
+        }
+      ]
+    }
+  ],
+  "session_id": "5e716e00-771d-40a9-b3f8-a125e9059b5a",
+  "stored_memory_id": "7704d02a-e7c0-451e-8dc9-3cb0a7f9123b",
+  "task_state": "WAITING_APPROVAL",
+  "tokio_worker_stack_bytes": 16777216,
+  "tool_messages": [],
+  "tool_payloads": []
+}

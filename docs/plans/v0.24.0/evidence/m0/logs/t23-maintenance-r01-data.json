@@ -1,0 +1,50 @@
+{
+  "evidence_level": "actual_sqlite_manual_maintenance_helper_not_production_worker",
+  "first_tick": {
+    "error": "key must be a string at line 1 column 2"
+  },
+  "limitations": "simulated malformed input and reopen, not process crash; EXECUTING side-effect jobs are separate",
+  "malformed_after_first": {
+    "finished": false,
+    "id": "fdd7f225-146a-4548-b399-e38d1e134ce7",
+    "last_error": null,
+    "output_json": null,
+    "started": true,
+    "state": "RUNNING",
+    "type": "memory_fts.backfill"
+  },
+  "malformed_after_restart": {
+    "finished": false,
+    "id": "fdd7f225-146a-4548-b399-e38d1e134ce7",
+    "last_error": null,
+    "output_json": null,
+    "started": true,
+    "state": "RUNNING",
+    "type": "memory_fts.backfill"
+  },
+  "malformed_input": "{malformed",
+  "restart_tick": {
+    "completed_count": 0
+  },
+  "second_tick": {
+    "completed_count": 1
+  },
+  "unknown_after_first": {
+    "finished": false,
+    "id": "f7f2e22a-5be6-46a1-9edc-f5bc652584ea",
+    "last_error": null,
+    "output_json": null,
+    "started": false,
+    "state": "PENDING",
+    "type": "m0.unknown.kind"
+  },
+  "unknown_after_second": {
+    "finished": true,
+    "id": "f7f2e22a-5be6-46a1-9edc-f5bc652584ea",
+    "last_error": "unsupported maintenance job type: m0.unknown.kind",
+    "output_json": null,
+    "started": true,
+    "state": "FAILED",
+    "type": "m0.unknown.kind"
+  }
+}

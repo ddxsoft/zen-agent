@@ -1,0 +1,12 @@
+﻿{
+    "id":  "t23-model-memory-r01-run",
+    "utc":  "2026-11-17T19:56:28.6073661Z",
+    "source_commit":  "d897a4fac3d3f00b1043f69f685f09545b4491d1",
+    "executable":  "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\m0-probes\\t23-model-memory-r01.exe",
+    "arguments":  [
+
+                  ],
+    "exit_code":  -1073741571,
+    "elapsed_seconds":  7.991,
+    "log":  "logs/t23-model-memory-r01-run.log"
+}

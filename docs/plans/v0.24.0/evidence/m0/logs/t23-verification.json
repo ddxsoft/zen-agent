@@ -1,0 +1,16 @@
+﻿{
+    "id":  "t23-verification",
+    "utc":  "2026-11-17T20:22:14.3578938Z",
+    "source_commit":  "d897a4fac3d3f00b1043f69f685f09545b4491d1",
+    "executable":  "powershell.exe",
+    "arguments":  [
+                      "-NoProfile",
+                      "-ExecutionPolicy",
+                      "Bypass",
+                      "-File",
+                      "docs/plans/v0.24.0/evidence/m0/probes/verify-reproductions.ps1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.917,
+    "log":  "logs/t23-verification.log"
+}

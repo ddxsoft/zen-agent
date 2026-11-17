@@ -1,0 +1,13 @@
+﻿{
+    "id":  "t23-daemon-process-r01",
+    "utc":  "2026-11-17T20:08:52.0832162Z",
+    "source_commit":  "d897a4fac3d3f00b1043f69f685f09545b4491d1",
+    "executable":  "C:/Users/Hasee/AppData/Local/OpenAI/Codex/runtimes/cua_node/bfa21d187eb00b05/bin/node.exe",
+    "arguments":  [
+                      "docs/plans/v0.24.0/evidence/m0/probes/daemon-process.cjs",
+                      "t23-daemon-process-r01"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  3.223,
+    "log":  "logs/t23-daemon-process-r01.log"
+}

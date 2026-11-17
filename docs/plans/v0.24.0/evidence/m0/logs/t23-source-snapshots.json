@@ -1,0 +1,34 @@
+{
+  "utc": "2026-11-17T20:13:52.667Z",
+  "kind": "retrospective_snapshots_verified_against_original_binding_hashes",
+  "records": [
+    {
+      "id": "t23-model-memory-r01",
+      "source_snapshot": "docs/plans/v0.24.0/evidence/m0/logs/t23-model-memory-r01-source.rs",
+      "sha256": "217e1e3de070bf31868c0c381e08b038c67b375ceafbe8466b0199a6bf6bc063",
+      "matches_measurement_binding": true,
+      "method": "reconstructed by reversing documented stack/approval observation changes"
+    },
+    {
+      "id": "t23-model-memory-r02",
+      "source_snapshot": "docs/plans/v0.24.0/evidence/m0/logs/t23-model-memory-r02-source.rs",
+      "sha256": "797f3f802cef801a826ebb83b957476c9aaa00154a2aaec0beb35a476eb3c7d6",
+      "matches_measurement_binding": true,
+      "method": "reconstructed by reversing documented approval observation change"
+    },
+    {
+      "id": "t23-model-memory-r03",
+      "source_snapshot": "docs/plans/v0.24.0/evidence/m0/logs/t23-model-memory-r03-source.rs",
+      "sha256": "1ff6070e8e13e9c3ca5342929731dfc0cd9176cccd986b3f2e0bae9c589f420f",
+      "matches_measurement_binding": true,
+      "method": "unchanged current source"
+    },
+    {
+      "id": "t23-frontier-context-r01",
+      "source_snapshot": "docs/plans/v0.24.0/evidence/m0/logs/t23-frontier-context-r01-source.rs",
+      "sha256": "21a7cb02c945f1589c758b34fe801270b2f0cee06b899f71d8d1665602256757",
+      "matches_measurement_binding": true,
+      "method": "unchanged current source"
+    }
+  ]
+}
