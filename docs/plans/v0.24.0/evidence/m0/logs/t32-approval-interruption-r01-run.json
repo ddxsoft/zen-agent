@@ -1,0 +1,12 @@
+﻿{
+    "id":  "t32-approval-interruption-r01-run",
+    "utc":  "2026-11-17T20:28:32.8949819Z",
+    "source_commit":  "d36ce4ea83d37da170e9364c57e6adb312a1e184",
+    "executable":  "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\m0-probes\\t32-approval-interruption-r01.exe",
+    "arguments":  [
+
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  3.608,
+    "log":  "logs/t32-approval-interruption-r01-run.log"
+}

@@ -1,0 +1,16 @@
+﻿{
+    "id":  "t32-verification",
+    "utc":  "2026-11-17T20:31:20.1982411Z",
+    "source_commit":  "d36ce4ea83d37da170e9364c57e6adb312a1e184",
+    "executable":  "powershell.exe",
+    "arguments":  [
+                      "-NoProfile",
+                      "-ExecutionPolicy",
+                      "Bypass",
+                      "-File",
+                      "docs/plans/v0.24.0/evidence/m0/probes/verify-migrations.ps1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.623,
+    "log":  "logs/t32-verification.log"
+}

@@ -1,0 +1,17 @@
+﻿{
+    "utc":  "2026-11-17T20:31:20.7946365Z",
+    "source_commit":  "d36ce4ea83d37da170e9364c57e6adb312a1e184",
+    "cargo_passed":  7,
+    "cargo_failed":  2,
+    "internal_skip_counted_as_cargo_pass":  1,
+    "validated_test_passed":  6,
+    "zero_discovery_targets":  [
+                                   "mobile_restart_smoke"
+                               ],
+    "observation_programs_passed":  2,
+    "provenance_checked":  true,
+    "approved_minimum_version":  null,
+    "old_binary":  "NOT_RUN",
+    "future_schema":  "NOT_IMPLEMENTED",
+    "interpretation":  "consistency only; M0 version/recovery decisions remain blocked"
+}

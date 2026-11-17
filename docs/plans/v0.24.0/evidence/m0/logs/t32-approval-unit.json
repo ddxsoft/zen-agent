@@ -1,0 +1,24 @@
+﻿{
+    "id":  "t32-approval-unit",
+    "utc":  "2026-11-17T20:25:05.6962503Z",
+    "source_commit":  "d36ce4ea83d37da170e9364c57e6adb312a1e184",
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-p",
+                      "zen-agent-adapters",
+                      "-j1",
+                      "--target-dir",
+                      "target/v024-m0/win10-x64-rust1991/default",
+                      "--lib",
+                      "approval_migration",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  60.084,
+    "log":  "logs/t32-approval-unit.log"
+}

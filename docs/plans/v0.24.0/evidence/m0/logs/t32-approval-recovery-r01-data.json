@@ -1,0 +1,73 @@
+{
+  "after": {
+    "active_legacy_requests": 0,
+    "grants": 0,
+    "history_tasks": 1,
+    "inactive_audit": 2,
+    "remembered": 0,
+    "sessions": [
+      {
+        "id": "00000000-0000-0000-0000-000000000192",
+        "owner": "00000000-0000-0000-0000-000000000000",
+        "workspace": "fixture-workspace"
+      }
+    ]
+  },
+  "before": {
+    "active_legacy_requests": 2,
+    "grants": null,
+    "history_tasks": 1,
+    "inactive_audit": null,
+    "remembered": 2,
+    "sessions": [
+      {
+        "id": "00000000-0000-0000-0000-000000000192",
+        "owner": "00000000-0000-0000-0000-000000000000",
+        "workspace": "fixture-workspace"
+      }
+    ]
+  },
+  "before_ownership_sha256": "daad08681dfdc0673620dc765fa763d5415c9c14d4aae8f07dfaaac0c4877322",
+  "epoch_unchanged": true,
+  "evidence_level": "public_api_composition_existing_synthetic_v0192_fixture_closed_backup_not_crash_or_old_binary",
+  "fixture": "crates/zen-agent-adapters/tests/fixtures/v0192-approval-store.sql",
+  "fixture_sha256": "d8160a29b9b42957817b00db243c968505e0ee6e9943d32bc5df8b7036112b2f",
+  "limitations": "No historical binary, approved version floor, OS interruption or future schema; fixture history is tasks, not runtime_events",
+  "local_prepared": 1,
+  "local_repeat": 0,
+  "migration_backup_matches_prepared": true,
+  "migration_kind": "MigratedLegacy",
+  "prepared_snapshot_sha256": "39dbc33ea0b65b7c43a049e003c20c919aa7c8ade0c002e3e1b3968cdf24b16e",
+  "repeat_kind": "AlreadyFenced",
+  "restored": {
+    "active_legacy_requests": 0,
+    "grants": 0,
+    "history_tasks": 1,
+    "inactive_audit": 2,
+    "remembered": 0,
+    "sessions": [
+      {
+        "id": "00000000-0000-0000-0000-000000000192",
+        "owner": "00000000-0000-0000-0000-000000000000",
+        "workspace": "fixture-workspace"
+      }
+    ]
+  },
+  "rollback": {
+    "active_legacy_requests": 0,
+    "grants": null,
+    "history_tasks": 1,
+    "inactive_audit": null,
+    "remembered": 0,
+    "sessions": [
+      {
+        "id": "00000000-0000-0000-0000-000000000192",
+        "owner": "00000000-0000-0000-0000-000000000000",
+        "workspace": "fixture-workspace"
+      }
+    ]
+  },
+  "rollback_overwrite_refused": true,
+  "team_after_error": "team.migration_required",
+  "team_before_error": "team.migration_required"
+}

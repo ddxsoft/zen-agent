@@ -1,0 +1,35 @@
+{
+  "active_requests": 0,
+  "backup_matches": true,
+  "backup_sha256": "ff749e99d5ca72a2c4d1297009fd9a735b85232daba9c0c30bf09588554d155e",
+  "child_exit": 1,
+  "evidence_level": "owned_windows_child_public_existing_migration_synthetic_prepared_fixture",
+  "history_tasks": 1,
+  "inactive_audit": 2,
+  "kill_requested_after_observed_backup_verified": true,
+  "last_marker_before_kill": {
+    "fenced_directory_path": "C:\\Users\\Hasee\\AppData\\Local\\Temp\\.tmp14cS5c\\interrupted.sqlite3",
+    "final_backup_path": "C:\\Users\\Hasee\\AppData\\Local\\Temp\\.tmp14cS5c\\interrupted.sqlite3.v0192-backup",
+    "pending_backup_path": "C:\\Users\\Hasee\\AppData\\Local\\Temp\\.tmp14cS5c\\interrupted.sqlite3.v0192-backup.pending",
+    "phase": "BACKUP_VERIFIED",
+    "source_path": "C:\\Users\\Hasee\\AppData\\Local\\Temp\\.tmp14cS5c\\interrupted.sqlite3",
+    "source_sha256": "ff749e99d5ca72a2c4d1297009fd9a735b85232daba9c0c30bf09588554d155e",
+    "staged_database_path": "C:\\Users\\Hasee\\AppData\\Local\\Temp\\.tmp14cS5c\\interrupted.sqlite3.v0200-stage.sqlite3",
+    "staged_sha256": null
+  },
+  "limitations": "Marker sampled before kill may advance; one interruption, not all 10 private fault points; no historical binary, approved version floor or future migration proof",
+  "marker_after_child_exit": {
+    "fenced_directory_path": "C:\\Users\\Hasee\\AppData\\Local\\Temp\\.tmp14cS5c\\interrupted.sqlite3",
+    "final_backup_path": "C:\\Users\\Hasee\\AppData\\Local\\Temp\\.tmp14cS5c\\interrupted.sqlite3.v0192-backup",
+    "pending_backup_path": "C:\\Users\\Hasee\\AppData\\Local\\Temp\\.tmp14cS5c\\interrupted.sqlite3.v0192-backup.pending",
+    "phase": "BACKUP_VERIFIED",
+    "source_path": "C:\\Users\\Hasee\\AppData\\Local\\Temp\\.tmp14cS5c\\interrupted.sqlite3",
+    "source_sha256": "ff749e99d5ca72a2c4d1297009fd9a735b85232daba9c0c30bf09588554d155e",
+    "staged_database_path": "C:\\Users\\Hasee\\AppData\\Local\\Temp\\.tmp14cS5c\\interrupted.sqlite3.v0200-stage.sqlite3",
+    "staged_sha256": null
+  },
+  "remembered": 0,
+  "repeat_kind": "AlreadyFenced",
+  "resume_kind": "MigratedLegacy",
+  "source_sha256": "ff749e99d5ca72a2c4d1297009fd9a735b85232daba9c0c30bf09588554d155e"
+}
