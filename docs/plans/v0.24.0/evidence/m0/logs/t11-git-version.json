@@ -1,0 +1,12 @@
+﻿{
+    "id":  "t11-git-version",
+    "utc":  "2026-11-17T11:08:40.8377945Z",
+    "source_commit":  "fa72497ce57a84ad7acbb5c044a69dc9cc729d14",
+    "executable":  "git",
+    "arguments":  [
+                      "--version"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.058,
+    "log":  "logs/t11-git-version.log"
+}

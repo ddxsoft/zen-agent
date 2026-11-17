@@ -1,0 +1,13 @@
+﻿{
+    "id":  "t11-source",
+    "utc":  "2026-11-17T11:08:40.9883082Z",
+    "source_commit":  "fa72497ce57a84ad7acbb5c044a69dc9cc729d14",
+    "executable":  "git",
+    "arguments":  [
+                      "rev-parse",
+                      "HEAD"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.058,
+    "log":  "logs/t11-source.log"
+}

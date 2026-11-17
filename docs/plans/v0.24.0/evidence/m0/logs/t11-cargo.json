@@ -1,0 +1,12 @@
+﻿{
+    "id":  "t11-cargo",
+    "utc":  "2026-11-17T11:08:40.6417926Z",
+    "source_commit":  "fa72497ce57a84ad7acbb5c044a69dc9cc729d14",
+    "executable":  "cargo",
+    "arguments":  [
+                      "-V"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.143,
+    "log":  "logs/t11-cargo.log"
+}

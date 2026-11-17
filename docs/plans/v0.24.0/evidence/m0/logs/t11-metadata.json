@@ -1,0 +1,17 @@
+﻿{
+    "id":  "t11-metadata",
+    "utc":  "2026-11-17T11:04:53.1490386Z",
+    "source_commit":  "fa72497ce57a84ad7acbb5c044a69dc9cc729d14",
+    "executable":  "cargo",
+    "arguments":  [
+                      "metadata",
+                      "--locked",
+                      "--offline",
+                      "--no-deps",
+                      "--format-version",
+                      "1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.254,
+    "log":  "logs/t11-metadata.log"
+}

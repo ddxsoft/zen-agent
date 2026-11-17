@@ -1,0 +1,14 @@
+﻿{
+    "id":  "t11-docker",
+    "utc":  "2026-11-17T11:08:41.5302762Z",
+    "source_commit":  "fa72497ce57a84ad7acbb5c044a69dc9cc729d14",
+    "executable":  "docker",
+    "arguments":  [
+                      "version",
+                      "--format",
+                      "{{json .}}"
+                  ],
+    "exit_code":  1,
+    "elapsed_seconds":  0.585,
+    "log":  "logs/t11-docker.log"
+}

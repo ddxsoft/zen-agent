@@ -1,0 +1,12 @@
+﻿{
+    "id":  "t11-rustc",
+    "utc":  "2026-11-17T11:08:40.3113203Z",
+    "source_commit":  "fa72497ce57a84ad7acbb5c044a69dc9cc729d14",
+    "executable":  "rustc",
+    "arguments":  [
+                      "-Vv"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.184,
+    "log":  "logs/t11-rustc.log"
+}

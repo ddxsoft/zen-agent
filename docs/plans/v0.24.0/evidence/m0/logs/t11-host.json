@@ -1,0 +1,26 @@
+﻿{
+    "utc":  "2026-11-17T11:08:42.1821815Z",
+    "os":  "Microsoft Windows NT 10.0.19045.0",
+    "arch":  "X64",
+    "processors":  8,
+    "cpu":  {
+                "Name":  "Intel(R) Core(TM) i7-7700HQ CPU @ 2.80GHz",
+                "NumberOfCores":  4,
+                "NumberOfLogicalProcessors":  8
+            },
+    "memory":  17026445312,
+    "disks":  [
+                  {
+                      "DeviceID":  "C:",
+                      "Size":  107375226880,
+                      "FreeSpace":  7474278400
+                  },
+                  {
+                      "DeviceID":  "E:",
+                      "Size":  960194670592,
+                      "FreeSpace":  533853245440
+                  }
+              ],
+    "node_on_path":  false,
+    "sqlite_on_path":  false
+}
