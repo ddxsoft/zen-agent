@@ -1,0 +1,12 @@
+﻿{
+    "id":  "t34-verification-r03",
+    "utc":  "2026-11-17T20:46:10.3630325Z",
+    "source_commit":  "a7219bc2b3eba94e0ad83905c591f0707875478f",
+    "executable":  "C:/Users/Hasee/AppData/Local/OpenAI/Codex/runtimes/cua_node/bfa21d187eb00b05/bin/node.exe",
+    "arguments":  [
+                      "docs/plans/v0.24.0/evidence/m0/probes/verify-exit.cjs"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.358,
+    "log":  "logs/t34-verification-r03.log"
+}
