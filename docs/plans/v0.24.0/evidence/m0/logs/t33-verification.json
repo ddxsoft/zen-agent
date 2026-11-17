@@ -1,0 +1,16 @@
+﻿{
+    "id":  "t33-verification",
+    "utc":  "2026-11-17T20:37:31.5556929Z",
+    "source_commit":  "0b128481c4ddaf8cd65c5b724af130c0e919b4df",
+    "executable":  "powershell.exe",
+    "arguments":  [
+                      "-NoProfile",
+                      "-ExecutionPolicy",
+                      "Bypass",
+                      "-File",
+                      "docs/plans/v0.24.0/evidence/m0/probes/verify-entrypoints.ps1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.573,
+    "log":  "logs/t33-verification.log"
+}

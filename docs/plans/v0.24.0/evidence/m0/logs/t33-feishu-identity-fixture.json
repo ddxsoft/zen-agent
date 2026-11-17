@@ -1,0 +1,25 @@
+﻿{
+    "id":  "t33-feishu-identity-fixture",
+    "utc":  "2026-11-17T20:35:07.7195011Z",
+    "source_commit":  "0b128481c4ddaf8cd65c5b724af130c0e919b4df",
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-p",
+                      "zen-agent-adapters",
+                      "-j1",
+                      "--target-dir",
+                      "target/v024-m0/win10-x64-rust1991/default",
+                      "--features",
+                      "web-test-fixture",
+                      "--test",
+                      "feishu_identity",
+                      "--",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  91.416,
+    "log":  "logs/t33-feishu-identity-fixture.log"
+}

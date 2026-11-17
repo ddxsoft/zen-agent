@@ -1,0 +1,28 @@
+﻿{
+    "id":  "t33-service",
+    "utc":  "2026-11-17T20:32:20.4652388Z",
+    "source_commit":  "0b128481c4ddaf8cd65c5b724af130c0e919b4df",
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "--no-fail-fast",
+                      "-p",
+                      "zen-agent-service",
+                      "-j1",
+                      "--target-dir",
+                      "target/v024-m0/win10-x64-rust1991/default",
+                      "--test",
+                      "team_sessions",
+                      "--test",
+                      "team_governance",
+                      "--test",
+                      "workspace_files",
+                      "--",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  40.857,
+    "log":  "logs/t33-service.log"
+}

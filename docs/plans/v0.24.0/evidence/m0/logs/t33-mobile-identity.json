@@ -1,0 +1,23 @@
+﻿{
+    "id":  "t33-mobile-identity",
+    "utc":  "2026-11-17T20:34:57.1358652Z",
+    "source_commit":  "0b128481c4ddaf8cd65c5b724af130c0e919b4df",
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-p",
+                      "zen-agent-adapters",
+                      "-j1",
+                      "--target-dir",
+                      "target/v024-m0/win10-x64-rust1991/default",
+                      "--test",
+                      "mobile_identity",
+                      "--",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  10.414,
+    "log":  "logs/t33-mobile-identity.log"
+}

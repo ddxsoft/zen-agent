@@ -1,0 +1,76 @@
+﻿{
+    "utc":  "2026-11-17T20:37:32.0994589Z",
+    "source_commit":  "0b128481c4ddaf8cd65c5b724af130c0e919b4df",
+    "targets":  [
+                    {
+                        "batch":  "t33-service",
+                        "target":  "team_governance",
+                        "passed":  2,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0.78,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t33-service",
+                        "target":  "team_sessions",
+                        "passed":  3,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  8.33,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t33-service",
+                        "target":  "workspace_files",
+                        "passed":  2,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  3.21,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t33-mobile-identity",
+                        "target":  "mobile_identity",
+                        "passed":  5,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  9.11,
+                        "failures":  [
+
+                                     ]
+                    },
+                    {
+                        "batch":  "t33-feishu-identity-fixture",
+                        "target":  "feishu_identity",
+                        "passed":  1,
+                        "failed":  0,
+                        "ignored":  0,
+                        "filtered":  0,
+                        "seconds":  0.02,
+                        "failures":  [
+
+                                     ]
+                    }
+                ],
+    "rust_passed":  13,
+    "rust_failed":  0,
+    "node_passed":  10,
+    "node_failed":  0,
+    "initial_identity_compile_exit":  101,
+    "feishu_feature":  "web-test-fixture (test only)",
+    "live_docker":  false,
+    "live_identity_provider":  false,
+    "unix_mobile_restart":  "NOT_RUN (zero discovery)",
+    "default_stack_experiment":  "NOT_RUN"
+}

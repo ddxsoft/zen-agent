@@ -1,0 +1,13 @@
+﻿{
+    "id":  "t33-web-behavior",
+    "utc":  "2026-11-17T20:33:01.6078043Z",
+    "source_commit":  "0b128481c4ddaf8cd65c5b724af130c0e919b4df",
+    "executable":  "C:/Users/Hasee/AppData/Local/OpenAI/Codex/runtimes/cua_node/bfa21d187eb00b05/bin/node.exe",
+    "arguments":  [
+                      "--test",
+                      "bins/zen-agent-service/tests/team_web_behavior.test.cjs"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.386,
+    "log":  "logs/t33-web-behavior.log"
+}
