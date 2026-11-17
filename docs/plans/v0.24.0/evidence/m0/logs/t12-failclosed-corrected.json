@@ -1,0 +1,16 @@
+﻿{
+    "id":  "t12-failclosed-corrected",
+    "utc":  "2026-11-17T11:20:53.7392781Z",
+    "source_commit":  "4e01b2cd3b2d51569827b2644097c6289e90b413",
+    "executable":  "rg",
+    "arguments":  [
+                      "-n",
+                      "host|unavailable|unsupported|Err|fn execute",
+                      "crates/zen-agent-adapters/src/tools/local_skill_executable_tool_executor.rs",
+                      "crates/zen-agent-adapters/src/tools/local_plugin_executable_tool_executor.rs",
+                      "crates/zen-agent-app/src/app/services/tool/admission_gate.rs"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.053,
+    "log":  "logs/t12-failclosed-corrected.log"
+}

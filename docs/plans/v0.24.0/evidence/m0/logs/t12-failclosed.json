@@ -1,0 +1,15 @@
+﻿{
+    "id":  "t12-failclosed",
+    "utc":  "2026-11-17T11:19:27.9544404Z",
+    "source_commit":  "4e01b2cd3b2d51569827b2644097c6289e90b413",
+    "executable":  "rg",
+    "arguments":  [
+                      "-n",
+                      "service_unavailable|backend_unavailable|unsupported|not_supported|host|fail.closed",
+                      "crates/zen-agent-app/src/app/services/tool/container_dispatcher/local_skill_executor.rs",
+                      "crates/zen-agent-app/src/app/services/tool/container_dispatcher/local_plugin_executor.rs"
+                  ],
+    "exit_code":  2,
+    "elapsed_seconds":  0.079,
+    "log":  "logs/t12-failclosed.log"
+}

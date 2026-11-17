@@ -1,0 +1,219 @@
+﻿[
+    {
+        "path":  "bins/zen-agent-cli/src/args/channels.rs",
+        "lines":  4,
+        "comment_only":  true,
+        "parent_module":  "mod channels;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/commands/core.rs",
+        "lines":  1,
+        "comment_only":  true,
+        "parent_module":  "mod core;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/args/autonomy.rs",
+        "lines":  4,
+        "comment_only":  true,
+        "parent_module":  "mod autonomy;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/commands/autonomy.rs",
+        "lines":  1,
+        "comment_only":  true,
+        "parent_module":  "mod autonomy;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/args/approval.rs",
+        "lines":  4,
+        "comment_only":  true,
+        "parent_module":  "mod approval;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/commands/approval.rs",
+        "lines":  1,
+        "comment_only":  true,
+        "parent_module":  "mod approval;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/dispatch/core.rs",
+        "lines":  1,
+        "comment_only":  true,
+        "parent_module":  "mod core;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/dispatch/extensions.rs",
+        "lines":  1,
+        "comment_only":  true,
+        "parent_module":  "mod extensions;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/commands/memory.rs",
+        "lines":  1,
+        "comment_only":  true,
+        "parent_module":  "mod memory;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/commands/extensions.rs",
+        "lines":  1,
+        "comment_only":  true,
+        "parent_module":  "mod extensions;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/commands/diagnostics.rs",
+        "lines":  1,
+        "comment_only":  true,
+        "parent_module":  "mod diagnostics;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/commands/registry.rs",
+        "lines":  1,
+        "comment_only":  true,
+        "parent_module":  "mod registry;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/commands/profile.rs",
+        "lines":  1,
+        "comment_only":  true,
+        "parent_module":  "mod profile;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/commands/provider.rs",
+        "lines":  1,
+        "comment_only":  true,
+        "parent_module":  "mod provider;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/commands/stewardship.rs",
+        "lines":  1,
+        "comment_only":  true,
+        "parent_module":  "mod stewardship;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/commands/sources.rs",
+        "lines":  1,
+        "comment_only":  true,
+        "parent_module":  "mod sources;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/args/core.rs",
+        "lines":  4,
+        "comment_only":  true,
+        "parent_module":  "mod core;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/args/profile.rs",
+        "lines":  4,
+        "comment_only":  true,
+        "parent_module":  "mod profile;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/args/diagnostics.rs",
+        "lines":  4,
+        "comment_only":  true,
+        "parent_module":  "mod diagnostics;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/args/extensions.rs",
+        "lines":  4,
+        "comment_only":  true,
+        "parent_module":  "mod extensions;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/args/mcp.rs",
+        "lines":  4,
+        "comment_only":  true,
+        "parent_module":  "mod mcp;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/args/provider.rs",
+        "lines":  4,
+        "comment_only":  true,
+        "parent_module":  "mod provider;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/args/memory.rs",
+        "lines":  4,
+        "comment_only":  true,
+        "parent_module":  "mod memory;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/args/registry.rs",
+        "lines":  4,
+        "comment_only":  true,
+        "parent_module":  "mod registry;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/args/knowledge.rs",
+        "lines":  4,
+        "comment_only":  true,
+        "parent_module":  "mod knowledge;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/args/scheduler.rs",
+        "lines":  4,
+        "comment_only":  true,
+        "parent_module":  "mod scheduler;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/dispatch/registry.rs",
+        "lines":  1,
+        "comment_only":  true,
+        "parent_module":  "mod registry;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/args/session.rs",
+        "lines":  4,
+        "comment_only":  true,
+        "parent_module":  "mod session;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/args/sources.rs",
+        "lines":  4,
+        "comment_only":  true,
+        "parent_module":  "mod sources;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/args/stewardship.rs",
+        "lines":  4,
+        "comment_only":  true,
+        "parent_module":  "mod stewardship;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    },
+    {
+        "path":  "bins/zen-agent-cli/src/args/task.rs",
+        "lines":  4,
+        "comment_only":  true,
+        "parent_module":  "mod task;",
+        "production_status":  "registered marker, retirement requires source-contract migration"
+    }
+]

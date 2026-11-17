@@ -1,0 +1,20 @@
+﻿{
+    "id":  "t12-registration",
+    "utc":  "2026-11-17T11:19:27.8726782Z",
+    "source_commit":  "4e01b2cd3b2d51569827b2644097c6289e90b413",
+    "executable":  "rg",
+    "arguments":  [
+                      "-n",
+                      "mod (core|extensions|registry|channels|stewardship)|pub use|submit_ingress|x-zen-channel-bridge|RUNNING|PENDING|UNIX_EPOCH|now_utc|run_due_maintenance_jobs_once",
+                      "bins/zen-agent-cli/src/dispatch",
+                      "bins/zen-agent-cli/src/commands/channels.rs",
+                      "bins/zen-agent-cli/src/commands/mcp.rs",
+                      "bins/zen-agent-cli/src/commands/scheduler.rs",
+                      "bins/zen-agent-channeld/src",
+                      "crates/zen-agent-adapters/src/sqlite/maintenance_job_store.rs",
+                      "crates/zen-agent-app/src/app/runtime_builder.rs"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.031,
+    "log":  "logs/t12-registration.log"
+}

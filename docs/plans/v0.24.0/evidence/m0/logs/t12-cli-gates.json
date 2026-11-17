@@ -1,0 +1,17 @@
+﻿{
+    "id":  "t12-cli-gates",
+    "utc":  "2026-11-17T11:20:54.2008934Z",
+    "source_commit":  "4e01b2cd3b2d51569827b2644097c6289e90b413",
+    "executable":  "rg",
+    "arguments":  [
+                      "-n",
+                      "args/|commands/|dispatch/|ownership|marker|channels.rs|stewardship.rs",
+                      "bins/zen-agent-cli/tests/cli_dispatch_boundary_smoke.rs",
+                      "bins/zen-agent-cli/tests/cli_canonical_execution_source_contract.rs",
+                      "bins/zen-agent-cli/src/dispatch/mod.rs",
+                      "bins/zen-agent-cli/src/commands/mod.rs"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.026,
+    "log":  "logs/t12-cli-gates.log"
+}

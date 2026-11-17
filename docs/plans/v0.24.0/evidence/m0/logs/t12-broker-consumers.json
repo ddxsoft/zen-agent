@@ -1,0 +1,15 @@
+﻿{
+    "id":  "t12-broker-consumers",
+    "utc":  "2026-11-17T11:20:54.0295853Z",
+    "source_commit":  "4e01b2cd3b2d51569827b2644097c6289e90b413",
+    "executable":  "rg",
+    "arguments":  [
+                      "-n",
+                      "FilesystemWorkspaceOutputBroker|read_bundle|recover_document_staging_before_admission",
+                      "crates",
+                      "bins"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.084,
+    "log":  "logs/t12-broker-consumers.log"
+}

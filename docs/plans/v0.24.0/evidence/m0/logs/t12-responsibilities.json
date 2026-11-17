@@ -1,0 +1,17 @@
+﻿{
+    "id":  "t12-responsibilities",
+    "utc":  "2026-11-17T11:19:27.7261794Z",
+    "source_commit":  "4e01b2cd3b2d51569827b2644097c6289e90b413",
+    "executable":  "rg",
+    "arguments":  [
+                      "-n",
+                      "serve_feishu_callback_http_with_listener_shutdown|filesystem_broker|approval_migration|run_due_maintenance_jobs_once",
+                      "crates",
+                      "bins",
+                      "packaging",
+                      "scripts"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.08,
+    "log":  "logs/t12-responsibilities.log"
+}

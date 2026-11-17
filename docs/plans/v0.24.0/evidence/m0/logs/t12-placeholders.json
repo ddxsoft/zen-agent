@@ -1,0 +1,17 @@
+﻿{
+    "id":  "t12-placeholders",
+    "utc":  "2026-11-17T11:19:27.5407943Z",
+    "source_commit":  "4e01b2cd3b2d51569827b2644097c6289e90b413",
+    "executable":  "rg",
+    "arguments":  [
+                      "-l",
+                      "-F",
+                      "//! $d",
+                      "bins/zen-agent-cli/src/args",
+                      "bins/zen-agent-cli/src/commands",
+                      "bins/zen-agent-cli/src/dispatch"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.06,
+    "log":  "logs/t12-placeholders.log"
+}
