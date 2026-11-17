@@ -1,0 +1,26 @@
+﻿{
+    "id":  "t21-adapters-r06",
+    "utc":  "2026-11-17T14:33:42.6764339Z",
+    "source_commit":  "627f1ac4e15c40b2a8864d13ef91d3d8250ed008",
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-p",
+                      "zen-agent-adapters",
+                      "-j1",
+                      "--target-dir",
+                      "target/v024-m0/win10-x64-rust1991/default",
+                      "--test",
+                      "v0200_m3_sqlite_authority",
+                      "schema_is_separate_fenced_and_uses_exact_tables_and_pragmas",
+                      "--",
+                      "--exact",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  4.08,
+    "log":  "logs/t21-adapters-r06.log"
+}

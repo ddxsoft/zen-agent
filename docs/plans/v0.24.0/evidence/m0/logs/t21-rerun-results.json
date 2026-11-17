@@ -1,0 +1,378 @@
+﻿{
+    "utc":  "2026-11-17T19:04:05.9214317Z",
+    "source_commit":  "627f1ac4e15c40b2a8864d13ef91d3d8250ed008",
+    "initial_targets":  [
+                            {
+                                "batch":  "t21-app",
+                                "target":  "app_smoke",
+                                "passed":  3,
+                                "failed":  0,
+                                "ignored":  0,
+                                "filtered":  0,
+                                "seconds":  4.97,
+                                "failures":  [
+
+                                             ]
+                            },
+                            {
+                                "batch":  "t21-app",
+                                "target":  "compression_recovery_smoke",
+                                "passed":  67,
+                                "failed":  1,
+                                "ignored":  0,
+                                "filtered":  0,
+                                "seconds":  58.73,
+                                "failures":  [
+                                                 "tool_result_tiers_budget_rules_markdown_and_truncate_are_deterministic"
+                                             ]
+                            },
+                            {
+                                "batch":  "t21-app",
+                                "target":  "memory_context_smoke",
+                                "passed":  44,
+                                "failed":  0,
+                                "ignored":  0,
+                                "filtered":  0,
+                                "seconds":  73.54,
+                                "failures":  [
+
+                                             ]
+                            },
+                            {
+                                "batch":  "t21-app",
+                                "target":  "tool_turn_loop_smoke",
+                                "passed":  35,
+                                "failed":  9,
+                                "ignored":  0,
+                                "filtered":  0,
+                                "seconds":  71.76,
+                                "failures":  [
+                                                 "explicit_shell_rerun_reason_still_requires_fresh_approval",
+                                                 "local_skill_executable_denied_approval_does_not_execute",
+                                                 "local_skill_executable_tool_runs_after_policy_approval",
+                                                 "mcp_tool_execution_uses_policy_sandbox_budget_and_executor",
+                                                 "mcp_transport_tool_call_records_http_transport_evidence",
+                                                 "optional_llm_tool_summarizer_runs_in_tool_loop_projection",
+                                                 "repeated_successful_shell_call_is_skipped_before_approval",
+                                                 "skill_discovery_routing_precedes_external_tool_executor_dispatch",
+                                                 "tool_output_compaction_stores_original_and_compacted_projection_separately"
+                                             ]
+                            },
+                            {
+                                "batch":  "t21-app",
+                                "target":  "v0223_semantic_memory",
+                                "passed":  17,
+                                "failed":  2,
+                                "ignored":  0,
+                                "filtered":  0,
+                                "seconds":  21.34,
+                                "failures":  [
+                                                 "product_on_demand_preserves_caller_limit_with_semantic_backend",
+                                                 "product_runtime_uses_injected_index_and_one_background_builder"
+                                             ]
+                            },
+                            {
+                                "batch":  "t21-adapters",
+                                "target":  "v0200_m3_approval_migration",
+                                "passed":  3,
+                                "failed":  3,
+                                "ignored":  0,
+                                "filtered":  0,
+                                "seconds":  4.13,
+                                "failures":  [
+                                                 "fenced_runtime_store_is_idempotent_and_blocks_legacy_runtime_writes",
+                                                 "legacy_fixture_is_fenced_with_byte_identical_backup_and_inactive_authority",
+                                                 "rollback_copy_is_explicit_non_overwriting_and_deauthorized"
+                                             ]
+                            },
+                            {
+                                "batch":  "t21-adapters",
+                                "target":  "v0200_m3_sqlite_authority",
+                                "passed":  19,
+                                "failed":  3,
+                                "ignored":  0,
+                                "filtered":  0,
+                                "seconds":  57.86,
+                                "failures":  [
+                                                 "legacy_authority_paths_fail_closed_when_v0200_epoch_is_active",
+                                                 "legacy_metadata_footprints_never_reactivate_legacy_authority",
+                                                 "schema_is_separate_fenced_and_uses_exact_tables_and_pragmas"
+                                             ]
+                            },
+                            {
+                                "batch":  "t21-adapters",
+                                "target":  "v0222_document_bundle",
+                                "passed":  4,
+                                "failed":  0,
+                                "ignored":  0,
+                                "filtered":  0,
+                                "seconds":  1.19,
+                                "failures":  [
+
+                                             ]
+                            },
+                            {
+                                "batch":  "t21-adapters",
+                                "target":  "v0222_document_staging_recovery",
+                                "passed":  2,
+                                "failed":  0,
+                                "ignored":  1,
+                                "filtered":  0,
+                                "seconds":  0.23,
+                                "failures":  [
+
+                                             ]
+                            },
+                            {
+                                "batch":  "t21-service",
+                                "target":  "mobile_http_smoke",
+                                "passed":  1,
+                                "failed":  3,
+                                "ignored":  0,
+                                "filtered":  0,
+                                "seconds":  19.84,
+                                "failures":  [
+                                                 "disabled_http_preserves_existing_service",
+                                                 "real_http_discovery_and_grpc_observe_the_same_session",
+                                                 "running_mcp_outage_does_not_block_owned_history_reads"
+                                             ]
+                            },
+                            {
+                                "batch":  "t21-service",
+                                "target":  "team_auth",
+                                "passed":  5,
+                                "failed":  0,
+                                "ignored":  0,
+                                "filtered":  0,
+                                "seconds":  23.32,
+                                "failures":  [
+
+                                             ]
+                            },
+                            {
+                                "batch":  "t21-service",
+                                "target":  "v0222_document_restart",
+                                "passed":  0,
+                                "failed":  2,
+                                "ignored":  0,
+                                "filtered":  0,
+                                "seconds":  2.03,
+                                "failures":  [
+                                                 "restart_keeps_ready_bytes_readable_when_disabled_and_never_replays_interrupted_work",
+                                                 "shutdown_uses_remaining_deadline_and_fences_a_worker_that_has_not_stopped"
+                                             ]
+                            }
+                        ],
+    "initial_passed":  200,
+    "initial_failed":  23,
+    "initial_ignored":  1,
+    "individually_reproduced":  [
+                                    {
+                                        "id":  "t21-adapters-r01",
+                                        "target":  "v0200_m3_approval_migration",
+                                        "case":  "fenced_runtime_store_is_idempotent_and_blocks_legacy_runtime_writes",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  5
+                                    },
+                                    {
+                                        "id":  "t21-adapters-r02",
+                                        "target":  "v0200_m3_approval_migration",
+                                        "case":  "legacy_fixture_is_fenced_with_byte_identical_backup_and_inactive_authority",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  5
+                                    },
+                                    {
+                                        "id":  "t21-adapters-r03",
+                                        "target":  "v0200_m3_approval_migration",
+                                        "case":  "rollback_copy_is_explicit_non_overwriting_and_deauthorized",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  5
+                                    },
+                                    {
+                                        "id":  "t21-adapters-r04",
+                                        "target":  "v0200_m3_sqlite_authority",
+                                        "case":  "legacy_authority_paths_fail_closed_when_v0200_epoch_is_active",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  21
+                                    },
+                                    {
+                                        "id":  "t21-adapters-r05",
+                                        "target":  "v0200_m3_sqlite_authority",
+                                        "case":  "legacy_metadata_footprints_never_reactivate_legacy_authority",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  21
+                                    },
+                                    {
+                                        "id":  "t21-adapters-r06",
+                                        "target":  "v0200_m3_sqlite_authority",
+                                        "case":  "schema_is_separate_fenced_and_uses_exact_tables_and_pragmas",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  21
+                                    },
+                                    {
+                                        "id":  "t21-app-r01",
+                                        "target":  "compression_recovery_smoke",
+                                        "case":  "tool_result_tiers_budget_rules_markdown_and_truncate_are_deterministic",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  67
+                                    },
+                                    {
+                                        "id":  "t21-app-r02",
+                                        "target":  "tool_turn_loop_smoke",
+                                        "case":  "explicit_shell_rerun_reason_still_requires_fresh_approval",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  43
+                                    },
+                                    {
+                                        "id":  "t21-app-r03",
+                                        "target":  "tool_turn_loop_smoke",
+                                        "case":  "local_skill_executable_denied_approval_does_not_execute",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  43
+                                    },
+                                    {
+                                        "id":  "t21-app-r04",
+                                        "target":  "tool_turn_loop_smoke",
+                                        "case":  "local_skill_executable_tool_runs_after_policy_approval",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  43
+                                    },
+                                    {
+                                        "id":  "t21-app-r05",
+                                        "target":  "tool_turn_loop_smoke",
+                                        "case":  "mcp_tool_execution_uses_policy_sandbox_budget_and_executor",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  43
+                                    },
+                                    {
+                                        "id":  "t21-app-r06",
+                                        "target":  "tool_turn_loop_smoke",
+                                        "case":  "mcp_transport_tool_call_records_http_transport_evidence",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  43
+                                    },
+                                    {
+                                        "id":  "t21-app-r07",
+                                        "target":  "tool_turn_loop_smoke",
+                                        "case":  "optional_llm_tool_summarizer_runs_in_tool_loop_projection",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  43
+                                    },
+                                    {
+                                        "id":  "t21-app-r08",
+                                        "target":  "tool_turn_loop_smoke",
+                                        "case":  "repeated_successful_shell_call_is_skipped_before_approval",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  43
+                                    },
+                                    {
+                                        "id":  "t21-app-r09",
+                                        "target":  "tool_turn_loop_smoke",
+                                        "case":  "skill_discovery_routing_precedes_external_tool_executor_dispatch",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  43
+                                    },
+                                    {
+                                        "id":  "t21-app-r10",
+                                        "target":  "tool_turn_loop_smoke",
+                                        "case":  "tool_output_compaction_stores_original_and_compacted_projection_separately",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  43
+                                    },
+                                    {
+                                        "id":  "t21-app-r11",
+                                        "target":  "v0223_semantic_memory",
+                                        "case":  "product_on_demand_preserves_caller_limit_with_semantic_backend",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  18
+                                    },
+                                    {
+                                        "id":  "t21-app-r12",
+                                        "target":  "v0223_semantic_memory",
+                                        "case":  "product_runtime_uses_injected_index_and_one_background_builder",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  18
+                                    },
+                                    {
+                                        "id":  "t21-service-r01",
+                                        "target":  "mobile_http_smoke",
+                                        "case":  "disabled_http_preserves_existing_service",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  3
+                                    },
+                                    {
+                                        "id":  "t21-service-r02",
+                                        "target":  "mobile_http_smoke",
+                                        "case":  "real_http_discovery_and_grpc_observe_the_same_session",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  3
+                                    },
+                                    {
+                                        "id":  "t21-service-r03",
+                                        "target":  "mobile_http_smoke",
+                                        "case":  "running_mcp_outage_does_not_block_owned_history_reads",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  3
+                                    },
+                                    {
+                                        "id":  "t21-service-r04",
+                                        "target":  "v0222_document_restart",
+                                        "case":  "restart_keeps_ready_bytes_readable_when_disabled_and_never_replays_interrupted_work",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  1
+                                    },
+                                    {
+                                        "id":  "t21-service-r05",
+                                        "target":  "v0222_document_restart",
+                                        "case":  "shutdown_uses_remaining_deadline_and_fences_a_worker_that_has_not_stopped",
+                                        "exit_code":  101,
+                                        "passed":  0,
+                                        "failed":  1,
+                                        "filtered":  1
+                                    }
+                                ]
+}

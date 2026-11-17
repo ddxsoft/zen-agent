@@ -1,0 +1,12 @@
+﻿{
+    "id":  "t21-kill-lookupr2",
+    "utc":  "2026-11-17T14:38:00.1959717Z",
+    "source_commit":  "627f1ac4e15c40b2a8864d13ef91d3d8250ed008",
+    "executable":  "C:/Users/Hasee/AppData/Local/OpenAI/Codex/runtimes/cua_node/bfa21d187eb00b05/bin/node.exe",
+    "arguments":  [
+                      "docs/plans/v0.24.0/evidence/m0/probes/check-native-kill.cjs"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.175,
+    "log":  "logs/t21-kill-lookupr2.log"
+}

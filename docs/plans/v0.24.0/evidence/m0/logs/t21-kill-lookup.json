@@ -1,0 +1,13 @@
+﻿{
+    "id":  "t21-kill-lookup",
+    "utc":  "2026-11-17T14:36:23.5187908Z",
+    "source_commit":  "627f1ac4e15c40b2a8864d13ef91d3d8250ed008",
+    "executable":  "C:/Users/Hasee/AppData/Local/OpenAI/Codex/runtimes/cua_node/bfa21d187eb00b05/bin/node.exe",
+    "arguments":  [
+                      "-e",
+                      "const r=require(\"node:child_process\").spawnSync(\"kill\",[\"--help\"]); console.log(JSON.stringify({error:r.error?.code,status:r.status})); process.exit(r.error?.code===\"ENOENT\"?0:1)"
+                  ],
+    "exit_code":  1,
+    "elapsed_seconds":  0.538,
+    "log":  "logs/t21-kill-lookup.log"
+}

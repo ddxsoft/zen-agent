@@ -1,0 +1,26 @@
+﻿{
+    "id":  "t21-service-r04",
+    "utc":  "2026-11-17T14:34:02.4975732Z",
+    "source_commit":  "627f1ac4e15c40b2a8864d13ef91d3d8250ed008",
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-p",
+                      "zen-agent-service",
+                      "-j1",
+                      "--target-dir",
+                      "target/v024-m0/win10-x64-rust1991/default",
+                      "--test",
+                      "v0222_document_restart",
+                      "restart_keeps_ready_bytes_readable_when_disabled_and_never_replays_interrupted_work",
+                      "--",
+                      "--exact",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  1.9,
+    "log":  "logs/t21-service-r04.log"
+}

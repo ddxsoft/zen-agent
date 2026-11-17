@@ -1,0 +1,26 @@
+﻿{
+    "id":  "t21-app-r10",
+    "utc":  "2026-11-17T14:33:26.0937870Z",
+    "source_commit":  "627f1ac4e15c40b2a8864d13ef91d3d8250ed008",
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-p",
+                      "zen-agent-app",
+                      "-j1",
+                      "--target-dir",
+                      "target/v024-m0/win10-x64-rust1991/default",
+                      "--test",
+                      "tool_turn_loop_smoke",
+                      "tool_output_compaction_stores_original_and_compacted_projection_separately",
+                      "--",
+                      "--exact",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  2.916,
+    "log":  "logs/t21-app-r10.log"
+}

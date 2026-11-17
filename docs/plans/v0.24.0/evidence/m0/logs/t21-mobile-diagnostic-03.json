@@ -1,0 +1,26 @@
+﻿{
+    "id":  "t21-mobile-diagnostic-03",
+    "utc":  "2026-11-17T14:36:18.7603331Z",
+    "source_commit":  "627f1ac4e15c40b2a8864d13ef91d3d8250ed008",
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-p",
+                      "zen-agent-service",
+                      "-j1",
+                      "--target-dir",
+                      "target/v024-m0/win10-x64-rust1991/default",
+                      "--test",
+                      "mobile_http_smoke",
+                      "running_mcp_outage_does_not_block_owned_history_reads",
+                      "--",
+                      "--exact",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  4.701,
+    "log":  "logs/t21-mobile-diagnostic-03.log"
+}

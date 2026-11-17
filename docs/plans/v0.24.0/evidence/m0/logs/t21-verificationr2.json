@@ -1,0 +1,16 @@
+﻿{
+    "id":  "t21-verificationr2",
+    "utc":  "2026-11-17T14:38:29.0169894Z",
+    "source_commit":  "627f1ac4e15c40b2a8864d13ef91d3d8250ed008",
+    "executable":  "powershell.exe",
+    "arguments":  [
+                      "-NoProfile",
+                      "-ExecutionPolicy",
+                      "Bypass",
+                      "-File",
+                      "docs/plans/v0.24.0/evidence/m0/probes/verify-regression.ps1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  1.044,
+    "log":  "logs/t21-verificationr2.log"
+}
