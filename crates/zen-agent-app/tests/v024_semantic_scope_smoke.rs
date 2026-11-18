@@ -681,6 +681,9 @@ async fn v024_t31_session_only_has_explicit_lexical_fallback() -> Result<()> {
 #[path = "support/v024_semantic_query.rs"]
 mod query_context;
 
+#[path = "support/v024_semantic_lifecycle.rs"]
+mod lifecycle;
+
 // This fixture uses the explicit local transport and its original policy.
 fn local_vector_query_context() -> zen_agent_domain::MemoryVectorQueryContext {
     zen_agent_domain::MemoryVectorQueryContext {

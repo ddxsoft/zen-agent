@@ -1,0 +1,31 @@
+{
+    "command_id":  "t33-live-quality-01",
+    "source_commit":  "24e1307298a755cbba3ab8255da278eef98e0f96",
+    "source_snapshots":  [
+                             {
+                                 "source":  "crates/zen-agent-app/tests/support/v024_semantic_lifecycle.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t33-live-quality-01-source\\crates\\zen-agent-app\\tests\\support\\v024_semantic_lifecycle.rs",
+                                 "sha256":  "8c99fe4ccd5b2013c0775a41e170f1e936573cbc80779a382354e341ee1460b9"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_semantic_scope_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t33-live-quality-01-source\\crates\\zen-agent-app\\tests\\v024_semantic_scope_smoke.rs",
+                                 "sha256":  "29fb7fb95c365948466686a89018e588fc9b75495ae84980b67ee9c3ba0050e9"
+                             }
+                         ],
+    "model_lock_sha256":  "4224cfa47cab4ff82c1186a55c8c6974c45157595beacfacadd5dc2075f43f8a",
+    "calibration_sha256":  "2ebf23668297b1f0afc29e08a294f48403a45071fb261c0622200b233a8d53e7",
+    "artifacts":  [
+                      {
+                          "path":  "docs\\plans\\v0.24.0\\evidence\\m1\\reports\\t33\\semantic-summary.json",
+                          "sha256":  "912ea80eb0bff055fad128529061c906dbd51b92222d7e1e8694fc6a3e7ae668"
+                      },
+                      {
+                          "path":  "docs\\plans\\v0.24.0\\evidence\\m1\\reports\\t33\\semantic-legacy.json",
+                          "sha256":  "ec8333401e0aa44655cf1ac79b3535a77248a4f392571d64f92810c3076c2304"
+                      }
+                  ],
+    "actual_inference":  true,
+    "full_capacity_status":  "NOT_RUN: user requested core tests only",
+    "answer_traces_evaluated":  false
+}

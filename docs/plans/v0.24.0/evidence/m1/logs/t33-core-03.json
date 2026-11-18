@@ -1,0 +1,37 @@
+﻿{
+    "id":  "t33-core-03",
+    "utc":  "2026-11-18T13:32:35.3628460Z",
+    "source_commit":  "24e1307298a755cbba3ab8255da278eef98e0f96",
+    "source_snapshots":  [
+                             {
+                                 "source":  "crates/zen-agent-app/tests/support/v024_semantic_lifecycle.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t33-core-03-source\\crates\\zen-agent-app\\tests\\support\\v024_semantic_lifecycle.rs",
+                                 "sha256":  "8c99fe4ccd5b2013c0775a41e170f1e936573cbc80779a382354e341ee1460b9"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_semantic_scope_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t33-core-03-source\\crates\\zen-agent-app\\tests\\v024_semantic_scope_smoke.rs",
+                                 "sha256":  "29fb7fb95c365948466686a89018e588fc9b75495ae84980b67ee9c3ba0050e9"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_semantic_scope_smoke",
+                      "v024_t33_lexical",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  15.419,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t33-core-03.log"
+}
