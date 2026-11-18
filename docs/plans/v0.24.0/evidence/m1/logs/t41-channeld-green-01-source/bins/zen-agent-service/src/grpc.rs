@@ -1,0 +1,1527 @@
+#![allow(clippy::result_large_err)] // tonic::Status is required by generated gRPC service traits.
+
+mod skill_usage;
+
+use crate::approval_expiry::ApprovalExpirySupervisor;
+use crate::config::{
+    ResolvedChatModelConfig, ResolvedModelEntry, ResolvedModelReliabilityConfig,
+    ResolvedProviderStatus, ResolvedServiceConfig,
+};
+use anyhow::Result;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::{Arc, RwLock};
+use std::time::Duration as StdDuration;
+use time::OffsetDateTime;
+use tokio::net::TcpListener;
+use tokio::sync::mpsc;
+use tokio::sync::watch;
+use tokio::time::{sleep, Duration};
+use tokio_stream::{
+    wrappers::{ReceiverStream, TcpListenerStream},
+    Stream,
+};
+use tonic::transport::Server;
+use zen_agent_adapters::{
+    load_mcp_server_configs_from_dir, AnthropicCompatibleChatModel, CredentialDefinition,
+    FeishuCallbackVerifier, FileRemoteRegistryCatalog, FilesystemSkillCatalog, LocalCredentialPool,
+    LocalRuntimeBootstrapper, LocalRuntimeCacheLifecycle, LocalRuntimeResolver, McpClientRouter,
+    McpHttpClient, McpHttpServerConfig, McpOAuthCredentialPool, McpOAuthCredentialSource,
+    McpOAuthHttpClient, McpOAuthProtectedTokenStore, McpPkceLoopbackCallbackListenerFactory,
+    McpRoute, McpServerConfig, McpSseClient, McpSseServerConfig, OpenAiCompatibleChatModel,
+    SqliteRuntimeStateStore, StaticCompatibilityCatalog, StubChatModel,
+};
+use zen_agent_app::{
+    AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
+    ChannelIngressRequest, ChannelPairingAction, CompatibilityAppService,
+    ConstrainedProcessDescriptorRegistrationForTest, McpOperatorConfigCatalogInput,
+    McpOperatorConfigErrorInput, McpOperatorConfigInput, McpOperatorOAuthRegistrationSummary,
+    ProviderCheckRequest as AppProviderCheckRequest, ProviderCheckRunInput, ProviderCheckRunOutput,
+    ProviderCheckRunner, ProviderCheckSnapshot as AppProviderCheckSnapshot, RuntimeBuilder,
+    SandboxRuntimeBootstrapConfig, SchedulerHealthState as AppSchedulerHealthState,
+    SchedulerLeaseState as AppSchedulerLeaseState,
+    SchedulerOperationSnapshot as AppSchedulerOperationSnapshot, SchedulerOperationsService,
+    SchedulerQueueFilter, SchedulerQueueItemSnapshot as AppSchedulerQueueItemSnapshot,
+    SchedulerRecoveryPreviewSnapshot as AppSchedulerRecoveryPreviewSnapshot, SchedulerRetryRequest,
+    SchedulerRuntimeConfig, SchedulerShutdownOutcome,
+    SchedulerStatusSnapshot as AppSchedulerStatusSnapshot, SchedulerSupervisor,
+    SchedulerWorkerState as AppSchedulerWorkerState, ServiceShellAppService,
+    SessionSkillMaintenancePolicy, SubmitChannelPairingRequest, ZenAgentApp,
+};
+use zen_agent_domain::{
+    ApprovalTtlPolicy, AssistantTurnCompletedPayload, AssistantTurnFailedPayload,
+    AssistantTurnInterruptedPayload, ChatCompletionOutcome, ChatCompletionRequest,
+    ContextPolicySource, CredentialKind, CredentialReference, CredentialScope,
+    DependencyManagerKind, DependencyPreparationDeclaration, DependencyPreparationProposal,
+    DependencyPreparationReviewDecision, EffectiveToolNamePolicy, ExternalSourceId,
+    ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
+    ExternalSourceTrustReadinessState, ManagedRuntimeConfig, ManagedRuntimeKind,
+    MemoryImportanceRecord, MemoryImportanceSignal, MemoryImportanceTag,
+    MemoryRecallCitationPayload, ModelCallStartedPayload, ModelFallbackSelectedPayload,
+    ModelMessage, ModelReliabilityPolicy, ModelRetryScheduledPayload, NormalizedProviderError,
+    ProviderApiFormat, ProviderAuthSource, ProviderClientRebuiltPayload, ProviderModelDescriptor,
+    ProviderProfile, ProviderProfileId, ProviderProfileName, ProviderProfileReadinessState,
+    ReductionMetricsRollup as DomainReductionMetricsRollup, RuntimeBootstrapEvidence,
+    RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot, RuntimeCacheLifecycleReasonCode,
+    RuntimeCacheManifestStatus, RuntimeCachePruneProposal, RuntimeCacheVerificationState,
+    RuntimeResolutionEvidence, RuntimeSourcePolicy,
+    SchedulerExecutionState as DomainSchedulerExecutionState,
+    SchedulerOperationResultCode as DomainSchedulerOperationResultCode,
+    SchedulerRetryDisposition as DomainSchedulerRetryDisposition,
+    SchedulerWorkKind as DomainSchedulerWorkKind, SchedulerWorkRef as DomainSchedulerWorkRef,
+    SecretInjectionMode, SourceDiagnosticsVisibility, SourceTransport, ToolNamePolicy,
+    ToolPermissionLevel, TurnCancelledPayload,
+};
+use zen_agent_llm_bridge::{
+    config::{provider_status_to_runtime_config, ZenAgentProviderStatusInput},
+    model::{SingleRequestLimits, TaiyiChatModel, TaiyiChatModelMetadata},
+};
+use zen_agent_ports::{
+    ChatCompletionWithUsage, ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream,
+    ExternalSourceTrustPolicyQuery, ExternalSourceTrustPolicyStorePort,
+    FeishuOutboundTransportPort, ModelAttemptContext, ModelRouteDescriptor, ProviderCheckStorePort,
+    ProviderProfileStorePort, SwitchActiveModelRequest, SwitchActiveProfileRequest,
+};
+use zen_agent_proto::control::{
+    approval_control_server::{ApprovalControl, ApprovalControlServer},
+    autonomy_control_server::{AutonomyControl, AutonomyControlServer},
+    channel_control_server::{ChannelControl, ChannelControlServer},
+    compatibility_control_server::{CompatibilityControl, CompatibilityControlServer},
+    diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
+    extension_control_server::{ExtensionControl, ExtensionControlServer},
+    health_control_server::{HealthControl, HealthControlServer},
+    learning_intent_control_server::{LearningIntentControl, LearningIntentControlServer},
+    memory_evidence_control_server::{MemoryEvidenceControl, MemoryEvidenceControlServer},
+    profile_control_server::{ProfileControl, ProfileControlServer},
+    provider_control_server::{ProviderControl, ProviderControlServer},
+    runtime_control_server::{RuntimeControl, RuntimeControlServer},
+    session_control_server::{SessionControl, SessionControlServer},
+    skill_candidate_control_server::{SkillCandidateControl, SkillCandidateControlServer},
+    skill_lifecycle_control_server::{SkillLifecycleControl, SkillLifecycleControlServer},
+    stewardship_control_server::{StewardshipControl, StewardshipControlServer},
+    task_control_server::{TaskControl, TaskControlServer},
+    ActivateScheduleIntentReply, ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
+    AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
+    ApplyMcpRegistryDraftReply, ApplyMcpRegistryDraftRequest, ApplyRuntimeCacheCleanupReply,
+    ApplyRuntimeCacheCleanupRequest, ApprovalRequestSnapshot, ApprovalScopeValue,
+    ApproveChannelBindingReply, ApproveChannelBindingRequest, ApproveRemoteRegistryReviewRequest,
+    ApproveScheduleIntentReply, ApproveScheduleIntentRequest, AssemblyEvidenceV2Snapshot,
+    AssistantTerminalSnapshot, AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
+    AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
+    AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot, BackgroundJobSnapshot,
+    BootstrapManagedRuntimeReply, BootstrapManagedRuntimeRequest, BudgetEvidenceV2Snapshot,
+    BudgetUsageSnapshot, CalibrationEvidenceV2Snapshot, CanaryPromotionRecordSnapshot,
+    CancelChildTaskReply, CancelChildTaskRequest, CancelFollowUpReply, CancelFollowUpRequest,
+    CancelRecurringTriggerReply, CancelRecurringTriggerRequest, CancelScheduleIntentReply,
+    CancelScheduleIntentRequest, CancelTaskGraphReply, CancelTaskGraphRequest, CancelTaskReply,
+    CancelTaskRequest, CancelTurnOutcome as ProtoCancelTurnOutcome, CancelTurnReply,
+    CancelTurnRequest, ChannelBindingDecisionSnapshot, ChannelIngressDiagnosticSnapshot,
+    ChannelPromptEvidenceSnapshot, ChannelSnapshot as ProtoChannelSnapshot, CheckMcpServerReply,
+    CheckMcpServerRequest, CheckProviderProfileReply, CheckProviderProfileRequest,
+    CloseStewardshipGoalReply, CloseStewardshipGoalRequest, CommitMemoryImportanceReply,
+    CommitMemoryImportanceRequest, CompleteMcpPkceAuthorizationRequest,
+    ContextControlEvidenceV2Snapshot, ContextEvidenceReasonCountSnapshot,
+    CreateDelegatedTaskPlanReply, CreateDelegatedTaskPlanRequest,
+    CreateDependencyPreparationProposalReply, CreateDependencyPreparationProposalRequest,
+    CreateFollowUpReply, CreateFollowUpRequest, CreateProviderProfileReply,
+    CreateProviderProfileRequest, CreateRuntimeCachePruneProposalReply,
+    CreateRuntimeCachePruneProposalRequest, CreateScheduleIntentReply, CreateScheduleIntentRequest,
+    CreateStewardshipGoalReply, CreateStewardshipGoalRequest, CreateWatchTriggerReply,
+    CreateWatchTriggerRequest, DecideAutonomyReply, DecideAutonomyRequest,
+    DelegatedTaskPlanSnapshot as ProtoDelegatedTaskPlanSnapshot,
+    DelegatedTaskScopeSnapshot as ProtoDelegatedTaskScopeSnapshot,
+    DelegationScopeSnapshot as ProtoDelegationScopeSnapshot, DeliveryAttemptSnapshot,
+    DependencyPreparationCommandPreviewSnapshot, DependencyPreparationProposalSnapshot,
+    DependencyPreparationSnapshot as ProtoDependencyPreparationSnapshot, DisableProfileFactReply,
+    DisableProfileFactRequest, DisableSkillRegistryEntryRequest, DraftFollowUpResumeSnapshot,
+    DraftResumeFollowUpReply, DraftResumeFollowUpRequest, EcosystemSourceSnapshot,
+    EcosystemToolSnapshot, EvaluateFollowUpTriggersReply, EvaluateFollowUpTriggersRequest,
+    ExecutableSourceDiagnosticsSnapshot, ExecutableSourceLifecycleEvidence,
+    ExecutableSourceLifecycleSnapshot, ExecuteScheduledAutomationRunsReply,
+    ExecuteScheduledAutomationRunsRequest, ExplainFollowUpReply, ExplainFollowUpRequest,
+    ExplainProfileFactReply, ExplainProfileFactRequest, ExplainSkillPackageReply,
+    ExplainSkillPackageRequest, ExportSkillPackageReply, ExportSkillPackageRequest,
+    ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
+    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, ForwardFeishuCallbackReply,
+    ForwardFeishuCallbackRequest, FrontierEvidenceV2Snapshot, GetAggregatedDiagnosticsReply,
+    GetAggregatedDiagnosticsRequest, GetAutonomyLevelReply, GetAutonomyLevelRequest,
+    GetCanaryPromotionAssessmentReply, GetCanaryPromotionAssessmentRequest,
+    GetChannelBindingStatusReply, GetChannelBindingStatusRequest,
+    GetChannelDeliveryWorkerStatusReply, GetChannelDeliveryWorkerStatusRequest, GetFollowUpReply,
+    GetFollowUpRequest, GetMcpAuthorizationStatusReply, GetMcpAuthorizationStatusRequest,
+    GetMemoryQualityReply, GetMemoryQualityRequest, GetProfileFactReply, GetProfileFactRequest,
+    GetProviderStatusReply, GetProviderStatusRequest, GetReadinessReply, GetReadinessRequest,
+    GetScheduleIntentReply, GetScheduleIntentRequest, GetSessionDiagnosticsReply,
+    GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest, GetSessionShellReply,
+    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
+    GetSkillCandidateReply, GetSkillCandidateRequest, GetStewardshipGoalReply,
+    GetStewardshipGoalRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest,
+    GetTaskGraphReply, GetTaskGraphRequest, GetTaskReply, GetTaskRequest, GetVersionReply,
+    GetVersionRequest, GetWorkspaceReductionMetricsReply, GetWorkspaceReductionMetricsRequest,
+    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeReply,
+    GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest, ImportSkillCandidateReply,
+    ImportSkillCandidateRequest, ImportSkillPackageReply, ImportSkillPackageRequest,
+    InspectChannelTraceReply, InspectChannelTraceRequest, InspectDependencyPreparationReply,
+    InspectDependencyPreparationRequest, InspectExecutableSourceLifecycleReply,
+    InspectExecutableSourceLifecycleRequest, InspectMcpServerReply, InspectMcpServerRequest,
+    InspectRemoteCatalogEntryReply, InspectRemoteCatalogEntryRequest, InspectRemoteRegistryReply,
+    InspectRemoteRegistryRequest, InspectRuntimeCacheEntryReply, InspectRuntimeCacheEntryRequest,
+    InspectSkillPackageReply, InspectSkillPackageRequest, InterruptSessionReply,
+    InterruptSessionRequest,
+    LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
+    LearningIntentSnapshot as ProtoLearningIntentSnapshot,
+    LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
+    ListAutonomyAuditEventsReply, ListAutonomyAuditEventsRequest,
+    ListCanaryPromotionAssessmentsReply, ListCanaryPromotionAssessmentsRequest,
+    ListChannelBindingDecisionsReply, ListChannelBindingDecisionsRequest, ListChannelBindingsReply,
+    ListChannelBindingsRequest, ListChannelDeliveryAttemptsReply,
+    ListChannelDeliveryAttemptsRequest, ListChannelIngressDiagnosticsReply,
+    ListChannelIngressDiagnosticsRequest, ListChannelPairingChallengesReply,
+    ListChannelPairingChallengesRequest, ListChannelThreadBindingsReply,
+    ListChannelThreadBindingsRequest, ListChannelTracesReply, ListChannelTracesRequest,
+    ListChannelsReply, ListChannelsRequest, ListCompatibilityReply, ListCompatibilityRequest,
+    ListDelegationScopesReply, ListDelegationScopesRequest, ListExtensionsReply,
+    ListExtensionsRequest, ListExternalSourceTrustPoliciesReply,
+    ListExternalSourceTrustPoliciesRequest, ListFollowUpsReply, ListFollowUpsRequest,
+    ListGoalMemoryLinksReply, ListGoalMemoryLinksRequest, ListLearningIntentsReply,
+    ListLearningIntentsRequest, ListManagedRuntimesReply, ListManagedRuntimesRequest,
+    ListMcpServersReply, ListMcpServersRequest, ListMemoryEvidenceReply, ListMemoryEvidenceRequest,
+    ListMemoryImportanceReply, ListMemoryImportanceRequest, ListModelsReply, ListModelsRequest,
+    ListProfileFactsReply, ListProfileFactsRequest, ListProviderProfilesReply,
+    ListProviderProfilesRequest, ListRememberedApprovalsReply, ListRememberedApprovalsRequest,
+    ListRemoteCatalogEntriesReply, ListRemoteCatalogEntriesRequest, ListRemoteRegistriesReply,
+    ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsReply,
+    ListRemoteRegistryStagedProposalsRequest, ListRuntimeCacheEntriesReply,
+    ListRuntimeCacheEntriesRequest, ListRuntimeSourcePoliciesReply,
+    ListRuntimeSourcePoliciesRequest, ListScheduleIntentsReply, ListScheduleIntentsRequest,
+    ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSessionItem,
+    ListSessionsReply, ListSessionsRequest, ListSkillCandidatesReply, ListSkillCandidatesRequest,
+    ListSkillPackagesReply, ListSkillPackagesRequest, ListSkillRegistryEntriesReply,
+    ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply, ListStewardshipGoalsRequest,
+    ListTaskGraphsReply, ListTaskGraphsRequest, ListTasksReply, ListTasksRequest,
+    ListUpcomingSchedulesReply, ListUpcomingSchedulesRequest, ListWatchTriggersReply,
+    ListWatchTriggersRequest, LocalEcosystemSnapshot,
+    ManagedRuntimeStatusSnapshot as ProtoManagedRuntimeStatusSnapshot, ManualResumeFollowUpReply,
+    ManualResumeFollowUpRequest, McpAuthorizationGrantIntent, McpAuthorizationSnapshot,
+    McpRegistryApplySnapshot, McpResourceReadOutcomeSnapshot, McpRuntimeDiagnosticsSnapshot,
+    McpServerAuthorizationStartSnapshot, McpServerCheckEvidence, McpServerDiagnosticsSnapshot,
+    McpServerOperatorSnapshot, McpToolInvokeOutcomeSnapshot,
+    MemoryDepositionDiagnosticsSnapshot as ProtoMemoryDepositionDiagnosticsSnapshot,
+    MemoryDepositionHygieneSnapshot as ProtoMemoryDepositionHygieneSnapshot,
+    MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
+    MemoryImportanceSnapshot as ProtoMemoryImportanceSnapshot,
+    MemoryQualityAdapterPathRateSnapshot, MemoryQualityRateSnapshot,
+    MemoryQualitySnapshot as ProtoMemoryQualitySnapshot, MemoryQualityZeroMatchBucketRateSnapshot,
+    MemoryRecallCitationSnapshot,
+    MemoryRecallToolDiagnosticsSnapshot as ProtoMemoryRecallToolDiagnosticsSnapshot,
+    ModelDescriptor, ModelReliabilitySnapshot, OverrideMemoryImportanceReply,
+    OverrideMemoryImportanceRequest, PauseRecurringTriggerReply, PauseRecurringTriggerRequest,
+    PollChannelTransportReply, PollChannelTransportRequest, PreviewScheduleReply,
+    PreviewScheduleRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    ProviderCheckEvidenceSnapshot, ProviderProfileSnapshot as ProtoProviderProfileSnapshot,
+    ProviderRouteSummary, ProviderStatusSnapshot,
+    ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
+    ReadinessSnapshot as ProtoReadinessSnapshot,
+    ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadReply,
+    RebindChannelThreadRequest, RecallEvidenceV2Snapshot, RecallMemoryOnDemandReply,
+    RecallMemoryOnDemandRequest, RecordCanaryPromotionAssessmentReply,
+    RecordCanaryPromotionAssessmentRequest, ReductionEvidenceV2Snapshot,
+    ReductionMetricsRollup as ProtoReductionMetricsRollup, ReductionMetricsRollupKey,
+    RefreshRemoteRegistryReply, RefreshRemoteRegistryRequest, RejectChannelBindingReply,
+    RejectChannelBindingRequest, RejectRemoteRegistryReviewRequest, RejectScheduleIntentReply,
+    RejectScheduleIntentRequest, RememberedApprovalDecisionSnapshot,
+    RemoteCatalogEntryOperatorSnapshot, RemoteRegistryInstallReviewSnapshot,
+    RemoteRegistryRefreshSnapshot, RemoteRegistryReviewReply, RemoteRegistrySourceOperatorSnapshot,
+    RemoteRegistryStagedProposalSnapshot, ResetChannelBindingReply, ResetChannelBindingRequest,
+    ResetProfileFactsReply, ResetProfileFactsRequest, RespondApprovalReply, RespondApprovalRequest,
+    ResumeParentFromTaskGraphReply, ResumeParentFromTaskGraphRequest, ResumeRecurringTriggerReply,
+    ResumeRecurringTriggerRequest, ResumeSessionReply, ResumeSessionRequest,
+    RetireSkillRegistryEntryRequest, ReviewDelegatedTaskPlanReply, ReviewDelegatedTaskPlanRequest,
+    ReviewDependencyPreparationProposalReply, ReviewDependencyPreparationProposalRequest,
+    ReviewLearningIntentReply, ReviewLearningIntentRequest, ReviewRemoteCatalogEntryReply,
+    ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
+    RevokeDelegationScopeReply, RevokeDelegationScopeRequest, RevokeMcpAuthorizationReply,
+    RevokeMcpAuthorizationRequest, RevokeRememberedApprovalReply, RevokeRememberedApprovalRequest,
+    RollbackSkillRegistryEntryRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
+    RunDependencyPreparationProposalReply, RunDependencyPreparationProposalRequest,
+    RuntimeCacheCleanupEvidenceSnapshot,
+    RuntimeCacheEntrySnapshot as ProtoRuntimeCacheEntrySnapshot, RuntimeCachePruneProposalSnapshot,
+    RuntimeEventSnapshot, RuntimeSourcePolicyRuleSnapshot, RuntimeSourcePolicySnapshot,
+    ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
+    ScheduleRunPreviewSnapshot as ProtoScheduleRunPreviewSnapshot,
+    ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot,
+    SemanticFoldEvidenceV2Snapshot, SetAutonomyLevelReply, SetAutonomyLevelRequest,
+    SetChannelEnabledReply, SetChannelEnabledRequest, SetExecutableSourceLifecycleReply,
+    SetExecutableSourceLifecycleRequest, SetMcpServerEnabledReply, SetMcpServerEnabledRequest,
+    SetSkillPackageStateReply, SetSkillPackageStateRequest, SkillAuthoringDiagnosticIssue,
+    SkillAuthoringDiagnostics, SkillCandidateContentBlock,
+    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    SkillCandidateSource as ProtoSkillCandidateSource,
+    SkillPackageExportSnapshot as ProtoSkillPackageExportSnapshot, SkillPackageInspectSnapshot,
+    SkillPackageLinkedFile, SkillPackageSummary, SkillRegistryEntryReply,
+    SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
+    SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartMcpAuthorizationReply,
+    StartMcpAuthorizationRequest, StartSessionReply, StartSessionRequest,
+    StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitChannelIngressReply,
+    SubmitChannelIngressRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest,
+    SubmitPairingCodeReply, SubmitPairingCodeRequest, SubmitPromptReply, SubmitPromptRequest,
+    SwitchModelReply, SwitchModelRequest, SwitchProviderProfileReply, SwitchProviderProfileRequest,
+    TaskEventSnapshot, TaskGraphChildDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot,
+    TaskGraphResumeProjectionSnapshot, TaskSnapshot, TestChannelReply, TestChannelRequest,
+    TestChannelTransportReply, TestChannelTransportRequest, TickChannelDeliveryReply,
+    TickChannelDeliveryRequest, TickChannelTransportDeliveryReply,
+    TickChannelTransportDeliveryRequest, ToolCallSnapshot, ToolDiagnosticsEntrySnapshot,
+    ToolDiagnosticsSnapshot, ToolRegistryConflictSnapshot, TranscriptItem,
+    UpsertExternalSourceTrustPolicyReply, UpsertExternalSourceTrustPolicyRequest,
+    ValidateSessionResourcePathReply, ValidateSessionResourcePathRequest,
+    VerifyRuntimeCacheEntryReply, VerifyRuntimeCacheEntryRequest, ViewSkillPackageFileReply,
+    ViewSkillPackageFileRequest, WaitForMcpPkceCallbackRequest, WatchSessionEventsReply,
+    WatchSessionEventsRequest, WatchTaskEventsReply, WatchTaskEventsRequest,
+    WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
+};
+
+use zen_agent_proto::control::{
+    knowledge_control_server::{KnowledgeControl, KnowledgeControlServer},
+    CheckKnowledgeBackendReply, CheckKnowledgeBackendRequest, InspectKnowledgeBackendReply,
+    InspectKnowledgeBackendRequest, KnowledgeBackendCapabilitiesSnapshot,
+    KnowledgeBackendDiagnosticSnapshot, KnowledgeBackendPolicySnapshot, KnowledgeBackendSnapshot,
+    KnowledgeCheckEvidenceSnapshot, KnowledgeCheckStateValue, KnowledgeCitationSnapshot,
+    KnowledgeConfigSourceSnapshot, KnowledgeHitSnapshot, KnowledgeReferenceSnapshot,
+    KnowledgeSearchDiagnosticsSnapshot, KnowledgeValidationSnapshot, ListKnowledgeBackendsReply,
+    ListKnowledgeBackendsRequest, SearchKnowledgeReply, SearchKnowledgeRequest,
+};
+use zen_agent_proto::control::{
+    scheduler_control_server::{SchedulerControl, SchedulerControlServer},
+    ApplyRecoverStaleSchedulerWorkReply, ApplyRecoverStaleSchedulerWorkRequest,
+    CancelSchedulerWorkReply, CancelSchedulerWorkRequest, GetSchedulerStatusReply,
+    GetSchedulerStatusRequest, InspectSchedulerWorkReply, InspectSchedulerWorkRequest,
+    ListSchedulerQueueReply, ListSchedulerQueueRequest, PreviewRecoverStaleSchedulerWorkReply,
+    PreviewRecoverStaleSchedulerWorkRequest, RetrySchedulerWorkReply, RetrySchedulerWorkRequest,
+    SchedulerExecutionState as ProtoSchedulerExecutionState,
+    SchedulerExecutionStateValue as ProtoSchedulerExecutionStateValue,
+    SchedulerHealthReasonSnapshot as ProtoSchedulerHealthReasonSnapshot,
+    SchedulerHealthState as ProtoSchedulerHealthState,
+    SchedulerHealthStateValue as ProtoSchedulerHealthStateValue,
+    SchedulerLeaseState as ProtoSchedulerLeaseState,
+    SchedulerLeaseStateValue as ProtoSchedulerLeaseStateValue,
+    SchedulerOperationResult as ProtoSchedulerOperationResult,
+    SchedulerOperationResultValue as ProtoSchedulerOperationResultValue,
+    SchedulerOperationSnapshot as ProtoSchedulerOperationSnapshot,
+    SchedulerProcessMetricsSnapshot as ProtoSchedulerProcessMetricsSnapshot,
+    SchedulerQueueItemSnapshot as ProtoSchedulerQueueItemSnapshot,
+    SchedulerQueueMetricsSnapshot as ProtoSchedulerQueueMetricsSnapshot,
+    SchedulerRecoveryPreviewSnapshot as ProtoSchedulerRecoveryPreviewSnapshot,
+    SchedulerRetryDisposition as ProtoSchedulerRetryDisposition,
+    SchedulerRetryDispositionValue as ProtoSchedulerRetryDispositionValue,
+    SchedulerStatusSnapshot as ProtoSchedulerStatusSnapshot,
+    SchedulerWorkDetailSnapshot as ProtoSchedulerWorkDetailSnapshot,
+    SchedulerWorkRef as ProtoSchedulerWorkRef,
+    SchedulerWorkerSnapshot as ProtoSchedulerWorkerSnapshot,
+    SchedulerWorkerState as ProtoSchedulerWorkerState,
+    SchedulerWorkerStateValue as ProtoSchedulerWorkerStateValue,
+};
+
+
+mod chat_model;
+mod channel_stewardship_control;
+mod diagnostics_ecosystem_mappers;
+mod ecosystem_event_mappers;
+mod ingress_skill_mappers;
+mod runtime_extension_control;
+mod session_skill_control;
+mod task_knowledge_diagnostics_control;
+
+#[allow(unused_imports)]
+pub use chat_model::{ConfiguredChatModel, SwitchableChatModel};
+pub(crate) use chat_model::sqlite_database_path;
+#[allow(unused_imports)]
+use chat_model::*;
+#[allow(unused_imports)]
+use diagnostics_ecosystem_mappers::*;
+#[allow(unused_imports)]
+pub use diagnostics_ecosystem_mappers::map_context_control_evidence_v2;
+#[allow(unused_imports)]
+use ecosystem_event_mappers::*;
+#[allow(unused_imports)]
+pub use ecosystem_event_mappers::map_local_ecosystem_snapshot_for_test;
+#[allow(unused_imports)]
+use ingress_skill_mappers::*;
+#[allow(unused_imports)]
+use task_knowledge_diagnostics_control::*;
+
+#[derive(Clone)]
+pub struct ControlPlaneGrpc {
+    pub(crate) team_ingress: crate::team_auth::TeamIngress,
+    semantic_memory: Option<Arc<crate::memory_retrieval::SemanticMemorySupervisor>>,
+    history_evidence: Option<Arc<crate::history_evidence::HistoryEvidenceSupervisor>>,
+    pub(crate) mobile_setup: Option<Arc<crate::mobile::PreparedMobile>>,
+    knowledge_feedback: Option<Arc<crate::knowledge_feedback::KnowledgeFeedbackSupervisor>>,
+    channel_bridge_secret_ref: Option<String>,
+    team_channel_callback_configured: bool,
+    control_plane_listener: std::net::SocketAddr,
+    shell: ServiceShellAppService,
+    app: ZenAgentApp,
+    compatibility: CompatibilityAppService<StaticCompatibilityCatalog>,
+    provider_state: SwitchableChatModel,
+    provider_profiles: SqliteRuntimeStateStore,
+    zenkb_authorizations: zen_agent_adapters::ZenKbProfileAuthorizations,
+    channel_delivery_ticker_enabled: bool,
+    channel_delivery_worker_holder_id: String,
+    latest_runtime_bootstrap: Arc<RwLock<BTreeMap<String, RuntimeBootstrapEvidence>>>,
+    workspace_root: PathBuf,
+    dependency_preparation_proposals: Arc<RwLock<BTreeMap<String, DependencyPreparationProposal>>>,
+    scheduler_operations: Option<SchedulerOperationsService>,
+}
+
+#[derive(Clone)]
+struct RetrievalFixtureChatModel(Arc<dyn ChatModelPort>);
+#[tonic::async_trait]
+impl ChatModelPort for RetrievalFixtureChatModel {
+    fn supports_bounded_attempts(&self) -> bool { self.0.supports_bounded_attempts() }
+    async fn complete_bounded_attempt(&self, request: ChatCompletionRequest, attempt: &ModelAttemptContext, cap: u32) -> Result<ChatCompletionWithUsage> {
+        self.0.complete_bounded_attempt(request, attempt, cap).await
+    }
+    async fn stream_bounded_attempt(&self, request: ChatCompletionRequest, attempt: &ModelAttemptContext, cap: u32) -> Result<ChatModelStream> {
+        self.0.stream_bounded_attempt(request, attempt, cap).await
+    }
+
+    async fn complete(
+        &self,
+        request: ChatCompletionRequest,
+    ) -> Result<zen_agent_domain::ChatCompletionResult> {
+        self.0.complete(request).await
+    }
+    fn supports_tools(&self) -> bool {
+        self.0.supports_tools()
+    }
+    fn provider_label(&self) -> String {
+        self.0.provider_label()
+    }
+    fn model_label(&self) -> String {
+        self.0.model_label()
+    }
+    fn max_context_units(&self) -> Option<u32> {
+        self.0.max_context_units()
+    }
+    fn capability_metadata(&self) -> zen_agent_ports::ChatModelCapabilityMetadata {
+        self.0.capability_metadata()
+    }
+    fn cancellation_safety(&self) -> zen_agent_ports::ExecutionCancellationSafety {
+        self.0.cancellation_safety()
+    }
+}
+
+#[derive(Debug, Clone)]
+struct AnthropicProviderCheckRunner;
+
+#[tonic::async_trait]
+impl ProviderCheckRunner for AnthropicProviderCheckRunner {
+    async fn check(&self, input: ProviderCheckRunInput) -> Result<ProviderCheckRunOutput> {
+        if input.api_format != "anthropic_compatible" {
+            return Ok(ProviderCheckRunOutput {
+                status: "failed".to_owned(),
+                reason_code: "provider.anthropic.check.failed".to_owned(),
+                message: format!("unsupported provider api_format {}", input.api_format),
+            });
+        }
+        let credential_ref = input
+            .credential_ref
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("provider check requires credential_ref"))?;
+        let api_key = std::env::var(credential_ref).unwrap_or_default();
+        let model = match AnthropicCompatibleChatModel::new(
+            input
+                .base_url
+                .clone()
+                .unwrap_or_else(|| "https://api.anthropic.com".to_owned()),
+            input.active_model.clone(),
+            api_key,
+            input
+                .api_version
+                .clone()
+                .unwrap_or_else(|| "2023-06-01".to_owned()),
+            StdDuration::from_secs(30),
+        ) {
+            Ok(model) => model,
+            Err(error) => return Ok(provider_check_output_from_error(error)),
+        };
+
+        match model
+            .complete(ChatCompletionRequest {
+                messages: vec![ModelMessage::user("provider check")],
+                tools: vec![],
+            })
+            .await
+        {
+            Ok(result) => {
+                let message = match result.outcome {
+                    ChatCompletionOutcome::FinalAssistantMessage { .. } => {
+                        "Provider check succeeded"
+                    }
+                    ChatCompletionOutcome::ToolCalls { .. } => {
+                        "Provider check succeeded with tool call response"
+                    }
+                };
+                Ok(ProviderCheckRunOutput {
+                    status: "ready".to_owned(),
+                    reason_code: "provider.anthropic.check.ready".to_owned(),
+                    message: message.to_owned(),
+                })
+            }
+            Err(error) => Ok(provider_check_output_from_error(error)),
+        }
+    }
+}
+
+impl ControlPlaneGrpc {
+    /// Compose the authenticated ingress and its shared Workspace runtime.
+    pub fn with_team_ingress(mut self, ingress: crate::team_auth::TeamIngress) -> Self {
+        self.team_ingress = ingress.with_governance_app(self.app.clone());
+        self
+    }
+
+    fn resource_actor<T>(
+        &self,
+        request: &tonic::Request<T>,
+    ) -> Result<Option<zen_agent_domain::ActorContext>, tonic::Status> {
+        if !self.team_ingress.team_enforced() {
+            return Ok(None);
+        }
+        request
+            .extensions()
+            .get::<zen_agent_domain::ActorContext>()
+            .cloned()
+            .map(Some)
+            .ok_or_else(|| tonic::Status::unauthenticated("invalid_token"))
+    }
+    fn team_resources(
+        &self,
+    ) -> zen_agent_app::team_resources::TeamResourceService<SqliteRuntimeStateStore> {
+        zen_agent_app::team_resources::TeamResourceService::new(Arc::new(
+            self.provider_profiles.clone(),
+        ))
+    }
+    async fn require_resource_session(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        id: &str,
+    ) -> Result<(), tonic::Status> {
+        let id = zen_agent_domain::SessionId(
+            uuid::Uuid::parse_str(id)
+                .map_err(|_| tonic::Status::not_found("resource not found"))?,
+        );
+        self.team_resources()
+            .get_session(actor, &id)
+            .await
+            .map_err(team_resource_error)?
+            .ok_or_else(|| tonic::Status::not_found("resource not found"))?;
+        Ok(())
+    }
+
+    pub fn shared_app(&self) -> ZenAgentApp {
+        self.app.clone()
+    }
+    #[doc(hidden)]
+    pub fn retrieval_app_for_test(&self) -> ZenAgentApp {
+        self.app.clone()
+    }
+
+    pub async fn new(config: &ResolvedServiceConfig) -> Result<Self> {
+        Self::new_with_test_overrides(config, None, None, None).await
+    }
+
+    #[doc(hidden)]
+    pub async fn new_with_retrieval_for_test(
+        config: &ResolvedServiceConfig,
+        web: Option<zen_agent_app::RuntimeWebRetrievalDeps>,
+        model: Arc<dyn ChatModelPort>,
+    ) -> Result<Self> {
+        Self::new_with_test_overrides(config, None, None, Some((web, model))).await
+    }
+
+    #[doc(hidden)]
+    pub fn history_supervisor_for_test(
+        &self,
+    ) -> Option<Arc<crate::history_evidence::HistoryEvidenceSupervisor>> {
+        self.history_evidence.clone()
+    }
+
+    #[doc(hidden)]
+    pub fn semantic_supervisor_for_test(
+        &self,
+    ) -> Option<Arc<crate::memory_retrieval::SemanticMemorySupervisor>> {
+        self.semantic_memory.clone()
+    }
+
+    #[doc(hidden)]
+    pub fn retrieval_store_for_test(&self) -> SqliteRuntimeStateStore {
+        self.provider_profiles.clone()
+    }
+
+    pub(crate) async fn new_with_test_overrides(
+        config: &ResolvedServiceConfig,
+        feishu_transport_override: Option<Arc<dyn FeishuOutboundTransportPort + Send + Sync>>,
+        constrained_descriptor: Option<ConstrainedProcessDescriptorRegistrationForTest>,
+        retrieval_fixture: Option<(
+            Option<zen_agent_app::RuntimeWebRetrievalDeps>,
+            Arc<dyn ChatModelPort>,
+        )>,
+    ) -> Result<Self> {
+        if let Some(path) = config.team_open_gate_path()? {
+            // A new database is checked after initialization; existing data is
+            // checked before schema installation could invalidate old approvals.
+            if path.try_exists()? {
+                SqliteRuntimeStateStore::inspect_team_open_gate(&path)
+                    .await?
+                    .require_ready()?;
+            }
+        } else {
+            let ownership_rows = SqliteRuntimeStateStore::prepare_session_ownership(
+                &sqlite_database_path(&config.database_url)?,
+                true,
+            )
+            .await?;
+            tracing::info!(ownership_rows, "local session ownership preparation");
+        }
+        let mobile_setup = crate::mobile::PreparedMobile::load(config)?.map(Arc::new);
+        let initial_status = config.chat_model.provider_status();
+        let provider_profiles = match (&config.sandbox, &config.approval) {
+            (Some(_), Some(approval)) => {
+                let ttl_policy = ApprovalTtlPolicy::new(
+                    approval.request_ttl_seconds,
+                    approval.session_grant_ttl_seconds,
+                    approval.exact_rule_grant_ttl_seconds,
+                )?;
+                SqliteRuntimeStateStore::connect_v0200_fenced(
+                    &sqlite_database_path(&config.database_url)?,
+                    ttl_policy,
+                )
+                .await?
+            }
+            (None, None) => {
+                SqliteRuntimeStateStore::connect_v0200_fenced(
+                    &sqlite_database_path(&config.database_url)?,
+                    ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+                )
+                .await?
+            }
+            _ => anyhow::bail!("sandbox and approval profiles must be configured together"),
+        };
+        let team_ingress =
+            crate::team_auth::TeamIngress::from_config(config, provider_profiles.clone()).await?;
+        seed_default_provider_profile(&provider_profiles, &initial_status).await?;
+        seed_default_provider_trust_policy(&provider_profiles).await?;
+        let provider_state = SwitchableChatModel::new(
+            build_chat_model(&config.chat_model)?,
+            initial_status,
+            config.chat_model.reliability().clone(),
+        );
+        let mcp_report = load_mcp_server_configs_from_dir(
+            &config.workspace_root.join(".zen-agent").join("mcp"),
+        )?;
+        let mcp_operator_config_catalog = McpOperatorConfigCatalogInput {
+            configs: mcp_report
+                .configs
+                .iter()
+                .map(|mcp| McpOperatorConfigInput {
+                    server_id: mcp.server_id.clone(),
+                    display_name: mcp.display_name.clone(),
+                    enabled: mcp.enabled,
+                    transport: mcp.transport.clone(),
+                    command: mcp.command.clone(),
+                    runtime_kind: mcp.runtime_kind.clone(),
+                    script_entrypoint: mcp.script_entrypoint.clone(),
+                    runtime_resolution: None,
+                    endpoint_url: mcp.endpoint_url.clone(),
+                    args: mcp.args.clone(),
+                    working_dir: mcp.working_dir.clone(),
+                    env_keys: mcp.env_keys.clone(),
+                    credential_ref: mcp
+                        .header_bindings
+                        .first()
+                        .map(|binding| binding.credential_ref.clone()),
+                    header_ref_names: mcp
+                        .header_bindings
+                        .iter()
+                        .map(|binding| binding.name.clone())
+                        .collect(),
+                    credential_env_keys: mcp
+                        .credential_definitions
+                        .iter()
+                        .map(|definition| definition.env_key.clone())
+                        .collect(),
+                    timeout_secs: mcp.timeout_secs,
+                    connect_timeout_secs: mcp.connect_timeout_secs,
+                    request_timeout_secs: mcp.request_timeout_secs,
+                    tool_execution_timeout_secs: mcp.tool_execution_timeout_secs,
+                    max_response_bytes: mcp.max_response_bytes,
+                    allow_localhost: mcp.allow_localhost,
+                    startup_policy: mcp.startup_policy.clone(),
+                    allowed_tool_name_prefixes: mcp.allowed_tool_name_prefixes.clone(),
+                    allowed_tool_names: mcp.allowed_tool_names.clone(),
+                    allowed_resource_uri_prefixes: mcp.allowed_resource_uri_prefixes.clone(),
+                    read_only: mcp.read_only,
+                    operator_attest_read_only: mcp.operator_attest_read_only,
+                    trust_state: None,
+                    oauth_registration: mcp.oauth_registration.as_ref().map(|oauth| {
+                        McpOperatorOAuthRegistrationSummary {
+                            issuer: oauth.issuer.clone(),
+                            client_id: oauth.client_id.clone(),
+                            scopes: oauth.scopes.clone(),
+                            audience: oauth.audience.clone(),
+                            resource: oauth.resource.clone(),
+                            grant_policy: oauth.grant_policy.clone(),
+                        }
+                    }),
+                })
+                .collect(),
+            errors: mcp_report
+                .errors
+                .iter()
+                .map(|error| McpOperatorConfigErrorInput {
+                    file_name: error.file_name.clone(),
+                    reason_code: error.reason_code.clone(),
+                    message: error.message.clone(),
+                })
+                .collect(),
+        };
+        let mcp_authorization_store = Arc::new(provider_profiles.clone());
+        let mcp_oauth_device_store = Arc::new(provider_profiles.clone());
+        let mcp_oauth_pkce_store = Arc::new(provider_profiles.clone());
+        let mcp_oauth_token_store = Arc::new(McpOAuthProtectedTokenStore::production());
+        let mcp_oauth_workflow = Arc::new(McpOAuthHttpClient::new(5, 10, 65536)?);
+        let credential_pool = Arc::new(McpOAuthCredentialPool::new(
+            Arc::new(credential_pool_from_config(config, &mcp_report.configs)?),
+            mcp_operator_config_catalog
+                .configs
+                .iter()
+                .filter_map(|mcp| {
+                    mcp.oauth_registration.as_ref().map(|registration| {
+                        let digest = zen_agent_app::digest_mcp_config(mcp);
+                        Ok(McpOAuthCredentialSource {
+                            credential_ref: CredentialReference::new(format!(
+                                "mcp.oauth.{}",
+                                mcp.server_id
+                            ))?,
+                            workspace_id: zen_agent_app::build_bootstrap_workspace(),
+                            server_id: zen_agent_domain::McpServerId::new(mcp.server_id.clone())?,
+                            config_digest: digest.trim_start_matches("sha256:").to_owned(),
+                            transport: if mcp.transport == "sse" {
+                                zen_agent_domain::SourceTransport::Sse
+                            } else {
+                                zen_agent_domain::SourceTransport::Http
+                            },
+                            enabled: mcp.enabled,
+                            registration: registration.clone(),
+                        })
+                    })
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?,
+            mcp_oauth_device_store.clone(),
+            mcp_authorization_store.clone(),
+            mcp_oauth_token_store.clone(),
+            Arc::new(provider_profiles.clone()),
+            Arc::new(provider_profiles.clone()),
+        )?);
+        let crate::config::ServiceKnowledgeRuntime {
+            deps: knowledge_deps,
+            zenkb_authorizations,
+        } = crate::config::load_service_knowledge_runtime(
+            config,
+            Arc::new(provider_profiles.clone()),
+            credential_pool.clone(),
+            Arc::new(provider_profiles.clone()),
+        )?;
+        let http_client = Arc::new(McpHttpClient::new(
+            mcp_report
+                .configs
+                .iter()
+                .filter(|mcp| mcp.transport == "http")
+                .map(|mcp| McpHttpServerConfig {
+                    server_id: mcp.server_id.clone(),
+                    endpoint_url: mcp.endpoint_url.clone().expect("validated http endpoint"),
+                    header_bindings: mcp.header_bindings.clone(),
+                    connect_timeout_secs: mcp.connect_timeout_secs,
+                    request_timeout_secs: mcp.request_timeout_secs,
+                    max_response_bytes: mcp.max_response_bytes,
+                })
+                .collect(),
+            credential_pool.clone(),
+        )?);
+        let sse_client = Arc::new(McpSseClient::new_with_credentials(
+            mcp_report
+                .configs
+                .iter()
+                .filter(|mcp| mcp.transport == "sse")
+                .map(|mcp| McpSseServerConfig {
+                    server_id: mcp.server_id.clone(),
+                    endpoint_url: mcp.endpoint_url.clone().expect("validated sse endpoint"),
+                    credential_ref: None,
+                    header_ref_names: Vec::new(),
+                    connect_timeout_secs: mcp.connect_timeout_secs,
+                    request_timeout_secs: mcp.request_timeout_secs,
+                    max_response_bytes: mcp.max_response_bytes,
+                })
+                .collect(),
+            credential_pool.clone(),
+            mcp_report
+                .configs
+                .iter()
+                .filter(|mcp| mcp.transport == "sse")
+                .map(|mcp| (mcp.server_id.clone(), mcp.header_bindings.clone()))
+                .collect(),
+        )?);
+        let mut routes = Vec::new();
+        for config in &mcp_report.configs {
+            match config.transport.as_str() {
+                // Stdio stays off this context-free router. Operator catalog still lists it.
+                "stdio" => {}
+                "http" => routes.push(McpRoute::new(
+                    &config.server_id,
+                    "http",
+                    http_client.clone(),
+                )),
+                "sse" => routes.push(McpRoute::new(&config.server_id, "sse", sse_client.clone())),
+                _ => {}
+            }
+        }
+        let mcp_client = Arc::new(McpClientRouter::new(routes)?);
+        let web_retrieval = crate::web_retrieval::runtime_deps(
+            config.web_retrieval.as_ref(),
+            credential_pool.clone(),
+        )?;
+        let mut app_builder = RuntimeBuilder::sqlite_defaults()
+            .with_team_enforced(team_ingress.team_enforced())
+            .with_team_model_max_output_tokens(crate::config::single_request_output_tokens()?.unwrap_or(zen_agent_app::team_tokens::DEFAULT_TEAM_MAX_OUTPUT_TOKENS))
+            .with_team_risk_policy_path(config.profile_dir.join("risk-policy.toml"))
+            .with_database_url(&config.database_url)
+            .with_sqlite_runtime_state_store(provider_profiles.clone())
+            .with_workspace_root(config.workspace_root.clone())
+            .with_knowledge_deps(knowledge_deps)
+            .with_memory_deposition_policy(config.memory_deposition_policy.clone())
+            .with_llm_compaction_policy(config.llm_compaction_policy.clone())
+            .with_llm_compaction_breaker_policy(config.llm_compaction_breaker_policy.clone())
+            .with_semantic_fold_runtime_config(config.semantic_fold_runtime_config.clone())
+            .with_max_model_tool_turns(config.max_model_tool_turns)
+            .with_skill_discovery_tools_enabled(config.skill_discovery_tools_enabled)
+            .with_skill_daily_use_ui_enabled(config.skill_daily_use_ui_enabled)
+            .with_skill_proposal_creation_enabled(config.skill_proposal_creation_enabled)
+            .with_session_skill_prompt_inheritance_enabled(
+                config.session_skill_prompt_inheritance_enabled,
+            )
+            .with_session_skill_maintenance_policy(SessionSkillMaintenancePolicy {
+                enabled: config.session_skill_cleanup_enabled,
+                interval: StdDuration::from_secs(config.session_skill_cleanup_interval_secs),
+                terminal_retention: StdDuration::from_secs(
+                    config.session_skill_proposal_retention_secs,
+                ),
+                batch_limit: config.session_skill_cleanup_batch_limit,
+            })
+            .with_credential_pool(credential_pool.clone())
+            .with_mcp_client(mcp_client)
+            .with_mcp_operator_store(Arc::new(provider_profiles.clone()))
+            .with_mcp_operator_config_catalog(mcp_operator_config_catalog)
+            .with_mcp_authorization_store(mcp_authorization_store)
+            .with_mcp_oauth_device_authorization_store(mcp_oauth_device_store)
+            .with_mcp_oauth_pkce_authorization_store(mcp_oauth_pkce_store)
+            .with_mcp_oauth_token_store(mcp_oauth_token_store)
+            .with_mcp_oauth_authorization_workflow(mcp_oauth_workflow)
+            .with_mcp_oauth_pkce_callback_listener_factory(Arc::new(
+                McpPkceLoopbackCallbackListenerFactory,
+            ))
+            .with_executable_source_lifecycle_store(Arc::new(provider_profiles.clone()))
+            .with_remote_registry_catalog(Arc::new(FileRemoteRegistryCatalog))
+            .with_remote_registry_evidence_store(Arc::new(provider_profiles.clone()))
+            .with_remote_registry_review_store(Arc::new(provider_profiles.clone()));
+        let semantic_memory =
+            crate::memory_retrieval::prepare(config.clone(), provider_profiles.clone()).await;
+        app_builder = semantic_memory.apply(app_builder);
+        let history_evidence =
+            crate::history_evidence::prepare(&config.history_evidence, provider_profiles.clone());
+        app_builder = history_evidence.apply(app_builder);
+        let knowledge_feedback = crate::knowledge_feedback::prepare(
+            &config.knowledge_feedback,
+            provider_profiles.clone(),
+        )
+        .await;
+        app_builder = knowledge_feedback.apply(app_builder);
+        if let Some(mobile) = &mobile_setup {
+            app_builder = app_builder
+                .with_result_admission(mobile.bindings.clone(), mobile.admission.clone());
+        }
+        if let Some(workspace) = team_ingress
+            .workspace_files
+            .as_ref()
+            .filter(|files| files.session_containers_enabled())
+        {
+            app_builder = app_builder.with_session_workspace(workspace.clone());
+        }
+        if let (Some(sandbox), Some(approval)) = (&config.sandbox, &config.approval) {
+            app_builder =
+                app_builder.with_sandbox_runtime_bootstrap(SandboxRuntimeBootstrapConfig {
+                    profile_dir: config.profile_dir.clone(),
+                    sandbox: sandbox.clone(),
+                    approval: approval.clone(),
+                });
+        }
+        if let Some(deps) = web_retrieval {
+            app_builder = app_builder.with_web_retrieval_deps(deps);
+        }
+        if let Some((Some(deps), _)) = &retrieval_fixture {
+            app_builder = app_builder.with_web_retrieval_deps(deps.clone());
+        }
+        if let Some(registration) = constrained_descriptor {
+            app_builder = app_builder.with_constrained_process_descriptor_for_test(registration);
+        }
+        if let Some(policy) = config.calibration_rollout_policy.clone() {
+            app_builder = app_builder.with_calibration_rollout_policy(policy);
+        }
+        if let Some(max_tool_units) = config.session_tool_budget {
+            app_builder = app_builder.with_session_tool_budget(max_tool_units);
+        }
+        if let Some(feishu) = &config.feishu {
+            app_builder = app_builder.with_team_feishu(feishu.clone());
+        }
+        if let Some(transport) = feishu_transport_override {
+            let registry = zen_agent_channel_composition::ChannelTransportRegistry::default()
+                .with_feishu_outbound_for_test(transport);
+            app_builder = app_builder.with_channel_transport_registry(Arc::new(registry));
+        }
+        let catalog = FilesystemSkillCatalog::new(
+            config.profile_dir.join("skills"),
+            config.workspace_root.join("skills"),
+        );
+        let app = match retrieval_fixture {
+            Some((_, model)) => {
+                app_builder
+                    .build_with_chat_model_and_extension_catalog(
+                        RetrievalFixtureChatModel(model),
+                        catalog,
+                    )
+                    .await?
+            }
+            None => {
+                app_builder
+                    .build_with_chat_model_and_extension_catalog(provider_state.clone(), catalog)
+                    .await?
+            }
+        };
+
+        let team_ingress = team_ingress.with_governance_app(app.clone());
+        Ok(Self {
+            team_ingress,
+            semantic_memory: semantic_memory.start(),
+            history_evidence: history_evidence.start(),
+            knowledge_feedback: knowledge_feedback.start(),
+            mobile_setup,
+            shell: ServiceShellAppService::for_phase4_ready(),
+            channel_bridge_secret_ref: config
+                .auth
+                .as_ref()
+                .map(|auth| auth.channel_bridge_secret_ref.clone()),
+            team_channel_callback_configured: config.feishu.is_some(),
+            control_plane_listener: config.bind_address,
+            app,
+            compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),
+            provider_state,
+            provider_profiles,
+            zenkb_authorizations,
+            channel_delivery_ticker_enabled: config.channel_delivery_ticker_enabled,
+            channel_delivery_worker_holder_id: config.channel_delivery_worker_holder_id.clone(),
+            latest_runtime_bootstrap: Arc::new(RwLock::new(BTreeMap::new())),
+            workspace_root: config.workspace_root.clone(),
+            dependency_preparation_proposals: Arc::new(RwLock::new(BTreeMap::new())),
+            scheduler_operations: None,
+        })
+    }
+
+    fn with_scheduler_operations(
+        mut self,
+        scheduler_operations: SchedulerOperationsService,
+    ) -> Self {
+        self.scheduler_operations = Some(scheduler_operations);
+        self
+    }
+
+    fn scheduler_operations(&self) -> Result<&SchedulerOperationsService, tonic::Status> {
+        self.scheduler_operations
+            .as_ref()
+            .ok_or_else(|| tonic::Status::unavailable("scheduler operations unavailable"))
+    }
+
+    async fn build_mcp_trust_policy(
+        &self,
+        request: UpsertExternalSourceTrustPolicyRequest,
+    ) -> Result<ExternalSourceTrustPolicy, tonic::Status> {
+        if request.source_kind != "mcp" {
+            return Err(mcp_trust_invalid("mcp.trust.source_kind_invalid"));
+        }
+        let Some(server_id) = request.source_id.strip_prefix("mcp.") else {
+            return Err(mcp_trust_invalid("mcp.trust.source_id_invalid"));
+        };
+        let servers = self
+            .app
+            .extensions()
+            .list_mcp_servers_for_operator()
+            .await
+            .map_err(internal_error)?;
+        let Some(server) = servers.iter().find(|server| server.server_id == server_id) else {
+            return Err(mcp_trust_invalid("mcp.trust.source_id_unknown"));
+        };
+        if request.allowed_credential_scopes != ["mcp"]
+            || request.allowed_tool_permission_levels != ["read"]
+            || request.allowed_transports.len() != 1
+            || request.allowed_transports[0] != server.transport
+            || request.secret_injection_mode != "env_reference_only"
+            || request.diagnostics_visibility != "redacted_summary"
+            || request.readiness_state != "trusted"
+        {
+            return Err(mcp_trust_invalid("mcp.trust.policy_invalid"));
+        }
+        match server.transport.as_str() {
+            "http" if !request.allow_network_egress => {
+                return Err(mcp_trust_invalid("mcp.trust.network_egress_denied"));
+            }
+            "stdio" if !request.allow_local_process => {
+                return Err(mcp_trust_invalid("mcp.trust.local_process_denied"));
+            }
+            "http" | "stdio" => {}
+            _ => return Err(mcp_trust_invalid("mcp.trust.transport_denied")),
+        }
+        ExternalSourceTrustPolicy::new(
+            ExternalSourceTrustPolicyId(uuid::Uuid::new_v4()),
+            ExternalSourceKind::Mcp,
+            ExternalSourceId::new(request.source_id)
+                .map_err(|_| mcp_trust_invalid("mcp.trust.source_id_invalid"))?,
+            vec![CredentialScope::Mcp],
+            vec![ToolPermissionLevel::Read],
+            vec![match server.transport.as_str() {
+                "http" => SourceTransport::Http,
+                "stdio" => SourceTransport::Stdio,
+                _ => unreachable!("validated above"),
+            }],
+            request.allow_network_egress,
+            request.allow_local_process,
+            SecretInjectionMode::EnvReferenceOnly,
+            SourceDiagnosticsVisibility::RedactedSummary,
+            None,
+            None,
+            ExternalSourceTrustReadinessState::Trusted,
+        )
+        .map_err(|_| mcp_trust_invalid("mcp.trust.policy_invalid"))
+    }
+
+    fn provider_status(&self) -> Result<ResolvedProviderStatus, tonic::Status> {
+        self.provider_state
+            .status
+            .read()
+            .map(|status| status.clone())
+            .map_err(|_| tonic::Status::internal("provider status lock poisoned"))
+    }
+
+    fn active_runtime_implementation(&self) -> Result<String, tonic::Status> {
+        self.provider_state
+            .inner
+            .read()
+            .map(|model| model.implementation_label().to_owned())
+            .map_err(|_| tonic::Status::internal("provider implementation lock poisoned"))
+    }
+
+    async fn active_provider_status(&self) -> Result<ResolvedProviderStatus, tonic::Status> {
+        if let Some(profile) = self
+            .provider_profiles
+            .get_active_provider_profile()
+            .await
+            .map_err(internal_error)?
+        {
+            return Ok(resolved_status_from_provider_profile(&profile));
+        }
+        self.provider_status()
+    }
+
+    async fn provider_status_snapshot(&self) -> Result<ProviderStatusSnapshot, tonic::Status> {
+        let mut status = self.active_provider_status().await?;
+        apply_service_reliability_timeouts(&mut status, &self.provider_state.reliability);
+        let runtime_implementation = self.active_runtime_implementation()?;
+        let latest_check = self
+            .provider_profiles
+            .latest_provider_check_evidence(status.provider.as_str())
+            .await
+            .map_err(internal_error)?;
+        Ok(map_provider_status_snapshot(
+            status,
+            runtime_implementation,
+            latest_check.as_ref(),
+        ))
+    }
+
+    async fn bootstrap_managed_runtime_reply(
+        &self,
+        request: BootstrapManagedRuntimeRequest,
+    ) -> Result<BootstrapManagedRuntimeReply, tonic::Status> {
+        let kind = parse_managed_runtime_kind(&request.runtime_kind).map_err(internal_error)?;
+        let mut config = ManagedRuntimeConfig {
+            prefer_system: false,
+            auto_download_fallback: true,
+            cache_dir: optional_non_empty(request.cache_dir),
+            ..ManagedRuntimeConfig::default()
+        };
+
+        match kind {
+            ManagedRuntimeKind::Node => {
+                config.node.download_source = optional_non_empty(request.download_source);
+                config.node.checksum = optional_non_empty(request.checksum);
+            }
+            ManagedRuntimeKind::Python => {
+                config.python.download_source = optional_non_empty(request.download_source);
+                config.python.checksum = optional_non_empty(request.checksum);
+            }
+        }
+
+        let output = zen_agent_app::run_managed_runtime_bootstrap_workflow(
+            &LocalRuntimeBootstrapper::new(),
+            &LocalRuntimeResolver::new(),
+            zen_agent_app::ManagedRuntimeBootstrapWorkflowInput {
+                kind,
+                config,
+                source_policy: zen_agent_domain::RuntimeSourcePolicy::default(),
+            },
+        )
+        .await
+        .map_err(internal_error)?;
+
+        self.latest_runtime_bootstrap
+            .write()
+            .map_err(|_| internal_error(anyhow::anyhow!("runtime bootstrap lock poisoned")))?
+            .insert(kind.as_str().to_owned(), output.bootstrap.clone());
+
+        Ok(BootstrapManagedRuntimeReply {
+            evidence_json: managed_runtime_bootstrap_evidence_json(&output.bootstrap)
+                .map_err(|error| internal_error(anyhow::Error::from(error)))?,
+            resolved_evidence_json: output
+                .resolved
+                .map(|resolved| managed_runtime_resolution_evidence_json(&resolved))
+                .transpose()
+                .map_err(|error| internal_error(anyhow::Error::from(error)))?
+                .unwrap_or_default(),
+            source_policy_state: output.bootstrap.source_policy_state.clone(),
+            source_policy_reason_code: output.bootstrap.source_policy_reason_code.clone(),
+            source_policy_label: output.bootstrap.source_policy_label.clone(),
+        })
+    }
+
+    async fn list_managed_runtime_statuses_reply(
+        &self,
+        request: ListManagedRuntimesRequest,
+    ) -> Result<ListManagedRuntimesReply, tonic::Status> {
+        let config = ManagedRuntimeConfig {
+            auto_download_fallback: false,
+            cache_dir: optional_non_empty(request.cache_dir),
+            ..ManagedRuntimeConfig::default()
+        };
+        let latest_bootstrap = self
+            .latest_runtime_bootstrap
+            .read()
+            .map_err(|_| internal_error(anyhow::anyhow!("runtime bootstrap lock poisoned")))?
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        let statuses = zen_agent_app::list_managed_runtime_statuses(
+            &LocalRuntimeResolver::new(),
+            zen_agent_app::ManagedRuntimeStatusInput {
+                config,
+                latest_bootstrap,
+            },
+        )
+        .await
+        .map_err(internal_error)?;
+
+        Ok(ListManagedRuntimesReply {
+            runtimes: statuses
+                .into_iter()
+                .map(map_managed_runtime_status_snapshot)
+                .collect(),
+        })
+    }
+}
+
+
+pub async fn serve_with_listener_shutdown_and_config<F>(
+    listener: TcpListener,
+    config: ResolvedServiceConfig,
+    shutdown: F,
+) -> Result<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    serve_with_listener_shutdown_config_and_test_overrides(listener, config, None, None, shutdown)
+        .await
+}
+
+#[doc(hidden)]
+pub async fn serve_with_listener_shutdown_config_and_feishu_transport_for_test<F>(
+    listener: TcpListener,
+    config: ResolvedServiceConfig,
+    transport: Arc<dyn FeishuOutboundTransportPort + Send + Sync>,
+    shutdown: F,
+) -> Result<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    serve_with_listener_shutdown_config_and_test_overrides(
+        listener,
+        config,
+        Some(transport),
+        None,
+        shutdown,
+    )
+    .await
+}
+
+#[doc(hidden)]
+pub async fn serve_with_listener_shutdown_config_and_constrained_descriptor_for_test<F>(
+    listener: TcpListener,
+    config: ResolvedServiceConfig,
+    descriptor: ConstrainedProcessDescriptorRegistrationForTest,
+    shutdown: F,
+) -> Result<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    serve_with_listener_shutdown_config_and_test_overrides(
+        listener,
+        config,
+        None,
+        Some(descriptor),
+        shutdown,
+    )
+    .await
+}
+
+async fn serve_with_listener_shutdown_config_and_test_overrides<F>(
+    listener: TcpListener,
+    config: ResolvedServiceConfig,
+    feishu_transport_override: Option<Arc<dyn FeishuOutboundTransportPort + Send + Sync>>,
+    constrained_descriptor: Option<ConstrainedProcessDescriptorRegistrationForTest>,
+    shutdown: F,
+) -> Result<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    let profile_owner = crate::mobile::ProfileOwner::acquire(&config.profile_dir)?;
+    let prepared_access = crate::mobile::ServiceComposition::prepare_access_store(&config).await?;
+    let mut grpc = ControlPlaneGrpc::new_with_test_overrides(
+        &config,
+        feishu_transport_override,
+        constrained_descriptor,
+        None,
+    )
+    .await?;
+    grpc.control_plane_listener = listener.local_addr()?;
+    grpc.team_ingress = grpc
+        .team_ingress
+        .clone()
+        .with_grpc_authority(listener.local_addr()?.to_string());
+    let mut composition = crate::mobile::ServiceComposition::from_grpc(
+        &config,
+        grpc.clone(),
+        profile_owner,
+        prepared_access,
+    )
+    .await?;
+    let session_workspace = grpc
+        .team_ingress
+        .workspace_files
+        .clone()
+        .filter(|files| files.session_containers_enabled());
+    let approval_expiry =
+        ApprovalExpirySupervisor::start_with_workspace(grpc.app.clone(), session_workspace).await?;
+    let approval_expiry_stop_for_shutdown = approval_expiry.stop_signal();
+    let mut scheduler_runtime = SchedulerRuntimeConfig::try_from(&config.scheduler)?;
+    if config.mobile_http.is_some() {
+        scheduler_runtime.shutdown_grace = scheduler_runtime
+            .shutdown_grace
+            .min(StdDuration::from_secs(5));
+    }
+    let scheduler = SchedulerSupervisor::start(grpc.app.clone(), scheduler_runtime.clone())?;
+    let scheduler_operations = SchedulerOperationsService::new(
+        scheduler_runtime,
+        scheduler.snapshot_reader(),
+        Arc::new(grpc.provider_profiles.clone()),
+    );
+    let grpc = grpc.with_scheduler_operations(scheduler_operations);
+    let scheduler_stop_for_shutdown = scheduler.stop_signal();
+    let (delivery_stop_tx, mut delivery_stop_rx) = watch::channel(false);
+    let delivery_ticker_task = if config.channel_delivery_ticker_enabled {
+        let app = grpc.app.clone();
+        let adapter_ids = config.channel_delivery_ticker_adapter_ids.clone();
+        let batch_limit = config.channel_delivery_tick_batch_limit;
+        let lease_enabled = config.channel_delivery_worker_lease_enabled;
+        let lease_ttl_ms = config.channel_delivery_worker_lease_ttl_ms;
+        let holder_id = config.channel_delivery_worker_holder_id.clone();
+        let interval = Duration::from_millis(config.channel_delivery_tick_interval_ms);
+        Some(tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    changed = delivery_stop_rx.changed() => {
+                        if changed.is_err() || *delivery_stop_rx.borrow() {
+                            break;
+                        }
+                    }
+                    _ = sleep(interval) => {
+                        run_channel_delivery_tick_once(
+                            app.clone(),
+                            adapter_ids.clone(),
+                            batch_limit,
+                            lease_enabled,
+                            lease_ttl_ms,
+                            holder_id.clone(),
+                        )
+                        .await;
+                    }
+                }
+            }
+        }))
+    } else {
+        None
+    };
+    let delivery_stop_for_shutdown = delivery_stop_tx.clone();
+    let (session_skill_cleanup_stop_tx, mut session_skill_cleanup_stop_rx) = watch::channel(false);
+    let session_skill_cleanup_task = if config.session_skill_cleanup_enabled {
+        let runner = grpc.app.session_skill_maintenance_runner();
+        Some(tokio::spawn(async move {
+            runner
+                .run_until_shutdown(async move {
+                    loop {
+                        if session_skill_cleanup_stop_rx.changed().await.is_err()
+                            || *session_skill_cleanup_stop_rx.borrow()
+                        {
+                            break;
+                        }
+                    }
+                })
+                .await
+        }))
+    } else {
+        None
+    };
+    let session_skill_cleanup_stop_for_shutdown = session_skill_cleanup_stop_tx.clone();
+    let app_for_shutdown_release = grpc.app.clone();
+    let semantic_for_shutdown = grpc.semantic_memory.clone();
+    let history_for_shutdown = grpc.history_evidence.clone();
+    let feedback_for_shutdown = grpc.knowledge_feedback.clone();
+    let stopping = tokio_util::sync::CancellationToken::new();
+    let mut http_task = if grpc.team_ingress.team_enforced()
+        && config.feishu.as_ref().is_some_and(|f| f.login.is_some())
+    {
+        let auth = config.auth.as_ref().expect("team authentication config");
+        let http_listener = TcpListener::bind(&auth.listen_address).await?;
+        let router = crate::team_auth::router(grpc.team_ingress.clone());
+        let stop = stopping.clone();
+        Some(tokio::spawn(async move {
+            axum::serve(http_listener, router)
+                .with_graceful_shutdown(stop.cancelled_owned())
+                .await
+        }))
+    } else if let (Some(c), Some(state)) = (&config.mobile_http, composition.state()) {
+        let http_listener = TcpListener::bind(c.listen_address).await?;
+        let stop = stopping.clone();
+        Some(tokio::spawn(async move {
+            axum::serve(http_listener, zen_agent_http::router(state))
+                .with_graceful_shutdown(stop.cancelled_owned())
+                .await
+        }))
+    } else {
+        None
+    };
+    composition.ready();
+    let grpc_stopping = stopping.clone();
+
+    let server = Server::builder()
+        .layer(crate::team_auth::TeamGrpcLayer(grpc.team_ingress.clone()))
+        .add_service(
+            zen_agent_proto::control::team_auth_control_server::TeamAuthControlServer::new(
+                grpc.team_ingress.clone(),
+            ),
+        )
+        .add_service(HealthControlServer::new(grpc.clone()))
+        .add_service(RuntimeControlServer::new(grpc.clone()))
+        .add_service(ExtensionControlServer::new(grpc.clone()))
+        .add_service(ChannelControlServer::new(grpc.clone()))
+        .add_service(CompatibilityControlServer::new(grpc.clone()))
+        .add_service(StewardshipControlServer::new(grpc.clone()))
+        .add_service(AutonomyControlServer::new(grpc.clone()))
+        .add_service(ProviderControlServer::new(grpc.clone()))
+        .add_service(ApprovalControlServer::new(grpc.clone()))
+        .add_service(ProfileControlServer::new(grpc.clone()))
+        .add_service(SkillCandidateControlServer::new(grpc.clone()))
+        .add_service(LearningIntentControlServer::new(grpc.clone()))
+        .add_service(SkillLifecycleControlServer::new(grpc.clone()))
+        .add_service(MemoryEvidenceControlServer::new(grpc.clone()))
+        .add_service(KnowledgeControlServer::new(grpc.clone()))
+        .add_service(TaskControlServer::new(grpc.clone()))
+        .add_service(DiagnosticsControlServer::new(grpc.clone()))
+        .add_service(SchedulerControlServer::new(grpc.clone()))
+        .add_service(SessionControlServer::new(grpc))
+        .serve_with_incoming_shutdown(
+            TcpListenerStream::new(listener),
+            grpc_stopping.cancelled_owned(),
+        );
+    tokio::pin!(server);
+    tokio::pin!(shutdown);
+    let (server_result, drain_result) = tokio::select! {
+        result=&mut server => {
+            if let Some(semantic)=&semantic_for_shutdown {semantic.stop();}
+            if let Some(history)=&history_for_shutdown {history.stop();}
+            if let Some(feedback)=&feedback_for_shutdown {feedback.stop();}
+            composition.stop_ingress(); stopping.cancel();
+            (result, composition.drain_mobile().await)
+        }
+        _=&mut shutdown => {
+            if let Some(semantic)=&semantic_for_shutdown {semantic.stop();}
+            if let Some(history)=&history_for_shutdown {history.stop();}
+            if let Some(feedback)=&feedback_for_shutdown {feedback.stop();}
+            composition.stop_ingress(); stopping.cancel();
+            let deadline=composition.shutdown_deadline();
+            let (drain, result)=tokio::join!(composition.drain_mobile(),tokio::time::timeout_at(deadline,&mut server));
+            (match result {Ok(r)=>r,Err(_)=>Ok(())},drain)
+        }
+    };
+    scheduler_stop_for_shutdown.stop();
+    if let Some(feedback) = &feedback_for_shutdown {
+        if feedback.shutdown().await.is_err() {
+            tracing::warn!(reason_code = "knowledge.feedback_shutdown_unterminated");
+        }
+    }
+    if let Some(history) = &history_for_shutdown {
+        if history.shutdown().await.is_err() {
+            tracing::warn!(reason_code = "history.shutdown_unterminated");
+        }
+    }
+    if let Some(semantic) = &semantic_for_shutdown {
+        if semantic.shutdown().await.is_err() {
+            tracing::warn!(reason_code = "semantic.shutdown_unterminated");
+        }
+    }
+    let _ = approval_expiry_stop_for_shutdown.send(true);
+    let _ = delivery_stop_for_shutdown.send(true);
+    let _ = session_skill_cleanup_stop_for_shutdown.send(true);
+    if let Some(mut task) = http_task.take() {
+        if tokio::time::timeout(std::time::Duration::from_secs(1), &mut task)
+            .await
+            .is_err()
+        {
+            task.abort();
+            let _ = task.await;
+        }
+    }
+
+    let _ = delivery_stop_tx.send(true);
+    let _ = session_skill_cleanup_stop_tx.send(true);
+    // Workers receive stop together. Mobile deployments reserve at most five seconds
+    // per phase after the remote drain, leaving room below Compose's 60-second limit.
+    let join_worker = |task: Option<tokio::task::JoinHandle<()>>| async move {
+        if let Some(mut task) = task {
+            if tokio::time::timeout(StdDuration::from_secs(5), &mut task)
+                .await
+                .is_err()
+            {
+                task.abort();
+                let _ = task.await;
+                return false;
+            }
+        }
+        true
+    };
+    let cleanup_worker = async {
+        if let Some(mut task) = session_skill_cleanup_task {
+            match tokio::time::timeout(StdDuration::from_secs(5), &mut task).await {
+                Ok(result) => {
+                    result??;
+                }
+                Err(_) => {
+                    task.abort();
+                    let _ = task.await;
+                }
+            }
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    let (scheduler_result, _, delivery_drained, cleanup_result) = tokio::join!(
+        scheduler.shutdown(),
+        approval_expiry.shutdown(),
+        join_worker(delivery_ticker_task),
+        cleanup_worker
+    );
+    cleanup_result?;
+    if config.channel_delivery_worker_lease_enabled && delivery_drained {
+        let _ = app_for_shutdown_release
+            .channel()
+            .release_channel_delivery_worker_lease(config.channel_delivery_worker_holder_id.clone())
+            .await;
+    }
+    composition.finish().await?;
+    drain_result?;
+    if let Err(error) = server_result {
+        return Err(error.into());
+    }
+    match scheduler_result? {
+        SchedulerShutdownOutcome::Drained => {}
+        SchedulerShutdownOutcome::TimedOutWithLeasesPreserved => {
+            tracing::warn!(reason_code = "scheduler.shutdown.grace_timeout");
+        }
+    }
+
+    Ok(())
+}
+
+async fn run_channel_delivery_tick_once(
+    app: ZenAgentApp,
+    adapter_ids: Vec<String>,
+    batch_limit: usize,
+    lease_enabled: bool,
+    lease_ttl_ms: u64,
+    holder_id: String,
+) {
+    if lease_enabled {
+        if let Err(error) = app
+            .channel()
+            .tick_channel_delivery_under_worker_lease(
+                holder_id,
+                time::Duration::milliseconds(lease_ttl_ms as i64),
+                batch_limit,
+                adapter_ids,
+            )
+            .await
+        {
+            tracing::warn!(%error, "leased channel delivery tick failed");
+        }
+        return;
+    }
+
+    if let Err(error) = app.channel().tick_channel_delivery(batch_limit).await {
+        tracing::warn!(%error, "channel delivery generic tick failed");
+    }
+    for adapter_id in adapter_ids {
+        if adapter_id == "feishu.default" || adapter_id.starts_with("feishu.") {
+            if let Err(error) = app
+                .channel()
+                .tick_feishu_delivery(&adapter_id, batch_limit)
+                .await
+            {
+                tracing::warn!(%error, %adapter_id, "feishu delivery tick failed");
+            }
+        }
+    }
+}
+
+
+#[cfg(test)]
+#[path = "web_credential_tests.rs"]
+mod v0221_web_credentials;
+
+#[cfg(test)]
+#[path = "zenkb_credential_tests.rs"]
+mod m4_zenkb_credentials;
+

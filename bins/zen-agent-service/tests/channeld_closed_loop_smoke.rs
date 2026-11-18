@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::body::Body;
 use http::{Request, StatusCode};
 use std::sync::Arc;
@@ -6,7 +6,7 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tower::ServiceExt;
 use uuid::Uuid;
-use zen_agent_app::{ChannelBindingReviewRequest, RuntimeTestBuilder};
+use zen_agent_app::{ChannelBindingReviewRequest, RuntimeBuilder, ZenAgentApp};
 use zen_agent_channeld::config::FeishuWebhookConfig;
 use zen_agent_channeld::feishu_webhook::{feishu_webhook_router, FeishuCallbackForwarder};
 use zen_agent_proto::control::{
@@ -18,6 +18,32 @@ use zen_agent_proto::control::{
 #[derive(Clone)]
 struct GrpcForwarder {
     endpoint: String,
+}
+
+async fn fixture_app(
+    config: &zen_agent_service::config::ResolvedServiceConfig,
+) -> Result<ZenAgentApp> {
+    let configured = std::path::PathBuf::from(
+        config
+            .database_url
+            .strip_prefix("sqlite://")
+            .ok_or_else(|| anyhow::anyhow!("fixture requires a SQLite filesystem URL"))?,
+    );
+    // The service has already installed fenced authority at this configured path.
+    // Opening it as a legacy SQLite file incorrectly treats the directory as a DB.
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect_v0200_fenced(
+        &configured,
+        zen_agent_domain::ApprovalTtlPolicy::new(600, 28800, 86400)?,
+    )
+    .await
+    .context("open the fixture fenced store")?;
+    RuntimeBuilder::sqlite_defaults()
+        .with_database_url(&config.database_url)
+        .with_sqlite_runtime_state_store(store)
+        .with_workspace_root(config.workspace_root.clone())
+        .build()
+        .await
+        .context("build the fixture application")
 }
 
 #[async_trait::async_trait]
@@ -38,14 +64,8 @@ impl FeishuCallbackForwarder for GrpcForwarder {
 
 #[tokio::test]
 async fn feishu_channeld_path_closes_loop_under_explicit_config() -> Result<()> {
-    let (endpoint, config, shutdown_tx, server_task) =
+    let (endpoint, _config, service, shutdown_tx, server_task) =
         spawn_service_with_feishu_channel_delivery_ticker().await?;
-
-    let service = RuntimeTestBuilder::sqlite()
-        .with_database_url(&config.database_url)
-        .with_workspace_root(config.workspace_root.clone())
-        .build_app()
-        .await?;
     service.channel().ensure_builtin_channel_seeds().await?;
     service
         .channel()
@@ -127,18 +147,13 @@ async fn feishu_channeld_path_closes_loop_under_explicit_config() -> Result<()> 
 
 #[tokio::test]
 async fn feishu_channeld_closed_loop_keeps_delivery_atomic_when_streaming_disabled() -> Result<()> {
-    let (endpoint, config, shutdown_tx, server_task) =
+    let (endpoint, config, service, shutdown_tx, server_task) =
         spawn_service_with_feishu_channel_delivery_ticker().await?;
     assert!(
         !config.channel_streaming.enabled,
         "service channel streaming must default off"
     );
 
-    let service = RuntimeTestBuilder::sqlite()
-        .with_database_url(&config.database_url)
-        .with_workspace_root(config.workspace_root.clone())
-        .build_app()
-        .await?;
     service.channel().ensure_builtin_channel_seeds().await?;
     service
         .channel()
@@ -221,6 +236,7 @@ async fn feishu_channeld_closed_loop_keeps_delivery_atomic_when_streaming_disabl
 async fn spawn_service_with_feishu_channel_delivery_ticker() -> Result<(
     String,
     zen_agent_service::config::ResolvedServiceConfig,
+    ZenAgentApp,
     oneshot::Sender<()>,
     tokio::task::JoinHandle<Result<()>>,
 )> {
@@ -266,6 +282,9 @@ async fn spawn_service_with_feishu_channel_delivery_ticker() -> Result<(
             )),
     );
 
+    // Initialize the test app before starting the live ticker; schema setup
+    // must not race a second writer while the service is already polling.
+    let fixture = fixture_app(&config).await?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
@@ -283,7 +302,7 @@ async fn spawn_service_with_feishu_channel_delivery_ticker() -> Result<(
     });
     wait_for_health(endpoint.clone()).await?;
 
-    Ok((endpoint, returned_config, shutdown_tx, server_task))
+    Ok((endpoint, returned_config, fixture, shutdown_tx, server_task))
 }
 
 #[allow(dead_code)]

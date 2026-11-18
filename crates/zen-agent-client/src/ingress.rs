@@ -32,9 +32,12 @@ pub async fn submit_ingress_with_client(
 pub async fn submit_ingress_with_service_client(
     client: &mut ChannelControlClient<tonic::transport::Channel>,
     request: UnifiedIngressRequest,
+    metadata: tonic::metadata::MetadataMap,
 ) -> Result<UnifiedIngressSnapshot, ClientError> {
+    let mut request = tonic::Request::new(to_proto_request(request));
+    *request.metadata_mut() = metadata;
     let reply = client
-        .submit_ingress(to_proto_request(request))
+        .submit_ingress(request)
         .await
         .map_err(crate::connect::map_status)?
         .into_inner();

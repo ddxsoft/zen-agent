@@ -79,8 +79,11 @@ fn channeld_client_source_keeps_legacy_and_adds_typed_unified_ingress() {
     assert!(source.contains("pub async fn submit_ingress("));
     assert!(source.contains("UnifiedIngressRequest"));
     assert!(source.contains("UnifiedIngressSnapshot"));
-    assert!(source.contains("submit_ingress_with_client"));
+    assert!(source.contains("submit_ingress_with_service_client"));
     assert!(source.contains("pub async fn submit_channel_ingress("));
     assert!(source.contains("pub async fn forward_feishu_callback("));
-    assert_eq!(source.matches("submit_ingress_with_client").count(), 1);
+    assert_eq!(
+        source.matches("submit_ingress_with_service_client").count(),
+        1
+    );
 }

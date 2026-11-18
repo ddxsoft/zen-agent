@@ -49,6 +49,11 @@ const POLL: &str = "/zenagent.control.v1.TeamAuthControl/PollDeviceLogin";
 const WHO: &str = "/zenagent.control.v1.TeamAuthControl/WhoAmI";
 const REVOKE: &str = "/zenagent.control.v1.TeamAuthControl/RevokeCurrentToken";
 const BRIDGE: &str = "/zenagent.control.v1.ChannelControl/ForwardFeishuCallback";
+const BRIDGE_ROUTES: &[&str] = &[
+    BRIDGE,
+    "/zenagent.control.v1.ChannelControl/SubmitIngress",
+    "/zenagent.control.v1.ChannelControl/SubmitChannelIngress",
+];
 const COOKIE: &str = "__Host-zen-login";
 
 /// Only a hash is retained by long-lived responses; never the bearer secret.
@@ -356,7 +361,9 @@ impl TeamIngress {
         if [HEALTH, START, POLL].contains(&path) {
             return Ok(None);
         }
-        if path == BRIDGE {
+        if path == BRIDGE
+            || (BRIDGE_ROUTES.contains(&path) && headers.contains_key("x-zen-channel-bridge"))
+        {
             let reference = self
                 .bridge_ref
                 .as_ref()
@@ -945,3 +952,7 @@ async fn document_page(
     )
     .await
 }
+
+#[cfg(test)]
+#[path = "team_auth_bridge_tests.rs"]
+mod bridge_tests;

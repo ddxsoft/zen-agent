@@ -1,0 +1,44 @@
+﻿{
+    "id":  "t41-red-01",
+    "utc":  "2026-11-18T15:17:08.3882653Z",
+    "source_commit":  "026f36c77fa8cc641f9978d356b82a74779864d3",
+    "source_snapshots":  [
+                             {
+                                 "source":  "bins/zen-agent-service/src/team_auth.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t41-red-01-source\\bins\\zen-agent-service\\src\\team_auth.rs",
+                                 "sha256":  "b742a21190927ccec42e945f34a2dc41b991654a3873c24d00494789f7bf6a46"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/src/team_auth_bridge_tests.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t41-red-01-source\\bins\\zen-agent-service\\src\\team_auth_bridge_tests.rs",
+                                 "sha256":  "654d3b39941df6dfaf6b6849abee8d873a466ab19b6ec78d796a4f7a1c81dc15"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/tests/v024_channel_bridge_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t41-red-01-source\\bins\\zen-agent-service\\tests\\v024_channel_bridge_smoke.rs",
+                                 "sha256":  "4b0fc8969703a51375611d6683e8903b8319b02f65811de3dcbd42342d78ad30"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "--no-fail-fast",
+                      "-j1",
+                      "-p",
+                      "zen-agent-service",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--lib",
+                      "--test",
+                      "v024_channel_bridge_smoke",
+                      "v024_t41_",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  133.085,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t41-red-01.log"
+}

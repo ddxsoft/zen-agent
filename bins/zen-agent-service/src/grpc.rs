@@ -358,6 +358,7 @@ pub struct ControlPlaneGrpc {
     pub(crate) mobile_setup: Option<Arc<crate::mobile::PreparedMobile>>,
     knowledge_feedback: Option<Arc<crate::knowledge_feedback::KnowledgeFeedbackSupervisor>>,
     channel_bridge_secret_ref: Option<String>,
+    team_channel_callback_configured: bool,
     control_plane_listener: std::net::SocketAddr,
     shell: ServiceShellAppService,
     app: ZenAgentApp,
@@ -919,6 +920,7 @@ impl ControlPlaneGrpc {
                 .auth
                 .as_ref()
                 .map(|auth| auth.channel_bridge_secret_ref.clone()),
+            team_channel_callback_configured: config.feishu.is_some(),
             control_plane_listener: config.bind_address,
             app,
             compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),

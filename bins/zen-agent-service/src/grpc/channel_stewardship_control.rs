@@ -1,5 +1,55 @@
 #[allow(unused_imports)]
 use super::*;
+use zen_agent_ports::ChannelStorePort;
+
+impl ControlPlaneGrpc {
+    fn require_channel_bridge<T>(&self, request: &tonic::Request<T>) -> Result<(), tonic::Status> {
+        let reference = self
+            .channel_bridge_secret_ref
+            .as_deref()
+            .ok_or_else(|| tonic::Status::unauthenticated("channel bridge credential required"))?;
+        let secret = crate::config::resolve_feishu_secret(reference)
+            .map_err(|_| tonic::Status::unauthenticated("channel bridge credential unavailable"))?;
+        crate::feishu_callback_bridge::authorize_channel_bridge(request.metadata(), &secret)
+    }
+
+    async fn require_bridge_adapter(
+        &self,
+        adapter: &str,
+        feishu: bool,
+    ) -> Result<(), tonic::Status> {
+        if adapter.starts_with("gateway.") || adapter.trim() != adapter {
+            return Err(tonic::Status::permission_denied(
+                "channel.bridge.adapter_not_permitted",
+            ));
+        }
+        let channel = self
+            .provider_profiles
+            .get_channel_by_adapter_id(adapter)
+            .await
+            .map_err(|_| tonic::Status::unavailable("channel bridge configuration unavailable"))?
+            .ok_or_else(|| {
+                tonic::Status::permission_denied("channel.bridge.adapter_not_permitted")
+            })?;
+        if feishu && channel.kind != zen_agent_domain::ChannelKind::Feishu {
+            return Err(tonic::Status::permission_denied(
+                "channel.bridge.adapter_not_permitted",
+            ));
+        }
+        Ok(())
+    }
+
+    fn require_verified_team_channel(&self) -> Result<(), tonic::Status> {
+        // A bridge credential proves transport, not the payload's external user.
+        // Team identity resolution stays behind the verified provider callback.
+        if self.team_ingress.team_enforced() {
+            return Err(tonic::Status::permission_denied(
+                "team.channel.verified_callback_required",
+            ));
+        }
+        Ok(())
+    }
+}
 
 #[tonic::async_trait]
 impl ChannelControl for ControlPlaneGrpc {
@@ -102,6 +152,10 @@ impl ChannelControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<SubmitChannelIngressRequest>,
     ) -> Result<tonic::Response<SubmitChannelIngressReply>, tonic::Status> {
+        self.require_channel_bridge(&request)?;
+        self.require_verified_team_channel()?;
+        self.require_bridge_adapter(&request.get_ref().adapter_id, false)
+            .await?;
         let request = request.into_inner();
         let result = self
             .app
@@ -128,6 +182,27 @@ impl ChannelControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<zen_agent_proto::control::SubmitIngressReply>, tonic::Status> {
         use zen_agent_proto::control::submit_ingress_reply;
 
+        // Preserve the existing explicit local user/gateway path. A request
+        // carrying any bridge header is always subject to bridge restrictions.
+        let local_gateway = !self.team_ingress.team_enforced()
+            && request.get_ref().ingress_kind == "gateway"
+            && request
+                .metadata()
+                .get_all("x-zen-channel-bridge")
+                .iter()
+                .count()
+                == 0;
+        if !local_gateway {
+            self.require_channel_bridge(&request)?;
+            if request.get_ref().ingress_kind != "channel" {
+                return Err(tonic::Status::permission_denied(
+                    "channel.bridge.channel_only",
+                ));
+            }
+            self.require_verified_team_channel()?;
+            self.require_bridge_adapter(&request.get_ref().adapter_id, false)
+                .await?;
+        }
         let request = request.into_inner();
         let adapter_id = request.adapter_id.clone();
         let result = self
@@ -303,13 +378,14 @@ impl ChannelControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<ForwardFeishuCallbackRequest>,
     ) -> Result<tonic::Response<ForwardFeishuCallbackReply>, tonic::Status> {
-        let reference = self
-            .channel_bridge_secret_ref
-            .as_deref()
-            .ok_or_else(|| tonic::Status::unauthenticated("channel bridge credential required"))?;
-        let secret = crate::config::resolve_feishu_secret(reference)
-            .map_err(|_| tonic::Status::unauthenticated("channel bridge credential unavailable"))?;
-        crate::feishu_callback_bridge::authorize_channel_bridge(request.metadata(), &secret)?;
+        self.require_channel_bridge(&request)?;
+        if self.team_ingress.team_enforced() && !self.team_channel_callback_configured {
+            return Err(tonic::Status::permission_denied(
+                "team.channel.not_configured",
+            ));
+        }
+        self.require_bridge_adapter(&request.get_ref().adapter_id, true)
+            .await?;
         let verifier =
             FeishuCallbackVerifier::new(zen_agent_adapters::EnvFeishuOutboundSecretResolver);
         let reply = crate::feishu_callback_bridge::forward_feishu_callback_with_verifier(
@@ -1497,4 +1573,3 @@ impl AutonomyControl for ControlPlaneGrpc {
         }))
     }
 }
-

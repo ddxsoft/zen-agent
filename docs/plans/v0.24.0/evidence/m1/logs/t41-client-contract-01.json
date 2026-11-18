@@ -1,0 +1,72 @@
+﻿{
+    "id":  "t41-client-contract-01",
+    "utc":  "2026-11-18T16:44:00.1267129Z",
+    "source_commit":  "026f36c77fa8cc641f9978d356b82a74779864d3",
+    "source_snapshots":  [
+                             {
+                                 "source":  "bins/zen-agent-channeld/src/client.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t41-client-contract-01-source\\bins\\zen-agent-channeld\\src\\client.rs",
+                                 "sha256":  "3bb3556b5aa59b1b8a5f594b4ebec6b0867e8abbbec7e9a08f386413c226b853"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/tests/channeld_client_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t41-client-contract-01-source\\bins\\zen-agent-channeld\\tests\\channeld_client_smoke.rs",
+                                 "sha256":  "b7067e4a08c4541faed0531495e1854623c541eb313269bf3c76019d852a88a2"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/src/feishu_callback_bridge.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t41-client-contract-01-source\\bins\\zen-agent-service\\src\\feishu_callback_bridge.rs",
+                                 "sha256":  "137a9829b155385b9bf50fcb4c9542d4a45c015d525909091149312a4f3a50de"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/src/grpc.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t41-client-contract-01-source\\bins\\zen-agent-service\\src\\grpc.rs",
+                                 "sha256":  "1f45fe726bc2575a1300d08e786ac794ef27834935e978a18bc1601b04d652e1"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/src/grpc/channel_stewardship_control.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t41-client-contract-01-source\\bins\\zen-agent-service\\src\\grpc\\channel_stewardship_control.rs",
+                                 "sha256":  "4abe3041b4c4ae38491c0a924aa0a166d7498ee9a23ab2b3016990bc442b95e5"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/src/team_auth.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t41-client-contract-01-source\\bins\\zen-agent-service\\src\\team_auth.rs",
+                                 "sha256":  "0ca7023f3e087a36c71466fab55d580f5e7c8417ff1091e0053416767c24c750"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/src/team_auth_bridge_tests.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t41-client-contract-01-source\\bins\\zen-agent-service\\src\\team_auth_bridge_tests.rs",
+                                 "sha256":  "d6cfb9226bc2ad32e83682f78268c5b2401201d0c3c5ac87701de7545ca95b12"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/tests/v024_channel_bridge_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t41-client-contract-01-source\\bins\\zen-agent-service\\tests\\v024_channel_bridge_smoke.rs",
+                                 "sha256":  "9945f0e26db6a7d295a385b4a0b03ec5c37ec44e7d1abd0336cc1b7062ebdddf"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-client/src/ingress.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t41-client-contract-01-source\\crates\\zen-agent-client\\src\\ingress.rs",
+                                 "sha256":  "f8db8c8f49b05237630dfffeb77cce540a2439fdcb7b7f26159e29e0749276ee"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-channeld",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "channeld_client_smoke",
+                      "channeld_client_source_keeps_legacy_and_adds_typed_unified_ingress",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  9.099,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t41-client-contract-01.log"
+}

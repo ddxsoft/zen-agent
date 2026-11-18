@@ -99,6 +99,11 @@ pub fn authorize_channel_bridge(
     metadata: &tonic::metadata::MetadataMap,
     expected: &str,
 ) -> std::result::Result<(), tonic::Status> {
+    if metadata.get_all("x-zen-channel-bridge").iter().count() != 1 {
+        return Err(tonic::Status::unauthenticated(
+            "channel bridge credential rejected",
+        ));
+    }
     let provided = metadata
         .get("x-zen-channel-bridge")
         .and_then(|value| value.to_str().ok())
@@ -109,7 +114,11 @@ pub fn authorize_channel_bridge(
         .iter()
         .zip(right.iter())
         .fold(0u8, |diff, (a, b)| diff | (a ^ b));
-    if expected.len() < 32 || provided.is_empty() || difference != 0 {
+    if expected.len() < 32
+        || !expected.bytes().all(|byte| byte.is_ascii_graphic())
+        || provided.is_empty()
+        || difference != 0
+    {
         return Err(tonic::Status::unauthenticated(
             "channel bridge credential rejected",
         ));
