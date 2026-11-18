@@ -5,6 +5,50 @@ use zen_agent_channeld::feishu_webhook::{
 };
 use zen_agent_proto::control::{ForwardFeishuCallbackReply, ForwardFeishuCallbackRequest};
 
+#[tokio::test]
+async fn v024_t43_received_time_is_actual_http_arrival() -> anyhow::Result<()> {
+    use std::sync::{Arc, Mutex};
+    use tower::ServiceExt;
+    struct Capture(Arc<Mutex<Vec<ForwardFeishuCallbackRequest>>>);
+    #[async_trait::async_trait]
+    impl FeishuCallbackForwarder for Capture {
+        async fn forward_feishu_callback(
+            &mut self,
+            request: ForwardFeishuCallbackRequest,
+        ) -> anyhow::Result<ForwardFeishuCallbackReply> {
+            self.0.lock().unwrap().push(request);
+            Ok(ForwardFeishuCallbackReply {
+                http_status: 200,
+                ..Default::default()
+            })
+        }
+    }
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let config = FeishuWebhookConfig {
+        enabled: true,
+        listen_addr: "127.0.0.1:0".into(),
+        adapter_id: "feishu.default".into(),
+        path: "/callback".into(),
+    };
+    let app = feishu_webhook_router(config, Capture(captured.clone()));
+    let before = time::OffsetDateTime::now_utc();
+    let response = app
+        .oneshot(http::Request::post("/callback").body(axum::body::Body::from("{}"))?)
+        .await?;
+    let after = time::OffsetDateTime::now_utc();
+    assert_eq!(response.status(), 200);
+    let requests = captured.lock().unwrap();
+    let received = time::OffsetDateTime::parse(
+        &requests[0].received_at_rfc3339,
+        &time::format_description::well_known::Rfc3339,
+    )?;
+    assert!(
+        before <= received && received <= after,
+        "received_at must be the actual arrival time"
+    );
+    Ok(())
+}
+
 #[derive(Default)]
 struct ScriptedForwarder {
     captured: Vec<ForwardFeishuCallbackRequest>,

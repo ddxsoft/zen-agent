@@ -14,12 +14,359 @@ use zen_agent_proto::control::{
 const FIRST: &str = "t41-bridge-original-credential-at-least-32-bytes";
 const SECOND: &str = "t41-bridge-rotated-credential-at-least-32-bytes";
 
+#[path = "../../zen-agent-channeld/tests/support/email_poll.rs"]
+mod email_fixture;
+
+async fn replay_client(server: &Server) -> Result<ChanneldServiceClient> {
+    ChanneldServiceClient::connect(&ServiceBridgeConfig {
+        grpc_endpoint: server.endpoint.clone(),
+        channel_bridge_secret_ref: Some(format!("env:{}", server.key)),
+        connect_timeout_ms: 1000,
+        request_timeout_ms: 10_000,
+    })
+    .await
+}
+
+async fn bind_replay(server: &Server) -> Result<SessionId> {
+    use zen_agent_proto::control::{
+        session_control_client::SessionControlClient, StartSessionRequest,
+    };
+    let reply = SessionControlClient::connect(server.endpoint.clone())
+        .await?
+        .start_session(StartSessionRequest::default())
+        .await?
+        .into_inner();
+    let session = SessionId(uuid::Uuid::parse_str(&reply.session_id)?);
+    let now = time::OffsetDateTime::now_utc();
+    let mut identity = ChannelIdentityBinding::new(
+        uuid::Uuid::new_v4(),
+        server.email.clone(),
+        "sender@example.test",
+        reply.workspace_id.clone(),
+        now,
+    );
+    identity.state = ChannelIdentityBindingState::Active;
+    server.store.upsert_identity_binding(identity).await?;
+    let mut thread = ChannelThreadBinding::new(
+        uuid::Uuid::new_v4(),
+        server.email.clone(),
+        "thread-partial-batch",
+        session.clone(),
+        reply.workspace_id,
+        now,
+    );
+    thread.state = ChannelThreadBindingState::Active;
+    server.store.upsert_thread_binding(thread).await?;
+    Ok(session)
+}
+
+fn replay_request(id: &str) -> zen_agent_client::UnifiedIngressRequest {
+    zen_agent_client::UnifiedIngressRequest {
+        ingress_kind: zen_agent_client::IngressKind::Channel,
+        adapter_id: "email.default".into(),
+        external_message_id: Some(id.into()),
+        external_thread_id: "thread-partial-batch".into(),
+        external_user_id: Some("sender@example.test".into()),
+        text: format!("body for {id}"),
+        attachments_json: Some("[]".into()),
+        skill_names: vec![],
+    }
+}
+
+fn channel_reply(
+    reply: zen_agent_client::UnifiedIngressSnapshot,
+) -> zen_agent_client::ChannelIngressSubmitSnapshot {
+    match reply.result {
+        zen_agent_client::UnifiedIngressResult::Channel(r) => r,
+        _ => panic!("channel ACK expected"),
+    }
+}
+
+struct PartialSubmitter {
+    client: ChanneldServiceClient,
+    replies: Vec<zen_agent_client::ChannelIngressSubmitSnapshot>,
+    fail_second: bool,
+}
+#[async_trait::async_trait]
+impl zen_agent_channeld::email_poll::UnifiedIngressSubmitter for PartialSubmitter {
+    async fn submit_ingress(
+        &mut self,
+        request: zen_agent_client::UnifiedIngressRequest,
+    ) -> Result<zen_agent_client::UnifiedIngressSnapshot> {
+        anyhow::ensure!(
+            !(self.fail_second && request.external_message_id.as_deref() == Some("mail-2")),
+            "injected pre-RPC failure"
+        );
+        let reply = self.client.submit_ingress(request).await?;
+        self.replies.push(channel_reply(reply.clone()));
+        Ok(reply)
+    }
+}
+
+fn replay_config() -> zen_agent_channeld::config::EmailPollConfig {
+    zen_agent_channeld::config::EmailPollConfig {
+        enabled: true,
+        adapter_id: "email.default".into(),
+        interval_ms: 10,
+        batch_limit: 2,
+        checkpoint_path: None,
+    }
+}
+fn replay_registry() -> email_fixture::TwoMessageRegistry {
+    email_fixture::TwoMessageRegistry {
+        delegate: zen_agent_channeld::registry::build_channeld_channel_registry(),
+        transport: Arc::new(email_fixture::TwoMessageTransport),
+    }
+}
+
+#[tokio::test]
+async fn v024_t43_partial_batch_retry_is_effectively_once() -> Result<()> {
+    use zen_agent_channeld::email_poll::{poll_email_once, EmailPollCheckpoint};
+    use zen_agent_ports::TaskStorePort;
+    let mut server = Server::start(false).await?;
+    let session = bind_replay(&server).await?;
+    let mut submitter = PartialSubmitter {
+        client: replay_client(&server).await?,
+        replies: vec![],
+        fail_second: true,
+    };
+    let mut checkpoint = EmailPollCheckpoint::default();
+    assert!(poll_email_once(
+        &replay_config(),
+        &replay_registry(),
+        &mut checkpoint,
+        &mut submitter
+    )
+    .await
+    .is_err());
+    assert_eq!(checkpoint.cursor, None);
+    let first_task = submitter.replies[0].task_id.clone();
+    assert!(!first_task.is_empty());
+    assert_eq!(server.store.list_tasks().await?.len(), 1);
+    let first_event = server
+        .store
+        .get_ingress_event_by_external_message_id(&server.email, "mail-1")
+        .await?
+        .unwrap();
+    let later = channel_reply(
+        submitter
+            .client
+            .submit_ingress(replay_request("later"))
+            .await?,
+    );
+    assert_ne!(first_task, later.task_id);
+    submitter.fail_second = false;
+    poll_email_once(
+        &replay_config(),
+        &replay_registry(),
+        &mut checkpoint,
+        &mut submitter,
+    )
+    .await?;
+    assert!(submitter.replies[1].duplicate_ingress);
+    assert_eq!(
+        submitter.replies[1].task_id, first_task,
+        "duplicate receipt must identify the original task, never the latest task"
+    );
+    assert_eq!(checkpoint.cursor.as_deref(), Some("mail-3"));
+    assert_eq!(server.store.list_tasks().await?.len(), 3);
+    assert_eq!(server.store.list_delivery_attempts(100).await?.len(), 3);
+    assert_eq!(
+        server
+            .store
+            .get_ingress_event_by_external_message_id(&server.email, "mail-1")
+            .await?
+            .unwrap()
+            .ingress_event_id,
+        first_event.ingress_event_id
+    );
+
+    // A separate adapter is an independent provider namespace.
+    let now = time::OffsetDateTime::now_utc();
+    let mut other = Channel::new(
+        ChannelId(uuid::Uuid::new_v4()),
+        ChannelKind::Email,
+        "email.secondary",
+        ChannelRiskClass::AsyncPersonal,
+        vec![ChannelCapability::InboundText],
+        now,
+    );
+    other.state = ChannelState::Enabled;
+    let other = server.store.upsert_channel(other).await?;
+    let mut identity = server
+        .store
+        .get_identity_binding(&server.email, "sender@example.test")
+        .await?
+        .unwrap();
+    identity.channel_id = other.channel_id.clone();
+    identity.identity_binding_id = ChannelIdentityBindingId(uuid::Uuid::new_v4());
+    server.store.upsert_identity_binding(identity).await?;
+    let mut thread = server
+        .store
+        .get_thread_binding(&server.email, "thread-partial-batch")
+        .await?
+        .unwrap();
+    thread.channel_id = other.channel_id.clone();
+    thread.thread_binding_id = ChannelThreadBindingId(uuid::Uuid::new_v4());
+    server.store.upsert_thread_binding(thread).await?;
+    let mut request = replay_request("mail-1");
+    request.adapter_id = "email.secondary".into();
+    let independent = channel_reply(submitter.client.submit_ingress(request).await?);
+    assert!(!independent.duplicate_ingress);
+    assert_ne!(first_task, independent.task_id);
+    assert_eq!(independent.session_id, session.0.to_string());
+    assert_eq!(server.store.list_tasks().await?.len(), 4);
+    assert_eq!(server.store.list_delivery_attempts(100).await?.len(), 4);
+    let mut changed = replay_request("mail-1");
+    changed.external_user_id = Some("foreign-user".into());
+    assert!(
+        submitter.client.submit_ingress(changed).await.is_err(),
+        "conflicting scope must not disclose an existing task receipt"
+    );
+    let rebound = bind_replay(&server).await?;
+    assert_ne!(rebound, session);
+    assert!(
+        submitter
+            .client
+            .submit_ingress(replay_request("mail-1"))
+            .await
+            .is_err(),
+        "a re-bound thread must not recover another session's task"
+    );
+    assert_eq!(server.store.list_tasks().await?.len(), 4);
+    server.close().await
+}
+
+#[tokio::test]
+async fn v024_t43_checkpoint_failure_service_restart_replays_without_effects() -> Result<()> {
+    use zen_agent_channeld::email_poll::{load_checkpoint, run_email_poll_loop};
+    use zen_agent_ports::TaskStorePort;
+    let mut server = Server::start(false).await?;
+    bind_replay(&server).await?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("missing").join("cursor");
+    let mut config = replay_config();
+    config.checkpoint_path = Some(path.to_string_lossy().into_owned());
+    let result = run_email_poll_loop(
+        config.clone(),
+        replay_registry(),
+        replay_client(&server).await?,
+        std::future::pending(),
+    )
+    .await;
+    assert!(result.is_err());
+    assert!(!path.exists());
+    let original: std::collections::BTreeSet<_> = server
+        .store
+        .list_tasks()
+        .await?
+        .into_iter()
+        .map(|t| t.task_id.0)
+        .collect();
+    assert_eq!(original.len(), 2);
+    server.restart_local().await?;
+    std::fs::create_dir(path.parent().unwrap())?;
+    let shutdown = async {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !path.exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("checkpoint must eventually commit");
+    };
+    run_email_poll_loop(
+        config,
+        replay_registry(),
+        replay_client(&server).await?,
+        shutdown,
+    )
+    .await?;
+    assert_eq!(
+        load_checkpoint(path.to_str())?.cursor.as_deref(),
+        Some("mail-3")
+    );
+    assert_eq!(
+        server
+            .store
+            .list_tasks()
+            .await?
+            .into_iter()
+            .map(|t| t.task_id.0)
+            .collect::<std::collections::BTreeSet<_>>(),
+        original
+    );
+    assert_eq!(server.store.list_delivery_attempts(100).await?.len(), 2);
+    server.close().await
+}
+
+#[tokio::test]
+async fn v024_t43_claim_without_execution_evidence_requires_recovery() -> Result<()> {
+    use zen_agent_ports::TaskStorePort;
+    let mut server = Server::start(false).await?;
+    bind_replay(&server).await?;
+    let now = time::OffsetDateTime::now_utc();
+    let event = IngressEvent::received_text(
+        uuid::Uuid::new_v4(),
+        server.email.clone(),
+        "uncertain",
+        "thread-partial-batch",
+        "sender@example.test",
+        "body for uncertain",
+        now,
+    );
+    let canonical = server.store.record_ingress_event(event.clone()).await?;
+    let mut proposed = event;
+    proposed.ingress_event_id = IngressEventId(uuid::Uuid::new_v4());
+    let repeated = server.store.record_ingress_event(proposed).await?;
+    assert_eq!(
+        repeated.ingress_event_id, canonical.ingress_event_id,
+        "storage must return the persisted claim"
+    );
+    let result = replay_client(&server)
+        .await?
+        .submit_ingress(replay_request("uncertain"))
+        .await;
+    assert!(
+        result.is_err(),
+        "unproven execution must not be acknowledged or executed again"
+    );
+    assert_eq!(server.store.list_tasks().await?.len(), 0);
+    assert_eq!(server.store.list_delivery_attempts(100).await?.len(), 0);
+    // A normalization diagnostic alone is not evidence of task creation.
+    use sha2::{Digest, Sha256};
+    let payload_hash = format!("sha256:{:x}", Sha256::digest(b"email.default\nuncertain\nthread-partial-batch\nsender@example.test\nbody for uncertain\n[]"));
+    server
+        .store
+        .record_ingress_diagnostic(ChannelIngressDiagnostic::new(
+            ChannelIngressDiagnosticId(uuid::Uuid::new_v4()),
+            server.email.clone(),
+            "uncertain",
+            "thread-partial-batch",
+            "sender@example.test",
+            "",
+            payload_hash,
+            now,
+            now,
+        ))
+        .await?;
+    let error = replay_client(&server)
+        .await?
+        .submit_ingress(replay_request("uncertain"))
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("recovery_required"));
+    assert_eq!(server.store.list_tasks().await?.len(), 0);
+    server.close().await
+}
+
 struct Server {
     _dir: tempfile::TempDir,
     endpoint: String,
     key: String,
     store: SqliteRuntimeStateStore,
     email: ChannelId,
+    config: zen_agent_service::config::ResolvedServiceConfig,
     stop: Option<oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<Result<(), tonic::transport::Error>>>,
 }
@@ -81,6 +428,11 @@ impl Server {
         let task = tokio::spawn(
             tonic::transport::Server::builder()
                 .layer(zen_agent_service::team_auth::TeamGrpcLayer(ingress))
+                .add_service(
+                    zen_agent_proto::control::session_control_server::SessionControlServer::new(
+                        grpc.clone(),
+                    ),
+                )
                 .add_service(ChannelControlServer::new(grpc))
                 .serve_with_incoming_shutdown(
                     tokio_stream::wrappers::TcpListenerStream::new(listener),
@@ -95,6 +447,7 @@ impl Server {
             key,
             store,
             email,
+            config,
             stop: Some(stop),
             task: Some(task),
         })
@@ -106,6 +459,27 @@ impl Server {
         if let Some(task) = self.task.take() {
             task.await??;
         }
+        Ok(())
+    }
+
+    async fn restart_local(&mut self) -> Result<()> {
+        self.close().await?;
+        let grpc = zen_agent_service::grpc::ControlPlaneGrpc::new(&self.config).await?;
+        self.store = grpc.retrieval_store_for_test();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        self.endpoint = format!("http://{}", listener.local_addr()?);
+        let (stop, stopped) = oneshot::channel();
+        self.stop = Some(stop);
+        self.task = Some(tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(ChannelControlServer::new(grpc))
+                .serve_with_incoming_shutdown(
+                    tokio_stream::wrappers::TcpListenerStream::new(listener),
+                    async {
+                        let _ = stopped.await;
+                    },
+                ),
+        ));
         Ok(())
     }
 }

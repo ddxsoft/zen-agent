@@ -783,6 +783,67 @@ async fn feishu_callback_duplicate_event_records_diagnostic_without_second_ingre
 }
 
 #[tokio::test]
+async fn v024_t43_feishu_verification_receipt_is_not_execution_ack() -> anyhow::Result<()> {
+    use zen_agent_ports::ChannelStorePort;
+    let dir = tempfile::tempdir()?;
+    let database = dir.path().join("state");
+    let database_url = format!("sqlite://{}", database.display());
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect_v0200_fenced(
+        &database,
+        zen_agent_domain::ApprovalTtlPolicy::new(600, 28800, 86400)?,
+    )
+    .await?;
+    let service = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_database_url(database_url)
+        .with_sqlite_runtime_state_store(store.clone())
+        .build()
+        .await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("feishu.default")
+        .await?;
+    service
+        .channel()
+        .upsert_feishu_channel_config(feishu_config("feishu.default"))
+        .await?;
+    let verifier =
+        FixtureFeishuVerifier::accepted_text("om_interrupted", "oc_interrupted", "ou_interrupted");
+    // Stop after persisting verification, before ingress/decision/task creation.
+    store
+        .record_feishu_callback_receipt(verifier.receipt.clone().unwrap())
+        .await?;
+    let retried = service
+        .channel()
+        .submit_feishu_callback_ingress(feishu_callback_request(), &verifier)
+        .await?;
+    assert!(retried.accepted && !retried.duplicate, "a verification receipt alone must not ACK execution; ingress must persist its decision first");
+    assert_eq!(retried.binding_state.as_deref(), Some("REVIEW_NEEDED"));
+    assert_eq!(
+        service
+            .channel()
+            .list_channel_ingress_diagnostics(Some("feishu.default"), 10)
+            .await?
+            .len(),
+        1
+    );
+    let second = service
+        .channel()
+        .submit_feishu_callback_ingress(feishu_callback_request(), &verifier)
+        .await?;
+    assert!(second.duplicate);
+    assert_eq!(
+        service
+            .channel()
+            .list_channel_ingress_diagnostics(Some("feishu.default"), 10)
+            .await?
+            .len(),
+        2
+    );
+    assert!(service.task().list_tasks().await?.is_empty());
+    Ok(())
+}
+#[tokio::test]
 async fn feishu_callback_unsupported_message_records_skipped_diagnostic() -> anyhow::Result<()> {
     let service = feishu_callback_ready_service().await?;
     let result = service

@@ -3607,6 +3607,9 @@ impl LearningTaskReader for TaskService {
 
 #[async_trait]
 impl ChannelTaskReader for TaskService {
+    async fn get_channel_task(&self, task_id: &zen_agent_domain::TaskId) -> Result<Option<TaskRecord>> {
+        self.deps.tasks.get_task(task_id).await
+    }
     async fn latest_channel_task_for_session(
         &self,
         session_id: &zen_agent_domain::SessionId,

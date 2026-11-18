@@ -1,0 +1,59 @@
+﻿{
+    "id":  "t43-channeld-red01",
+    "utc":  "2026-11-18T22:02:51.3769808Z",
+    "source_commit":  "587ae4824b9c18ad6c7ce15b61ccd7894e000878",
+    "source_snapshots":  [
+                             {
+                                 "source":  "bins/zen-agent-channeld/Cargo.toml",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-channeld-red01-source\\bins\\zen-agent-channeld\\Cargo.toml",
+                                 "sha256":  "9e6cad7c24e048018e93370775a3598e9017c24ad188bb8c177f029166a9312f"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/tests/channeld_email_poll_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-channeld-red01-source\\bins\\zen-agent-channeld\\tests\\channeld_email_poll_smoke.rs",
+                                 "sha256":  "17bb53a29a9f81a1881b69c429f0187ec2a25561d6ffe341d7d68929a0c0fd4c"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/tests/channeld_feishu_webhook_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-channeld-red01-source\\bins\\zen-agent-channeld\\tests\\channeld_feishu_webhook_smoke.rs",
+                                 "sha256":  "8374c56e80906e1e8b93e8816c1b5f30878574b6f294b3e4483de630d35e5cb5"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/tests/support/email_poll.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-channeld-red01-source\\bins\\zen-agent-channeld\\tests\\support\\email_poll.rs",
+                                 "sha256":  "018e2658d84b9674d968e53570c464352e7d0efa7e525a68f5ac35f8ec9d3252"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/tests/v024_channel_bridge_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-channeld-red01-source\\bins\\zen-agent-service\\tests\\v024_channel_bridge_smoke.rs",
+                                 "sha256":  "868ba8c69732f8b180f59bf965220396f17fea5d0fefba4955967882923e87d4"
+                             },
+                             {
+                                 "source":  "Cargo.lock",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-channeld-red01-source\\Cargo.lock",
+                                 "sha256":  "4225dfb3d68d707af050ed35028fb565c90b83ca6ae984a4737f271b5efd4af3"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-channeld",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "channeld_email_poll_smoke",
+                      "--test",
+                      "channeld_feishu_webhook_smoke",
+                      "v024_t43_",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  9.237,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-channeld-red01.log"
+}

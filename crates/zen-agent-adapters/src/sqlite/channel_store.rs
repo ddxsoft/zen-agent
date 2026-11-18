@@ -431,7 +431,36 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         .bind(format_timestamp(event.created_at)?)
         .execute(&self.pool)
         .await?;
-        Ok(event)
+        // A conflict is an existing persistent claim, not a newly accepted UUID.
+        self.get_ingress_event_by_external_message_id(&event.channel_id, &event.external_message_id)
+            .await?
+            .ok_or_else(|| anyhow!("channel.ingress.claim_missing"))
+    }
+
+    async fn channel_task_id_for_ingress(
+        &self,
+        ingress_id: &IngressEventId,
+        session_id: &SessionId,
+    ) -> Result<Option<TaskId>> {
+        // Bound the lookup to the trusted session (existing session/sequence
+        // index). Never recover an exact ID from the masked operator projection.
+        let rows = sqlx::query(
+            "SELECT DISTINCT json_extract(payload_json, '$.task_id') AS task_id
+             FROM runtime_events WHERE session_id = ?1
+             AND event_kind = 'ChannelPromptEvidenceRecorded'
+             AND json_extract(payload_json, '$.source_ingress_event_id') = ?2 LIMIT 2",
+        )
+        .bind(session_id.0.to_string())
+        .bind(ingress_id.0.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+        ensure!(rows.len() <= 1, "channel.ingress.receipt_conflict");
+        rows.first()
+            .map(|row| {
+                let value: String = row.try_get("task_id")?;
+                Ok(TaskId(Uuid::parse_str(&value)?))
+            })
+            .transpose()
     }
 
     async fn get_ingress_event_by_external_message_id(

@@ -81,6 +81,36 @@ pub async fn submit_channel_ingress(
     );
     let attachment_skipped_reason = detect_attachment_skipped_reason(&request.attachments_json);
 
+    let previous_event = channels
+        .get_ingress_event_by_external_message_id(&channel.channel_id, &request.external_message_id)
+        .await?;
+    let previous_diagnostic = channels
+        .get_latest_ingress_diagnostic(&channel.channel_id, &request.external_message_id)
+        .await?;
+    // Provider IDs are unique within an adapter. Reuse with different immutable
+    // content or source scope is a conflict, never authority to read a receipt.
+    if let Some(event) = previous_event.as_ref() {
+        anyhow::ensure!(
+            event.external_thread_id == request.external_thread_id
+                && event.external_user_id == request.external_user_id
+                && event.text == request.text
+                && event.attachments_json == request.attachments_json,
+            "channel.ingress.scope_or_payload_conflict"
+        );
+        anyhow::ensure!(
+            previous_diagnostic.is_some(),
+            "channel.ingress.recovery_required"
+        );
+    }
+    if let Some(previous) = previous_diagnostic.as_ref() {
+        anyhow::ensure!(
+            previous.external_thread_id == request.external_thread_id
+                && previous.external_user_id == request.external_user_id
+                && previous.payload_hash == payload_hash,
+            "channel.ingress.scope_or_payload_conflict"
+        );
+    }
+
     let trace = trace_workflow::create_or_recover_channel_trace(
         traces,
         channel.channel_id.clone(),
@@ -140,10 +170,64 @@ pub async fn submit_channel_ingress(
         )
     };
 
-    if let Some(previous) = channels
-        .get_latest_ingress_diagnostic(&channel.channel_id, &request.external_message_id)
-        .await?
-    {
+    if let Some(previous) = previous_diagnostic {
+        let (session_id, task_id, task_state) = if previous.command_kind.is_some() {
+            anyhow::ensure!(actor.is_none(), "team.channel.legacy_controls_disabled");
+            (String::new(), String::new(), String::new())
+        } else if previous.binding_decision_id.is_some() && previous_event.is_none() {
+            // A review/rejection is itself a durable decision, not task execution.
+            (String::new(), String::new(), String::new())
+        } else {
+            anyhow::ensure!(
+                identity_binding.as_ref().map(|b| &b.state)
+                    == Some(&ChannelIdentityBindingState::Active)
+                    && thread_binding.as_ref().map(|b| &b.state)
+                        == Some(&ChannelThreadBindingState::Active),
+                "channel.ingress.binding_inactive"
+            );
+            let thread = thread_binding
+                .as_ref()
+                .ok_or_else(|| anyhow!("channel.ingress.recovery_required"))?;
+            let session = if let Some(actor) = actor {
+                sessions
+                    .get_channel_session_for_actor(actor, &thread.session_id)
+                    .await?
+            } else {
+                sessions.get_channel_session(&thread.session_id).await?
+            }
+            .ok_or_else(|| anyhow!("channel.ingress.recovery_required"))?;
+            anyhow::ensure!(
+                actor.is_some()
+                    || session.owner_id == zen_agent_domain::UserId::local_single_user(),
+                "team.channel.session_denied"
+            );
+            anyhow::ensure!(
+                session.workspace_id == thread.workspace_id
+                    && identity_binding.as_ref().map(|b| b.workspace_id.as_str())
+                        == Some(session.workspace_id.as_str()),
+                "channel.ingress.scope_changed"
+            );
+            let event = previous_event
+                .as_ref()
+                .ok_or_else(|| anyhow!("channel.ingress.recovery_required"))?;
+            let task_id = channels
+                .channel_task_id_for_ingress(&event.ingress_event_id, &thread.session_id)
+                .await?
+                .ok_or_else(|| anyhow!("channel.ingress.recovery_required"))?;
+            let task = tasks
+                .get_channel_task(&task_id)
+                .await?
+                .ok_or_else(|| anyhow!("channel.ingress.recovery_required"))?;
+            anyhow::ensure!(
+                task.session_id == thread.session_id && task.workspace_id == session.workspace_id,
+                "channel.ingress.scope_changed"
+            );
+            (
+                session.session_id.0.to_string(),
+                task.task_id.0.to_string(),
+                task.lifecycle_state.as_str().to_owned(),
+            )
+        };
         let mut duplicate_diagnostic = ChannelIngressDiagnostic::new(
             ChannelIngressDiagnosticId(Uuid::new_v4()),
             channel.channel_id.clone(),
@@ -156,6 +240,7 @@ pub async fn submit_channel_ingress(
             now,
         )
         .with_duplicate_reason("external_message_id already recorded");
+        duplicate_diagnostic.binding_decision_id = previous.binding_decision_id.clone();
         if let (Some(kind), Some(outcome)) = (
             previous.command_kind.as_deref(),
             previous.command_outcome.as_deref(),
@@ -165,24 +250,6 @@ pub async fn submit_channel_ingress(
         let diagnostic = channels
             .record_ingress_diagnostic(attach_trace_to_diagnostic(duplicate_diagnostic, &trace))
             .await?;
-        let (session_id, task_id, task_state) = if previous.command_kind.is_some() {
-            (String::new(), String::new(), String::new())
-        } else if let Some(thread) = thread_binding.as_ref() {
-            if let Some(task) = tasks
-                .latest_channel_task_for_session(&thread.session_id)
-                .await?
-            {
-                (
-                    thread.session_id.0.to_string(),
-                    task.task_id.0.to_string(),
-                    task.lifecycle_state.as_str().to_owned(),
-                )
-            } else {
-                (String::new(), String::new(), String::new())
-            }
-        } else {
-            (String::new(), String::new(), String::new())
-        };
         return Ok(ChannelIngressWorkflowStep::Complete(ChannelIngressResult {
             channel_trace_id: trace_id_string(&trace),
             session_id,
@@ -456,7 +523,14 @@ pub async fn submit_channel_ingress(
     );
     event.attachments_json = attachments_json;
     event.channel_trace_id = trace.channel_trace_id.clone();
+    let proposed_id = event.ingress_event_id.clone();
     let recorded_ingress_event = channels.record_ingress_event(event).await?;
+    // The unique stored ingress ID is the cross-request claim. Only its creator
+    // may execute; a concurrent loser must retry/recover the canonical receipt.
+    anyhow::ensure!(
+        recorded_ingress_event.ingress_event_id == proposed_id,
+        "channel.ingress.recovery_required"
+    );
 
     let mut diagnostic = ChannelIngressDiagnostic::new(
         ChannelIngressDiagnosticId(Uuid::new_v4()),

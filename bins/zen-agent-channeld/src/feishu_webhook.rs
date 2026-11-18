@@ -128,6 +128,10 @@ where
     where
         C: FeishuCallbackForwarder + Send + 'static,
     {
+        // Capture before waiting for another callback's forwarder lock.
+        let received_at = time::OffsetDateTime::now_utc()
+            .format(&time::format_description::well_known::Rfc3339)
+            .expect("UTC arrival time is RFC3339 representable");
         let mapped = FeishuWebhookHeaders {
             x_lark_request_timestamp: headers
                 .get("x-lark-request-timestamp")
@@ -147,7 +151,7 @@ where
             &state.config,
             mapped,
             body.to_vec(),
-            "2026-07-07T00:00:00Z".to_owned(),
+            received_at,
             "remote:***redacted".to_owned(),
             &mut *client,
         )

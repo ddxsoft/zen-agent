@@ -1,0 +1,92 @@
+﻿{
+    "id":  "t43-service-green01",
+    "utc":  "2026-11-18T22:06:58.3781303Z",
+    "source_commit":  "587ae4824b9c18ad6c7ce15b61ccd7894e000878",
+    "source_snapshots":  [
+                             {
+                                 "source":  "bins/zen-agent-channeld/Cargo.toml",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-service-green01-source\\bins\\zen-agent-channeld\\Cargo.toml",
+                                 "sha256":  "8e7cc9d3ad74d9e8c801a3553bc4e4703fef959137db8ca6ab09b70f8ec562a7"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/src/email_poll.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-service-green01-source\\bins\\zen-agent-channeld\\src\\email_poll.rs",
+                                 "sha256":  "436fae47d5a3f4d3001210758b7c29db8818c81e888d9f230095672d8ccab0b7"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/src/feishu_webhook.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-service-green01-source\\bins\\zen-agent-channeld\\src\\feishu_webhook.rs",
+                                 "sha256":  "2d0fc53562bf5c98b35b966ddd7f2a102cbc4b6dd8e4ccccab9ea7d0b86d3388"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/tests/channeld_email_poll_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-service-green01-source\\bins\\zen-agent-channeld\\tests\\channeld_email_poll_smoke.rs",
+                                 "sha256":  "4120ec979aeefa1f54be0b666aa329ddff627a08bf3d58630ddbc9cd8405ce91"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/tests/channeld_feishu_webhook_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-service-green01-source\\bins\\zen-agent-channeld\\tests\\channeld_feishu_webhook_smoke.rs",
+                                 "sha256":  "97c4111302841cf862d28fdc0f12083899cf5d29e850e716acca59281545b334"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/tests/support/email_poll.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-service-green01-source\\bins\\zen-agent-channeld\\tests\\support\\email_poll.rs",
+                                 "sha256":  "6dfa13388865d6a2cda1fa38a25e6e30e9c1f3fa314686997e9ab68bc5cbed19"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/tests/v024_channel_bridge_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-service-green01-source\\bins\\zen-agent-service\\tests\\v024_channel_bridge_smoke.rs",
+                                 "sha256":  "8764467dbea4653ad072af8b4ae86f900965c68ed4e86f392f39b2ed8c1a5a8f"
+                             },
+                             {
+                                 "source":  "Cargo.lock",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-service-green01-source\\Cargo.lock",
+                                 "sha256":  "4225dfb3d68d707af050ed35028fb565c90b83ca6ae984a4737f271b5efd4af3"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-adapters/src/sqlite/channel_store.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-service-green01-source\\crates\\zen-agent-adapters\\src\\sqlite\\channel_store.rs",
+                                 "sha256":  "1dbffbcbede2f1554c1931a3dfa1f69a499f132167f165ed4af081d75938acff"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/contracts.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-service-green01-source\\crates\\zen-agent-app\\src\\app\\contracts.rs",
+                                 "sha256":  "0ffe74d30a872dd1a1794718ce21d739ce0c21c34067ccc721692eced6a85ddd"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/task.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-service-green01-source\\crates\\zen-agent-app\\src\\app\\services\\task.rs",
+                                 "sha256":  "0c8680fe5f2eea75751033e28a5d1544a7cd89abc9e491caf1ecb3fd1286185b"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/channel/workflow/ingress.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-service-green01-source\\crates\\zen-agent-app\\src\\channel\\workflow\\ingress.rs",
+                                 "sha256":  "eb0046fdca0da55409c247139b8ee140cdc7efa5e4c57e28e211b1392b13e05f"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-ports/src/channel_store.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-service-green01-source\\crates\\zen-agent-ports\\src\\channel_store.rs",
+                                 "sha256":  "b12a4d08a59ac664cc51e7599f8a0295f57589deefa568b258e2a709abfa5e14"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-service",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_channel_bridge_smoke",
+                      "v024_t43_",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  306.447,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t43-service-green01.log"
+}

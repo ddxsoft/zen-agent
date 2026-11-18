@@ -15,7 +15,10 @@ use crate::channel::api::{
 };
 
 pub enum FeishuCallbackWorkflowStep {
-    SubmitApproval(zen_agent_domain::FeishuCallbackNormalizedCardAction, zen_agent_domain::FeishuCallbackReceipt),
+    SubmitApproval(
+        zen_agent_domain::FeishuCallbackNormalizedCardAction,
+        zen_agent_domain::FeishuCallbackReceipt,
+    ),
     Complete(FeishuCallbackIngressResult),
     SubmitIngress(
         ChannelIngressRequest,
@@ -59,7 +62,9 @@ where
 
     match verification.disposition {
         FeishuCallbackHandlerDisposition::AcceptedApproval(event) => {
-            let receipt = verification.receipt.ok_or_else(|| anyhow::anyhow!("approval.card.receipt_missing"))?;
+            let receipt = verification
+                .receipt
+                .ok_or_else(|| anyhow::anyhow!("approval.card.receipt_missing"))?;
             Ok(FeishuCallbackWorkflowStep::SubmitApproval(event, receipt))
         }
         FeishuCallbackHandlerDisposition::Challenge { challenge } => Ok(
@@ -86,17 +91,8 @@ where
             )))
         }
         FeishuCallbackHandlerDisposition::Duplicate { .. } => {
-            let diagnostic_id = record_callback_diagnostic(
-                store,
-                &request.adapter_id,
-                &verification.evidence,
-                "duplicate callback event",
-            )
-            .await?;
-            Ok(FeishuCallbackWorkflowStep::Complete(duplicate_result(
-                FeishuChannelReasonCode::EventDuplicate,
-                diagnostic_id,
-            )))
+            // Opaque verification dedupe cannot prove a canonical task/decision.
+            anyhow::bail!("channel.ingress.recovery_required")
         }
         FeishuCallbackHandlerDisposition::AcceptedText(event) => {
             let identity = if scoped {
@@ -115,35 +111,32 @@ where
                     None,
                 )));
             };
-            let duplicate_by_event = store
+            let previous = store
                 .get_feishu_callback_receipt_by_event_dedupe_key(
                     &request.adapter_id,
                     &receipt.event_id_dedupe_key,
                 )
-                .await?
-                .is_some();
-            let duplicate_by_message = store
-                .get_feishu_callback_receipt_by_message_dedupe_key(
-                    &request.adapter_id,
-                    &receipt.message_id_dedupe_key,
-                )
-                .await?
-                .is_some();
-            if duplicate_by_event || duplicate_by_message {
-                let diagnostic_id = record_callback_diagnostic(
-                    store,
-                    &request.adapter_id,
-                    &verification.evidence,
-                    "duplicate callback event",
-                )
                 .await?;
-                return Ok(FeishuCallbackWorkflowStep::Complete(duplicate_result(
-                    FeishuChannelReasonCode::EventDuplicate,
-                    diagnostic_id,
-                )));
+            if let Some(previous) = previous.as_ref() {
+                anyhow::ensure!(
+                    previous.message_id_dedupe_key == receipt.message_id_dedupe_key,
+                    "channel.ingress.scope_or_payload_conflict"
+                );
             }
-
-            store.record_feishu_callback_receipt(receipt).await?;
+            // This receipt proves verification only. Every authenticated text
+            // retry must reach ingress, which resolves the exact durable task or
+            // review decision, or fails closed when execution is unproven.
+            if previous.is_none()
+                && store
+                    .get_feishu_callback_receipt_by_message_dedupe_key(
+                        &request.adapter_id,
+                        &receipt.message_id_dedupe_key,
+                    )
+                    .await?
+                    .is_none()
+            {
+                store.record_feishu_callback_receipt(receipt).await?;
+            }
             Ok(FeishuCallbackWorkflowStep::SubmitIngress(
                 ChannelIngressRequest {
                     adapter_id: request.adapter_id,
@@ -153,7 +146,7 @@ where
                     text: event.text,
                     attachments_json: "[]".to_owned(),
                     cursor: Some(event.event_id_summary),
-                    received_at: Some(event.event_timestamp.format(&Rfc3339)?),
+                    received_at: Some(request.received_at.format(&Rfc3339)?),
                     skill_names: vec![],
                 },
                 identity,
@@ -163,6 +156,12 @@ where
 }
 
 pub fn accepted_from_ingress(ingress: ChannelIngressResult) -> FeishuCallbackIngressResult {
+    if ingress.duplicate_ingress {
+        return duplicate_result(
+            FeishuChannelReasonCode::EventDuplicate,
+            ingress.ingress_diagnostic_id,
+        );
+    }
     accepted_result(ingress.binding_state, ingress.ingress_diagnostic_id)
 }
 

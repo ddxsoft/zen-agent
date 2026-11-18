@@ -7,7 +7,7 @@ use zen_agent_domain::{
     ChannelIngressDiagnostic, ChannelPairingPolicy, ChannelTaskDeliveryLink, ChannelThreadBinding,
     ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId,
     EgressEvent, EgressEventId, FeishuCallbackEvidence, FeishuCallbackReceipt,
-    FeishuChannelCheckEvidence, FeishuChannelConfig, IngressEvent, SessionId, TaskId,
+    FeishuChannelCheckEvidence, FeishuChannelConfig, IngressEvent, IngressEventId, SessionId, TaskId,
 };
 
 use crate::ChannelWorkerLeasePort;
@@ -97,6 +97,15 @@ pub trait ChannelStorePort: ChannelWorkerLeasePort + Send + Sync {
         workspace_id: String,
     ) -> Result<Option<ChannelThreadBinding>>;
     async fn record_ingress_event(&self, event: IngressEvent) -> Result<IngressEvent>;
+    /// Resolve a durable ingress receipt within an already authorized session.
+    /// Implementations must fail closed if exact receipt lookup is unavailable.
+    async fn channel_task_id_for_ingress(
+        &self,
+        _ingress_id: &IngressEventId,
+        _session_id: &SessionId,
+    ) -> Result<Option<TaskId>> {
+        anyhow::bail!("channel.ingress.receipt_lookup_unavailable")
+    }
     async fn get_ingress_event_by_external_message_id(
         &self,
         channel_id: &ChannelId,

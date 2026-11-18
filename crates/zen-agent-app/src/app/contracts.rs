@@ -961,6 +961,7 @@ pub(crate) trait ChannelSessionResolver: Send + Sync {
 
 #[async_trait]
 pub(crate) trait ChannelTaskReader: Send + Sync {
+    async fn get_channel_task(&self, task_id: &TaskId) -> Result<Option<TaskRecord>>;
     async fn latest_channel_task_for_session(
         &self,
         session_id: &SessionId,
