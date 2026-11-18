@@ -144,6 +144,13 @@ impl PromptContextService {
             .await
         {
             Ok(outcome) => outcome,
+            Err(error)
+                if error
+                    .chain()
+                    .any(|cause| cause.to_string().contains(".denied")) =>
+            {
+                return Err(error)
+            }
             Err(_) => {
                 let status = MemoryRecallExecutionStatus::AuthoritativeStoreFailed;
                 return Ok(MemoryRecallExecution {
@@ -458,6 +465,7 @@ impl PromptContextService {
             vector_gate_decision.allowed,
         )
         .await;
+        anyhow::ensure!(!fusion.authorization_denied, "team.retrieval.denied");
         let vector_candidate_count = fusion
             .channel_batches
             .iter()

@@ -1,42 +1,55 @@
-
 use serde::Deserialize;
 use zen_agent_ports::ToolExecutionResult;
 
-use crate::memory::workflow::on_demand_recall::{
-    MemoryOnDemandRecallInput, MemoryOnDemandRecallProjection,
-};
+use crate::memory::workflow::on_demand_recall::MemoryOnDemandRecallProjection;
 
 use super::super::ToolService;
 
 impl ToolService {
     pub(crate) async fn execute_memory_recall_tool(
         &self,
-        workspace_id: &str,
-        session_id: &str,
+        context: crate::app::contracts::TrustedModelRecallContext,
         input_json: &str,
     ) -> ToolExecutionResult {
-        let projection = match serde_json::from_str::<MemoryRecallToolArguments>(input_json) {
-            Ok(arguments) => self
-                .deps
-                .memory_recall
-                .recall_memory_on_demand(MemoryOnDemandRecallInput {
-                    workspace_id: workspace_id.to_owned(),
-                    session_id: Some(session_id.to_owned()),
-                    query_text: arguments.query_text,
-                    scopes: arguments.scopes,
-                    limit: arguments.limit,
-                    min_score: arguments.min_score,
-                    char_budget: arguments.char_budget,
-                })
-                .await
-                .unwrap_or_else(|_| degraded_memory_recall_projection("service_unavailable")),
+        let projection = match serde_json::from_str::<
+            crate::memory::workflow::on_demand_recall::ModelMemoryRecallArgs,
+        >(input_json)
+        {
+            Ok(arguments) => {
+                let limit = arguments.limit;
+                let budget = arguments.char_budget;
+                match self
+                    .deps
+                    .memory_recall
+                    .recall_memory_for_model(context, arguments)
+                    .await
+                {
+                    Ok(outcome) => {
+                        crate::memory::workflow::on_demand_recall::project_on_demand_recall_results(
+                            outcome, limit, budget,
+                        )
+                    }
+                    Err(error) => {
+                        let denied = error.chain().any(|cause| {
+                            cause.to_string().contains(".denied")
+                                || cause.to_string().contains("scope_mismatch")
+                        });
+                        let invalid = error.to_string().starts_with("memory recall");
+                        degraded_memory_recall_projection(if denied {
+                            "team.retrieval.denied"
+                        } else if invalid {
+                            "validation_failed"
+                        } else {
+                            "service_unavailable"
+                        })
+                    }
+                }
+            }
             Err(_) => degraded_memory_recall_projection("validation_failed"),
         };
-        ToolExecutionResult::succeeded(
-            serde_json::to_string(&projection).unwrap_or_else(|_| {
-                r#"{"state":"degraded","reason":"serialization_failed","summary":null,"citations":[],"rendered_chars":0}"#.to_owned()
-            }),
-        )
+        ToolExecutionResult::succeeded(serde_json::to_string(&projection).unwrap_or_else(|_| {
+            r#"{"state":"degraded","reason":"serialization_failed","citations":[]}"#.to_owned()
+        }))
     }
 
     pub(crate) async fn execute_skill_recommend_tool(
@@ -149,17 +162,6 @@ impl ToolService {
 }
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct MemoryRecallToolArguments {
-    pub(crate) query_text: String,
-    pub(crate) scopes: Vec<String>,
-    pub(crate) limit: usize,
-    #[serde(default)]
-    pub(crate) min_score: Option<u32>,
-    #[serde(default = "default_memory_recall_char_budget")]
-    pub(crate) char_budget: usize,
-}
-
-#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SkillRecommendToolArguments {
     pub(crate) query_text: String,
@@ -197,10 +199,6 @@ pub(crate) fn degraded_skill_discovery_result(
         })
         .to_string(),
     )
-}
-
-pub(crate) fn default_memory_recall_char_budget() -> usize {
-    4096
 }
 
 pub(crate) fn degraded_memory_recall_projection(reason: &str) -> MemoryOnDemandRecallProjection {

@@ -1,0 +1,87 @@
+﻿{
+    "id":  "t21-final-01",
+    "utc":  "2026-11-18T05:00:54.9769780Z",
+    "source_commit":  "f8238808d362c3bab1e69edc99f5547caa2b802f",
+    "source_snapshots":  [
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/contracts.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-final-01-source\\crates\\zen-agent-app\\src\\app\\contracts.rs",
+                                 "sha256":  "3a5adf0603b23d84554a28262e077736dee5babea45bfa76a3242841c73583cc"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/memory.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-final-01-source\\crates\\zen-agent-app\\src\\app\\services\\memory.rs",
+                                 "sha256":  "cd69657bbded3dc910fd359f007b9f2c721a80801eae1e7474912c794a8f7370"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/prompt_context.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-final-01-source\\crates\\zen-agent-app\\src\\app\\services\\prompt_context.rs",
+                                 "sha256":  "a221f9ed8f93d6db9c761e838baad3864645e867c0db2e3d2d686af04d095d6f"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/session.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-final-01-source\\crates\\zen-agent-app\\src\\app\\services\\session.rs",
+                                 "sha256":  "0f493f352d737c78065fe5b0bc6a751b0ff09476387b1284b5438238d538924f"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/tool/container_dispatcher/mod.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-final-01-source\\crates\\zen-agent-app\\src\\app\\services\\tool\\container_dispatcher\\mod.rs",
+                                 "sha256":  "cbc0c39298e82691332a4a24bfcae007b2859921b0f5d8fbe05826ce04695266"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/tool/container_dispatcher/special_tools.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-final-01-source\\crates\\zen-agent-app\\src\\app\\services\\tool\\container_dispatcher\\special_tools.rs",
+                                 "sha256":  "0b5d1926695ece6f883eb852edcc06b6a9902b042bed521301d436f7c507c33e"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/memory/workflow/on_demand_recall.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-final-01-source\\crates\\zen-agent-app\\src\\memory\\workflow\\on_demand_recall.rs",
+                                 "sha256":  "5db25f1797ae7f8516b47ef8422e8cbe544a70c498b99acfaa9abb978b1f9ae5"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/memory/workflow/recall_fusion.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-final-01-source\\crates\\zen-agent-app\\src\\memory\\workflow\\recall_fusion.rs",
+                                 "sha256":  "90db8e0b8cd53efec4f60aad0b006a5de83d573394fc713214782cc2825a2e9b"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/memory/workflow/recall_scoring.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-final-01-source\\crates\\zen-agent-app\\src\\memory\\workflow\\recall_scoring.rs",
+                                 "sha256":  "de0a08792d147966b4b561638be6af2ec6a5b8ae3de0eb9495d04278cce68e6c"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_model_memory_recall_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-final-01-source\\crates\\zen-agent-app\\tests\\v024_model_memory_recall_smoke.rs",
+                                 "sha256":  "339771605534a51e9a635acecf301a94e161097dbf03ee30675ea0296675c084"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "--no-fail-fast",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_model_memory_recall_smoke",
+                      "--test",
+                      "team_retrieval_authorization",
+                      "--test",
+                      "memory_context_smoke",
+                      "--test",
+                      "recall_fusion_shadow_smoke",
+                      "--test",
+                      "v0192_m1_recall_characterization_smoke",
+                      "--test",
+                      "v0223_semantic_memory",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  186.23,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-final-01.log"
+}

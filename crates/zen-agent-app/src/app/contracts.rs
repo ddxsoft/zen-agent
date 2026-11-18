@@ -109,6 +109,42 @@ pub(crate) trait SessionRuntimeReader: Send + Sync {
 #[async_trait]
 pub(crate) trait MemorySessionReader: Send + Sync {
     async fn get_memory_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>>;
+    async fn authorize_memory_session(
+        &self,
+        session_id: &SessionId,
+        actor: Option<&zen_agent_domain::ActorContext>,
+    ) -> Result<SessionRecord>;
+    fn local_memory_profile_enabled(&self) -> bool;
+}
+
+pub(crate) struct TrustedModelRecallContext {
+    session: SessionRecord,
+    actor: Option<zen_agent_domain::ActorContext>,
+}
+impl TrustedModelRecallContext {
+    pub(crate) fn after_authorization(
+        session: SessionRecord,
+        actor: Option<zen_agent_domain::ActorContext>,
+        local_dev: bool,
+    ) -> Result<Self> {
+        anyhow::ensure!(
+            if session.owner_id == zen_agent_domain::UserId::local_single_user() {
+                local_dev && actor.is_none()
+            } else {
+                actor
+                    .as_ref()
+                    .is_some_and(|a| a.user_id() == session.owner_id && a.on_behalf_of().is_none())
+            },
+            "team.retrieval.denied"
+        );
+        Ok(Self { session, actor })
+    }
+    pub(crate) fn session(&self) -> &SessionRecord {
+        &self.session
+    }
+    pub(crate) fn actor(&self) -> Option<&zen_agent_domain::ActorContext> {
+        self.actor.as_ref()
+    }
 }
 
 #[async_trait]
@@ -131,6 +167,11 @@ pub(crate) trait MemoryGoalLinkRecorder: Send + Sync {
 
 #[async_trait]
 pub(crate) trait MemoryRecallToolRuntime: Send + Sync {
+    async fn recall_memory_for_model(
+        &self,
+        context: TrustedModelRecallContext,
+        args: crate::memory::workflow::on_demand_recall::ModelMemoryRecallArgs,
+    ) -> Result<zen_agent_domain::MemoryRecallOutcome>;
     async fn recall_memory_on_demand(
         &self,
         input: MemoryOnDemandRecallInput,

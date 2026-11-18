@@ -6,23 +6,19 @@ use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    BudgetChargeId, BudgetChargeRecord,
-    BudgetChargedPayload,
-    ModelMessage, RuntimeEventKind, SandboxProfileSelectedPayload,
-    ToolBackend, ToolCallCompletedPayload, ToolCallLifecycleState, ToolCallRecord,
-    ToolCallRequestedPayload, ToolCallStartedPayload, ToolSpec,
+    BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, ModelMessage, RuntimeEventKind,
+    SandboxProfileSelectedPayload, ToolBackend, ToolCallCompletedPayload, ToolCallLifecycleState,
+    ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload, ToolSpec,
 };
 use zen_agent_ports::{
-    BudgetUsageQuery,
-    ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult,
+    BudgetUsageQuery, ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult,
 };
 
 use crate::{
     app::{
         core_types::{
-            ExecuteToolCallInput, RegisteredToolCallAppOutcome,
-            RegisteredToolExecutionOutcome, RegisteredToolExecutionResult,
-            TaskTransitionRecommendation, ToolCallExecutionOutcome,
+            ExecuteToolCallInput, RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome,
+            RegisteredToolExecutionResult, TaskTransitionRecommendation, ToolCallExecutionOutcome,
         },
         scoped_approval_handoff::PreparedSandboxContinuation,
     },
@@ -31,11 +27,9 @@ use crate::{
     },
     session::cancellation::{TurnExecutionContext, TurnPhase},
     task::workflow::tool_calls::{
-                tool_event_output_projection,
-                tool_execution_failure_message, tool_failed_output_json,
-                tool_failed_output_json_with_evidence,
-                ParsedToolPrompt,
-            },
+        tool_event_output_projection, tool_execution_failure_message, tool_failed_output_json,
+        tool_failed_output_json_with_evidence, ParsedToolPrompt,
+    },
 };
 
 use super::ToolService;
@@ -48,14 +42,15 @@ pub(super) mod special_tools;
 pub(super) mod workspace_tools;
 
 use self::outcome::{
-    await_tool_execution, registered_tool_call_id,
-    tool_metadata_for_event, validate_session_tool_binding,
+    await_tool_execution, registered_tool_call_id, tool_metadata_for_event,
+    validate_session_tool_binding,
 };
 use self::process::{
     process_backend_requires_v0200_authority, trusted_mcp_process_session_context,
 };
 use super::admission_gate::{
-    build_mcp_mutation_audit_input, is_mcp_mutation_tool, mcp_mutation_reason_code, McpMutationExecutionAuditContext,
+    build_mcp_mutation_audit_input, is_mcp_mutation_tool, mcp_mutation_reason_code,
+    McpMutationExecutionAuditContext,
 };
 
 impl ToolService {
@@ -377,8 +372,14 @@ impl ToolService {
             (
                 Ok(self
                     .execute_memory_recall_tool(
-                        &session.workspace_id,
-                        &session.session_id.0.to_string(),
+                        crate::app::contracts::TrustedModelRecallContext::after_authorization(
+                            session.clone(),
+                            turn_context
+                                .as_ref()
+                                .and_then(TurnExecutionContext::actor)
+                                .cloned(),
+                            self.session_workspace.is_none(),
+                        )?,
                         &tool_call.input_json,
                     )
                     .await),

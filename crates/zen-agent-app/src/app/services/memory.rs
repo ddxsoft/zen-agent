@@ -1175,6 +1175,65 @@ impl MemoryService {
 
 #[async_trait::async_trait]
 impl MemoryRecallToolRuntime for MemoryService {
+    async fn recall_memory_for_model(
+        &self,
+        context: crate::app::contracts::TrustedModelRecallContext,
+        args: crate::memory::workflow::on_demand_recall::ModelMemoryRecallArgs,
+    ) -> Result<zen_agent_domain::MemoryRecallOutcome> {
+        let session = self
+            .deps
+            .sessions
+            .authorize_memory_session(&context.session().session_id, context.actor())
+            .await?;
+        anyhow::ensure!(&session == context.session(), "team.retrieval.denied");
+        let input = MemoryOnDemandRecallInput {
+            workspace_id: session.workspace_id.clone(),
+            session_id: Some(session.session_id.0.to_string()),
+            query_text: args.query_text,
+            scopes: args.scopes,
+            limit: args.limit,
+            min_score: args.min_score,
+            char_budget: args.char_budget,
+        };
+        let mut query = build_on_demand_recall_query(&input, OffsetDateTime::now_utc())?;
+        query.owner_id = session.owner_id;
+        query.limit = MAX_IMPORTANCE_RERANK_CANDIDATES;
+        let outcome = if self.deps.prompt_context.has_semantic_memory() {
+            self.deps
+                .prompt_context
+                .recall_memories_on_demand(query)
+                .await?
+                .outcome
+        } else {
+            self.deps
+                .memories
+                .recall_memories_for_context_with_diagnostics(query)
+                .await?
+        };
+        let ids = outcome
+            .results
+            .iter()
+            .map(|r| r.record.memory_id.clone())
+            .collect::<Vec<_>>();
+        let tags = self
+            .deps
+            .deposition
+            .list_committed_memory_importance_tags(&session.workspace_id, &ids)
+            .await?;
+        let annotations = self
+            .deps
+            .deposition
+            .list_accepted_memory_importance(&session.workspace_id, &ids)
+            .await?;
+        let outcome = apply_importance_rerank(outcome, &tags, &annotations, input.limit);
+        let current = self
+            .deps
+            .sessions
+            .authorize_memory_session(&session.session_id, context.actor())
+            .await?;
+        anyhow::ensure!(current == session, "team.retrieval.denied");
+        Ok(outcome)
+    }
     async fn recall_memory_on_demand(
         &self,
         input: MemoryOnDemandRecallInput,
@@ -1203,14 +1262,18 @@ impl MemoryRecallToolRuntime for MemoryService {
             let session = self
                 .deps
                 .sessions
-                .get_memory_session(id)
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("team.retrieval.denied"))?;
+                .authorize_memory_session(id, None)
+                .await?;
             anyhow::ensure!(
                 session.workspace_id == query.workspace_id,
                 "team.retrieval.denied"
             );
             query.owner_id = session.owner_id;
+        } else {
+            anyhow::ensure!(
+                self.deps.sessions.local_memory_profile_enabled(),
+                "team.retrieval.denied"
+            );
         }
         let caller_limit = input.limit;
         query.limit = MAX_IMPORTANCE_RERANK_CANDIDATES;
@@ -1228,6 +1291,13 @@ impl MemoryRecallToolRuntime for MemoryService {
         };
         let outcome = match result {
             Ok(outcome) => outcome,
+            Err(error)
+                if error
+                    .chain()
+                    .any(|cause| cause.to_string().contains(".denied")) =>
+            {
+                return Err(error)
+            }
             Err(_) => {
                 return Ok(MemoryOnDemandRecallProjection {
                     state: "degraded".to_owned(),

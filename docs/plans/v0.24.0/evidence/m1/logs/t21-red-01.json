@@ -1,0 +1,32 @@
+﻿{
+    "id":  "t21-red-01",
+    "utc":  "2026-11-18T03:30:14.8523734Z",
+    "source_commit":  "f8238808d362c3bab1e69edc99f5547caa2b802f",
+    "source_snapshots":  [
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_model_memory_recall_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-red-01-source\\crates\\zen-agent-app\\tests\\v024_model_memory_recall_smoke.rs",
+                                 "sha256":  "313a214f993fc221a31e1546513798f05ab4812f20c065f8c7b5b8427f22c1e9"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_model_memory_recall_smoke",
+                      "v024_t21_",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  15.253,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-red-01.log"
+}

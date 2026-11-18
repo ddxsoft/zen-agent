@@ -1,0 +1,77 @@
+﻿{
+    "id":  "t21-green-01",
+    "utc":  "2026-11-18T03:33:14.0975970Z",
+    "source_commit":  "f8238808d362c3bab1e69edc99f5547caa2b802f",
+    "source_snapshots":  [
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/contracts.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-green-01-source\\crates\\zen-agent-app\\src\\app\\contracts.rs",
+                                 "sha256":  "3a5adf0603b23d84554a28262e077736dee5babea45bfa76a3242841c73583cc"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/memory.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-green-01-source\\crates\\zen-agent-app\\src\\app\\services\\memory.rs",
+                                 "sha256":  "cd69657bbded3dc910fd359f007b9f2c721a80801eae1e7474912c794a8f7370"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/session.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-green-01-source\\crates\\zen-agent-app\\src\\app\\services\\session.rs",
+                                 "sha256":  "06032fb5a22d7497fae188f4f368c5b0a7acf82f60b5d9c3bbea51276221a153"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/tool/container_dispatcher/mod.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-green-01-source\\crates\\zen-agent-app\\src\\app\\services\\tool\\container_dispatcher\\mod.rs",
+                                 "sha256":  "cbc0c39298e82691332a4a24bfcae007b2859921b0f5d8fbe05826ce04695266"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/tool/container_dispatcher/outcome.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-green-01-source\\crates\\zen-agent-app\\src\\app\\services\\tool\\container_dispatcher\\outcome.rs",
+                                 "sha256":  "9452bae20b4b478a83049e199c81ea14221f8a5f54f59ccfd86f4ab900767ce7"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/tool/container_dispatcher/process.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-green-01-source\\crates\\zen-agent-app\\src\\app\\services\\tool\\container_dispatcher\\process.rs",
+                                 "sha256":  "ba5c8821aa9a5222eb8db1bc31256eb16ca15f8ccaccb3c650d43935641be0a0"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/tool/container_dispatcher/session_tools.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-green-01-source\\crates\\zen-agent-app\\src\\app\\services\\tool\\container_dispatcher\\session_tools.rs",
+                                 "sha256":  "b2f8432328349c47477011c31983603eaab4465e84c076180a544799948ff240"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/tool/container_dispatcher/special_tools.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-green-01-source\\crates\\zen-agent-app\\src\\app\\services\\tool\\container_dispatcher\\special_tools.rs",
+                                 "sha256":  "231164779a1de4a3f7ca134c323d5e78c6d72557758ac271a007fdeabf4801e4"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/memory/workflow/on_demand_recall.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-green-01-source\\crates\\zen-agent-app\\src\\memory\\workflow\\on_demand_recall.rs",
+                                 "sha256":  "5db25f1797ae7f8516b47ef8422e8cbe544a70c498b99acfaa9abb978b1f9ae5"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_model_memory_recall_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-green-01-source\\crates\\zen-agent-app\\tests\\v024_model_memory_recall_smoke.rs",
+                                 "sha256":  "362626f3789bf41834abf22c6cb6db211f908c036724bd4ece312243307311ea"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_model_memory_recall_smoke",
+                      "v024_t21_",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  63.738,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-green-01.log"
+}

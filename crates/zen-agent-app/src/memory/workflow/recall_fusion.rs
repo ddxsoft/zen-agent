@@ -19,6 +19,7 @@ pub struct RecallFusionShadowInput {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecallFusionShadowOutput {
+    pub authorization_denied: bool,
     pub candidates: Vec<RecallCandidate>,
     pub report: RecallFusionShadowReport,
     pub channel_batches: Vec<RecallChannelBatch>,
@@ -78,6 +79,10 @@ pub async fn execute_recall_fusion(
             }
         }
     );
+    let authorization_denied = [&fts, &keyword]
+        .into_iter()
+        .chain(vector.iter())
+        .any(|result| result.as_ref().err().is_some_and(is_denied));
     let mut batches = vec![
         channel_result_or_degraded(RecallChannel::Fts, fts),
         channel_result_or_degraded(RecallChannel::Keyword, keyword),
@@ -91,14 +96,31 @@ pub async fn execute_recall_fusion(
         .collect::<Vec<_>>();
     identities.sort();
     identities.dedup();
-    let (authoritative_records, authoritative_store_degraded) = tokio::time::timeout(
-        super::recall_execution::OPTIONAL_RECALL_TIMEOUT,
-        memory_store.resolve_recall_records(&query, &identities),
-    )
-    .await
-    .unwrap_or_else(|_| Err(anyhow::anyhow!("authoritative recall timed out")))
-    .map(|records| (records, false))
-    .unwrap_or_else(|_| (Vec::new(), true));
+    if authorization_denied {
+        for batch in &mut batches {
+            batch.hits.clear();
+        }
+    }
+    let resolution = if authorization_denied {
+        Ok(Vec::new())
+    } else {
+        tokio::time::timeout(
+            super::recall_execution::OPTIONAL_RECALL_TIMEOUT,
+            memory_store.resolve_recall_records(&query, &identities),
+        )
+        .await
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("authoritative recall timed out")))
+    };
+    let authorization_denied =
+        authorization_denied || resolution.as_ref().err().is_some_and(is_denied);
+    if authorization_denied {
+        for batch in &mut batches {
+            batch.hits.clear();
+        }
+    }
+    let (authoritative_records, authoritative_store_degraded) = resolution
+        .map(|records| (records, false))
+        .unwrap_or_else(|_| (Vec::new(), true));
     let mut shadow = merge_recall_fusion_shadow(RecallFusionShadowInput {
         request,
         batches,
@@ -106,6 +128,7 @@ pub async fn execute_recall_fusion(
         authoritative_store_degraded,
     });
     shadow.report.elapsed_micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+    shadow.authorization_denied = authorization_denied;
     shadow
 }
 
@@ -232,6 +255,7 @@ pub fn merge_recall_fusion_shadow(input: RecallFusionShadowInput) -> RecallFusio
         })
         .collect();
     RecallFusionShadowOutput {
+        authorization_denied: false,
         channel_batches,
         authoritative_store_degraded: input.authoritative_store_degraded,
         report: RecallFusionShadowReport {
@@ -246,6 +270,12 @@ pub fn merge_recall_fusion_shadow(input: RecallFusionShadowInput) -> RecallFusio
         },
         candidates,
     }
+}
+
+fn is_denied(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.to_string().contains(".denied") || cause.to_string().contains("scope_mismatch")
+    })
 }
 
 fn score_preference(left: &RecallChannelScore, right: &RecallChannelScore) -> std::cmp::Ordering {

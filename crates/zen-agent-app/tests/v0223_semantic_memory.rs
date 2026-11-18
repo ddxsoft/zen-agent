@@ -112,6 +112,13 @@ async fn setup() -> Result<(
         Arc::new(Controlled::new()),
     ))
 }
+async fn setup_fenced_runtime() -> Result<(tempfile::TempDir, Arc<SqliteRuntimeStateStore>, Arc<Controlled>)> {
+    let dir = tempfile::tempdir()?;
+    let store = SqliteRuntimeStateStore::connect_v0200_fenced(
+        &dir.path().join("state.sqlite"), zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?).await?;
+    Ok((dir, Arc::new(store), Arc::new(Controlled::new())))
+}
+
 fn memory(body: &str) -> MemoryRecord {
     MemoryRecord::new_workspace(
         "own".into(),
@@ -671,7 +678,7 @@ async fn product_default_reports_semantic_disabled_without_legacy_vector_ready()
 
 #[tokio::test]
 async fn product_runtime_uses_injected_index_and_one_background_builder() -> Result<()> {
-    let (dir, store, embedding) = setup().await?;
+    let (dir, store, embedding) = setup_fenced_runtime().await?;
     let mut record = memory("target");
     record.workspace_id = Some("default".into());
     store.create_memory(record).await?;
@@ -723,7 +730,7 @@ async fn product_runtime_uses_injected_index_and_one_background_builder() -> Res
 
 #[tokio::test]
 async fn product_on_demand_preserves_caller_limit_with_semantic_backend() -> Result<()> {
-    let (dir, store, embedding) = setup().await?;
+    let (dir, store, embedding) = setup_fenced_runtime().await?;
     for n in 0..6 {
         let mut record = memory(&format!("target fact {n}"));
         record.workspace_id = Some("default".into());

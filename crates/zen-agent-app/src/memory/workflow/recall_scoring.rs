@@ -40,6 +40,7 @@ pub fn plan_normalized_memory_recall(
     legacy_annotations: &[AcceptedMemoryImportance],
     policy: &RecallScoringPolicyV1,
 ) -> Result<zen_agent_domain::MemoryRecallOutcome> {
+    anyhow::ensure!(!fusion.authorization_denied, "team.retrieval.denied");
     let RecallFusionShadowOutput {
         candidates, report, ..
     } = fusion;

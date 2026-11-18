@@ -820,6 +820,75 @@ impl SessionRuntimeReader for SessionService {
 
 #[async_trait]
 impl MemorySessionReader for SessionService {
+    fn local_memory_profile_enabled(&self) -> bool {
+        self.team_store.is_none() && self.session_workspace.is_none()
+    }
+    async fn authorize_memory_session(
+        &self,
+        id: &SessionId,
+        actor: Option<&zen_agent_domain::ActorContext>,
+    ) -> Result<SessionRecord> {
+        let session = self
+            .deps
+            .sessions
+            .get_session(id)
+            .await?
+            .ok_or_else(|| anyhow!("team.retrieval.denied"))?;
+        if session.owner_id == zen_agent_domain::UserId::local_single_user() {
+            anyhow::ensure!(
+                self.local_memory_profile_enabled() && actor.is_none(),
+                "team.retrieval.denied"
+            );
+        } else {
+            let actor = actor.ok_or_else(|| anyhow!("team.retrieval.denied"))?;
+            anyhow::ensure!(
+                actor.user_id() == session.owner_id && actor.on_behalf_of().is_none(),
+                "team.retrieval.denied"
+            );
+            let store = self
+                .team_store
+                .as_ref()
+                .ok_or_else(|| anyhow!("team.retrieval.denied"))?;
+            anyhow::ensure!(
+                store
+                    .identities
+                    .get_user(&actor.user_id())
+                    .await?
+                    .is_some_and(|u| u.enabled),
+                "team.retrieval.denied"
+            );
+            let workspace = store
+                .workspaces
+                .get_workspace(
+                    &actor.user_id(),
+                    &zen_agent_domain::WorkspaceId(session.workspace_id.clone()),
+                )
+                .await?
+                .ok_or_else(|| anyhow!("team.retrieval.denied"))?;
+            anyhow::ensure!(
+                workspace.owner_id == session.owner_id
+                    && workspace.project_id == session.project_id
+                    && !workspace.archived,
+                "team.retrieval.denied"
+            );
+            if let Some(project) = session.project_id.as_ref() {
+                anyhow::ensure!(
+                    store
+                        .identities
+                        .get_project(project)
+                        .await?
+                        .is_some_and(|p| p.enabled)
+                        && store
+                            .identities
+                            .project_role(project, &actor.user_id())
+                            .await?
+                            .is_some(),
+                    "team.retrieval.denied"
+                );
+            }
+        }
+        Ok(session)
+    }
     async fn get_memory_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>> {
         self.deps.sessions.get_session(session_id).await
     }
@@ -858,10 +927,8 @@ impl ChannelSessionResolver for SessionService {
             .team_store
             .clone()
             .ok_or_else(|| anyhow!("team.channel.not_configured"))?;
-        let workspace = crate::workspace::WorkspaceService::new(
-            store,
-            self.deps.authorization_root.clone(),
-        )?;
+        let workspace =
+            crate::workspace::WorkspaceService::new(store, self.deps.authorization_root.clone())?;
         workspace.create_session(actor, None, None).await
     }
 

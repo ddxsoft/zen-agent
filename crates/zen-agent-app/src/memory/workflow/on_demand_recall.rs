@@ -17,6 +17,21 @@ pub const MAX_ON_DEMAND_QUERY_CHARS: usize = 512;
 pub const MAX_ON_DEMAND_RECALL_LIMIT: usize = 20;
 pub const MAX_ON_DEMAND_CHAR_BUDGET: usize = 8192;
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ModelMemoryRecallArgs {
+    pub query_text: String,
+    pub scopes: Vec<String>,
+    pub limit: usize,
+    #[serde(default)]
+    pub min_score: Option<u32>,
+    #[serde(default = "model_recall_budget")]
+    pub char_budget: usize,
+}
+fn model_recall_budget() -> usize {
+    4096
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryOnDemandRecallInput {
     pub workspace_id: String,
