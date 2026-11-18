@@ -1,6 +1,13 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use std::{collections::BTreeSet, sync::Arc, time::Instant};
+use std::{
+    collections::BTreeSet,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::Instant,
+};
 use time::OffsetDateTime;
 use tokio_util::sync::CancellationToken;
 use zen_agent_adapters::SqliteRuntimeStateStore;
@@ -8,14 +15,21 @@ use zen_agent_app::{SemanticMemoryIndex, SemanticRecallPolicy};
 use zen_agent_domain::*;
 use zen_agent_ports::*;
 
-struct EmbeddingFixture(EmbeddingIdentity);
+struct EmbeddingFixture {
+    identity: EmbeddingIdentity,
+    requests: Mutex<Vec<EmbeddingRequest>>,
+    healthy: AtomicBool,
+}
 #[async_trait]
 impl EmbeddingPort for EmbeddingFixture {
     fn identity(&self) -> &EmbeddingIdentity {
-        &self.0
+        &self.identity
     }
     fn is_available(&self) -> bool {
-        true
+        self.healthy.load(Ordering::SeqCst)
+    }
+    fn metered_input_token_limit(&self) -> Option<u32> {
+        Some(32)
     }
     fn chunk_passage(&self, text: &str) -> Result<Vec<EmbeddingChunk>> {
         Ok(vec![EmbeddingChunk {
@@ -30,8 +44,9 @@ impl EmbeddingPort for EmbeddingFixture {
         _: Instant,
         _: CancellationToken,
     ) -> Result<EmbeddingBatch> {
+        self.requests.lock().unwrap().push(req.clone());
         Ok(EmbeddingBatch {
-            identity: self.0.clone(),
+            identity: self.identity.clone(),
             vectors: req
                 .texts
                 .iter()
@@ -50,9 +65,10 @@ impl EmbeddingPort for EmbeddingFixture {
 struct Fixture {
     _dir: tempfile::TempDir,
     store: Arc<SqliteRuntimeStateStore>,
-    index: SemanticMemoryIndex,
+    index: Arc<SemanticMemoryIndex>,
     owners: [UserId; 3],
     records: Vec<(UserId, MemoryRecord)>,
+    embedding: Arc<EmbeddingFixture>,
 }
 async fn setup() -> Result<Fixture> {
     let dir = tempfile::tempdir()?;
@@ -63,31 +79,35 @@ async fn setup() -> Result<Fixture> {
         )
         .await?,
     );
-    let embedding = Arc::new(EmbeddingFixture(EmbeddingIdentity {
-        model_id: "scope-fixture".into(),
-        model_revision: "a".repeat(40),
-        weights_sha256: "a".repeat(64),
-        tokenizer_sha256: "b".repeat(64),
-        dimensions: 384,
-        preprocessing_revision: 1,
-        chunk_revision: 1,
-        pooling_revision: 1,
-        runtime_revision: "fixture-1".into(),
-    }));
+    let embedding = Arc::new(EmbeddingFixture {
+        identity: EmbeddingIdentity {
+            model_id: "scope-fixture".into(),
+            model_revision: "a".repeat(40),
+            weights_sha256: "a".repeat(64),
+            tokenizer_sha256: "b".repeat(64),
+            dimensions: 384,
+            preprocessing_revision: 1,
+            chunk_revision: 1,
+            pooling_revision: 1,
+            runtime_revision: "fixture-1".into(),
+        },
+        requests: Mutex::new(vec![]),
+        healthy: AtomicBool::new(true),
+    });
     let calibration = SemanticCalibration {
         identity_digest: embedding.identity().fingerprint(),
         revision: 3,
         knots: vec![(0, 0), (500_000, 0), (1_000_000, 1000)],
     };
-    let index = SemanticMemoryIndex::new(
+    let index = Arc::new(SemanticMemoryIndex::new(
         store.clone(),
         store.clone(),
-        embedding,
+        embedding.clone(),
         SemanticRecallPolicy {
             enabled: true,
             calibration,
         },
-    )?;
+    )?);
     let owners = [
         UserId::local_single_user(),
         UserId(uuid::Uuid::new_v4()),
@@ -132,12 +152,30 @@ async fn setup() -> Result<Fixture> {
             records.push((owner, stored));
         }
     }
+    let _runtime = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_database_url(
+            format!("sqlite://{}", dir.path().join("state.db").display()).replace('\\', "/"),
+        )
+        .with_sqlite_runtime_state_store((*store).clone())
+        .with_workspace_root(dir.path().join("workspace"))
+        .with_team_enforced(true)
+        .with_team_risk_policy_path(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../packaging/policies/team-risk-policy.toml"),
+        )
+        .with_semantic_memory_deps(
+            zen_agent_app::RuntimeSemanticMemoryDeps::new(index.clone(), store.clone(), 0)
+                .with_query_boundary(false, Some("local-fixture".into())),
+        )
+        .build()
+        .await?;
     Ok(Fixture {
         _dir: dir,
         store,
         index,
         owners,
         records,
+        embedding,
     })
 }
 fn query(owner: UserId, scopes: Vec<MemoryScope>) -> MemoryRecallQuery {
@@ -208,7 +246,10 @@ async fn v024_t31_owner_scope_lifecycle_matches_query() -> Result<()> {
                 assert!(delete(&f.index, &q).await.is_err());
                 let batch = f
                     .index
-                    .load_vector_recall_channel(RecallChannelRequest::for_query(q))
+                    .load_vector_recall_channel(
+                        RecallChannelRequest::for_query(q),
+                        &local_vector_query_context(),
+                    )
                     .await?;
                 assert!(batch.hits.is_empty());
                 assert!(batch.degraded_reason.is_some());
@@ -229,7 +270,10 @@ async fn v024_t31_owner_scope_lifecycle_matches_query() -> Result<()> {
                 );
             }
             assert_eq!(inspect(&f.index, &q).await?, MemoryVectorIndexState::Ready);
-            let hits = f.index.query_memory_vector_candidates(q.clone()).await?;
+            let hits = f
+                .index
+                .query_memory_vector_candidates(q.clone(), &local_vector_query_context())
+                .await?;
             assert_eq!(
                 hits.into_iter()
                     .map(|h| h.memory_id.0)
@@ -269,7 +313,13 @@ async fn v024_t31_workspace_only_is_not_empty() -> Result<()> {
         MemoryVectorIndexState::Ready,
         "an absent unrequested USER partition must not make WORKSPACE Empty"
     );
-    assert_eq!(f.index.query_memory_vector_candidates(q).await?.len(), 2);
+    assert_eq!(
+        f.index
+            .query_memory_vector_candidates(q, &local_vector_query_context())
+            .await?
+            .len(),
+        2
+    );
     Ok(())
 }
 
@@ -355,7 +405,13 @@ async fn v024_t31_delete_or_rebuild_cannot_cross_owner() -> Result<()> {
         f.store.active(&b_part).await?.unwrap().build.generation,
         b_active.build.generation
     );
-    assert_eq!(f.index.query_memory_vector_candidates(b).await?.len(), 2);
+    assert_eq!(
+        f.index
+            .query_memory_vector_candidates(b, &local_vector_query_context())
+            .await?
+            .len(),
+        2
+    );
     f.store
         .release_lease(a_lease.lease_id.as_deref().unwrap())
         .await?;
@@ -391,7 +447,7 @@ async fn v024_t31_sqlite_term_index_obeys_owner_scope() -> Result<()> {
             );
             let actual = f
                 .store
-                .query_memory_vector_candidates(q.clone())
+                .query_memory_vector_candidates(q.clone(), &local_vector_query_context())
                 .await?
                 .into_iter()
                 .map(|h| h.memory_id.0)
@@ -415,7 +471,10 @@ async fn v024_t31_sqlite_term_index_obeys_owner_scope() -> Result<()> {
     for owner in f.owners {
         let q = query(owner, vec![MemoryScope::User, MemoryScope::Workspace]);
         assert_eq!(
-            f.store.query_memory_vector_candidates(q).await?.len(),
+            f.store
+                .query_memory_vector_candidates(q, &local_vector_query_context())
+                .await?
+                .len(),
             if owner == f.owners[1] { 1 } else { 3 }
         );
     }
@@ -466,8 +525,9 @@ async fn v024_t31_team_demand_never_builds_global_partitions() -> Result<()> {
         f.owners[1],
         vec![MemoryScope::User, MemoryScope::Workspace],
     ))?;
-    let index = Arc::new(f.index);
-    let deps = zen_agent_app::RuntimeSemanticMemoryDeps::new(index, f.store.clone(), 7);
+    let index = f.index;
+    let deps = zen_agent_app::RuntimeSemanticMemoryDeps::new(index, f.store.clone(), 7)
+        .with_query_boundary(false, Some("local-fixture".into()));
     assert!(deps.request_scope(&scope)?);
     let cancel = CancellationToken::new();
     let worker = {
@@ -527,7 +587,8 @@ async fn v024_t31_actorless_team_readiness_requires_trusted_context() -> Result<
         f._dir.path().join("users"),
     )?;
     let session = workspace.create_session(&actor, None, None).await?;
-    let deps = zen_agent_app::RuntimeSemanticMemoryDeps::new(Arc::new(f.index), f.store.clone(), 0);
+    let deps = zen_agent_app::RuntimeSemanticMemoryDeps::new(f.index, f.store.clone(), 0)
+        .with_query_boundary(false, Some("local-fixture".into()));
     let app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
         .with_database_url(
             format!("sqlite://{}", f._dir.path().join("state.db").display()).replace('\\', "/"),
@@ -592,8 +653,14 @@ async fn v024_t31_session_only_has_explicit_lexical_fallback() -> Result<()> {
         inspect(&f.index, &q).await?,
         MemoryVectorIndexState::Unavailable
     );
-    let fusion =
-        zen_agent_app::execute_recall_fusion(f.store.as_ref(), Some(&f.index), q, true).await;
+    let fusion = zen_agent_app::execute_recall_fusion(
+        f.store.as_ref(),
+        Some(f.index.as_ref()),
+        q,
+        true,
+        &local_vector_query_context(),
+    )
+    .await;
     assert!(!fusion.authorization_denied);
     assert!(fusion
         .candidates
@@ -609,4 +676,16 @@ async fn v024_t31_session_only_has_explicit_lexical_fallback() -> Result<()> {
         Some(RecallChannelDegradedReason::Unsupported)
     );
     Ok(())
+}
+
+#[path = "support/v024_semantic_query.rs"]
+mod query_context;
+
+// This fixture uses the explicit local transport and its original policy.
+fn local_vector_query_context() -> zen_agent_domain::MemoryVectorQueryContext {
+    zen_agent_domain::MemoryVectorQueryContext {
+        policy: Default::default(),
+        remote: false,
+        provider_boundary_ref: None,
+    }
 }

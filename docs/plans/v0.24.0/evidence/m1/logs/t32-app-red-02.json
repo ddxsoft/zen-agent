@@ -1,0 +1,42 @@
+﻿{
+    "id":  "t32-app-red-02",
+    "utc":  "2026-11-18T10:54:45.8187287Z",
+    "source_commit":  "6be721f2cf5eb44ae5e62871bb1393040490823b",
+    "source_snapshots":  [
+                             {
+                                 "source":  "bins/zen-agent-service/tests/v024_semantic_composition_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-app-red-02-source\\bins\\zen-agent-service\\tests\\v024_semantic_composition_smoke.rs",
+                                 "sha256":  "5f78d1a095ee52063d43071aac25afce58a74ff663a56f27e9abedb396441c8e"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/support/v024_semantic_query.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-app-red-02-source\\crates\\zen-agent-app\\tests\\support\\v024_semantic_query.rs",
+                                 "sha256":  "8c8702791d9fd97d48bab4e230fbfb283fdcd4072ea9d417abeb9ff8dd380004"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_semantic_scope_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-app-red-02-source\\crates\\zen-agent-app\\tests\\v024_semantic_scope_smoke.rs",
+                                 "sha256":  "45868507afe36f142b34a1dc125c1aa4847d264be1a48b5d45a4871625192b1a"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_semantic_scope_smoke",
+                      "v024_t32_",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  32.135,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-app-red-02.log"
+}

@@ -116,7 +116,14 @@ async fn qualify_real_legacy_memory_corpus() -> Result<()> {
         q.workspace_id = case.workspace_id;
         q.limit = case.top_k;
         q.char_budget = case.char_budget;
-        let lexical = execute_recall_fusion(store.as_ref(), None, q.clone(), false).await;
+        let lexical = execute_recall_fusion(
+            store.as_ref(),
+            None,
+            q.clone(),
+            false,
+            &local_vector_query_context(),
+        )
+        .await;
         let gate =
             normalize_and_gate_recall_candidates(&lexical_normalizer, &q, lexical.candidates);
         let selected = finalize_recall_selection(
@@ -133,7 +140,14 @@ async fn qualify_real_legacy_memory_corpus() -> Result<()> {
             .iter()
             .map(|c| names[&c.identity.0].clone())
             .collect::<Vec<_>>();
-        let fused = execute_recall_fusion(store.as_ref(), Some(&index), q.clone(), true).await;
+        let fused = execute_recall_fusion(
+            store.as_ref(),
+            Some(&index),
+            q.clone(),
+            true,
+            &local_vector_query_context(),
+        )
+        .await;
         let vector = fused
             .channel_batches
             .iter()
@@ -256,7 +270,14 @@ async fn capture_real_semantic_qualification() -> Result<()> {
     let (mut lexical_ndcg, mut semantic_ndcg) = (0., 0.);
     for case in corpus.cases.iter().filter(|c| c.source_kind == "memory") {
         let q = query(&case.query);
-        let lexical = execute_recall_fusion(store.as_ref(), None, q.clone(), false).await;
+        let lexical = execute_recall_fusion(
+            store.as_ref(),
+            None,
+            q.clone(),
+            false,
+            &local_vector_query_context(),
+        )
+        .await;
         let gate =
             normalize_and_gate_recall_candidates(&lexical_normalizer, &q, lexical.candidates);
         let selected = finalize_recall_selection(
@@ -274,7 +295,14 @@ async fn capture_real_semantic_qualification() -> Result<()> {
             .map(|c| names[&c.identity.0].clone())
             .collect::<Vec<_>>();
         let t = Instant::now();
-        let fused = execute_recall_fusion(store.as_ref(), Some(&index), q.clone(), true).await;
+        let fused = execute_recall_fusion(
+            store.as_ref(),
+            Some(&index),
+            q.clone(),
+            true,
+            &local_vector_query_context(),
+        )
+        .await;
         ensure!(
             fused
                 .channel_batches
@@ -396,15 +424,21 @@ async fn qualify_real_semantic_capacity() -> Result<()> {
         );
         let rebuild_ms = rebuild.elapsed().as_millis();
         let first_query = Instant::now();
-        index.query_memory_vector_candidates(query(prompt)).await?;
+        index
+            .query_memory_vector_candidates(query(prompt), &local_vector_query_context())
+            .await?;
         let first_query_us = first_query.elapsed().as_micros() as u64;
         for _ in 0..warmup {
-            index.query_memory_vector_candidates(query(prompt)).await?;
+            index
+                .query_memory_vector_candidates(query(prompt), &local_vector_query_context())
+                .await?;
         }
         let mut times = Vec::new();
         for _ in 0..samples {
             let t = Instant::now();
-            let hits = index.query_memory_vector_candidates(query(prompt)).await?;
+            let hits = index
+                .query_memory_vector_candidates(query(prompt), &local_vector_query_context())
+                .await?;
             ensure!(
                 hits.iter()
                     .take(5)
@@ -439,7 +473,7 @@ async fn qualify_real_semantic_capacity() -> Result<()> {
             fact.content = noise.into();
             store.update_memory(fact).await?;
             assert!(index
-                .query_memory_vector_candidates(query(prompt))
+                .query_memory_vector_candidates(query(prompt), &local_vector_query_context())
                 .await
                 .is_err());
             let deleted = store
@@ -457,7 +491,7 @@ async fn qualify_real_semantic_capacity() -> Result<()> {
                 .await?;
             assert!(store.get_memory(&deleted.memory_id).await?.is_none());
             assert!(index
-                .query_memory_vector_candidates(query(prompt))
+                .query_memory_vector_candidates(query(prompt), &local_vector_query_context())
                 .await
                 .is_err());
             raw.close().await;
@@ -506,7 +540,7 @@ async fn qualify_real_semantic_capacity() -> Result<()> {
         "overflow must reject rebuild"
     );
     assert!(index
-        .query_memory_vector_candidates(query(prompt))
+        .query_memory_vector_candidates(query(prompt), &local_vector_query_context())
         .await
         .is_err());
     let overlong = "项目手册要求核对原文和索引版本。".repeat(700);
@@ -617,4 +651,13 @@ fn local_vector_scope(workspace: &str) -> zen_agent_domain::MemoryVectorIndexSco
         ],
     )
     .expect("valid local fixture scope")
+}
+
+// This fixture uses the explicit local transport and its original policy.
+fn local_vector_query_context() -> zen_agent_domain::MemoryVectorQueryContext {
+    zen_agent_domain::MemoryVectorQueryContext {
+        policy: Default::default(),
+        remote: false,
+        provider_boundary_ref: None,
+    }
 }

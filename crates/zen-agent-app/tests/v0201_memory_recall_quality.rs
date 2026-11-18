@@ -77,7 +77,14 @@ async fn real_sqlite_labeled_corpus() -> Result<()> {
             now: OffsetDateTime::UNIX_EPOCH,
         };
         let io_started = std::time::Instant::now();
-        let fusion = execute_recall_fusion(&store, None, query.clone(), false).await;
+        let fusion = execute_recall_fusion(
+            &store,
+            None,
+            query.clone(),
+            false,
+            &local_vector_query_context(),
+        )
+        .await;
         let gate = normalize_and_gate_recall_candidates(&normalizer, &query, fusion.candidates);
         let selection = finalize_recall_selection(
             gate.admitted,
@@ -209,4 +216,13 @@ fn current_promotion_binds_current_policy_and_real_sqlite_artifacts() -> Result<
         .iter()
         .all(|case| case["correct"] == true));
     Ok(())
+}
+
+// This fixture uses the explicit local transport and its original policy.
+fn local_vector_query_context() -> zen_agent_domain::MemoryVectorQueryContext {
+    zen_agent_domain::MemoryVectorQueryContext {
+        policy: Default::default(),
+        remote: false,
+        provider_boundary_ref: None,
+    }
 }

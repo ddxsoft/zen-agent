@@ -42,8 +42,12 @@ async fn raw_vector_recall_ignores_legacy_limits_and_preserves_revision() -> Res
     let request = RecallChannelRequest::for_query(raw_recall_query(1, u32::MAX));
     assert_eq!(request.hit_limit, 32);
 
-    let first = store.load_vector_recall_channel(request.clone()).await?;
-    let second = store.load_vector_recall_channel(request.clone()).await?;
+    let first = store
+        .load_vector_recall_channel(request.clone(), &local_vector_query_context())
+        .await?;
+    let second = store
+        .load_vector_recall_channel(request.clone(), &local_vector_query_context())
+        .await?;
     assert_eq!(first, second);
     assert_eq!(first.hits.len(), 32);
     assert!(first.truncated);
@@ -68,10 +72,10 @@ async fn raw_vector_recall_enforces_tenant_and_scope_isolation() -> Result<()> {
         .await?;
 
     let batch = store
-        .load_vector_recall_channel(RecallChannelRequest::for_query(raw_recall_query(
-            4,
-            u32::MAX,
-        )))
+        .load_vector_recall_channel(
+            RecallChannelRequest::for_query(raw_recall_query(4, u32::MAX)),
+            &local_vector_query_context(),
+        )
         .await?;
     assert_eq!(batch.hits.len(), 1);
     assert_eq!(batch.hits[0].identity.0, eligible.memory_id);
@@ -96,10 +100,10 @@ async fn raw_vector_recall_caps_at_128_and_reports_payload_limit() -> Result<()>
         .rebuild_committed_memory_vectors(&local_vector_scope("default"))
         .await?;
     let batch = store
-        .load_vector_recall_channel(RecallChannelRequest::for_query(raw_recall_query(
-            usize::MAX,
-            u32::MAX,
-        )))
+        .load_vector_recall_channel(
+            RecallChannelRequest::for_query(raw_recall_query(usize::MAX, u32::MAX)),
+            &local_vector_query_context(),
+        )
         .await?;
     assert_eq!(batch.hits.len(), 128);
     assert!(batch.truncated);
@@ -118,10 +122,10 @@ async fn raw_vector_recall_caps_at_128_and_reports_payload_limit() -> Result<()>
         .rebuild_committed_memory_vectors(&local_vector_scope("default"))
         .await?;
     let batch = payload_store
-        .load_vector_recall_channel(RecallChannelRequest::for_query(raw_recall_query(
-            4,
-            u32::MAX,
-        )))
+        .load_vector_recall_channel(
+            RecallChannelRequest::for_query(raw_recall_query(4, u32::MAX)),
+            &local_vector_query_context(),
+        )
         .await?;
     assert!(batch.truncated);
     assert_eq!(
@@ -158,7 +162,10 @@ async fn raw_vector_recall_exclusive_lock_is_bounded_by_adapter_timeout() -> Res
 
     let result = tokio::time::timeout(
         Duration::from_secs(3),
-        store.load_vector_recall_channel(RecallChannelRequest::for_query(raw_recall_query(4, 1))),
+        store.load_vector_recall_channel(
+            RecallChannelRequest::for_query(raw_recall_query(4, 1)),
+            &local_vector_query_context(),
+        ),
     )
     .await;
     sqlx::query("ROLLBACK").execute(&mut *lock).await?;
@@ -438,17 +445,20 @@ async fn sqlite_memory_vector_index_is_rebuildable_and_deletable_without_memory_
         MemoryVectorIndexState::Ready
     );
     let candidates = store
-        .query_memory_vector_candidates(MemoryRecallQuery {
-            owner_id: zen_agent_domain::UserId::local_single_user(),
-            workspace_id: "default".to_owned(),
-            session_id: None,
-            scopes: vec![MemoryScope::User, MemoryScope::Workspace],
-            prompt: "hybrid release concise".to_owned(),
-            limit: 8,
-            char_budget: 1024,
-            min_score: Some(1),
-            now: OffsetDateTime::UNIX_EPOCH,
-        })
+        .query_memory_vector_candidates(
+            MemoryRecallQuery {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
+                workspace_id: "default".to_owned(),
+                session_id: None,
+                scopes: vec![MemoryScope::User, MemoryScope::Workspace],
+                prompt: "hybrid release concise".to_owned(),
+                limit: 8,
+                char_budget: 1024,
+                min_score: Some(1),
+                now: OffsetDateTime::UNIX_EPOCH,
+            },
+            &local_vector_query_context(),
+        )
         .await?;
     let ids = candidates
         .iter()
@@ -2019,7 +2029,10 @@ async fn v0201_vector_coverage_global_updates_moves_and_rebuild_rollback() -> Re
     alpha_query.prompt = "alpha".into();
     alpha_query.scopes.push(MemoryScope::User);
     let batch = store
-        .load_vector_recall_channel(RecallChannelRequest::for_query(alpha_query))
+        .load_vector_recall_channel(
+            RecallChannelRequest::for_query(alpha_query),
+            &local_vector_query_context(),
+        )
         .await?;
     assert!(batch
         .hits
@@ -2091,7 +2104,10 @@ async fn v0201_vector_coverage_global_updates_moves_and_rebuild_rollback() -> Re
         MemoryVectorIndexState::Stale
     );
     assert!(store
-        .load_vector_recall_channel(RecallChannelRequest::for_query(raw_recall_query(8, 1)))
+        .load_vector_recall_channel(
+            RecallChannelRequest::for_query(raw_recall_query(8, 1)),
+            &local_vector_query_context()
+        )
         .await?
         .hits
         .is_empty());
@@ -2143,4 +2159,13 @@ fn local_vector_scope(workspace: &str) -> zen_agent_domain::MemoryVectorIndexSco
         ],
     )
     .expect("valid local fixture scope")
+}
+
+// This fixture uses the explicit local transport and its original policy.
+fn local_vector_query_context() -> zen_agent_domain::MemoryVectorQueryContext {
+    zen_agent_domain::MemoryVectorQueryContext {
+        policy: Default::default(),
+        remote: false,
+        provider_boundary_ref: None,
+    }
 }

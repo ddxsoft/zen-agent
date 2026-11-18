@@ -73,6 +73,14 @@ impl MemoryScope {
     }
 }
 
+/// Trusted per-query policy and actual provider transport, never model JSON.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryVectorQueryContext {
+    pub policy: crate::ContextBudgetPolicy,
+    pub remote: bool,
+    pub provider_boundary_ref: Option<String>,
+}
+
 /// Internal lifecycle target resolved from a trusted owner/session, never model JSON.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryVectorIndexScope {

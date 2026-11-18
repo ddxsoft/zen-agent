@@ -202,6 +202,7 @@ impl MemoryVectorIndexPort for InMemoryFakeStore {
     async fn query_memory_vector_candidates(
         &self,
         _query: MemoryRecallQuery,
+        _context: &zen_agent_domain::MemoryVectorQueryContext,
     ) -> Result<Vec<MemoryVectorCandidate>> {
         Ok(Vec::new())
     }
@@ -209,6 +210,7 @@ impl MemoryVectorIndexPort for InMemoryFakeStore {
     async fn load_vector_recall_channel(
         &self,
         request: RecallChannelRequest,
+        _context: &zen_agent_domain::MemoryVectorQueryContext,
     ) -> Result<RecallChannelBatch> {
         self.record_raw_request(RecallChannel::Vector, request.clone());
         Ok(empty_raw_batch(RecallChannel::Vector, &request))
@@ -508,7 +510,7 @@ async fn raw_recall_port_preserves_bounded_requests_for_every_channel() -> Resul
 
         let vector_port: &dyn MemoryVectorIndexPort = &store;
         let vector = vector_port
-            .load_vector_recall_channel(request.clone())
+            .load_vector_recall_channel(request.clone(), &local_vector_query_context())
             .await?;
         vector.validate_for(&request, RecallChannel::Vector)?;
     }
@@ -586,17 +588,20 @@ async fn memory_vector_index_port_is_optional_and_rebuildable() -> Result<()> {
         0
     );
     assert!(store
-        .query_memory_vector_candidates(MemoryRecallQuery {
-            owner_id: zen_agent_domain::UserId::local_single_user(),
-            workspace_id: "default".to_owned(),
-            session_id: None,
-            scopes: vec![MemoryScope::Workspace],
-            prompt: "release plan".to_owned(),
-            limit: 4,
-            char_budget: 1024,
-            min_score: Some(1),
-            now: OffsetDateTime::UNIX_EPOCH,
-        })
+        .query_memory_vector_candidates(
+            MemoryRecallQuery {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
+                workspace_id: "default".to_owned(),
+                session_id: None,
+                scopes: vec![MemoryScope::Workspace],
+                prompt: "release plan".to_owned(),
+                limit: 4,
+                char_budget: 1024,
+                min_score: Some(1),
+                now: OffsetDateTime::UNIX_EPOCH,
+            },
+            &local_vector_query_context()
+        )
         .await?
         .is_empty());
     assert_eq!(
@@ -877,4 +882,13 @@ fn local_vector_scope(workspace: &str) -> zen_agent_domain::MemoryVectorIndexSco
         ],
     )
     .expect("valid local fixture scope")
+}
+
+// This fixture uses the explicit local transport and its original policy.
+fn local_vector_query_context() -> zen_agent_domain::MemoryVectorQueryContext {
+    zen_agent_domain::MemoryVectorQueryContext {
+        policy: Default::default(),
+        remote: false,
+        provider_boundary_ref: None,
+    }
 }

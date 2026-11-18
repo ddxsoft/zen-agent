@@ -207,7 +207,8 @@ impl PromptContextService {
             }
             _ => vec![zen_agent_domain::RecallChannel::Keyword],
         };
-        let (mut gate, mut vector_gate) = self.vector_gate(&query).await;
+        let query_context = self.vector_query_context();
+        let (mut gate, mut vector_gate) = self.vector_gate(&query, &query_context).await;
         let mut vector_candidates = if gate.allowed {
             Some(
                 tokio::time::timeout(
@@ -216,7 +217,7 @@ impl PromptContextService {
                         .vector_index
                         .as_ref()
                         .expect("allowed vector gate")
-                        .query_memory_vector_candidates(candidate_query.clone()),
+                        .query_memory_vector_candidates(candidate_query.clone(), &query_context),
                 )
                 .await
                 .unwrap_or_else(|_| Err(anyhow::anyhow!("vector query timed out"))),
@@ -349,9 +350,20 @@ impl PromptContextService {
         Ok(execution)
     }
 
+    fn vector_query_context(&self) -> zen_agent_domain::MemoryVectorQueryContext {
+        self.semantic_memory
+            .as_ref()
+            .map(|deps| deps.query_context(self.context_policy.clone()))
+            .unwrap_or_else(|| zen_agent_domain::MemoryVectorQueryContext {
+                policy: self.context_policy.clone(),
+                remote: false,
+                provider_boundary_ref: None,
+            })
+    }
     async fn vector_gate(
         &self,
         query: &MemoryRecallQuery,
+        context: &zen_agent_domain::MemoryVectorQueryContext,
     ) -> (crate::HybridRecallGateDecision, MemoryVectorGateStatus) {
         use zen_agent_domain::{MemoryRecallAdapterPath, MemoryRecallDegradedReason as Reason};
         use MemoryVectorGateStatus as Status;
@@ -380,9 +392,9 @@ impl PromptContextService {
         }
         let privacy = evaluate_embedding_query_privacy(EmbeddingQueryPrivacyInput {
             query_text: query.prompt.clone(),
-            remote: self.context_policy.remote_embedding_enabled,
-            policy: self.context_policy.clone(),
-            provider_boundary_ref: None,
+            remote: context.remote,
+            policy: context.policy.clone(),
+            provider_boundary_ref: context.provider_boundary_ref.clone(),
         });
         if !privacy.allowed {
             return failed(Status::PrivacyDenied, Reason::VectorPrivacyDenied);
@@ -415,28 +427,34 @@ impl PromptContextService {
             Ok(scope) => scope,
             Err(_) => return failed(Status::IndexNotReady, Reason::VectorIndexUnavailable),
         };
-        let available = match self.deps.vector_index.as_ref() {
-            Some(index) => match tokio::time::timeout(
-                OPTIONAL_RECALL_TIMEOUT,
-                index.inspect_memory_vector_index(&index_scope),
-            )
-            .await
-            {
-                Ok(Ok(state)) => state == MemoryVectorIndexState::Ready,
-                Ok(Err(_)) => {
-                    return failed(
-                        Status::PreflightFailed(MemoryVectorPreflightFailure::IndexUnavailable),
-                        Reason::VectorIndexUnavailable,
-                    )
-                }
-                Err(_) => {
-                    return failed(
-                        Status::PreflightFailed(MemoryVectorPreflightFailure::TimedOut),
-                        Reason::VectorIndexUnavailable,
-                    )
-                }
-            },
-            None => false,
+        // The semantic query owns its one scoped precheck. Repeating inspect
+        // here would observe the same partition again before leasing it.
+        let available = if let Some(semantic) = &self.semantic_memory {
+            semantic.query_available()
+        } else {
+            match self.deps.vector_index.as_ref() {
+                Some(index) => match tokio::time::timeout(
+                    OPTIONAL_RECALL_TIMEOUT,
+                    index.inspect_memory_vector_index(&index_scope),
+                )
+                .await
+                {
+                    Ok(Ok(state)) => state == MemoryVectorIndexState::Ready,
+                    Ok(Err(_)) => {
+                        return failed(
+                            Status::PreflightFailed(MemoryVectorPreflightFailure::IndexUnavailable),
+                            Reason::VectorIndexUnavailable,
+                        )
+                    }
+                    Err(_) => {
+                        return failed(
+                            Status::PreflightFailed(MemoryVectorPreflightFailure::TimedOut),
+                            Reason::VectorIndexUnavailable,
+                        )
+                    }
+                },
+                None => false,
+            }
         };
         let gate = build_hybrid_recall_gate_decision(HybridRecallGateInput {
             policy: self.context_policy.clone(),
@@ -474,12 +492,15 @@ impl PromptContextService {
         };
         let runtime =
             resolve_recall_runtime_decision(&self.recall_rollout_policy, &query.workspace_id)?;
-        let (vector_gate_decision, mut vector_gate) = self.vector_gate(&query).await;
+        let query_context = self.vector_query_context();
+        let (vector_gate_decision, mut vector_gate) =
+            self.vector_gate(&query, &query_context).await;
         let fusion = execute_recall_fusion(
             self.deps.memories.as_ref(),
             self.deps.vector_index.as_deref(),
             query.clone(),
             vector_gate_decision.allowed,
+            &query_context,
         )
         .await;
         anyhow::ensure!(!fusion.authorization_denied, "team.retrieval.denied");
@@ -2145,6 +2166,7 @@ mod tests {
         async fn query_memory_vector_candidates(
             &self,
             _: MemoryRecallQuery,
+            _context: &zen_agent_domain::MemoryVectorQueryContext,
         ) -> Result<Vec<zen_agent_domain::MemoryVectorCandidate>> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Ok(vec![zen_agent_domain::MemoryVectorCandidate {
@@ -2157,6 +2179,7 @@ mod tests {
         async fn load_vector_recall_channel(
             &self,
             _: RecallChannelRequest,
+            _context: &zen_agent_domain::MemoryVectorQueryContext,
         ) -> Result<RecallChannelBatch> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Ok(RecallChannelBatch {
@@ -2205,6 +2228,7 @@ mod tests {
         async fn query_memory_vector_candidates(
             &self,
             _: MemoryRecallQuery,
+            _context: &zen_agent_domain::MemoryVectorQueryContext,
         ) -> Result<Vec<zen_agent_domain::MemoryVectorCandidate>> {
             if self.0 == 2 {
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
@@ -2217,6 +2241,7 @@ mod tests {
         async fn load_vector_recall_channel(
             &self,
             _: RecallChannelRequest,
+            _context: &zen_agent_domain::MemoryVectorQueryContext,
         ) -> Result<RecallChannelBatch> {
             if self.0 == 2 {
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
@@ -2249,12 +2274,14 @@ mod tests {
         async fn query_memory_vector_candidates(
             &self,
             _: MemoryRecallQuery,
+            _context: &zen_agent_domain::MemoryVectorQueryContext,
         ) -> Result<Vec<zen_agent_domain::MemoryVectorCandidate>> {
             unreachable!()
         }
         async fn load_vector_recall_channel(
             &self,
             _: RecallChannelRequest,
+            _context: &zen_agent_domain::MemoryVectorQueryContext,
         ) -> Result<RecallChannelBatch> {
             unreachable!()
         }

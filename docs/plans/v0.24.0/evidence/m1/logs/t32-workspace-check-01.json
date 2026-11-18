@@ -1,0 +1,121 @@
+﻿{
+    "id":  "t32-workspace-check-01",
+    "utc":  "2026-11-18T12:31:57.6180806Z",
+    "source_commit":  "6be721f2cf5eb44ae5e62871bb1393040490823b",
+    "source_snapshots":  [
+                             {
+                                 "source":  "bins/zen-agent-service/src/memory_retrieval.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\bins\\zen-agent-service\\src\\memory_retrieval.rs",
+                                 "sha256":  "ebd6a6ee20e08d9078e75c7531686667fa55a79ecb082432f2e1175f9ec75c49"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/tests/v024_semantic_composition_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\bins\\zen-agent-service\\tests\\v024_semantic_composition_smoke.rs",
+                                 "sha256":  "3fc2fefa247a4a1338f558274eb22e3a3ae3d8f14c4b240ca620307b52825737"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-adapters/src/sqlite/memory_store.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\crates\\zen-agent-adapters\\src\\sqlite\\memory_store.rs",
+                                 "sha256":  "796d52e7882bb26bb9a285949571dba0962ea2f1745b50fdc3bbcaed956e30ac"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-adapters/tests/sqlite_memory_runtime_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\crates\\zen-agent-adapters\\tests\\sqlite_memory_runtime_smoke.rs",
+                                 "sha256":  "1e4147dcc90c3b8b03733bd2b9c335a9e805a3e5c5be8c261ea6199ada01d411"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/prompt_context.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\crates\\zen-agent-app\\src\\app\\services\\prompt_context.rs",
+                                 "sha256":  "50f6c5050e7d82bb0f5f752d30a9bcbf35ae0a74f71ad0e9cceea336bb63fdeb"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/memory/semantic/index.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\crates\\zen-agent-app\\src\\memory\\semantic\\index.rs",
+                                 "sha256":  "e02aedb4bd08dcca0deeae4bcb48b50814a2dbab58fe1bdedac71d834c6c4130"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/memory/semantic/lifecycle.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\crates\\zen-agent-app\\src\\memory\\semantic\\lifecycle.rs",
+                                 "sha256":  "e88424db971ea0eca56d92fc4f197f184372d953789ce125257cf550edf42a57"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/memory/workflow/recall_fusion.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\crates\\zen-agent-app\\src\\memory\\workflow\\recall_fusion.rs",
+                                 "sha256":  "eef09141988b0568eabc0b2de5ae9dd727fd329ae4e065240ae26de9e09bb8f5"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/support/v0223_semantic_live.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\crates\\zen-agent-app\\tests\\support\\v0223_semantic_live.rs",
+                                 "sha256":  "65f13de52d3e792fd74b291f8f2749f2df492dd0f514e91d7bf2b4367622ca78"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/support/v024_semantic_query.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\crates\\zen-agent-app\\tests\\support\\v024_semantic_query.rs",
+                                 "sha256":  "15c1d7b8060c592b15e66aa4980b04b6531a3ea77c890bb3d6d27d0ffdd64b98"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v0192_m1_recall_characterization_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\crates\\zen-agent-app\\tests\\v0192_m1_recall_characterization_smoke.rs",
+                                 "sha256":  "8f9918767a0f6501cc8f22973f8bfd37ee960d2ecd3ee0c7710b1e3ca8cf8fe2"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v0201_memory_recall_quality.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\crates\\zen-agent-app\\tests\\v0201_memory_recall_quality.rs",
+                                 "sha256":  "b50802069650e87b7e15e38f3696ae5c077381510afacea20961bcfbc48f056a"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v0223_retrieval_eval.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\crates\\zen-agent-app\\tests\\v0223_retrieval_eval.rs",
+                                 "sha256":  "b5c6c25d299f99b8c79fcc428cfdd80a4c49a165d102d378a50cc643c9be27b8"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v0223_semantic_memory.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\crates\\zen-agent-app\\tests\\v0223_semantic_memory.rs",
+                                 "sha256":  "db052f67ff789b9c787dedab23f72c9997fd8b4eb941526b4c3c838743cff553"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_model_memory_recall_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\crates\\zen-agent-app\\tests\\v024_model_memory_recall_smoke.rs",
+                                 "sha256":  "5f34cad037a2881cf542c559613d6f46634e9a395aa723d3de3fe88f5d1d06c0"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_semantic_scope_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\crates\\zen-agent-app\\tests\\v024_semantic_scope_smoke.rs",
+                                 "sha256":  "31c8f73d2b567ce2e95c1e2967395a2354cd0d94909a5a97a187b19c798de9a4"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-domain/src/lib.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\crates\\zen-agent-domain\\src\\lib.rs",
+                                 "sha256":  "f0598b37f87a86c36ab621db490ba751080ca510538ce7e7f8144e155e16cde9"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-domain/src/memory.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\crates\\zen-agent-domain\\src\\memory.rs",
+                                 "sha256":  "37a0e7ade45c637ef05b50c054cdcef4ec9f00c70ac2c765590d02b1b0547e6c"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-ports/src/memory_store.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\crates\\zen-agent-ports\\src\\memory_store.rs",
+                                 "sha256":  "56b80975530c1a40c06358c471b73209518139eaadaa602596083c1d8d7aa5b7"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-ports/tests/memory_ports_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01-source\\crates\\zen-agent-ports\\tests\\memory_ports_smoke.rs",
+                                 "sha256":  "6ffbdbb037fe81846ee895a461da5bf246a2123002ee886eb91e470b1c8e0ac3"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "check",
+                      "--locked",
+                      "--offline",
+                      "--workspace",
+                      "--all-targets",
+                      "-j1",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  805.736,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t32-workspace-check-01.log"
+}

@@ -473,8 +473,11 @@ async fn index_cancellation_and_corruption_keep_lexical_channel_usable() -> Resu
     let task = {
         let i = index.clone();
         tokio::spawn(async move {
-            i.load_vector_recall_channel(RecallChannelRequest::for_query(query("target")))
-                .await
+            i.load_vector_recall_channel(
+                RecallChannelRequest::for_query(query("target")),
+                &local_vector_query_context(),
+            )
+            .await
         })
     };
     while embedding.calls.load(Ordering::SeqCst) == before {
@@ -499,9 +502,14 @@ async fn index_cancellation_and_corruption_keep_lexical_channel_usable() -> Resu
             .bind(blob)
             .execute(&raw)
             .await?;
-        let fusion =
-            execute_recall_fusion(store.as_ref(), Some(index.as_ref()), query("target"), true)
-                .await;
+        let fusion = execute_recall_fusion(
+            store.as_ref(),
+            Some(index.as_ref()),
+            query("target"),
+            true,
+            &local_vector_query_context(),
+        )
+        .await;
         let batch = fusion
             .channel_batches
             .iter()
@@ -556,10 +564,17 @@ async fn index_exact_scan_hits_513_and_fuses_with_authority() -> Result<()> {
         MemoryVectorIndexState::Ready
     );
     let hits = index
-        .query_memory_vector_candidates(query("target"))
+        .query_memory_vector_candidates(query("target"), &local_vector_query_context())
         .await?;
     assert_eq!(hits[0].memory_id.0.as_u128(), 513);
-    let fusion = execute_recall_fusion(store.as_ref(), Some(&index), query("target"), true).await;
+    let fusion = execute_recall_fusion(
+        store.as_ref(),
+        Some(&index),
+        query("target"),
+        true,
+        &local_vector_query_context(),
+    )
+    .await;
     let policy = semantic_scoring_policy(&calibration())?;
     let normalizer = RecallScoreNormalizer::new(policy)?;
     let gate =
@@ -593,7 +608,14 @@ async fn index_two_second_timeout_preserves_lexical_evidence() -> Result<()> {
         .await?;
     embedding.block.store(true, Ordering::SeqCst);
     let at = Instant::now();
-    let fusion = execute_recall_fusion(store.as_ref(), Some(&index), query("target"), true).await;
+    let fusion = execute_recall_fusion(
+        store.as_ref(),
+        Some(&index),
+        query("target"),
+        true,
+        &local_vector_query_context(),
+    )
+    .await;
     assert!(
         at.elapsed() >= std::time::Duration::from_millis(1900)
             && at.elapsed() < std::time::Duration::from_secs(4)
@@ -633,13 +655,13 @@ async fn index_identity_privacy_scope_and_stale_are_enforced() -> Result<()> {
         .rebuild_committed_memory_vectors(&local_vector_scope("own"))
         .await?;
     assert!(!index
-        .query_memory_vector_candidates(query("target"))
+        .query_memory_vector_candidates(query("target"), &local_vector_query_context())
         .await?
         .iter()
         .any(|h| h.memory_id == other.memory_id));
     let before = embedding.calls.load(Ordering::SeqCst);
     assert!(index
-        .query_memory_vector_candidates(query("api_key=private"))
+        .query_memory_vector_candidates(query("api_key=private"), &local_vector_query_context())
         .await
         .is_err());
     assert_eq!(embedding.calls.load(Ordering::SeqCst), before);
@@ -656,7 +678,7 @@ async fn index_identity_privacy_scope_and_stale_are_enforced() -> Result<()> {
     )?;
     assert_eq!(
         bad_index
-            .query_memory_vector_candidates(query("target"))
+            .query_memory_vector_candidates(query("target"), &local_vector_query_context())
             .await
             .unwrap_err()
             .to_string(),
@@ -672,7 +694,7 @@ async fn index_identity_privacy_scope_and_stale_are_enforced() -> Result<()> {
         MemoryVectorIndexState::Stale
     );
     assert!(index
-        .query_memory_vector_candidates(query("target"))
+        .query_memory_vector_candidates(query("target"), &local_vector_query_context())
         .await
         .is_err());
     Ok(())
@@ -713,7 +735,8 @@ async fn product_runtime_uses_injected_index_and_one_background_builder() -> Res
             calibration: calibration(),
         },
     )?);
-    let deps = zen_agent_app::RuntimeSemanticMemoryDeps::new(index.clone(), store.clone(), 9);
+    let deps = zen_agent_app::RuntimeSemanticMemoryDeps::new(index.clone(), store.clone(), 9)
+        .with_query_boundary(false, Some("local-fixture".into()));
     for _ in 0..1000 {
         assert!(deps.request_scope(&local_vector_scope("default"))?);
     }
@@ -767,7 +790,8 @@ async fn product_on_demand_preserves_caller_limit_with_semantic_backend() -> Res
             calibration: calibration(),
         },
     )?);
-    let deps = zen_agent_app::RuntimeSemanticMemoryDeps::new(index, store.clone(), 0);
+    let deps = zen_agent_app::RuntimeSemanticMemoryDeps::new(index, store.clone(), 0)
+        .with_query_boundary(false, Some("local-fixture".into()));
     let policy = ContextBudgetPolicy {
         memory_recall_limit: 1,
         ..ContextBudgetPolicy::default()
@@ -815,7 +839,8 @@ async fn product_readiness_preserves_unhealthy_shared_partition() -> Result<()> 
             calibration: calibration(),
         },
     )?);
-    let deps = zen_agent_app::RuntimeSemanticMemoryDeps::new(index, store, 0);
+    let deps = zen_agent_app::RuntimeSemanticMemoryDeps::new(index, store, 0)
+        .with_query_boundary(false, Some("local-fixture".into()));
     assert!(deps
         .ensure_partition(&SemanticPartition::parse("USER")?, CancellationToken::new())
         .await
@@ -843,7 +868,8 @@ async fn product_terminal_model_failure_invalidates_ready_projection_without_inf
     index
         .rebuild_committed_memory_vectors(&local_vector_scope("own"))
         .await?;
-    let deps = zen_agent_app::RuntimeSemanticMemoryDeps::new(index.clone(), store, 0);
+    let deps = zen_agent_app::RuntimeSemanticMemoryDeps::new(index.clone(), store, 0)
+        .with_query_boundary(false, Some("local-fixture".into()));
     assert_eq!(
         deps.snapshot(&local_vector_scope("own")).await?["state"],
         "ready"
@@ -855,7 +881,7 @@ async fn product_terminal_model_failure_invalidates_ready_projection_without_inf
         "unhealthy"
     );
     assert!(index
-        .query_memory_vector_candidates(query("target"))
+        .query_memory_vector_candidates(query("target"), &local_vector_query_context())
         .await
         .is_err());
     assert_eq!(embedding.calls.load(Ordering::SeqCst), calls);
@@ -878,7 +904,8 @@ async fn product_nonce_change_requires_expected_generation_for_every_rebuild_ent
     index
         .rebuild_committed_memory_vectors(&local_vector_scope("own"))
         .await?;
-    let deps = zen_agent_app::RuntimeSemanticMemoryDeps::new(index.clone(), store.clone(), 5);
+    let deps = zen_agent_app::RuntimeSemanticMemoryDeps::new(index.clone(), store.clone(), 5)
+        .with_query_boundary(false, Some("local-fixture".into()));
     assert_eq!(
         index
             .inspect_memory_vector_index(&local_vector_scope("own"))
@@ -924,4 +951,13 @@ fn local_vector_scope(workspace: &str) -> zen_agent_domain::MemoryVectorIndexSco
         ],
     )
     .expect("valid local fixture scope")
+}
+
+// This fixture uses the explicit local transport and its original policy.
+fn local_vector_query_context() -> zen_agent_domain::MemoryVectorQueryContext {
+    zen_agent_domain::MemoryVectorQueryContext {
+        policy: Default::default(),
+        remote: false,
+        provider_boundary_ref: None,
+    }
 }

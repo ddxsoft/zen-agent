@@ -29,6 +29,7 @@ async fn shadow_execution_is_fault_isolated_without_mutating_production() {
         recall_query(),
         true,
         production.clone(),
+        &local_vector_query_context(),
     )
     .await;
     assert_eq!(execution.production, production);
@@ -60,6 +61,7 @@ async fn shadow_execution_is_fault_isolated_without_mutating_production() {
         recall_query(),
         true,
         production.clone(),
+        &local_vector_query_context(),
     )
     .await;
     assert_eq!(execution.production, production);
@@ -73,6 +75,7 @@ async fn shadow_execution_is_fault_isolated_without_mutating_production() {
         recall_query(),
         true,
         production.clone(),
+        &local_vector_query_context(),
     )
     .await;
     assert_eq!(execution.production, production);
@@ -93,6 +96,7 @@ async fn shadow_execution_is_fault_isolated_without_mutating_production() {
         recall_query(),
         false,
         production.clone(),
+        &local_vector_query_context(),
     )
     .await;
     assert_eq!(execution.production, production);
@@ -110,6 +114,7 @@ async fn shadow_execution_characterizes_bounded_latency_without_retries() {
                 recall_query_for_raw_hits(hit_count),
                 true,
                 production_fixture(),
+                &local_vector_query_context(),
             )
             .await;
         }
@@ -123,6 +128,7 @@ async fn shadow_execution_characterizes_bounded_latency_without_retries() {
                 recall_query_for_raw_hits(hit_count),
                 true,
                 production_fixture(),
+                &local_vector_query_context(),
             )
             .await;
             elapsed.push(started.elapsed().as_micros());
@@ -212,7 +218,14 @@ fn production_recall_selects_each_identity_once() {
 #[tokio::test]
 async fn unmatched_session_memory_does_not_cross_shared_relevance_gate() -> Result<()> {
     let (store, query, _) = sqlite_unmatched_session_fixture().await?;
-    let fusion = zen_agent_app::execute_recall_fusion(&store, None, query.clone(), false).await;
+    let fusion = zen_agent_app::execute_recall_fusion(
+        &store,
+        None,
+        query.clone(),
+        false,
+        &local_vector_query_context(),
+    )
+    .await;
     let outcome = zen_agent_app::plan_normalized_memory_recall(
         &query,
         fusion,
@@ -673,6 +686,7 @@ impl MemoryVectorIndexPort for RawRecallFake {
     async fn query_memory_vector_candidates(
         &self,
         _query: MemoryRecallQuery,
+        _context: &zen_agent_domain::MemoryVectorQueryContext,
     ) -> Result<Vec<MemoryVectorCandidate>> {
         Ok(Vec::new())
     }
@@ -680,6 +694,7 @@ impl MemoryVectorIndexPort for RawRecallFake {
     async fn load_vector_recall_channel(
         &self,
         _request: RecallChannelRequest,
+        _context: &zen_agent_domain::MemoryVectorQueryContext,
     ) -> Result<RecallChannelBatch> {
         self.vector_calls.fetch_add(1, Ordering::SeqCst);
         if self.fail_vector {
@@ -724,4 +739,13 @@ fn shadow_reason_count(
         .find(|count| count.reason == reason)
         .map(|count| count.count)
         .unwrap_or_default()
+}
+
+// This fixture uses the explicit local transport and its original policy.
+fn local_vector_query_context() -> zen_agent_domain::MemoryVectorQueryContext {
+    zen_agent_domain::MemoryVectorQueryContext {
+        policy: Default::default(),
+        remote: false,
+        provider_boundary_ref: None,
+    }
 }

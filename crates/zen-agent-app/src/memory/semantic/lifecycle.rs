@@ -48,6 +48,8 @@ pub struct RuntimeSemanticMemoryDeps {
     concrete: Arc<SemanticMemoryIndex>,
     store: Arc<dyn SemanticMemoryStorePort>,
     desired_nonce: u64,
+    query_remote: Option<bool>,
+    provider_boundary_ref: Option<String>,
     pub admissions: Vec<crate::HybridRecallTriageEvidenceInput>,
 }
 impl RuntimeSemanticMemoryDeps {
@@ -66,8 +68,30 @@ impl RuntimeSemanticMemoryDeps {
             concrete: index,
             store,
             desired_nonce,
+            query_remote: None,
+            provider_boundary_ref: None,
             admissions: vec![],
         }
+    }
+    /// Trusted backend configuration; installation alone cannot assert local transport.
+    pub fn with_query_boundary(
+        mut self,
+        remote: bool,
+        provider_boundary_ref: Option<String>,
+    ) -> Self {
+        self.query_remote = Some(remote);
+        self.provider_boundary_ref = provider_boundary_ref;
+        self
+    }
+    pub fn query_context(&self, policy: ContextBudgetPolicy) -> MemoryVectorQueryContext {
+        MemoryVectorQueryContext {
+            policy,
+            remote: self.query_remote.unwrap_or(true),
+            provider_boundary_ref: self.provider_boundary_ref.clone(),
+        }
+    }
+    pub(crate) fn query_available(&self) -> bool {
+        self.concrete.is_available()
     }
     pub fn request_scope(&self, scope: &MemoryVectorIndexScope) -> Result<bool> {
         let parts = scope.partitions()?;

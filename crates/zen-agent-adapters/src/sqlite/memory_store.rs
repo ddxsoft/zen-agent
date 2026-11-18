@@ -831,10 +831,11 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
     async fn query_memory_vector_candidates(
         &self,
         query: MemoryRecallQuery,
+        context: &zen_agent_domain::MemoryVectorQueryContext,
     ) -> Result<Vec<MemoryVectorCandidate>> {
         query.validate()?;
         let batch = self
-            .load_vector_recall_channel(RecallChannelRequest::for_query(query.clone()))
+            .load_vector_recall_channel(RecallChannelRequest::for_query(query.clone()), context)
             .await?;
         Ok(batch
             .hits
@@ -870,6 +871,7 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
     async fn load_vector_recall_channel(
         &self,
         request: RecallChannelRequest,
+        _context: &zen_agent_domain::MemoryVectorQueryContext,
     ) -> Result<RecallChannelBatch> {
         request.validate()?;
         let query_terms = tokenize_recall_prompt(&request.query.prompt);

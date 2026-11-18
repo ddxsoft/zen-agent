@@ -145,10 +145,12 @@ pub trait MemoryVectorIndexPort: Send + Sync {
     async fn query_memory_vector_candidates(
         &self,
         query: MemoryRecallQuery,
+        context: &zen_agent_domain::MemoryVectorQueryContext,
     ) -> Result<Vec<MemoryVectorCandidate>>;
     async fn load_vector_recall_channel(
         &self,
         request: RecallChannelRequest,
+        context: &zen_agent_domain::MemoryVectorQueryContext,
     ) -> Result<RecallChannelBatch>;
     async fn delete_memory_vector_index(&self, scope: &MemoryVectorIndexScope) -> Result<u32>;
 }

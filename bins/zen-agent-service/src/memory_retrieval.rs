@@ -107,7 +107,11 @@ async fn load(
             calibration,
         },
     )?);
-    let mut deps = RuntimeSemanticMemoryDeps::new(index, store, settings.rebuild_nonce);
+    let mut deps = RuntimeSemanticMemoryDeps::new(index, store, settings.rebuild_nonce)
+        .with_query_boundary(
+            false,
+            Some(format!("local-onnx:{}", embedding.identity().fingerprint())),
+        );
     deps.admissions = admissions;
     Ok((deps, embedding))
 }

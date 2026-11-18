@@ -82,14 +82,30 @@ impl SemanticMemoryIndex {
     fn partitions(query: &MemoryRecallQuery) -> Result<Vec<SemanticPartition>> {
         MemoryVectorIndexScope::from_query(query)?.partitions()
     }
-    async fn precheck(&self, parts: &[SemanticPartition]) -> Result<Vec<SemanticActive>> {
-        ensure!(!parts.is_empty(), "semantic.index_scope_unsupported");
+    fn check_runtime(&self) -> Result<()> {
         ensure!(self.policy.enabled, "semantic.disabled");
         ensure!(self.is_available(), "semantic.unhealthy");
         ensure!(
             self.policy.calibration.identity_digest == self.embedding.identity().fingerprint(),
             "semantic.calibration_identity_mismatch"
         );
+        Ok(())
+    }
+    fn check_generation(&self, generation: &SemanticActive) -> Result<()> {
+        ensure!(generation.complete, "semantic.index_stale");
+        ensure!(
+            generation.build.desired_nonce == self.desired_nonce.load(Ordering::SeqCst),
+            "semantic.index_stale"
+        );
+        ensure!(
+            generation.build.identity == *self.embedding.identity(),
+            "semantic.embedding_identity_mismatch"
+        );
+        Ok(())
+    }
+    async fn precheck(&self, parts: &[SemanticPartition]) -> Result<Vec<SemanticActive>> {
+        ensure!(!parts.is_empty(), "semantic.index_scope_unsupported");
+        self.check_runtime()?;
         let mut active = Vec::new();
         let mut count = 0_u64;
         for part in parts {
@@ -98,15 +114,7 @@ impl SemanticMemoryIndex {
                 .active(part)
                 .await?
                 .ok_or_else(|| anyhow!("semantic.index_incomplete"))?;
-            ensure!(generation.complete, "semantic.index_stale");
-            ensure!(
-                generation.build.desired_nonce == self.desired_nonce.load(Ordering::SeqCst),
-                "semantic.index_stale"
-            );
-            ensure!(
-                generation.build.identity == *self.embedding.identity(),
-                "semantic.embedding_identity_mismatch"
-            );
+            self.check_generation(&generation)?;
             count += u64::from(generation.vector_count);
             active.push(generation);
         }
@@ -116,16 +124,34 @@ impl SemanticMemoryIndex {
         );
         Ok(active)
     }
-    async fn search(&self, query: &MemoryRecallQuery, limit: usize) -> Result<(Vec<Hit>, u32)> {
+    async fn search(
+        &self,
+        query: &MemoryRecallQuery,
+        limit: usize,
+        context: &MemoryVectorQueryContext,
+    ) -> Result<(Vec<Hit>, u32)> {
         query.validate()?;
         let privacy = evaluate_embedding_query_privacy(EmbeddingQueryPrivacyInput {
             query_text: query.prompt.clone(),
-            remote: false,
-            policy: ContextBudgetPolicy::default(),
-            provider_boundary_ref: None,
+            remote: context.remote,
+            policy: context.policy.clone(),
+            provider_boundary_ref: context.provider_boundary_ref.clone(),
         });
         ensure!(privacy.allowed, "semantic.query_privacy_denied");
+        let budget = self
+            .team_budget
+            .read()
+            .map_err(|_| anyhow!("team.tokens.ledger_unavailable"))?
+            .clone();
+        ensure!(
+            query.owner_id == UserId::local_single_user() || budget.is_some(),
+            "team.tokens.ledger_unavailable"
+        );
         let parts = Self::partitions(query)?;
+        self.check_runtime()?;
+        for part in &parts {
+            self.demand.request(part);
+        }
         let generations = self.precheck(&parts).await?;
         let cancel = CancellationToken::new();
         let _cancel = CancelOnDrop(cancel.clone());
@@ -139,12 +165,10 @@ impl SemanticMemoryIndex {
                 purpose: EmbeddingPurpose::Query,
                 texts: vec![privacy.sanitized_query.unwrap()],
             };
-            let budget = self
-                .team_budget
-                .read()
-                .map_err(|_| anyhow!("team.tokens.ledger_unavailable"))?
-                .clone();
-            let batch = if let Some(ledger) = budget {
+            let batch = if query.owner_id != UserId::local_single_user() {
+                let ledger = budget
+                    .as_ref()
+                    .ok_or_else(|| anyhow!("team.tokens.ledger_unavailable"))?;
                 crate::team_tokens::embed_user_request(
                     ledger.as_ref(),
                     self.embedding.as_ref(),
@@ -217,8 +241,12 @@ impl SemanticMemoryIndex {
                     "semantic.index_incomplete"
                 );
             }
-            // Check the partition watermark once more before returning evidence.
-            self.precheck(&parts).await?;
+            // Leases and every page already fence generation/source watermark.
+            // Recheck mutable runtime configuration without rescanning actives.
+            self.check_runtime()?;
+            for generation in &generations {
+                self.check_generation(generation)?;
+            }
             Ok::<_, anyhow::Error>((top, scanned))
         })
         .await
@@ -242,11 +270,11 @@ impl MemoryVectorIndexPort for SemanticMemoryIndex {
         scope: &MemoryVectorIndexScope,
     ) -> Result<MemoryVectorIndexState> {
         let parts = scope.partitions()?;
-        for part in &parts {
-            self.demand.request(part);
-        }
         if !self.policy.enabled {
             return Ok(MemoryVectorIndexState::Disabled);
+        }
+        for part in &parts {
+            self.demand.request(part);
         }
         Ok(match self.precheck(&parts).await {
             Ok(_) => MemoryVectorIndexState::Ready,
@@ -299,11 +327,13 @@ impl MemoryVectorIndexPort for SemanticMemoryIndex {
     async fn query_memory_vector_candidates(
         &self,
         query: MemoryRecallQuery,
+        context: &MemoryVectorQueryContext,
     ) -> Result<Vec<MemoryVectorCandidate>> {
         let (hits, _) = self
             .search(
                 &query,
                 RecallChannelRequest::for_query(query.clone()).hit_limit,
+                context,
             )
             .await?;
         hits.into_iter()
@@ -323,9 +353,13 @@ impl MemoryVectorIndexPort for SemanticMemoryIndex {
     async fn load_vector_recall_channel(
         &self,
         request: RecallChannelRequest,
+        context: &MemoryVectorQueryContext,
     ) -> Result<RecallChannelBatch> {
         request.validate()?;
-        match self.search(&request.query, request.hit_limit).await {
+        match self
+            .search(&request.query, request.hit_limit, context)
+            .await
+        {
             Ok((hits, scanned_count)) => Ok(RecallChannelBatch {
                 channel: RecallChannel::Vector,
                 scanned_count,
@@ -373,7 +407,10 @@ fn degraded(reason: &str) -> RecallChannelDegradedReason {
         SemanticIdentityMismatch
     } else if reason.contains("privacy") {
         SemanticPrivacyDenied
-    } else if reason.contains("capacity") || reason.contains("budget") {
+    } else if reason.contains("capacity")
+        || reason.contains("budget")
+        || reason.contains("team.tokens.")
+    {
         SemanticCapacityExceeded
     } else if reason.contains("timeout") {
         IoTimeout

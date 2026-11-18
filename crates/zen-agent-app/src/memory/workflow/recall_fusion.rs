@@ -38,8 +38,10 @@ pub async fn execute_recall_fusion_shadow(
     query: MemoryRecallQuery,
     include_vector: bool,
     production: MemoryRecallOutcome,
+    context: &zen_agent_domain::MemoryVectorQueryContext,
 ) -> RecallFusionShadowExecution {
-    let shadow = execute_recall_fusion(memory_store, vector_store, query, include_vector).await;
+    let shadow =
+        execute_recall_fusion(memory_store, vector_store, query, include_vector, context).await;
     RecallFusionShadowExecution { production, shadow }
 }
 
@@ -50,6 +52,7 @@ pub async fn execute_recall_fusion(
     vector_store: Option<&dyn MemoryVectorIndexPort>,
     query: MemoryRecallQuery,
     include_vector: bool,
+    context: &zen_agent_domain::MemoryVectorQueryContext,
 ) -> RecallFusionShadowOutput {
     let started = Instant::now();
     let request = RecallChannelRequest::for_query(query.clone());
@@ -68,7 +71,7 @@ pub async fn execute_recall_fusion(
                     Some(store) => Some(
                         bounded_channel(
                             RecallChannel::Vector,
-                            store.load_vector_recall_channel(request.clone()),
+                            store.load_vector_recall_channel(request.clone(), context),
                         )
                         .await,
                     ),

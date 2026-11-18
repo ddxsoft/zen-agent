@@ -381,7 +381,7 @@ pub use memory::{
     MemoryRecallExecutionStatus, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason,
     MemoryRecallResult, MemoryRecallScoreBreakdown, MemoryRecallStateRate,
     MemoryRecallZeroMatchBucket, MemoryRecord, MemoryRuntimeState, MemoryScope,
-    MemoryVectorCandidate, MemoryVectorIndexScope, MemoryVectorIndexState, MemoryZeroMatchBucketRate,
+    MemoryVectorCandidate, MemoryVectorIndexScope, MemoryVectorIndexState, MemoryVectorQueryContext, MemoryZeroMatchBucketRate,
     VectorCandidateReadiness,
 };
 pub use memory_recall::{

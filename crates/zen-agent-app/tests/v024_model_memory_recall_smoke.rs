@@ -197,9 +197,10 @@ async fn capture_recall_mode(
                 calibration,
             },
         )?);
-        builder = builder.with_semantic_memory_deps(zen_agent_app::RuntimeSemanticMemoryDeps::new(
-            index, store, 0,
-        ));
+        builder = builder.with_semantic_memory_deps(
+            zen_agent_app::RuntimeSemanticMemoryDeps::new(index, store, 0)
+                .with_query_boundary(false, Some("local-fixture".into())),
+        );
     }
     let app = builder.build_with_chat_model(model.clone()).await?;
     for i in 0..count {
@@ -334,7 +335,14 @@ async fn v024_t23_unicode_diagnostics_match_final_budget() -> Result<()> {
         min_score: None,
         now: time::OffsetDateTime::now_utc(),
     };
-    let fusion = zen_agent_app::execute_recall_fusion(&store, None, query.clone(), false).await;
+    let fusion = zen_agent_app::execute_recall_fusion(
+        &store,
+        None,
+        query.clone(),
+        false,
+        &local_vector_query_context(),
+    )
+    .await;
     assert_eq!(fusion.candidates.len(), 1);
     let outcome = zen_agent_app::plan_normalized_memory_recall(
         &query,
@@ -563,7 +571,14 @@ async fn v024_t21_channel_denial_prevents_authoritative_resolution() -> Result<(
         min_score: None,
         now: time::OffsetDateTime::now_utc(),
     };
-    let fusion = zen_agent_app::execute_recall_fusion(&store, None, query.clone(), false).await;
+    let fusion = zen_agent_app::execute_recall_fusion(
+        &store,
+        None,
+        query.clone(),
+        false,
+        &local_vector_query_context(),
+    )
+    .await;
     assert_eq!(
         store.resolved.load(Ordering::SeqCst),
         0,
@@ -799,4 +814,13 @@ fn v024_t21_revocation_and_denial_are_not_unavailable() -> Result<()> {
         assert!(!reason.contains("unavailable") && !reason.contains("PRIVATE_TEAM_BODY"));
         Ok(())
     })
+}
+
+// This fixture uses the explicit local transport and its original policy.
+fn local_vector_query_context() -> zen_agent_domain::MemoryVectorQueryContext {
+    zen_agent_domain::MemoryVectorQueryContext {
+        policy: Default::default(),
+        remote: false,
+        provider_boundary_ref: None,
+    }
 }

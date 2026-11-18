@@ -205,7 +205,14 @@ async fn capture_real_lexical_baseline() -> anyhow::Result<()> {
                 min_score: Some(1),
                 now: OffsetDateTime::UNIX_EPOCH,
             };
-            let fusion = execute_recall_fusion(&store, None, query.clone(), false).await;
+            let fusion = execute_recall_fusion(
+                &store,
+                None,
+                query.clone(),
+                false,
+                &local_vector_query_context(),
+            )
+            .await;
             let gate = normalize_and_gate_recall_candidates(&normalizer, &query, fusion.candidates);
             let selection = finalize_recall_selection(
                 gate.admitted,
@@ -355,4 +362,13 @@ async fn capture_real_lexical_baseline() -> anyhow::Result<()> {
         )?;
     }
     Ok(())
+}
+
+// This fixture uses the explicit local transport and its original policy.
+fn local_vector_query_context() -> zen_agent_domain::MemoryVectorQueryContext {
+    zen_agent_domain::MemoryVectorQueryContext {
+        policy: Default::default(),
+        remote: false,
+        provider_boundary_ref: None,
+    }
 }
