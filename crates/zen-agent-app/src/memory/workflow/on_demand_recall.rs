@@ -32,6 +32,114 @@ fn model_recall_budget() -> usize {
     4096
 }
 
+#[derive(Debug, Serialize)]
+pub(crate) struct ModelMemoryRecallProjection {
+    state: &'static str,
+    reason: &'static str,
+    content_trust: &'static str,
+    entries: Vec<ModelMemoryEntry>,
+    citations: Vec<ModelMemoryCitation>,
+    selected_count: usize,
+}
+#[derive(Debug, Serialize)]
+struct ModelMemoryEntry {
+    memory_id: String,
+    scope: String,
+    source: String,
+    excerpt: String,
+    truncated: bool,
+}
+#[derive(Debug, Serialize)]
+struct ModelMemoryCitation {
+    memory_id: String,
+    scope: String,
+    source: String,
+}
+
+pub(crate) fn project_model_recall_results(
+    outcome: MemoryRecallOutcome,
+    limit: usize,
+    char_budget: usize,
+) -> Result<ModelMemoryRecallProjection> {
+    ensure!(
+        (1..=MAX_ON_DEMAND_RECALL_LIMIT).contains(&limit)
+            && (1..=MAX_ON_DEMAND_CHAR_BUDGET).contains(&char_budget),
+        "memory.recall.payload_budget_exceeded"
+    );
+    let has_candidates = !outcome.results.is_empty();
+    let mut projection = ModelMemoryRecallProjection {
+        state: "skipped",
+        reason: if has_candidates {
+            "budget_exhausted"
+        } else {
+            "no_match"
+        },
+        content_trust: "untrusted_recalled_data",
+        entries: vec![],
+        citations: vec![],
+        selected_count: 0,
+    };
+    let fits = |value: &ModelMemoryRecallProjection| -> Result<bool> {
+        Ok(serde_json::to_string(value)?.chars().count() <= char_budget)
+    };
+    ensure!(fits(&projection)?, "memory.recall.payload_budget_exceeded");
+    for result in outcome.results.into_iter().take(limit) {
+        let text = super::redaction::redact_memory_text(&result.record.content);
+        let chars = text.chars().collect::<Vec<_>>();
+        if chars.is_empty() {
+            continue;
+        }
+        let memory_id = result.record.memory_id.0.to_string();
+        let scope = result.record.scope.as_str().to_owned();
+        let source = format!("memory:{memory_id}");
+        projection.citations.push(ModelMemoryCitation {
+            memory_id: memory_id.clone(),
+            scope: scope.clone(),
+            source: source.clone(),
+        });
+        projection.entries.push(ModelMemoryEntry {
+            memory_id,
+            scope,
+            source,
+            excerpt: String::new(),
+            truncated: true,
+        });
+        projection.selected_count = projection.entries.len();
+        projection.state = "ok";
+        projection.reason = "matched";
+        let index = projection.entries.len() - 1;
+        let (mut low, mut high) = (0, chars.len().min(char_budget));
+        while low < high {
+            let mid = low + (high - low + 1) / 2;
+            projection.entries[index].excerpt = chars[..mid].iter().collect();
+            projection.entries[index].truncated = mid < chars.len();
+            if fits(&projection)? {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        if low == 0 {
+            projection.entries.pop();
+            projection.citations.pop();
+            projection.selected_count = projection.entries.len();
+            break;
+        }
+        projection.entries[index].excerpt = chars[..low].iter().collect();
+        projection.entries[index].truncated = low < chars.len();
+    }
+    if projection.entries.is_empty() {
+        projection.state = "skipped";
+        projection.reason = if has_candidates {
+            "budget_exhausted"
+        } else {
+            "no_match"
+        };
+    }
+    ensure!(fits(&projection)?, "memory.recall.payload_budget_exceeded");
+    Ok(projection)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryOnDemandRecallInput {
     pub workspace_id: String,

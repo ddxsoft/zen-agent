@@ -25,9 +25,17 @@ impl ToolService {
                     .await
                 {
                     Ok(outcome) => {
-                        crate::memory::workflow::on_demand_recall::project_on_demand_recall_results(
-                            outcome, limit, budget,
-                        )
+                        let projected =
+                            crate::memory::workflow::on_demand_recall::project_model_recall_results(
+                                outcome, limit, budget,
+                            );
+                        return match projected.and_then(|p| Ok(serde_json::to_string(&p)?)) {
+                            Ok(json) => ToolExecutionResult::succeeded(json),
+                            Err(_) => ToolExecutionResult::failed_with_evidence(
+                                "memory.recall.payload_budget_exceeded",
+                                r#"{"state":"failed","reason":"memory.recall.payload_budget_exceeded"}"#,
+                            ),
+                        };
                     }
                     Err(error) => {
                         let denied = error.chain().any(|cause| {

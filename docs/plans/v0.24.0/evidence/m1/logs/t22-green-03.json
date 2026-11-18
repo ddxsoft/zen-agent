@@ -1,0 +1,42 @@
+﻿{
+    "id":  "t22-green-03",
+    "utc":  "2026-11-18T05:29:48.4466183Z",
+    "source_commit":  "9c11ffbf7a56eef44026d41497d06f4d3e973073",
+    "source_snapshots":  [
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/tool/container_dispatcher/special_tools.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t22-green-03-source\\crates\\zen-agent-app\\src\\app\\services\\tool\\container_dispatcher\\special_tools.rs",
+                                 "sha256":  "8731c742ab47347c44d578b6546516193b2ad0cd8a9cf541044a9a37125ded0b"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/memory/workflow/on_demand_recall.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t22-green-03-source\\crates\\zen-agent-app\\src\\memory\\workflow\\on_demand_recall.rs",
+                                 "sha256":  "070530e69d3ee07825b3e4465e1ceb43a592b9c3241bf29b924d88f2e2348188"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_model_memory_recall_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t22-green-03-source\\crates\\zen-agent-app\\tests\\v024_model_memory_recall_smoke.rs",
+                                 "sha256":  "974b30f0c7085e05b9d3a9845489b412260c2343b105af4d924f9c30ac9673bc"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_model_memory_recall_smoke",
+                      "v024_t22_",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  25.595,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t22-green-03.log"
+}

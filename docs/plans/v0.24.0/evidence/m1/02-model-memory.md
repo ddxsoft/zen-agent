@@ -37,3 +37,21 @@ T2.1 起点 `f8238808d362c3bab1e69edc99f5547caa2b802f`，master 主工作区、�
 `t21-drills-final-01`：新记忆目标 **4 PASS**，既有 `team_approval_authorization` **1 PASS**；后者覆盖 Once/恢复期间 owner、项目成员资格、禁用用户的当前授权检查。最终相关最新结果为 **82个集成用例 + 12个库用例通过**。这些为应用/SQLite与授权链证据，不声称真实Docker/远程模型验证。
 
 按上述当前策略裁定与证据，T2.1 完成。M1工作包2/16，父任务0/5；T1.2质量验收仍未完成，下一包T2.2。
+
+## T2.2：独立模型摘录与完整载荷预算
+
+`t22-red-01`：3 tests，operator保持型断言通过；两个真实失败分别是Tool缺少授权正文、char_budget=1仍返回282字符成功载荷。
+
+模型入口改用私有 `project_model_recall_results`，直接消费T2.1授权结果。entry包含memory_id/scope/source、脱敏excerpt与截断标志；citation仅对应已返回正文，通用 `MemoryRecallCitationPayload` 不增加正文字段。模型内容标记为 `untrusted_recalled_data`，没有将记忆提升为指令或拼入operator摘要。operator DTO和投影函数保持独立。
+
+预算按完整序列化成功JSON的Unicode字符计数，包括引用、来源、转义字符和元数据。以实际序列化测量选择UTF-8安全的正文前缀，最多caller limit条；最小信封放不下时返回Tool失败，固定原因 `memory.recall.payload_budget_exceeded`，事件输出和错误均无record正文且至多512字节。未知/非法参数继续沿明确拒绝/验证错误路径返回，未增加任意长错误诊断。
+
+`t22-green-01`：正文与operator通过，小预算正确拒绝，但fixture误把审批续接的明确错误当异常；`green-02` 进一步发现fixture用了小写failed，真实协议为FAILED。两次未计完整GREEN；`green-03` **3 PASS**，已改用领域枚举，错误必须有真实失败事件且原因/长度受限。
+
+实际输入为zxqvbn→模型工具查询P314→真实Once审批：初次所有模型消息无nonce；批准后Tool自身有ALLOWED314159BODY/匹配引用，password样本被脱敏，恶意文字保留为工具数据。记录末次4条实际请求消息、Tool466字符。没有把M0“第二System可能另有正文”改写为最终模型不可见，也不依赖System正文通过Tool断言。
+
+Unicode配方覆盖1/64/256/512/4096/8192预算、6条候选、中文/emoji/反斜杠/引号；成功时provider实际Tool文本必须等于被测事件载荷，完整字符数不超过budget，entry/citation一一对应、条目数不超过5。失败时检查固定、无正文的错误。
+
+`t22-regression-01`：新目标7 PASS、memory_context44 PASS，共51 PASS / 0 FAIL。`t22-lib-memory-01`：12 PASS / 0 FAIL、253 filtered；未声称全库通过。作者自审核对授权后脱敏、引用与正文对应、完整序列化预算、固定无正文错误及operator不变，diff检查通过；无新公共测试API、无弱化断言。
+
+T2.2完成，M1工作包3/16、父任务0/5；T1.2质量证据仍未验证。下一包T2.3处理统一最终选择；当前早期归一化/importance预算行为不能冒称已经完成该包。
