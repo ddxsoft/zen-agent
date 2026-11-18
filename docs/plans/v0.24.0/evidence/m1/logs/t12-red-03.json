@@ -1,0 +1,33 @@
+﻿{
+    "id":  "t12-red-03",
+    "utc":  "2026-11-18T02:39:07.5559742Z",
+    "source_commit":  "7441e7da4aa57df4fe1e1eb8dcda6ce964ab0858",
+    "source_snapshots":  [
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_frontier_fact_retention_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t12-red-03-source\\crates\\zen-agent-app\\tests\\v024_frontier_fact_retention_smoke.rs",
+                                 "sha256":  "a145af15b1befbd19365fbb10fd5acb00ad68c66f78e07339322110f084d6f57"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "--no-fail-fast",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_frontier_fact_retention_smoke",
+                      "v024_t12_",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  2.272,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t12-red-03.log"
+}

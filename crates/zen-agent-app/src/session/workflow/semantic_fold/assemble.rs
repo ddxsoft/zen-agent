@@ -99,18 +99,70 @@ pub fn assemble_semantic_candidate(
         ));
     }
 
+    // A generated citation marker is not a replacement for its grounded body.
+    // Reuse the validated deterministic delta, with its original keys/ranges;
+    // the existing base is still merged by fold. These seeds are projections,
+    // not newly trusted user instructions or newly shareable semantic input.
+    let summary_facts = &deterministic.projection_payload.summary;
+    let mut retained = [
+        (FrontierFactSection::Goal, &summary_facts.goal),
+        (FrontierFactSection::Constraints, &summary_facts.constraints),
+        (FrontierFactSection::Decisions, &summary_facts.decisions),
+        (
+            FrontierFactSection::CompletedWork,
+            &summary_facts.completed_work,
+        ),
+        (
+            FrontierFactSection::RemainingWork,
+            &summary_facts.remaining_work,
+        ),
+        (
+            FrontierFactSection::MaterialToolOutcomes,
+            &summary_facts.material_tool_outcomes,
+        ),
+        (
+            FrontierFactSection::ErrorsAndRisks,
+            &summary_facts.errors_and_risks,
+        ),
+        (
+            FrontierFactSection::DurableReferences,
+            &summary_facts.durable_references,
+        ),
+    ]
+    .into_iter()
+    .flat_map(|(section, facts)| {
+        facts.iter().filter_map(move |fact| {
+            (fact.source_range.start >= rebuild.selected_range.start
+                && fact.source_range.end <= rebuild.selected_range.end)
+                .then(|| FrontierFactSeed {
+                    section,
+                    stable_key: fact.stable_key.clone(),
+                    value: fact.value.clone(),
+                    source_range: fact.source_range,
+                    source_kind: if fact.stable_key.starts_with("shareable.") {
+                        FrontierFactSourceKind::RuntimeEventProjection
+                    } else if section == FrontierFactSection::MaterialToolOutcomes {
+                        FrontierFactSourceKind::MaterialToolOutcome
+                    } else {
+                        FrontierFactSourceKind::LegacyProjection
+                    },
+                })
+        })
+    })
+    .collect::<Vec<_>>();
+    retained.push(FrontierFactSeed {
+        section: FrontierFactSection::DurableReferences,
+        stable_key: "semantic_fold_summary.v1".into(),
+        value: summary,
+        source_range: rebuild.selected_range,
+        source_kind: FrontierFactSourceKind::AssistantMessage,
+    });
     let fold = match fold_frontier_summary(FrontierFoldInput {
         base_identity: rebuild.base.clone(),
         base: rebuild.projection.clone(),
         selected_range: rebuild.selected_range,
         selected_event_count: rebuild.selected_event_count,
-        facts: vec![FrontierFactSeed {
-            section: FrontierFactSection::DurableReferences,
-            stable_key: "semantic_fold_summary.v1".into(),
-            value: summary,
-            source_range: rebuild.selected_range,
-            source_kind: FrontierFactSourceKind::AssistantMessage,
-        }],
+        facts: retained,
         policy: rebuild.frontier_policy,
     }) {
         Ok(fold) => fold,

@@ -22,12 +22,14 @@ const RECENT: &str = "FINAL_RECENT_PROTECTED";
 #[derive(Clone, Default)]
 struct CaptureModel {
     requests: Arc<Mutex<Vec<Value>>>,
+    raw_requests: Arc<Mutex<Vec<ChatCompletionRequest>>>,
     seed_sent: Arc<AtomicBool>,
 }
 
 #[async_trait]
 impl ChatModelPort for CaptureModel {
     async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        self.raw_requests.lock().unwrap().push(request.clone());
         let seed = request
             .messages
             .iter()
@@ -63,6 +65,363 @@ impl ChatModelPort for CaptureModel {
             tool_calls_unsupported_reason: None,
         }
     }
+}
+
+fn in_runtime<F: std::future::Future<Output = Result<()>>>(
+    body: impl FnOnce() -> F + Send + 'static,
+) -> Result<()> {
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || -> Result<()> {
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .thread_stack_size(16 * 1024 * 1024)
+                .build()?
+                .block_on(Box::pin(body()))
+        })?
+        .join()
+        .expect("matrix observer panicked")
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Mode {
+    Default,
+    Bounded,
+    Legacy,
+    Shadow,
+}
+
+async fn build_scene(
+    dir: &std::path::Path,
+    store: SqliteRuntimeStateStore,
+    model: CaptureModel,
+    mode: Mode,
+    max: Option<u32>,
+) -> Result<zen_agent_app::ZenAgentApp> {
+    use zen_agent_domain::{ContextReductionPolicy, FrontierRuntimeMode};
+    let mut reduction = ContextReductionPolicy::default();
+    if matches!(mode, Mode::Legacy | Mode::Shadow) {
+        reduction.global_context_planner_enabled = matches!(mode, Mode::Shadow);
+        reduction.global_context_planner_shadow_enabled = matches!(mode, Mode::Shadow);
+        reduction.composable_reduction_pipeline_enabled = false;
+    }
+    let mut builder = RuntimeBuilder::sqlite_defaults()
+        .with_database_url(
+            format!("sqlite://{}", dir.join("state.db").display()).replace('\\', "/"),
+        )
+        .with_sqlite_runtime_state_store(store)
+        .with_workspace_root(dir.join("workspace"))
+        .with_context_budget_policy(ContextBudgetPolicy {
+            max_context_units: max,
+            ..Default::default()
+        })
+        .with_context_reduction_policy(reduction);
+    if !matches!(mode, Mode::Default) {
+        builder = builder.with_frontier_release_default(match mode {
+            Mode::Bounded => FrontierRuntimeMode::Bounded,
+            Mode::Legacy => FrontierRuntimeMode::Legacy,
+            Mode::Shadow => FrontierRuntimeMode::Shadow,
+            Mode::Default => unreachable!(),
+        });
+    }
+    builder.build_with_chat_model(model).await
+}
+
+fn assert_retention(model: &CaptureModel, before: usize, state: &str, history: &str) {
+    let requests = model.requests.lock().unwrap();
+    if state == "COMPLETED" {
+        assert!(
+            requests.len() > before,
+            "success must have a fresh provider request"
+        );
+        let text = requests.last().unwrap().to_string();
+        for marker in [RULE, "workspace/a", "禁止网络", FACT, RECENT] {
+            assert!(text.contains(marker), "completed request lost {marker}");
+        }
+    } else {
+        assert_eq!(
+            requests.len(),
+            before,
+            "rejected input must not reach the provider"
+        );
+        assert!(
+            history.contains("final_guard_blocked") || history.contains("context_exhausted"),
+            "rejection must have an explicit final guard reason: {state}"
+        );
+    }
+    assert!(
+        history.contains(RULE) && history.contains(FACT),
+        "original history survives all modes"
+    );
+}
+
+#[test]
+fn v024_t12_mode_pressure_restart_matrix() -> Result<()> {
+    in_runtime(|| async {
+        for mode in [Mode::Default, Mode::Bounded, Mode::Legacy, Mode::Shadow] {
+            for max in [None, Some(6000)] {
+                let dir = tempfile::tempdir()?;
+                let store = SqliteRuntimeStateStore::connect_v0200_fenced(
+                    &dir.path().join("state.db"),
+                    ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+                )
+                .await?;
+                let model = CaptureModel::default();
+                let app = build_scene(dir.path(), store.clone(), model.clone(), mode, max).await?;
+                let session = app.session().start_session().await?;
+                let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
+                for input in [
+                    format!("只改 workspace/a，禁止网络。{RULE}"),
+                    "SEED_TOOL_P314".into(),
+                ] {
+                    let result = app
+                        .session()
+                        .submit_prompt(session.session_id.clone(), input)
+                        .await?;
+                    assert_eq!(result.task_lifecycle_state, "COMPLETED");
+                }
+                assert!(
+                    store.get_latest_session_projection(&sid).await?.is_none(),
+                    "short prefix is below threshold"
+                );
+                let initial = model.requests.lock().unwrap().last().unwrap().to_string();
+                assert!(initial.contains(RULE) && initial.contains(FACT));
+                for i in 0..12 {
+                    let input = format!(
+                        "noise-{i}: {}",
+                        "unrelated filler ".repeat(if max.is_some() { 128 } else { 512 })
+                    );
+                    match app
+                        .session()
+                        .submit_prompt(session.session_id.clone(), input)
+                        .await
+                    {
+                        Ok(r) if r.task_lifecycle_state == "COMPLETED" => {}
+                        _ => break,
+                    }
+                }
+                let before = model.requests.lock().unwrap().len();
+                let state = app
+                    .session()
+                    .submit_prompt(
+                        session.session_id.clone(),
+                        format!("{RECENT}: 请回答 P314 的值及原约束。"),
+                    )
+                    .await
+                    .map(|r| r.task_lifecycle_state)
+                    .unwrap_or_else(|e| format!("ERROR:{e}"));
+                let events = app
+                    .session()
+                    .list_runtime_events_after(session.session_id.clone(), 0)
+                    .await?;
+                let history = events
+                    .iter()
+                    .map(|e| e.payload_json.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                println!("matrix mode={mode:?} max={max:?} final={state}");
+                assert_retention(&model, before, &state, &history);
+                if matches!(mode, Mode::Default | Mode::Bounded) {
+                    assert_eq!(
+                        state, "COMPLETED",
+                        "supported deterministic pressure path must complete"
+                    );
+                    assert!(
+                        store.get_latest_session_projection(&sid).await?.is_some(),
+                        "pressure crosses threshold"
+                    );
+                } else {
+                    assert!(
+                        store
+                            .get_latest_session_projection(&sid)
+                            .await?
+                            .is_none_or(|p| p.compression_reason != "deterministic_frontier_v1"),
+                        "legacy/shadow must not commit Frontier"
+                    );
+                }
+                // Every actual provider request has a preceding allowed final guard.
+                let guards = events
+                    .iter()
+                    .filter(|e| e.event_kind == "ContextFinalGuardEvaluated")
+                    .map(|e| {
+                        serde_json::from_str::<zen_agent_domain::ContextFinalGuardEvaluatedPayload>(
+                            &e.payload_json,
+                        )
+                    })
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                let allowed = guards
+                    .iter()
+                    .filter(|g| g.provider_call_allowed)
+                    .collect::<Vec<_>>();
+                let raw = model.raw_requests.lock().unwrap();
+                assert_eq!(allowed.len(), raw.len());
+                for (request, guard) in raw.iter().zip(allowed) {
+                    // Production provider envelopes use 128 protocol units;
+                    // bounded diagnostics may omit this optional field.
+                    let overhead = 128;
+                    let estimate =
+                        zen_agent_app::estimate_request_units_for_test(request, overhead)
+                            .total_input_units;
+                    assert_eq!(estimate, guard.estimated_input_units);
+                    assert!(
+                        estimate <= guard.hard_input_limit_units,
+                        "actual provider request exceeds hard limit"
+                    );
+                    assert_eq!(guard.state, "safe");
+                }
+                drop(raw);
+                drop(app);
+                drop(store);
+                let reopened_store = SqliteRuntimeStateStore::connect_v0200_fenced(
+                    &dir.path().join("state.db"),
+                    ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+                )
+                .await?;
+                let reopened_model = CaptureModel::default();
+                let reopened = build_scene(
+                    dir.path(),
+                    reopened_store,
+                    reopened_model.clone(),
+                    mode,
+                    max,
+                )
+                .await?;
+                let state = reopened
+                    .session()
+                    .submit_prompt(
+                        session.session_id.clone(),
+                        format!("{RECENT}: 重开后请回答 P314 及原约束。"),
+                    )
+                    .await
+                    .map(|r| r.task_lifecycle_state)
+                    .unwrap_or_else(|e| format!("ERROR:{e}"));
+                let events = reopened
+                    .session()
+                    .list_runtime_events_after(session.session_id, 0)
+                    .await?;
+                let history = events
+                    .iter()
+                    .map(|e| e.payload_json.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                println!("matrix mode={mode:?} max={max:?} restart={state}");
+                assert_retention(&reopened_model, 0, &state, &history);
+                if matches!(mode, Mode::Default | Mode::Bounded) {
+                    assert_eq!(state, "COMPLETED");
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+#[path = "support/v0192_m5_semantic.rs"]
+mod semantic_support;
+
+#[test]
+fn v024_t12_semantic_success_keeps_grounded_fact_body() -> Result<()> {
+    let (deterministic, rebuild, facts) = semantic_support::fixture()?;
+    let input = zen_agent_app::extract_semantic_render_input_for_test(
+        rebuild.selected_range,
+        &facts,
+        &zen_agent_domain::SemanticFoldPolicy::v0192_canary(),
+    )
+    .expect("safe fixture input");
+    let result = zen_agent_app::assemble_semantic_candidate_for_test(
+        &rebuild,
+        deterministic,
+        &input,
+        zen_agent_domain::SemanticRenderOutput {
+            schema_revision: 1,
+            summary: "accepted [fact:shareable.goal.primary]".into(),
+        },
+    )?;
+    let zen_agent_app::SemanticCandidateAssemblyForTest::Accepted(candidate) = result else {
+        panic!("safe bounded semantic summary should be accepted")
+    };
+    assert!(
+        candidate.encoded_projection.contains("deliver the canary"),
+        "a citation marker cannot replace grounded fact text"
+    );
+    Ok(())
+}
+
+#[test]
+fn v024_t12_store_or_semantic_failure_preserves_truth() -> Result<()> {
+    in_runtime(|| async {
+        use zen_agent_adapters::SqliteFrontierFaultPoint;
+        let dir = tempfile::tempdir()?;
+        let store = SqliteRuntimeStateStore::connect_v0200_fenced(
+            &dir.path().join("state.db"),
+            ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+        )
+        .await?;
+        let model = CaptureModel::default();
+        let app = build_scene(
+            dir.path(),
+            store.clone(),
+            model.clone(),
+            Mode::Bounded,
+            Some(6000),
+        )
+        .await?;
+        let session = app.session().start_session().await?;
+        let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
+        store.set_frontier_fault_for_test(SqliteFrontierFaultPoint::AfterCheckpointInsert);
+        for input in [
+            format!("只改 workspace/a，禁止网络。{RULE}"),
+            "SEED_TOOL_P314".into(),
+        ]
+        .into_iter()
+        .chain((0..12).map(|i| format!("noise-{i}: {}", "unrelated filler ".repeat(128))))
+        {
+            match app
+                .session()
+                .submit_prompt(session.session_id.clone(), input)
+                .await
+            {
+                Ok(r) if r.task_lifecycle_state == "COMPLETED" => {}
+                _ => break,
+            }
+        }
+        assert!(
+            store.get_latest_session_projection(&sid).await?.is_none(),
+            "failed transaction must roll back projection"
+        );
+        assert!(
+            store
+                .get_latest_compaction_checkpoint(&sid)
+                .await?
+                .is_none(),
+            "failed transaction must roll back checkpoint"
+        );
+        assert!(
+            store.get_frontier_store_breaker(&sid).await?.is_some(),
+            "fault must reach the real store"
+        );
+        let before = model.requests.lock().unwrap().len();
+        let state = app
+            .session()
+            .submit_prompt(
+                session.session_id.clone(),
+                format!("{RECENT}: 故障后回答 P314 及原约束。"),
+            )
+            .await
+            .map(|r| r.task_lifecycle_state)
+            .unwrap_or_else(|e| format!("ERROR:{e}"));
+        let events = app
+            .session()
+            .list_runtime_events_after(session.session_id, 0)
+            .await?;
+        let history = events
+            .iter()
+            .map(|e| e.payload_json.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_retention(&model, before, &state, &history);
+        store.set_frontier_fault_for_test(SqliteFrontierFaultPoint::None);
+        Ok(())
+    })
 }
 
 #[test]

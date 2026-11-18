@@ -1,0 +1,45 @@
+﻿{
+    "id":  "t12-green-01",
+    "utc":  "2026-11-18T02:41:10.8545939Z",
+    "source_commit":  "7441e7da4aa57df4fe1e1eb8dcda6ce964ab0858",
+    "source_snapshots":  [
+                             {
+                                 "source":  "crates/zen-agent-app/src/session/workflow/semantic_fold/assemble.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t12-green-01-source\\crates\\zen-agent-app\\src\\session\\workflow\\semantic_fold\\assemble.rs",
+                                 "sha256":  "55404a613daa12c032783baa0a45cbc909c53927512b6ef844db523dc156ca97"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_frontier_fact_retention_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t12-green-01-source\\crates\\zen-agent-app\\tests\\v024_frontier_fact_retention_smoke.rs",
+                                 "sha256":  "140fa9992423ad6e5db3781dfd427a1649eabd2ffcff0d0a6a4df69aa1647793"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "--no-fail-fast",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_frontier_fact_retention_smoke",
+                      "--test",
+                      "bounded_frontier_workflow_smoke",
+                      "--test",
+                      "compression_recovery_smoke",
+                      "--test",
+                      "final_context_guard_smoke",
+                      "--test",
+                      "v0192_m5_semantic_fault_safety_smoke",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  160.466,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t12-green-01.log"
+}
