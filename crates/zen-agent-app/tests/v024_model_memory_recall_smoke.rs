@@ -10,6 +10,95 @@ use zen_agent_app::{MemoryOnDemandRecallInput, RuntimeBuilder};
 use zen_agent_domain::*;
 use zen_agent_ports::{ChatModelPort, TeamIdentityStorePort};
 
+#[test]
+fn v024_t21_approval_wait_does_not_return_deleted_memory() -> Result<()> {
+    run(|| async {
+        let dir = tempfile::tempdir()?;
+        let configured = dir.path().join("state.db");
+        let store = SqliteRuntimeStateStore::connect_v0200_fenced(
+            &configured,
+            ApprovalTtlPolicy::new(600, 28800, 86400)?,
+        )
+        .await?;
+        let model = RecallModel {
+            calls: Arc::new(AtomicUsize::new(0)),
+            requests: Arc::new(Mutex::new(Vec::new())),
+            args: json!({"query_text":"P314","scopes":["USER"],"limit":5,"char_budget":4096}),
+        };
+        let app = RuntimeBuilder::sqlite_defaults()
+            .with_database_url(format!("sqlite://{}", configured.display()).replace('\\', "/"))
+            .with_sqlite_runtime_state_store(store)
+            .with_workspace_root(dir.path().join("workspace"))
+            .build_with_chat_model(model.clone())
+            .await?;
+        let memory = app
+            .memory()
+            .remember_user_memory("P314".into(), "P314 WAITING_PRIVATE_NONCE".into())
+            .await?;
+        let session = app.session().start_session().await?;
+        let reply = app
+            .session()
+            .submit_prompt(session.session_id, "zxqvbn".into())
+            .await?;
+        assert_eq!(reply.task_lifecycle_state, "WAITING_APPROVAL");
+        let approval = reply
+            .approval_request_id
+            .expect("actual read Once approval");
+        assert!(model
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .flat_map(|r| &r.messages)
+            .all(|m| !m.content.contains("WAITING_PRIVATE_NONCE")));
+        let layout = zen_agent_adapters::migrate_approval_authority_v0200(&configured).await?;
+        let raw = sqlx::SqlitePool::connect(
+            &format!("sqlite://{}", layout.database_path.display()).replace('\\', "/"),
+        )
+        .await?;
+        let deleted = sqlx::query("DELETE FROM memories WHERE memory_id=?")
+            .bind(memory.memory_id)
+            .execute(&raw)
+            .await?;
+        assert_eq!(
+            deleted.rows_affected(),
+            1,
+            "delete the exact authorized candidate while waiting"
+        );
+        raw.close().await;
+        let response = app
+            .task()
+            .respond_approval(
+                approval,
+                "approve".into(),
+                "synthetic deletion drill".into(),
+            )
+            .await?;
+        assert_eq!(response.task_lifecycle_state, "COMPLETED");
+        let requests = model.requests.lock().unwrap();
+        let tools = requests
+            .iter()
+            .flat_map(|r| &r.messages)
+            .filter(|m| m.role == ModelMessageRole::Tool)
+            .collect::<Vec<_>>();
+        assert!(
+            !tools.is_empty(),
+            "observe actual tool continuation after deletion"
+        );
+        for tool in tools {
+            let result: Value = serde_json::from_str(&tool.content)?;
+            assert!(result["citations"].as_array().unwrap().is_empty());
+            assert_ne!(result["reason"], "store_unavailable");
+            assert_ne!(result["reason"], "service_unavailable");
+        }
+        assert!(requests
+            .iter()
+            .flat_map(|r| &r.messages)
+            .all(|m| !m.content.contains("WAITING_PRIVATE_NONCE")));
+        Ok(())
+    })
+}
+
 struct DeniedChannelStore {
     resolved: AtomicUsize,
 }

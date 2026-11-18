@@ -26,4 +26,14 @@ T2.1 起点 `f8238808d362c3bab1e69edc99f5547caa2b802f`，master 主工作区、�
 
 `t21-lib-memory-01`：相关 memory 库测试 **12 PASS / 0 FAIL / 0 ignored**，另253项不匹配本次filter，未声称全库测试通过。最终验证为80个集成用例加12个库用例通过。按用户要求完成作者自审，无子代理；检查私有上下文、读取前后授权、明确拒绝和普通IO降级，未新增公开测试业务API。
 
-父任务 T2 与 M1 均未验收；T2.1 完整 Team 审批等待期撤权/删除组合仍待补，暂不勾整包完成。T2.2 正文/总载荷 Unicode 预算与 T2.3 仅一次最终选择尚未实施。
+父任务 T2 与 M1 均未验收；T2.2 正文/总载荷 Unicode 预算与 T2.3 仅一次最终选择尚未实施。
+
+## 审批演练补齐与策略裁定
+
+`t21-approval-drill-01` 为 fixture 枚举编译错误；`t21-approval-drill-02` 的 Team 读取 Once override 被现有配置校验拒绝（policy.override_invalid），不能计作进入过审批。源码 `toml_risk_policy.rs` 固定 ReadWorkspace=allow，且禁止该 override；注册目录将 memory.recall_on_demand 归为 ReadWorkspace。因此 Team 记忆读取的“等待 Once 审批”状态在当前基线不存在。本包不重定义全局审批协议：该特定状态标为 N/A，沿现有 Team 入口/读取撤权和通用 Once 审批授权链验证。
+
+`t21-approval-drill-03` 使用实际个人读取审批：先到 WAITING_APPROVAL，删除确切 memory_id（断言受影响1行），再批准。Tool 真实续接完成、引用为空、原因不是 store/service unavailable；所有捕获的模型消息不含已删除正文 nonce。没有扩大权限或跳过审批。
+
+`t21-drills-final-01`：新记忆目标 **4 PASS**，既有 `team_approval_authorization` **1 PASS**；后者覆盖 Once/恢复期间 owner、项目成员资格、禁用用户的当前授权检查。最终相关最新结果为 **82个集成用例 + 12个库用例通过**。这些为应用/SQLite与授权链证据，不声称真实Docker/远程模型验证。
+
+按上述当前策略裁定与证据，T2.1 完成。M1工作包2/16，父任务0/5；T1.2质量验收仍未完成，下一包T2.2。

@@ -1,0 +1,32 @@
+﻿{
+    "id":  "t21-approval-drill-03",
+    "utc":  "2026-11-18T05:16:55.0720707Z",
+    "source_commit":  "eb36e55be288181e4b329385a027171742e88156",
+    "source_snapshots":  [
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_model_memory_recall_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-approval-drill-03-source\\crates\\zen-agent-app\\tests\\v024_model_memory_recall_smoke.rs",
+                                 "sha256":  "907080220233e36ff405ba2ebae8527f90c737162f2deb8919d2ce95d5bea60b"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_model_memory_recall_smoke",
+                      "v024_t21_approval_wait",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  10.428,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t21-approval-drill-03.log"
+}
