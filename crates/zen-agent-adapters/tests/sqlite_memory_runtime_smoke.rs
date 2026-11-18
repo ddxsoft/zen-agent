@@ -739,7 +739,7 @@ async fn sqlite_maintenance_scheduler_requeues_incomplete_fts_backfill() -> Resu
     sqlx::query("DELETE FROM memory_fts")
         .execute(&sqlx::SqlitePool::connect(&db_url).await?)
         .await?;
-    store
+    let job = store
         .create_maintenance_job(MaintenanceJobRecord::pending(
             "memory_fts.backfill".to_owned(),
             r#"{"batch_size":1}"#.to_owned(),
@@ -747,9 +747,13 @@ async fn sqlite_maintenance_scheduler_requeues_incomplete_fts_backfill() -> Resu
         ))
         .await?;
 
-    store
+    let successful = store
         .run_due_maintenance_jobs_once(OffsetDateTime::UNIX_EPOCH)
         .await?;
+    assert_eq!(successful, 0, "an incomplete index is not a successful job");
+    let segment = store.get_maintenance_job(&job.maintenance_job_id).await?.unwrap();
+    assert_eq!(segment.lifecycle_state.as_str(), "CONTINUED");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(segment.output_json.as_deref().unwrap())?["ready"], false);
 
     let runnable = store
         .list_runnable_maintenance_jobs(OffsetDateTime::UNIX_EPOCH, 10)

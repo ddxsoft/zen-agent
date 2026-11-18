@@ -2132,12 +2132,23 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             started_at TEXT,
-            finished_at TEXT
+            finished_at TEXT,
+            claimed_by TEXT,
+            lease_expires_at TEXT,
+            fencing_token INTEGER NOT NULL DEFAULT 0
         );
         "#,
     )
     .execute(pool)
     .await?;
+
+    // Each additive step is restartable after an interrupted development-baseline
+    // upgrade. The store is not exposed until all fields/indexes are installed.
+    ensure_column(pool, "maintenance_jobs", "claimed_by", "TEXT").await?;
+    ensure_column(pool, "maintenance_jobs", "lease_expires_at", "TEXT").await?;
+    ensure_column(pool, "maintenance_jobs", "fencing_token", "INTEGER NOT NULL DEFAULT 0").await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_maintenance_jobs_due ON maintenance_jobs(lifecycle_state, due_at, maintenance_job_id)").execute(pool).await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_maintenance_jobs_type_state ON maintenance_jobs(job_type, lifecycle_state)").execute(pool).await?;
 
     sqlx::query(
         r#"

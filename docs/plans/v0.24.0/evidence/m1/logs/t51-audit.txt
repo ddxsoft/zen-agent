@@ -1,0 +1,1 @@
+﻿Audit PASS records=7 snapshots=53; production/domain/Port inputs unchanged after first GREEN. append-only R05 bindings=2; all prior test/helper bytes unchanged, new case separately PASS. Final commands match current source. Core logical tests=10 PASS, no ignored/full regression/push.

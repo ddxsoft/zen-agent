@@ -1,0 +1,67 @@
+﻿{
+    "id":  "t51-domain-core01",
+    "utc":  "2026-11-18T23:11:26.6531123Z",
+    "source_commit":  "00b38dbff4c547ce52765bae434724298f0c8fc3",
+    "source_snapshots":  [
+                             {
+                                 "source":  "crates/zen-agent-adapters/src/sqlite/maintenance_job_store.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t51-domain-core01-source\\crates\\zen-agent-adapters\\src\\sqlite\\maintenance_job_store.rs",
+                                 "sha256":  "60447919cc9d48a2fa2047addac0758be7363f83de5c497833ff45c1333ea18c"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-adapters/src/sqlite/mod.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t51-domain-core01-source\\crates\\zen-agent-adapters\\src\\sqlite\\mod.rs",
+                                 "sha256":  "151e23442fdeafb4ac184a190c0d04741deccb449f4db43b19f57333c06cd331"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-adapters/src/sqlite/schema.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t51-domain-core01-source\\crates\\zen-agent-adapters\\src\\sqlite\\schema.rs",
+                                 "sha256":  "8500b57e8c5375932e62157cd77b2ef84879cec75075cf4c74f412fb42dbf028"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-adapters/tests/v024_maintenance_store_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t51-domain-core01-source\\crates\\zen-agent-adapters\\tests\\v024_maintenance_store_smoke.rs",
+                                 "sha256":  "8707f1604120137286527bf0f50699689141255a3c80be6a6aa941a7220ba150"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-domain/src/lib.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t51-domain-core01-source\\crates\\zen-agent-domain\\src\\lib.rs",
+                                 "sha256":  "a61c7935f5f7d1152a403ce71362387b7178e4e7578bd487fa91dccba42ff786"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-domain/src/maintenance_job.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t51-domain-core01-source\\crates\\zen-agent-domain\\src\\maintenance_job.rs",
+                                 "sha256":  "b7916e239c633022b4a0c36e087157c8f1c4c4ac5e20158b34ff0dfa451509a5"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-domain/tests/v024_maintenance_domain_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t51-domain-core01-source\\crates\\zen-agent-domain\\tests\\v024_maintenance_domain_smoke.rs",
+                                 "sha256":  "3d944fdbf57f78188c7f5e6b5263e39da315cdf4cd3ce1513bad01f3d1f09649"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-ports/src/maintenance_job_store.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t51-domain-core01-source\\crates\\zen-agent-ports\\src\\maintenance_job_store.rs",
+                                 "sha256":  "adc9d57789701c0a9536ca90a134e89e937ea30a17dd0b3fbd0de58471389d45"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-domain",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_maintenance_domain_smoke",
+                      "v024_t51_",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  75.509,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t51-domain-core01.log"
+}

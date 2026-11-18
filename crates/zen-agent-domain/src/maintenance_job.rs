@@ -11,6 +11,9 @@ pub enum MaintenanceJobLifecycleState {
     Running,
     Succeeded,
     Failed,
+    /// This segment finished, but the complete operation is not ready yet.
+    Continued,
+    RecoveryRequired,
 }
 
 impl MaintenanceJobLifecycleState {
@@ -20,6 +23,8 @@ impl MaintenanceJobLifecycleState {
             Self::Running => "RUNNING",
             Self::Succeeded => "SUCCEEDED",
             Self::Failed => "FAILED",
+            Self::Continued => "CONTINUED",
+            Self::RecoveryRequired => "RECOVERY_REQUIRED",
         }
     }
 
@@ -29,8 +34,56 @@ impl MaintenanceJobLifecycleState {
             (Self::Pending, Self::Running)
                 | (Self::Running, Self::Succeeded)
                 | (Self::Running, Self::Failed)
+                | (Self::Running, Self::Pending)
+                | (Self::Running, Self::Continued)
+                | (Self::Running, Self::RecoveryRequired)
         )
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MaintenanceClaim {
+    pub job: MaintenanceJobRecord,
+    pub holder_id: String,
+    pub fencing_token: u64,
+    pub lease_expires_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MaintenanceSuccess {
+    pub output_json: String,
+    pub continuation: Option<MaintenanceJobRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MaintenanceFailureCode {
+    InvalidInput,
+    Unsupported,
+    RetryableDependency,
+    OutcomeUnknown,
+}
+impl MaintenanceFailureCode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::InvalidInput => "INVALID_INPUT",
+            Self::Unsupported => "UNSUPPORTED",
+            Self::RetryableDependency => "RETRYABLE_DEPENDENCY",
+            Self::OutcomeUnknown => "OUTCOME_UNKNOWN",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MaintenanceFailure {
+    pub code: MaintenanceFailureCode,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MaintenanceRecoverySummary {
+    pub requeued_count: u32,
+    pub recovery_required_count: u32,
+    pub failed_count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

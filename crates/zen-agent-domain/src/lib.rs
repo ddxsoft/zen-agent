@@ -329,7 +329,11 @@ pub use llm::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
     ModelMessage, ModelMessageRole, ModelToolCall,
 };
-pub use maintenance_job::{MaintenanceJobId, MaintenanceJobLifecycleState, MaintenanceJobRecord};
+pub use maintenance_job::{
+    MaintenanceClaim, MaintenanceFailure, MaintenanceFailureCode, MaintenanceJobId,
+    MaintenanceJobLifecycleState, MaintenanceJobRecord, MaintenanceRecoverySummary,
+    MaintenanceSuccess,
+};
 pub use managed_runtime::{
     evaluate_runtime_source_policy, DependencyManagerKind, DependencyPreparationCommandPreview,
     DependencyPreparationDeclaration, DependencyPreparationProposal,
