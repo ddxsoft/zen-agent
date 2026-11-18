@@ -29,7 +29,6 @@ impl PreparedSemanticMemory {
     pub fn start(&self) -> Option<Arc<SemanticMemorySupervisor>> {
         let deps = self.deps.clone()?;
         let embedding = self.embedding.clone()?;
-        deps.request_workspace(&zen_agent_app::build_bootstrap_workspace().0);
         let cancel = CancellationToken::new();
         let task_cancel = cancel.clone();
         let task = tokio::spawn(async move { deps.run(task_cancel).await });

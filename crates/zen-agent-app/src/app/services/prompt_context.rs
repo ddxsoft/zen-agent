@@ -411,10 +411,14 @@ impl PromptContextService {
                 )
             }
         };
+        let index_scope = match zen_agent_domain::MemoryVectorIndexScope::from_query(query) {
+            Ok(scope) => scope,
+            Err(_) => return failed(Status::IndexNotReady, Reason::VectorIndexUnavailable),
+        };
         let available = match self.deps.vector_index.as_ref() {
             Some(index) => match tokio::time::timeout(
                 OPTIONAL_RECALL_TIMEOUT,
-                index.inspect_memory_vector_index(&query.workspace_id),
+                index.inspect_memory_vector_index(&index_scope),
             )
             .await
             {
@@ -2128,11 +2132,14 @@ mod tests {
     impl zen_agent_ports::MemoryVectorIndexPort for CountingReadyVector {
         async fn inspect_memory_vector_index(
             &self,
-            _: &str,
+            _: &zen_agent_domain::MemoryVectorIndexScope,
         ) -> Result<zen_agent_domain::MemoryVectorIndexState> {
             Ok(zen_agent_domain::MemoryVectorIndexState::Ready)
         }
-        async fn rebuild_committed_memory_vectors(&self, _: &str) -> Result<u32> {
+        async fn rebuild_committed_memory_vectors(
+            &self,
+            _: &zen_agent_domain::MemoryVectorIndexScope,
+        ) -> Result<u32> {
             unreachable!()
         }
         async fn query_memory_vector_candidates(
@@ -2172,7 +2179,10 @@ mod tests {
                 degraded_reason: None,
             })
         }
-        async fn delete_memory_vector_index(&self, _: &str) -> Result<u32> {
+        async fn delete_memory_vector_index(
+            &self,
+            _: &zen_agent_domain::MemoryVectorIndexScope,
+        ) -> Result<u32> {
             unreachable!()
         }
     }
@@ -2182,11 +2192,14 @@ mod tests {
     impl zen_agent_ports::MemoryVectorIndexPort for FetchFaultVector {
         async fn inspect_memory_vector_index(
             &self,
-            _: &str,
+            _: &zen_agent_domain::MemoryVectorIndexScope,
         ) -> Result<zen_agent_domain::MemoryVectorIndexState> {
             Ok(zen_agent_domain::MemoryVectorIndexState::Ready)
         }
-        async fn rebuild_committed_memory_vectors(&self, _: &str) -> Result<u32> {
+        async fn rebuild_committed_memory_vectors(
+            &self,
+            _: &zen_agent_domain::MemoryVectorIndexScope,
+        ) -> Result<u32> {
             unreachable!()
         }
         async fn query_memory_vector_candidates(
@@ -2210,7 +2223,10 @@ mod tests {
             }
             anyhow::bail!("vector fetch unavailable")
         }
-        async fn delete_memory_vector_index(&self, _: &str) -> Result<u32> {
+        async fn delete_memory_vector_index(
+            &self,
+            _: &zen_agent_domain::MemoryVectorIndexScope,
+        ) -> Result<u32> {
             unreachable!()
         }
     }
@@ -2220,11 +2236,14 @@ mod tests {
     impl zen_agent_ports::MemoryVectorIndexPort for FailedVector {
         async fn inspect_memory_vector_index(
             &self,
-            _: &str,
+            _: &zen_agent_domain::MemoryVectorIndexScope,
         ) -> Result<zen_agent_domain::MemoryVectorIndexState> {
             anyhow::bail!("index unavailable")
         }
-        async fn rebuild_committed_memory_vectors(&self, _: &str) -> Result<u32> {
+        async fn rebuild_committed_memory_vectors(
+            &self,
+            _: &zen_agent_domain::MemoryVectorIndexScope,
+        ) -> Result<u32> {
             unreachable!()
         }
         async fn query_memory_vector_candidates(
@@ -2239,7 +2258,10 @@ mod tests {
         ) -> Result<RecallChannelBatch> {
             unreachable!()
         }
-        async fn delete_memory_vector_index(&self, _: &str) -> Result<u32> {
+        async fn delete_memory_vector_index(
+            &self,
+            _: &zen_agent_domain::MemoryVectorIndexScope,
+        ) -> Result<u32> {
             unreachable!()
         }
     }

@@ -33,7 +33,12 @@ async fn raw_vector_recall_ignores_legacy_limits_and_preserves_revision() -> Res
             ))
             .await?;
     }
-    assert_eq!(store.rebuild_committed_memory_vectors("default").await?, 40);
+    assert_eq!(
+        store
+            .rebuild_committed_memory_vectors(&local_vector_scope("default"))
+            .await?,
+        40
+    );
     let request = RecallChannelRequest::for_query(raw_recall_query(1, u32::MAX));
     assert_eq!(request.hit_limit, 32);
 
@@ -58,7 +63,9 @@ async fn raw_vector_recall_enforces_tenant_and_scope_isolation() -> Result<()> {
     let ineligible = make_workspace_memory("other", "signal", "signal");
     store.create_memory(eligible.clone()).await?;
     store.create_memory(ineligible.clone()).await?;
-    store.rebuild_committed_memory_vectors("default").await?;
+    store
+        .rebuild_committed_memory_vectors(&local_vector_scope("default"))
+        .await?;
 
     let batch = store
         .load_vector_recall_channel(RecallChannelRequest::for_query(raw_recall_query(
@@ -85,7 +92,9 @@ async fn raw_vector_recall_caps_at_128_and_reports_payload_limit() -> Result<()>
             ))
             .await?;
     }
-    store.rebuild_committed_memory_vectors("default").await?;
+    store
+        .rebuild_committed_memory_vectors(&local_vector_scope("default"))
+        .await?;
     let batch = store
         .load_vector_recall_channel(RecallChannelRequest::for_query(raw_recall_query(
             usize::MAX,
@@ -106,7 +115,7 @@ async fn raw_vector_recall_caps_at_128_and_reports_payload_limit() -> Result<()>
         ))
         .await?;
     payload_store
-        .rebuild_committed_memory_vectors("default")
+        .rebuild_committed_memory_vectors(&local_vector_scope("default"))
         .await?;
     let batch = payload_store
         .load_vector_recall_channel(RecallChannelRequest::for_query(raw_recall_query(
@@ -129,7 +138,9 @@ async fn raw_vector_recall_exclusive_lock_is_bounded_by_adapter_timeout() -> Res
     store
         .create_memory(make_workspace_memory("default", "signal", "signal"))
         .await?;
-    store.rebuild_committed_memory_vectors("default").await?;
+    store
+        .rebuild_committed_memory_vectors(&local_vector_scope("default"))
+        .await?;
     let lock_pool = sqlx::SqlitePool::connect(&db_url).await?;
     let mut lock = lock_pool.acquire().await?;
     sqlx::query("BEGIN EXCLUSIVE").execute(&mut *lock).await?;
@@ -387,7 +398,9 @@ async fn sqlite_memory_vector_index_is_rebuildable_and_deletable_without_memory_
     let db_url = temp_sqlite_database_url("memory-vector-index");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     assert_eq!(
-        store.inspect_memory_vector_index("default").await?,
+        store
+            .inspect_memory_vector_index(&local_vector_scope("default"))
+            .await?,
         MemoryVectorIndexState::Empty
     );
 
@@ -412,9 +425,16 @@ async fn sqlite_memory_vector_index_is_rebuildable_and_deletable_without_memory_
         ))
         .await?;
 
-    assert_eq!(store.rebuild_committed_memory_vectors("default").await?, 2);
     assert_eq!(
-        store.inspect_memory_vector_index("default").await?,
+        store
+            .rebuild_committed_memory_vectors(&local_vector_scope("default"))
+            .await?,
+        2
+    );
+    assert_eq!(
+        store
+            .inspect_memory_vector_index(&local_vector_scope("default"))
+            .await?,
         MemoryVectorIndexState::Ready
     );
     let candidates = store
@@ -437,9 +457,16 @@ async fn sqlite_memory_vector_index_is_rebuildable_and_deletable_without_memory_
     assert!(ids.contains(&workspace.memory_id));
     assert!(ids.contains(&user.memory_id));
 
-    assert_eq!(store.delete_memory_vector_index("default").await?, 2);
     assert_eq!(
-        store.inspect_memory_vector_index("default").await?,
+        store
+            .delete_memory_vector_index(&local_vector_scope("default"))
+            .await?,
+        2
+    );
+    assert_eq!(
+        store
+            .inspect_memory_vector_index(&local_vector_scope("default"))
+            .await?,
         MemoryVectorIndexState::Stale
     );
     assert!(store.get_memory(&workspace.memory_id).await?.is_some());
@@ -1910,16 +1937,22 @@ async fn v0201_vector_update_invalidates_ready_index() -> Result<()> {
     let mut record = store
         .create_memory(make_workspace_memory("default", "alpha", "alpha"))
         .await?;
-    store.rebuild_committed_memory_vectors("default").await?;
+    store
+        .rebuild_committed_memory_vectors(&local_vector_scope("default"))
+        .await?;
     assert_eq!(
-        store.inspect_memory_vector_index("default").await?,
+        store
+            .inspect_memory_vector_index(&local_vector_scope("default"))
+            .await?,
         MemoryVectorIndexState::Ready
     );
     record.title = "beta".into();
     record.content = "beta".into();
     store.update_memory(record).await?;
     assert_eq!(
-        store.inspect_memory_vector_index("default").await?,
+        store
+            .inspect_memory_vector_index(&local_vector_scope("default"))
+            .await?,
         MemoryVectorIndexState::Stale
     );
     Ok(())
@@ -1976,8 +2009,12 @@ async fn v0201_vector_coverage_global_updates_moves_and_rebuild_rollback() -> Re
     let mut b = store
         .create_memory(make_workspace_memory("other", "alpha", "alpha"))
         .await?;
-    store.rebuild_committed_memory_vectors("default").await?;
-    store.rebuild_committed_memory_vectors("other").await?;
+    store
+        .rebuild_committed_memory_vectors(&local_vector_scope("default"))
+        .await?;
+    store
+        .rebuild_committed_memory_vectors(&local_vector_scope("other"))
+        .await?;
     let mut alpha_query = raw_recall_query(8, 1);
     alpha_query.prompt = "alpha".into();
     alpha_query.scopes.push(MemoryScope::User);
@@ -1992,19 +2029,27 @@ async fn v0201_vector_coverage_global_updates_moves_and_rebuild_rollback() -> Re
     store.update_memory(user).await?;
     for workspace in ["default", "other"] {
         assert_eq!(
-            store.inspect_memory_vector_index(workspace).await?,
+            store
+                .inspect_memory_vector_index(&local_vector_scope(workspace))
+                .await?,
             MemoryVectorIndexState::Stale
         );
     }
-    store.rebuild_committed_memory_vectors("default").await?;
+    store
+        .rebuild_committed_memory_vectors(&local_vector_scope("default"))
+        .await?;
     assert_eq!(
-        store.inspect_memory_vector_index("default").await?,
+        store
+            .inspect_memory_vector_index(&local_vector_scope("default"))
+            .await?,
         MemoryVectorIndexState::Ready
     );
     a.workspace_id = Some("other".into());
     store.update_memory(a).await?;
     assert_eq!(
-        store.inspect_memory_vector_index("other").await?,
+        store
+            .inspect_memory_vector_index(&local_vector_scope("other"))
+            .await?,
         MemoryVectorIndexState::Stale
     );
     b.content = "beta".into();
@@ -2017,26 +2062,32 @@ async fn v0201_vector_coverage_global_updates_moves_and_rebuild_rollback() -> Re
     .fetch_one(&pool)
     .await?;
     assert!(store
-        .rebuild_committed_memory_vectors("other")
+        .rebuild_committed_memory_vectors(&local_vector_scope("other"))
         .await
         .is_err());
     assert_eq!(sqlx::query_scalar::<_, i64>("SELECT rebuild_revision FROM memory_vector_index_metadata WHERE partition_key = 'USER'").fetch_one(&pool).await?, revision);
     sqlx::query("DROP TRIGGER reject_vector")
         .execute(&pool)
         .await?;
-    store.rebuild_committed_memory_vectors("other").await?;
+    store
+        .rebuild_committed_memory_vectors(&local_vector_scope("other"))
+        .await?;
     store
         .create_memory(make_workspace_memory("default", "beta", "beta"))
         .await?;
     assert_eq!(
-        store.inspect_memory_vector_index("default").await?,
+        store
+            .inspect_memory_vector_index(&local_vector_scope("default"))
+            .await?,
         MemoryVectorIndexState::Stale
     );
     sqlx::query("UPDATE memory_vector_index SET source_digest = NULL")
         .execute(&pool)
         .await?;
     assert_eq!(
-        store.inspect_memory_vector_index("other").await?,
+        store
+            .inspect_memory_vector_index(&local_vector_scope("other"))
+            .await?,
         MemoryVectorIndexState::Stale
     );
     assert!(store
@@ -2079,4 +2130,17 @@ async fn v0201_partial_fts_coverage_keeps_keyword_and_does_not_backfill() -> Res
         0
     );
     Ok(())
+}
+
+// These fixtures intentionally exercise the explicit personal/local namespace.
+fn local_vector_scope(workspace: &str) -> zen_agent_domain::MemoryVectorIndexScope {
+    zen_agent_domain::MemoryVectorIndexScope::new(
+        zen_agent_domain::UserId::local_single_user(),
+        workspace.into(),
+        vec![
+            zen_agent_domain::MemoryScope::User,
+            zen_agent_domain::MemoryScope::Workspace,
+        ],
+    )
+    .expect("valid local fixture scope")
 }

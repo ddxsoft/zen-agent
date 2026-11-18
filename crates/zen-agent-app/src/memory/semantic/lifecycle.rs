@@ -15,16 +15,16 @@ pub struct SemanticDemand {
     notify: tokio::sync::Notify,
 }
 impl SemanticDemand {
-    pub fn request(&self, workspace: &str) -> bool {
-        let Ok(part) = SemanticPartition::workspace(workspace) else {
+    pub fn request(&self, part: &SemanticPartition) -> bool {
+        if part.validate().is_err() {
             return false;
-        };
+        }
         let mut state = self.state.lock().unwrap();
         if state.0.len() >= 256 && !state.0.contains(&part.key) {
             return false;
         }
         state.0.insert(part.key.clone());
-        state.1.insert(part.key);
+        state.1.insert(part.key.clone());
         self.notify.notify_one();
         true
     }
@@ -69,8 +69,13 @@ impl RuntimeSemanticMemoryDeps {
             admissions: vec![],
         }
     }
-    pub fn request_workspace(&self, workspace: &str) -> bool {
-        self.concrete.demand().request(workspace)
+    pub fn request_scope(&self, scope: &MemoryVectorIndexScope) -> Result<bool> {
+        let parts = scope.partitions()?;
+        let mut accepted = !parts.is_empty();
+        for part in parts {
+            accepted &= self.concrete.demand().request(&part);
+        }
+        Ok(accepted)
     }
     pub async fn ensure_partition(
         &self,
@@ -97,18 +102,12 @@ impl RuntimeSemanticMemoryDeps {
         while self.store.recover_staging().await? == 500 {
             ensure!(!cancel.is_cancelled(), "semantic.cancelled");
         }
-        let user = SemanticPartition::parse("USER")?;
         let demand = self.concrete.demand();
         let mut tick = tokio::time::interval(Duration::from_secs(60));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             if cancel.is_cancelled() {
                 break;
-            }
-            if let Err(error) = self.ensure_partition(&user, cancel.child_token()).await {
-                if !cancel.is_cancelled() {
-                    tracing::warn!(reason_code="semantic.user_rebuild_degraded",reason=%safe_reason(&error.to_string()));
-                }
             }
             for _ in 0..256 {
                 let Some(part) = demand.take() else {
@@ -128,14 +127,17 @@ impl RuntimeSemanticMemoryDeps {
         }
         Ok(())
     }
-    pub async fn snapshot(&self, workspace: &str) -> Result<serde_json::Value> {
+    pub async fn snapshot(&self, scope: &MemoryVectorIndexScope) -> Result<serde_json::Value> {
         let expected = &self.concrete.calibration().identity_digest;
         let mut partitions = Vec::new();
         let mut state = "ready";
-        for part in [
-            SemanticPartition::parse("USER")?,
-            SemanticPartition::workspace(workspace)?,
-        ] {
+        let parts = scope.partitions()?;
+        if parts.is_empty() {
+            return Ok(
+                serde_json::json!({"state":"unavailable","reason_code":"semantic.index_scope_unsupported","partitions":[],"side_effects":"none"}),
+            );
+        }
+        for part in parts {
             let active = self.store.active(&part).await?;
             let progress = self.builder.status(&part);
             let phase = if !self.concrete.is_available() {

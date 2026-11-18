@@ -16,9 +16,9 @@ use zen_agent_domain::{
     MemoryImportanceTag, MemoryRecallAdapterPath, MemoryRecallDiagnostics, MemoryRecallOutcome,
     MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecallScoreBreakdown,
     MemoryRecallZeroMatchBucket, MemoryRecord, MemoryScope, MemoryVectorCandidate,
-    MemoryVectorIndexState, RecallChannel, RecallChannelBatch, RecallChannelDegradedReason,
-    RecallChannelHit, RecallChannelRequest, RecallChannelScore, SessionId, TaskId,
-    RAW_RECALL_IDENTITY_LIMIT_MAX,
+    MemoryVectorIndexScope, MemoryVectorIndexState, RecallChannel, RecallChannelBatch,
+    RecallChannelDegradedReason, RecallChannelHit, RecallChannelRequest, RecallChannelScore,
+    SessionId, TaskId, RAW_RECALL_IDENTITY_LIMIT_MAX,
 };
 use zen_agent_ports::{
     AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStateCounts,
@@ -742,15 +742,21 @@ impl SqliteRuntimeStateStore {
 impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
     async fn inspect_memory_vector_index(
         &self,
-        workspace_id: &str,
+        scope: &MemoryVectorIndexScope,
     ) -> Result<MemoryVectorIndexState> {
+        let parts = scope.partitions()?;
+        if parts.is_empty() {
+            return Ok(MemoryVectorIndexState::Unavailable);
+        }
         let mut tx = self.pool.begin().await?;
-        let rows = sqlx::query("SELECT m.*, v.source_digest, v.scope AS vector_scope, v.workspace_id AS vector_workspace FROM memories m LEFT JOIN memory_vector_index v ON m.memory_id = v.memory_id WHERE m.owner_id='00000000-0000-0000-0000-000000000000' AND (m.scope = 'USER' OR (m.scope = 'WORKSPACE' AND m.workspace_id = ?1))")
-            .bind(workspace_id).fetch_all(&mut *tx).await?;
-        let metadata = sqlx::query("SELECT partition_key FROM memory_vector_index_metadata WHERE partition_key = 'USER' OR partition_key = ?1")
-            .bind(format!("WORKSPACE:{workspace_id}")).fetch_all(&mut *tx).await?;
-        let old_count = sqlx::query("SELECT COUNT(*) AS count FROM memory_vector_index WHERE memory_id IN (SELECT memory_id FROM memories WHERE owner_id='00000000-0000-0000-0000-000000000000') AND (scope = 'USER' OR (scope = 'WORKSPACE' AND workspace_id = ?1))")
-            .bind(workspace_id).fetch_one(&mut *tx).await?.get::<i64, _>("count");
+        let rows = sqlx::query("SELECT m.*, v.source_digest, v.scope AS vector_scope, v.workspace_id AS vector_workspace FROM memories m LEFT JOIN memory_vector_index v ON m.memory_id = v.memory_id WHERE m.owner_id=?1 AND ((?2 AND m.scope = 'USER') OR (?3 AND m.scope = 'WORKSPACE' AND m.workspace_id = ?4))")
+            .bind(scope.owner_id.0.to_string()).bind(scope.scopes.contains(&MemoryScope::User))
+            .bind(scope.scopes.contains(&MemoryScope::Workspace)).bind(&scope.workspace_id).fetch_all(&mut *tx).await?;
+        let metadata = sqlx::query("SELECT partition_key FROM memory_vector_index_metadata WHERE partition_key = ?1 OR partition_key = ?2")
+            .bind(&parts[0].key).bind(parts.get(1).map(|p| &p.key)).fetch_all(&mut *tx).await?;
+        let old_count = sqlx::query("SELECT COUNT(*) AS count FROM memory_vector_index v JOIN memories m ON v.memory_id=m.memory_id WHERE m.owner_id=?1 AND ((?2 AND v.scope='USER') OR (?3 AND v.scope='WORKSPACE' AND v.workspace_id=?4))")
+            .bind(scope.owner_id.0.to_string()).bind(scope.scopes.contains(&MemoryScope::User))
+            .bind(scope.scopes.contains(&MemoryScope::Workspace)).bind(&scope.workspace_id).fetch_one(&mut *tx).await?.get::<i64, _>("count");
         let mut complete = true;
         for row in &rows {
             let record = map_memory_row_ref(&row)?;
@@ -763,23 +769,30 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
         tx.commit().await?;
         Ok(if metadata.is_empty() && old_count == 0 {
             MemoryVectorIndexState::Empty
-        } else if !complete {
+        } else if metadata.len() != parts.len() || !complete {
             MemoryVectorIndexState::Stale
         } else {
             MemoryVectorIndexState::Ready
         })
     }
 
-    async fn rebuild_committed_memory_vectors(&self, workspace_id: &str) -> Result<u32> {
+    async fn rebuild_committed_memory_vectors(
+        &self,
+        scope: &MemoryVectorIndexScope,
+    ) -> Result<u32> {
+        let parts = scope.partitions()?;
+        anyhow::ensure!(!parts.is_empty(), "memory.vector_scope.unsupported");
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        sqlx::query("DELETE FROM memory_vector_index WHERE memory_id IN (SELECT memory_id FROM memories WHERE owner_id='00000000-0000-0000-0000-000000000000') AND (scope = 'USER' OR (scope = 'WORKSPACE' AND workspace_id = ?1))")
-            .bind(workspace_id)
+        sqlx::query("DELETE FROM memory_vector_index WHERE memory_id IN (SELECT memory_id FROM memories WHERE owner_id=?1) AND ((?2 AND scope = 'USER') OR (?3 AND scope = 'WORKSPACE' AND workspace_id = ?4))")
+            .bind(scope.owner_id.0.to_string()).bind(scope.scopes.contains(&MemoryScope::User))
+            .bind(scope.scopes.contains(&MemoryScope::Workspace)).bind(&scope.workspace_id)
             .execute(&mut *tx)
             .await?;
         let rows = sqlx::query(
-            "SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at FROM memories WHERE owner_id='00000000-0000-0000-0000-000000000000' AND (scope = 'USER' OR (scope = 'WORKSPACE' AND workspace_id = ?1)) ORDER BY memory_id ASC",
+            "SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at FROM memories WHERE owner_id=?1 AND ((?2 AND scope = 'USER') OR (?3 AND scope = 'WORKSPACE' AND workspace_id = ?4)) ORDER BY memory_id ASC",
         )
-        .bind(workspace_id)
+        .bind(scope.owner_id.0.to_string()).bind(scope.scopes.contains(&MemoryScope::User))
+        .bind(scope.scopes.contains(&MemoryScope::Workspace)).bind(&scope.workspace_id)
         .fetch_all(&mut *tx)
         .await?;
         let records = rows
@@ -787,7 +800,8 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
             .map(map_memory_row)
             .collect::<Result<Vec<_>>>()?;
         let mut revisions = std::collections::HashMap::new();
-        for partition in ["USER".to_owned(), format!("WORKSPACE:{workspace_id}")] {
+        for part in parts {
+            let partition = part.key;
             let row = sqlx::query("INSERT INTO memory_vector_index_metadata(partition_key, rebuild_revision, updated_at) VALUES (?1, 1, ?2) ON CONFLICT(partition_key) DO UPDATE SET rebuild_revision = rebuild_revision + 1, updated_at = excluded.updated_at RETURNING rebuild_revision")
                 .bind(&partition).bind(format_timestamp(OffsetDateTime::now_utc())?).fetch_one(&mut *tx).await?;
             revisions.insert(partition, row.get::<i64, _>("rebuild_revision"));
@@ -801,7 +815,9 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
             .bind(record.memory_id.0.to_string())
             .bind(record.workspace_id.clone())
             .bind(record.scope.as_str())
-            .bind(revisions[&if record.scope == MemoryScope::User { "USER".to_owned() } else { format!("WORKSPACE:{workspace_id}") }])
+            .bind(revisions[&zen_agent_domain::SemanticPartition::for_owner(&scope.owner_id,
+                if record.scope == MemoryScope::User { zen_agent_domain::SemanticPartition::parse("USER")? }
+                else { zen_agent_domain::SemanticPartition::workspace(&scope.workspace_id)? })?.key])
             .bind(terms)
             .bind(format_timestamp(OffsetDateTime::now_utc())?)
             .bind(zen_agent_domain::memory_vector_source_digest(record))
@@ -836,11 +852,16 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
             .collect())
     }
 
-    async fn delete_memory_vector_index(&self, workspace_id: &str) -> Result<u32> {
+    async fn delete_memory_vector_index(&self, scope: &MemoryVectorIndexScope) -> Result<u32> {
+        anyhow::ensure!(
+            !scope.partitions()?.is_empty(),
+            "memory.vector_scope.unsupported"
+        );
         let result = sqlx::query(
-            "DELETE FROM memory_vector_index WHERE memory_id IN (SELECT memory_id FROM memories WHERE owner_id='00000000-0000-0000-0000-000000000000') AND (scope = 'USER' OR (scope = 'WORKSPACE' AND workspace_id = ?1))",
+            "DELETE FROM memory_vector_index WHERE memory_id IN (SELECT memory_id FROM memories WHERE owner_id=?1) AND ((?2 AND scope = 'USER') OR (?3 AND scope = 'WORKSPACE' AND workspace_id = ?4))",
         )
-        .bind(workspace_id)
+        .bind(scope.owner_id.0.to_string()).bind(scope.scopes.contains(&MemoryScope::User))
+        .bind(scope.scopes.contains(&MemoryScope::Workspace)).bind(&scope.workspace_id)
         .execute(&self.pool)
         .await?;
         Ok(result.rows_affected() as u32)

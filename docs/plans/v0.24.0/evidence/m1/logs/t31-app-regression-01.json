@@ -1,0 +1,114 @@
+﻿{
+    "id":  "t31-app-regression-01",
+    "utc":  "2026-11-18T09:08:22.5562931Z",
+    "source_commit":  "062db5d1062e16f2258bf865f6a5593b4b1bd745",
+    "source_snapshots":  [
+                             {
+                                 "source":  "bins/zen-agent-service/src/memory_retrieval.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t31-app-regression-01-source\\bins\\zen-agent-service\\src\\memory_retrieval.rs",
+                                 "sha256":  "203d011623d58f809219a67d26a53351fe4c9d33adf431358b966d27dc793a3f"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-adapters/src/sqlite/memory_store.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t31-app-regression-01-source\\crates\\zen-agent-adapters\\src\\sqlite\\memory_store.rs",
+                                 "sha256":  "eec684816e66af68cd6882f70e1c22c7f040eafab2242a9b7cc25c039c1da1af"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-adapters/tests/sqlite_memory_runtime_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t31-app-regression-01-source\\crates\\zen-agent-adapters\\tests\\sqlite_memory_runtime_smoke.rs",
+                                 "sha256":  "ac16836b0fe5d0514561b6e530cfbe547c69d6f1507774b5b9c6a935a9fc84d6"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/prompt_context.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t31-app-regression-01-source\\crates\\zen-agent-app\\src\\app\\services\\prompt_context.rs",
+                                 "sha256":  "ba244d9920cbc58aa7cb7294f88c49b165ada621a8e626cffa14c135b8c246f2"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/readiness.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t31-app-regression-01-source\\crates\\zen-agent-app\\src\\app\\services\\readiness.rs",
+                                 "sha256":  "7268792b6283bf4734257ba5ed79bcd43477f3a40cf53a9c0b05cde3a6bb0fe5"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/memory/semantic/index.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t31-app-regression-01-source\\crates\\zen-agent-app\\src\\memory\\semantic\\index.rs",
+                                 "sha256":  "c47744b7516a80dc4f06cf599bd7e5a29a44b3e5ac2f3ee7493c891e3c49bd25"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/memory/semantic/lifecycle.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t31-app-regression-01-source\\crates\\zen-agent-app\\src\\memory\\semantic\\lifecycle.rs",
+                                 "sha256":  "0caed2d2911d8634f2d64f6a23a73abcd2aed781057704c56664a401243f3be0"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/support/v0223_semantic_live.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t31-app-regression-01-source\\crates\\zen-agent-app\\tests\\support\\v0223_semantic_live.rs",
+                                 "sha256":  "b76f98e8e32f9d60b952dde4feef00b67993e5b17d0daa6025f73d5e1e9bc7a4"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v0192_m1_recall_characterization_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t31-app-regression-01-source\\crates\\zen-agent-app\\tests\\v0192_m1_recall_characterization_smoke.rs",
+                                 "sha256":  "29c52be4a0e517337b08e8dca337f8860ece8cb028ec1d96a36dfcc76db4e6f9"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v0223_semantic_memory.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t31-app-regression-01-source\\crates\\zen-agent-app\\tests\\v0223_semantic_memory.rs",
+                                 "sha256":  "9df2bf1b344e8e783b1a53837910088f16922c67bbca382cee7e7b7770186229"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_semantic_scope_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t31-app-regression-01-source\\crates\\zen-agent-app\\tests\\v024_semantic_scope_smoke.rs",
+                                 "sha256":  "1d50e601b22694e60ae56c7c074364389ad4c3a89c5d058078147273a54ac048"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-domain/src/lib.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t31-app-regression-01-source\\crates\\zen-agent-domain\\src\\lib.rs",
+                                 "sha256":  "4128615ed9d77d3612f4538abeac7b77a6c673cb2e066378ce1b94a45ea8f645"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-domain/src/memory.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t31-app-regression-01-source\\crates\\zen-agent-domain\\src\\memory.rs",
+                                 "sha256":  "7c3c392ff9d38e4358a4865fa53f9d8cb595d679156963a4ff9ffd18ea0b2698"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-ports/src/memory_store.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t31-app-regression-01-source\\crates\\zen-agent-ports\\src\\memory_store.rs",
+                                 "sha256":  "6b384e087d28f5beb10b2c4daa1faf4d8ee279c0e4af531d77606d5d37377b09"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-ports/tests/memory_ports_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t31-app-regression-01-source\\crates\\zen-agent-ports\\tests\\memory_ports_smoke.rs",
+                                 "sha256":  "f617131c5d815e95673634b338223657b6a7a0239d5da27c098c831aab2b173b"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "--no-fail-fast",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_semantic_scope_smoke",
+                      "--test",
+                      "v0223_semantic_memory",
+                      "--test",
+                      "v024_model_memory_recall_smoke",
+                      "--test",
+                      "memory_context_smoke",
+                      "--test",
+                      "team_retrieval_authorization",
+                      "--test",
+                      "recall_fusion_shadow_smoke",
+                      "--test",
+                      "v0192_m1_recall_characterization_smoke",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  56.062,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t31-app-regression-01.log"
+}

@@ -110,7 +110,7 @@ async fn qualify_real_legacy_memory_corpus() -> Result<()> {
             },
         )?;
         index
-            .rebuild_committed_memory_vectors(&case.workspace_id)
+            .rebuild_committed_memory_vectors(&local_vector_scope(&case.workspace_id))
             .await?;
         let mut q = query(&case.query);
         q.workspace_id = case.workspace_id;
@@ -236,7 +236,9 @@ async fn capture_real_semantic_qualification() -> Result<()> {
         },
     )?;
     let rebuild = Instant::now();
-    index.rebuild_committed_memory_vectors("eval").await?;
+    index
+        .rebuild_committed_memory_vectors(&local_vector_scope("eval"))
+        .await?;
     let rebuild_ms = rebuild.elapsed().as_millis();
     let policy = semantic_scoring_policy(&calibration)?;
     let semantic_normalizer = RecallScoreNormalizer::new(policy.clone())?;
@@ -387,7 +389,9 @@ async fn qualify_real_semantic_capacity() -> Result<()> {
         }
         let rebuild = Instant::now();
         assert_eq!(
-            index.rebuild_committed_memory_vectors("eval").await?,
+            index
+                .rebuild_committed_memory_vectors(&local_vector_scope("eval"))
+                .await?,
             count as u32
         );
         let rebuild_ms = rebuild.elapsed().as_millis();
@@ -468,7 +472,9 @@ async fn qualify_real_semantic_capacity() -> Result<()> {
                 "long fixture is not multi-window"
             );
             store.update_memory(long.clone()).await?;
-            index.rebuild_committed_memory_vectors("eval").await?;
+            index
+                .rebuild_committed_memory_vectors(&local_vector_scope("eval"))
+                .await?;
             let active = store
                 .active(&SemanticPartition::workspace("eval")?)
                 .await?
@@ -492,7 +498,7 @@ async fn qualify_real_semantic_capacity() -> Result<()> {
     store.create_memory(extra).await?;
     ensure!(
         index
-            .rebuild_committed_memory_vectors("eval")
+            .rebuild_committed_memory_vectors(&local_vector_scope("eval"))
             .await
             .unwrap_err()
             .to_string()
@@ -598,4 +604,17 @@ pub(super) fn peak_rss() -> u64 {
         })
         .unwrap_or(0)
         * 1024
+}
+
+// These fixtures intentionally exercise the explicit personal/local namespace.
+fn local_vector_scope(workspace: &str) -> zen_agent_domain::MemoryVectorIndexScope {
+    zen_agent_domain::MemoryVectorIndexScope::new(
+        zen_agent_domain::UserId::local_single_user(),
+        workspace.into(),
+        vec![
+            zen_agent_domain::MemoryScope::User,
+            zen_agent_domain::MemoryScope::Workspace,
+        ],
+    )
+    .expect("valid local fixture scope")
 }

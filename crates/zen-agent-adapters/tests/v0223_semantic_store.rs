@@ -411,7 +411,7 @@ async fn semantic_active_rejects_missing_vectors_and_replace_invalidation() -> R
         .await?;
     assert!(!store.active(&part).await?.unwrap().complete);
     publish_all(&store, &part, 1).await?;
-    sqlx::query("INSERT OR REPLACE INTO memories SELECT memory_id,NULL,'USER',NULL,source_task_id,title,content,created_at,updated_at FROM memories WHERE memory_id=?1").bind(source.memory_id.0.to_string()).execute(&pool).await?;
+    sqlx::query("INSERT OR REPLACE INTO memories (memory_id,workspace_id,scope,session_id,source_task_id,title,content,created_at,updated_at,owner_id) SELECT memory_id,NULL,'USER',NULL,source_task_id,title,content,created_at,updated_at,owner_id FROM memories WHERE memory_id=?1").bind(source.memory_id.0.to_string()).execute(&pool).await?;
     assert!(!store.active(&part).await?.unwrap().complete);
     Ok(())
 }

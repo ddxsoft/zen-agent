@@ -80,22 +80,10 @@ impl SemanticMemoryIndex {
         self.embedding.is_available()
     }
     fn partitions(query: &MemoryRecallQuery) -> Result<Vec<SemanticPartition>> {
-        let mut parts = Vec::new();
-        if query.scopes.contains(&MemoryScope::User) {
-            parts.push(SemanticPartition::for_owner(
-                &query.owner_id,
-                SemanticPartition::parse("USER")?,
-            )?);
-        }
-        if query.scopes.contains(&MemoryScope::Workspace) {
-            parts.push(SemanticPartition::for_owner(
-                &query.owner_id,
-                SemanticPartition::workspace(&query.workspace_id)?,
-            )?);
-        }
-        Ok(parts)
+        MemoryVectorIndexScope::from_query(query)?.partitions()
     }
     async fn precheck(&self, parts: &[SemanticPartition]) -> Result<Vec<SemanticActive>> {
+        ensure!(!parts.is_empty(), "semantic.index_scope_unsupported");
         ensure!(self.policy.enabled, "semantic.disabled");
         ensure!(self.is_available(), "semantic.unhealthy");
         ensure!(
@@ -139,9 +127,6 @@ impl SemanticMemoryIndex {
         ensure!(privacy.allowed, "semantic.query_privacy_denied");
         let parts = Self::partitions(query)?;
         let generations = self.precheck(&parts).await?;
-        if parts.is_empty() {
-            return Ok((Vec::new(), 0));
-        }
         let cancel = CancellationToken::new();
         let _cancel = CancelOnDrop(cancel.clone());
         let deadline = Instant::now() + Duration::from_secs(2);
@@ -252,15 +237,17 @@ impl MemoryVectorIndexPort for SemanticMemoryIndex {
     fn recall_scoring_policy(&self) -> Option<RecallScoringPolicyV1> {
         super::semantic_scoring_policy(&self.policy.calibration).ok()
     }
-    async fn inspect_memory_vector_index(&self, workspace: &str) -> Result<MemoryVectorIndexState> {
-        self.demand.request(workspace);
+    async fn inspect_memory_vector_index(
+        &self,
+        scope: &MemoryVectorIndexScope,
+    ) -> Result<MemoryVectorIndexState> {
+        let parts = scope.partitions()?;
+        for part in &parts {
+            self.demand.request(part);
+        }
         if !self.policy.enabled {
             return Ok(MemoryVectorIndexState::Disabled);
         }
-        let parts = vec![
-            SemanticPartition::parse("USER")?,
-            SemanticPartition::workspace(workspace)?,
-        ];
         Ok(match self.precheck(&parts).await {
             Ok(_) => MemoryVectorIndexState::Ready,
             Err(error) => match error.to_string().as_str() {
@@ -270,12 +257,14 @@ impl MemoryVectorIndexPort for SemanticMemoryIndex {
             },
         })
     }
-    async fn rebuild_committed_memory_vectors(&self, workspace: &str) -> Result<u32> {
+    async fn rebuild_committed_memory_vectors(
+        &self,
+        scope: &MemoryVectorIndexScope,
+    ) -> Result<u32> {
         ensure!(self.policy.enabled, "semantic.disabled");
-        for part in [
-            SemanticPartition::parse("USER")?,
-            SemanticPartition::workspace(workspace)?,
-        ] {
+        let parts = scope.partitions()?;
+        ensure!(!parts.is_empty(), "semantic.index_scope_unsupported");
+        for part in parts {
             ensure!(
                 self.builder
                     .rebuild(
@@ -290,10 +279,15 @@ impl MemoryVectorIndexPort for SemanticMemoryIndex {
         }
         self.memory
             .count_memories_for_recall(&MemoryRecallQuery {
-                owner_id: zen_agent_domain::UserId::local_single_user(),
-                workspace_id: workspace.into(),
+                owner_id: scope.owner_id,
+                workspace_id: scope.workspace_id.clone(),
                 session_id: None,
-                scopes: vec![MemoryScope::User, MemoryScope::Workspace],
+                scopes: scope
+                    .scopes
+                    .iter()
+                    .filter(|s| **s != MemoryScope::Session)
+                    .cloned()
+                    .collect(),
                 prompt: "index count".into(),
                 limit: 1,
                 char_budget: 1,
@@ -362,12 +356,11 @@ impl MemoryVectorIndexPort for SemanticMemoryIndex {
             }),
         }
     }
-    async fn delete_memory_vector_index(&self, workspace: &str) -> Result<u32> {
+    async fn delete_memory_vector_index(&self, scope: &MemoryVectorIndexScope) -> Result<u32> {
         let mut deleted = 0;
-        for part in [
-            SemanticPartition::parse("USER")?,
-            SemanticPartition::workspace(workspace)?,
-        ] {
+        let parts = scope.partitions()?;
+        ensure!(!parts.is_empty(), "semantic.index_scope_unsupported");
+        for part in parts {
             deleted += self.store.retire_partition(&part).await?;
         }
         let _ = self.store.cleanup_inactive().await;
@@ -386,6 +379,8 @@ fn degraded(reason: &str) -> RecallChannelDegradedReason {
         IoTimeout
     } else if reason.contains("cancel") {
         SemanticCancelled
+    } else if reason.contains("scope_unsupported") {
+        Unsupported
     } else if reason.contains("disabled") {
         SemanticDisabled
     } else if reason.contains("stale")

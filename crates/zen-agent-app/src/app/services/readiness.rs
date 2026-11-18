@@ -228,7 +228,35 @@ impl ReadinessService {
         )?);
         let memory_deposition_policy = &self.deps.options.memory_deposition_policy;
         let semantic = if let Some(deps) = &self.deps.options.semantic_memory {
-            deps.snapshot(&workspace_id).await.unwrap_or_else(|_|serde_json::json!({"state":"unhealthy","reason_code":"semantic.store_unavailable","side_effects":"none"}))
+            // This operator request has no verified actor. A supplied Team
+            // session ID cannot grant access to tenant index diagnostics.
+            let owner = if self.deps.options.team_enforced {
+                None
+            } else {
+                session
+                    .as_ref()
+                    .filter(|s| s.owner_id == zen_agent_domain::UserId::local_single_user())
+                    .map(|s| s.owner_id)
+                    .or_else(|| {
+                        request
+                            .session_id
+                            .is_none()
+                            .then(zen_agent_domain::UserId::local_single_user)
+                    })
+            };
+            if let Some(owner) = owner {
+                let scope = zen_agent_domain::MemoryVectorIndexScope::new(
+                    owner,
+                    workspace_id.clone(),
+                    vec![
+                        zen_agent_domain::MemoryScope::User,
+                        zen_agent_domain::MemoryScope::Workspace,
+                    ],
+                )?;
+                deps.snapshot(&scope).await.unwrap_or_else(|_|serde_json::json!({"state":"unhealthy","reason_code":"semantic.store_unavailable","side_effects":"none"}))
+            } else {
+                serde_json::json!({"state":"unavailable","reason_code":"team.retrieval.denied","side_effects":"none"})
+            }
         } else if self.deps.options.semantic_memory_setup_reason.is_some() {
             serde_json::json!({"state":"setup_needed","reason_code":"semantic.setup_needed","side_effects":"none"})
         } else {

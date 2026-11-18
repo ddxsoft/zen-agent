@@ -112,10 +112,17 @@ async fn setup() -> Result<(
         Arc::new(Controlled::new()),
     ))
 }
-async fn setup_fenced_runtime() -> Result<(tempfile::TempDir, Arc<SqliteRuntimeStateStore>, Arc<Controlled>)> {
+async fn setup_fenced_runtime() -> Result<(
+    tempfile::TempDir,
+    Arc<SqliteRuntimeStateStore>,
+    Arc<Controlled>,
+)> {
     let dir = tempfile::tempdir()?;
     let store = SqliteRuntimeStateStore::connect_v0200_fenced(
-        &dir.path().join("state.sqlite"), zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?).await?;
+        &dir.path().join("state.sqlite"),
+        zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+    )
+    .await?;
     Ok((dir, Arc::new(store), Arc::new(Controlled::new())))
 }
 
@@ -458,7 +465,9 @@ async fn index_cancellation_and_corruption_keep_lexical_channel_usable() -> Resu
             calibration: calibration(),
         },
     )?);
-    index.rebuild_committed_memory_vectors("own").await?;
+    index
+        .rebuild_committed_memory_vectors(&local_vector_scope("own"))
+        .await?;
     embedding.block.store(true, Ordering::SeqCst);
     let before = embedding.calls.load(Ordering::SeqCst);
     let task = {
@@ -534,9 +543,16 @@ async fn index_exact_scan_hits_513_and_fuses_with_authority() -> Result<()> {
             calibration: calibration(),
         },
     )?;
-    assert_eq!(index.rebuild_committed_memory_vectors("own").await?, 513);
     assert_eq!(
-        index.inspect_memory_vector_index("own").await?,
+        index
+            .rebuild_committed_memory_vectors(&local_vector_scope("own"))
+            .await?,
+        513
+    );
+    assert_eq!(
+        index
+            .inspect_memory_vector_index(&local_vector_scope("own"))
+            .await?,
         MemoryVectorIndexState::Ready
     );
     let hits = index
@@ -572,7 +588,9 @@ async fn index_two_second_timeout_preserves_lexical_evidence() -> Result<()> {
             calibration: calibration(),
         },
     )?;
-    index.rebuild_committed_memory_vectors("own").await?;
+    index
+        .rebuild_committed_memory_vectors(&local_vector_scope("own"))
+        .await?;
     embedding.block.store(true, Ordering::SeqCst);
     let at = Instant::now();
     let fusion = execute_recall_fusion(store.as_ref(), Some(&index), query("target"), true).await;
@@ -611,7 +629,9 @@ async fn index_identity_privacy_scope_and_stale_are_enforced() -> Result<()> {
             calibration: calibration(),
         },
     )?;
-    index.rebuild_committed_memory_vectors("own").await?;
+    index
+        .rebuild_committed_memory_vectors(&local_vector_scope("own"))
+        .await?;
     assert!(!index
         .query_memory_vector_candidates(query("target"))
         .await?
@@ -646,7 +666,9 @@ async fn index_identity_privacy_scope_and_stale_are_enforced() -> Result<()> {
     changed.content = "changed".into();
     store.update_memory(changed).await?;
     assert_eq!(
-        index.inspect_memory_vector_index("own").await?,
+        index
+            .inspect_memory_vector_index(&local_vector_scope("own"))
+            .await?,
         MemoryVectorIndexState::Stale
     );
     assert!(index
@@ -693,7 +715,7 @@ async fn product_runtime_uses_injected_index_and_one_background_builder() -> Res
     )?);
     let deps = zen_agent_app::RuntimeSemanticMemoryDeps::new(index.clone(), store.clone(), 9);
     for _ in 0..1000 {
-        assert!(deps.request_workspace("default"));
+        assert!(deps.request_scope(&local_vector_scope("default"))?);
     }
     let cancel = CancellationToken::new();
     let worker = {
@@ -702,7 +724,7 @@ async fn product_runtime_uses_injected_index_and_one_background_builder() -> Res
         tokio::spawn(async move { d.run(c).await })
     };
     let deadline = Instant::now() + std::time::Duration::from_secs(5);
-    while deps.snapshot("default").await?["state"] != "ready" {
+    while deps.snapshot(&local_vector_scope("default")).await?["state"] != "ready" {
         assert!(Instant::now() < deadline);
         tokio::task::yield_now().await;
     }
@@ -798,7 +820,7 @@ async fn product_readiness_preserves_unhealthy_shared_partition() -> Result<()> 
         .ensure_partition(&SemanticPartition::parse("USER")?, CancellationToken::new())
         .await
         .is_err());
-    let snapshot = deps.snapshot("own").await?;
+    let snapshot = deps.snapshot(&local_vector_scope("own")).await?;
     assert_eq!(snapshot["partitions"][0]["state"], "unhealthy");
     assert_eq!(snapshot["state"], "unhealthy");
     Ok(())
@@ -818,12 +840,20 @@ async fn product_terminal_model_failure_invalidates_ready_projection_without_inf
             calibration: calibration(),
         },
     )?);
-    index.rebuild_committed_memory_vectors("own").await?;
+    index
+        .rebuild_committed_memory_vectors(&local_vector_scope("own"))
+        .await?;
     let deps = zen_agent_app::RuntimeSemanticMemoryDeps::new(index.clone(), store, 0);
-    assert_eq!(deps.snapshot("own").await?["state"], "ready");
+    assert_eq!(
+        deps.snapshot(&local_vector_scope("own")).await?["state"],
+        "ready"
+    );
     let calls = embedding.calls.load(Ordering::SeqCst);
     embedding.healthy.store(false, Ordering::SeqCst);
-    assert_eq!(deps.snapshot("own").await?["state"], "unhealthy");
+    assert_eq!(
+        deps.snapshot(&local_vector_scope("own")).await?["state"],
+        "unhealthy"
+    );
     assert!(index
         .query_memory_vector_candidates(query("target"))
         .await
@@ -845,10 +875,14 @@ async fn product_nonce_change_requires_expected_generation_for_every_rebuild_ent
             calibration: calibration(),
         },
     )?);
-    index.rebuild_committed_memory_vectors("own").await?;
+    index
+        .rebuild_committed_memory_vectors(&local_vector_scope("own"))
+        .await?;
     let deps = zen_agent_app::RuntimeSemanticMemoryDeps::new(index.clone(), store.clone(), 5);
     assert_eq!(
-        index.inspect_memory_vector_index("own").await?,
+        index
+            .inspect_memory_vector_index(&local_vector_scope("own"))
+            .await?,
         MemoryVectorIndexState::Stale
     );
     for part in [
@@ -859,10 +893,14 @@ async fn product_nonce_change_requires_expected_generation_for_every_rebuild_ent
             .await?;
     }
     assert_eq!(
-        index.inspect_memory_vector_index("own").await?,
+        index
+            .inspect_memory_vector_index(&local_vector_scope("own"))
+            .await?,
         MemoryVectorIndexState::Ready
     );
-    index.rebuild_committed_memory_vectors("own").await?;
+    index
+        .rebuild_committed_memory_vectors(&local_vector_scope("own"))
+        .await?;
     assert_eq!(
         store
             .active(&SemanticPartition::workspace("own")?)
@@ -873,4 +911,17 @@ async fn product_nonce_change_requires_expected_generation_for_every_rebuild_ent
         5
     );
     Ok(())
+}
+
+// These fixtures intentionally exercise the explicit personal/local namespace.
+fn local_vector_scope(workspace: &str) -> zen_agent_domain::MemoryVectorIndexScope {
+    zen_agent_domain::MemoryVectorIndexScope::new(
+        zen_agent_domain::UserId::local_single_user(),
+        workspace.into(),
+        vec![
+            zen_agent_domain::MemoryScope::User,
+            zen_agent_domain::MemoryScope::Workspace,
+        ],
+    )
+    .expect("valid local fixture scope")
 }

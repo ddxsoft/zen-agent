@@ -1,0 +1,32 @@
+﻿{
+    "id":  "t31-red-02",
+    "utc":  "2026-11-18T08:35:30.8121725Z",
+    "source_commit":  "062db5d1062e16f2258bf865f6a5593b4b1bd745",
+    "source_snapshots":  [
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_semantic_scope_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t31-red-02-source\\crates\\zen-agent-app\\tests\\v024_semantic_scope_smoke.rs",
+                                 "sha256":  "49e7392bf2d88727083829bf216459b6e2bdf21d8ad60b190686461230520d34"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_semantic_scope_smoke",
+                      "v024_t31_",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  13.826,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t31-red-02.log"
+}

@@ -658,12 +658,15 @@ impl MemoryStorePort for RawRecallFake {
 impl MemoryVectorIndexPort for RawRecallFake {
     async fn inspect_memory_vector_index(
         &self,
-        _workspace_id: &str,
+        _workspace_id: &zen_agent_domain::MemoryVectorIndexScope,
     ) -> Result<MemoryVectorIndexState> {
         Ok(MemoryVectorIndexState::Ready)
     }
 
-    async fn rebuild_committed_memory_vectors(&self, _workspace_id: &str) -> Result<u32> {
+    async fn rebuild_committed_memory_vectors(
+        &self,
+        _workspace_id: &zen_agent_domain::MemoryVectorIndexScope,
+    ) -> Result<u32> {
         Ok(0)
     }
 
@@ -685,7 +688,10 @@ impl MemoryVectorIndexPort for RawRecallFake {
         Ok(self.batch(RecallChannel::Vector))
     }
 
-    async fn delete_memory_vector_index(&self, _workspace_id: &str) -> Result<u32> {
+    async fn delete_memory_vector_index(
+        &self,
+        _workspace_id: &zen_agent_domain::MemoryVectorIndexScope,
+    ) -> Result<u32> {
         Ok(0)
     }
 }

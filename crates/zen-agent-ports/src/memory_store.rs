@@ -8,8 +8,8 @@ use zen_agent_domain::{
     MemoryEvidenceSourceLink, MemoryFtsBackfillStatus, MemoryId, MemoryIdentity,
     MemoryImportanceRecord, MemoryImportanceReviewState, MemoryImportanceSignal,
     MemoryImportanceSource, MemoryImportanceTag, MemoryRecallOutcome, MemoryRecallQuery,
-    MemoryRecallResult, MemoryRecord, MemoryScope, MemoryVectorCandidate, MemoryVectorIndexState,
-    RecallChannelBatch, RecallChannelRequest, SessionId,
+    MemoryRecallResult, MemoryRecord, MemoryScope, MemoryVectorCandidate, MemoryVectorIndexScope,
+    MemoryVectorIndexState, RecallChannelBatch, RecallChannelRequest, SessionId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,9 +138,10 @@ pub trait MemoryVectorIndexPort: Send + Sync {
     }
     async fn inspect_memory_vector_index(
         &self,
-        workspace_id: &str,
+        scope: &MemoryVectorIndexScope,
     ) -> Result<MemoryVectorIndexState>;
-    async fn rebuild_committed_memory_vectors(&self, workspace_id: &str) -> Result<u32>;
+    async fn rebuild_committed_memory_vectors(&self, scope: &MemoryVectorIndexScope)
+        -> Result<u32>;
     async fn query_memory_vector_candidates(
         &self,
         query: MemoryRecallQuery,
@@ -149,7 +150,7 @@ pub trait MemoryVectorIndexPort: Send + Sync {
         &self,
         request: RecallChannelRequest,
     ) -> Result<RecallChannelBatch>;
-    async fn delete_memory_vector_index(&self, workspace_id: &str) -> Result<u32>;
+    async fn delete_memory_vector_index(&self, scope: &MemoryVectorIndexScope) -> Result<u32>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

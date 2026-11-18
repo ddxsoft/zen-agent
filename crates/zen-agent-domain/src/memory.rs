@@ -73,6 +73,63 @@ impl MemoryScope {
     }
 }
 
+/// Internal lifecycle target resolved from a trusted owner/session, never model JSON.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryVectorIndexScope {
+    pub owner_id: crate::UserId,
+    pub workspace_id: String,
+    pub scopes: Vec<MemoryScope>,
+}
+
+impl MemoryVectorIndexScope {
+    pub fn new(
+        owner_id: crate::UserId,
+        workspace_id: String,
+        scopes: Vec<MemoryScope>,
+    ) -> Result<Self> {
+        let mut unique = Vec::new();
+        for scope in scopes {
+            if !unique.contains(&scope) {
+                unique.push(scope);
+            }
+        }
+        let target = Self {
+            owner_id,
+            workspace_id,
+            scopes: unique,
+        };
+        target.validate()?;
+        Ok(target)
+    }
+    pub fn from_query(query: &MemoryRecallQuery) -> Result<Self> {
+        Self::new(
+            query.owner_id,
+            query.workspace_id.clone(),
+            query.scopes.clone(),
+        )
+    }
+    pub fn validate(&self) -> Result<()> {
+        ensure!(!self.scopes.is_empty(), "memory.vector_scope.empty");
+        crate::SemanticPartition::workspace(&self.workspace_id)?;
+        Ok(())
+    }
+    pub fn partitions(&self) -> Result<Vec<crate::SemanticPartition>> {
+        self.validate()?;
+        let mut parts = Vec::new();
+        for scope in [MemoryScope::User, MemoryScope::Workspace] {
+            if self.scopes.contains(&scope) {
+                let local = if scope == MemoryScope::User {
+                    crate::SemanticPartition::parse("USER")?
+                } else {
+                    crate::SemanticPartition::workspace(&self.workspace_id)?
+                };
+                parts.push(crate::SemanticPartition::for_owner(&self.owner_id, local)?);
+            }
+        }
+        Ok(parts)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryRecord {
     pub memory_id: MemoryId,

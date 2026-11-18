@@ -187,12 +187,15 @@ impl MemoryEvidenceStorePort for InMemoryFakeStore {
 impl MemoryVectorIndexPort for InMemoryFakeStore {
     async fn inspect_memory_vector_index(
         &self,
-        _workspace_id: &str,
+        _workspace_id: &zen_agent_domain::MemoryVectorIndexScope,
     ) -> Result<MemoryVectorIndexState> {
         Ok(MemoryVectorIndexState::Disabled)
     }
 
-    async fn rebuild_committed_memory_vectors(&self, _workspace_id: &str) -> Result<u32> {
+    async fn rebuild_committed_memory_vectors(
+        &self,
+        _workspace_id: &zen_agent_domain::MemoryVectorIndexScope,
+    ) -> Result<u32> {
         Ok(0)
     }
 
@@ -211,7 +214,10 @@ impl MemoryVectorIndexPort for InMemoryFakeStore {
         Ok(empty_raw_batch(RecallChannel::Vector, &request))
     }
 
-    async fn delete_memory_vector_index(&self, _workspace_id: &str) -> Result<u32> {
+    async fn delete_memory_vector_index(
+        &self,
+        _workspace_id: &zen_agent_domain::MemoryVectorIndexScope,
+    ) -> Result<u32> {
         Ok(0)
     }
 }
@@ -567,10 +573,18 @@ fn memory_quality_rollup_port_contract_is_service_owned() {
 async fn memory_vector_index_port_is_optional_and_rebuildable() -> Result<()> {
     let store = InMemoryFakeStore::default();
     assert_eq!(
-        store.inspect_memory_vector_index("default").await?.as_str(),
+        store
+            .inspect_memory_vector_index(&local_vector_scope("default"))
+            .await?
+            .as_str(),
         "disabled"
     );
-    assert_eq!(store.rebuild_committed_memory_vectors("default").await?, 0);
+    assert_eq!(
+        store
+            .rebuild_committed_memory_vectors(&local_vector_scope("default"))
+            .await?,
+        0
+    );
     assert!(store
         .query_memory_vector_candidates(MemoryRecallQuery {
             owner_id: zen_agent_domain::UserId::local_single_user(),
@@ -585,7 +599,12 @@ async fn memory_vector_index_port_is_optional_and_rebuildable() -> Result<()> {
         })
         .await?
         .is_empty());
-    assert_eq!(store.delete_memory_vector_index("default").await?, 0);
+    assert_eq!(
+        store
+            .delete_memory_vector_index(&local_vector_scope("default"))
+            .await?,
+        0
+    );
     Ok(())
 }
 
@@ -845,4 +864,17 @@ fn make_memory_deposition_candidate_for_test() -> MemoryDepositionCandidate {
         OffsetDateTime::UNIX_EPOCH,
     )
     .expect("valid deposition candidate")
+}
+
+// These fixtures intentionally exercise the explicit personal/local namespace.
+fn local_vector_scope(workspace: &str) -> zen_agent_domain::MemoryVectorIndexScope {
+    zen_agent_domain::MemoryVectorIndexScope::new(
+        zen_agent_domain::UserId::local_single_user(),
+        workspace.into(),
+        vec![
+            zen_agent_domain::MemoryScope::User,
+            zen_agent_domain::MemoryScope::Workspace,
+        ],
+    )
+    .expect("valid local fixture scope")
 }
