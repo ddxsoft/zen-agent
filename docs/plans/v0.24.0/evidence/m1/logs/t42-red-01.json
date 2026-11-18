@@ -1,0 +1,43 @@
+﻿{
+    "id":  "t42-red-01",
+    "utc":  "2026-11-18T17:49:13.7844320Z",
+    "source_commit":  "ed48ff322870e608c7304500fff5f61e6f5563da",
+    "source_snapshots":  [
+                             {
+                                 "source":  "bins/zen-agent-channeld/Cargo.toml",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t42-red-01-source\\bins\\zen-agent-channeld\\Cargo.toml",
+                                 "sha256":  "0ab2b47697cb8df7c4e8c967873440214e044e38bbb21e7df624e9498ab688f1"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/tests/v024_process_lifecycle.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t42-red-01-source\\bins\\zen-agent-channeld\\tests\\v024_process_lifecycle.rs",
+                                 "sha256":  "a11c140be7c59364053a64efcfeb413099b3b44407d21afc3205d5ff0d4424c3"
+                             },
+                             {
+                                 "source":  "Cargo.lock",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t42-red-01-source\\Cargo.lock",
+                                 "sha256":  "bc284929945d74c9d81036511bf64fc4b30a82019e100b1d5da6590b14856987"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "--no-fail-fast",
+                      "-j1",
+                      "-p",
+                      "zen-agent-channeld",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_process_lifecycle",
+                      "v024_t42_",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  221.563,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t42-red-01.log"
+}

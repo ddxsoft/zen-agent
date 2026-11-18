@@ -276,7 +276,7 @@ fn email_poll_resumes_from_checkpoint_file_when_configured() -> anyhow::Result<(
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn email_poll_loop_runs_until_shutdown_without_advancing_failed_checkpoint(
 ) -> anyhow::Result<()> {
     let registry = build_channeld_channel_registry();
@@ -296,12 +296,13 @@ async fn email_poll_loop_runs_until_shutdown_without_advancing_failed_checkpoint
         config,
         registry,
         submitter,
-        std::future::pending(),
+        tokio::time::sleep(std::time::Duration::from_millis(125)),
     )
     .await?;
 
     assert!(!outcome.checkpoint_advanced);
-    assert!(outcome.retryable);
+    assert!(!outcome.retryable);
+    assert_eq!(outcome.reason_code, "channeld.email_poll.shutdown");
     Ok(())
 }
 

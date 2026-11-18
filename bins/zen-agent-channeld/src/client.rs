@@ -5,8 +5,9 @@ use std::time::Duration;
 use tonic::transport::{Channel, Endpoint};
 use zen_agent_client::{UnifiedIngressRequest, UnifiedIngressSnapshot};
 use zen_agent_proto::control::{
-    channel_control_client::ChannelControlClient, ForwardFeishuCallbackReply,
-    ForwardFeishuCallbackRequest, SubmitChannelIngressReply, SubmitChannelIngressRequest,
+    channel_control_client::ChannelControlClient, health_control_client::HealthControlClient,
+    ForwardFeishuCallbackReply, ForwardFeishuCallbackRequest, HealthCheckRequest,
+    SubmitChannelIngressReply, SubmitChannelIngressRequest,
 };
 
 pub const CHANNELD_SERVICE_BRIDGE_REDACTION_MARKER: &str = "redacted:channeld-service-bridge:v1";
@@ -14,6 +15,7 @@ pub const CHANNELD_SERVICE_BRIDGE_REDACTION_MARKER: &str = "redacted:channeld-se
 #[derive(Debug, Clone)]
 pub struct ChanneldServiceClient {
     inner: ChannelControlClient<Channel>,
+    health: HealthControlClient<Channel>,
     request_timeout: Duration,
     channel_bridge_secret_ref: Option<String>,
 }
@@ -41,10 +43,39 @@ impl ChanneldServiceClient {
             .await
             .context("channeld service bridge unavailable")?;
         Ok(Self {
-            inner: ChannelControlClient::new(channel),
+            inner: ChannelControlClient::new(channel.clone()),
+            health: HealthControlClient::new(channel),
             request_timeout: Duration::from_millis(config.request_timeout_ms),
             channel_bridge_secret_ref: config.channel_bridge_secret_ref.clone(),
         })
+    }
+
+    pub(crate) fn validate_bridge_credential(config: &ServiceBridgeConfig) -> Result<()> {
+        let reference = config
+            .channel_bridge_secret_ref
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("channel bridge credential required"))?;
+        bridge_credential(reference).map(|_| ())
+    }
+
+    pub(crate) async fn check_health(&mut self) -> Result<()> {
+        let reply = tokio::time::timeout(
+            self.request_timeout,
+            self.health.check(HealthCheckRequest {}),
+        )
+        .await
+        .context("channeld service health timed out")?
+        .context("channeld service health unavailable")?
+        .into_inner();
+        anyhow::ensure!(
+            reply.service_name == "zen-agent-service"
+                && matches!(
+                    reply.status.to_ascii_uppercase().as_str(),
+                    "SERVING" | "OK" | "READY"
+                ),
+            "channeld service health unavailable"
+        );
+        Ok(())
     }
 
     pub async fn forward_feishu_callback(
@@ -164,6 +195,9 @@ mod tests {
         let second = "t41-client-rotated-credential-at-least-32-bytes";
         let mut client = ChanneldServiceClient {
             inner: ChannelControlClient::new(
+                Endpoint::from_static("http://127.0.0.1:9").connect_lazy(),
+            ),
+            health: HealthControlClient::new(
                 Endpoint::from_static("http://127.0.0.1:9").connect_lazy(),
             ),
             request_timeout: Duration::from_millis(50),

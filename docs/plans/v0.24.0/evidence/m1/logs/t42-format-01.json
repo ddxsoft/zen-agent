@@ -1,0 +1,82 @@
+﻿{
+    "id":  "t42-format-01",
+    "utc":  "2026-11-18T18:05:23.0867083Z",
+    "source_commit":  "ed48ff322870e608c7304500fff5f61e6f5563da",
+    "source_snapshots":  [
+                             {
+                                 "source":  "bins/zen-agent-channeld/Cargo.toml",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t42-format-01-source\\bins\\zen-agent-channeld\\Cargo.toml",
+                                 "sha256":  "0ab2b47697cb8df7c4e8c967873440214e044e38bbb21e7df624e9498ab688f1"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/src/client.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t42-format-01-source\\bins\\zen-agent-channeld\\src\\client.rs",
+                                 "sha256":  "635dfcc513b181f798ce4c36ecc7cf7e7c858db05989bf5b589bb34905f2a015"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/src/config.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t42-format-01-source\\bins\\zen-agent-channeld\\src\\config.rs",
+                                 "sha256":  "542f607d7cc92174836f0aacf84db46b2deda7942edce6eb0b300f731898f7ab"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/src/email_poll.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t42-format-01-source\\bins\\zen-agent-channeld\\src\\email_poll.rs",
+                                 "sha256":  "08f853a6106152102430be724ca26623d637126ba5416c56362c9d4c7b3c4b7c"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/src/health.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t42-format-01-source\\bins\\zen-agent-channeld\\src\\health.rs",
+                                 "sha256":  "6028222b4585dbc5391f17860da48294d6f058dece778f7b5b28bf704f215a1d"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/src/lib.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t42-format-01-source\\bins\\zen-agent-channeld\\src\\lib.rs",
+                                 "sha256":  "7b22788b3a8dbe505c682a02ddfcf709b153caf119f44a3e9178af4b5e93b49d"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/src/runtime.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t42-format-01-source\\bins\\zen-agent-channeld\\src\\runtime.rs",
+                                 "sha256":  "6d6919720e932dcc1eae6c729b328b4d9b6e38d79a1c0cba8f06e1366c77b42e"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/src/runtime_tests.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t42-format-01-source\\bins\\zen-agent-channeld\\src\\runtime_tests.rs",
+                                 "sha256":  "7e189d44a937944f5d9d4e9321a91128b93c17b52d5b6f470c2584f6816fa834"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/tests/channeld_email_poll_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t42-format-01-source\\bins\\zen-agent-channeld\\tests\\channeld_email_poll_smoke.rs",
+                                 "sha256":  "c07df7e267074eaa78a059a845a024e64e7563acf18bf3c3ac8c2b4a636084cd"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/tests/v024_process_lifecycle.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t42-format-01-source\\bins\\zen-agent-channeld\\tests\\v024_process_lifecycle.rs",
+                                 "sha256":  "692acffb96c03b46d9d7c108d5eefc3a3c723ba8b4babe946b21facf55468100"
+                             },
+                             {
+                                 "source":  "Cargo.lock",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t42-format-01-source\\Cargo.lock",
+                                 "sha256":  "bc284929945d74c9d81036511bf64fc4b30a82019e100b1d5da6590b14856987"
+                             }
+                         ],
+    "executable":  "rustfmt",
+    "arguments":  [
+                      "--edition",
+                      "2021",
+                      "--config",
+                      "skip_children=true",
+                      "--check",
+                      "bins/zen-agent-channeld/src/lib.rs",
+                      "bins/zen-agent-channeld/src/runtime.rs",
+                      "bins/zen-agent-channeld/src/runtime_tests.rs",
+                      "bins/zen-agent-channeld/src/client.rs",
+                      "bins/zen-agent-channeld/src/config.rs",
+                      "bins/zen-agent-channeld/src/health.rs",
+                      "bins/zen-agent-channeld/src/email_poll.rs",
+                      "bins/zen-agent-channeld/tests/v024_process_lifecycle.rs",
+                      "bins/zen-agent-channeld/tests/channeld_email_poll_smoke.rs"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.189,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t42-format-01.log"
+}

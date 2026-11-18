@@ -142,38 +142,67 @@ where
     S: UnifiedIngressSubmitter + Send,
     Shutdown: std::future::Future<Output = ()> + Send,
 {
+    if !config.enabled {
+        shutdown.await;
+        return Ok(terminal_outcome(
+            &config.adapter_id,
+            &EmailPollCheckpoint::default(),
+            "channeld.email_poll.disabled",
+        ));
+    }
+    anyhow::ensure!(
+        config.interval_ms > 0,
+        "channeld.email_poll.invalid_interval"
+    );
     let mut checkpoint = load_checkpoint(config.checkpoint_path.as_deref())?;
     tokio::pin!(shutdown);
-    tokio::select! {
-        result = poll_email_once(&config, &registry, &mut checkpoint, &mut submitter) => {
-            match result {
-                Ok(outcome) => {
-                    persist_checkpoint(config.checkpoint_path.as_deref(), &checkpoint)?;
-                    Ok(outcome)
-                }
-                Err(_) => Ok(EmailPollBatchOutcome {
-                    adapter_id: config.adapter_id,
-                    previous_cursor: checkpoint.cursor.clone(),
-                    next_cursor: checkpoint.cursor,
-                    polled_messages: 0,
-                    accepted_messages: 0,
-                    checkpoint_advanced: false,
-                    retryable: true,
-                    reason_code: "channeld.email_poll.retryable_failure".to_owned(),
-                    redaction_marker: CHANNELD_EMAIL_POLL_REDACTION_MARKER.to_owned(),
-                }),
+    let mut interval = tokio::time::interval(std::time::Duration::from_millis(config.interval_ms));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! { biased;
+            _ = &mut shutdown => break,
+            _ = interval.tick() => {},
+        }
+        // A cancelled or failed batch cannot mutate the acknowledged cursor.
+        let mut pending_checkpoint = checkpoint.clone();
+        let result = tokio::select! { biased;
+            _ = &mut shutdown => break,
+            result = poll_email_once(&config, &registry, &mut pending_checkpoint, &mut submitter) => result,
+        };
+        match result {
+            Ok(_) => {
+                persist_checkpoint(config.checkpoint_path.as_deref(), &pending_checkpoint)?;
+                checkpoint = pending_checkpoint;
+            }
+            Err(_) => {
+                tracing::warn!(
+                    reason_code = "channeld.email_poll.retryable_failure",
+                    "email batch not acknowledged"
+                );
             }
         }
-        _ = &mut shutdown => Ok(EmailPollBatchOutcome {
-            adapter_id: config.adapter_id,
-            previous_cursor: checkpoint.cursor.clone(),
-            next_cursor: checkpoint.cursor,
-            polled_messages: 0,
-            accepted_messages: 0,
-            checkpoint_advanced: false,
-            retryable: false,
-            reason_code: "channeld.email_poll.shutdown".to_owned(),
-            redaction_marker: CHANNELD_EMAIL_POLL_REDACTION_MARKER.to_owned(),
-        })
+    }
+    Ok(terminal_outcome(
+        &config.adapter_id,
+        &checkpoint,
+        "channeld.email_poll.shutdown",
+    ))
+}
+
+fn terminal_outcome(
+    adapter: &str,
+    checkpoint: &EmailPollCheckpoint,
+    reason: &str,
+) -> EmailPollBatchOutcome {
+    EmailPollBatchOutcome {
+        adapter_id: adapter.into(),
+        previous_cursor: checkpoint.cursor.clone(),
+        next_cursor: checkpoint.cursor.clone(),
+        polled_messages: 0,
+        accepted_messages: 0,
+        checkpoint_advanced: false,
+        retryable: false,
+        reason_code: reason.into(),
+        redaction_marker: CHANNELD_EMAIL_POLL_REDACTION_MARKER.into(),
     }
 }

@@ -56,3 +56,35 @@ impl ChanneldHealthSnapshot {
         Ok(serde_json::to_string_pretty(self)?)
     }
 }
+
+pub(crate) type SharedRuntimeState =
+    std::sync::Arc<tokio::sync::RwLock<crate::supervision::ChanneldRuntimeState>>;
+
+pub(crate) fn live_health_router(
+    config: std::sync::Arc<ChanneldConfig>,
+    state: SharedRuntimeState,
+) -> axum::Router {
+    use axum::{extract::State, http::StatusCode, routing::get, Json};
+    async fn handler(
+        State((config, state)): State<(std::sync::Arc<ChanneldConfig>, SharedRuntimeState)>,
+    ) -> (StatusCode, Json<ChanneldHealthSnapshot>) {
+        let snapshot = crate::supervision::snapshot_from_runtime(&config, &*state.read().await);
+        let ready = !snapshot.shutdown_requested
+            && (!snapshot.feishu_webhook_enabled
+                || (snapshot.listener_state == "running"
+                    && snapshot.service_connection_state == "connected"))
+            && (!snapshot.email_poll_enabled || snapshot.poll_state == "running");
+        (
+            if ready {
+                StatusCode::OK
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
+            },
+            Json(snapshot),
+        )
+    }
+    axum::Router::new()
+        .route("/health", get(handler))
+        .route("/healthz", get(handler))
+        .with_state((config, state))
+}

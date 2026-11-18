@@ -225,11 +225,20 @@ where
 }
 
 fn validate_http_endpoint(value: &str) -> Result<()> {
-    if value.starts_with("http://") || value.starts_with("https://") {
+    let valid = value.parse::<http::Uri>().ok().is_some_and(|uri| {
+        matches!(uri.scheme_str(), Some("http" | "https"))
+            && uri
+                .authority()
+                .is_some_and(|authority| !authority.as_str().contains('@'))
+            && uri.path() == "/"
+            && uri.query().is_none()
+            && !value.contains('#')
+    });
+    if valid {
         Ok(())
     } else {
         Err(anyhow!(
-            "service.grpc_endpoint must start with http:// or https://"
+            "service.grpc_endpoint must be an http(s) origin without credentials, path, query or fragment"
         ))
     }
 }
