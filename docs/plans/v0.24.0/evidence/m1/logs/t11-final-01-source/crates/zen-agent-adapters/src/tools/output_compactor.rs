@@ -1,0 +1,837 @@
+use anyhow::Result;
+use async_trait::async_trait;
+use serde_json::json;
+use zen_agent_domain::{
+    ContextReductionPolicy, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
+    ToolOutputReductionTier,
+};
+use zen_agent_ports::{
+    ToolOutputCompactionRequest, ToolOutputCompactionResult, ToolOutputCompactorPort,
+};
+
+#[derive(Debug, Default, Clone)]
+pub struct BuiltinToolOutputCompactor;
+
+#[async_trait]
+impl ToolOutputCompactorPort for BuiltinToolOutputCompactor {
+    async fn compact_tool_output(
+        &self,
+        request: ToolOutputCompactionRequest,
+    ) -> Result<ToolOutputCompactionResult> {
+        let original_byte_count = request.original_output_json.len();
+        let (tier, rule, compacted_output_json, degraded_reason) = reduce_tool_output_projection(
+            &request.tool_name,
+            &request.original_output_json,
+            &request.reduction_policy,
+        )?;
+        let compacted_byte_count = compacted_output_json.len();
+        let evidence = ToolOutputCompactionEvidence::new(
+            request.tool_call_id,
+            request.tool_name,
+            rule,
+            original_byte_count,
+            compacted_byte_count,
+            degraded_reason,
+        )?
+        .with_reduction_tier(tier);
+
+        Ok(ToolOutputCompactionResult {
+            compacted_output_json,
+            evidence,
+        })
+    }
+}
+
+pub fn reduce_tool_output_projection(
+    tool_name: &str,
+    original_output_json: &str,
+    policy: &ContextReductionPolicy,
+) -> Result<(
+    ToolOutputReductionTier,
+    ToolOutputCompactionRule,
+    String,
+    Option<String>,
+)> {
+    if matches!(
+        tool_name,
+        "native.web.search"
+            | "native.web.fetch"
+            | "knowledge.search"
+            | "knowledge.fetch"
+            | "knowledge.feedback"
+            | "knowledge.usage_report"
+            | "native.history.search"
+            | "native.history.read"
+    ) {
+        let bound = match tool_name {
+            "knowledge.feedback" => 4096,
+            "knowledge.usage_report" => 16384,
+            "native.history.search" => 16384,
+            "native.history.read" => 32768,
+            _ => 65536,
+        };
+        if original_output_json.len() > bound
+            || !serde_json::from_str::<serde_json::Value>(original_output_json)
+                .is_ok_and(|v| v.is_object())
+        {
+            anyhow::bail!("retrieval.result_invalid");
+        }
+        return Ok((
+            ToolOutputReductionTier::InlineBudget,
+            ToolOutputCompactionRule::None,
+            original_output_json.to_owned(),
+            None,
+        ));
+    }
+    let budget = if policy.new_reduction_stages_enabled && policy.tool_result_budget_bytes > 0 {
+        policy.tool_result_budget_bytes
+    } else {
+        8192
+    };
+    if matches!(
+        tool_name,
+        "native.fs.read" | "native.fs.list" | "native.fs.glob" | "native.fs.grep"
+    ) {
+        if let Some(output) = filesystem_projection(original_output_json, budget)? {
+            if output == original_output_json {
+                return Ok((
+                    ToolOutputReductionTier::InlineBudget,
+                    ToolOutputCompactionRule::None,
+                    output,
+                    None,
+                ));
+            }
+            return Ok((
+                ToolOutputReductionTier::RuleCompaction,
+                ToolOutputCompactionRule::JsonFieldPrune,
+                output,
+                None,
+            ));
+        }
+    }
+    if !policy.new_reduction_stages_enabled || policy.tool_result_budget_bytes == 0 {
+        let (rule, compacted) = compact_output(tool_name, original_output_json)?;
+        let tier = if matches!(rule, ToolOutputCompactionRule::None) {
+            ToolOutputReductionTier::InlineBudget
+        } else {
+            ToolOutputReductionTier::RuleCompaction
+        };
+        return Ok((tier, rule, compacted, None));
+    }
+
+    if original_output_json.len() <= policy.tool_result_budget_bytes {
+        return Ok((
+            ToolOutputReductionTier::InlineBudget,
+            ToolOutputCompactionRule::None,
+            original_output_json.to_owned(),
+            None,
+        ));
+    }
+
+    if policy.deterministic_tool_rules_enabled {
+        match compact_output(tool_name, original_output_json) {
+            Ok((rule, compacted))
+                if !matches!(rule, ToolOutputCompactionRule::None)
+                    && compacted.len() <= original_output_json.len() =>
+            {
+                return Ok((
+                    ToolOutputReductionTier::RuleCompaction,
+                    rule,
+                    compacted,
+                    None,
+                ));
+            }
+            Ok(_) => {}
+            Err(_) => {
+                return Ok((
+                    ToolOutputReductionTier::HardTruncate,
+                    ToolOutputCompactionRule::ShellOutputHeadTail,
+                    hard_truncate_projection(original_output_json, policy.tool_result_budget_bytes),
+                    Some("tool_result_compaction_failed".to_owned()),
+                ));
+            }
+        }
+    }
+
+    if policy.prefer_markdown_tool_output {
+        let markdown = markdown_projection(
+            tool_name,
+            original_output_json,
+            policy.tool_result_budget_bytes,
+        );
+        if markdown.len() <= original_output_json.len() {
+            return Ok((
+                ToolOutputReductionTier::MarkdownProjection,
+                ToolOutputCompactionRule::JsonFieldPrune,
+                markdown,
+                None,
+            ));
+        }
+    }
+
+    Ok((
+        ToolOutputReductionTier::HardTruncate,
+        ToolOutputCompactionRule::ShellOutputHeadTail,
+        hard_truncate_projection(original_output_json, policy.tool_result_budget_bytes),
+        None,
+    ))
+}
+
+fn markdown_projection(tool_name: &str, original_output_json: &str, budget: usize) -> String {
+    let parsed: serde_json::Value =
+        serde_json::from_str(original_output_json).unwrap_or_else(|_| serde_json::json!({}));
+    let _ = tool_name;
+    let mut lines = Vec::new();
+    if let Some(title) = parsed.get("title").and_then(|value| value.as_str()) {
+        lines.push(format!("# {title}"));
+    }
+    if lines.is_empty() {
+        if let Some(items) = parsed.get("items").and_then(|value| value.as_array()) {
+            for item in items.iter().take(5) {
+                lines.push(format!("- {}", item.as_str().unwrap_or("[item]")));
+            }
+        }
+    }
+    let markdown = lines.join("\n");
+    serde_json::json!({
+        "markdown_projection": truncate_chars(&markdown, budget.max(64)),
+    })
+    .to_string()
+}
+
+fn hard_truncate_projection(original_output_json: &str, budget: usize) -> String {
+    let detailed = serde_json::json!({
+        "summary_kind": "tool_result_hard_truncated",
+        "selected_prefix": sanitize_tool_output_preview(
+            &truncate_chars(original_output_json, budget.max(32))
+        ),
+        "original_bytes": original_output_json.len(),
+        "reason": "tool_result_budget_exceeded",
+        "redaction_status": redaction_status(original_output_json),
+    })
+    .to_string();
+    if detailed.len() <= original_output_json.len() {
+        return detailed;
+    }
+
+    let compact = serde_json::json!({
+        "summary_kind": "tool_result_hard_truncated",
+    })
+    .to_string();
+    if compact.len() <= original_output_json.len() {
+        compact
+    } else {
+        ".".to_owned()
+    }
+}
+
+pub fn sanitized_tool_output_failure_projection(
+    original_output_json: &str,
+    reason: &str,
+    budget: usize,
+) -> String {
+    let detailed = serde_json::json!({
+        "summary_kind": "tool_result_compaction_failed",
+        "selected_prefix": sanitize_tool_output_preview(
+            &truncate_chars(original_output_json, budget.max(32))
+        ),
+        "original_bytes": original_output_json.len(),
+        "reason": reason,
+        "redaction_status": redaction_status(original_output_json),
+    })
+    .to_string();
+    if detailed.len() <= original_output_json.len() {
+        return detailed;
+    }
+
+    let compact = serde_json::json!({
+        "summary_kind": "tool_result_compaction_failed",
+        "reason": reason,
+    })
+    .to_string();
+    if compact.len() <= original_output_json.len() {
+        compact
+    } else {
+        ".".to_owned()
+    }
+}
+
+pub fn bounded_sanitized_tool_output_projection(
+    original_output_json: &str,
+    max_bytes: usize,
+) -> String {
+    const MIN_PROJECTION_BYTES: usize = 128;
+    const EMPTY_PROJECTION: &str = r#"{"summary_kind":"tool_event_output_projection"}"#;
+
+    let max_bytes = max_bytes.max(MIN_PROJECTION_BYTES);
+    match filesystem_projection(original_output_json, max_bytes) {
+        Ok(Some(output)) => return output,
+        Err(error) => {
+            return json!({"status":"failed","reason_code":error.to_string()}).to_string()
+        }
+        Ok(None) => {}
+    }
+    let normalized = original_output_json.replace('\0', " ");
+    let sanitized = sanitize_tool_output_preview(&normalized);
+    let mut prefix = truncate_utf8_bytes(&sanitized, max_bytes.saturating_sub(128));
+
+    loop {
+        let candidate = serde_json::json!({
+            "summary_kind": "tool_event_output_projection",
+            "selected_prefix": prefix,
+            "original_bytes": original_output_json.len(),
+            "truncated": prefix.len() < sanitized.len(),
+            "redaction_status": redaction_status(original_output_json),
+        })
+        .to_string();
+        if candidate.len() <= max_bytes {
+            return candidate;
+        }
+        if prefix.is_empty() {
+            return EMPTY_PROJECTION.to_owned();
+        }
+        let overflow = candidate.len().saturating_sub(max_bytes).max(1);
+        let next_len = prefix.len().saturating_sub(overflow);
+        prefix = truncate_utf8_bytes(&prefix, next_len);
+    }
+}
+
+fn truncate_utf8_bytes(value: &str, max_bytes: usize) -> String {
+    if value.len() <= max_bytes {
+        return value.to_owned();
+    }
+    let mut end = max_bytes.min(value.len());
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value[..end].to_owned()
+}
+
+fn truncate_chars(value: &str, max_chars: usize) -> String {
+    value.chars().take(max_chars).collect()
+}
+
+fn sanitize_tool_output_preview(value: &str) -> String {
+    value
+        .split_whitespace()
+        .map(|token| {
+            if contains_secret_like_value(token) {
+                "[REDACTED]".to_owned()
+            } else {
+                token.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn redaction_status(value: &str) -> &'static str {
+    if contains_secret_like_value(value) {
+        "[REDACTED]"
+    } else {
+        "none"
+    }
+}
+
+fn contains_secret_like_value(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.contains("api_key=")
+        || lower.contains("token=")
+        || lower.contains("secret=")
+        || lower.contains("access_token=")
+        || lower.contains("bearer ")
+        || lower.contains("sk-")
+}
+
+fn compact_output(
+    tool_name: &str,
+    original_output_json: &str,
+) -> Result<(ToolOutputCompactionRule, String)> {
+    if matches!(tool_name, "skill.recommend" | "skill.preview") {
+        return compact_skill_discovery_output(tool_name, original_output_json);
+    }
+
+    if matches!(
+        tool_name,
+        "native.fs.list" | "native.fs.glob" | "native.fs.grep"
+    ) {
+        return compact_filesystem_json_output(tool_name, original_output_json);
+    }
+
+    if matches!(tool_name, "native.fs.edit" | "native.fs.patch") {
+        let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;
+        if parsed.get("contract_kind").and_then(|value| value.as_str())
+            == Some("coder_mutation_outcome")
+        {
+            return Ok((
+                ToolOutputCompactionRule::JsonFieldPrune,
+                json!({
+                    "contract_kind": "coder_mutation_outcome",
+                    "summary_kind": "coder_mutation_summary",
+                    "tool_name": parsed.get("tool_name").cloned().unwrap_or(serde_json::Value::Null),
+                    "status": parsed.get("status").cloned().unwrap_or(serde_json::Value::Null),
+                    "reason_code": parsed.get("reason_code").cloned().unwrap_or(serde_json::Value::Null),
+                    "message": parsed.get("message").cloned().unwrap_or(serde_json::Value::Null),
+                    "changed_files": parsed.get("changed_files").cloned().unwrap_or_else(|| serde_json::json!([])),
+                    "approval_id": parsed.get("approval_id").cloned().unwrap_or(serde_json::Value::Null),
+                    "rollback_hint": parsed.get("rollback_hint").cloned().unwrap_or(serde_json::Value::Null),
+                })
+                .to_string(),
+            ));
+        }
+    }
+
+    if matches!(
+        tool_name,
+        "native.git.status" | "native.git.log" | "native.git.diff" | "native.git.show"
+    ) {
+        let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;
+        if parsed.get("contract_kind").and_then(|value| value.as_str())
+            == Some("readonly_git_output")
+        {
+            let stdout = parsed
+                .get("stdout")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            return Ok((
+                ToolOutputCompactionRule::JsonFieldPrune,
+                json!({
+                    "contract_kind": "readonly_git_output",
+                    "summary_kind": "readonly_git_summary",
+                    "tool_name": parsed.get("tool_name").cloned().unwrap_or(serde_json::Value::Null),
+                    "query_kind": parsed.get("query_kind").cloned().unwrap_or(serde_json::Value::Null),
+                    "state": parsed.get("state").cloned().unwrap_or(serde_json::Value::Null),
+                    "repo_root": parsed.get("repo_root").cloned().unwrap_or(serde_json::Value::Null),
+                    "ref_name": parsed.get("ref_name").cloned().unwrap_or(serde_json::Value::Null),
+                    "pathspecs": parsed.get("pathspecs").cloned().unwrap_or_else(|| serde_json::json!([])),
+                    "selected_lines": stdout.lines().take(12).collect::<Vec<_>>(),
+                    "truncated": parsed.get("truncated").cloned().unwrap_or(serde_json::json!(false)),
+                    "original_bytes": parsed.get("original_bytes").cloned().unwrap_or(serde_json::json!(0)),
+                    "output_bytes": parsed.get("output_bytes").cloned().unwrap_or(serde_json::json!(0)),
+                    "reason_code": parsed.get("reason_code").cloned().unwrap_or(serde_json::Value::Null),
+                })
+                .to_string(),
+            ));
+        }
+    }
+
+    if tool_name.starts_with("skill.") {
+        let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;
+        if parsed.get("contract_kind").and_then(|value| value.as_str())
+            == Some("local_executable_tool_output")
+        {
+            return Ok((
+                ToolOutputCompactionRule::JsonFieldPrune,
+                json!({
+                    "contract_kind": "local_executable_tool_output",
+                    "summary_kind": "local_executable_summary",
+                    "source_kind": parsed.get("source_kind").cloned().unwrap_or(serde_json::Value::Null),
+                    "source_id": parsed.get("source_id").cloned().unwrap_or(serde_json::Value::Null),
+                    "source_version": parsed.get("source_version").cloned().unwrap_or(serde_json::Value::Null),
+                    "tool_name": parsed.get("tool_name").cloned().unwrap_or(serde_json::Value::Null),
+                    "exit_status": parsed.get("exit_status").cloned().unwrap_or(serde_json::json!(-1)),
+                    "original_bytes": parsed.get("original_bytes").cloned().unwrap_or(serde_json::json!(0)),
+                    "returned_bytes": parsed.get("returned_bytes").cloned().unwrap_or(serde_json::json!(0)),
+                    "max_result_bytes": parsed.get("max_result_bytes").cloned().unwrap_or(serde_json::json!(0)),
+                    "truncated": parsed.get("truncated").cloned().unwrap_or(serde_json::json!(false)),
+                    "reason_code": parsed.get("reason_code").cloned().unwrap_or(serde_json::Value::Null),
+                    "redaction_marker": parsed.get("redaction_marker").cloned().unwrap_or(serde_json::Value::Null),
+                    "failure_chain": parsed.get("failure_chain").cloned().unwrap_or(serde_json::Value::Null),
+                    "recovery_hint": parsed.get("recovery_hint").cloned().unwrap_or(serde_json::Value::Null),
+                })
+                .to_string(),
+            ));
+        }
+    }
+
+    if tool_name != "native.shell.run" {
+        return Ok((
+            ToolOutputCompactionRule::None,
+            original_output_json.to_owned(),
+        ));
+    }
+
+    let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;
+    if parsed.get("reason_code").and_then(|value| value.as_str())
+        == Some("shell.duplicate_successful_command")
+    {
+        let previous = parsed.get("previous_result");
+        if previous.is_some_and(|value| value.to_string().len() <= 16 * 1024) {
+            return Ok((
+                ToolOutputCompactionRule::JsonFieldPrune,
+                json!({
+                    "status": "not_executed",
+                    "reason_code": "shell.duplicate_successful_command",
+                    "previous_tool_call_id": parsed.get("previous_tool_call_id"),
+                    "previous_result": previous,
+                    "previous_output_complete": true,
+                })
+                .to_string(),
+            ));
+        }
+        let previous_stdout = previous
+            .and_then(|value| value.get("stdout"))
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        let previous_stderr = previous
+            .and_then(|value| value.get("stderr"))
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        return Ok((
+            ToolOutputCompactionRule::JsonFieldPrune,
+            json!({
+                "status": "not_executed",
+                "reason_code": "shell.duplicate_successful_command",
+                "previous_tool_call_id": parsed.get("previous_tool_call_id"),
+                "previous_exit_code": previous.and_then(|value| value.get("exit_code")),
+                "previous_output_complete": false,
+                "previous_stdout_head": first_lines(previous_stdout, 12)
+                    .into_iter()
+                    .map(|line| truncate_utf8_bytes(&line, 512))
+                    .collect::<Vec<_>>(),
+                "previous_stdout_tail": last_lines(previous_stdout, 12)
+                    .into_iter()
+                    .map(|line| truncate_utf8_bytes(&line, 512))
+                    .collect::<Vec<_>>(),
+                "previous_stderr_tail": last_lines(previous_stderr, 8)
+                    .into_iter()
+                    .map(|line| truncate_utf8_bytes(&line, 256))
+                    .collect::<Vec<_>>(),
+                "next_step": "Answer from the previous result; use repeat_reason if a fresh run is needed."
+            })
+            .to_string(),
+        ));
+    }
+    let stdout = parsed
+        .get("stdout")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+    let stderr = parsed
+        .get("stderr")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+    let exit_code = parsed
+        .get("exit_code")
+        .and_then(|value| value.as_i64())
+        .unwrap_or(-1);
+    let stdout_truncated = parsed
+        .get("stdout_truncated")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let stderr_truncated = parsed
+        .get("stderr_truncated")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+
+    if stdout.contains("git status") {
+        return Ok((
+            ToolOutputCompactionRule::GitStatusSummary,
+            json!({
+                "exit_code": exit_code,
+                "summary_kind": "git_status",
+                "sandbox_working_directory": parsed.get("sandbox_working_directory"),
+                "workspace_view": parsed.get("workspace_view"),
+                "host_absolute_paths_available": parsed.get("host_absolute_paths_available"),
+                "workspace_path_hint": parsed.get("workspace_path_hint"),
+                "selected_lines": select_git_status_lines(stdout),
+                "stderr": summarize_tail(stderr, 8),
+                "stdout_truncated": stdout_truncated,
+                "stderr_truncated": stderr_truncated,
+            })
+            .to_string(),
+        ));
+    }
+
+    if stdout.contains("cargo test") || stdout.contains("test result:") {
+        let mut summary = json!({
+            "exit_code": exit_code,
+            "summary_kind": "cargo_test",
+            "selected_lines": select_cargo_test_lines(stdout),
+        });
+        for key in [
+            "sandbox_working_directory",
+            "workspace_view",
+            "host_absolute_paths_available",
+            "workspace_path_hint",
+        ] {
+            if let Some(value) = parsed.get(key).filter(|value| !value.is_null()) {
+                summary[key] = value.clone();
+            }
+        }
+        return Ok((
+            ToolOutputCompactionRule::CargoTestSummary,
+            summary.to_string(),
+        ));
+    }
+
+    Ok((
+        ToolOutputCompactionRule::ShellOutputHeadTail,
+        json!({
+            "exit_code": exit_code,
+            "summary_kind": "shell_head_tail",
+            "sandbox_working_directory": parsed.get("sandbox_working_directory"),
+            "workspace_view": parsed.get("workspace_view"),
+            "host_absolute_paths_available": parsed.get("host_absolute_paths_available"),
+            "workspace_path_hint": parsed.get("workspace_path_hint"),
+            "stdout_head": first_lines(stdout, 12),
+            "stdout_tail": last_lines(stdout, 12),
+            "stderr_tail": last_lines(stderr, 8),
+            "stdout_line_count": stdout.lines().count(),
+            "stderr_line_count": stderr.lines().count(),
+            "stdout_truncated": stdout_truncated,
+            "stderr_truncated": stderr_truncated,
+        })
+        .to_string(),
+    ))
+}
+
+fn compact_skill_discovery_output(
+    tool_name: &str,
+    original_output_json: &str,
+) -> Result<(ToolOutputCompactionRule, String)> {
+    let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;
+    let expected_contract = if tool_name == "skill.recommend" {
+        "skill_recommendation"
+    } else {
+        "skill_preview"
+    };
+    if parsed.get("contract_kind").and_then(|value| value.as_str()) != Some(expected_contract) {
+        return Ok((
+            ToolOutputCompactionRule::JsonFieldPrune,
+            json!({
+                "contract_kind": expected_contract,
+                "summary_kind": "skill_discovery_invalid_contract",
+                "reason_code": "skill.discovery.invalid_contract",
+            })
+            .to_string(),
+        ));
+    }
+
+    let fields = if tool_name == "skill.recommend" {
+        [
+            "contract_kind",
+            "catalog_scope",
+            "catalog_generated_at",
+            "entries",
+            "matched_count",
+            "returned_count",
+            "omitted_counts",
+            "reason_codes",
+            "human_summary",
+            "next_action",
+            "omitted_unknown_active_skill_count",
+        ]
+        .as_slice()
+    } else {
+        [
+            "contract_kind",
+            "content_identity",
+            "metadata",
+            "catalog_generated_at",
+            "posture",
+            "match_reason_codes",
+            "diagnostics",
+            "linked_files",
+            "budget",
+            "executable",
+            "proposal",
+            "reason_codes",
+            "next_action",
+            "omitted_counts",
+            "human_summary",
+        ]
+        .as_slice()
+    };
+    let mut projection = serde_json::Map::new();
+    for field in fields {
+        if let Some(value) = parsed.get(*field) {
+            let value = if matches!(*field, "entries" | "linked_files") {
+                value
+                    .as_array()
+                    .map(|items| serde_json::Value::Array(items.iter().take(5).cloned().collect()))
+                    .unwrap_or_else(|| value.clone())
+            } else {
+                value.clone()
+            };
+            projection.insert((*field).to_owned(), value);
+        }
+    }
+    projection.insert(
+        "summary_kind".to_owned(),
+        serde_json::Value::String("skill_discovery_metadata_summary".to_owned()),
+    );
+    Ok((
+        ToolOutputCompactionRule::JsonFieldPrune,
+        serde_json::Value::Object(projection).to_string(),
+    ))
+}
+
+// File pagination and scan state must survive every generic reduction stage.
+fn filesystem_projection(original: &str, budget: usize) -> Result<Option<String>> {
+    let mut parsed: serde_json::Value = match serde_json::from_str(original) {
+        Ok(value) => value,
+        Err(_) => return Ok(None),
+    };
+    let is_read = parsed.get("file_version").is_some() && parsed.get("offset_bytes").is_some();
+    let is_scan = parsed.get("scan_complete").is_some()
+        && (parsed.get("entries").is_some() || parsed.get("matches").is_some());
+    if !is_read && !is_scan {
+        return Ok(None);
+    }
+    // Redaction changes byte positions. Reject that projection rather than inventing a cursor.
+    if contains_secret_like_value(original) {
+        return Err(anyhow::anyhow!("fs.projection_redacted"));
+    }
+    if is_read {
+        let result =
+            serde_json::from_value(parsed).map_err(|_| anyhow::anyhow!("fs.invalid_result"))?;
+        return super::filesystem_result::finish_read_result(result, budget).map(Some);
+    }
+    if original.len() <= budget {
+        return Ok(Some(original.to_owned()));
+    }
+    let field = if parsed.get("entries").is_some() {
+        "entries"
+    } else {
+        "matches"
+    };
+    let sample = if field == "entries" {
+        "sample_entries"
+    } else {
+        "sample_matches"
+    };
+    let mut items = parsed
+        .as_object_mut()
+        .unwrap()
+        .remove(field)
+        .unwrap_or(json!([]));
+    items
+        .as_array_mut()
+        .ok_or_else(|| anyhow::anyhow!("fs.invalid_result"))?
+        .truncate(5);
+    parsed["summary_kind"] = parsed["summary_rule"].clone();
+    parsed["sampled"] = json!(true);
+    parsed[sample] = items;
+    loop {
+        let output = parsed.to_string();
+        if output.len() <= budget {
+            return Ok(Some(output));
+        }
+        if parsed[sample].as_array_mut().and_then(Vec::pop).is_none() {
+            return Err(anyhow::anyhow!("fs.result_metadata_too_large"));
+        }
+    }
+}
+
+fn compact_filesystem_json_output(
+    tool_name: &str,
+    original_output_json: &str,
+) -> Result<(ToolOutputCompactionRule, String)> {
+    if let Some(output) = filesystem_projection(original_output_json, 8192)? {
+        return Ok((ToolOutputCompactionRule::JsonFieldPrune, output));
+    }
+    let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;
+    let summary_kind = parsed
+        .get("summary_rule")
+        .and_then(|value| value.as_str())
+        .unwrap_or(match tool_name {
+            "native.fs.list" => "filesystem_listing_summary",
+            "native.fs.glob" => "filesystem_glob_summary",
+            "native.fs.grep" => "filesystem_grep_summary",
+            _ => "filesystem_summary",
+        });
+    let sample_field = if tool_name == "native.fs.list" {
+        "entries"
+    } else {
+        "matches"
+    };
+    let sample_name = if tool_name == "native.fs.list" {
+        "sample_entries"
+    } else {
+        "sample_matches"
+    };
+    let sample = parsed
+        .get(sample_field)
+        .and_then(|value| value.as_array())
+        .map(|items| items.iter().take(5).cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
+
+    let mut summary = json!({
+        "summary_kind": summary_kind,
+        "path": parsed.get("path").cloned().unwrap_or(serde_json::Value::Null),
+        "normalized_path": parsed.get("normalized_path").cloned().unwrap_or(serde_json::Value::Null),
+        "pattern": parsed.get("pattern").cloned().unwrap_or(serde_json::Value::Null),
+        "query": parsed.get("query").cloned().unwrap_or(serde_json::Value::Null),
+        "include": parsed.get("include").cloned().unwrap_or(serde_json::Value::Null),
+        "original_count": parsed.get("original_count").cloned().unwrap_or(serde_json::json!(0)),
+        "returned_count": parsed.get("returned_count").cloned().unwrap_or(serde_json::json!(0)),
+        "original_bytes": parsed.get("original_bytes").cloned().unwrap_or(serde_json::json!(0)),
+        "returned_bytes": parsed.get("returned_bytes").cloned().unwrap_or(serde_json::json!(0)),
+        "max_result_bytes": parsed.get("max_result_bytes").cloned().unwrap_or(serde_json::json!(0)),
+        "truncated": parsed.get("truncated").cloned().unwrap_or(serde_json::json!(false)),
+        "truncation_reason": parsed.get("truncation_reason").cloned().unwrap_or(serde_json::json!("none")),
+        "ignored_directories": parsed.get("ignored_directories").cloned().unwrap_or(serde_json::json!([])),
+    });
+    if let Some(object) = summary.as_object_mut() {
+        object.insert(sample_name.to_owned(), serde_json::json!(sample));
+    }
+
+    Ok((
+        ToolOutputCompactionRule::JsonFieldPrune,
+        summary.to_string(),
+    ))
+}
+
+fn first_lines(text: &str, limit: usize) -> Vec<String> {
+    text.lines()
+        .take(limit)
+        .map(|line| line.to_owned())
+        .collect()
+}
+
+fn last_lines(text: &str, limit: usize) -> Vec<String> {
+    let mut lines: Vec<String> = text.lines().map(|line| line.to_owned()).collect();
+    if lines.len() > limit {
+        lines.drain(0..lines.len() - limit);
+    }
+    lines
+}
+
+fn summarize_tail(text: &str, limit: usize) -> Vec<String> {
+    last_lines(text, limit)
+}
+
+fn select_git_status_lines(stdout: &str) -> Vec<String> {
+    stdout
+        .lines()
+        .filter(|line| {
+            line.contains("On branch")
+                || line.contains("Changes to be committed")
+                || line.contains("Changes not staged")
+                || line.contains("Untracked files")
+                || line.contains("modified:")
+                || line.contains("new file:")
+                || line.contains("deleted:")
+                || line.contains("both modified:")
+        })
+        .take(16)
+        .map(|line| line.to_owned())
+        .collect()
+}
+
+fn select_cargo_test_lines(stdout: &str) -> Vec<String> {
+    stdout
+        .lines()
+        .filter(|line| {
+            line.contains("cargo test")
+                || line.contains("Compiling ")
+                || line.contains("error[")
+                || line.contains("test result:")
+                || line.contains("failures:")
+                || line.contains("FAILED")
+                || line.contains("passed;")
+        })
+        .take(20)
+        .map(|line| line.to_owned())
+        .collect()
+}

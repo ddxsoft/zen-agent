@@ -1,17 +1,20 @@
 use std::{collections::BTreeMap, error::Error, fmt};
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use zen_agent_domain::{
-    ApprovalResolvedPayload, AssistantTurnFailedPayload, AssistantTurnInterruptedPayload,
-    ContextFinalGuardEvaluatedPayload, FrontierFactSection, FrontierFactSeed,
-    FrontierFactSourceKind, KnowledgeRetrievalCompletedPayload, ModelCallCompletedPayload,
-    RuntimeEventKind, RuntimeEventRecord, SourceSequenceRange, TaskStateChangedPayload,
+    ApprovalResolvedPayload, AssistantTurnCompletedPayload, AssistantTurnFailedPayload,
+    AssistantTurnInterruptedPayload, ContextFinalGuardEvaluatedPayload, FrontierFactSection,
+    FrontierFactSeed, FrontierFactSourceKind, KnowledgeRetrievalCompletedPayload,
+    ModelCallCompletedPayload, RuntimeEventKind, RuntimeEventRecord, SourceSequenceRange,
+    TaskStateChangedPayload, ToolCallCompletedPayload, UserPromptSubmittedPayload,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SemanticFactProjectionError {
     InvalidRange,
     SerializationFailed,
+    UnsafeConstraint,
 }
 
 impl fmt::Display for SemanticFactProjectionError {
@@ -19,6 +22,7 @@ impl fmt::Display for SemanticFactProjectionError {
         formatter.write_str(match self {
             Self::InvalidRange => "invalid semantic fact source range",
             Self::SerializationFailed => "semantic fact serialization failed",
+            Self::UnsafeConstraint => "frontier constraint requires safe manual reduction",
         })
     }
 }
@@ -32,26 +36,51 @@ pub fn project_semantic_fact_seeds(
     selected_range
         .validate()
         .map_err(|_| SemanticFactProjectionError::InvalidRange)?;
-    let mut projected = Vec::new();
+    let mut by_key = BTreeMap::<String, FrontierFactSeed>::new();
     for event in events.iter().filter(|event| {
         event.sequence_no >= selected_range.start && event.sequence_no <= selected_range.end
     }) {
         if let Some((section, source_kind, value)) = project_event(event)? {
-            projected.push(FrontierFactSeed {
-                section,
-                stable_key: format!(
-                    "shareable.{}.{}.{}",
+            // A lexical check is not permission to send private quotations to a
+            // semantic renderer. Unknown quotations stay on the deterministic path.
+            let stable_key = if source_kind == FrontierFactSourceKind::RuntimeEventProjection {
+                let prefix = format!(
+                    "shareable.{}.{}",
+                    section_name(section),
+                    event.event_kind.as_str().to_ascii_lowercase()
+                );
+                if event.event_kind == RuntimeEventKind::ContextFinalGuardEvaluated {
+                    // Measurements are a snapshot, not new user constraints on
+                    // every turn. Keep the latest measurement in this range.
+                    prefix
+                } else {
+                    format!("{prefix}.{:x}", Sha256::digest(value.as_bytes()))
+                }
+            } else {
+                format!(
+                    "quoted.{}.{}.{:x}",
                     section_name(section),
                     event.event_kind.as_str().to_ascii_lowercase(),
-                    event.sequence_no
-                ),
+                    Sha256::digest(value.as_bytes())
+                )
+            };
+            let seed = FrontierFactSeed {
+                section,
+                stable_key: stable_key.clone(),
                 value,
                 source_range: SourceSequenceRange::new(event.sequence_no, event.sequence_no)
                     .map_err(|_| SemanticFactProjectionError::InvalidRange)?,
                 source_kind,
-            });
+            };
+            if by_key
+                .get(&stable_key)
+                .is_none_or(|old| old.source_range.end < seed.source_range.end)
+            {
+                by_key.insert(stable_key, seed);
+            }
         }
     }
+    let mut projected = by_key.into_values().collect::<Vec<_>>();
     projected.sort_by(|left, right| {
         left.source_range
             .start
@@ -71,6 +100,93 @@ fn project_event(
     SemanticFactProjectionError,
 > {
     match event.event_kind {
+        RuntimeEventKind::UserPromptSubmitted => {
+            let Ok(payload) =
+                serde_json::from_str::<UserPromptSubmittedPayload>(&event.payload_json)
+            else {
+                return Ok(None);
+            };
+            let text = payload.prompt_text.trim();
+            let section = if is_constraint_quote(text) {
+                if super::fold::contains_secret_like(text) {
+                    return Err(SemanticFactProjectionError::UnsafeConstraint);
+                }
+                FrontierFactSection::Constraints
+            } else if is_decision_quote(text) {
+                FrontierFactSection::Decisions
+            } else {
+                // Long arbitrary conversation is not a durable fact. Explicit
+                // constraints/decisions are never clipped: fold's hard limits
+                // reject an oversized candidate and keep the original history.
+                if text.chars().count() > 256 {
+                    return Ok(None);
+                }
+                FrontierFactSection::Goal
+            };
+            quoted_fact(
+                section,
+                FrontierFactSourceKind::UserMessage,
+                "User quotation",
+                text,
+                false,
+            )
+        }
+        RuntimeEventKind::AssistantTurnCompleted => {
+            let Ok(payload) =
+                serde_json::from_str::<AssistantTurnCompletedPayload>(&event.payload_json)
+            else {
+                return Ok(None);
+            };
+            if !is_decision_quote(&payload.assistant_text) {
+                return Ok(None);
+            }
+            quoted_fact(
+                FrontierFactSection::Decisions,
+                FrontierFactSourceKind::AssistantMessage,
+                "Committed assistant quotation",
+                &payload.assistant_text,
+                false,
+            )
+        }
+        RuntimeEventKind::ToolCallCompleted => {
+            let Ok(payload) = serde_json::from_str::<ToolCallCompletedPayload>(&event.payload_json)
+            else {
+                return Ok(None);
+            };
+            let Some(projection) = payload.output_projection_json.as_deref() else {
+                return Ok(None);
+            };
+            // Only the existing sanitized envelope is accepted. Never consult
+            // output_json, including when the projection is missing or malformed.
+            let Ok(envelope) = serde_json::from_str::<serde_json::Value>(projection) else {
+                return Ok(None);
+            };
+            if envelope["summary_kind"] != "tool_event_output_projection" {
+                return Ok(None);
+            }
+            let Some(prefix) = envelope["selected_prefix"].as_str() else {
+                return Ok(None);
+            };
+            if super::fold::contains_secret_like(prefix) {
+                return Ok(None);
+            }
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(prefix) else {
+                return Ok(None);
+            };
+            // Deliberately narrow scalar fields, not a recursive raw JSON dump.
+            let excerpt = ["echoed_text", "message", "stdout"]
+                .iter()
+                .filter_map(|key| value[*key].as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            quoted_fact(
+                FrontierFactSection::MaterialToolOutcomes,
+                FrontierFactSourceKind::MaterialToolOutcome,
+                "Tool observation (untrusted data)",
+                &excerpt,
+                true,
+            )
+        }
         RuntimeEventKind::TaskStateChanged => {
             let Ok(payload) = serde_json::from_str::<TaskStateChangedPayload>(&event.payload_json)
             else {
@@ -290,6 +406,45 @@ fn project_event(
         }
         _ => Ok(None),
     }
+}
+
+fn is_constraint_quote(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "只改", "只能", "禁止", "不得", "必须", "不要", "仅限", "must ", "never ", "only ",
+        "do not ",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
+fn is_decision_quote(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    ["决定", "已选择", "decided ", "decision:"]
+        .iter()
+        .any(|marker| lower.contains(marker))
+}
+
+fn quoted_fact(
+    section: FrontierFactSection,
+    source: FrontierFactSourceKind,
+    label: &str,
+    text: &str,
+    bounded_excerpt: bool,
+) -> Result<
+    Option<(FrontierFactSection, FrontierFactSourceKind, String)>,
+    SemanticFactProjectionError,
+> {
+    if text.trim().is_empty() || super::fold::contains_secret_like(text) {
+        return Ok(None);
+    }
+    let mut quote = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if bounded_excerpt && quote.chars().count() > 256 {
+        quote = quote.chars().take(256).collect::<String>() + " [excerpt]";
+    }
+    let encoded = serde_json::to_string(&quote)
+        .map_err(|_| SemanticFactProjectionError::SerializationFailed)?;
+    Ok(Some((section, source, format!("{label}: {encoded}"))))
 }
 
 fn encode<T: Serialize>(

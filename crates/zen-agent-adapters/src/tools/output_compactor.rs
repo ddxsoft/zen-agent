@@ -543,18 +543,24 @@ fn compact_output(
     }
 
     if stdout.contains("cargo test") || stdout.contains("test result:") {
+        let mut summary = json!({
+            "exit_code": exit_code,
+            "summary_kind": "cargo_test",
+            "selected_lines": select_cargo_test_lines(stdout),
+        });
+        for key in [
+            "sandbox_working_directory",
+            "workspace_view",
+            "host_absolute_paths_available",
+            "workspace_path_hint",
+        ] {
+            if let Some(value) = parsed.get(key).filter(|value| !value.is_null()) {
+                summary[key] = value.clone();
+            }
+        }
         return Ok((
             ToolOutputCompactionRule::CargoTestSummary,
-            json!({
-                "exit_code": exit_code,
-                "summary_kind": "cargo_test",
-                "sandbox_working_directory": parsed.get("sandbox_working_directory"),
-                "workspace_view": parsed.get("workspace_view"),
-                "host_absolute_paths_available": parsed.get("host_absolute_paths_available"),
-                "workspace_path_hint": parsed.get("workspace_path_hint"),
-                "selected_lines": select_cargo_test_lines(stdout),
-            })
-            .to_string(),
+            summary.to_string(),
         ));
     }
 

@@ -1,0 +1,52 @@
+﻿{
+    "id":  "t11-regression-01",
+    "utc":  "2026-11-18T02:04:52.2363652Z",
+    "source_commit":  "7c547de5f2dfbb792060ffe74df2d05894990cfb",
+    "source_snapshots":  [
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/frontier_rollout.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t11-regression-01-source\\crates\\zen-agent-app\\src\\app\\frontier_rollout.rs",
+                                 "sha256":  "62efba6da414cd88c34035786dfdcffbc77c2ae20b0565aa8edffc06a76a3f62"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/session/workflow/frontier/fold.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t11-regression-01-source\\crates\\zen-agent-app\\src\\session\\workflow\\frontier\\fold.rs",
+                                 "sha256":  "84544b5c34d55c51d0abe92a05bc8ab4e466e71ba71e1fc15e1578baad4d2946"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/session/workflow/frontier/semantic_facts.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t11-regression-01-source\\crates\\zen-agent-app\\src\\session\\workflow\\frontier\\semantic_facts.rs",
+                                 "sha256":  "254be1437c2879756c19fbfed735b09a446514e39d71cade073393acfb14c23b"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_frontier_fact_retention_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t11-regression-01-source\\crates\\zen-agent-app\\tests\\v024_frontier_fact_retention_smoke.rs",
+                                 "sha256":  "2c8c287ca10f7fa411674d15ea5472217d6838de0a1d66f04a5b607cd2a0b2f2"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "bounded_frontier_workflow_smoke",
+                      "--test",
+                      "compression_recovery_smoke",
+                      "--test",
+                      "frontier_fold_smoke",
+                      "--test",
+                      "v0192_m5_semantic_fact_projection_smoke",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  63.823,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t11-regression-01.log"
+}

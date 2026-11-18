@@ -1,0 +1,42 @@
+﻿{
+    "id":  "t11-red-03",
+    "utc":  "2026-11-18T01:54:48.6616735Z",
+    "source_commit":  "7c547de5f2dfbb792060ffe74df2d05894990cfb",
+    "source_snapshots":  [
+                             {
+                                 "source":  "crates/zen-agent-app/src/session/workflow/frontier/fold.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t11-red-03-source\\crates\\zen-agent-app\\src\\session\\workflow\\frontier\\fold.rs",
+                                 "sha256":  "1b7d0169c8d11a99c4de1f1b879334379daaf82a9b8e84b24b36e9c74019bf83"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/session/workflow/frontier/semantic_facts.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t11-red-03-source\\crates\\zen-agent-app\\src\\session\\workflow\\frontier\\semantic_facts.rs",
+                                 "sha256":  "b5ca14a294b5e41107a6798072c060c95dd9095644a92aa450c64cf71d94d0fa"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_frontier_fact_retention_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t11-red-03-source\\crates\\zen-agent-app\\tests\\v024_frontier_fact_retention_smoke.rs",
+                                 "sha256":  "4225a5b2ae81e26a8a0ac7d6af667f5fa48efe67325e4c5dc3a31c8c406bc3ce"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_frontier_fact_retention_smoke",
+                      "v024_t11_",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  2.285,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t11-red-03.log"
+}

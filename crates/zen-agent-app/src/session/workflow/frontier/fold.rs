@@ -387,7 +387,7 @@ fn normalize_text(value: &str) -> String {
         .join(" ")
 }
 
-fn contains_secret_like(value: &str) -> bool {
+pub(super) fn contains_secret_like(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
     [
         "authorization:",
@@ -396,9 +396,12 @@ fn contains_secret_like(value: &str) -> bool {
         "api-key",
         "secret=",
         "token=",
-        "password=",
+        "password",
         "client_secret",
         "private_key",
+        "begin private key",
+        "cookie:",
+        "set-cookie:",
         "sk-",
     ]
     .iter()

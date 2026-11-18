@@ -3,11 +3,11 @@ use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    ChatCompletionRequest, CompactionCheckpointId, FrontierBaseIdentity, FrontierFactSection,
-    FrontierFactSeed, FrontierFactSourceKind, FrontierMaterializationIdentity,
-    FrontierMessageSelection, FrontierPlanningPolicy, FrontierProjectionInput, FrontierRuntimeMode,
-    FrontierRuntimePolicySource, FrontierRuntimeResolutionInput, FrontierRuntimeResolutionReason,
-    FrontierStoreAttemptId, MessageIndexSpan, ReplayFrame, ReplayFrameCoverage, ReplayFrameKind,
+    ChatCompletionRequest, CompactionCheckpointId, FrontierBaseIdentity,
+    FrontierMaterializationIdentity, FrontierMessageSelection, FrontierPlanningPolicy,
+    FrontierProjectionInput, FrontierRuntimeMode, FrontierRuntimePolicySource,
+    FrontierRuntimeResolutionInput, FrontierRuntimeResolutionReason, FrontierStoreAttemptId,
+    MessageIndexSpan, ReplayFrame, ReplayFrameCoverage, ReplayFrameKind,
     ReplayInvocationLoadContext, ReplayProtection, ResolvedFrontierRuntimePolicy,
     SemanticFoldAttemptState, SemanticFoldRuntimeConfig, SessionContextProjectionId,
     SourceSequenceRange,
@@ -217,15 +217,7 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
         &session_context.replay_events,
         durable_range,
     )
-    .unwrap_or_else(|_| {
-        vec![FrontierFactSeed {
-            section: FrontierFactSection::DurableReferences,
-            stable_key: "runtime_history".to_owned(),
-            value: format!("durable events {}..{}", expected_start, target),
-            source_range: durable_range,
-            source_kind: FrontierFactSourceKind::AssistantMessage,
-        }]
-    });
+    .map_err(|error| anyhow!(error))?;
     let before_request = ChatCompletionRequest {
         messages: messages.clone(),
         tools: Vec::new(),
@@ -248,6 +240,7 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
     };
     let planned = plan_frontier_with_rebuild_context(plan.borrowed())?;
     let zen_agent_domain::FrontierPlanDecision::Candidate(deterministic) = planned.decision else {
+        tracing::debug!(decision = ?planned.decision, "frontier planning did not produce a candidate");
         return Ok(());
     };
     let mut draft = deterministic.clone();
