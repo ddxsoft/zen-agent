@@ -1,0 +1,1 @@
+﻿Audit PASS records=9 snapshots=45; every final passing command matches all 5 final source/config/lock bytes; 2 core tests PASS, 3 owned binaries native Ctrl+C exit0/ports released; no full regression/push. Linux/Docker/live-provider exits remain unverified.

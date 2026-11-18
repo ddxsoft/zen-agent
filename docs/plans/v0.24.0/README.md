@@ -19,7 +19,7 @@
 | [里程碑与任务台账](../../architecture/v0.24/v0.24.0/2026-11-17-zen-agent-v0.24.0-development-milestones.md) | M0–M3 出口、21 项任务依赖、验收矩阵和真实执行记录 |
 | [实施计划](2026-11-17-v0.24.0-architecture-convergence-implementation-plan.md) | 每项文件范围、契约、步骤、验证命令、回退与旧任务映射 |
 | [M0 可实施任务计划](2026-11-17-v0.24.0-m0-implementation-plan.md) | 11/11工作包完成；父任务3/3，后续产品任务独立验收 |
-| [M1 可实施任务计划](2026-11-18-v0.24.0-m1-implementation-plan.md) | 将M1五个父任务拆为16个顺序工作包；文件/接口、RED→GREEN、故障恢复与阶段出口明确；10/16包完成，T4.4下一步 |
+| [M1 可实施任务计划](2026-11-18-v0.24.0-m1-implementation-plan.md) | 将M1五个父任务拆为16个顺序工作包；文件/接口、RED→GREEN、故障恢复与阶段出口明确；10/16包完成，T4.4平台待补，T5.1下一步 |
 | [执行证据与出口审查](2026-11-17-v0.24.0-execution-evidence.md) | 环境/命令/原始日志、R01–R07复现、支持/迁移/平台矩阵及后续交接；产品红测与未验证项保留 |
 | [v0.23.1 验收报告](../../architecture/v0.23/v0.23.1/2026-11-16-zen-agent-v0.23.1-acceptance-report.md) | S0–S3 既有成果和前置基线 |
 

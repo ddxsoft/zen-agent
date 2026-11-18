@@ -24,6 +24,246 @@ use zen_agent_proto::control::{
     HealthCheckReply, HealthCheckRequest,
 };
 
+#[path = "support/process.rs"]
+mod owned_process;
+
+// A protocol fixture, deliberately separate from real service persistence.
+#[derive(Clone)]
+struct BridgeStub {
+    requests: Arc<std::sync::Mutex<Vec<zen_agent_proto::control::ForwardFeishuCallbackRequest>>>,
+    blocked: Arc<AtomicBool>,
+    wrong_metadata: Arc<AtomicUsize>,
+    other_ingress: Arc<AtomicUsize>,
+}
+impl tonic::server::NamedService for BridgeStub {
+    const NAME: &'static str = "zenagent.control.v1.ChannelControl";
+}
+impl<B> tower::Service<http::Request<B>> for BridgeStub
+where
+    B: tonic::codegen::Body + Send + 'static,
+    B::Error: Into<tonic::codegen::StdError> + Send + 'static,
+{
+    type Response = http::Response<tonic::body::BoxBody>;
+    type Error = std::convert::Infallible;
+    type Future = tonic::codegen::BoxFuture<Self::Response, Self::Error>;
+    fn poll_ready(
+        &mut self,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), Self::Error>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+    fn call(&mut self, request: http::Request<B>) -> Self::Future {
+        use zen_agent_proto::control::{ForwardFeishuCallbackReply, ForwardFeishuCallbackRequest};
+        #[derive(Clone)]
+        struct Forward(BridgeStub);
+        impl tonic::server::UnaryService<ForwardFeishuCallbackRequest> for Forward {
+            type Response = ForwardFeishuCallbackReply;
+            type Future = tonic::codegen::BoxFuture<tonic::Response<Self::Response>, tonic::Status>;
+            fn call(
+                &mut self,
+                request: tonic::Request<ForwardFeishuCallbackRequest>,
+            ) -> Self::Future {
+                let state = self.0.clone();
+                Box::pin(async move {
+                    let values: Vec<_> = request
+                        .metadata()
+                        .get_all("x-zen-channel-bridge")
+                        .iter()
+                        .collect();
+                    if values.len() != 1
+                        || values[0].to_str().ok()
+                            != Some("t42-local-fixture-credential-at-least-32-bytes")
+                    {
+                        state.wrong_metadata.fetch_add(1, Ordering::SeqCst);
+                        return Err(tonic::Status::unauthenticated(
+                            "fixture bridge credential required",
+                        ));
+                    }
+                    state.requests.lock().unwrap().push(request.into_inner());
+                    if state.blocked.load(Ordering::SeqCst) {
+                        std::future::pending::<()>().await;
+                    }
+                    Ok(tonic::Response::new(ForwardFeishuCallbackReply {
+                        http_status: 200,
+                        response_body: br#"{"fixture_forwarded":true}"#.to_vec(),
+                        ..Default::default()
+                    }))
+                })
+            }
+        }
+        let state = self.clone();
+        Box::pin(async move {
+            if request.uri().path() != "/zenagent.control.v1.ChannelControl/ForwardFeishuCallback" {
+                state.other_ingress.fetch_add(1, Ordering::SeqCst);
+                return Ok(http::Response::builder()
+                    .status(200)
+                    .header("grpc-status", "12")
+                    .body(tonic::body::empty_body())
+                    .unwrap());
+            }
+            Ok(
+                tonic::server::Grpc::new(tonic::codec::ProstCodec::default())
+                    .unary(Forward(state), request)
+                    .await,
+            )
+        })
+    }
+}
+struct ProtocolServer {
+    stop: Option<oneshot::Sender<()>>,
+    task: Option<tokio::task::JoinHandle<Result<(), tonic::transport::Error>>>,
+}
+impl ProtocolServer {
+    async fn start(address: &str, bridge: BridgeStub) -> Result<Self> {
+        let listener = tokio::net::TcpListener::bind(address).await?;
+        let (stop, stopped) = oneshot::channel();
+        let task = tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(HealthControlServer::new(Healthy {
+                    online: Arc::new(AtomicBool::new(true)),
+                }))
+                .add_service(bridge)
+                .serve_with_incoming_shutdown(
+                    tokio_stream::wrappers::TcpListenerStream::new(listener),
+                    async {
+                        let _ = stopped.await;
+                    },
+                ),
+        );
+        Ok(Self {
+            stop: Some(stop),
+            task: Some(task),
+        })
+    }
+    async fn close(&mut self) -> Result<()> {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(task) = self.task.take() {
+            tokio::time::timeout(Duration::from_secs(5), task).await???;
+        }
+        Ok(())
+    }
+}
+impl Drop for ProtocolServer {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+}
+
+#[tokio::test]
+async fn v024_t44_binary_reconnect_delivery_and_shutdown() -> Result<()> {
+    use owned_process::*;
+    let dir = tempfile::tempdir()?;
+    let exe = std::path::Path::new(env!("CARGO_BIN_EXE_zen-agent-channeld"));
+    let service = address()?;
+    let health = address()?;
+    let webhook = address()?;
+    let credential = Credential::install();
+    let config = dir.path().join("daemon.toml");
+    write_config(
+        &config,
+        &format!("http://{service}"),
+        &health,
+        &webhook,
+        &format!("env:{}", credential.0),
+        false,
+    )?;
+    let checked = check_config(exe, &config).await?;
+    assert_eq!(checked["feishu_webhook_enabled"], true);
+    assert!(!checked.to_string().contains("t42-local-fixture-credential"));
+    let mut process = Process::start(exe, &config, &dir.path().join("bridge"))?;
+    process.health(&health, 503, "backing_off").await?;
+    let bridge = BridgeStub {
+        requests: Default::default(),
+        blocked: Arc::new(AtomicBool::new(false)),
+        wrong_metadata: Arc::new(AtomicUsize::new(0)),
+        other_ingress: Arc::new(AtomicUsize::new(0)),
+    };
+    let mut server = ProtocolServer::start(&service, bridge.clone()).await?;
+    process.health(&health, 200, "connected").await?;
+    let post = || {
+        http()
+            .unwrap()
+            .post(format!("http://{webhook}/webhook/feishu"))
+            .header("x-lark-request-timestamp", "1770000000")
+            .header("x-lark-request-nonce", "t44-nonce")
+            .header("x-lark-signature", "t44-signature")
+            .body("t44-synthetic-payload")
+    };
+    let before = time::OffsetDateTime::now_utc();
+    assert_eq!(post().send().await?.status(), 200);
+    let after = time::OffsetDateTime::now_utc();
+    {
+        let requests = bridge.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        let request = &requests[0];
+        assert_eq!(request.body, b"t44-synthetic-payload");
+        assert_eq!(request.x_lark_request_nonce, "t44-nonce");
+        assert_eq!(request.x_lark_signature, "t44-signature");
+        let received = time::OffsetDateTime::parse(
+            &request.received_at_rfc3339,
+            &time::format_description::well_known::Rfc3339,
+        )?;
+        assert!(before <= received && received <= after);
+    }
+    server.close().await?;
+    process.health(&health, 503, "backing_off").await?;
+    assert_eq!(post().send().await?.status(), 503);
+    assert_eq!(bridge.requests.lock().unwrap().len(), 1);
+    let mut server = ProtocolServer::start(&service, bridge.clone()).await?;
+    process.health(&health, 200, "connected").await?;
+    assert_eq!(post().send().await?.status(), 200);
+    assert_eq!(bridge.requests.lock().unwrap().len(), 2);
+    // Native stop while a real HTTP→gRPC call is waiting for its request budget.
+    bridge.blocked.store(true, Ordering::SeqCst);
+    let request = tokio::spawn(post().send());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while bridge.requests.lock().unwrap().len() < 3 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    process.stop("INT").await?;
+    assert!(request.await?.map(|r| r.status() == 503).unwrap_or(true));
+    tokio::net::TcpListener::bind(&health).await?;
+    tokio::net::TcpListener::bind(&webhook).await?;
+    assert_eq!(bridge.wrong_metadata.load(Ordering::SeqCst), 0);
+    assert_eq!(bridge.other_ingress.load(Ordering::SeqCst), 0);
+    for forbidden in [
+        "t42-local-fixture-credential",
+        "t44-synthetic-payload",
+        "t44-signature",
+    ] {
+        assert!(!process.logs().contains(forbidden));
+    }
+    write_config(
+        &config,
+        &format!("http://{service}"),
+        &health,
+        &webhook,
+        &format!("env:{}", credential.0),
+        true,
+    )?;
+    let mut mail = Process::start(exe, &config, &dir.path().join("mail"))?;
+    let snapshot = mail.health(&health, 503, "disabled").await?;
+    assert_eq!(snapshot["poll_state"], "unavailable");
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(!config.with_extension("cursor").exists());
+    tokio::net::TcpListener::bind(&webhook).await?;
+    mail.stop(if cfg!(unix) { "TERM" } else { "INT" }).await?;
+    tokio::net::TcpListener::bind(&health).await?;
+    assert_eq!(bridge.other_ingress.load(Ordering::SeqCst), 0);
+    server.close().await?;
+    println!("T44 binary checks: metadata, payload, arrival, outage, reconnect, in-flight stop, no mail fixture, ports released");
+    Ok(())
+}
+
 struct Submitter {
     calls: Arc<AtomicUsize>,
     mode: &'static str,

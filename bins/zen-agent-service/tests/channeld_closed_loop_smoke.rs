@@ -15,6 +15,207 @@ use zen_agent_proto::control::{
     ListChannelDeliveryAttemptsRequest,
 };
 
+#[path = "../../zen-agent-channeld/tests/support/process.rs"]
+mod owned_process;
+
+struct OwnedServer {
+    stop: Option<oneshot::Sender<()>>,
+    task: Option<tokio::task::JoinHandle<Result<()>>>,
+}
+impl OwnedServer {
+    async fn close(&mut self) -> Result<()> {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(task) = self.task.as_mut() {
+            tokio::time::timeout(std::time::Duration::from_secs(10), task).await???;
+        }
+        self.task.take();
+        Ok(())
+    }
+}
+impl Drop for OwnedServer {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+}
+
+#[tokio::test]
+async fn v024_t44_actual_service_persists_authenticated_ingress() -> Result<()> {
+    let (endpoint, config, service, stop, task) =
+        spawn_service_with_feishu_channel_delivery_ticker().await?;
+    let mut server = OwnedServer {
+        stop: Some(stop),
+        task: Some(task),
+    };
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("feishu.default")
+        .await?;
+    service
+        .channel()
+        .upsert_feishu_channel_config(feishu_delivery_config("feishu.default"))
+        .await?;
+    service
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "feishu.default".into(),
+            external_user_id: "ou_channeld_user".into(),
+            external_thread_id: "oc_channeld_chat".into(),
+            workspace_id: "default".into(),
+            session_id: None,
+            reason: "T44 synthetic binary acceptance".into(),
+            operator_id: "operator:test".into(),
+        })
+        .await?;
+    let mut raw = ChannelControlClient::connect(endpoint.clone()).await?;
+    let error = raw
+        .forward_feishu_callback(ForwardFeishuCallbackRequest {
+            adapter_id: "feishu.default".into(),
+            body: text_event_body("om_t44_unauthorized").into_bytes(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), tonic::Code::Unauthenticated);
+    assert!(service.task().list_tasks().await?.is_empty());
+    let exe = std::env::current_exe()?
+        .parent()
+        .context("test deps directory absent")?
+        .parent()
+        .context("target debug directory absent")?
+        .join(if cfg!(windows) {
+            "zen-agent-channeld.exe"
+        } else {
+            "zen-agent-channeld"
+        });
+    anyhow::ensure!(
+        exe.is_file(),
+        "build this target's zen-agent-channeld binary before service acceptance"
+    );
+    let dir = tempfile::tempdir()?;
+    let health = owned_process::address()?;
+    let webhook = owned_process::address()?;
+    let daemon_config = dir.path().join("daemon.toml");
+    owned_process::write_config(
+        &daemon_config,
+        &endpoint,
+        &health,
+        &webhook,
+        "env:T22_LEGACY_BRIDGE_FIXTURE",
+        false,
+    )?;
+    owned_process::check_config(&exe, &daemon_config).await?;
+    let mut daemon =
+        owned_process::Process::start(&exe, &daemon_config, &dir.path().join("binary"))?;
+    daemon.health(&health, 200, "connected").await?;
+    let post = |body: String| {
+        owned_process::http()
+            .unwrap()
+            .post(format!("http://{webhook}/webhook/feishu"))
+            .body(body)
+    };
+    let rejected =
+        post(text_event_body("om_t44_bad_source").replace("fixture-token", "wrong-fixture-token"))
+            .send()
+            .await?;
+    assert_eq!(rejected.status(), 400);
+    assert!(service.task().list_tasks().await?.is_empty());
+    let body = text_event_body("om_t44_authenticated");
+    assert_eq!(post(body.clone()).send().await?.status(), 200);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    let delivery = loop {
+        daemon.running()?;
+        let deliveries = service.channel().list_channel_delivery_attempts(20).await?;
+        if deliveries.len() == 1 && deliveries[0].state == "SENT" {
+            break deliveries[0].delivery_attempt_id.clone();
+        }
+        anyhow::ensure!(
+            tokio::time::Instant::now() < deadline,
+            "actual service did not persist SENT delivery"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    };
+    let tasks = service.task().list_tasks().await?;
+    assert_eq!(tasks.len(), 1);
+    let task_id = tasks[0].task_id.clone();
+    let duplicate = post(body.clone()).send().await?;
+    assert_eq!(duplicate.status(), 200);
+    assert_eq!(
+        duplicate.json::<serde_json::Value>().await?["duplicate"],
+        true
+    );
+    assert_eq!(service.task().list_tasks().await?.len(), 1);
+    assert_eq!(
+        service
+            .channel()
+            .list_channel_delivery_attempts(20)
+            .await?
+            .len(),
+        1
+    );
+    // Stop/reopen the actual configured service at the same address and DB.
+    server.close().await?;
+    daemon.health(&health, 503, "backing_off").await?;
+    assert_eq!(post(body.clone()).send().await?.status(), 503);
+    let reopened = fixture_app(&config).await?;
+    assert_eq!(reopened.task().list_tasks().await?[0].task_id, task_id);
+    let listener = TcpListener::bind(endpoint.strip_prefix("http://").unwrap()).await?;
+    let transport = zen_agent_adapters::FeishuOutboundTransport::new(
+        zen_agent_adapters::StaticFeishuOutboundSecretResolver::new()
+            .with_app_secret("credential.channel.feishu.app_secret", "fixture-app-secret"),
+        // No scripted responses: an accidental second send cannot pass as SENT.
+        zen_agent_adapters::ScriptedFeishuHttpClient::new(),
+    );
+    let (stop, stopped) = oneshot::channel();
+    let task = tokio::spawn(
+        zen_agent_service::grpc::serve_with_listener_shutdown_config_and_feishu_transport_for_test(
+            listener,
+            config,
+            Arc::new(transport),
+            async {
+                let _ = stopped.await;
+            },
+        ),
+    );
+    let mut restarted = OwnedServer {
+        stop: Some(stop),
+        task: Some(task),
+    };
+    daemon.health(&health, 200, "connected").await?;
+    let reply = post(body).send().await?;
+    assert_eq!(reply.status(), 200);
+    assert_eq!(reply.json::<serde_json::Value>().await?["duplicate"], true);
+    assert_eq!(reopened.task().list_tasks().await?.len(), 1);
+    assert_eq!(reopened.task().list_tasks().await?[0].task_id, task_id);
+    let deliveries = reopened
+        .channel()
+        .list_channel_delivery_attempts(20)
+        .await?;
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!(deliveries[0].delivery_attempt_id, delivery);
+    assert_eq!(deliveries[0].state, "SENT");
+    daemon.stop("INT").await?;
+    TcpListener::bind(&health).await?;
+    TcpListener::bind(&webhook).await?;
+    for forbidden in [
+        "t22-legacy-bridge-fixture-credential",
+        "fixture-token",
+        "produce channeld closed loop reply",
+    ] {
+        assert!(!daemon.logs().contains(forbidden));
+    }
+    restarted.close().await?;
+    println!("T44 actual-service: rejected unauthenticated bridge/source, Task=1, delivery=SENT/1, same IDs after DB reopen/reconnect, native stop/ports released");
+    Ok(())
+}
+
 #[derive(Clone)]
 struct GrpcForwarder {
     endpoint: String,

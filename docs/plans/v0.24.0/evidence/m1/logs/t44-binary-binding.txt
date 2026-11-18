@@ -1,0 +1,13 @@
+﻿{
+    "source_commit":  "63c9286527ce9f4b1bfc8bfda602b83c6ba03bf6",
+    "binary":  "target/v024-m1/win10-x64-rust1991/default/debug/zen-agent-channeld.exe",
+    "sha256":  "bc71f20b7d2243919cf8754f027f7c3fe1f5e1ab0174cb000b280c7ee7fc05fe",
+    "bytes":  13403648,
+    "recorded_utc":  "2026-11-18T22:43:01.1581266Z",
+    "test_records":  [
+                         "t44-binary-core03",
+                         "t44-service-core03"
+                     ],
+    "platform":  "Windows x86_64",
+    "scope":  "post-test Cargo binary binding; service test uses this target debug sibling, no installed binary"
+}

@@ -50,3 +50,21 @@ python3 -B -m unittest discover -s packaging/team/tests -v
 ```
 
 这些回归验证初始化结果和验收入口的控制流程；Linux Docker、Nginx 和飞书仍须在试点节点验证。
+
+## v0.24 channeld 运行与验收状态
+
+channeld的check-config只校验并输出脱敏配置；运行状态以serve后的健康端点为准。Feishu webhook转发要求service配置与channeld使用同一bridge secret引用，服务端继续验证来源及用户绑定；bridge凭据不能代替Team用户身份。没有真实邮件backend时，启用邮件应报告unavailable，不会生成试点邮件。
+
+Windows已验证真实channeld进程、实际service入口及持久库重启重放，使用独立控制台Ctrl+C停止。没有声明Windows服务管理器停止支持。Linux原生SIGINT/SIGTERM与Team Docker现场尚未验收；当前机器Ubuntu缺少cargo/rustc、Docker daemon未运行。详见[T4.4进程与平台证据](../../docs/plans/v0.24.0/evidence/m1/09-channeld-process.md)。
+
+在具备Rust及离线依赖缓存的Linux节点，先运行以下两项核心验证。第一条会构建本次target的channeld binary，第二条实际服务测试使用它；不能替换为安装目录的旧程序。
+
+```bash
+M1_TARGET=target/v024-m1/linux-x64/default
+cargo test --locked --offline -j1 -p zen-agent-channeld --target-dir "$M1_TARGET" \
+  --test v024_process_lifecycle v024_t44_ -- --nocapture --test-threads=1
+cargo test --locked --offline -j1 -p zen-agent-service --target-dir "$M1_TARGET" \
+  --test channeld_closed_loop_smoke v024_t44_ -- --nocapture --test-threads=1
+```
+
+这些核心用例使用合成来源和供应商HTTP脚本，不证明真实Feishu或邮件已接通。随后仍须按本目录既有Team配方准备可信镜像、Docker所有权、profile及真实渠道配置，补试点验收。强杀只用于崩溃测试或超时清理，不能登记为优雅停止通过。

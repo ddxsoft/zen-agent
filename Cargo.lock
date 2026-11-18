@@ -6126,6 +6126,7 @@ dependencies = [
  "axum",
  "clap",
  "http",
+ "reqwest",
  "serde",
  "serde_json",
  "tempfile",

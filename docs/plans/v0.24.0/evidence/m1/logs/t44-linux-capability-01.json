@@ -1,0 +1,44 @@
+﻿{
+    "id":  "t44-linux-capability-01",
+    "utc":  "2026-11-18T22:42:49.1933928Z",
+    "source_commit":  "63c9286527ce9f4b1bfc8bfda602b83c6ba03bf6",
+    "source_snapshots":  [
+                             {
+                                 "source":  "bins/zen-agent-channeld/Cargo.toml",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t44-linux-capability-01-source\\bins\\zen-agent-channeld\\Cargo.toml",
+                                 "sha256":  "3a3af39c9c796ebcd4383dd4158183b56a60b15b50a11b7c8b0fa84aa4416893"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/tests/support/process.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t44-linux-capability-01-source\\bins\\zen-agent-channeld\\tests\\support\\process.rs",
+                                 "sha256":  "d6c8697b51375e1b3f9561cbce73911024c1a0afd21852e022ac822dd0371149"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-channeld/tests/v024_process_lifecycle.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t44-linux-capability-01-source\\bins\\zen-agent-channeld\\tests\\v024_process_lifecycle.rs",
+                                 "sha256":  "01be563f86285d98efddd05f1828dc32781dfd83687640a11e1d2d04c1e2284e"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/tests/channeld_closed_loop_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t44-linux-capability-01-source\\bins\\zen-agent-service\\tests\\channeld_closed_loop_smoke.rs",
+                                 "sha256":  "293b46227e6562fa3f26ada03ba46536721aa0a906569ec0a3698fc7d2b6105b"
+                             },
+                             {
+                                 "source":  "Cargo.lock",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t44-linux-capability-01-source\\Cargo.lock",
+                                 "sha256":  "f62b9d8c214a24f99853556fd8df8ead7a1826fb35af6d87c4edc388620d8199"
+                             }
+                         ],
+    "executable":  "wsl.exe",
+    "arguments":  [
+                      "--distribution",
+                      "Ubuntu-26.04",
+                      "--exec",
+                      "sh",
+                      "-lc",
+                      "uname -srm; command -v cargo || echo cargo_missing; command -v rustc || echo rustc_missing; if command -v cargo \u003e/dev/null \u0026\u0026 command -v rustc \u003e/dev/null; then exit 0; else exit 42; fi"
+                  ],
+    "exit_code":  42,
+    "elapsed_seconds":  9.484,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t44-linux-capability-01.log"
+}
