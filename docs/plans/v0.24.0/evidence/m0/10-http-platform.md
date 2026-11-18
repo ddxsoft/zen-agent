@@ -1,6 +1,6 @@
 # M0-T3.3 入口、身份、客户端与平台边界
 
-源码 `0b128481c4ddaf8cd65c5b724af130c0e919b4df`，Windows x64/debug。最低客户端/数据支持版本和回退新写入处置仍见 [09 B01–B03](09-migrations.md)，未确认不开放或删除兼容入口。下列模式/注册为源码事实，测试成功的范围另列，不把mock容器算真实Docker。
+源码 `0b128481c4ddaf8cd65c5b724af130c0e919b4df`，Windows x64/debug。用户后续确认无发布/历史兼容义务，数据/配套客户端以 `5c72a0ec` 起步，保留新写入及未知效果拒绝重放的回退决定已完成，见[09](09-migrations.md)与[12](12-new-project-recovery.md)。当前入口的鉴权/资源语义仍保留，不因新项目扩大权限。下列模式/注册为源码事实，测试成功的范围另列，不把mock容器算真实Docker。
 
 ## 实际装配与资源语义
 
@@ -27,7 +27,7 @@ flowchart TD
 | H04 Feishu登录 | Team `/auth/device/*`、GET `/auth/feishu/callback`；单次绑定、cookie Secure、CSRF/state、app/tenant identity | 这不是IM事件Webhook，必须精确redirect/Host，不能以同属Feishu就直接替换旧callback。部署按08 S02/S03 |
 | H05 channeld事件/卡片 | POST `/webhook/feishu`→gRPC `ChannelControl/ForwardFeishuCallback`，唯一 `x-zen-channel-bridge` secret与签名/验证；email submit_ingress helper尚缺一致桥接身份 | R04实进程未接线；M1-T4先补真实循环、身份传递与shutdown。Team bridge只为指定方法开放，不能给所有旧RPC共用绕过；公网仅在需要IM事件时开放 |
 | H06 旧监听helper | http.rs `/channels/feishu/:adapter_id/callback`，256KiB body上限、验证/挑战/adapter语义；仅测试调用 | 路径、注册、响应与H04/H05不同，不能直接认定可替代。M2-T7先把helper测试中的拒绝/挑战保护迁到可信H05，再处置测试消费者；本次不批准删除 |
-| H07 Team保留产物 | `/api/v1/team/:kind/:id`、document_exports PDF/pages；access旧资源新增user_id，旧NULL不可访问 | 有效legacy OIDC也不能访问Team资源；仅所属Team用户可读，其他成员/admin不得仅凭角色越owner读产物；恢复后token撤销仍有效。旧客户端窗口未决 |
+| H07 Team保留产物 | `/api/v1/team/:kind/:id`、document_exports PDF/pages；access旧资源新增user_id，旧NULL不可访问 | 有效legacy OIDC也不能访问Team资源；仅所属Team用户可读，其他成员/admin不得仅凭角色越owner读产物；恢复后token撤销仍有效。无已发布旧客户端窗口；未来首次发布另定 |
 
 共享router、runtime/access数据库合并、个人/Team模式共存是三个独立候选决策：**本轮保留隔离**。现无性能/事务收益或客户端迁移证据支持任一合并；M3-T5按风险/收益单独提议，身份资源映射、回退和旧客户端验证先于切换。版本窗未明确时不得用删除旧路径替代决定。
 
@@ -63,4 +63,4 @@ flowchart TD
 
 每格实验均记录commit/补丁、编译profile/features、线程/worker真实栈配置、命令、退出/overflow/输出、峰值内存及足够重复样本，配置错误不得只检查进程存活。逐处改动与保留组合均验证，禁止一次删除五处后从help成功推断全部安全。M0不修改这些配置、不新建worktree。T2.3观察程序默认线程曾栈溢出，但不是上述产品五路径的测量，不能用来证明产品必需或不需16MiB。
 
-负责角色：HTTP/客户端维护者负责H01–H07、M3-T5；平台/运行时维护者负责M3-T6；部署/安全负责Linux+Docker+TLS/Feishu现场、身份恢复与拒绝。人员/版本/兼容窗口未指派或未确认时保留阻塞，最迟在M0硬出口及相应实现之前解锁。
+负责角色：HTTP/客户端维护者负责H01–H07、M3-T5；平台/运行时维护者负责M3-T6；部署/安全负责Linux+Docker+TLS/Feishu现场、身份恢复与拒绝。当前基线/无历史窗口已由用户确认；正式部署人员在部署前指派，平台与能力未验证项仍约束相应后续任务。

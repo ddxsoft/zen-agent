@@ -1,3 +1,4 @@
 # Preserve exact observer bytes used by SHA256 provenance across Windows checkouts.
 logs/*-source.rs -text
+logs/*-export.json -text
 probes/*.rs -text

@@ -1,0 +1,57 @@
+{
+  "utc": "2026-11-18T00:11:33.776Z",
+  "source_commit": "5c72a0ec9e6f54302b139c78f4a7cc63bb047133",
+  "base_commit": "fa72497ce57a84ad7acbb5c044a69dc9cc729d14",
+  "documents_checked": 18,
+  "local_links_checked": 134,
+  "command_records_checked": 225,
+  "source_snapshots_checked": 9,
+  "counts": {
+    "t21": {
+      "passed": 200,
+      "failed": 23,
+      "ignored": 1
+    },
+    "t22": {
+      "passed": 374,
+      "failed": 29,
+      "ignored": 1
+    },
+    "t23": {
+      "passed": 108,
+      "failed": 1,
+      "ignored": 0
+    },
+    "t32": {
+      "cargo_passed": 7,
+      "cargo_failed": 2,
+      "internal_skip_counted_as_cargo_pass": 1
+    },
+    "t33": {
+      "rust_passed": 13,
+      "node_passed": 10
+    },
+    "current_recovery": {
+      "passed_observation_programs": 2,
+      "current_binary_read_gate_exit": 0,
+      "unknown_effect_executed": false,
+      "live_writes_permitted": false
+    }
+  },
+  "production_changes": [],
+  "parent_tasks_complete": 3,
+  "parent_tasks_total": 3,
+  "version_tasks_complete": 3,
+  "version_tasks_total": 21,
+  "m0_exit_passed": true,
+  "blocked": [],
+  "resolved_by_user_scope": [
+    "B01",
+    "B02",
+    "B03"
+  ],
+  "development_baseline": "5c72a0ec9e6f54302b139c78f4a7cc63bb047133",
+  "implementation_complete": false,
+  "release_ready": false,
+  "review": "author self-review; no subagents per user instruction"
+}

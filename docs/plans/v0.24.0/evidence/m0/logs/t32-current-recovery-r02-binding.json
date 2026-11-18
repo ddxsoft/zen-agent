@@ -1,0 +1,67 @@
+﻿{
+    "utc":  "2026-11-18T00:02:32.4827172Z",
+    "source_commit":  "5c72a0ec9e6f54302b139c78f4a7cc63bb047133",
+    "baseline_log":  "docs/plans/v0.24.0/evidence/m0/logs/t21-app.log",
+    "target_metadata":  "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\default\\debug\\.fingerprint\\zen-agent-app-2916887ae4287c3d\\test-integration-test-compression_recovery_smoke.json",
+    "metadata_sha256":  "8b32dc5463e1c690c0bfdf1058b2b48f6e55ac065e49b87faab3fe4f99bcc95c",
+    "probe_source":  "docs/plans/v0.24.0/evidence/m0/probes/current-baseline-recovery.rs",
+    "source_snapshot":  "docs\\plans\\v0.24.0\\evidence\\m0\\logs\\t32-current-recovery-r02-source.rs",
+    "probe_sha256":  "0dfc39842139815fa7f8441edfd5cf16d328d90b18c1a43388204aecd4c2ca19",
+    "bindings":  [
+                     {
+                         "name":  "anyhow",
+                         "expected_fingerprint":  "3273725096012075611",
+                         "artifact":  "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\default\\debug\\deps\\libanyhow-da4779764d2afbf3.rlib"
+                     },
+                     {
+                         "name":  "serde_json",
+                         "expected_fingerprint":  "9691985614911025027",
+                         "artifact":  "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\default\\debug\\deps\\libserde_json-14caa07dbe995f03.rlib"
+                     },
+                     {
+                         "name":  "sha2",
+                         "expected_fingerprint":  "8366742318111493368",
+                         "artifact":  "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\default\\debug\\deps\\libsha2-83f61a393855e49a.rlib"
+                     },
+                     {
+                         "name":  "sqlx",
+                         "expected_fingerprint":  "17331840334115410789",
+                         "artifact":  "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\default\\debug\\deps\\libsqlx-af73630217de4fad.rlib"
+                     },
+                     {
+                         "name":  "tempfile",
+                         "expected_fingerprint":  "12363773376373073863",
+                         "artifact":  "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\default\\debug\\deps\\libtempfile-15b1219edead2c1e.rlib"
+                     },
+                     {
+                         "name":  "tokio",
+                         "expected_fingerprint":  "7681477587590276054",
+                         "artifact":  "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\default\\debug\\deps\\libtokio-86d0ca97828fd206.rlib"
+                     },
+                     {
+                         "name":  "time",
+                         "expected_fingerprint":  "17542786228470456169",
+                         "artifact":  "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\default\\debug\\deps\\libtime-28c31c7d8c620c3c.rlib"
+                     },
+                     {
+                         "name":  "uuid",
+                         "expected_fingerprint":  "962475136646910123",
+                         "artifact":  "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\default\\debug\\deps\\libuuid-80507cebb9fbbfb6.rlib"
+                     },
+                     {
+                         "name":  "zen_agent_adapters",
+                         "expected_fingerprint":  "357079848112402155",
+                         "artifact":  "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\default\\debug\\deps\\libzen_agent_adapters-bac97ff77f1a3c0c.rlib"
+                     },
+                     {
+                         "name":  "zen_agent_domain",
+                         "expected_fingerprint":  "8217515811260572992",
+                         "artifact":  "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\default\\debug\\deps\\libzen_agent_domain-817c177c95536cac.rlib"
+                     },
+                     {
+                         "name":  "zen_agent_ports",
+                         "expected_fingerprint":  "5606398882258031964",
+                         "artifact":  "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\default\\debug\\deps\\libzen_agent_ports-525234bb42bfd3cd.rlib"
+                     }
+                 ]
+}

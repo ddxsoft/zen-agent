@@ -1,0 +1,13 @@
+﻿{
+    "id":  "t34-new-project-verification-r02",
+    "utc":  "2026-11-18T00:11:33.3629159Z",
+    "source_commit":  "5c72a0ec9e6f54302b139c78f4a7cc63bb047133",
+    "executable":  "C:/Users/Hasee/AppData/Local/OpenAI/Codex/runtimes/cua_node/bfa21d187eb00b05/bin/node.exe",
+    "arguments":  [
+                      "docs/plans/v0.24.0/evidence/m0/probes/verify-exit.cjs",
+                      "--new-project"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.436,
+    "log":  "logs/t34-new-project-verification-r02.log"
+}

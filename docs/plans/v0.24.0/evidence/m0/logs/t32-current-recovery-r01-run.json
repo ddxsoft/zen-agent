@@ -1,0 +1,12 @@
+﻿{
+    "id":  "t32-current-recovery-r01-run",
+    "utc":  "2026-11-18T00:01:14.8395119Z",
+    "source_commit":  "5c72a0ec9e6f54302b139c78f4a7cc63bb047133",
+    "executable":  "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\m0-probes\\t32-current-recovery-r01.exe",
+    "arguments":  [
+
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  11.616,
+    "log":  "logs/t32-current-recovery-r01-run.log"
+}

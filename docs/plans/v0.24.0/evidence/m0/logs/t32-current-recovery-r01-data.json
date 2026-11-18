@@ -1,0 +1,103 @@
+{
+  "active_grants": 0,
+  "artifacts_root": "E:\\taiyi-soft\\zen-agent\\target/v024-m0/win10-x64-rust1991/recovery-drills\\t32-current-recovery-r01-881a2336-4481-44a7-9e5d-f819b403cf59",
+  "backup_manifest": {
+    "baseline_commit": "5c72a0ec9e6f54302b139c78f4a7cc63bb047133",
+    "files": [
+      {
+        "bytes": 2473984,
+        "path": "authority/runtime-v0200.sqlite3",
+        "sha256": "2b4f3b8e040c21a297348e8e18c691439a7b88576224ad983c3483044ca6df3b"
+      },
+      {
+        "bytes": 90,
+        "path": "authority/epoch-v0200.json",
+        "sha256": "7e32c3d632f882513d9839cf781ff727d23f47087adfd61ebdfbcb05ed3aa11f"
+      },
+      {
+        "bytes": 159744,
+        "path": "access.sqlite3",
+        "sha256": "0e0a8aea906ef10dcb42e8843ce25546e9b1f30ec5faa231eafee0dea02ec65c"
+      },
+      {
+        "bytes": 25,
+        "path": "artifact.txt",
+        "sha256": "86fd52aa8b2b7a86986e1608fb84d882e7333262a489b3fc977f47d97b5fc151"
+      },
+      {
+        "bytes": 19,
+        "path": "channel-checkpoint.json",
+        "sha256": "122882e368a496a3df9ef1423df6d109ac151fc3dbcafdbb25449fd81f174b41"
+      }
+    ],
+    "method": "all owned writers stopped; checkpoint busy=0; VACUUM INTO for both databases; exact epoch/artifact/checkpoint copy"
+  },
+  "baseline_commit": "5c72a0ec9e6f54302b139c78f4a7cc63bb047133",
+  "epoch_unchanged": true,
+  "evidence_level": "current_compiled_storage_libraries_actual_sqlite_owned_writer_interruption_and_actual_service_read_gate",
+  "export_sha256": "693fa285a56f5c03559a4da6fc1ae270c818db6688215f01a8be7822e34c8f2a",
+  "fresh_kind": "FreshInstall",
+  "limitations": "Synthetic current-format fixture only; explicit scoped pure-data replay recipe, not a general production recovery utility; service read-only gate is not serve/shutdown or Docker/Unix/real-model validation; no historical/future-schema compatibility claim",
+  "live_writes_permitted_after_restore": false,
+  "negative_recovery_gate_rejected": true,
+  "post_backup_data_reconciled": {
+    "artifact_and_checkpoint_latest": true,
+    "memories": 2,
+    "other_owner_receipt_denied": true,
+    "receipt_original_ids_preserved": true,
+    "sessions": 2
+  },
+  "pre_repair_token_would_be_valid": true,
+  "preserved_manifest": {
+    "baseline_commit": "5c72a0ec9e6f54302b139c78f4a7cc63bb047133",
+    "files": [
+      {
+        "bytes": 2473984,
+        "path": "authority/runtime-v0200.sqlite3",
+        "sha256": "afeea03ac2797884ad7ac5e83885b4707a0cf5ddcde1a6711d60b94794ad244d"
+      },
+      {
+        "bytes": 90,
+        "path": "authority/epoch-v0200.json",
+        "sha256": "7e32c3d632f882513d9839cf781ff727d23f47087adfd61ebdfbcb05ed3aa11f"
+      },
+      {
+        "bytes": 159744,
+        "path": "access.sqlite3",
+        "sha256": "e5faf661a10b750ac243145daf197caee725e78ea1ed298894bf17d4d5868ceb"
+      },
+      {
+        "bytes": 29,
+        "path": "artifact.txt",
+        "sha256": "3c8d4eda7ab157d5c8ecd109484b1629b008ebdc334a3c5a1f4fc9a19a0bd93a"
+      },
+      {
+        "bytes": 18,
+        "path": "channel-checkpoint.json",
+        "sha256": "ecb15c68c76ac1774b0895696d7a7cd1745f32c108ae535bdb5b05b2060ddb6b"
+      }
+    ],
+    "method": "all owned writers stopped; checkpoint busy=0; VACUUM INTO for both databases; exact epoch/artifact/checkpoint copy"
+  },
+  "repeat_kind": "AlreadyFenced",
+  "revocation_preserved": true,
+  "service_executable": "E:\\taiyi-soft\\zen-agent\\target/v024-m0/win10-x64-rust1991/default/debug/zen-agent-service.exe",
+  "service_executable_sha256": "c16527a094b5c5c46d502c812758545893f941b52f067a0923002c5d5f122b7b",
+  "service_gate": {
+    "data_ready": true,
+    "report": {
+      "checked_at": "2026-11-18T00:01:20.9241466Z",
+      "database_path": "E:\\taiyi-soft\\zen-agent\\target\\v024-m0\\win10-x64-rust1991\\recovery-drills\\t32-current-recovery-r01-881a2336-4481-44a7-9e5d-f819b403cf59\\restored-new-path\\authority\\runtime-v0200.sqlite3",
+      "issues": []
+    }
+  },
+  "service_gate_exit": 0,
+  "snapshots_unchanged": true,
+  "uncommitted_write_rolled_back": true,
+  "unknown_effect_excluded_from_runnable": true,
+  "unknown_effect_executed_by_probe": false,
+  "unknown_effect_execution_state": "RecoveryRequired",
+  "write_gate_reason": "unknown effect requires manual disposition; no automatic replay",
+  "writer_exit": 1,
+  "writer_interrupted_after_uncommitted_barrier": true
+}

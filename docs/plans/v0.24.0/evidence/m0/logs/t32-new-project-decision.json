@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "decided_by": "user",
+  "decision_source": "conversation: unpublished new project, no required historical data or compatibility, current development baseline; rollback follows preservation recommendation; complete corresponding drills",
+  "baseline_commit": "5c72a0ec9e6f54302b139c78f4a7cc63bb047133",
+  "published_release_exists": false,
+  "historical_data_compatibility_required": false,
+  "historical_client_compatibility_required": false,
+  "current_clients": "CLI/TUI/ACP/Web/Mobile paired builds from the pinned development baseline",
+  "historical_binary_drill": "N/A: no released binary compatibility obligation",
+  "historical_fixture_results": "retain existing evidence; neither product fixes nor deletion authorization",
+  "rollback": {
+    "preserve_post_snapshot_writes": true,
+    "snapshot_all_stores_after_stopping_writers": true,
+    "restore_into_new_path": true,
+    "preserve_revocations": true,
+    "automatically_replay_authority_or_unknown_effects": false,
+    "unresolved_effects_keep_writes_blocked": true
+  },
+  "future_release": "establish explicit version/client/data compatibility commitments before first release; each future schema change requires its own recovery drill",
+  "current_drill": "t32-current-recovery-r02",
+  "m0_executor": "Codex",
+  "m0_scope_decider": "user",
+  "deployment_roles": "storage/security/runtime maintainers must be assigned before real deployment; no deployment is performed by M0"
+}

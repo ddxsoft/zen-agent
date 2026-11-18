@@ -1,0 +1,91 @@
+{
+  "baseline_commit": "5c72a0ec9e6f54302b139c78f4a7cc63bb047133",
+  "complete_latest_snapshot": {
+    "baseline_commit": "5c72a0ec9e6f54302b139c78f4a7cc63bb047133",
+    "files": [
+      {
+        "bytes": 2473984,
+        "path": "authority/runtime-v0200.sqlite3",
+        "sha256": "215b5bd2fc67d2bddee2ac3f1e360ea11a1d49fe1757ff677fb939ae498ff60b"
+      },
+      {
+        "bytes": 90,
+        "path": "authority/epoch-v0200.json",
+        "sha256": "7e32c3d632f882513d9839cf781ff727d23f47087adfd61ebdfbcb05ed3aa11f"
+      },
+      {
+        "bytes": 159744,
+        "path": "access.sqlite3",
+        "sha256": "dada6004339a0090b7fa325ca4a90eb7222374a439d835979f4852db4b25424f"
+      },
+      {
+        "bytes": 29,
+        "path": "artifact.txt",
+        "sha256": "3c8d4eda7ab157d5c8ecd109484b1629b008ebdc334a3c5a1f4fc9a19a0bd93a"
+      },
+      {
+        "bytes": 18,
+        "path": "channel-checkpoint.json",
+        "sha256": "ecb15c68c76ac1774b0895696d7a7cd1745f32c108ae535bdb5b05b2060ddb6b"
+      }
+    ],
+    "method": "all owned writers stopped; checkpoint busy=0; VACUUM INTO for both databases; exact epoch/artifact/checkpoint copy"
+  },
+  "immutable_access_receipt": {
+    "binding_id": "echo",
+    "created_at": "2026-11-18T00:02:40.8692984Z",
+    "expires_at": "2026-11-19T00:02:40.8692984Z",
+    "id": "0ccdee81-ba4e-4b18-8cb2-09645ed4b266",
+    "input_digest": "digest-after",
+    "kind": "echo",
+    "owner": {
+      "instance_id": "m0-instance",
+      "issuer": "https://synthetic.invalid",
+      "subject": "m0-owner"
+    },
+    "request_id": "after",
+    "result": {
+      "binding_revision": "v1",
+      "executor_bytes": 200,
+      "mcp_bytes": 100,
+      "payload": {
+        "text": "synthetic immutable data"
+      },
+      "schema_digest": "1111111111111111111111111111111111111111111111111111111111111111"
+    }
+  },
+  "job_outcome": "UNKNOWN_DO_NOT_REPLAY",
+  "memory": {
+    "content": "PRESERVE_POST_BACKUP_BODY",
+    "created_at": [
+      2026,
+      322,
+      0,
+      2,
+      41,
+      984378100,
+      0,
+      0,
+      0
+    ],
+    "memory_id": "336b2ab3-4843-4bef-9cec-67573aa25828",
+    "scope": "Workspace",
+    "session_id": null,
+    "source_task_id": null,
+    "title": "post-backup",
+    "updated_at": [
+      2026,
+      322,
+      0,
+      2,
+      41,
+      984378100,
+      0,
+      0,
+      0
+    ],
+    "workspace_id": "m0-recovery"
+  },
+  "new_session_id": "0c544e66-7f85-41e9-8721-4ad4dcba2422",
+  "revoked_token_hash": "m0-only-synthetic-token-hash"
+}
