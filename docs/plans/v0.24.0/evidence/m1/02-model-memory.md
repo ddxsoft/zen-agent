@@ -55,3 +55,32 @@ Unicode配方覆盖1/64/256/512/4096/8192预算、6条候选、中文/emoji/反�
 `t22-regression-01`：新目标7 PASS、memory_context44 PASS，共51 PASS / 0 FAIL。`t22-lib-memory-01`：12 PASS / 0 FAIL、253 filtered；未声称全库通过。作者自审核对授权后脱敏、引用与正文对应、完整序列化预算、固定无正文错误及operator不变，diff检查通过；无新公共测试API、无弱化断言。
 
 T2.2完成，M1工作包3/16、父任务0/5；T1.2质量证据仍未验证。下一包T2.3处理统一最终选择；当前早期归一化/importance预算行为不能冒称已经完成该包。
+
+## T2.3：单次最终选择
+
+起点 `57a7765c`。`t23-red-01` 两项测试均通过，说明仅测试无semantic依赖不能复现缺陷；扩充到实际semantic依赖但provider不可用后，`t23-red-02` 为1 PASS / 1 FAIL：长正文在摘录前被整条预算丢弃。`t23-counter-red-02` 观察到外层deposition查询2次（预期0），其第二份importance快照会把固定ID2提到ID1前。`t23-unicode-red-01` 在已有1条归一化候选时，11个Unicode字符的恰好预算仍选出0条。`t23-diagnostics-red-01` 则发现模型载荷没有实际rendered_chars。
+
+`MemoryService` 的模型/operator入口统一消费 `PromptContextService` 已最终化结果，不再读取第二份importance快照或再次预算选择。Legacy候选读取使用独立64条扩展上限和有界源读取预算；importance只排序，caller limit留给最终选择。Normalized沿原raw候选扩展、授权、normalize/gate、importance优先级执行一次finalize。`importance.rs` accepted/committed优先级算法未变，无需为了文件清单机械改动。
+
+Prompt/operator按全文Unicode字符预算选记录；模型由私有presentation保留已排序且符合caller limit的候选，在最终序列化投影中只执行一次完整JSON预算并安全摘录，不先因整条正文超长而丢弃。修正normalized把UTF-8字节当字符的计费。operator投影只格式化已选择结果，既有隐私单测改为输入最终结果后保留全部隐私断言。
+
+模型投影增加candidate_count/scored_count/post_min_score_count/rendered_chars；rendered_chars等于实际excerpt字符总和，完整JSON计费同时包含这些计数。operator读取模型Tool事件时只保留固定词汇、计数，不复制正文或summary。实际模型Tool文本必须与事件载荷相等，条目/引用/selected_count一一对应。
+
+`t23-green-02` 三个集成用例通过（两个计划命名测试及Unicode精确边界）。`t23-lib-contract-04` 三个库用例通过：consumer producer=0、中心committed+accepted查询各一次、以随机memory_id跟踪的最终选择=1；覆盖Legacy/Normalized与semantic开关、importance有值/无值/失败。开启时断言向量port实际调用1次及gate=Allowed，并使用匹配source digest；这是确定性port契约证据，不是真实embedding质量。关闭时向量调用0次；另有实际semantic provider不可用的词法降级集成覆盖。
+
+`t23-counter-red-01`、`t23-lib-contract-01`、`t23-lib-contract-03` 是测试fixture编译错误，修正导入/枚举后重跑；均不计行为RED。计数器只在cfg(test)内部存在，没有添加公共for_test接口。后续最终回归见下文。
+
+`t23-regression-01` 七个集成目标全部通过：memory_context44、recall_fusion_shadow5、team_retrieval_authorization1、recall_characterization8、recall_scoring9、v0223_semantic_memory19、新模型目标10，共96 PASS / 0 FAIL / 0 ignored。
+
+`t23-lib-all-01` 完整app库为264 PASS / 2 FAIL / 2 ignored。失败逐项归属：`prompt_context_sources_use_selective_memory_recall` 仍要求底层候选预算等于最终4096；按本包契约更新为独立有界候选预算，并加入5000字符候选，要求最终仍只保留原短记录且实际字符不超过4096，未放宽最终预算。`opaque_shell_admission::oversized_workspace_projects_only_the_referenced_file` 在C盘创建4 GiB文件时报StorageFull112；实测C可用4205662208字节，小于4294967296，E有488514613248字节。新探针 `probes/run-t23-lib.ps1` 仅为该进程把TEMP/TMP置于独立M1 target，保留完整4 GiB测试和所有断言，不删除其他文件或修改系统环境。
+
+两项既有ignored为 `sandbox_execution::tests::docker_live::docker_coordinator_live_matrix`（需要M4 Docker现场）和 `sandbox_execution::tests::m5_docker_live::m5_unified_docker_execution_and_output_gate`（需要M5 Docker现场），不能计作本次通过。未新增忽略。
+
+作者自审（遵循用户无子代理要求）：核对MemoryService授权前后校验未撤销、denied不走可用性降级，来源/引用只对应授权结果；生产selection与Shadow比较分开；importance committed优先、accepted兼容回退算法保留；旧store失败映射仍为明确store_unavailable；新模型诊断不带excerpt/summary，cfg(test)探针不进入生产。未发现需要扩大本包范围的缺陷。因仍有T3语义scope/production接线待做，本包不能代表整个M1已通过。
+
+回退边界：仅回退T2.3变更不得连带撤销T2.1可信绑定/拒绝或T2.2模型/operator分离；若旧路径再次出现重复rank或超长记录被丢弃，应明确报告读取能力受限，不以metadata-only成功响应冒充正文恢复。本包不迁移/清空运行数据库、索引或已有新增数据，不修改M0 target。
+
+最终验证 [`t23-lib-all-02`](logs/t23-lib-all-02.json)：完整app库 **266 PASS / 0 FAIL / 2 ignored**、exit0；前述两个失败均已实际通过。该轮仅加强旧预算fixture和改变测试进程临时目录，产品实现与七目标96 PASS时一致。保留原失败记录，不将ignored或真实embedding/Docker质量算作通过。八个改动Rust文件rustfmt检查及diff检查通过。
+
+T2.3完成；T2.1可信授权/显式拒绝、T2.2实际模型正文/完整预算/operator隔离、T2.3单次最终化的证据共同满足M1-T2出口。M1工作包4/16、父任务1/5，全版4/21；T1.2质量验收仍未完成，implementation_complete=false、release_ready=false。下一包T3.1处理owner/scope向量生命周期。
+提交前完整性检查：16份T2.3命令记录的94个源码快照SHA256全部匹配，最终库测试快照与当前8个Rust源码逐字节相等；64个本地Markdown链接存在，rustfmt检查通过。以上为本包记录完整性验证，不代表workspace全量测试或未运行环境已通过。

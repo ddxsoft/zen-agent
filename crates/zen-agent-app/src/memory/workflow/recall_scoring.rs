@@ -169,6 +169,10 @@ pub fn finalize_recall_selection(
     policy: &RecallScoringPolicyV1,
     selection: RecallSelectionPolicy,
 ) -> RecallSelectionOutput {
+    #[cfg(test)]
+    super::recall_execution::selection_probe::record(
+        admitted.iter().map(|g| &g.candidate.record.memory_id),
+    );
     let mut counts = [0_u32; RecallDecisionReason::ALL.len()];
     let mut ranked = Vec::with_capacity(admitted.len());
 
@@ -216,8 +220,9 @@ pub fn finalize_recall_selection(
         let cost = candidate
             .record
             .title
-            .len()
-            .saturating_add(candidate.record.content.len());
+            .chars()
+            .count()
+            .saturating_add(candidate.record.content.chars().count());
         if selected_chars.saturating_add(cost) > selection.char_budget {
             increment_reason(&mut counts, RecallDecisionReason::RetrievalBudgetExceeded);
             continue;

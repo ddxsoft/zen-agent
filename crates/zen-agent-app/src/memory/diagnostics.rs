@@ -105,6 +105,10 @@ pub(crate) fn select_memory_recall_results_for_prompt(
     results: Vec<MemoryRecallResult>,
     char_budget: usize,
 ) -> Vec<MemoryRecallResult> {
+    #[cfg(test)]
+    crate::memory::workflow::recall_execution::selection_probe::record(
+        results.iter().map(|r| &r.record.memory_id),
+    );
     if char_budget == 0 {
         return Vec::new();
     }

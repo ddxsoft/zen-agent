@@ -1,0 +1,41 @@
+﻿{
+    "id":  "t23-counter-red-01",
+    "utc":  "2026-11-18T06:33:31.5748720Z",
+    "source_commit":  "57a7765cc4718eedf8b32aca9bd0ec86a534d030",
+    "source_snapshots":  [
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/memory.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-counter-red-01-source\\crates\\zen-agent-app\\src\\app\\services\\memory.rs",
+                                 "sha256":  "f3910f136a0d8ff9853053932181b811bfd9df4fb02ea312e2db600b53f6d9a7"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/memory_finalization_tests.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-counter-red-01-source\\crates\\zen-agent-app\\src\\app\\services\\memory_finalization_tests.rs",
+                                 "sha256":  "bcb7ae5f8a3b05ef518551a8bb2caf33566e19b698896e840722ff316d2f1d83"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_model_memory_recall_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-counter-red-01-source\\crates\\zen-agent-app\\tests\\v024_model_memory_recall_smoke.rs",
+                                 "sha256":  "ee8df0c8a66f9ba08a0babeb7a57fb5567cc6ee40d88d7a48098ef54139b33e9"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--lib",
+                      "v024_t23_model_has_no_second",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  18.588,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-counter-red-01.log"
+}

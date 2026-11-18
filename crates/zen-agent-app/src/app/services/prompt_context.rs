@@ -67,6 +67,7 @@ pub(crate) struct PromptContextService {
     context_policy: ContextBudgetPolicy,
     recall_rollout_policy: RecallRolloutPolicy,
     semantic_memory: Option<crate::RuntimeSemanticMemoryDeps>,
+    presentation: crate::memory::workflow::recall_execution::RecallPresentation,
 }
 
 impl PromptContextService {
@@ -92,6 +93,7 @@ impl PromptContextService {
             context_policy,
             recall_rollout_policy,
             semantic_memory: None,
+            presentation: crate::memory::workflow::recall_execution::RecallPresentation::Prompt,
         }
     }
 
@@ -116,9 +118,6 @@ impl PromptContextService {
         }
         self.semantic_memory = deps;
     }
-    pub(crate) fn has_semantic_memory(&self) -> bool {
-        self.semantic_memory.is_some()
-    }
     pub(crate) async fn recall_memories_on_demand(
         &self,
         query: MemoryRecallQuery,
@@ -126,6 +125,16 @@ impl PromptContextService {
         // Share stores, gates and the index, while retaining the caller's budget.
         let mut service = self.clone();
         service.context_policy.memory_recall_limit = query.limit;
+        service.recall_memories_for_prompt(query).await
+    }
+    pub(crate) async fn recall_memories_for_model(
+        &self,
+        query: MemoryRecallQuery,
+    ) -> Result<MemoryRecallExecution> {
+        let mut service = self.clone();
+        service.context_policy.memory_recall_limit = query.limit;
+        service.presentation =
+            crate::memory::workflow::recall_execution::RecallPresentation::ModelExcerpt;
         service.recall_memories_for_prompt(query).await
     }
     pub(crate) async fn recall_memories_for_prompt(
@@ -137,10 +146,15 @@ impl PromptContextService {
         if runtime.effective_production == RecallProductionPath::Normalized {
             return self.recall_normalized_memories_for_prompt(query).await;
         }
+        // Expand candidates independently of the final caller budget/limit.
+        // This bounded source read must not select away facts before importance.
+        let mut candidate_query = query.clone();
+        candidate_query.limit = MAX_IMPORTANCE_RERANK_CANDIDATES;
+        candidate_query.char_budget = MAX_IMPORTANCE_RERANK_CANDIDATES * 65_536;
         let lexical = match self
             .deps
             .memories
-            .recall_memories_for_context_with_diagnostics(query.clone())
+            .recall_memories_for_context_with_diagnostics(candidate_query.clone())
             .await
         {
             Ok(outcome) => outcome,
@@ -202,7 +216,7 @@ impl PromptContextService {
                         .vector_index
                         .as_ref()
                         .expect("allowed vector gate")
-                        .query_memory_vector_candidates(query.clone()),
+                        .query_memory_vector_candidates(candidate_query.clone()),
                 )
                 .await
                 .unwrap_or_else(|_| Err(anyhow::anyhow!("vector query timed out"))),
@@ -248,7 +262,7 @@ impl PromptContextService {
         };
         let outcome = if self.context_policy.hybrid_recall_enabled {
             plan_hybrid_memory_recall(HybridRecallPlannerInput {
-                query: query.clone(),
+                query: candidate_query,
                 gate,
                 fts_outcome: lexical,
                 vector_candidates,
@@ -258,20 +272,19 @@ impl PromptContextService {
             lexical
         };
         let (mut outcome, note) = self
-            .apply_importance_to_prompt_recall(
-                &query.workspace_id,
-                outcome,
-                self.context_policy.memory_recall_limit,
-            )
+            .apply_importance_to_prompt_recall(&query.workspace_id, outcome, usize::MAX)
             .await;
         // Finalize production selection before evidence and the Shadow comparison.
         // Keep Legacy's existing order and oversized-record skip behavior.
         let before_budget = outcome.results.len();
         outcome.results = select_memory_recall_results_for_prompt(
             std::mem::take(&mut outcome.results),
-            query.char_budget,
+            self.presentation.selection_char_budget(query.char_budget),
         );
         let legacy_budget_excluded = (before_budget - outcome.results.len()) as u32;
+        outcome
+            .results
+            .truncate(self.context_policy.memory_recall_limit);
         outcome.diagnostics.selected_count = outcome.results.len() as u32;
         if before_budget > 0 && outcome.results.is_empty() {
             outcome.diagnostics.zero_match_bucket =
@@ -581,7 +594,7 @@ impl PromptContextService {
             &policy,
             RecallSelectionPolicy {
                 top_k: self.context_policy.memory_recall_limit,
-                char_budget: query.char_budget,
+                char_budget: self.presentation.selection_char_budget(query.char_budget),
             },
         );
         let vector_selected_count = vector_candidate_count.map(|_| {
@@ -2107,6 +2120,63 @@ mod tests {
         }
         Ok(())
     }
+    struct CountingReadyVector {
+        record: MemoryRecord,
+        calls: AtomicUsize,
+    }
+    #[async_trait]
+    impl zen_agent_ports::MemoryVectorIndexPort for CountingReadyVector {
+        async fn inspect_memory_vector_index(
+            &self,
+            _: &str,
+        ) -> Result<zen_agent_domain::MemoryVectorIndexState> {
+            Ok(zen_agent_domain::MemoryVectorIndexState::Ready)
+        }
+        async fn rebuild_committed_memory_vectors(&self, _: &str) -> Result<u32> {
+            unreachable!()
+        }
+        async fn query_memory_vector_candidates(
+            &self,
+            _: MemoryRecallQuery,
+        ) -> Result<Vec<zen_agent_domain::MemoryVectorCandidate>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(vec![zen_agent_domain::MemoryVectorCandidate {
+                memory_id: self.record.memory_id.clone(),
+                score: 90,
+                index_revision: 1,
+                source_digest: Some(zen_agent_domain::memory_vector_source_digest(&self.record)),
+            }])
+        }
+        async fn load_vector_recall_channel(
+            &self,
+            _: RecallChannelRequest,
+        ) -> Result<RecallChannelBatch> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(RecallChannelBatch {
+                channel: RecallChannel::Vector,
+                hits: vec![RecallChannelHit {
+                    identity: MemoryIdentity(self.record.memory_id.clone()),
+                    score: RecallChannelScore {
+                        channel: RecallChannel::Vector,
+                        native_score_micros: 900_000,
+                        score_revision: zen_agent_domain::RECALL_NATIVE_SCORE_REVISION_V1,
+                        matched_terms: vec![],
+                        index_revision: Some(1),
+                        source_digest: Some(zen_agent_domain::memory_vector_source_digest(
+                            &self.record,
+                        )),
+                    },
+                }],
+                scanned_count: 1,
+                truncated: false,
+                degraded_reason: None,
+            })
+        }
+        async fn delete_memory_vector_index(&self, _: &str) -> Result<u32> {
+            unreachable!()
+        }
+    }
+
     struct FetchFaultVector(u8);
     #[async_trait]
     impl zen_agent_ports::MemoryVectorIndexPort for FetchFaultVector {
@@ -2263,12 +2333,28 @@ mod tests {
             "Always cite operation ids in runbook updates.".to_string(),
             OffsetDateTime::UNIX_EPOCH,
         );
+        let oversized_memory = MemoryRecord::new_session(
+            "workspace-1".into(),
+            session_id.clone(),
+            None,
+            "oversized candidate".into(),
+            "x".repeat(5000),
+            OffsetDateTime::UNIX_EPOCH,
+        );
         let memories = Arc::new(FakeMemoryStore::with_recall_results(vec![
             MemoryRecallResult {
                 record: expected_memory.clone(),
                 score: 42,
                 reason: zen_agent_domain::MemoryRecallReason::ContentTermMatch,
                 matched_terms: vec!["runbook".to_string()],
+                degraded_reason: None,
+                score_breakdown: None,
+            },
+            MemoryRecallResult {
+                record: oversized_memory,
+                score: 41,
+                reason: zen_agent_domain::MemoryRecallReason::ContentTermMatch,
+                matched_terms: vec!["runbook".into()],
                 degraded_reason: None,
                 score_breakdown: None,
             },
@@ -2291,6 +2377,14 @@ mod tests {
         .await?;
 
         assert_eq!(loaded.memories, vec![expected_memory]);
+        assert!(
+            loaded
+                .memories
+                .iter()
+                .map(|m| m.title.chars().count() + m.content.chars().count())
+                .sum::<usize>()
+                <= 4096
+        );
         let query = memories
             .last_recall_query
             .lock()
@@ -2301,7 +2395,7 @@ mod tests {
         assert_eq!(query.session_id, Some(session_id));
         assert_eq!(query.prompt, "update the runbook");
         assert_eq!(query.limit, MAX_IMPORTANCE_RERANK_CANDIDATES);
-        assert_eq!(query.char_budget, 4096);
+        assert_eq!(query.char_budget, MAX_IMPORTANCE_RERANK_CANDIDATES * 65_536);
         assert_eq!(query.min_score, Some(1));
         Ok(())
     }
@@ -2668,8 +2762,83 @@ mod tests {
         )
     }
 
+    #[tokio::test]
+    async fn v024_t23_central_importance_pair_runs_once_with_fallback() -> Result<()> {
+        for rollout in [
+            RecallRolloutPolicy::default(),
+            RecallRolloutPolicy::release_default(),
+        ] {
+            for (mode, semantic) in [
+                ("empty", false),
+                ("annotated", false),
+                ("failed", false),
+                ("empty", true),
+                ("annotated", true),
+                ("failed", true),
+            ] {
+                let mut store = v0201_lexical_fixture();
+                store.quality_ready = true;
+                let vector = Arc::new(CountingReadyVector {
+                    record: store.recall_results[0].record.clone(),
+                    calls: AtomicUsize::new(0),
+                });
+                let store = Arc::new(store);
+                let id = store.recall_results[0].record.memory_id.clone();
+                let deposition = Arc::new(FakeMemoryDepositionStore {
+                    fail_lookup: mode == "failed",
+                    quality_ready: true,
+                    annotations: if mode == "annotated" {
+                        vec![AcceptedMemoryImportance {
+                            memory_id: id.clone(),
+                            scope: zen_agent_domain::MemoryScope::Workspace,
+                            importance_signal:
+                                zen_agent_domain::MemoryImportanceSignal::ExplicitUserEdict,
+                        }]
+                    } else {
+                        vec![]
+                    },
+                    ..Default::default()
+                });
+                let mut service = prompt_context_service_with_rollout_and_deposition(
+                    store.clone(),
+                    deposition.clone(),
+                    rollout.clone(),
+                );
+                service.context_policy.hybrid_recall_enabled = semantic;
+                service.context_policy.require_vector_triage_evidence = false;
+                service.deps.vector_index = Some(vector.clone());
+                let mut query = v0201_query();
+                query.limit = 1;
+                let selection =
+                    crate::memory::workflow::recall_execution::selection_probe::watch(&id);
+                let execution = service.recall_memories_on_demand(query).await?;
+                assert_eq!(vector.calls.load(Ordering::SeqCst), usize::from(semantic));
+                if semantic {
+                    assert_eq!(execution.vector_gate, MemoryVectorGateStatus::Allowed);
+                }
+                assert_eq!(
+                    selection.calls(),
+                    1,
+                    "final selection must run once for this identity: {mode}"
+                );
+                assert_eq!(
+                    deposition.importance_lookup_calls.load(Ordering::SeqCst),
+                    2,
+                    "one committed and one accepted lookup: {mode}"
+                );
+                assert_eq!(execution.outcome.results.len(), 1);
+                assert_eq!(execution.outcome.results[0].record.memory_id, id);
+                assert_eq!(execution.outcome.diagnostics.selected_count, 1);
+                if mode == "failed" {
+                    assert_eq!(execution.note.as_deref(), Some("importance_lookup_failed"));
+                }
+            }
+        }
+        Ok(())
+    }
     #[derive(Default)]
     struct FakeMemoryDepositionStore {
+        fail_lookup: bool,
         quality_ready: bool,
         annotations: Vec<AcceptedMemoryImportance>,
         importance_lookup_calls: AtomicUsize,
@@ -2705,6 +2874,9 @@ mod tests {
             _memory_ids: &[MemoryId],
         ) -> Result<Vec<AcceptedMemoryImportance>> {
             self.importance_lookup_calls.fetch_add(1, Ordering::SeqCst);
+            if self.fail_lookup {
+                anyhow::bail!("synthetic importance unavailable");
+            }
             Ok(self.annotations.clone())
         }
 
@@ -2732,6 +2904,9 @@ mod tests {
             _memory_ids: &[MemoryId],
         ) -> Result<Vec<CommittedMemoryImportance>> {
             self.importance_lookup_calls.fetch_add(1, Ordering::SeqCst);
+            if self.fail_lookup {
+                anyhow::bail!("synthetic importance unavailable");
+            }
             Ok(Vec::new())
         }
 

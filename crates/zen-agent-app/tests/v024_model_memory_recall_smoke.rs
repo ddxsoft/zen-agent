@@ -108,6 +108,50 @@ async fn capture_recall(
     budget: usize,
     count: usize,
 ) -> Result<(Vec<ChatCompletionRequest>, ToolCallCompletedPayload)> {
+    capture_recall_limit(body, budget, count, 5).await
+}
+
+async fn capture_recall_limit(
+    body: &str,
+    budget: usize,
+    count: usize,
+    limit: usize,
+) -> Result<(Vec<ChatCompletionRequest>, ToolCallCompletedPayload)> {
+    capture_recall_mode(body, budget, count, limit, false).await
+}
+
+struct UnavailableEmbedding(EmbeddingIdentity);
+#[async_trait]
+impl zen_agent_ports::EmbeddingPort for UnavailableEmbedding {
+    fn identity(&self) -> &EmbeddingIdentity {
+        &self.0
+    }
+    fn is_available(&self) -> bool {
+        false
+    }
+    fn chunk_passage(&self, _: &str) -> Result<Vec<EmbeddingChunk>> {
+        anyhow::bail!("unexpected inference")
+    }
+    async fn embed(
+        &self,
+        _: EmbeddingRequest,
+        _: std::time::Instant,
+        _: tokio_util::sync::CancellationToken,
+    ) -> Result<EmbeddingBatch> {
+        anyhow::bail!("unexpected inference")
+    }
+    async fn shutdown(&self, _: std::time::Instant) -> Result<()> {
+        Ok(())
+    }
+}
+
+async fn capture_recall_mode(
+    body: &str,
+    budget: usize,
+    count: usize,
+    limit: usize,
+    semantic: bool,
+) -> Result<(Vec<ChatCompletionRequest>, ToolCallCompletedPayload)> {
     use zen_agent_ports::RuntimeEventStorePort;
     let dir = tempfile::tempdir()?;
     let store = SqliteRuntimeStateStore::connect_v0200_fenced(
@@ -118,16 +162,46 @@ async fn capture_recall(
     let model = RecallModel {
         calls: Arc::new(AtomicUsize::new(0)),
         requests: Arc::new(Mutex::new(Vec::new())),
-        args: json!({"query_text":"P314","scopes":["USER"],"limit":5,"char_budget":budget}),
+        args: json!({"query_text":"P314","scopes":["USER"],"limit":limit,"char_budget":budget}),
     };
-    let app = RuntimeBuilder::sqlite_defaults()
+    let mut builder = RuntimeBuilder::sqlite_defaults()
         .with_database_url(
             format!("sqlite://{}", dir.path().join("state.db").display()).replace('\\', "/"),
         )
         .with_sqlite_runtime_state_store(store.clone())
-        .with_workspace_root(dir.path().join("workspace"))
-        .build_with_chat_model(model.clone())
-        .await?;
+        .with_workspace_root(dir.path().join("workspace"));
+    if semantic {
+        let identity = EmbeddingIdentity {
+            model_id: "fixture".into(),
+            model_revision: "a".repeat(40),
+            weights_sha256: "a".repeat(64),
+            tokenizer_sha256: "b".repeat(64),
+            dimensions: 384,
+            preprocessing_revision: 1,
+            chunk_revision: 1,
+            pooling_revision: 1,
+            runtime_revision: "fixture-1".into(),
+        };
+        let calibration = SemanticCalibration {
+            identity_digest: identity.fingerprint(),
+            revision: 3,
+            knots: vec![(0, 0), (500_000, 0), (1_000_000, 1000)],
+        };
+        let store = Arc::new(store.clone());
+        let index = Arc::new(zen_agent_app::SemanticMemoryIndex::new(
+            store.clone(),
+            store.clone(),
+            Arc::new(UnavailableEmbedding(identity)),
+            zen_agent_app::SemanticRecallPolicy {
+                enabled: true,
+                calibration,
+            },
+        )?);
+        builder = builder.with_semantic_memory_deps(zen_agent_app::RuntimeSemanticMemoryDeps::new(
+            index, store, 0,
+        ));
+    }
+    let app = builder.build_with_chat_model(model.clone()).await?;
     for i in 0..count {
         app.memory()
             .remember_user_memory(format!("P314-{i}"), format!("P314 record-{i} {body}"))
@@ -139,7 +213,8 @@ async fn capture_recall(
         .submit_prompt(session.session_id.clone(), "zxqvbn".into())
         .await?;
     assert_eq!(reply.task_lifecycle_state, "WAITING_APPROVAL");
-    let response = app.task()
+    let response = app
+        .task()
         .respond_approval(
             reply.approval_request_id.expect("real read approval"),
             "approve".into(),
@@ -156,12 +231,125 @@ async fn capture_recall(
         .expect("actual tool completion");
     let payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;
     if let Err(error) = response {
-        assert_eq!(payload.outcome,ToolRuntimeOutcome::Failed.as_str());
-        assert!(error.to_string().contains("memory.recall.payload_budget_exceeded"));
-        assert!(error.to_string().len()<=512);
+        assert_eq!(payload.outcome, ToolRuntimeOutcome::Failed.as_str());
+        assert!(error
+            .to_string()
+            .contains("memory.recall.payload_budget_exceeded"));
+        assert!(error.to_string().len() <= 512);
     }
     let requests = model.requests.lock().unwrap().clone();
     Ok((requests, payload))
+}
+
+#[test]
+fn v024_t23_semantic_rerank_and_budget_applied_once() -> Result<()> {
+    run(|| async {
+        let body = format!("RETAIN_EXCERPT_NONCE {}", "bounded history ".repeat(512));
+        for semantic in [false, true] {
+            let (requests, event) = capture_recall_mode(&body, 512, 1, 1, semantic).await?;
+            assert_ne!(event.outcome, ToolRuntimeOutcome::Failed.as_str());
+            let payload: Value = serde_json::from_str(&event.output_json)?;
+            assert_eq!(
+                payload["entries"].as_array().unwrap().len(),
+                1,
+                "do not drop a relevant record before the bounded excerpt projection"
+            );
+            assert!(payload["entries"][0]["excerpt"]
+                .as_str()
+                .unwrap()
+                .contains("RETAIN_EXCERPT_NONCE"));
+            assert_eq!(
+                requests
+                    .last()
+                    .unwrap()
+                    .messages
+                    .iter()
+                    .filter(|m| m.role == ModelMessageRole::Tool)
+                    .last()
+                    .unwrap()
+                    .content,
+                event.output_json
+            );
+            assert!(event.output_json.chars().count() <= 512);
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn v024_t23_caller_limits_and_diagnostics_match_results() -> Result<()> {
+    run(|| async {
+        for limit in [1, 2, 5] {
+            let (_, event) = capture_recall_limit("LIMIT_NONCE", 4096, 6, limit).await?;
+            let payload: Value = serde_json::from_str(&event.output_json)?;
+            let entries = payload["entries"].as_array().unwrap();
+            assert_eq!(entries.len(), limit);
+            let rendered = entries
+                .iter()
+                .map(|e| e["excerpt"].as_str().unwrap().chars().count())
+                .sum::<usize>();
+            assert_eq!(
+                payload["rendered_chars"].as_u64(),
+                Some(rendered as u64),
+                "diagnostics must describe returned excerpts"
+            );
+            assert_eq!(
+                payload["selected_count"].as_u64().unwrap() as usize,
+                entries.len()
+            );
+            assert_eq!(
+                payload["citations"].as_array().unwrap().len(),
+                entries.len()
+            );
+            assert!(event.output_json.chars().count() <= 4096);
+        }
+        Ok(())
+    })
+}
+
+#[tokio::test]
+async fn v024_t23_unicode_diagnostics_match_final_budget() -> Result<()> {
+    use zen_agent_ports::MemoryStorePort;
+    let dir = tempfile::tempdir()?;
+    let store = SqliteRuntimeStateStore::connect_v0200_fenced(
+        &dir.path().join("state.db"),
+        ApprovalTtlPolicy::new(600, 28800, 86400)?,
+    )
+    .await?;
+    let record = MemoryRecord::new_user(
+        "P314".into(),
+        "P314 中🧭".into(),
+        time::OffsetDateTime::now_utc(),
+    );
+    let budget = record.title.chars().count() + record.content.chars().count();
+    store.create_memory(record).await?;
+    let query = MemoryRecallQuery {
+        owner_id: UserId::local_single_user(),
+        workspace_id: "default".into(),
+        session_id: None,
+        scopes: vec![MemoryScope::User],
+        prompt: "P314".into(),
+        limit: 1,
+        char_budget: budget,
+        min_score: None,
+        now: time::OffsetDateTime::now_utc(),
+    };
+    let fusion = zen_agent_app::execute_recall_fusion(&store, None, query.clone(), false).await;
+    assert_eq!(fusion.candidates.len(), 1);
+    let outcome = zen_agent_app::plan_normalized_memory_recall(
+        &query,
+        fusion,
+        &[],
+        &[],
+        &RecallScoringPolicyV1::release_default(),
+    )?;
+    assert_eq!(
+        outcome.results.len(),
+        1,
+        "char_budget must count Unicode characters, not UTF-8 bytes"
+    );
+    assert_eq!(outcome.diagnostics.selected_count, 1);
+    Ok(())
 }
 
 #[test]
@@ -263,9 +451,19 @@ fn v024_t22_unicode_and_whole_payload_budget() -> Result<()> {
                 assert!(event.output_json.len() <= 512);
                 assert!(!event.output_json.contains("ALLOWED314159BODY"));
             } else {
-                let tools=requests.last().unwrap().messages.iter().filter(|m|m.role==ModelMessageRole::Tool).collect::<Vec<_>>();
+                let tools = requests
+                    .last()
+                    .unwrap()
+                    .messages
+                    .iter()
+                    .filter(|m| m.role == ModelMessageRole::Tool)
+                    .collect::<Vec<_>>();
                 assert!(!tools.is_empty());
-                assert_eq!(tools.last().unwrap().content,event.output_json,"provider Tool must carry the verified bounded payload");
+                assert_eq!(
+                    tools.last().unwrap().content,
+                    event.output_json,
+                    "provider Tool must carry the verified bounded payload"
+                );
                 assert!(
                     event.output_json.chars().count() <= budget,
                     "whole success payload exceeds {budget}: {} chars",

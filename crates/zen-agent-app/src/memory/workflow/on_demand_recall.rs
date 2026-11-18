@@ -3,14 +3,12 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    MemoryRecallCitationPayload, MemoryRecallOutcome, MemoryRecallQuery,
-    MemoryRecallZeroMatchBucket, MemoryScope, SessionId,
+    MemoryRecallCitationPayload, MemoryRecallOutcome, MemoryRecallQuery, MemoryScope, SessionId,
 };
 
 use crate::memory::diagnostics::{
     build_memory_recall_citations, memory_records_rendered_chars,
     render_memory_recall_score_breakdown, render_memory_recall_summary,
-    select_memory_recall_results_for_prompt,
 };
 
 pub const MAX_ON_DEMAND_QUERY_CHARS: usize = 512;
@@ -40,6 +38,10 @@ pub(crate) struct ModelMemoryRecallProjection {
     entries: Vec<ModelMemoryEntry>,
     citations: Vec<ModelMemoryCitation>,
     selected_count: usize,
+    candidate_count: u32,
+    scored_count: u32,
+    post_min_score_count: u32,
+    rendered_chars: usize,
 }
 #[derive(Debug, Serialize)]
 struct ModelMemoryEntry {
@@ -78,6 +80,10 @@ pub(crate) fn project_model_recall_results(
         entries: vec![],
         citations: vec![],
         selected_count: 0,
+        candidate_count: outcome.diagnostics.candidate_count,
+        scored_count: outcome.diagnostics.scored_count,
+        post_min_score_count: outcome.diagnostics.post_min_score_count,
+        rendered_chars: 0,
     };
     let fits = |value: &ModelMemoryRecallProjection| -> Result<bool> {
         Ok(serde_json::to_string(value)?.chars().count() <= char_budget)
@@ -113,6 +119,11 @@ pub(crate) fn project_model_recall_results(
             let mid = low + (high - low + 1) / 2;
             projection.entries[index].excerpt = chars[..mid].iter().collect();
             projection.entries[index].truncated = mid < chars.len();
+            projection.rendered_chars = projection
+                .entries
+                .iter()
+                .map(|e| e.excerpt.chars().count())
+                .sum();
             if fits(&projection)? {
                 low = mid;
             } else {
@@ -123,10 +134,20 @@ pub(crate) fn project_model_recall_results(
             projection.entries.pop();
             projection.citations.pop();
             projection.selected_count = projection.entries.len();
+            projection.rendered_chars = projection
+                .entries
+                .iter()
+                .map(|e| e.excerpt.chars().count())
+                .sum();
             break;
         }
         projection.entries[index].excerpt = chars[..low].iter().collect();
         projection.entries[index].truncated = low < chars.len();
+        projection.rendered_chars = projection
+            .entries
+            .iter()
+            .map(|e| e.excerpt.chars().count())
+            .sum();
     }
     if projection.entries.is_empty() {
         projection.state = "skipped";
@@ -229,18 +250,12 @@ pub fn build_on_demand_recall_query(
     Ok(query)
 }
 
-pub fn project_on_demand_recall_results(
+pub(crate) fn project_finalized_operator_recall_results(
     mut outcome: MemoryRecallOutcome,
     limit: usize,
     char_budget: usize,
 ) -> MemoryOnDemandRecallProjection {
-    let mut selected =
-        select_memory_recall_results_for_prompt(std::mem::take(&mut outcome.results), char_budget);
-    selected.truncate(limit);
-    outcome.diagnostics.selected_count = selected.len() as u32;
-    if selected.is_empty() && outcome.diagnostics.post_min_score_count > 0 {
-        outcome.diagnostics.zero_match_bucket = Some(MemoryRecallZeroMatchBucket::BudgetExhausted);
-    }
+    let selected = std::mem::take(&mut outcome.results);
     let rendered_chars = memory_records_rendered_chars(&selected);
     let top_result_breakdown = render_memory_recall_score_breakdown(selected.first());
     let mut citations = build_memory_recall_citations(&selected);
@@ -390,7 +405,7 @@ mod tests {
         second.record.memory_id = zen_agent_domain::MemoryId(uuid::Uuid::new_v4());
         let results = vec![result, second];
         let result_count = results.len() as u32;
-        let outcome = MemoryRecallOutcome {
+        let mut outcome = MemoryRecallOutcome {
             results,
             diagnostics: MemoryRecallDiagnostics {
                 active_channels: Vec::new(),
@@ -405,7 +420,11 @@ mod tests {
             },
         };
 
-        let projection = project_on_demand_recall_results(outcome, 1, 2048);
+        // The projection consumes the pipeline's finalized selection.
+        // Caller-limit/selection behavior is covered by the pipeline tests.
+        outcome.results.truncate(1);
+        outcome.diagnostics.selected_count = 1;
+        let projection = project_finalized_operator_recall_results(outcome, 1, 2048);
         let serialized = serde_json::to_string(&projection).expect("projection serializes");
 
         assert_eq!(projection.state, "ok");

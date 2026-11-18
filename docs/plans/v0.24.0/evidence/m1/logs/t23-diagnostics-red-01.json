@@ -1,0 +1,62 @@
+﻿{
+    "id":  "t23-diagnostics-red-01",
+    "utc":  "2026-11-18T06:53:08.2860182Z",
+    "source_commit":  "57a7765cc4718eedf8b32aca9bd0ec86a534d030",
+    "source_snapshots":  [
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/memory.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-diagnostics-red-01-source\\crates\\zen-agent-app\\src\\app\\services\\memory.rs",
+                                 "sha256":  "a521087ff5872b81ddea8a95a0e1afa6bafad434c217bda3d2499fdac22c60e0"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/memory_finalization_tests.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-diagnostics-red-01-source\\crates\\zen-agent-app\\src\\app\\services\\memory_finalization_tests.rs",
+                                 "sha256":  "ba0402dd80390370073af48fc2c349ef7096164bd6b61da38a65b06d4361e9d9"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/prompt_context.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-diagnostics-red-01-source\\crates\\zen-agent-app\\src\\app\\services\\prompt_context.rs",
+                                 "sha256":  "3673ef2e0c746a81381e374fa2307e855a7e7f5ae09b49bd3beaece18a7b5a09"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/memory/workflow/on_demand_recall.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-diagnostics-red-01-source\\crates\\zen-agent-app\\src\\memory\\workflow\\on_demand_recall.rs",
+                                 "sha256":  "4f7718e7c5c53175457246f8ae8129248d581bbd077d8d0bfd7f4de0790099ed"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/memory/workflow/recall_execution.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-diagnostics-red-01-source\\crates\\zen-agent-app\\src\\memory\\workflow\\recall_execution.rs",
+                                 "sha256":  "217c283d18b4bf64f1832f7bb80c5fdbb427d9cb1d158f77a618151956762ac2"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/memory/workflow/recall_scoring.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-diagnostics-red-01-source\\crates\\zen-agent-app\\src\\memory\\workflow\\recall_scoring.rs",
+                                 "sha256":  "f4253b6fb0e0ad5083b4f5292cd9700436ccc2d67f8090dc94408440571d20b1"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_model_memory_recall_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-diagnostics-red-01-source\\crates\\zen-agent-app\\tests\\v024_model_memory_recall_smoke.rs",
+                                 "sha256":  "804d26db8d03932d8f1673cc2aafdbba68dc8749f278f5fa8af150b313817e41"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_model_memory_recall_smoke",
+                      "v024_t23_caller",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  23.388,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-diagnostics-red-01.log"
+}

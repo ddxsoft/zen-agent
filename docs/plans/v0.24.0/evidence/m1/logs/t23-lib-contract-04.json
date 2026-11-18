@@ -1,0 +1,66 @@
+﻿{
+    "id":  "t23-lib-contract-04",
+    "utc":  "2026-11-18T07:08:43.6359875Z",
+    "source_commit":  "57a7765cc4718eedf8b32aca9bd0ec86a534d030",
+    "source_snapshots":  [
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/memory.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-lib-contract-04-source\\crates\\zen-agent-app\\src\\app\\services\\memory.rs",
+                                 "sha256":  "e603769e16583680f6a60ccb7d4c7c33f7394c1a53bd1bb629d97957b45bcc72"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/memory_finalization_tests.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-lib-contract-04-source\\crates\\zen-agent-app\\src\\app\\services\\memory_finalization_tests.rs",
+                                 "sha256":  "2e80420bcaec2a962c95af2f7b146b2de0fc7fdc7bbae696ccbc90b82a256689"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/prompt_context.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-lib-contract-04-source\\crates\\zen-agent-app\\src\\app\\services\\prompt_context.rs",
+                                 "sha256":  "b94bb4ba090011aac69d71cc67c132d0ddc45f2c870ee5135fe062f9b95d3bd1"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/memory/diagnostics.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-lib-contract-04-source\\crates\\zen-agent-app\\src\\memory\\diagnostics.rs",
+                                 "sha256":  "bbb47f103f8e5ff2a80046757a9ec7aa248944f2a2b6d0bfc202cd1b68cc450c"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/memory/workflow/on_demand_recall.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-lib-contract-04-source\\crates\\zen-agent-app\\src\\memory\\workflow\\on_demand_recall.rs",
+                                 "sha256":  "7b935d433b596b29e56603dec9c2367989d73f0257d0fefdd3cc113129bde71c"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/memory/workflow/recall_execution.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-lib-contract-04-source\\crates\\zen-agent-app\\src\\memory\\workflow\\recall_execution.rs",
+                                 "sha256":  "836894f3cd81d747e08f539ab6b92a6a13df2ff3a99cbc0a485605e2138dd739"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/memory/workflow/recall_scoring.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-lib-contract-04-source\\crates\\zen-agent-app\\src\\memory\\workflow\\recall_scoring.rs",
+                                 "sha256":  "0fa9e365a5f463879244e02ef7ae09110e1c71b8f30e47aaf9e1d773736b3c7c"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_model_memory_recall_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-lib-contract-04-source\\crates\\zen-agent-app\\tests\\v024_model_memory_recall_smoke.rs",
+                                 "sha256":  "51d67f5a285787d077905ccf9d0fa58dd5cf733d02c0e37538dc684a8b339b02"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--lib",
+                      "v024_t23_",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  53.761,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t23-lib-contract-04.log"
+}

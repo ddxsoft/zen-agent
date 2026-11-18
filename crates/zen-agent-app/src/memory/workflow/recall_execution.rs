@@ -6,6 +6,58 @@ use zen_agent_domain::{
     RecallFusionReasonCount, RecallFusionShadowReport, RecallGateOutput, RecallSelectionOutput,
 };
 
+#[derive(Clone, Copy)]
+pub(crate) enum RecallPresentation {
+    Prompt,
+    ModelExcerpt,
+}
+
+#[cfg(test)]
+pub(crate) mod selection_probe {
+    use std::{
+        collections::{HashMap, HashSet},
+        sync::{Mutex, OnceLock},
+    };
+    use zen_agent_domain::MemoryId;
+    fn counts() -> &'static Mutex<HashMap<uuid::Uuid, u32>> {
+        static COUNTS: OnceLock<Mutex<HashMap<uuid::Uuid, u32>>> = OnceLock::new();
+        COUNTS.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+    pub(crate) struct Watch(uuid::Uuid);
+    pub(crate) fn watch(id: &MemoryId) -> Watch {
+        counts().lock().unwrap().insert(id.0, 0);
+        Watch(id.0)
+    }
+    impl Watch {
+        pub(crate) fn calls(&self) -> u32 {
+            *counts().lock().unwrap().get(&self.0).unwrap()
+        }
+    }
+    impl Drop for Watch {
+        fn drop(&mut self) {
+            counts().lock().unwrap().remove(&self.0);
+        }
+    }
+    pub(crate) fn record<'a>(ids: impl IntoIterator<Item = &'a MemoryId>) {
+        let ids = ids.into_iter().map(|id| id.0).collect::<HashSet<_>>();
+        let mut values = counts().lock().unwrap();
+        for id in ids {
+            if let Some(n) = values.get_mut(&id) {
+                *n += 1;
+            }
+        }
+    }
+}
+impl RecallPresentation {
+    pub(crate) fn selection_char_budget(self, requested: usize) -> usize {
+        match self {
+            Self::Prompt => requested,
+            // The model projection owns the whole serialized payload budget.
+            Self::ModelExcerpt => usize::MAX,
+        }
+    }
+}
+
 pub(crate) struct MemoryRecallExecution {
     pub outcome: MemoryRecallOutcome,
     pub runtime: crate::app::recall_rollout::RecallRuntimeDecision,

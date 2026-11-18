@@ -1,5 +1,9 @@
 use std::sync::{Arc, Mutex};
 
+#[cfg(test)]
+#[path = "memory_finalization_tests.rs"]
+mod finalization_tests;
+
 use anyhow::{anyhow, Result};
 use serde_json::json;
 use time::{Duration, OffsetDateTime};
@@ -38,9 +42,8 @@ use crate::{
         workflow::{
             deposition::{build_memory_deposition_candidate, MemoryDepositionProposalInput},
             evidence_ingestion::build_memory_evidence_ingest_batch,
-            importance::{apply_importance_rerank, MAX_IMPORTANCE_RERANK_CANDIDATES},
             on_demand_recall::{
-                build_on_demand_recall_query, project_on_demand_recall_results,
+                build_on_demand_recall_query, project_finalized_operator_recall_results,
                 MemoryOnDemandRecallInput, MemoryOnDemandRecallProjection,
             },
             write::{admit_memory_record_write, sanitize_memory_write_text},
@@ -1197,35 +1200,7 @@ impl MemoryRecallToolRuntime for MemoryService {
         };
         let mut query = build_on_demand_recall_query(&input, OffsetDateTime::now_utc())?;
         query.owner_id = session.owner_id;
-        query.limit = MAX_IMPORTANCE_RERANK_CANDIDATES;
-        let outcome = if self.deps.prompt_context.has_semantic_memory() {
-            self.deps
-                .prompt_context
-                .recall_memories_on_demand(query)
-                .await?
-                .outcome
-        } else {
-            self.deps
-                .memories
-                .recall_memories_for_context_with_diagnostics(query)
-                .await?
-        };
-        let ids = outcome
-            .results
-            .iter()
-            .map(|r| r.record.memory_id.clone())
-            .collect::<Vec<_>>();
-        let tags = self
-            .deps
-            .deposition
-            .list_committed_memory_importance_tags(&session.workspace_id, &ids)
-            .await?;
-        let annotations = self
-            .deps
-            .deposition
-            .list_accepted_memory_importance(&session.workspace_id, &ids)
-            .await?;
-        let outcome = apply_importance_rerank(outcome, &tags, &annotations, input.limit);
+        let outcome = self.recall_finalized_query(query, true).await?;
         let current = self
             .deps
             .sessions
@@ -1276,19 +1251,7 @@ impl MemoryRecallToolRuntime for MemoryService {
             );
         }
         let caller_limit = input.limit;
-        query.limit = MAX_IMPORTANCE_RERANK_CANDIDATES;
-        let result = if self.deps.prompt_context.has_semantic_memory() {
-            self.deps
-                .prompt_context
-                .recall_memories_on_demand(query)
-                .await
-                .map(|execution| execution.outcome)
-        } else {
-            self.deps
-                .memories
-                .recall_memories_for_context_with_diagnostics(query)
-                .await
-        };
+        let result = self.recall_finalized_query(query, false).await;
         let outcome = match result {
             Ok(outcome) => outcome,
             Err(error)
@@ -1316,29 +1279,40 @@ impl MemoryRecallToolRuntime for MemoryService {
                 });
             }
         };
-        let memory_ids = outcome
-            .results
-            .iter()
-            .map(|result| result.record.memory_id.clone())
-            .collect::<Vec<_>>();
-        let committed_tags = self
-            .deps
-            .deposition
-            .list_committed_memory_importance_tags(&input.workspace_id, &memory_ids)
-            .await
-            .unwrap_or_default();
-        let annotations = self
-            .deps
-            .deposition
-            .list_accepted_memory_importance(&input.workspace_id, &memory_ids)
-            .await
-            .unwrap_or_default();
-        let outcome = apply_importance_rerank(outcome, &committed_tags, &annotations, caller_limit);
-        Ok(project_on_demand_recall_results(
+        Ok(project_finalized_operator_recall_results(
             outcome,
             caller_limit,
             input.char_budget,
         ))
+    }
+}
+
+impl MemoryService {
+    async fn recall_finalized_query(
+        &self,
+        query: zen_agent_domain::MemoryRecallQuery,
+        model: bool,
+    ) -> Result<zen_agent_domain::MemoryRecallOutcome> {
+        let execution = if model {
+            self.deps
+                .prompt_context
+                .recall_memories_for_model(query)
+                .await?
+        } else {
+            self.deps
+                .prompt_context
+                .recall_memories_on_demand(query)
+                .await?
+        };
+        anyhow::ensure!(
+            !matches!(
+                execution.status,
+                zen_agent_domain::MemoryRecallExecutionStatus::AllChannelsFailed
+                    | zen_agent_domain::MemoryRecallExecutionStatus::AuthoritativeStoreFailed
+            ),
+            "memory.recall.store_unavailable"
+        );
+        Ok(execution.outcome)
     }
 }
 
@@ -1543,25 +1517,7 @@ impl MemoryDiagnosticsReader for MemoryService {
                 if payload.tool_name != "memory.recall_on_demand" {
                     return None;
                 }
-                let projection =
-                    serde_json::from_str::<MemoryOnDemandRecallProjection>(&payload.output_json)
-                        .ok()?;
-                Some(MemoryRecallToolDiagnosticsSnapshot {
-                    state: projection.state,
-                    reason: projection.reason,
-                    citation_count: projection.citations.len() as u32,
-                    summary: projection.summary,
-                    rendered_chars: projection.rendered_chars,
-                    diagnostics_degraded_reason: None,
-                    adapter_path: projection.adapter_path,
-                    candidate_count: projection.candidate_count,
-                    scored_count: projection.scored_count,
-                    post_min_score_count: projection.post_min_score_count,
-                    selected_count: projection.selected_count,
-                    zero_match_bucket: projection.zero_match_bucket,
-                    degraded_reason: projection.degraded_reason,
-                    top_result_breakdown: projection.top_result_breakdown,
-                })
+                project_recall_tool_diagnostics(&payload.output_json)
             });
 
         Ok(MemoryOperatorDiagnosticsProjection {
@@ -1709,6 +1665,61 @@ impl MemoryDiagnosticsReader for MemoryService {
     async fn inspect_memory_quality(&self, workspace_id: &str) -> Result<MemoryQualitySnapshot> {
         self.inspect_memory_quality(workspace_id).await
     }
+}
+
+fn project_recall_tool_diagnostics(output: &str) -> Option<MemoryRecallToolDiagnosticsSnapshot> {
+    if let Ok(projection) = serde_json::from_str::<MemoryOnDemandRecallProjection>(output) {
+        return Some(MemoryRecallToolDiagnosticsSnapshot {
+            state: projection.state,
+            reason: projection.reason,
+            citation_count: projection.citations.len() as u32,
+            summary: projection.summary,
+            rendered_chars: projection.rendered_chars,
+            diagnostics_degraded_reason: None,
+            adapter_path: projection.adapter_path,
+            candidate_count: projection.candidate_count,
+            scored_count: projection.scored_count,
+            post_min_score_count: projection.post_min_score_count,
+            selected_count: projection.selected_count,
+            zero_match_bucket: projection.zero_match_bucket,
+            degraded_reason: projection.degraded_reason,
+            top_result_breakdown: projection.top_result_breakdown,
+        });
+    }
+    // Model excerpts remain source data. Only fixed vocabulary and counters
+    // may enter operator diagnostics; never copy entry text into a summary.
+    let value: serde_json::Value = serde_json::from_str(output).ok()?;
+    let state = value["state"].as_str()?;
+    let reason = value["reason"].as_str()?;
+    if value["content_trust"] != "untrusted_recalled_data"
+        || !matches!(state, "ok" | "skipped")
+        || !matches!(reason, "matched" | "budget_exhausted" | "no_match")
+    {
+        return None;
+    }
+    let count = |key: &str| value[key].as_u64().and_then(|n| u32::try_from(n).ok());
+    let selected = count("selected_count")?;
+    if selected as usize != value["entries"].as_array()?.len()
+        || selected as usize != value["citations"].as_array()?.len()
+    {
+        return None;
+    }
+    Some(MemoryRecallToolDiagnosticsSnapshot {
+        state: state.into(),
+        reason: reason.into(),
+        citation_count: selected,
+        summary: None,
+        rendered_chars: usize::try_from(value["rendered_chars"].as_u64()?).ok()?,
+        diagnostics_degraded_reason: None,
+        adapter_path: "model_projection".into(),
+        candidate_count: count("candidate_count")?,
+        scored_count: count("scored_count")?,
+        post_min_score_count: count("post_min_score_count")?,
+        selected_count: selected,
+        zero_match_bucket: None,
+        degraded_reason: None,
+        top_result_breakdown: None,
+    })
 }
 
 fn latest_memory_archivist_threshold_outcome(events: &[RuntimeEventRecord]) -> Option<String> {
