@@ -1864,7 +1864,7 @@ async fn schema_is_separate_fenced_and_uses_exact_tables_and_pragmas() -> Result
         ),
         (
             "scoped_approval_requests_v1",
-            "request_id requested_execution_id task_id session_id turn_id tool_call_id origin operator_routing_identity tool_name tool_descriptor_digest risk_classes_json reason_codes_json redacted_summary_json backend_kind execution_plan_digest candidate_grant_scope_digest candidate_grant_scope_json requested_scope legal_scopes_json effective_scope policy_revision lifecycle_state expires_at decision_actor decision_note created_at updated_at",
+            "request_id requested_execution_id task_id session_id turn_id tool_call_id origin operator_routing_identity tool_name tool_descriptor_digest risk_classes_json reason_codes_json redacted_summary_json backend_kind execution_plan_digest candidate_grant_scope_digest candidate_grant_scope_json requested_scope legal_scopes_json effective_scope policy_revision lifecycle_state expires_at decision_actor decision_note created_at updated_at approver_route target_project_id owner_id project_id",
         ),
         (
             "approval_grants_v1",
@@ -1938,6 +1938,22 @@ async fn schema_is_separate_fenced_and_uses_exact_tables_and_pragmas() -> Result
             indexes.iter().any(|name| name == expected),
             "missing {expected}"
         );
+    }
+    // These added columns carry authorization bindings, not incidental layout.
+    let request_id = "550e8400-e29b-41d4-a716-446655440001";
+    insert_request(&pool, request_id).await?;
+    let row = sqlx::query("SELECT approver_route,target_project_id,owner_id,project_id FROM scoped_approval_requests_v1 WHERE request_id=?")
+        .bind(request_id).fetch_one(&pool).await?;
+    assert_eq!(row.get::<String, _>("approver_route"), "self");
+    for column in ["target_project_id", "owner_id", "project_id"] {
+        assert!(row.get::<Option<String>, _>(column).is_none(), "unbound {column} must not be guessed");
+    }
+    for update in [
+        "UPDATE scoped_approval_requests_v1 SET approver_route='project_maintainer' WHERE request_id=?",
+        "UPDATE scoped_approval_requests_v1 SET target_project_id='550e8400-e29b-41d4-a716-446655440002' WHERE request_id=?",
+    ] {
+        let error = sqlx::query(update).bind(request_id).execute(&pool).await.unwrap_err();
+        assert!(error.to_string().contains("approval.route_immutable"), "{error}");
     }
     Ok(())
 }

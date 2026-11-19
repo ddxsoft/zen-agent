@@ -1,0 +1,37 @@
+﻿{
+    "base_commit":  "beef42e5f59a9b6d9c1a12ccb331d1850a178433",
+    "collected_utc":  "2026-11-19T18:46:04.5043187Z",
+    "source":  "crates/zen-agent-adapters/tests/v0200_m3_sqlite_authority.rs",
+    "source_sha256":  "2a711b15a8edd95b05d447268a397086b3fb8cacb2f2a7fdebab2cf855b5468f",
+    "logs":  [
+                 {
+                     "path":  "t13-schema-red.log",
+                     "sha256":  "78c7d63df8e0567e039d861617b05a1a01cf404d9ce5dbbc54b52e34fc5ad627"
+                 },
+                 {
+                     "path":  "t13-schema-green.log",
+                     "sha256":  "445916d2025234646bb3789645586c596a8d649101f29ee33c6e97743be03271"
+                 },
+                 {
+                     "path":  "t13-allowlist-audit.log",
+                     "sha256":  "f540700f1aaab8326b6affa3852731c97e6949f79d1e4e8719c585fa2e55b71c"
+                 }
+             ],
+    "schema_before":  {
+                          "passed":  2,
+                          "failed":  1,
+                          "exit":  101
+                      },
+    "schema_after":  {
+                         "passed":  3,
+                         "failed":  0,
+                         "exit":  0
+                     },
+    "process_closure":  {
+                            "passed":  0,
+                            "failed":  1,
+                            "exit":  101
+                        },
+    "full_regression_run":  false,
+    "parent_m2_t1_complete":  false
+}
