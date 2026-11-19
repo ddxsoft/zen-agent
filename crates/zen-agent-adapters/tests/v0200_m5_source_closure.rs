@@ -260,3 +260,12 @@ fn document_worker_process_calls_match_exact_registered_boundary() {
     assert_eq!(allowlist["entries"].as_array().unwrap().len(), 2);
     scan_fixture(&[FixtureFile::new(PATH, include_str!("../../../bins/zen-agent-document-worker/src/render.rs"))], &allowlist.to_string()).unwrap();
 }
+
+#[test]
+fn sandbox_init_process_calls_match_exact_registered_boundary() {
+    const PATH: &str = "bins/zen-agent-sandbox-init/src/lib.rs";
+    let mut allowlist: serde_json::Value = serde_json::from_str(include_str!("../../../scripts/fixtures/v0200-m5-process-allowlist.json")).unwrap();
+    allowlist["entries"].as_array_mut().unwrap().retain(|entry| entry["path"] == PATH);
+    assert_eq!(allowlist["entries"].as_array().unwrap().len(), 2);
+    scan_fixture(&[FixtureFile::new(PATH, include_str!("../../../bins/zen-agent-sandbox-init/src/lib.rs"))], &allowlist.to_string()).unwrap();
+}

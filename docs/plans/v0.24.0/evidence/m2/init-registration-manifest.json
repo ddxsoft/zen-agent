@@ -1,0 +1,64 @@
+﻿{
+    "base_commit":  "54712b6026377a9015ae7619e8455fbee265e406",
+    "collected_utc":  "2026-11-19T22:39:17.5179599Z",
+    "sources":  [
+                    {
+                        "path":  "bins/zen-agent-sandbox-init/src/lib.rs",
+                        "sha256":  "2dc67339bf626f4d9a8644c387b8e2ceb14d65405e4f9141e4c6e369f529c53f"
+                    },
+                    {
+                        "path":  "bins/zen-agent-sandbox-init/src/main.rs",
+                        "sha256":  "666506a6a012ebcc2d31680c34441bf5319b9cbc98ea85111b0380a7231a8734"
+                    },
+                    {
+                        "path":  "bins/zen-agent-sandbox-init/tests/v0200_m2_init_contract.rs",
+                        "sha256":  "71e56b6a85dc4ce89fa0064c3a158e2311870e8a5efa51f14a0372b9c1edfe64"
+                    },
+                    {
+                        "path":  "scripts/fixtures/v0200-m5-process-allowlist.json",
+                        "sha256":  "25564cb84f28269f767736f3f71305dacfa7883299a136af654d84a15b62f4e3"
+                    },
+                    {
+                        "path":  "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+                        "sha256":  "406e91e60ddcc0ee03b5936972a052ad68939420c01958d81e2b3d7bd841e824"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "t13-init-one-shot.log",
+                     "sha256":  "9d51f6c40381a30afe86db84c9d666a6489b2acc7d76a3c7d6b49dfafbb3ba2d"
+                 },
+                 {
+                     "path":  "t13-init-registration-red.log",
+                     "sha256":  "85195e518d20fb89048869772411b68e26ee4e142c3d30d6ac708d920cd0d27e"
+                 },
+                 {
+                     "path":  "t13-init-bundle.log",
+                     "sha256":  "9ff2483218e16d6a80200660e12fbb398a59fb6ad4b640da916d25fca7ba82d8"
+                 },
+                 {
+                     "path":  "t13-init-closure-final.log",
+                     "sha256":  "3ce56f41efc7f6cb0e1d2eb0196c47259dfc8dfb92b712f9c7b5eeed378597fa"
+                 }
+             ],
+    "init_core":  {
+                      "real_windows_child_tests":  3,
+                      "harness_passed":  6,
+                      "bundle_contracts":  2,
+                      "source_order_guard":  1,
+                      "exit_code":  0
+                  },
+    "registration_red":  {
+                             "exit_code":  101,
+                             "failed":  1
+                         },
+    "full_closure":  {
+                         "passed":  15,
+                         "next_gap":  "process::tokio::process::Command::new#1",
+                         "failed":  1,
+                         "exit_code":  101
+                     },
+    "production_source_changed":  false,
+    "linux_container_run":  false,
+    "parent_m2_t1_complete":  false
+}

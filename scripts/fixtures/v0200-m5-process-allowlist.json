@@ -64,9 +64,9 @@
     {
       "path": "bins/zen-agent-sandbox-init/src/lib.rs",
       "owner_type": "module",
-      "enclosing_function": "run_bridge",
+      "enclosing_function": "run_bridge_inner",
       "constructor": "tokio::process::Command::spawn",
-      "callsite_anchor": "run_bridge::tokio::process::Command::spawn#1",
+      "callsite_anchor": "run_bridge_inner::tokio::process::Command::spawn#1",
       "expected_cardinality": 1,
       "boundary_kind": "container_init",
       "operation_or_control_kind": "verified_bundle_workload",
