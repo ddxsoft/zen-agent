@@ -134,11 +134,12 @@ fn scan_files(files: &[FixtureFile], allowlist_json: &str) -> Result<(), ScanErr
         .map_err(|error| ScanError::new("allowlist_schema_invalid", error.to_string()))?;
     validate_allowlist(&allowlist)?;
 
+    let test_only = test_only_source_files(files)?;
     let mut callsites = Vec::new();
     for file in files {
         if file.path.ends_with("Cargo.toml") {
             scan_manifest(file)?;
-        } else if file.path.ends_with(".rs") {
+        } else if file.path.ends_with(".rs") && !test_only.contains(&file.path) {
             callsites.extend(scan_rust(file)?);
         }
     }
@@ -609,11 +610,181 @@ fn is_scanned_path(path: &String) -> bool {
 fn is_cfg_test(attributes: &[Attribute]) -> bool {
     attributes.iter().any(|attribute| {
         attribute.path().is_ident("cfg")
-            && match &attribute.meta {
-                syn::Meta::List(list) => list.tokens.to_string().contains("test"),
-                _ => false,
-            }
+            && attribute.parse_args::<syn::Meta>().is_ok_and(|meta| requires_test(&meta))
     })
+}
+
+fn requires_test(meta: &syn::Meta) -> bool {
+    match meta {
+        syn::Meta::Path(path) => path.is_ident("test"),
+        syn::Meta::List(list) => {
+            let Ok(values) = list.parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+            ) else { return false; };
+            if list.path.is_ident("all") {
+                values.iter().any(requires_test)
+            } else if list.path.is_ident("any") {
+                !values.is_empty() && values.iter().all(requires_test)
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
+// Only exclude a separately parsed file when every discovered incoming module
+// edge requires test. A production module or include! edge overrides that proof.
+fn test_only_source_files(files: &[FixtureFile]) -> Result<BTreeSet<String>, ScanError> {
+    let paths: BTreeSet<_> = files.iter().filter(|f| f.path.ends_with(".rs"))
+        .map(|f| f.path.clone()).collect();
+    let mut test_only = BTreeSet::new();
+    let mut edges = Vec::new();
+    for file in files.iter().filter(|f| f.path.ends_with(".rs")) {
+        let syntax = syn::parse_file(&file.contents)
+            .map_err(|error| ScanError::new("source_parse_failed", error.to_string()))?;
+        if is_cfg_test(&syntax.attrs) { test_only.insert(file.path.clone()); }
+        let path = Path::new(&file.path);
+        let file_dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
+        let module_dir = if matches!(path.file_stem().and_then(|s| s.to_str()), Some("lib" | "main" | "mod")) {
+            file_dir.clone()
+        } else { path.with_extension("") };
+        let mut visitor = ModuleEdges {
+            paths: &paths, parent: &file.path, file_dir, module_dir,
+            gated: false, edges: &mut edges, error: None,
+        };
+        visitor.visit_file(&syntax);
+        if let Some(error) = visitor.error { return Err(error); }
+    }
+    loop {
+        let additions: Vec<_> = paths.iter().filter(|path| !test_only.contains(*path))
+            .filter(|path| {
+                let incoming: Vec<_> = edges.iter().filter(|(_, child, _)| child == *path).collect();
+                !incoming.is_empty() && incoming.iter().all(|(parent, _, gated)| *gated || test_only.contains(parent))
+            }).cloned().collect();
+        if additions.is_empty() { return Ok(test_only); }
+        test_only.extend(additions);
+    }
+}
+
+struct ModuleEdges<'a> {
+    paths: &'a BTreeSet<String>,
+    parent: &'a str,
+    file_dir: PathBuf,
+    module_dir: PathBuf,
+    gated: bool,
+    edges: &'a mut Vec<(String, String, bool)>,
+    error: Option<ScanError>,
+}
+
+fn lexical_module_path(path: &Path) -> String {
+    let raw = normalize_path(&path.to_string_lossy());
+    let mut parts = Vec::new();
+    for part in raw.split('/') {
+        match part { "" | "." => {}, ".." => { if parts.pop().is_none() { return String::new(); } }, _ => parts.push(part) }
+    }
+    parts.join("/")
+}
+
+fn module_path_attributes(attributes: &[Attribute]) -> Option<Vec<String>> {
+    fn collect(meta: &syn::Meta, result: &mut Vec<String>) -> Option<()> {
+        if let syn::Meta::NameValue(value) = meta {
+            if value.path.is_ident("path") {
+                if let Expr::Lit(value) = &value.value {
+                    if let syn::Lit::Str(value) = &value.lit { result.push(value.value()); return Some(()); }
+                }
+                return None;
+            }
+        } else if let syn::Meta::List(list) = meta {
+            if list.path.is_ident("cfg_attr") {
+                if let Ok(values) = list.parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated) {
+                    for value in values.iter().skip(1) { collect(value, result)?; }
+                } else { return None; }
+            }
+        }
+        Some(())
+    }
+    let mut result = Vec::new();
+    for attribute in attributes { collect(&attribute.meta, &mut result)?; }
+    Some(result)
+}
+
+impl ModuleEdges<'_> {
+    fn edge(&mut self, path: PathBuf, gated: bool) {
+        if path.has_root() {
+            self.error = Some(ScanError::new("unresolved_module_source", self.parent));
+            return;
+        }
+        let path = lexical_module_path(&path);
+        if path.is_empty() {
+            self.error = Some(ScanError::new("unresolved_module_source", self.parent));
+            return;
+        }
+        if self.paths.contains(&path) { self.edges.push((self.parent.to_owned(), path, gated)); }
+    }
+    fn include_value(&self, expression: &Expr) -> Option<(String, bool)> {
+        match expression {
+            Expr::Lit(value) => if let syn::Lit::Str(value) = &value.lit { Some((value.value(), false)) } else { None },
+            Expr::Macro(value) if value.mac.path.is_ident("concat") => {
+                let values = value.mac.parse_body_with(syn::punctuated::Punctuated::<Expr, syn::Token![,]>::parse_terminated).ok()?;
+                let values = values.iter().map(|v| self.include_value(v)).collect::<Option<Vec<_>>>()?;
+                if values.iter().skip(1).any(|(_, rooted)| *rooted) { return None; }
+                let rooted = values.first().is_some_and(|(_, rooted)| *rooted);
+                Some((values.into_iter().map(|(value, _)| value).collect(), rooted))
+            }
+            Expr::Macro(value) if value.mac.path.is_ident("env") => {
+                let name = value.mac.parse_body::<syn::LitStr>().ok()?;
+                if name.value() != "CARGO_MANIFEST_DIR" { return None; }
+                self.parent.split_once("/src/").map(|(root, _)| (root.to_owned(), true))
+            }
+            _ => None,
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for ModuleEdges<'_> {
+    fn visit_item_mod(&mut self, item: &'ast ItemMod) {
+        let gated = self.gated || is_cfg_test(&item.attrs);
+        if item.content.is_none() {
+            let Some(explicit) = module_path_attributes(&item.attrs) else {
+                self.error = Some(ScanError::new("unresolved_module_source", self.parent));
+                return;
+            };
+            // cfg_attr(path=...) is conditional, so keep the default candidates too.
+            if !item.attrs.iter().any(|a| a.path().is_ident("path")) {
+                self.edge(self.module_dir.join(format!("{}.rs", item.ident)), gated);
+                self.edge(self.module_dir.join(item.ident.to_string()).join("mod.rs"), gated);
+            }
+            for path in explicit {
+                self.edge(self.file_dir.join(&path), gated);
+            }
+        } else {
+            let old_dir = self.module_dir.clone();
+            let old_file_dir = self.file_dir.clone();
+            let old_gated = self.gated;
+            self.module_dir.push(item.ident.to_string());
+            self.file_dir = self.module_dir.clone();
+            self.gated = gated;
+            syn::visit::visit_item_mod(self, item);
+            self.module_dir = old_dir;
+            self.file_dir = old_file_dir;
+            self.gated = old_gated;
+        }
+    }
+    fn visit_macro(&mut self, item: &'ast syn::Macro) {
+        if item.path.is_ident("include") {
+            let value = item.parse_body::<Expr>().ok().and_then(|v| self.include_value(&v));
+            if let Some((value, rooted)) = value {
+                let path = if rooted { PathBuf::from(value) } else { self.file_dir.join(value) };
+                // Local test blocks do not exempt includes; only an independently
+                // proven test-only enclosing file can pass that proof to them.
+                self.edge(path, false);
+            } else {
+                self.error = Some(ScanError::new("unresolved_module_source", self.parent));
+            }
+        }
+        syn::visit::visit_macro(self, item);
+    }
 }
 
 fn contains_process_macro_tokens(tokens: &str) -> bool {

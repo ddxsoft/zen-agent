@@ -1,0 +1,69 @@
+﻿{
+    "base_commit":  "8fcb496a66c5f051e5781cd6fc48cd0e4dd545d7",
+    "collected_utc":  "2026-11-19T23:42:40.9562250Z",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+                        "sha256":  "df9f4f93f9cb647d9e798378dcfcf0faec99e1505187bd728ac209e649b49598"
+                    },
+                    {
+                        "path":  "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+                        "sha256":  "3b7d2208648fc22e40e5a506db90e37494dba4e10ba085822d9adf6dd02bcffc"
+                    },
+                    {
+                        "path":  "scripts/fixtures/v0200-m5-process-allowlist.json",
+                        "sha256":  "a6a6867a493fe152c930d104e43359f2726c8659352398dcc987e04c8e06455b"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/app/services/tool.rs",
+                        "sha256":  "8467a05f8148053e5384f33566217e95b5a8f18ae5703b8d3c2edf8ff8e72414"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/app/services/tool/tests.rs",
+                        "sha256":  "717dc7af13e1ee52bd6a05206ac41513b61c661a44a773dcae031088dabe6573"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "t13-module-absolute-red.log",
+                     "sha256":  "402438f90bc598e192f6bdd8700a6c7da672bec838dfdcffc220e95233b3a698"
+                 },
+                 {
+                     "path":  "t13-module-cfg-final.log",
+                     "sha256":  "1cd552f9c8ee124caf4afedc4b88db05a49d8c47b4d3331952d9c98dd5a0c862"
+                 },
+                 {
+                     "path":  "t13-module-cfg-final02.log",
+                     "sha256":  "ff7330fe322069347d529e12a0265f12203f0c904df8a34754235f2d717baeca"
+                 },
+                 {
+                     "path":  "t13-module-cfg-final03.log",
+                     "sha256":  "33cccfc533da48552b9a25b7be11005a939b675207592f6916a68f6586d803d4"
+                 },
+                 {
+                     "path":  "t13-module-cfg-green.log",
+                     "sha256":  "253e58db5f02e788ecfc8e75ded2697c698275d5933514cfe22fb77d760855b4"
+                 },
+                 {
+                     "path":  "t13-module-cfg-red.log",
+                     "sha256":  "d999b25d46454763f136b8bc83ab43d64418170adaf0149c51f5c9523ab3588e"
+                 },
+                 {
+                     "path":  "t13-module-path-red.log",
+                     "sha256":  "e23321c578cfb7f473dee5494e655ff9cc73dc64d241352399d00e1dcabc2da5"
+                 }
+             ],
+    "final_core":  {
+                       "passed":  28,
+                       "ignored":  0,
+                       "harness_seconds":  51.69,
+                       "failed":  0,
+                       "exit_code":  0
+                   },
+    "static_process_closure_passed":  true,
+    "allowlist_modified":  false,
+    "production_source_modified":  false,
+    "full_workspace_regression_run":  false,
+    "linux_container_run":  false,
+    "parent_m2_t1_complete":  false
+}

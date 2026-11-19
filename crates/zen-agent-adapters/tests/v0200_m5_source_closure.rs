@@ -291,3 +291,97 @@ fn session_worker_all_process_calls_match_exact_registered_boundary() {
     assert_eq!(allowlist["entries"].as_array().unwrap().len(), 3);
     scan_fixture(&[FixtureFile::new(PATH, include_str!("../src/bin/session_worker.rs"))], &allowlist.to_string()).unwrap();
 }
+
+#[test]
+fn external_test_modules_inherit_exact_parent_cfg() {
+    scan_fixture(&[
+        FixtureFile::new("crates/x/src/lib.rs", "#[cfg(test)] mod tests;"),
+        FixtureFile::new("crates/x/src/tests.rs", "mod nested; fn helper(){std::process::Command::new(\"x\");}"),
+        FixtureFile::new("crates/x/src/tests/nested.rs", "fn helper(){std::process::Command::new(\"x\");}"),
+    ], EMPTY).unwrap();
+    scan_fixture(&[
+        FixtureFile::new("crates/x/src/lib.rs", "#[cfg(test)] #[path=\"fixtures.rs\"] mod helpers;"),
+        FixtureFile::new("crates/x/src/fixtures.rs", "fn helper(){std::process::Command::new(\"x\");}"),
+    ], EMPTY).unwrap();
+}
+
+#[test]
+fn test_filename_and_mixed_production_references_never_exempt_processes() {
+    let child = "fn helper(){std::process::Command::new(\"x\");}";
+    for parent in ["mod tests;", "#[cfg(test)] mod tests; #[path=\"tests.rs\"] mod production;", "#[cfg(test)] mod tests; include!(\"tests.rs\");"] {
+        assert!(scan_fixture(&[
+            FixtureFile::new("crates/x/src/lib.rs", parent),
+            FixtureFile::new("crates/x/src/tests.rs", child),
+        ], EMPTY).is_err(), "{parent}");
+    }
+    assert!(scan_fixture(&[FixtureFile::new("crates/x/src/tests.rs", child)], EMPTY).is_err());
+}
+
+#[test]
+fn production_cfg_predicates_containing_test_are_not_excluded() {
+    for cfg in ["not(test)", "any(test, unix)", "feature=\"test-fixtures\""] {
+        let source = format!("#[cfg({cfg})] mod production {{fn run(){{std::process::Command::new(\"x\");}}}}");
+        assert!(scan_fixture(&[FixtureFile::new("crates/x/src/lib.rs", source)], EMPTY).is_err(), "{cfg}");
+    }
+}
+
+#[test]
+fn file_level_test_cfg_excludes_only_test_enabled_source() {
+    scan_fixture(&[FixtureFile::new("crates/x/src/fixtures.rs", "#![cfg(test)] fn run(){std::process::Command::new(\"x\");}")], EMPTY).unwrap();
+    assert!(scan_fixture(&[FixtureFile::new("crates/x/src/lib.rs", "#![cfg(not(test))] fn run(){std::process::Command::new(\"x\");}")], EMPTY).is_err());
+}
+
+#[test]
+fn conditional_path_and_manifest_include_keep_production_reference_visible() {
+    for parent in [
+        "#[cfg(test)] mod tests; #[cfg_attr(feature=\"alias\",path=\"tests.rs\")] mod production;",
+        "#[cfg(test)] mod tests; include!(concat!(env!(\"CARGO_MANIFEST_DIR\"),\"/src/tests.rs\"));",
+    ] {
+        assert!(scan_fixture(&[
+            FixtureFile::new("crates/x/src/lib.rs", parent),
+            FixtureFile::new("crates/x/src/tests.rs", "fn run(){std::process::Command::new(\"x\");}"),
+        ], EMPTY).is_err(), "{parent}");
+    }
+}
+
+#[test]
+fn external_paths_cannot_claim_a_repository_file_as_test_only() {
+    for path in ["/crates/x/src/tests.rs", "../../../../../crates/x/src/tests.rs"] {
+        let parent = format!("#[cfg(test)] #[path=\"{path}\"] mod tests;");
+        assert!(scan_fixture(&[
+            FixtureFile::new("crates/x/src/lib.rs", parent),
+            FixtureFile::new("crates/x/src/tests.rs", "fn run(){std::process::Command::new(\"x\");}"),
+        ], EMPTY).is_err());
+    }
+}
+
+#[test]
+fn nested_inline_and_conjunctive_test_cfg_are_resolved() {
+    scan_fixture(&[
+        FixtureFile::new("crates/x/src/lib.rs", "mod services { #[cfg(all(test,unix))] mod fixtures; }"),
+        FixtureFile::new("crates/x/src/services/fixtures.rs", "fn run(){std::process::Command::new(\"x\");}"),
+    ], EMPTY).unwrap();
+}
+
+#[test]
+fn explicit_path_does_not_exempt_default_directory_lookalikes() {
+    assert!(scan_fixture(&[
+        FixtureFile::new("crates/x/src/service.rs", "#[cfg(test)] #[path=\"fixtures.rs\"] mod tests;"),
+        FixtureFile::new("crates/x/src/fixtures.rs", "fn test_only(){std::process::Command::new(\"x\");}"),
+        FixtureFile::new("crates/x/src/service/fixtures.rs", "fn production(){std::process::Command::new(\"x\");}"),
+    ], EMPTY).is_err(), "only the explicit relative path may be exempted");
+}
+
+#[test]
+fn unresolved_module_paths_fail_closed() {
+    assert!(scan_fixture(&[
+        FixtureFile::new("crates/x/src/lib.rs", "#[cfg(test)] mod tests; #[path=concat!(\"tests\",\".rs\")] mod production;"),
+        FixtureFile::new("crates/x/src/tests.rs", "fn run(){std::process::Command::new(\"x\");}"),
+    ], EMPTY).unwrap_err().to_string().contains("unresolved_module_source"));
+}
+
+#[test]
+fn unresolved_absolute_module_sources_fail_closed_even_without_local_child() {
+    assert!(scan_fixture(&[FixtureFile::new("crates/x/src/lib.rs", "#[path=\"/external/shared.rs\"] mod production;")], EMPTY)
+        .unwrap_err().to_string().contains("unresolved_module_source"));
+}
