@@ -37,6 +37,8 @@ mod retrieval;
 pub mod retrieval_test_support;
 pub mod sandbox_execution;
 mod scheduler;
+mod maintenance;
+pub use maintenance::service::RuntimeMaintenanceDeps;
 mod service_shell;
 mod session;
 mod shared;

@@ -245,6 +245,7 @@ impl RuntimeKnowledgeDeps {
 /// via `build_runtime_architecture`; later milestones can fold `.with_*()` state here.
 #[derive(Clone, Default)]
 pub struct RuntimeDependencyConfig {
+    maintenance: Option<Option<crate::RuntimeMaintenanceDeps>>,
     team_enforced: bool,
     team_model_max_output_tokens: Option<u32>,
     team_risk_policy_path: Option<PathBuf>,
@@ -324,6 +325,12 @@ pub struct RuntimeBuilder {
 }
 
 impl RuntimeBuilder {
+    /// Explicit None disables the backend; omitted dependencies use the production SQLite store.
+    pub fn with_maintenance_deps(mut self, deps: Option<crate::RuntimeMaintenanceDeps>) -> Self {
+        self.config.maintenance = Some(deps);
+        self
+    }
+
     pub fn from_config(config: RuntimeDependencyConfig) -> Self {
         Self { config }
     }
@@ -1213,6 +1220,8 @@ impl RuntimeBuilder {
 
     fn runtime_options(self) -> RuntimeOptions {
         RuntimeOptions {
+            maintenance_explicit: self.config.maintenance.is_some(),
+            maintenance: self.config.maintenance.flatten().map(|deps| Arc::new(crate::maintenance::service::MaintenanceService::new(deps))),
             team_enforced: self.config.team_enforced,
             team_model_max_output_tokens: self.config.team_model_max_output_tokens,
             team_risk_policy_path: self.config.team_risk_policy_path,
@@ -1596,6 +1605,12 @@ where
 {
     std::fs::create_dir_all(&workspace_root)?;
     let workspace_root = std::fs::canonicalize(workspace_root)?;
+    if !runtime_options.maintenance_explicit {
+        runtime_options.maintenance = Some(Arc::new(crate::maintenance::service::MaintenanceService::new(crate::RuntimeMaintenanceDeps {
+            store: Arc::new(store.clone()),
+            fts: Arc::new(store.clone()),
+        })));
+    }
     let team_policy = if runtime_options.team_enforced || runtime_options.team_feishu.is_some() {
         anyhow::ensure!(runtime_options.team_model_max_output_tokens != Some(0), "team.tokens.invalid_output_cap");
         anyhow::ensure!(runtime_options.semantic_renderer.is_none(), "team.tokens.custom_renderer_unsupported");

@@ -1512,6 +1512,7 @@ pub(super) fn map_scheduler_status(
             expired_lease_count: value.queue.expired_lease_count,
         }),
         process: Some(ProtoSchedulerProcessMetricsSnapshot {
+            continued_count: value.process.continued_count,
             claimed_count: value.process.claimed_count,
             executed_count: value.process.executed_count,
             failed_count: value.process.failed_count,
@@ -1728,6 +1729,7 @@ pub(super) fn map_scheduler_worker_state(
 ) -> (ProtoSchedulerWorkerState, &'static str) {
     match value {
         AppSchedulerWorkerState::Disabled => (ProtoSchedulerWorkerState::Disabled, "DISABLED"),
+        AppSchedulerWorkerState::Unavailable => (ProtoSchedulerWorkerState::Unavailable, "UNAVAILABLE"),
         AppSchedulerWorkerState::Starting => (ProtoSchedulerWorkerState::Starting, "STARTING"),
         AppSchedulerWorkerState::Idle => (ProtoSchedulerWorkerState::Idle, "IDLE"),
         AppSchedulerWorkerState::Running => (ProtoSchedulerWorkerState::Running, "RUNNING"),

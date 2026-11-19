@@ -302,6 +302,7 @@ pub struct ResolvedSchedulerRetryConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedSchedulerConfig {
+    pub maintenance: ResolvedSchedulerWorkerConfig,
     pub enabled: bool,
     pub holder_id: String,
     pub shutdown_grace_ms: u64,
@@ -647,6 +648,10 @@ pub fn default_background_scheduler_tick_interval_ms() -> u64 {
 
 pub fn default_scheduler_config() -> ResolvedSchedulerConfig {
     ResolvedSchedulerConfig {
+        maintenance: ResolvedSchedulerWorkerConfig {
+            enabled: true, interval_ms: 1_000, batch_limit: 10, max_concurrency: 1,
+            lease_ttl_ms: 30_000, execution_timeout_ms: 300_000,
+        },
         enabled: true,
         holder_id: format!("zen-agent-service:{}", Uuid::new_v4()),
         shutdown_grace_ms: 5_000,
@@ -1102,6 +1107,7 @@ fn resolve_scheduler_config(
     let automation_profile = profile.map(|value| &value.stewardship.automations);
     let retry_profile = profile.map(|value| &value.retry);
     let mut resolved = ResolvedSchedulerConfig {
+        maintenance: resolve_scheduler_worker("ZEN_AGENT_SCHEDULER_MAINTENANCE", profile.map(|value| &value.maintenance), &defaults.maintenance, None, None)?,
         enabled: resolve_bool(
             "ZEN_AGENT_SCHEDULER_ENABLED",
             profile.and_then(|value| value.enabled),
@@ -1285,12 +1291,13 @@ fn validate_scheduler_config(config: &ResolvedSchedulerConfig) -> Result<()> {
         ));
     }
     for (name, worker) in [
+        ("maintenance", &config.maintenance),
         ("background_jobs", &config.background_jobs),
         ("stewardship.triggers", &config.stewardship.triggers),
         ("stewardship.automations", &config.stewardship.automations),
     ] {
         if worker.interval_ms == 0
-            || worker.batch_limit == 0
+            || !(1..=100).contains(&worker.batch_limit)
             || worker.max_concurrency == 0
             || worker.lease_ttl_ms == 0
             || worker.execution_timeout_ms == 0

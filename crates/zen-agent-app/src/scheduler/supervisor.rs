@@ -13,6 +13,7 @@ use super::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchedulerWorkerState {
     Disabled,
+    Unavailable,
     Starting,
     Idle,
     Running,
@@ -36,6 +37,7 @@ pub struct SchedulerWorkerSnapshot {
     pub last_duration_ms: Option<u64>,
     pub claimed_count: u64,
     pub executed_count: u64,
+    pub continued_count: u64,
     pub failed_count: u64,
     pub retry_scheduled_count: u64,
     pub dead_lettered_count: u64,
@@ -61,6 +63,20 @@ pub enum SchedulerShutdownOutcome {
 
 #[async_trait]
 pub trait SchedulerWorkerRuntime: Send + Sync + 'static {
+    fn worker_available(&self, _kind: SchedulerWorkerKind) -> bool {
+        true
+    }
+
+    async fn run_scheduler_worker_with_shutdown(
+        &self,
+        kind: SchedulerWorkerKind,
+        runtime: &SchedulerRuntimeConfig,
+        now: OffsetDateTime,
+        _stop: tokio::sync::watch::Receiver<bool>,
+    ) -> Result<SchedulerTickSummary> {
+        self.run_scheduler_worker_once(kind, runtime, now).await
+    }
+
     async fn run_scheduler_worker_once(
         &self,
         kind: SchedulerWorkerKind,
@@ -71,6 +87,24 @@ pub trait SchedulerWorkerRuntime: Send + Sync + 'static {
 
 #[async_trait]
 impl SchedulerWorkerRuntime for ZenAgentApp {
+    fn worker_available(&self, kind: SchedulerWorkerKind) -> bool {
+        kind != SchedulerWorkerKind::Maintenance || self.maintenance_available()
+    }
+
+    async fn run_scheduler_worker_with_shutdown(
+        &self,
+        kind: SchedulerWorkerKind,
+        runtime: &SchedulerRuntimeConfig,
+        now: OffsetDateTime,
+        stop: tokio::sync::watch::Receiver<bool>,
+    ) -> Result<SchedulerTickSummary> {
+        if kind == SchedulerWorkerKind::Maintenance {
+            self.run_maintenance_worker(runtime, now, Some(stop)).await
+        } else {
+            ZenAgentApp::run_scheduler_worker_once(self, kind, runtime, now).await
+        }
+    }
+
     async fn run_scheduler_worker_once(
         &self,
         kind: SchedulerWorkerKind,
@@ -86,7 +120,8 @@ pub struct SchedulerSupervisor;
 pub struct SchedulerSupervisorHandle {
     stop_tx: tokio::sync::watch::Sender<bool>,
     snapshot: Arc<RwLock<SchedulerRuntimeSnapshot>>,
-    join_task: tokio::task::JoinHandle<Result<()>>,
+    join_task: Option<tokio::task::JoinHandle<Result<()>>>,
+    force_tx: Option<tokio::sync::oneshot::Sender<()>>,
     shutdown_grace: std::time::Duration,
 }
 
@@ -136,15 +171,19 @@ impl SchedulerSupervisor {
                 .into_iter()
                 .map(|kind| SchedulerWorkerSnapshot {
                     kind,
-                    state: if worker_enabled(kind, &config) {
-                        SchedulerWorkerState::Starting
-                    } else {
+                    state: if !worker_enabled(kind, &config) {
                         SchedulerWorkerState::Disabled
+                    } else if !runtime.worker_available(kind) {
+                        SchedulerWorkerState::Unavailable
+                    } else {
+                        SchedulerWorkerState::Starting
                     },
                     last_tick_at: None,
                     last_success_at: None,
                     last_heartbeat_at: None,
-                    last_error_code: None,
+                    last_error_code: (worker_enabled(kind, &config)
+                        && !runtime.worker_available(kind))
+                    .then(|| "maintenance.backend_unavailable".to_owned()),
                     completed_tick_count: 0,
                     failed_tick_count: 0,
                     skipped_overlap_count: 0,
@@ -152,6 +191,7 @@ impl SchedulerSupervisor {
                     last_duration_ms: None,
                     claimed_count: 0,
                     executed_count: 0,
+                    continued_count: 0,
                     failed_count: 0,
                     retry_scheduled_count: 0,
                     dead_lettered_count: 0,
@@ -165,7 +205,7 @@ impl SchedulerSupervisor {
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
         let mut workers = tokio::task::JoinSet::new();
         for kind in worker_kinds() {
-            if !worker_enabled(kind, &config) {
+            if !worker_enabled(kind, &config) || !runtime.worker_available(kind) {
                 continue;
             }
             workers.spawn(run_worker_loop(
@@ -177,16 +217,42 @@ impl SchedulerSupervisor {
                 snapshot.clone(),
             ));
         }
+        let (force_tx, mut force_rx) = tokio::sync::oneshot::channel();
+        let final_snapshot = snapshot.clone();
         let join_task = tokio::spawn(async move {
-            while let Some(joined) = workers.join_next().await {
-                joined?;
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = &mut force_rx => {
+                        workers.abort_all();
+                        while workers.join_next().await.is_some() {}
+                        for kind in worker_kinds() {
+                            update_worker(&final_snapshot, kind, |state| {
+                                if !matches!(state.state, SchedulerWorkerState::Disabled | SchedulerWorkerState::Unavailable | SchedulerWorkerState::Stopped) {
+                                    state.state = SchedulerWorkerState::Stopped;
+                                    state.last_error_code = Some("scheduler.shutdown.leases_preserved".into());
+                                }
+                            });
+                        }
+                        return Ok(());
+                    }
+                    joined = workers.join_next() => match joined {
+                        None => return Ok(()),
+                        Some(Ok(())) => {},
+                        Some(Err(error)) => {
+                            workers.abort_all();
+                            while workers.join_next().await.is_some() {}
+                            return Err(error.into());
+                        }
+                    }
+                }
             }
-            Ok(())
         });
         Ok(SchedulerSupervisorHandle {
             stop_tx,
             snapshot,
-            join_task,
+            join_task: Some(join_task),
+            force_tx: Some(force_tx),
             shutdown_grace: config.shutdown_grace,
         })
     }
@@ -211,19 +277,32 @@ impl SchedulerSupervisorHandle {
             .clone()
     }
 
-    pub async fn shutdown(self) -> Result<SchedulerShutdownOutcome> {
+    pub async fn shutdown(mut self) -> Result<SchedulerShutdownOutcome> {
         let _ = self.stop_tx.send(true);
-        let mut join_task = self.join_task;
+        let mut join_task = self.join_task.take().expect("scheduler join task");
         match tokio::time::timeout(self.shutdown_grace, &mut join_task).await {
             Ok(result) => {
                 result??;
                 Ok(SchedulerShutdownOutcome::Drained)
             }
             Err(_) => {
-                join_task.abort();
+                if let Some(force) = self.force_tx.take() {
+                    let _ = force.send(());
+                }
+                join_task.await??;
                 Ok(SchedulerShutdownOutcome::TimedOutWithLeasesPreserved)
             }
         }
+    }
+}
+
+impl Drop for SchedulerSupervisorHandle {
+    fn drop(&mut self) {
+        let _ = self.stop_tx.send(true);
+        if let Some(force) = self.force_tx.take() {
+            let _ = force.send(());
+        }
+        // Detach the root joiner so it can abort and drain all owned workers.
     }
 }
 
@@ -249,6 +328,9 @@ async fn run_worker_loop(
     interval.tick().await;
     let mut throttle_multiplier = 1_u8;
     loop {
+        if *stop_rx.borrow() {
+            break;
+        }
         tokio::select! {
             biased;
             changed = stop_rx.changed() => {
@@ -264,7 +346,7 @@ async fn run_worker_loop(
                     state.last_tick_at = Some(tick_at);
                     state.last_heartbeat_at = Some(tick_at);
                 });
-                match runtime.run_scheduler_worker_once(kind, &runtime_config, tick_at).await {
+                match runtime.run_scheduler_worker_with_shutdown(kind, &runtime_config, tick_at, stop_rx.clone()).await {
                     Ok(summary) => {
                         throttle_multiplier = 1;
                         let finished = OffsetDateTime::now_utc();
@@ -278,6 +360,7 @@ async fn run_worker_loop(
                             state.last_duration_ms = Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
                             state.claimed_count = state.claimed_count.saturating_add(u64::try_from(summary.claimed_count).unwrap_or(u64::MAX));
                             state.executed_count = state.executed_count.saturating_add(u64::try_from(summary.executed_count).unwrap_or(u64::MAX));
+                            state.continued_count = state.continued_count.saturating_add(u64::try_from(summary.continued_count).unwrap_or(u64::MAX));
                             state.failed_count = state.failed_count.saturating_add(u64::try_from(summary.failed_count).unwrap_or(u64::MAX));
                             state.retry_scheduled_count = state.retry_scheduled_count.saturating_add(u64::try_from(summary.retry_scheduled_count).unwrap_or(u64::MAX));
                             state.dead_lettered_count = state.dead_lettered_count.saturating_add(u64::try_from(summary.dead_lettered_count).unwrap_or(u64::MAX));
@@ -346,8 +429,9 @@ fn elapsed_intervals(elapsed: std::time::Duration, interval: std::time::Duration
     u64::try_from(elapsed.as_nanos() / interval.as_nanos()).unwrap_or(u64::MAX)
 }
 
-fn worker_kinds() -> [SchedulerWorkerKind; 3] {
+fn worker_kinds() -> [SchedulerWorkerKind; 4] {
     [
+        SchedulerWorkerKind::Maintenance,
         SchedulerWorkerKind::BackgroundJob,
         SchedulerWorkerKind::StewardshipTrigger,
         SchedulerWorkerKind::ScheduledAutomation,
@@ -359,6 +443,7 @@ fn worker_config(
     config: &SchedulerRuntimeConfig,
 ) -> &SchedulerWorkerConfig {
     match kind {
+        SchedulerWorkerKind::Maintenance => &config.maintenance,
         SchedulerWorkerKind::BackgroundJob => &config.background_jobs,
         SchedulerWorkerKind::StewardshipTrigger => &config.stewardship_triggers,
         SchedulerWorkerKind::ScheduledAutomation => &config.scheduled_automations,
@@ -368,5 +453,8 @@ fn worker_config(
 fn worker_enabled(kind: SchedulerWorkerKind, config: &SchedulerRuntimeConfig) -> bool {
     config.enabled
         && worker_config(kind, config).enabled
-        && (kind == SchedulerWorkerKind::BackgroundJob || config.stewardship_enabled)
+        && (matches!(
+            kind,
+            SchedulerWorkerKind::BackgroundJob | SchedulerWorkerKind::Maintenance
+        ) || config.stewardship_enabled)
 }

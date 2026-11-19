@@ -8,6 +8,7 @@ impl TryFrom<&ResolvedSchedulerConfig> for SchedulerRuntimeConfig {
 
     fn try_from(value: &ResolvedSchedulerConfig) -> Result<Self> {
         let runtime = Self {
+            maintenance: map_worker(&value.maintenance)?,
             enabled: value.enabled,
             holder_id: value.holder_id.clone(),
             shutdown_grace: std::time::Duration::from_millis(value.shutdown_grace_ms),

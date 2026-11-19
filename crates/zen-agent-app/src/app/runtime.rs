@@ -103,6 +103,7 @@ impl ZenAgentApp {
             return Ok(SchedulerTickSummary::default());
         }
         match kind {
+            SchedulerWorkerKind::Maintenance => self.run_maintenance_worker(runtime, now, None).await,
             SchedulerWorkerKind::BackgroundJob => {
                 self.architecture()
                     .task_service()
@@ -261,6 +262,18 @@ impl ZenAgentApp {
 
     pub fn runtime_options_for_test(&self) -> crate::RuntimeOptionsSnapshot {
         self.architecture().options().snapshot()
+    }
+
+    pub(crate) fn maintenance_available(&self) -> bool {
+        self.architecture().options().maintenance.is_some()
+    }
+
+    pub(crate) async fn run_maintenance_worker(&self, runtime: &SchedulerRuntimeConfig, now: time::OffsetDateTime, stop: Option<tokio::sync::watch::Receiver<bool>>) -> anyhow::Result<SchedulerTickSummary> {
+        runtime.validate()?;
+        if !runtime.enabled || !runtime.maintenance.enabled { return Ok(SchedulerTickSummary::default()); }
+        let service = self.architecture().options().maintenance.as_ref()
+            .ok_or_else(|| anyhow::anyhow!("maintenance.backend_unavailable"))?;
+        service.run_once(runtime, now, stop).await
     }
 
     pub async fn resolve_frontier_runtime_policy_for_workspace(

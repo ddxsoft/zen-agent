@@ -1226,6 +1226,8 @@ pub struct SchedulerRetryProfileConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SchedulerProfileConfig {
+    #[serde(default)]
+    pub maintenance: SchedulerWorkerProfileConfig,
     pub enabled: Option<bool>,
     pub holder_id: Option<String>,
     pub shutdown_grace_ms: Option<u64>,
@@ -1350,6 +1352,10 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
             workspace_root: None,
             background_scheduler: None,
             scheduler: Some(SchedulerProfileConfig {
+                maintenance: SchedulerWorkerProfileConfig {
+                    enabled: Some(true), interval_ms: Some(1_000), batch_limit: Some(10),
+                    max_concurrency: Some(1), lease_ttl_ms: Some(30_000), execution_timeout_ms: Some(300_000),
+                },
                 enabled: Some(true),
                 holder_id: None,
                 shutdown_grace_ms: Some(5_000),

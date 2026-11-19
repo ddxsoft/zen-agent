@@ -4406,6 +4406,7 @@ enum SchedulerWorkerState {
   SCHEDULER_WORKER_STATE_THROTTLED = 5;
   SCHEDULER_WORKER_STATE_STOPPING = 6;
   SCHEDULER_WORKER_STATE_STOPPED = 7;
+  SCHEDULER_WORKER_STATE_UNAVAILABLE = 8;
 }
 
 enum SchedulerExecutionState {
@@ -4511,6 +4512,7 @@ message SchedulerQueueMetricsSnapshot {
 }
 
 message SchedulerProcessMetricsSnapshot {
+  uint64 continued_count = 11;
   uint64 claimed_count = 1;
   uint64 executed_count = 2;
   uint64 failed_count = 3;

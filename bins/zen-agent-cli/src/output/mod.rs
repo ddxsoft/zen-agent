@@ -3121,6 +3121,7 @@ fn format_scheduler_worker_state_label(value: &client::SchedulerWorkerState) -> 
     match value {
         client::SchedulerWorkerState::Unspecified => "UNSPECIFIED".to_owned(),
         client::SchedulerWorkerState::Disabled => "DISABLED".to_owned(),
+        client::SchedulerWorkerState::Unavailable => "UNAVAILABLE".to_owned(),
         client::SchedulerWorkerState::Starting => "STARTING".to_owned(),
         client::SchedulerWorkerState::Idle => "IDLE".to_owned(),
         client::SchedulerWorkerState::Running => "RUNNING".to_owned(),

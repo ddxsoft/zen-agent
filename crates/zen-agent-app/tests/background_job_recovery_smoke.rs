@@ -35,6 +35,7 @@ async fn configured_runner_honors_batch_limit_and_attempt_budget() -> Result<()>
         execution_timeout: Duration::minutes(5),
     };
     let runtime = SchedulerRuntimeConfig {
+        maintenance: SchedulerRuntimeConfig::manual_background_defaults().maintenance,
         enabled: true,
         holder_id: "configured-test".to_owned(),
         shutdown_grace: std::time::Duration::from_secs(5),

@@ -64,6 +64,8 @@ impl SchedulerOperationsService {
             |mut total, worker| {
                 total.claimed_count = total.claimed_count.saturating_add(worker.claimed_count);
                 total.executed_count = total.executed_count.saturating_add(worker.executed_count);
+                total.continued_count =
+                    total.continued_count.saturating_add(worker.continued_count);
                 total.failed_count = total.failed_count.saturating_add(worker.failed_count);
                 total.retry_scheduled_count = total
                     .retry_scheduled_count
@@ -283,6 +285,7 @@ impl SchedulerOperationsService {
 
     fn worker_enabled(&self, kind: SchedulerWorkerKind) -> bool {
         match kind {
+            SchedulerWorkerKind::Maintenance => self.runtime.maintenance.enabled,
             SchedulerWorkerKind::BackgroundJob => self.runtime.background_jobs.enabled,
             SchedulerWorkerKind::StewardshipTrigger => {
                 self.runtime.stewardship_enabled && self.runtime.stewardship_triggers.enabled
@@ -294,6 +297,7 @@ impl SchedulerOperationsService {
     }
     fn worker_stall_threshold(&self, kind: SchedulerWorkerKind) -> time::Duration {
         let worker = match kind {
+            SchedulerWorkerKind::Maintenance => &self.runtime.maintenance,
             SchedulerWorkerKind::BackgroundJob => &self.runtime.background_jobs,
             SchedulerWorkerKind::StewardshipTrigger => &self.runtime.stewardship_triggers,
             SchedulerWorkerKind::ScheduledAutomation => &self.runtime.scheduled_automations,

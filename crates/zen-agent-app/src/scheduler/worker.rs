@@ -44,6 +44,7 @@ where
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SchedulerWorkerKind {
+    Maintenance,
     BackgroundJob,
     StewardshipTrigger,
     ScheduledAutomation,
@@ -52,6 +53,7 @@ pub enum SchedulerWorkerKind {
 impl SchedulerWorkerKind {
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Maintenance => "maintenance",
             Self::BackgroundJob => "background-job",
             Self::StewardshipTrigger => "stewardship-trigger",
             Self::ScheduledAutomation => "scheduled-automation",
@@ -61,6 +63,7 @@ impl SchedulerWorkerKind {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SchedulerTickSummary {
+    pub continued_count: usize,
     pub claimed_count: usize,
     pub executed_count: usize,
     pub failed_count: usize,

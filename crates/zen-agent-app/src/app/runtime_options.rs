@@ -18,6 +18,7 @@ impl RuntimeOptions {
             },
         );
         RuntimeOptionsSnapshot {
+            maintenance_backend_configured: self.maintenance.is_some(),
             credential_pool_configured: self.credential_pool.is_some(),
             mcp_client_configured: self.mcp_client.is_some(),
             mcp_operator_store_configured: self.mcp_operator_store.is_some(),

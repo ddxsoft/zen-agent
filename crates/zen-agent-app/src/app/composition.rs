@@ -204,6 +204,8 @@ pub(crate) type McpPkceCallbackSessionStore =
 
 #[derive(Clone, Default)]
 pub(crate) struct RuntimeOptions {
+    pub maintenance: Option<Arc<crate::maintenance::service::MaintenanceService>>,
+    pub maintenance_explicit: bool,
     pub team_enforced: bool,
     pub team_model_max_output_tokens: Option<u32>,
     pub team_risk_policy_path: Option<std::path::PathBuf>,
@@ -300,6 +302,7 @@ impl std::fmt::Debug for RuntimeOptions {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeOptionsSnapshot {
+    pub maintenance_backend_configured: bool,
     pub credential_pool_configured: bool,
     pub mcp_client_configured: bool,
     pub mcp_operator_store_configured: bool,

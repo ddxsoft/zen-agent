@@ -1,0 +1,32 @@
+﻿{
+    "id":  "t52-baseline-red01",
+    "utc":  "2026-11-18T23:34:29.4971819Z",
+    "source_commit":  "dc9aa16349d36bc1793eabba9d5fa43e86c0de20",
+    "source_snapshots":  [
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_maintenance_runtime_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-baseline-red01-source\\crates\\zen-agent-app\\tests\\v024_maintenance_runtime_smoke.rs",
+                                 "sha256":  "a2f168a70e72c3c9b2639e0850e9fff2dea5225394c1f889d478b99b97cb396a"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_maintenance_runtime_smoke",
+                      "v024_t52_",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  218.671,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-baseline-red01.log"
+}

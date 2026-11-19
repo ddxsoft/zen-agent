@@ -441,6 +441,7 @@ fn scheduler_renderers_preserve_unknown_codes_and_safe_operational_fields() -> R
             expired_lease_count: 8,
         }),
         process: Some(SchedulerProcessMetrics {
+            continued_count: 0,
             claimed_count: 10,
             executed_count: 9,
             failed_count: 1,

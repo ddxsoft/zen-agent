@@ -414,6 +414,7 @@ fn service_profile_round_trips_unified_scheduler_block() -> Result<()> {
         workspace_root: None,
         background_scheduler: None,
         scheduler: Some(zen_agent_core::SchedulerProfileConfig {
+            maintenance: zen_agent_core::SchedulerWorkerProfileConfig::default(),
             enabled: Some(true),
             holder_id: Some("service-a".to_owned()),
             shutdown_grace_ms: Some(2_500),

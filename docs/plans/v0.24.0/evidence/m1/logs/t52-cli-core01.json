@@ -1,0 +1,153 @@
+﻿{
+    "id":  "t52-cli-core01",
+    "utc":  "2026-11-19T00:18:38.9810556Z",
+    "source_commit":  "dc9aa16349d36bc1793eabba9d5fa43e86c0de20",
+    "source_snapshots":  [
+                             {
+                                 "source":  "bins/zen-agent-cli/src/output/mod.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\bins\\zen-agent-cli\\src\\output\\mod.rs",
+                                 "sha256":  "17762c00571ebff40aba0e332f750f405f57460e8dba71e66f6421d00685af54"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-cli/tests/cli_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\bins\\zen-agent-cli\\tests\\cli_smoke.rs",
+                                 "sha256":  "294f1b028b1f612f314af97a4681a75162d363bfcb39b2c4de3c475e36424485"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/src/config.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\bins\\zen-agent-service\\src\\config.rs",
+                                 "sha256":  "3c0ede0c794b917fab948117a05353fa120d9cf6b0455eb7c1aeb7ea1c4be2cd"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/src/grpc/task_knowledge_diagnostics_control.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\bins\\zen-agent-service\\src\\grpc\\task_knowledge_diagnostics_control.rs",
+                                 "sha256":  "9c949702e3f5797ff77e1f920013b2bb05723a76c9f05ef389a220ed6a846349"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/src/scheduler.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\bins\\zen-agent-service\\src\\scheduler.rs",
+                                 "sha256":  "9915b94ca3ce1e7006b64b287a97b5efb7bd6cf3fb0040b123252cd77e973a73"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/tests/v024_maintenance_composition_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\bins\\zen-agent-service\\tests\\v024_maintenance_composition_smoke.rs",
+                                 "sha256":  "558a5a4c9507a3ddb5db76e1f50ff983fc631e2db7fe940b25b1379d3edb9c57"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/composition.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\crates\\zen-agent-app\\src\\app\\composition.rs",
+                                 "sha256":  "1daefc6bd0017b38ad547b4212fb03a715a6d5140561933b9c1ca0ab641da10c"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/runtime.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\crates\\zen-agent-app\\src\\app\\runtime.rs",
+                                 "sha256":  "bb724c30c2d16f81587bf29367e89dd9532ca0723917b3b19fc7f27492dad37c"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/runtime_builder.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\crates\\zen-agent-app\\src\\app\\runtime_builder.rs",
+                                 "sha256":  "ce37ea4fb3bcb5823b2e483164e3598366d434c9bbbb86eca6d4199c68ca41e3"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/runtime_options.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\crates\\zen-agent-app\\src\\app\\runtime_options.rs",
+                                 "sha256":  "2a35296346d4603d1cc8b84fd20944f4bec7e1825482c853fb38563ec4e4e535"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/lib.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\crates\\zen-agent-app\\src\\lib.rs",
+                                 "sha256":  "a78b77c85e67928d56fbe9dba66efe058d87ba86e3830aec35536e87f5bb16dd"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/maintenance/mod.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\crates\\zen-agent-app\\src\\maintenance\\mod.rs",
+                                 "sha256":  "3b42ca3cea5d83986f5bb69734450d1bbe846f23e51d1a0ba27105371e336288"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/maintenance/service.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\crates\\zen-agent-app\\src\\maintenance\\service.rs",
+                                 "sha256":  "2c1968d09cdd89a249fbe71168ca6e21c11df5942a26b9bfb42e8f7341ca7f2d"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/scheduler/config.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\crates\\zen-agent-app\\src\\scheduler\\config.rs",
+                                 "sha256":  "4d78ebe5a9364e2da3d3e863ec8a485032bfb761be6d9ea0aa1d22bab09e52bd"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/scheduler/service.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\crates\\zen-agent-app\\src\\scheduler\\service.rs",
+                                 "sha256":  "47c3a177a8236795aba5ecf9e5fdafa2176bf37b9533a2e0ec6e246ae359454b"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/scheduler/snapshot.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\crates\\zen-agent-app\\src\\scheduler\\snapshot.rs",
+                                 "sha256":  "b646f0958d8e193294d94fbca322315ecf758f983f719fe9a71a2baa5cbd83e7"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/scheduler/supervisor.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\crates\\zen-agent-app\\src\\scheduler\\supervisor.rs",
+                                 "sha256":  "c1a0ce4500f6007bb28d58e89838fd01a7d0002af1f382846390a555a1334da6"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/scheduler/worker.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\crates\\zen-agent-app\\src\\scheduler\\worker.rs",
+                                 "sha256":  "5b85ccd1617ecd5a472e6542573e2991b9aface38d3bc77d85fc2781beaad358"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/background_job_recovery_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\crates\\zen-agent-app\\tests\\background_job_recovery_smoke.rs",
+                                 "sha256":  "c9c8b44a07fa3de5f1f665ca33f79671f2e8dfed51dc9dea06ef7ed45dc67635"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/scheduler_operations_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\crates\\zen-agent-app\\tests\\scheduler_operations_smoke.rs",
+                                 "sha256":  "de9f1118d96eade3e0bfc26c4d2ef8633b98c0feae1bc7a35bbeafd1ea2a20ed"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_maintenance_runtime_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\crates\\zen-agent-app\\tests\\v024_maintenance_runtime_smoke.rs",
+                                 "sha256":  "82928f155cc64f6f51ada49f24150c1ec664b88f11e358a2936cc34c9d32d201"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-client/src/scheduler.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\crates\\zen-agent-client\\src\\scheduler.rs",
+                                 "sha256":  "49ecee82cb697049b760c2df2e7f0a2e209b046f2844b02c4722604d47070ee4"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-core/src/local_profile.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\crates\\zen-agent-core\\src\\local_profile.rs",
+                                 "sha256":  "173398c950a596c21586a1a6efafbaf22116c6cc74068064a215db48b1a288a5"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-core/tests/local_profile_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\crates\\zen-agent-core\\tests\\local_profile_smoke.rs",
+                                 "sha256":  "9669e41671502cbb40fb966a0f582a18631793303c082db3535e021ebc92330a"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-proto/proto/zen_agent/control_plane.proto",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01-source\\crates\\zen-agent-proto\\proto\\zen_agent\\control_plane.proto",
+                                 "sha256":  "c3c20272017a06b34a609d2eb862e540aa8b1c7d12f1f3291859ce12ec3b1811"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-cli",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "cli_smoke",
+                      "scheduler_renderers_preserve_unknown_codes_and_safe_operational_fields",
+                      "--",
+                      "--exact",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  640.897,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t52-cli-core01.log"
+}

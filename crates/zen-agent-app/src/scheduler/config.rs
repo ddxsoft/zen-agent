@@ -25,6 +25,7 @@ pub struct SchedulerRuntimeConfig {
     pub holder_id: String,
     pub shutdown_grace: std::time::Duration,
     pub background_jobs: SchedulerWorkerConfig,
+    pub maintenance: SchedulerWorkerConfig,
     pub stewardship_enabled: bool,
     pub stewardship_triggers: SchedulerWorkerConfig,
     pub scheduled_automations: SchedulerWorkerConfig,
@@ -46,6 +47,7 @@ impl SchedulerRuntimeConfig {
             "scheduler shutdown_grace must be positive"
         );
         self.background_jobs.validate("background_jobs")?;
+        self.maintenance.validate("maintenance")?;
         self.stewardship_triggers.validate("stewardship_triggers")?;
         self.scheduled_automations
             .validate("scheduled_automations")?;
@@ -75,6 +77,10 @@ impl SchedulerRuntimeConfig {
             holder_id: format!("manual-background-tick:{}", Uuid::new_v4()),
             shutdown_grace: std::time::Duration::from_secs(5),
             background_jobs: worker,
+            maintenance: SchedulerWorkerConfig {
+                enabled: false,
+                ..SchedulerWorkerConfig::maintenance_defaults()
+            },
             stewardship_enabled: false,
             stewardship_triggers: SchedulerWorkerConfig::manual_automation_defaults(),
             scheduled_automations: SchedulerWorkerConfig::manual_automation_defaults(),
@@ -89,6 +95,10 @@ impl SchedulerRuntimeConfig {
             holder_id: format!("manual-automation-tick:{}", Uuid::new_v4()),
             shutdown_grace: std::time::Duration::from_secs(5),
             background_jobs: SchedulerWorkerConfig::manual_background_defaults(),
+            maintenance: SchedulerWorkerConfig {
+                enabled: false,
+                ..SchedulerWorkerConfig::maintenance_defaults()
+            },
             stewardship_enabled: true,
             stewardship_triggers: worker.clone(),
             scheduled_automations: worker,
@@ -98,6 +108,17 @@ impl SchedulerRuntimeConfig {
 }
 
 impl SchedulerWorkerConfig {
+    pub fn maintenance_defaults() -> Self {
+        Self {
+            enabled: true,
+            interval: std::time::Duration::from_secs(1),
+            batch_limit: 10,
+            max_concurrency: 1,
+            lease_ttl: Duration::seconds(30),
+            execution_timeout: Duration::minutes(5),
+        }
+    }
+
     fn validate(&self, name: &str) -> Result<()> {
         anyhow::ensure!(!self.interval.is_zero(), "{name} interval must be positive");
         anyhow::ensure!(

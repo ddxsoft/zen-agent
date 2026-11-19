@@ -22,6 +22,7 @@ pub enum SchedulerHealth {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SchedulerWorkerState {
+    Unavailable,
     Unspecified,
     Disabled,
     Starting,
@@ -119,6 +120,7 @@ pub struct SchedulerQueueMetrics {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SchedulerProcessMetrics {
+    pub continued_count: u64,
     pub claimed_count: u64,
     pub executed_count: u64,
     pub failed_count: u64,
@@ -367,6 +369,7 @@ pub fn map_status_snapshot(proto: ProtoSchedulerStatusSnapshot) -> SchedulerStat
             expired_lease_count: queue.expired_lease_count,
         }),
         process: proto.process.map(|process| SchedulerProcessMetrics {
+            continued_count: process.continued_count,
             claimed_count: process.claimed_count,
             executed_count: process.executed_count,
             failed_count: process.failed_count,
@@ -399,6 +402,7 @@ pub fn map_worker_state(value: i32, code: &str) -> SchedulerWorkerState {
     match label.as_str() {
         "SCHEDULER_WORKER_STATE_UNSPECIFIED" => SchedulerWorkerState::Unspecified,
         "SCHEDULER_WORKER_STATE_DISABLED" => SchedulerWorkerState::Disabled,
+        "SCHEDULER_WORKER_STATE_UNAVAILABLE" => SchedulerWorkerState::Unavailable,
         "SCHEDULER_WORKER_STATE_STARTING" => SchedulerWorkerState::Starting,
         "SCHEDULER_WORKER_STATE_IDLE" => SchedulerWorkerState::Idle,
         "SCHEDULER_WORKER_STATE_RUNNING" => SchedulerWorkerState::Running,
@@ -700,6 +704,7 @@ const HEALTH_LABELS: &[(i32, &str)] = &[
 const WORKER_LABELS: &[(i32, &str)] = &[
     (0, "SCHEDULER_WORKER_STATE_UNSPECIFIED"),
     (1, "SCHEDULER_WORKER_STATE_DISABLED"),
+    (8, "SCHEDULER_WORKER_STATE_UNAVAILABLE"),
     (2, "SCHEDULER_WORKER_STATE_STARTING"),
     (3, "SCHEDULER_WORKER_STATE_IDLE"),
     (4, "SCHEDULER_WORKER_STATE_RUNNING"),

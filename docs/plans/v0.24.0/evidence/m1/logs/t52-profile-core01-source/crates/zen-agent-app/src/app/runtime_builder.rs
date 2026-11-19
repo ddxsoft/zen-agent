@@ -1,0 +1,2073 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::Arc,
+};
+
+use async_trait::async_trait;
+
+use zen_agent_adapters::{
+    inspect_docker_service_root_policy, BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor,
+    DockerSandboxRuntime, EmptyKnowledgeBackendRegistry,
+    EmptyProductionDockerActivationEnvironmentProvider, McpPkceLoopbackCallbackListenerFactory,
+    NativeAndLegacyToolExecutor, ProcessDockerCliTransport, SqliteRuntimeStateStore,
+    StaticExtensionCatalog, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
+    StaticToolRegistry, StubChatModel,
+};
+use zen_agent_core::{ApprovalProfileConfig, SandboxProfileConfig};
+use zen_agent_domain::{
+    AuditBreakerHealth, BackendGeneration, BackendHealth, CalibrationRolloutPolicy,
+    ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextReductionPolicy, FrontierRuntimeMode,
+    KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeBackendSourceScope, KnowledgeHit,
+    KnowledgePromptRetrievalPolicy, KnowledgeReasonCode, KnowledgeStaticValidationError,
+    LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryDepositionPolicy, PersonalBudgetLimit,
+    RecallRolloutPolicy, SemanticFoldRuntimeConfig, WorkspaceId, MAX_KNOWLEDGE_ALLOWED_BACKENDS,
+};
+use zen_agent_ports::{
+    ApprovalAuthorityStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
+    CalibrationStorePort, CanaryPromotionStorePort, ChannelDeliveryGovernanceStatePort,
+    ChannelPairingStorePort, ChannelStorePort, ChannelTraceStorePort, ChannelTransportRegistryPort,
+    ChatModelPort, ContextGuardStorePort, ContextProjectionStorePort, CredentialPoolPort,
+    ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
+    ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObserverPort,
+    HookRegistryPort, KnowledgeBackendCheckPort, KnowledgeBackendRegistryPort,
+    KnowledgeCheckStorePort, LearningIntentStorePort, LegacyApprovalHistoryReader,
+    McpAuthorizationStorePort, McpClientPort, McpConfigStorePort,
+    McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
+    McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
+    McpOAuthTokenStorePort, McpOperatorStorePort, McpRegistryStorePort, McpToolGrantStorePort,
+    MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, MemoryVectorIndexPort,
+    PolicyEvaluatorPort, ProfileFactStorePort, ReductionMetricsStorePort,
+    RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort,
+    RuntimeEventStorePort, SandboxProfileCatalogPort, SemanticRendererPort,
+    SessionSkillConfirmationStorePort, SessionSkillOperationsStorePort, SessionSkillStateStorePort,
+    SessionStorePort, SkillAttachmentProposalStorePort, SkillCandidateStorePort,
+    SkillEffectivenessFeedbackStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
+    StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort,
+    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
+    WorkspaceFrontierRuntimePolicyStorePort, WorkspaceReductionPolicyStorePort,
+};
+
+use crate::readiness::snapshot::SandboxReadinessProvider;
+use crate::{
+    app::composition::{RuntimeArchitecture, RuntimeDependencyHandles, RuntimeOptions},
+    app::constrained_process_descriptor::{
+        constrained_process_tool_spec_for_test, ConstrainedProcessDescriptor,
+        ConstrainedProcessDescriptorRegistration,
+    },
+    app::policy_tool_approval_handoff::PolicyToolApprovalHandoff,
+    app::runtime::ZenAgentApp,
+    app::sandbox_process_bootstrap::{
+        install_recovered_bridge, is_windows_reparse, load_or_create_service_identity,
+    },
+    app::scoped_approval_handoff::ScopedApprovalHandoff,
+    knowledge::{KnowledgeCoordinator, KnowledgeHitPolicy, KnowledgeHitPolicyDecision},
+    session::workflow::skill_attachment::SkillAttachmentPolicySource,
+    McpOperatorConfigCatalogInput, SandboxReadinessInput,
+};
+
+struct UnavailableCalibrationStore;
+
+#[async_trait::async_trait]
+impl CalibrationStorePort for UnavailableCalibrationStore {
+    async fn get_calibration_state(
+        &self,
+        _key: &zen_agent_domain::CalibrationKey,
+        _policy_revision: u16,
+    ) -> anyhow::Result<Option<zen_agent_domain::CalibrationState>> {
+        Ok(None)
+    }
+
+    async fn observe_valid_sample(
+        &self,
+        _request: zen_agent_ports::ObserveCalibrationSampleRequest,
+    ) -> anyhow::Result<zen_agent_ports::ObserveCalibrationSampleOutcome> {
+        anyhow::bail!("calibration store unavailable")
+    }
+}
+
+#[derive(Clone)]
+pub struct RuntimeKnowledgeDeps {
+    pub(crate) registry: Arc<dyn KnowledgeBackendRegistryPort>,
+    pub(crate) coordinator: Arc<KnowledgeCoordinator>,
+    pub(crate) allowed_backend_ids: Arc<BTreeSet<KnowledgeBackendId>>,
+    pub(crate) operator: Option<RuntimeKnowledgeOperatorDeps>,
+}
+
+#[derive(Clone)]
+pub struct RuntimeWebRetrievalDeps {
+    pub(crate) config: zen_agent_adapters::ValidatedWebConfig,
+    pub(crate) port: Arc<dyn zen_agent_ports::WebRetrievalPort>,
+    pub(crate) credentials: Arc<dyn CredentialPoolPort>,
+}
+impl RuntimeWebRetrievalDeps {
+    pub fn new(
+        config: zen_agent_adapters::ValidatedWebConfig,
+        port: Arc<dyn zen_agent_ports::WebRetrievalPort>,
+        credentials: Arc<dyn CredentialPoolPort>,
+    ) -> Self {
+        Self {
+            config,
+            port,
+            credentials,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct RuntimeSessionSkillDeps {
+    pub proposal_store: Arc<dyn SkillAttachmentProposalStorePort>,
+    pub state_store: Arc<dyn SessionSkillStateStorePort>,
+    pub confirmation_store: Arc<dyn SessionSkillConfirmationStorePort>,
+    pub operations_store: Arc<dyn SessionSkillOperationsStorePort>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxRuntimeBootstrapConfig {
+    pub profile_dir: PathBuf,
+    pub sandbox: SandboxProfileConfig,
+    pub approval: ApprovalProfileConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnowledgeOperatorSourceInput {
+    pub backend_id: Option<KnowledgeBackendId>,
+    pub source_scope: KnowledgeBackendSourceScope,
+    pub source_label: String,
+    pub state: String,
+    pub final_source: bool,
+    pub shadowed_sources: Vec<String>,
+    pub enabled: Option<bool>,
+    pub required: Option<bool>,
+    pub prompt_retrieval: Option<KnowledgePromptRetrievalPolicy>,
+    pub reason_code: KnowledgeReasonCode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct KnowledgeOperatorCatalogInput {
+    pub sources: Vec<KnowledgeOperatorSourceInput>,
+    pub validation_errors: Vec<KnowledgeStaticValidationError>,
+}
+
+#[derive(Clone)]
+pub struct RuntimeKnowledgeOperatorDeps {
+    pub checker: Arc<dyn KnowledgeBackendCheckPort>,
+    pub check_store: Arc<dyn KnowledgeCheckStorePort>,
+    pub catalog: Arc<KnowledgeOperatorCatalogInput>,
+    pub workspace_id: WorkspaceId,
+    pub authorization_root: PathBuf,
+}
+
+struct RejectUnconfiguredKnowledgeHits;
+
+impl KnowledgeHitPolicy for RejectUnconfiguredKnowledgeHits {
+    fn evaluate(
+        &self,
+        _descriptor: &KnowledgeBackendDescriptor,
+        _hit: &KnowledgeHit,
+    ) -> KnowledgeHitPolicyDecision {
+        KnowledgeHitPolicyDecision::Block {
+            reason_code: KnowledgeReasonCode::BackendTrustBlocked,
+        }
+    }
+}
+
+impl RuntimeKnowledgeDeps {
+    pub fn new(
+        registry: Arc<dyn KnowledgeBackendRegistryPort>,
+        coordinator: Arc<KnowledgeCoordinator>,
+        allowed_backend_ids: impl IntoIterator<Item = KnowledgeBackendId>,
+    ) -> anyhow::Result<Self> {
+        let ids = allowed_backend_ids.into_iter().collect::<Vec<_>>();
+        if ids.len() > MAX_KNOWLEDGE_ALLOWED_BACKENDS {
+            return Err(anyhow::anyhow!(
+                "runtime knowledge allowlist exceeds {MAX_KNOWLEDGE_ALLOWED_BACKENDS} backends"
+            ));
+        }
+        let allowed_backend_ids = ids.iter().cloned().collect::<BTreeSet<_>>();
+        if allowed_backend_ids.len() != ids.len() {
+            return Err(anyhow::anyhow!(
+                "runtime knowledge allowlist contains duplicate backend ids"
+            ));
+        }
+        Ok(Self {
+            registry,
+            coordinator,
+            allowed_backend_ids: Arc::new(allowed_backend_ids),
+            operator: None,
+        })
+    }
+
+    pub fn with_operator_deps(
+        mut self,
+        deps: RuntimeKnowledgeOperatorDeps,
+    ) -> anyhow::Result<Self> {
+        if !deps.authorization_root.is_absolute() {
+            return Err(anyhow::anyhow!(
+                "runtime knowledge operator authorization root must be absolute"
+            ));
+        }
+        self.operator = Some(deps);
+        Ok(self)
+    }
+
+    pub fn configured_backend_ids(&self) -> Vec<KnowledgeBackendId> {
+        self.allowed_backend_ids.iter().cloned().collect()
+    }
+
+    pub fn operator_configured(&self) -> bool {
+        self.operator.is_some()
+    }
+
+    pub fn operator_source_count(&self) -> usize {
+        self.operator
+            .as_ref()
+            .map_or(0, |operator| operator.catalog.sources.len())
+    }
+
+    pub(crate) fn empty() -> Self {
+        let registry: Arc<dyn KnowledgeBackendRegistryPort> =
+            Arc::new(EmptyKnowledgeBackendRegistry);
+        let coordinator = Arc::new(KnowledgeCoordinator::new(
+            registry.clone(),
+            Arc::new(RejectUnconfiguredKnowledgeHits),
+        ));
+        Self {
+            registry,
+            coordinator,
+            allowed_backend_ids: Arc::new(BTreeSet::new()),
+            operator: None,
+        }
+    }
+}
+
+/// Production runtime construction config. M1 keeps store-level inputs on the builder path
+/// via `build_runtime_architecture`; later milestones can fold `.with_*()` state here.
+#[derive(Clone, Default)]
+pub struct RuntimeDependencyConfig {
+    maintenance: Option<Option<crate::RuntimeMaintenanceDeps>>,
+    team_enforced: bool,
+    team_model_max_output_tokens: Option<u32>,
+    team_risk_policy_path: Option<PathBuf>,
+    session_workspace: Option<Arc<crate::workspace::WorkspaceService>>,
+    team_feishu: Option<zen_agent_core::FeishuProfileConfig>,
+    im_approval_card_transport: Option<Arc<dyn zen_agent_ports::ImApprovalCardPort>>,
+    prompt_guard: Option<Arc<dyn zen_agent_ports::PromptGuardPort>>,
+    result_admission: Option<crate::mobile_access::dispatch::ResultAdmissionConfig>,
+    database_url: Option<String>,
+    workspace_root: Option<PathBuf>,
+    session_tool_budget: Option<u32>,
+    credential_pool: Option<Arc<dyn CredentialPoolPort>>,
+    mcp_client: Option<Arc<dyn McpClientPort>>,
+    mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
+    mcp_registry_store: Option<Arc<dyn McpRegistryStorePort>>,
+    mcp_config_store: Option<Arc<dyn McpConfigStorePort>>,
+    mcp_tool_grant_store: Option<Arc<dyn McpToolGrantStorePort>>,
+    mcp_operator_config_catalog: Option<McpOperatorConfigCatalogInput>,
+    mcp_authorization_store: Option<Arc<dyn McpAuthorizationStorePort>>,
+    mcp_oauth_token_store: Option<Arc<dyn McpOAuthTokenStorePort>>,
+    mcp_oauth_device_authorization_store: Option<Arc<dyn McpOAuthDeviceAuthorizationStorePort>>,
+    mcp_oauth_pkce_authorization_store: Option<Arc<dyn McpOAuthPkceAuthorizationStorePort>>,
+    mcp_oauth_pkce_callback_listener_factory:
+        Option<Arc<dyn McpOAuthPkceCallbackListenerFactoryPort>>,
+    mcp_oauth_authorization_workflow: Option<Arc<dyn McpOAuthAuthorizationWorkflowPort>>,
+    executable_source_lifecycle_store: Option<Arc<dyn ExecutableSourceLifecycleStorePort>>,
+    external_source_trust_policy_store: Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>,
+    hook_registry: Option<Arc<dyn HookRegistryPort>>,
+    hook_lifecycle_observer: Option<Arc<dyn HookLifecycleObserverPort>>,
+    remote_registry_catalog: Option<Arc<dyn RemoteRegistryCatalogPort>>,
+    remote_registry_evidence_store: Option<Arc<dyn RemoteRegistryEvidenceStorePort>>,
+    remote_registry_review_store: Option<Arc<dyn RemoteRegistryReviewStorePort>>,
+    memory_deposition_policy: Option<MemoryDepositionPolicy>,
+    semantic_memory: Option<crate::RuntimeSemanticMemoryDeps>,
+    semantic_memory_setup_reason: Option<String>,
+    llm_compaction_policy: Option<LlmCompactionPolicy>,
+    llm_compaction_breaker_policy: Option<LlmCompactionBreakerPolicy>,
+    context_budget_policy: Option<ContextBudgetPolicy>,
+    context_budget_policy_override: Option<ContextBudgetPolicyOverride>,
+    context_reduction_policy: Option<ContextReductionPolicy>,
+    frontier_release_default: Option<FrontierRuntimeMode>,
+    frontier_kill_switch: Option<bool>,
+    semantic_fold_runtime_config: Option<SemanticFoldRuntimeConfig>,
+    semantic_renderer: Option<Arc<dyn SemanticRendererPort>>,
+    recall_rollout_policy: Option<RecallRolloutPolicy>,
+    calibration_rollout_policy: Option<CalibrationRolloutPolicy>,
+    frontier_runtime_policy_store: Option<Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>>,
+    channel_streaming: Option<crate::channel::workflow::stream::ChannelStreamSupervisorConfig>,
+    channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
+    max_model_tool_turns: Option<usize>,
+    skill_discovery_tools_enabled: bool,
+    skill_daily_use_ui_enabled: bool,
+    skill_proposal_creation_enabled: Option<bool>,
+    session_skill_prompt_inheritance_enabled: Option<bool>,
+    session_skill_maintenance_policy: Option<crate::SessionSkillMaintenancePolicy>,
+    knowledge: Option<RuntimeKnowledgeDeps>,
+    web_retrieval: Option<RuntimeWebRetrievalDeps>,
+    history_deps: Option<crate::RuntimeHistoryDeps>,
+    knowledge_use_tracker: Option<Arc<crate::KnowledgeUseTracker>>,
+    knowledge_feedback: Option<crate::RuntimeKnowledgeFeedbackDeps>,
+    session_skills: Option<RuntimeSessionSkillDeps>,
+    sqlite_runtime_state_store: Option<SqliteRuntimeStateStore>,
+    sandbox_runtime_bootstrap: Option<SandboxRuntimeBootstrapConfig>,
+    constrained_process_descriptor_for_test: Option<ConstrainedProcessDescriptorRegistration>,
+    #[allow(dead_code)]
+    scoped_approval_handoff_for_test: Option<Arc<ScopedApprovalHandoff>>,
+    #[allow(dead_code)]
+    policy_tool_approval_handoff_for_test: Option<Arc<PolicyToolApprovalHandoff>>,
+    #[allow(dead_code)]
+    sandbox_process_bridge_for_test:
+        Option<Arc<crate::app::sandbox_process_bridge::SandboxProcessBridge>>,
+}
+
+#[derive(Clone, Default)]
+pub struct RuntimeBuilder {
+    config: RuntimeDependencyConfig,
+}
+
+impl RuntimeBuilder {
+    /// Explicit None disables the backend; omitted dependencies use the production SQLite store.
+    pub fn with_maintenance_deps(mut self, deps: Option<crate::RuntimeMaintenanceDeps>) -> Self {
+        self.config.maintenance = Some(deps);
+        self
+    }
+
+    pub fn from_config(config: RuntimeDependencyConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn sqlite_defaults() -> Self {
+        Self::default()
+    }
+
+    pub fn with_database_url(mut self, database_url: impl Into<String>) -> Self {
+        self.config.database_url = Some(database_url.into());
+        self
+    }
+
+    /// Reuse an already-opened SQLite store (shared connection pool).
+    /// Service wiring should pass the same store used for provider/MCP tables so
+    /// concurrent writers do not open independent pools on one database file.
+    pub fn with_sqlite_runtime_state_store(mut self, store: SqliteRuntimeStateStore) -> Self {
+        self.config.sqlite_runtime_state_store = Some(store);
+        self
+    }
+
+    pub fn with_sandbox_runtime_bootstrap(mut self, config: SandboxRuntimeBootstrapConfig) -> Self {
+        self.config.sandbox_runtime_bootstrap = Some(config);
+        self
+    }
+
+    #[doc(hidden)]
+    #[allow(dead_code)]
+    pub fn with_constrained_process_descriptor_for_test(
+        mut self,
+        registration: ConstrainedProcessDescriptorRegistration,
+    ) -> Self {
+        self.config.constrained_process_descriptor_for_test = Some(registration);
+        self
+    }
+
+    #[doc(hidden)]
+    #[allow(dead_code)]
+    pub(crate) fn with_scoped_approval_handoff_for_test(
+        mut self,
+        handoff: Arc<ScopedApprovalHandoff>,
+    ) -> Self {
+        self.config.scoped_approval_handoff_for_test = Some(handoff);
+        self
+    }
+
+    #[doc(hidden)]
+    #[allow(dead_code)]
+    pub(crate) fn with_policy_tool_approval_handoff_for_test(
+        mut self,
+        handoff: Arc<PolicyToolApprovalHandoff>,
+    ) -> Self {
+        self.config.policy_tool_approval_handoff_for_test = Some(handoff);
+        self
+    }
+
+    /// Test-only: install an in-memory scoped approval authority so policy
+    /// approvals work without a fenced database directory.
+    #[doc(hidden)]
+    pub async fn with_in_memory_policy_approval_for_test(
+        mut self,
+    ) -> anyhow::Result<(Self, Arc<zen_agent_adapters::SqliteApprovalAuthorityStore>)> {
+        let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        let authority = Arc::new(
+            zen_agent_adapters::SqliteApprovalAuthorityStore::connect_in_memory_for_test(
+                ttl.clone(),
+            )
+            .await?,
+        );
+        self.config.policy_tool_approval_handoff_for_test = Some(Arc::new(
+            PolicyToolApprovalHandoff::new(authority.clone(), ttl),
+        ));
+        Ok((self, authority))
+    }
+
+    /// Test-only: install one in-memory scoped approval authority shared by the
+    /// policy-tool and scoped handoffs so explicit prompts and policy tools both
+    /// exercise the real single-track ledger.
+    #[doc(hidden)]
+    pub(crate) async fn with_in_memory_approved_handoffs_for_test(
+        mut self,
+    ) -> anyhow::Result<Self> {
+        let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        let authority = Arc::new(
+            zen_agent_adapters::SqliteApprovalAuthorityStore::connect_in_memory_for_test(
+                ttl.clone(),
+            )
+            .await?,
+        );
+        self.config.policy_tool_approval_handoff_for_test = Some(Arc::new(
+            PolicyToolApprovalHandoff::new(authority.clone(), ttl.clone()),
+        ));
+        self.config.scoped_approval_handoff_for_test = Some(Arc::new(
+            crate::app::scoped_approval_handoff::ScopedApprovalHandoff::new(authority, ttl),
+        ));
+        Ok(self)
+    }
+
+    #[doc(hidden)]
+    #[allow(dead_code)]
+    pub(crate) fn with_sandbox_process_bridge_for_test(
+        mut self,
+        bridge: Arc<crate::app::sandbox_process_bridge::SandboxProcessBridge>,
+    ) -> Self {
+        self.config.sandbox_process_bridge_for_test = Some(bridge);
+        self
+    }
+
+    /// Require a verified actor for team global mutations, including non-Feishu deployments.
+    pub fn with_team_enforced(mut self, enforced: bool) -> Self {
+        self.config.team_enforced = enforced;
+        self
+    }
+
+    /// Trusted operator cap, applied to every team model attempt.
+    pub fn with_team_model_max_output_tokens(mut self, tokens: u32) -> Self {
+        self.config.team_model_max_output_tokens = Some(tokens);
+        self
+    }
+
+    /// Team mode requires an explicitly installed startup policy.
+    pub fn with_team_risk_policy_path(mut self, path: PathBuf) -> Self {
+        self.config.team_risk_policy_path = Some(path);
+        self
+    }
+
+    pub fn with_session_workspace(
+        mut self,
+        workspace: Arc<crate::workspace::WorkspaceService>,
+    ) -> Self {
+        self.config.session_workspace = Some(workspace);
+        self
+    }
+
+    /// Enable only the trusted, scoped Feishu callback path; ordinary ingress is refused.
+    pub fn with_team_feishu(mut self, config: zen_agent_core::FeishuProfileConfig) -> Self {
+        self.config.team_feishu = Some(config);
+        self
+    }
+
+    pub fn with_im_approval_card_transport(mut self, transport: Arc<dyn zen_agent_ports::ImApprovalCardPort>) -> Self {
+        self.config.im_approval_card_transport = Some(transport);
+        self
+    }
+
+    pub fn with_workspace_root(mut self, workspace_root: PathBuf) -> Self {
+        self.config.workspace_root = Some(workspace_root);
+        self
+    }
+
+    pub fn with_session_tool_budget(mut self, max_tool_units: u32) -> Self {
+        self.config.session_tool_budget = Some(max_tool_units);
+        self
+    }
+
+    pub fn with_max_model_tool_turns(mut self, max_model_tool_turns: usize) -> Self {
+        self.config.max_model_tool_turns = Some(max_model_tool_turns);
+        self
+    }
+
+    pub fn with_skill_discovery_tools_enabled(mut self, enabled: bool) -> Self {
+        self.config.skill_discovery_tools_enabled = enabled;
+        self
+    }
+
+    pub fn with_skill_daily_use_ui_enabled(mut self, enabled: bool) -> Self {
+        self.config.skill_daily_use_ui_enabled = enabled;
+        self
+    }
+
+    pub fn with_skill_proposal_creation_enabled(mut self, enabled: bool) -> Self {
+        self.config.skill_proposal_creation_enabled = Some(enabled);
+        self
+    }
+
+    pub fn with_session_skill_prompt_inheritance_enabled(mut self, enabled: bool) -> Self {
+        self.config.session_skill_prompt_inheritance_enabled = Some(enabled);
+        self
+    }
+
+    pub fn with_session_skill_maintenance_policy(
+        mut self,
+        policy: crate::SessionSkillMaintenancePolicy,
+    ) -> Self {
+        self.config.session_skill_maintenance_policy = Some(policy);
+        self
+    }
+
+    /// Host-supplied guard; omission preserves the built-in guard for every path.
+    pub fn with_prompt_guard(mut self, guard: Arc<dyn zen_agent_ports::PromptGuardPort>) -> Self {
+        self.config.prompt_guard = Some(guard);
+        self
+    }
+
+    pub fn with_knowledge_deps(mut self, deps: RuntimeKnowledgeDeps) -> Self {
+        self.config.knowledge = Some(deps);
+        self
+    }
+
+    pub fn with_history_deps(mut self, deps: crate::RuntimeHistoryDeps) -> Self {
+        self.config.history_deps = Some(deps);
+        self
+    }
+
+    pub fn with_knowledge_use_tracker(mut self, tracker: Arc<crate::KnowledgeUseTracker>) -> Self {
+        self.config.knowledge_use_tracker = Some(tracker);
+        self
+    }
+    pub fn with_knowledge_feedback_deps(
+        mut self,
+        deps: crate::RuntimeKnowledgeFeedbackDeps,
+    ) -> Self {
+        self.config.knowledge_use_tracker = Some(deps.tracker.clone());
+        self.config.knowledge_feedback = Some(deps);
+        self
+    }
+
+    pub fn with_web_retrieval_deps(mut self, deps: RuntimeWebRetrievalDeps) -> Self {
+        self.config.web_retrieval = Some(deps);
+        self
+    }
+
+    pub fn with_session_skill_deps(mut self, deps: RuntimeSessionSkillDeps) -> Self {
+        self.config.session_skills = Some(deps);
+        self
+    }
+
+    pub fn with_credential_pool(mut self, credential_pool: Arc<dyn CredentialPoolPort>) -> Self {
+        self.config.credential_pool = Some(credential_pool);
+        self
+    }
+
+    pub fn with_result_admission(
+        mut self,
+        bindings: Arc<dyn zen_agent_ports::mobile_access::BindingRegistryPort>,
+        admission: Arc<dyn zen_agent_ports::mobile_access::ResultAdmissionPort>,
+    ) -> Self {
+        self.config.result_admission =
+            Some(crate::mobile_access::dispatch::ResultAdmissionConfig {
+                execution_gate: Arc::new(
+                    zen_agent_adapters::mobile_access::execution::ToolExecutionGate::default(),
+                ),
+                bindings,
+                admission,
+            });
+        self
+    }
+
+    pub fn with_mcp_client(mut self, mcp_client: Arc<dyn McpClientPort>) -> Self {
+        self.config.mcp_client = Some(mcp_client);
+        self
+    }
+
+    pub fn with_mcp_operator_store(mut self, store: Arc<dyn McpOperatorStorePort>) -> Self {
+        self.config.mcp_operator_store = Some(store);
+        self
+    }
+
+    pub fn with_mcp_registry_store(mut self, store: Arc<dyn McpRegistryStorePort>) -> Self {
+        self.config.mcp_registry_store = Some(store);
+        self
+    }
+
+    pub fn with_mcp_config_store(mut self, store: Arc<dyn McpConfigStorePort>) -> Self {
+        self.config.mcp_config_store = Some(store);
+        self
+    }
+
+    pub fn with_mcp_tool_grant_store(mut self, store: Arc<dyn McpToolGrantStorePort>) -> Self {
+        self.config.mcp_tool_grant_store = Some(store);
+        self
+    }
+
+    pub fn with_mcp_operator_config_catalog(
+        mut self,
+        catalog: McpOperatorConfigCatalogInput,
+    ) -> Self {
+        self.config.mcp_operator_config_catalog = Some(catalog);
+        self
+    }
+
+    pub fn with_mcp_authorization_store(
+        mut self,
+        store: Arc<dyn McpAuthorizationStorePort>,
+    ) -> Self {
+        self.config.mcp_authorization_store = Some(store);
+        self
+    }
+
+    pub fn with_mcp_oauth_token_store(mut self, store: Arc<dyn McpOAuthTokenStorePort>) -> Self {
+        self.config.mcp_oauth_token_store = Some(store);
+        self
+    }
+
+    pub fn with_mcp_oauth_device_authorization_store(
+        mut self,
+        store: Arc<dyn McpOAuthDeviceAuthorizationStorePort>,
+    ) -> Self {
+        self.config.mcp_oauth_device_authorization_store = Some(store);
+        self
+    }
+
+    pub fn with_mcp_oauth_pkce_authorization_store(
+        mut self,
+        store: Arc<dyn McpOAuthPkceAuthorizationStorePort>,
+    ) -> Self {
+        self.config.mcp_oauth_pkce_authorization_store = Some(store);
+        self
+    }
+
+    pub fn with_mcp_oauth_pkce_callback_listener_factory(
+        mut self,
+        factory: Arc<dyn McpOAuthPkceCallbackListenerFactoryPort>,
+    ) -> Self {
+        self.config.mcp_oauth_pkce_callback_listener_factory = Some(factory);
+        self
+    }
+
+    pub fn with_mcp_oauth_authorization_workflow(
+        mut self,
+        workflow: Arc<dyn McpOAuthAuthorizationWorkflowPort>,
+    ) -> Self {
+        self.config.mcp_oauth_authorization_workflow = Some(workflow);
+        self
+    }
+
+    pub fn with_executable_source_lifecycle_store(
+        mut self,
+        store: Arc<dyn ExecutableSourceLifecycleStorePort>,
+    ) -> Self {
+        self.config.executable_source_lifecycle_store = Some(store);
+        self
+    }
+
+    pub fn with_external_source_trust_policy_store(
+        mut self,
+        store: Arc<dyn ExternalSourceTrustPolicyStorePort>,
+    ) -> Self {
+        self.config.external_source_trust_policy_store = Some(store);
+        self
+    }
+
+    pub fn with_hook_registry(mut self, hook_registry: Arc<dyn HookRegistryPort>) -> Self {
+        self.config.hook_registry = Some(hook_registry);
+        self
+    }
+
+    pub fn with_hook_lifecycle_observer(
+        mut self,
+        observer: Arc<dyn HookLifecycleObserverPort>,
+    ) -> Self {
+        self.config.hook_lifecycle_observer = Some(observer);
+        self
+    }
+
+    pub fn with_remote_registry_catalog(
+        mut self,
+        catalog: Arc<dyn RemoteRegistryCatalogPort>,
+    ) -> Self {
+        self.config.remote_registry_catalog = Some(catalog);
+        self
+    }
+
+    pub fn with_remote_registry_evidence_store(
+        mut self,
+        store: Arc<dyn RemoteRegistryEvidenceStorePort>,
+    ) -> Self {
+        self.config.remote_registry_evidence_store = Some(store);
+        self
+    }
+
+    pub fn with_remote_registry_review_store(
+        mut self,
+        store: Arc<dyn RemoteRegistryReviewStorePort>,
+    ) -> Self {
+        self.config.remote_registry_review_store = Some(store);
+        self
+    }
+
+    pub fn with_memory_deposition_policy(mut self, policy: MemoryDepositionPolicy) -> Self {
+        self.config.memory_deposition_policy = Some(policy);
+        self
+    }
+    pub fn with_semantic_memory_deps(mut self, deps: crate::RuntimeSemanticMemoryDeps) -> Self {
+        self.config.semantic_memory = Some(deps);
+        self
+    }
+    pub fn with_semantic_memory_setup_needed(mut self) -> Self {
+        self.config.semantic_memory_setup_reason = Some("semantic.setup_needed".into());
+        self
+    }
+
+    pub fn with_llm_compaction_policy(mut self, policy: LlmCompactionPolicy) -> Self {
+        self.config.llm_compaction_policy = Some(policy);
+        self
+    }
+
+    pub fn with_llm_compaction_breaker_policy(
+        mut self,
+        policy: LlmCompactionBreakerPolicy,
+    ) -> Self {
+        self.config.llm_compaction_breaker_policy = Some(policy);
+        self
+    }
+
+    pub fn with_context_budget_policy(mut self, policy: ContextBudgetPolicy) -> Self {
+        self.config.context_budget_policy_override = Some(ContextBudgetPolicyOverride {
+            max_context_units: policy.max_context_units,
+            warn_context_percent: Some(policy.warn_context_percent),
+            critical_context_percent: Some(policy.critical_context_percent),
+            memory_recall_limit: Some(policy.memory_recall_limit),
+            memory_recall_char_budget: Some(policy.memory_recall_char_budget),
+            memory_recall_min_score: Some(policy.memory_recall_min_score),
+            tool_rule_prompt_char_cap: Some(policy.tool_rule_prompt_char_cap),
+            memory_evidence_limit: Some(policy.memory_evidence_limit),
+            profile_fact_limit: Some(policy.profile_fact_limit),
+            skill_block_limit: Some(policy.skill_block_limit),
+            hybrid_recall_enabled: Some(policy.hybrid_recall_enabled),
+            remote_embedding_enabled: Some(policy.remote_embedding_enabled),
+            embedding_query_max_chars: Some(policy.embedding_query_max_chars),
+            require_vector_triage_evidence: Some(policy.require_vector_triage_evidence),
+            working_memory_enabled: Some(policy.working_memory_enabled),
+            working_memory_key_prefix: Some(policy.working_memory_key_prefix.clone()),
+            working_memory_limit: Some(policy.working_memory_limit),
+            working_memory_char_budget: Some(policy.working_memory_char_budget),
+            global_context_planner_shadow_enabled: Some(
+                policy.global_context_planner_shadow_enabled,
+            ),
+        });
+        self.config.context_budget_policy = Some(policy);
+        self
+    }
+
+    pub fn with_context_reduction_policy(mut self, policy: ContextReductionPolicy) -> Self {
+        self.config.context_reduction_policy = Some(policy);
+        self
+    }
+
+    pub fn with_frontier_release_default(mut self, mode: FrontierRuntimeMode) -> Self {
+        self.config.frontier_release_default = Some(mode);
+        self
+    }
+
+    pub fn with_frontier_kill_switch(mut self, enabled: bool) -> Self {
+        self.config.frontier_kill_switch = Some(enabled);
+        self
+    }
+
+    pub fn with_semantic_fold_runtime_config(mut self, config: SemanticFoldRuntimeConfig) -> Self {
+        self.config.semantic_fold_runtime_config = Some(config);
+        self
+    }
+
+    pub fn with_semantic_renderer(mut self, renderer: Arc<dyn SemanticRendererPort>) -> Self {
+        self.config.semantic_renderer = Some(renderer);
+        self
+    }
+
+    pub fn with_recall_rollout_policy(mut self, policy: RecallRolloutPolicy) -> Self {
+        self.config.recall_rollout_policy = Some(policy);
+        self
+    }
+
+    pub fn with_calibration_rollout_policy(mut self, policy: CalibrationRolloutPolicy) -> Self {
+        self.config.calibration_rollout_policy = Some(policy);
+        self
+    }
+
+    pub fn with_frontier_runtime_policy_store(
+        mut self,
+        store: Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>,
+    ) -> Self {
+        self.config.frontier_runtime_policy_store = Some(store);
+        self
+    }
+
+    pub fn with_channel_transport_registry(
+        mut self,
+        registry: Arc<dyn ChannelTransportRegistryPort>,
+    ) -> Self {
+        self.config.channel_transport_registry = Some(registry);
+        self
+    }
+
+    pub fn with_channel_streaming_config_for_test(
+        mut self,
+        config: crate::channel::workflow::stream::ChannelStreamSupervisorConfig,
+    ) -> Self {
+        self.config.channel_streaming = Some(config);
+        self
+    }
+
+    pub async fn build(self) -> anyhow::Result<ZenAgentApp> {
+        self.validate_semantic_fold_config()?;
+        let config = self.config.clone();
+        let runtime_options = self.runtime_options_with_sandbox().await?;
+        let preopened_store = config.sqlite_runtime_state_store.clone();
+        let architecture = match (
+            config.database_url,
+            config.workspace_root,
+            config.session_tool_budget,
+        ) {
+            (Some(database_url), Some(workspace_root), None) => {
+                build_sqlite_runtime_architecture(
+                    &database_url,
+                    workspace_root,
+                    zen_agent_adapters::StubChatModel,
+                    StaticExtensionCatalog::for_p5_m1(),
+                    default_session_tool_budget(),
+                    runtime_options.clone(),
+                    preopened_store,
+                )
+                .await?
+            }
+            (Some(database_url), None, None) => {
+                let workspace_root = unique_workspace_root();
+                build_sqlite_runtime_architecture(
+                    &database_url,
+                    workspace_root,
+                    zen_agent_adapters::StubChatModel,
+                    StaticExtensionCatalog::for_p5_m1(),
+                    default_session_tool_budget(),
+                    runtime_options.clone(),
+                    preopened_store,
+                )
+                .await?
+            }
+            (None, Some(workspace_root), None) => {
+                let database_url = unique_database_url();
+                build_sqlite_runtime_architecture(
+                    &database_url,
+                    workspace_root,
+                    zen_agent_adapters::StubChatModel,
+                    StaticExtensionCatalog::for_p5_m1(),
+                    default_session_tool_budget(),
+                    runtime_options.clone(),
+                    preopened_store,
+                )
+                .await?
+            }
+            (None, None, Some(max_tool_units)) => {
+                build_budgeted_sqlite_runtime_architecture(
+                    unique_database_url(),
+                    unique_workspace_root(),
+                    max_tool_units,
+                    runtime_options.clone(),
+                    preopened_store,
+                )
+                .await?
+            }
+            (None, None, None) => {
+                let database_url = unique_database_url();
+                build_sqlite_runtime_architecture(
+                    &database_url,
+                    unique_workspace_root(),
+                    zen_agent_adapters::StubChatModel,
+                    StaticExtensionCatalog::for_p5_m1(),
+                    default_session_tool_budget(),
+                    runtime_options.clone(),
+                    preopened_store,
+                )
+                .await?
+            }
+            (database_url, workspace_root, Some(max_tool_units)) => {
+                build_budgeted_sqlite_runtime_architecture(
+                    database_url.unwrap_or_else(unique_database_url),
+                    workspace_root.unwrap_or_else(unique_workspace_root),
+                    max_tool_units,
+                    runtime_options.clone(),
+                    preopened_store,
+                )
+                .await?
+            }
+        };
+        Ok(ZenAgentApp::from_architecture(architecture))
+    }
+
+    pub async fn build_with_chat_model<M>(self, chat_model: M) -> anyhow::Result<ZenAgentApp>
+    where
+        M: ChatModelPort + Clone + 'static,
+    {
+        self.validate_semantic_fold_config()?;
+        let preopened_store = self.config.sqlite_runtime_state_store.clone();
+        let runtime_options = self.runtime_options_with_sandbox().await?;
+        let database_url = self.config.database_url.ok_or_else(|| {
+            anyhow::anyhow!("RuntimeBuilder requires database_url for configured chat model")
+        })?;
+        let workspace_root = self.config.workspace_root.ok_or_else(|| {
+            anyhow::anyhow!("RuntimeBuilder requires workspace_root for configured chat model")
+        })?;
+        let session_tool_budget = self.config.session_tool_budget;
+        let architecture = build_sqlite_runtime_architecture(
+            &database_url,
+            workspace_root,
+            chat_model,
+            StaticExtensionCatalog::for_p5_m1(),
+            PersonalBudgetLimit::from_configured_session_cap(session_tool_budget),
+            runtime_options,
+            preopened_store,
+        )
+        .await?;
+        Ok(ZenAgentApp::from_architecture(architecture))
+    }
+
+    pub async fn build_with_chat_model_and_extension_catalog<M, K>(
+        self,
+        chat_model: M,
+        extension_catalog: K,
+    ) -> anyhow::Result<ZenAgentApp>
+    where
+        M: ChatModelPort + Clone + 'static,
+        K: ExtensionCatalogPort + Clone + 'static,
+    {
+        self.validate_semantic_fold_config()?;
+        let preopened_store = self.config.sqlite_runtime_state_store.clone();
+        let runtime_options = self.runtime_options_with_sandbox().await?;
+        let database_url = self.config.database_url.clone().ok_or_else(|| {
+            anyhow::anyhow!("RuntimeBuilder requires database_url for configured catalog")
+        })?;
+        let workspace_root = self.config.workspace_root.clone().ok_or_else(|| {
+            anyhow::anyhow!("RuntimeBuilder requires workspace_root for configured catalog")
+        })?;
+        let session_tool_budget = self.config.session_tool_budget;
+        let architecture = build_sqlite_runtime_architecture(
+            &database_url,
+            workspace_root,
+            chat_model,
+            extension_catalog,
+            PersonalBudgetLimit::from_configured_session_cap(session_tool_budget),
+            runtime_options,
+            preopened_store,
+        )
+        .await?;
+        Ok(ZenAgentApp::from_architecture(architecture))
+    }
+
+    async fn runtime_options_with_sandbox(&self) -> anyhow::Result<RuntimeOptions> {
+        let mut runtime_options = self.clone().runtime_options();
+        if let Some(registration) = self.config.constrained_process_descriptor_for_test.clone() {
+            runtime_options.constrained_process_descriptor = Some(Arc::new(
+                ConstrainedProcessDescriptor::register(registration)?,
+            ));
+        }
+        if let Some(handoff) = self.config.scoped_approval_handoff_for_test.clone() {
+            runtime_options.scoped_approval_handoff = Some(handoff);
+        }
+        if let Some(handoff) = self.config.policy_tool_approval_handoff_for_test.clone() {
+            runtime_options.policy_tool_approval_handoff = Some(handoff);
+        }
+        if let Some(bridge) = self.config.sandbox_process_bridge_for_test.clone() {
+            runtime_options.sandbox_process_bridge = Some(bridge);
+        }
+        let Some(config) = &self.config.sandbox_runtime_bootstrap else {
+            return Ok(runtime_options);
+        };
+        if !config.sandbox.enabled || !config.approval.enabled {
+            return Ok(runtime_options);
+        }
+        if !config.approval.require_execution_audit {
+            anyhow::bail!("M5 sandbox bootstrap requires execution audit");
+        }
+        let docker_config = config
+            .sandbox
+            .docker
+            .clone()
+            .filter(|docker| docker.enabled)
+            .ok_or_else(|| anyhow::anyhow!("M5 sandbox bootstrap requires enabled Docker"))?;
+        let readiness_provider = Arc::new(SandboxReadinessProvider::new(
+            configured_docker_readiness(&docker_config.image),
+        ));
+        runtime_options.sandbox_readiness_provider = readiness_provider.clone();
+        let ttl_policy = zen_agent_domain::ApprovalTtlPolicy::new(
+            config.approval.request_ttl_seconds,
+            config.approval.session_grant_ttl_seconds,
+            config.approval.exact_rule_grant_ttl_seconds,
+        )?;
+        let store = self
+            .config
+            .sqlite_runtime_state_store
+            .as_ref()
+            .ok_or_else(|| {
+                anyhow::anyhow!("M5 sandbox bootstrap requires a fenced shared SQLite store")
+            })?;
+        let authority: Arc<dyn ApprovalAuthorityStorePort> = match store
+            .v0200_approval_authority_store(ttl_policy.clone())
+            .await
+        {
+            Ok(authority) => Arc::new(authority),
+            Err(error) => {
+                publish_sandbox_failure(
+                    &readiness_provider,
+                    "authority_store_state",
+                    "readiness.sandbox.authority_unavailable",
+                );
+                tracing::warn!(reason_code = %error, "sandbox approval authority unavailable");
+                return Ok(runtime_options);
+            }
+        };
+        // Approval truth remains available even when Docker bootstrap later
+        // fails. The process bridge is an executor; it is not the authority.
+        runtime_options.scoped_approval_handoff = Some(Arc::new(ScopedApprovalHandoff::new(
+            authority.clone(),
+            ttl_policy.clone(),
+        )));
+        runtime_options.policy_tool_approval_handoff = Some(Arc::new(
+            PolicyToolApprovalHandoff::new(authority.clone(), ttl_policy),
+        ));
+        let pending_intents = match authority.list_recovery_candidates(1).await {
+            Ok(candidates) => !candidates.is_empty(),
+            Err(error) => {
+                publish_sandbox_failure(
+                    &readiness_provider,
+                    "authority_store_state",
+                    "readiness.sandbox.authority_unavailable",
+                );
+                tracing::warn!(reason_code = %error, "sandbox authority recovery scan unavailable");
+                return Ok(runtime_options);
+            }
+        };
+        let service_root = config.profile_dir.join("sandbox-runtime");
+        match std::fs::symlink_metadata(&service_root) {
+            Ok(metadata)
+                if metadata.is_dir()
+                    && !metadata.file_type().is_symlink()
+                    && !is_windows_reparse(&metadata) => {}
+            Ok(_) => anyhow::bail!("sandbox service root is not a plain directory"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && !pending_intents => {
+                std::fs::create_dir(&service_root)?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                anyhow::bail!("sandbox service root missing beside pending execution intents")
+            }
+            Err(error) => return Err(error.into()),
+        }
+        let mut root_policy = inspect_docker_service_root_policy(&service_root)?;
+        root_policy.allowed_write_principals =
+            BTreeSet::from([root_policy.service_identity.clone()]);
+        let transport = Arc::new(ProcessDockerCliTransport);
+        let environment = Arc::new(EmptyProductionDockerActivationEnvironmentProvider::new());
+        let first_generation = BackendGeneration::new(1)?;
+        let first_runtime = match DockerSandboxRuntime::new(
+            docker_config.clone(),
+            root_policy.clone(),
+            first_generation,
+            transport.clone(),
+            environment.clone(),
+        ) {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                let mut readiness = readiness_provider.snapshot();
+                readiness.backend_state = "unavailable".to_owned();
+                readiness.backend_reason = Some(error.code().as_str().to_owned());
+                readiness.image_state = match error.code() {
+                    zen_agent_domain::SandboxErrorCode::ImageStale => "stale",
+                    _ => "unavailable",
+                }
+                .to_owned();
+                readiness
+                    .blocking_reasons
+                    .push(error.code().as_str().to_owned());
+                readiness_provider.replace(readiness);
+                tracing::warn!(
+                    reason_code = error.code().as_str(),
+                    "Docker sandbox unavailable"
+                );
+                return Ok(runtime_options);
+            }
+        };
+        let generation = match load_or_create_service_identity(
+            &service_root,
+            first_runtime.service_instance(),
+            pending_intents,
+        ) {
+            Ok(generation) => generation,
+            Err(error) => {
+                publish_sandbox_failure(
+                    &readiness_provider,
+                    "backend_state",
+                    "readiness.sandbox.service_identity_unavailable",
+                );
+                tracing::warn!(reason_code = %error, "sandbox service identity unavailable");
+                return Ok(runtime_options);
+            }
+        };
+        let output_broker = match
+            zen_agent_adapters::FilesystemWorkspaceOutputBroker::from_docker_service_root_policy(
+                root_policy.clone(),
+                generation,
+            ) {
+                Ok(output) => Arc::new(output),
+                Err(error) => {
+                    publish_sandbox_failure(
+                        &readiness_provider,
+                        "output_broker_state",
+                        "readiness.sandbox.output_broker_unavailable",
+                    );
+                    tracing::warn!(reason_code = %error, "sandbox output broker unavailable");
+                    return Ok(runtime_options);
+                }
+            };
+        let runtime = if generation == first_generation {
+            first_runtime
+        } else {
+            DockerSandboxRuntime::new(
+                docker_config,
+                root_policy,
+                generation,
+                transport,
+                environment,
+            )?
+        };
+        let runtime = Arc::new(runtime);
+        let bridge = match install_recovered_bridge(
+            authority.clone(),
+            runtime.clone(),
+            output_broker,
+        )
+        .await
+        {
+            Ok(bridge) => bridge,
+            Err(error) => {
+                let mut readiness = readiness_provider.snapshot();
+                readiness.backend_state = "unavailable".to_owned();
+                readiness.backend_reason = Some("sandbox.startup_recovery_failed".to_owned());
+                readiness.startup_recovery_state = "incomplete".to_owned();
+                readiness.startup_more_work = Some(true);
+                readiness
+                    .blocking_reasons
+                    .push("readiness.sandbox.startup_recovery_incomplete".to_owned());
+                readiness_provider.replace(readiness);
+                tracing::warn!(reason_code = %error, "sandbox startup recovery blocked admission");
+                return Ok(runtime_options);
+            }
+        };
+        let admission = match authority.load_effect_admission().await {
+            Ok(admission) => admission,
+            Err(error) => {
+                publish_sandbox_failure(
+                    &readiness_provider,
+                    "authority_store_state",
+                    "readiness.sandbox.authority_unavailable",
+                );
+                tracing::warn!(reason_code = %error, "sandbox admission snapshot unavailable");
+                return Ok(runtime_options);
+            }
+        };
+        let mut readiness = readiness_provider.snapshot();
+        readiness.authority_store_state = "ready".to_owned();
+        readiness.authority_schema = "v0.20.0-m6".to_owned();
+        readiness.runtime_epoch = Some(admission.epoch);
+        readiness.audit_breaker_state = match admission.health {
+            AuditBreakerHealth::Unknown => "unknown",
+            AuditBreakerHealth::Open => "open",
+            AuditBreakerHealth::Closed => "closed",
+        }
+        .to_owned();
+        readiness.unresolved_incidents = Some(admission.unresolved_incidents);
+        readiness.output_broker_state = "ready".to_owned();
+        readiness.startup_recovery_state = "complete".to_owned();
+        readiness.startup_more_work = Some(false);
+        match bridge.backend_health().await {
+            BackendHealth::Ready(attestation) => {
+                readiness.backend = attestation.backend().as_str().to_owned();
+                readiness.backend_state = "ready".to_owned();
+                readiness.capability_state = "resolved".to_owned();
+                readiness.attestation = Some(attestation.attestation_digest().as_str().to_owned());
+                readiness.image_state = "available".to_owned();
+                readiness.image_digest = attestation
+                    .image_digest()
+                    .map(|digest| digest.as_str().to_owned());
+                readiness.docker_cli_state = "ready".to_owned();
+                readiness.docker_daemon_state = "ready".to_owned();
+            }
+            BackendHealth::Unavailable(error) => {
+                readiness.backend_state = "unavailable".to_owned();
+                readiness.backend_reason = Some(error.code().as_str().to_owned());
+                readiness
+                    .blocking_reasons
+                    .push(error.code().as_str().to_owned());
+            }
+        }
+        readiness_provider.replace(readiness);
+        runtime_options.production_docker_runtime = Some(runtime);
+        runtime_options.sandbox_process_bridge = Some(bridge);
+        Ok(runtime_options)
+    }
+
+    fn runtime_options(self) -> RuntimeOptions {
+        RuntimeOptions {
+            maintenance_explicit: self.config.maintenance.is_some(),
+            maintenance: self.config.maintenance.flatten().map(|deps| Arc::new(crate::maintenance::service::MaintenanceService::new(deps))),
+            team_enforced: self.config.team_enforced,
+            team_model_max_output_tokens: self.config.team_model_max_output_tokens,
+            team_risk_policy_path: self.config.team_risk_policy_path,
+            session_workspace: self.config.session_workspace,
+            team_feishu: self.config.team_feishu,
+            im_approval_card_transport: self.config.im_approval_card_transport,
+            approval_cards: None,
+            prompt_guard: self.config.prompt_guard,
+            result_admission: self.config.result_admission,
+            credential_pool: self.config.credential_pool,
+            mcp_client: self.config.mcp_client,
+            mcp_operator_store: self.config.mcp_operator_store,
+            mcp_registry_store: self.config.mcp_registry_store,
+            mcp_config_store: self.config.mcp_config_store,
+            mcp_tool_grant_store: self.config.mcp_tool_grant_store,
+            mcp_operator_config_catalog: self
+                .config
+                .mcp_operator_config_catalog
+                .unwrap_or_default(),
+            mcp_authorization_store: self.config.mcp_authorization_store,
+            mcp_oauth_token_store: self.config.mcp_oauth_token_store,
+            mcp_oauth_device_authorization_store: self.config.mcp_oauth_device_authorization_store,
+            mcp_oauth_pkce_authorization_store: self.config.mcp_oauth_pkce_authorization_store,
+            mcp_oauth_pkce_callback_listener_factory: Some(
+                self.config
+                    .mcp_oauth_pkce_callback_listener_factory
+                    .unwrap_or_else(|| Arc::new(McpPkceLoopbackCallbackListenerFactory)),
+            ),
+            mcp_oauth_authorization_workflow: self.config.mcp_oauth_authorization_workflow,
+            executable_source_lifecycle_store: self.config.executable_source_lifecycle_store,
+            external_source_trust_policy_store: self.config.external_source_trust_policy_store,
+            hook_registry: self.config.hook_registry,
+            hook_lifecycle_observer: self.config.hook_lifecycle_observer,
+            remote_registry_catalog: self.config.remote_registry_catalog,
+            remote_registry_evidence_store: self.config.remote_registry_evidence_store,
+            remote_registry_review_store: self.config.remote_registry_review_store,
+            memory_deposition_policy: self.config.memory_deposition_policy.unwrap_or_default(),
+            semantic_memory: self.config.semantic_memory,
+            semantic_memory_setup_reason: self.config.semantic_memory_setup_reason,
+            llm_compaction_policy: self.config.llm_compaction_policy.unwrap_or_default(),
+            llm_compaction_breaker_policy: self
+                .config
+                .llm_compaction_breaker_policy
+                .unwrap_or_default(),
+            context_budget_policy: self.config.context_budget_policy.unwrap_or_default(),
+            context_budget_policy_override: self.config.context_budget_policy_override,
+            context_reduction_policy: self.config.context_reduction_policy.unwrap_or_default(),
+            frontier_release_default: self.config.frontier_release_default.unwrap_or_default(),
+            frontier_kill_switch: self.config.frontier_kill_switch.unwrap_or(false),
+            semantic_fold_runtime_config: self
+                .config
+                .semantic_fold_runtime_config
+                .unwrap_or_default(),
+            semantic_renderer: self.config.semantic_renderer,
+            recall_rollout_policy: self
+                .config
+                .recall_rollout_policy
+                .unwrap_or_else(RecallRolloutPolicy::release_default),
+            calibration_rollout_policy: self
+                .config
+                .calibration_rollout_policy
+                .unwrap_or_else(CalibrationRolloutPolicy::release_default),
+            frontier_runtime_policy_store: self.config.frontier_runtime_policy_store,
+            channel_streaming: self.config.channel_streaming.unwrap_or_default(),
+            channel_transport_registry: self.config.channel_transport_registry,
+            max_model_tool_turns: self.config.max_model_tool_turns,
+            skill_discovery_tools_enabled: self.config.skill_discovery_tools_enabled,
+            skill_daily_use_ui_enabled: self.config.skill_daily_use_ui_enabled,
+            skill_proposal_creation_enabled: self
+                .config
+                .skill_proposal_creation_enabled
+                .unwrap_or(true),
+            session_skill_prompt_inheritance_enabled: self
+                .config
+                .session_skill_prompt_inheritance_enabled
+                .unwrap_or(true),
+            session_skill_maintenance_policy: self
+                .config
+                .session_skill_maintenance_policy
+                .unwrap_or_default(),
+            knowledge: self.config.knowledge,
+            web_retrieval: self.config.web_retrieval,
+            history_deps: self.config.history_deps,
+            knowledge_use_tracker: self.config.knowledge_use_tracker,
+            knowledge_feedback: self.config.knowledge_feedback,
+            session_skill_deps: self.config.session_skills,
+            team_stores: self
+                .config
+                .sqlite_runtime_state_store
+                .as_ref()
+                .map(|store| zen_agent_ports::TeamWorkspaceStoreBundle::from_store(Arc::new(store.clone()))),
+            team_knowledge_store: self
+                .config
+                .sqlite_runtime_state_store
+                .as_ref()
+                .map(|store| Arc::new(store.clone()) as Arc<dyn zen_agent_ports::TeamKnowledgeStorePort>),
+            calibration_store: self
+                .config
+                .sqlite_runtime_state_store
+                .as_ref()
+                .map(|store| Arc::new(store.clone()) as Arc<dyn CalibrationStorePort>),
+            legacy_approval_store_for_test: self
+                .config
+                .sqlite_runtime_state_store
+                .as_ref()
+                .map(|store| Arc::new(store.clone()) as Arc<dyn zen_agent_ports::ApprovalRequestStorePort>),
+            ..RuntimeOptions::default()
+        }
+    }
+
+    fn validate_semantic_fold_config(&self) -> anyhow::Result<()> {
+        if let Some(config) = &self.config.semantic_fold_runtime_config {
+            config.validate().map_err(|error| anyhow::anyhow!(error))?;
+        }
+        Ok(())
+    }
+}
+
+fn configured_docker_readiness(image: &str) -> SandboxReadinessInput {
+    SandboxReadinessInput {
+        configured: true,
+        backend: "docker".to_owned(),
+        backend_state: "unknown".to_owned(),
+        backend_reason: None,
+        capability_state: "unknown".to_owned(),
+        attestation: None,
+        authority_store_state: "unknown".to_owned(),
+        authority_schema: String::new(),
+        runtime_epoch: None,
+        audit_breaker_state: "unknown".to_owned(),
+        unresolved_incidents: None,
+        image_state: "unknown".to_owned(),
+        image_digest: image.split_once("@").map(|(_, digest)| digest.to_owned()),
+        docker_cli_state: "unknown".to_owned(),
+        docker_daemon_state: "unknown".to_owned(),
+        output_broker_state: "unknown".to_owned(),
+        startup_recovery_state: "unknown".to_owned(),
+        startup_more_work: None,
+        blocking_reasons: Vec::new(),
+    }
+}
+
+fn publish_sandbox_failure(provider: &SandboxReadinessProvider, field: &str, reason: &str) {
+    let mut readiness = provider.snapshot();
+    match field {
+        "authority_store_state" => readiness.authority_store_state = "unavailable".to_owned(),
+        "backend_state" => readiness.backend_state = "unavailable".to_owned(),
+        "output_broker_state" => readiness.output_broker_state = "unavailable".to_owned(),
+        _ => {}
+    }
+    readiness.blocking_reasons.push(reason.to_owned());
+    provider.replace(readiness);
+}
+
+async fn build_budgeted_sqlite_runtime_architecture(
+    database_url: String,
+    workspace_root: PathBuf,
+    max_tool_units: u32,
+    runtime_options: RuntimeOptions,
+    preopened_store: Option<SqliteRuntimeStateStore>,
+) -> anyhow::Result<RuntimeArchitecture> {
+    build_sqlite_runtime_architecture(
+        &database_url,
+        workspace_root,
+        StubChatModel,
+        StaticExtensionCatalog::for_p5_m1(),
+        PersonalBudgetLimit::session_tool_units(max_tool_units),
+        runtime_options,
+        preopened_store,
+    )
+    .await
+}
+
+pub(crate) async fn build_sqlite_runtime_architecture<M, K>(
+    database_url: &str,
+    workspace_root: PathBuf,
+    chat_model: M,
+    extension_catalog: K,
+    session_tool_budget_limit: PersonalBudgetLimit,
+    runtime_options: RuntimeOptions,
+    preopened_store: Option<SqliteRuntimeStateStore>,
+) -> anyhow::Result<RuntimeArchitecture>
+where
+    M: ChatModelPort + Clone + 'static,
+    K: ExtensionCatalogPort + Clone + 'static,
+{
+    std::fs::create_dir_all(&workspace_root)?;
+    let store = match preopened_store {
+        Some(store) => store,
+        None if runtime_options.scoped_approval_handoff.is_some()
+            || runtime_options.policy_tool_approval_handoff.is_some() =>
+        {
+            // Explicit test adapters own their approval ledger.
+            SqliteRuntimeStateStore::connect(database_url).await?
+        }
+        None => {
+            let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+            if database_url == "sqlite::memory:" {
+                SqliteRuntimeStateStore::connect_in_memory_with_authority(ttl).await?
+            } else {
+                let path = database_url
+                    .strip_prefix("sqlite://")
+                    .filter(|p| !p.is_empty() && !p.contains(['?', '#']))
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("approval requires a plain sqlite:// filesystem path")
+                    })?;
+                SqliteRuntimeStateStore::connect_v0200_fenced(std::path::Path::new(path), ttl)
+                    .await?
+            }
+        }
+    };
+    let tool_executor = match runtime_options.mcp_client.clone() {
+        Some(mcp_client) => {
+            NativeAndLegacyToolExecutor::for_p4_m3_with_mcp_client_and_transport_result_bound_and_timeout_maps(
+                mcp_client,
+                runtime_options
+                    .mcp_operator_config_catalog
+                    .configs
+                    .iter()
+                    .map(|config| (config.server_id.clone(), config.transport.clone()))
+                    .collect::<BTreeMap<_, _>>(),
+                runtime_options
+                    .mcp_operator_config_catalog
+                    .configs
+                    .iter()
+                    .map(|config| {
+                        (
+                            config.server_id.clone(),
+                            usize::try_from(config.max_response_bytes).unwrap_or(64 * 1024),
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>(),
+                runtime_options
+                    .mcp_operator_config_catalog
+                    .configs
+                    .iter()
+                    .map(|config| {
+                        (
+                            config.server_id.clone(),
+                            config.tool_execution_timeout_secs,
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>(),
+            )
+        }
+        None => NativeAndLegacyToolExecutor::for_p4_m3(),
+    };
+    let tool_registry = if runtime_options.session_workspace.is_some() {
+        StaticToolRegistry::for_session_workspace(
+            runtime_options.skill_discovery_tools_enabled,
+            &extension_catalog.list_local_executable_sources().await?,
+        )
+    } else {
+        tool_registry_for_runtime(
+            runtime_options.skill_discovery_tools_enabled,
+            runtime_options.constrained_process_descriptor.is_some(),
+        )
+    };
+    build_sqlite_runtime_architecture_with_tooling(
+        store,
+        workspace_root,
+        tool_registry,
+        tool_executor,
+        chat_model,
+        extension_catalog,
+        session_tool_budget_limit,
+        runtime_options,
+    )
+    .await
+}
+
+#[derive(Clone)]
+struct TeamPolicyToolRegistry<R> {
+    inner: R,
+    policy: Option<zen_agent_adapters::TomlRiskPolicyEvaluator>,
+}
+
+impl<R> TeamPolicyToolRegistry<R> {
+    fn annotate(&self, tool: zen_agent_domain::ToolSpec) -> zen_agent_domain::ToolSpec {
+        match &self.policy {
+            Some(policy) => policy.annotate_registered_tool(tool),
+            None => tool,
+        }
+    }
+}
+
+#[async_trait]
+impl<R: ToolRegistryPort> ToolRegistryPort for TeamPolicyToolRegistry<R> {
+    async fn list_tools(&self, query: zen_agent_ports::ToolSpecQuery) -> anyhow::Result<Vec<zen_agent_domain::ToolSpec>> {
+        Ok(self.inner.list_tools(query).await?.into_iter().map(|tool| self.annotate(tool)).collect())
+    }
+
+    async fn get_tool(&self, name: &str) -> anyhow::Result<Option<zen_agent_domain::ToolSpec>> {
+        Ok(self.inner.get_tool(name).await?.map(|tool| self.annotate(tool)))
+    }
+
+    async fn list_conflicts(&self) -> anyhow::Result<Vec<zen_agent_ports::ToolRegistryConflict>> {
+        self.inner.list_conflicts().await
+    }
+}
+
+#[derive(Clone)]
+struct RuntimeToolPolicy {
+    inner: StaticPersonalPolicyEvaluator,
+    team: Option<zen_agent_adapters::TomlRiskPolicyEvaluator>,
+    admit_constrained_fixture: bool,
+    session_programs: std::collections::BTreeSet<String>,
+}
+
+#[async_trait]
+impl PolicyEvaluatorPort for RuntimeToolPolicy {
+    fn team_policy_summary(&self) -> Option<zen_agent_domain::TeamPolicySummary> {
+        self.team.as_ref().and_then(|policy| policy.team_policy_summary())
+    }
+    fn policy_revision(&self) -> Option<&str> {
+        self.team.as_ref().and_then(|policy| policy.policy_revision())
+    }
+    fn registered_risk_class(&self, tool: &zen_agent_domain::ToolSpec) -> Option<zen_agent_domain::ToolRiskClass> {
+        self.team.as_ref().map_or(tool.risk_class, |policy| policy.registered_risk_class(tool))
+    }
+
+    async fn evaluate_tool_request(
+        &self,
+        request: zen_agent_domain::ToolPolicyRequest,
+    ) -> anyhow::Result<zen_agent_domain::PolicyDecision> {
+        if let Some(team) = &self.team {
+            return team.evaluate_tool_request(request).await;
+        }
+        if self.session_programs.contains(&request.tool_name) {
+            let mut decision = zen_agent_domain::PolicyDecision::require_approval_with_sandbox(
+                &request.tool_name,
+                "registered Session program",
+                "LOCAL_PROCESS",
+            );
+            decision.estimated_tool_units = request.estimated_tool_units;
+            return Ok(decision);
+        }
+        if self.admit_constrained_fixture && request.tool_name == "constrained.snapshot.test" {
+            let units = request.estimated_tool_units;
+            let mut decision = zen_agent_domain::PolicyDecision::require_approval_with_sandbox(
+                &request.tool_name,
+                "closed constrained snapshot test fixture",
+                "WORKSPACE_SHELL",
+            );
+            decision.estimated_tool_units = units;
+            return Ok(decision);
+        }
+        self.inner.evaluate_tool_request(request).await
+    }
+}
+
+fn tool_registry_for_runtime(
+    skill_discovery_enabled: bool,
+    constrained_fixture_registered: bool,
+) -> StaticToolRegistry {
+    if constrained_fixture_registered {
+        StaticToolRegistry::for_v0_17_m2_with_skill_discovery_and_fixture(
+            skill_discovery_enabled,
+            constrained_process_tool_spec_for_test(),
+        )
+    } else {
+        StaticToolRegistry::for_v0_17_m2_with_skill_discovery(skill_discovery_enabled)
+    }
+}
+
+pub(crate) async fn build_sqlite_runtime_architecture_with_tooling<R, X, M, K>(
+    store: SqliteRuntimeStateStore,
+    workspace_root: PathBuf,
+    tool_registry: R,
+    tool_executor: X,
+    chat_model: M,
+    extension_catalog: K,
+    session_tool_budget_limit: PersonalBudgetLimit,
+    mut runtime_options: RuntimeOptions,
+) -> anyhow::Result<RuntimeArchitecture>
+where
+    R: ToolRegistryPort + Clone + 'static,
+    X: ToolExecutorPort + Clone + 'static,
+    M: ChatModelPort + Clone + 'static,
+    K: ExtensionCatalogPort + Clone + 'static,
+{
+    std::fs::create_dir_all(&workspace_root)?;
+    let workspace_root = std::fs::canonicalize(workspace_root)?;
+    if !runtime_options.maintenance_explicit {
+        runtime_options.maintenance = Some(Arc::new(crate::maintenance::service::MaintenanceService::new(crate::RuntimeMaintenanceDeps {
+            store: Arc::new(store.clone()),
+            fts: Arc::new(store.clone()),
+        })));
+    }
+    let team_policy = if runtime_options.team_enforced || runtime_options.team_feishu.is_some() {
+        anyhow::ensure!(runtime_options.team_model_max_output_tokens != Some(0), "team.tokens.invalid_output_cap");
+        anyhow::ensure!(runtime_options.semantic_renderer.is_none(), "team.tokens.custom_renderer_unsupported");
+        let path = runtime_options.team_risk_policy_path.as_deref()
+            .ok_or_else(|| anyhow::anyhow!("policy.config_path_required"))?;
+        let tools = tool_registry.list_tools(zen_agent_ports::ToolSpecQuery::all()).await?;
+        Some(zen_agent_adapters::TomlRiskPolicyEvaluator::load(path, &tools)?)
+    } else {
+        None
+    };
+    if runtime_options.team_stores.is_none() {
+        runtime_options.team_stores = Some(zen_agent_ports::TeamWorkspaceStoreBundle::from_store(
+            Arc::new(store.clone()),
+        ));
+    }
+    if runtime_options.team_knowledge_store.is_none() {
+        runtime_options.team_knowledge_store = Some(Arc::new(store.clone()));
+    }
+    if runtime_options.calibration_store.is_none() {
+        runtime_options.calibration_store = Some(Arc::new(store.clone()));
+    }
+    if runtime_options.legacy_approval_store_for_test.is_none() {
+        runtime_options.legacy_approval_store_for_test = Some(Arc::new(store.clone()));
+    }
+    if runtime_options.semantic_fold_runtime_config.enabled
+        && runtime_options.semantic_renderer.is_none()
+        && !(runtime_options.team_enforced || runtime_options.team_feishu.is_some())
+    {
+        runtime_options.semantic_renderer = Some(Arc::new(crate::ChatModelSemanticRenderer::new(
+            Arc::new(chat_model.clone()),
+        )));
+    }
+    if let Some(config) = &runtime_options.team_feishu {
+        crate::team_iam::configure_feishu_channel(&store, config).await?;
+    }
+    store
+        .backfill_session_workspace_bindings(&workspace_root)
+        .await?;
+    // Install authority independently of Docker. A supplied non-fenced store
+    // without an explicit test authority is rejected rather than downgraded.
+    if runtime_options.scoped_approval_handoff.is_none()
+        && runtime_options.policy_tool_approval_handoff.is_none()
+    {
+        let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        {
+            let authority = store.v0200_approval_authority_store(ttl.clone()).await?;
+            let authority: Arc<dyn zen_agent_ports::ApprovalAuthorityStorePort> =
+                Arc::new(authority);
+            runtime_options.scoped_approval_handoff = Some(Arc::new(
+                crate::app::scoped_approval_handoff::ScopedApprovalHandoff::new(
+                    authority.clone(),
+                    ttl.clone(),
+                ),
+            ));
+            runtime_options.policy_tool_approval_handoff =
+                Some(Arc::new(PolicyToolApprovalHandoff::new(authority, ttl)));
+        }
+    }
+    if runtime_options.external_source_trust_policy_store.is_none() {
+        runtime_options.external_source_trust_policy_store = Some(Arc::new(store.clone()));
+    }
+    if let (Some(policy), Some(handoff)) = (
+        team_policy.as_ref(), runtime_options.policy_tool_approval_handoff.as_ref(),
+    ) {
+        runtime_options.policy_tool_approval_handoff = Some(Arc::new(
+            handoff.as_ref().clone().with_policy_revision(policy.revision()),
+        ));
+    }
+    if runtime_options.team_feishu.is_some() {
+        let config = zen_agent_ports::ChannelStorePort::get_feishu_channel_config_by_adapter_id(&store, "feishu.default")
+            .await?.ok_or_else(|| anyhow::anyhow!("approval.card.config_missing"))?;
+        let transport = match runtime_options.im_approval_card_transport.clone() {
+            Some(transport) => transport,
+            None => Arc::new(zen_agent_adapters::FeishuApprovalCardTransport::new(config.clone(),
+                zen_agent_adapters::FeishuOutboundTransport::new(
+                    zen_agent_adapters::EnvFeishuOutboundSecretResolver,
+                    zen_agent_adapters::BoundedFeishuHttpClient::new()?,
+                ))),
+        };
+        let authority = runtime_options.policy_tool_approval_handoff.as_ref()
+            .ok_or_else(|| anyhow::anyhow!("approval.card.authority_missing"))?.authority();
+        runtime_options.approval_cards = Some(Arc::new(crate::team_approval_cards::TeamApprovalCards::new(
+            Arc::new(store.clone()), authority, transport, config,
+        )));
+    }
+    if runtime_options.frontier_runtime_policy_store.is_none() {
+        runtime_options.frontier_runtime_policy_store = Some(Arc::new(store.clone()));
+    }
+    if runtime_options.executable_source_lifecycle_store.is_none() {
+        runtime_options.executable_source_lifecycle_store = Some(Arc::new(store.clone()));
+    }
+    if runtime_options.mcp_operator_store.is_none() {
+        runtime_options.mcp_operator_store = Some(Arc::new(store.clone()));
+    }
+    if runtime_options.mcp_registry_store.is_none() {
+        runtime_options.mcp_registry_store = Some(Arc::new(store.clone()));
+    }
+    if runtime_options.mcp_config_store.is_none() {
+        runtime_options.mcp_config_store = Some(Arc::new(store.clone()));
+    }
+    if runtime_options.mcp_tool_grant_store.is_none() {
+        runtime_options.mcp_tool_grant_store = Some(Arc::new(store.clone()));
+    }
+    if runtime_options.session_skill_deps.is_none() {
+        runtime_options.session_skill_deps = Some(RuntimeSessionSkillDeps {
+            proposal_store: Arc::new(store.clone()),
+            state_store: Arc::new(store.clone()),
+            confirmation_store: Arc::new(store.clone()),
+            operations_store: Arc::new(store.clone()),
+        });
+    }
+    let tool_executor = crate::mobile_access::dispatch::SharedToolExecutor(
+        match runtime_options.result_admission.clone() {
+            Some(config) => Arc::new(
+                zen_agent_adapters::mobile_access::admission::AdmittingMcpExecutor::new(
+                    Arc::new(tool_executor),
+                    config.bindings,
+                    config.admission,
+                )?
+                .with_execution_gate(config.execution_gate),
+            ),
+            None => Arc::new(tool_executor),
+        },
+    );
+    let session_programs = if runtime_options.session_workspace.is_some() {
+        tool_registry
+            .list_tools(zen_agent_ports::ToolSpecQuery::all())
+            .await?
+            .into_iter()
+            .filter(|tool| {
+                matches!(
+                    tool.backend,
+                    zen_agent_domain::ToolBackend::LocalPluginExecutable
+                        | zen_agent_domain::ToolBackend::LocalSkillExecutable
+                )
+            })
+            .map(|tool| tool.name)
+            .collect()
+    } else {
+        std::collections::BTreeSet::new()
+    };
+    let tool_registry = TeamPolicyToolRegistry { inner: tool_registry, policy: team_policy.clone() };
+    if runtime_options.team_enforced || runtime_options.team_feishu.is_some() {
+        // Reconcile persisted evidence before task recovery. Failure preserves
+        // the original reservation and denies new admission for that owner;
+        // do not prevent physical revocation stops or other users' recovery.
+        if store.reconcile_team_token_usage(100).await.is_err() {
+            tracing::warn!(reason_code="team.tokens.recovery_pending");
+        }
+    }
+    let architecture = build_runtime_architecture(
+        &store,
+        &store,
+        &store,
+        &store,
+        &store,
+        &zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(&store),
+        &store,
+        &store,
+        &store,
+        &store,
+        &store,
+        &tool_registry,
+        &tool_executor,
+        &BuiltinPromptInjectionGuard,
+        &BuiltinToolOutputCompactor,
+        &chat_model,
+        &RuntimeToolPolicy {
+            inner: StaticPersonalPolicyEvaluator::new(),
+            team: team_policy,
+            admit_constrained_fixture: runtime_options.constrained_process_descriptor.is_some(),
+            session_programs,
+        },
+        &store,
+        &StaticSandboxProfileCatalog::standard(),
+        &extension_catalog,
+        &store,
+        &store,
+        &store,
+        &store,
+        Arc::new(store.clone()),
+        &store,
+        &store,
+        &store,
+        workspace_root,
+        session_tool_budget_limit,
+        SkillAttachmentPolicySource::default(),
+        runtime_options,
+        None,
+    );
+    architecture
+        .task_service()
+        .reconcile_policy_tool_claims(256)
+        .await?;
+    Ok(architecture)
+}
+
+fn unique_database_url() -> String {
+    let path = std::env::temp_dir().join(format!(
+        "zen-agent-runtime-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+fn default_session_tool_budget() -> PersonalBudgetLimit {
+    PersonalBudgetLimit::unlimited_session()
+}
+
+fn unique_workspace_root() -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "zen-agent-runtime-workspace-{}",
+        uuid::Uuid::new_v4()
+    ))
+}
+
+struct EmptyWorkspaceFrontierRuntimePolicyStore;
+
+#[async_trait::async_trait]
+impl WorkspaceFrontierRuntimePolicyStorePort for EmptyWorkspaceFrontierRuntimePolicyStore {
+    async fn upsert_workspace_frontier_runtime_policy_override(
+        &self,
+        _workspace_id: String,
+        _override_policy: zen_agent_domain::FrontierRuntimePolicyOverride,
+        _rollback_owner_note: String,
+        _updated_at: time::OffsetDateTime,
+    ) -> anyhow::Result<zen_agent_ports::WorkspaceFrontierRuntimePolicyOverrideRecord> {
+        Err(anyhow::anyhow!(
+            "frontier runtime policy store is not configured"
+        ))
+    }
+
+    async fn get_workspace_frontier_runtime_policy_override(
+        &self,
+        _workspace_id: &str,
+    ) -> anyhow::Result<Option<zen_agent_ports::WorkspaceFrontierRuntimePolicyEnvelope>> {
+        Ok(None)
+    }
+
+    async fn clear_workspace_frontier_runtime_policy_override(
+        &self,
+        _workspace_id: &str,
+    ) -> anyhow::Result<()> {
+        Err(anyhow::anyhow!(
+            "frontier runtime policy store is not configured"
+        ))
+    }
+}
+
+#[allow(dead_code)] // optional accessor for layered runtime hosts
+pub(crate) trait RuntimeArchitectureSource {
+    fn runtime_architecture(&self) -> &RuntimeArchitecture;
+}
+
+pub(crate) fn build_runtime_architecture<
+    S,
+    E,
+    T,
+    TE,
+    TC,
+    AR,
+    BJ,
+    N,
+    CG,
+    P,
+    W,
+    R,
+    X,
+    M,
+    Y,
+    Z,
+    Q,
+    K,
+    H,
+    I,
+    J,
+    L,
+    G,
+    U,
+>(
+    session_store: &S,
+    runtime_event_store: &E,
+    task_store: &T,
+    task_event_store: &TE,
+    tool_call_store: &TC,
+    approval_request_store: &AR,
+    background_job_store: &BJ,
+    memory_store: &N,
+    context_guard_store: &CG,
+    context_projection_store: &P,
+    workspace_reduction_policy_store: &W,
+    tool_registry: &R,
+    tool_executor: &X,
+    prompt_guard: &BuiltinPromptInjectionGuard,
+    tool_output_compactor: &BuiltinToolOutputCompactor,
+    chat_model: &M,
+    policy_evaluator: &Y,
+    budget_ledger: &Z,
+    sandbox_profile_catalog: &Q,
+    extension_catalog: &K,
+    experience_record_store: &H,
+    profile_fact_store: &I,
+    skill_candidate_store: &J,
+    skill_registry_store: &L,
+    skill_package_state_store: Arc<dyn SkillPackageStateStorePort>,
+    gateway_binding_store: &G,
+    stewardship_store: &U,
+    autonomy_store: &U,
+    workspace_root: PathBuf,
+    session_tool_budget_limit: PersonalBudgetLimit,
+    skill_attachment_policy_source: SkillAttachmentPolicySource,
+    runtime_options: RuntimeOptions,
+    memory_vector_index: Option<Arc<dyn MemoryVectorIndexPort>>,
+) -> RuntimeArchitecture
+where
+    S: SessionStorePort + Clone + 'static,
+    E: RuntimeEventStorePort + Clone + 'static,
+    T: TaskStorePort + TaskGraphStorePort + TaskDelegationPlanStorePort + Clone + 'static,
+    TE: TaskEventStorePort + Clone + 'static,
+    TC: ToolCallStorePort + Clone + 'static,
+    AR: LegacyApprovalHistoryReader + Clone + 'static,
+    BJ: BackgroundJobStorePort + Clone + 'static,
+    N: MemoryStorePort + MemoryEvidenceStorePort + MemoryDepositionStorePort + Clone + 'static,
+    CG: ContextGuardStorePort + Clone + 'static,
+    P: ContextProjectionStorePort + Clone + 'static,
+    W: WorkspaceReductionPolicyStorePort
+        + ReductionMetricsStorePort
+        + CanaryPromotionStorePort
+        + Clone
+        + 'static,
+    R: ToolRegistryPort + Clone + 'static,
+    X: ToolExecutorPort + Clone + 'static,
+    M: ChatModelPort + Clone + 'static,
+    Y: PolicyEvaluatorPort + Clone + 'static,
+    Z: BudgetLedgerPort + Clone + 'static,
+    Q: SandboxProfileCatalogPort + Clone + 'static,
+    K: ExtensionCatalogPort + Clone + 'static,
+    H: ExperienceRecordStorePort + LearningIntentStorePort + Clone + Send + Sync + 'static,
+    I: ProfileFactStorePort + Clone + 'static,
+    J: SkillCandidateStorePort + Clone + 'static,
+    L: SkillRegistryStorePort + SkillEffectivenessFeedbackStorePort + Clone + 'static,
+    G: GatewayBindingStorePort
+        + ChannelStorePort
+        + ChannelPairingStorePort
+        + ChannelTraceStorePort
+        + ChannelDeliveryGovernanceStatePort
+        + Clone
+        + 'static,
+    U: StewardshipStorePort + AutonomyStorePort + Clone + 'static,
+{
+    let memory_handle = Arc::new(memory_store.clone());
+    let learning_handle = Arc::new(experience_record_store.clone());
+    let channel_handle = Arc::new(gateway_binding_store.clone());
+    let channel_trace_handle = Arc::new(gateway_binding_store.clone());
+    let channel_transport_registry = runtime_options
+        .channel_transport_registry
+        .clone()
+        .unwrap_or_else(|| {
+            Arc::new(zen_agent_channel_composition::ChannelTransportRegistry::default())
+        });
+    let stewardship_handle = Arc::new(stewardship_store.clone());
+    let frontier_runtime_policy = runtime_options
+        .frontier_runtime_policy_store
+        .clone()
+        .unwrap_or_else(|| Arc::new(EmptyWorkspaceFrontierRuntimePolicyStore));
+    let session_skill_deps = runtime_options
+        .session_skill_deps
+        .clone()
+        .expect("runtime session skill dependencies must be configured");
+    let calibration: Arc<dyn CalibrationStorePort> = runtime_options
+        .calibration_store
+        .clone()
+        .unwrap_or_else(|| Arc::new(UnavailableCalibrationStore));
+    let memory_vector_index = runtime_options
+        .semantic_memory
+        .as_ref()
+        .map(|deps| deps.index.clone())
+        .or(memory_vector_index);
+
+    RuntimeArchitecture::new(
+        RuntimeDependencyHandles {
+            sessions: Arc::new(session_store.clone()),
+            skill_attachment_proposals: session_skill_deps.proposal_store,
+            session_skill_states: session_skill_deps.state_store,
+            session_skill_confirmations: session_skill_deps.confirmation_store,
+            session_skill_operations: session_skill_deps.operations_store,
+            runtime_events: Arc::new(runtime_event_store.clone()),
+            calibration,
+            tasks: Arc::new(task_store.clone()),
+            task_graphs: Arc::new(task_store.clone()),
+            task_events: Arc::new(task_event_store.clone()),
+            tool_calls: Arc::new(tool_call_store.clone()),
+            approvals: Arc::new(approval_request_store.clone()),
+            background_jobs: Arc::new(background_job_store.clone()),
+            memories: memory_handle.clone(),
+            memory_vector_index,
+            memory_evidence: memory_handle.clone(),
+            memory_deposition: memory_handle,
+            context_guard: Arc::new(context_guard_store.clone()),
+            context_projections: Arc::new(context_projection_store.clone()),
+            workspace_reduction_policy: Arc::new(workspace_reduction_policy_store.clone()),
+            reduction_metrics: Arc::new(workspace_reduction_policy_store.clone()),
+            canary_promotion: Arc::new(workspace_reduction_policy_store.clone()),
+            frontier_runtime_policy,
+            tool_registry: Arc::new(tool_registry.clone()),
+            tool_executor: Arc::new(tool_executor.clone()),
+            prompt_guard: runtime_options
+                .prompt_guard
+                .clone()
+                .unwrap_or_else(|| Arc::new(prompt_guard.clone())),
+            tool_output_compactor: Arc::new(tool_output_compactor.clone()),
+            chat_model: Arc::new(chat_model.clone()),
+            policy: Arc::new(policy_evaluator.clone()),
+            budget: Arc::new(budget_ledger.clone()),
+            sandbox_profiles: Arc::new(sandbox_profile_catalog.clone()),
+            extensions: Arc::new(extension_catalog.clone()),
+            experiences: learning_handle.clone(),
+            learning_intents: learning_handle,
+            profiles: Arc::new(profile_fact_store.clone()),
+            skill_candidates: Arc::new(skill_candidate_store.clone()),
+            skill_registry: Arc::new(skill_registry_store.clone()),
+            skill_effectiveness_feedback: Arc::new(skill_registry_store.clone()),
+            skill_package_state: skill_package_state_store,
+            gateway_bindings: channel_handle.clone(),
+            channels: channel_handle.clone(),
+            channel_pairings: channel_handle.clone(),
+            channel_traces: channel_trace_handle,
+            channel_delivery_governance: channel_handle,
+            channel_transport_registry,
+            stewardship: stewardship_handle,
+            autonomy: Arc::new(autonomy_store.clone()),
+        },
+        runtime_options,
+        skill_attachment_policy_source,
+        workspace_root,
+        session_tool_budget_limit,
+    )
+}
+
+#[cfg(test)]
+mod m6_fixture_registry_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn runtime_registry_exposes_fixture_only_when_descriptor_is_registered() {
+        let default = tool_registry_for_runtime(false, false);
+        assert!(default
+            .get_tool("constrained.snapshot.test")
+            .await
+            .unwrap()
+            .is_none());
+
+        let fixture = tool_registry_for_runtime(false, true);
+        assert!(fixture
+            .get_tool("constrained.snapshot.test")
+            .await
+            .unwrap()
+            .is_some());
+    }
+}

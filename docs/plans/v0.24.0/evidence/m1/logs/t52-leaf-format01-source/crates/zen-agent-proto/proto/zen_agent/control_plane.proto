@@ -1,0 +1,5089 @@
+syntax = "proto3";
+
+package zenagent.control.v1;
+
+message HealthCheckRequest {}
+
+message HealthCheckReply {
+  string service_name = 1;
+  string status = 2;
+}
+
+message GetVersionRequest {}
+
+message GetVersionReply {
+  string service_name = 1;
+  string crate_version = 2;
+  string protocol_version = 3;
+  string phase = 4;
+}
+
+message GetSessionShellRequest {}
+
+message GetSessionShellReply {
+  string service_name = 1;
+  string phase = 2;
+  bool session_store_ready = 3;
+  repeated string supported_rpcs = 4;
+}
+
+message StartSessionRequest {
+  string working_directory = 1;
+}
+
+message StartSessionReply {
+  string session_id = 1;
+  string lifecycle_state = 2;
+  string workspace_id = 3;
+  uint64 runtime_event_count = 4;
+  string last_event_type = 5;
+  string authorization_root = 6;
+  string working_directory = 7;
+}
+
+message ValidateSessionResourcePathRequest {
+  string session_id = 1;
+  string candidate_path = 2;
+}
+
+message ValidateSessionResourcePathReply {
+  string canonical_path = 1;
+}
+
+message GetSessionRequest {
+  string session_id = 1;
+}
+
+message GetSessionReply {
+  string session_id = 1;
+  string lifecycle_state = 2;
+  string workspace_id = 3;
+  uint64 runtime_event_count = 4;
+  string last_event_type = 5;
+  string latest_task_id = 6;
+  string latest_task_lifecycle_state = 7;
+  string latest_approval_request_id = 8;
+  string latest_approval_request_state = 9;
+  string latest_background_job_id = 10;
+  string latest_background_job_state = 11;
+  string authorization_root = 12;
+  string working_directory = 13;
+}
+
+message ListSessionsRequest {
+  uint32 limit = 1;
+  string status_filter = 2;
+}
+
+message ListSessionItem {
+  string session_id = 1;
+  string lifecycle_state = 2;
+  string workspace_id = 3;
+  uint64 runtime_event_count = 4;
+  string last_event_type = 5;
+  string last_activity_at = 6;
+  string title_summary = 7;
+  string authorization_root = 8;
+  string working_directory = 9;
+}
+
+message ListSessionsReply {
+  repeated ListSessionItem items = 1;
+}
+
+message InterruptSessionRequest {
+  string session_id = 1;
+}
+
+message InterruptSessionReply {
+  string session_id = 1;
+  string lifecycle_state = 2;
+  string workspace_id = 3;
+  uint64 runtime_event_count = 4;
+  string last_event_type = 5;
+  string authorization_root = 6;
+  string working_directory = 7;
+}
+
+enum CancelTurnOutcome {
+  CANCEL_TURN_OUTCOME_UNSPECIFIED = 0;
+  CANCEL_TURN_OUTCOME_ACCEPTED = 1;
+  CANCEL_TURN_OUTCOME_ALREADY_CANCELLING = 2;
+  CANCEL_TURN_OUTCOME_ALREADY_TERMINAL = 3;
+  CANCEL_TURN_OUTCOME_NOT_FOUND = 4;
+}
+
+message CancelTurnRequest {
+  string session_id = 1;
+  string turn_id = 2;
+  string reason = 3;
+  string request_id = 4;
+}
+
+message CancelTurnReply {
+  string session_id = 1;
+  string turn_id = 2;
+  CancelTurnOutcome outcome = 3;
+  string terminal_state = 4;
+  uint64 last_event_sequence = 5;
+}
+
+message ResumeSessionRequest {
+  string session_id = 1;
+}
+
+message ResumeSessionReply {
+  string session_id = 1;
+  string lifecycle_state = 2;
+  string workspace_id = 3;
+  uint64 runtime_event_count = 4;
+  string last_event_type = 5;
+  string authorization_root = 6;
+  string working_directory = 7;
+}
+
+message SubmitPromptRequest {
+  string session_id = 1;
+  string prompt_text = 2;
+  repeated string skill_names = 3;
+  string turn_id = 4;
+}
+
+message SubmitPromptReply {
+  string session_id = 1;
+  string lifecycle_state = 2;
+  string workspace_id = 3;
+  string assistant_text = 4;
+  uint64 runtime_event_count = 5;
+  string last_event_type = 6;
+  string task_id = 7;
+  string task_lifecycle_state = 8;
+  string approval_request_id = 9;
+  string approval_request_state = 10;
+  string background_job_id = 11;
+  string background_job_state = 12;
+  repeated string applied_skills = 13;
+  string turn_id = 14;
+}
+
+enum ApprovalScopeValue {
+  APPROVAL_SCOPE_VALUE_UNSPECIFIED = 0;
+  APPROVAL_SCOPE_VALUE_ONCE = 1;
+  APPROVAL_SCOPE_VALUE_SESSION = 2;
+  APPROVAL_SCOPE_VALUE_EXACT_RULE = 3;
+}
+
+message GetApprovalDecisionSummaryRequest {
+  string approval_request_id = 1;
+}
+
+// Redacted decision view; never grants access to the owner's Task or Session.
+message GetApprovalDecisionSummaryReply {
+  string approval_request_id = 1;
+  string approval_state = 2;
+  string approver_route = 3;
+  string target_project_id = 4;
+  string safe_action = 5;
+  string argument_shape_json = 6;
+  string expires_at = 7;
+  string updated_at = 8;
+}
+
+message RespondApprovalRequest {
+  string approval_request_id = 1;
+  string decision = 2;
+  string note = 3;
+  bool remember_for_profile = 4;
+  string session_id = 5;
+  string turn_id = 6;
+  string tool_call_id = 7;
+  string request_id = 8;
+  ApprovalScopeValue approval_scope = 9;
+}
+
+message RespondApprovalReply {
+  string approval_request_id = 1;
+  string approval_state = 2;
+  string task_id = 3;
+  string task_lifecycle_state = 4;
+  string session_id = 5;
+  string turn_id = 6;
+  string tool_call_id = 7;
+  string request_id = 8;
+  ApprovalScopeValue effective_scope = 9;
+}
+
+message GetSessionTranscriptRequest {
+  string session_id = 1;
+}
+
+message TranscriptItem {
+  uint64 sequence_no = 1;
+  string role = 2;
+  string text = 3;
+  string source_event_type = 4;
+  string recorded_at = 5;
+}
+
+message GetSessionTranscriptReply {
+  string session_id = 1;
+  repeated TranscriptItem items = 2;
+  uint64 runtime_event_count = 3;
+  string last_event_type = 4;
+}
+
+message WatchSessionEventsRequest {
+  string session_id = 1;
+  uint64 after_sequence_no = 2;
+  uint32 replay_limit = 3;
+}
+
+message WatchSessionEventsReply {
+  string session_id = 1;
+  uint64 sequence_no = 2;
+  string event_type = 3;
+  string payload_json = 4;
+  string recorded_at = 5;
+  uint64 requested_after_sequence_no = 6;
+  uint64 latest_sequence_no = 7;
+  string replay_kind = 8;
+  bool stream_terminal = 9;
+}
+
+message GatewayDescriptor {
+  string name = 1;
+  string description = 2;
+}
+
+message PluginDescriptor {
+  string name = 1;
+  string description = 2;
+  repeated string allowed_rpcs = 3;
+}
+
+message SkillDescriptor {
+  string name = 1;
+  string description = 2;
+  repeated string context_titles = 3;
+  string source = 4;
+  string format = 5;
+  string scan_verdict = 6;
+  bool is_attachable = 7;
+  uint32 linked_file_count = 8;
+  repeated string required_environment_variables = 9;
+  repeated string required_config_keys = 10;
+}
+
+message ListExtensionsRequest {}
+
+message ListExtensionsReply {
+  repeated GatewayDescriptor gateways = 1;
+  repeated PluginDescriptor plugins = 2;
+  repeated SkillDescriptor skills = 3;
+}
+
+message RemoteRegistryRefreshSnapshot {
+  string evidence_id = 1;
+  string registry_id = 2;
+  string transport = 3;
+  string reason_code = 4;
+  string index_url_summary = 5;
+  uint64 entry_count = 6;
+  uint64 blocked_entry_count = 7;
+  uint64 degraded_entry_count = 8;
+  string redaction_marker = 9;
+  string refreshed_at = 10;
+}
+
+message RemoteRegistrySourceOperatorSnapshot {
+  string registry_id = 1;
+  string display_name = 2;
+  bool enabled = 3;
+  string transport = 4;
+  string index_url_summary = 5;
+  optional string trust_policy_ref = 6;
+  optional string credential_ref = 7;
+  optional string latest_refresh_reason_code = 8;
+  uint64 latest_refresh_entry_count = 9;
+  uint64 latest_refresh_blocked_entry_count = 10;
+  string redaction_marker = 11;
+  optional string next_action = 12;
+}
+
+message RemoteCatalogEntryOperatorSnapshot {
+  string registry_id = 1;
+  string entry_id = 2;
+  string kind = 3;
+  string state = 4;
+  string name = 5;
+  string summary = 6;
+  string publisher = 7;
+  string version = 8;
+  string digest_algorithm = 9;
+  string digest = 10;
+  string license = 11;
+  repeated string capability_declarations = 12;
+  repeated string required_credentials = 13;
+  repeated string required_transports = 14;
+  repeated string declared_tools = 15;
+  repeated string declared_resources = 16;
+  string sandbox_projection = 17;
+  string approval_projection = 18;
+  string budget_projection = 19;
+  repeated string compatibility_warnings = 20;
+  string reason_code = 21;
+  string redaction_marker = 22;
+}
+
+message RemoteRegistryInstallReviewSnapshot {
+  string review_id = 1;
+  string registry_id = 2;
+  string entry_id = 3;
+  string entry_kind = 4;
+  string entry_name = 5;
+  string entry_version = 6;
+  string publisher = 7;
+  string digest_algorithm = 8;
+  string digest = 9;
+  string license = 10;
+  repeated string capability_declarations = 11;
+  repeated string required_credentials = 12;
+  repeated string required_transports = 13;
+  string sandbox_projection = 14;
+  string approval_projection = 15;
+  string budget_projection = 16;
+  repeated string compatibility_warnings = 17;
+  string target_kind = 18;
+  string target_summary = 19;
+  bool stageable = 20;
+  string decision = 21;
+  string reason_code = 22;
+  optional string reviewed_by = 23;
+  optional string review_note = 24;
+  string created_at = 25;
+  optional string decided_at = 26;
+  string redaction_marker = 27;
+}
+
+message RemoteRegistryStagedProposalSnapshot {
+  string proposal_id = 1;
+  string review_id = 2;
+  string registry_id = 3;
+  string entry_id = 4;
+  string source_digest_algorithm = 5;
+  string source_digest = 6;
+  string target_kind = 7;
+  string target_summary = 8;
+  string state = 9;
+  string next_action = 10;
+  string created_at = 11;
+  string redaction_marker = 12;
+}
+
+message ListRemoteRegistriesRequest {}
+
+message ListRemoteRegistriesReply {
+  repeated RemoteRegistrySourceOperatorSnapshot registries = 1;
+}
+
+message InspectRemoteRegistryRequest {
+  string registry_id = 1;
+}
+
+message InspectRemoteRegistryReply {
+  optional RemoteRegistrySourceOperatorSnapshot registry = 1;
+}
+
+message RefreshRemoteRegistryRequest {
+  string registry_id = 1;
+}
+
+message RefreshRemoteRegistryReply {
+  optional RemoteRegistryRefreshSnapshot refresh = 1;
+}
+
+message ListRemoteCatalogEntriesRequest {
+  string registry_id = 1;
+}
+
+message ListRemoteCatalogEntriesReply {
+  repeated RemoteCatalogEntryOperatorSnapshot entries = 1;
+}
+
+message InspectRemoteCatalogEntryRequest {
+  string registry_id = 1;
+  string entry_id = 2;
+}
+
+message InspectRemoteCatalogEntryReply {
+  optional RemoteCatalogEntryOperatorSnapshot entry = 1;
+}
+
+message ReviewRemoteCatalogEntryRequest {
+  string registry_id = 1;
+  string entry_id = 2;
+}
+
+message ReviewRemoteCatalogEntryReply {
+  optional RemoteRegistryInstallReviewSnapshot review = 1;
+}
+
+message ApproveRemoteRegistryReviewRequest {
+  string review_id = 1;
+  string reviewed_by = 2;
+  string review_note = 3;
+}
+
+message RejectRemoteRegistryReviewRequest {
+  string review_id = 1;
+  string reviewed_by = 2;
+  string review_note = 3;
+}
+
+message RemoteRegistryReviewReply {
+  optional RemoteRegistryInstallReviewSnapshot review = 1;
+}
+
+message ListRemoteRegistryStagedProposalsRequest {}
+
+message ListRemoteRegistryStagedProposalsReply {
+  repeated RemoteRegistryStagedProposalSnapshot proposals = 1;
+}
+
+message SkillPackageSummary {
+  string name = 1;
+  string description = 2;
+  string version = 3;
+  string category = 4;
+  repeated string tags = 5;
+  string source = 6;
+  string format = 7;
+  string runtime_state = 8;
+  string disabled_reason = 9;
+  string scan_verdict = 10;
+  bool is_attachable = 11;
+  string readiness_state = 12;
+  uint32 linked_file_count = 13;
+  string latest_evidence_kind = 14;
+  string latest_evidence_reason_code = 15;
+  string latest_evidence_reason = 16;
+  string reason_code = 17;
+  string attach_decision = 18;
+  uint32 script_warning_count = 19;
+  uint32 unsafe_linked_file_count = 20;
+  uint32 oversized_linked_file_count = 21;
+  string redaction_marker = 22;
+  string authoring_status = 23;
+  uint32 authoring_issue_count = 24;
+  uint32 authoring_error_count = 25;
+  uint32 authoring_warning_count = 26;
+}
+
+message SkillPackageLinkedFile {
+  string relative_path = 1;
+  string kind = 2;
+  uint64 size_bytes = 3;
+  string scan_state = 4;
+  repeated string reasons = 5;
+}
+
+message SkillAuthoringDiagnosticIssue {
+  string severity = 1;
+  string reason_code = 2;
+  string source = 3;
+  string message = 4;
+  string next_action = 5;
+}
+
+message SkillAuthoringDiagnostics {
+  string skill_name = 1;
+  string package_path = 2;
+  string status = 3;
+  uint32 issue_count = 4;
+  repeated SkillAuthoringDiagnosticIssue issues = 5;
+}
+
+message SkillPackageInspectSnapshot {
+  string name = 1;
+  string description = 2;
+  string version = 3;
+  string category = 4;
+  repeated string tags = 5;
+  string source = 6;
+  string format = 7;
+  string runtime_state = 8;
+  string disabled_reason = 9;
+  repeated string platforms = 10;
+  repeated string requires_toolsets = 11;
+  repeated string fallback_for_toolsets = 12;
+  repeated string requires_tools = 13;
+  repeated string fallback_for_tools = 14;
+  repeated string required_environment_variables = 15;
+  repeated string required_config_keys = 16;
+  string scan_verdict = 17;
+  repeated string scan_reasons = 18;
+  bool is_attachable = 19;
+  repeated SkillPackageLinkedFile linked_files = 20;
+  string latest_evidence_kind = 21;
+  string latest_evidence_reason_code = 22;
+  string latest_evidence_reason = 23;
+  string reason_code = 24;
+  string attach_decision = 25;
+  uint32 script_warning_count = 26;
+  uint32 unsafe_linked_file_count = 27;
+  uint32 oversized_linked_file_count = 28;
+  string redaction_marker = 29;
+  SkillAuthoringDiagnostics authoring_diagnostics = 30;
+}
+
+message ListSkillPackagesRequest {}
+
+message ListSkillPackagesReply {
+  repeated SkillPackageSummary packages = 1;
+}
+
+message InspectSkillPackageRequest {
+  string skill_name = 1;
+}
+
+message InspectSkillPackageReply {
+  SkillPackageInspectSnapshot package = 1;
+}
+
+message ViewSkillPackageFileRequest {
+  string skill_name = 1;
+  string relative_path = 2;
+}
+
+message ViewSkillPackageFileReply {
+  string skill_name = 1;
+  string relative_path = 2;
+  string content = 3;
+  uint64 size_bytes = 4;
+  bool truncated = 5;
+}
+
+message SetSkillPackageStateRequest {
+  string skill_name = 1;
+  string runtime_state = 2;
+  string disabled_reason = 3;
+}
+
+message SetSkillPackageStateReply {
+  string skill_name = 1;
+  string runtime_state = 2;
+  string disabled_reason = 3;
+  string updated_at = 4;
+}
+
+message ExplainSkillPackageRequest {
+  string skill_name = 1;
+}
+
+message ExplainSkillPackageReply {
+  string skill_name = 1;
+  string runtime_state = 2;
+  string attach_decision = 3;
+  string reason_code = 4;
+  string reason = 5;
+  string scan_verdict = 6;
+  string disabled_reason = 7;
+  string latest_evidence_kind = 8;
+  string latest_evidence_reason_code = 9;
+  string latest_evidence_reason = 10;
+}
+
+message SkillCatalogSourceRootMetadata {
+  string source_kind = 1;
+  string root_label = 2;
+}
+
+message SkillCatalogScopeMetadata {
+  string workspace_id = 1;
+  repeated SkillCatalogSourceRootMetadata source_roots = 2;
+  string readiness_revision = 3;
+}
+
+message SkillCatalogSourceIdentity {
+  string source_kind = 1;
+  string root_label = 2;
+  string relative_package_path = 3;
+}
+
+message SkillCatalogEntryIdentity {
+  string source_kind = 1;
+  string root_label = 2;
+  string relative_package_path = 3;
+  string stable_name = 4;
+}
+
+message SkillCatalogDiagnosticsSummary {
+  string posture = 1;
+  string highest_severity = 2;
+  repeated string reason_codes = 3;
+  uint32 issue_count = 4;
+  repeated string source_categories = 5;
+}
+
+message SkillCatalogReadinessSummary {
+  string posture = 1;
+  repeated string missing_requirement_kinds = 2;
+  repeated string missing_requirement_names = 3;
+  repeated string reason_codes = 4;
+}
+
+message SkillFeedbackReasonCount {
+  string reason_code = 1;
+  uint64 count = 2;
+}
+
+message SkillFeedbackEvidence {
+  string occurred_at = 1;
+  string signal_kind = 2;
+  optional string reason_code = 3;
+  optional string session_id = 4;
+  optional string task_id = 5;
+}
+
+message SkillEffectivenessFeedbackSnapshot {
+  string stable_skill_name = 1;
+  optional string lifecycle_version_id = 2;
+  string generated_at = 3;
+  uint64 sample_count = 4;
+  uint64 recommended_count = 5;
+  uint64 selected_count = 6;
+  uint64 attached_count = 7;
+  repeated SkillFeedbackReasonCount skipped_reason_histogram = 8;
+  uint64 succeeded_outcome_count = 9;
+  uint64 failed_outcome_count = 10;
+  uint64 helpful_count = 11;
+  uint64 unhelpful_count = 12;
+  uint64 needs_review_count = 13;
+  string posture = 14;
+  repeated string reason_codes = 15;
+  string next_action = 16;
+  repeated SkillFeedbackEvidence latest_positive_evidence = 17;
+  repeated SkillFeedbackEvidence latest_negative_evidence = 18;
+}
+
+message RecordExplicitSkillFeedbackRequest {
+  string workspace_id = 1;
+  string request_id = 2;
+  string stable_skill_name = 3;
+  optional string lifecycle_version_id = 4;
+  optional string session_id = 5;
+  optional string task_id = 6;
+  string choice = 7;
+  string occurred_at = 8;
+}
+
+message RecordExplicitSkillFeedbackReply {
+  string status = 1;
+  SkillEffectivenessFeedbackSnapshot stable_snapshot = 2;
+  optional SkillEffectivenessFeedbackSnapshot version_snapshot = 3;
+}
+
+message GetSkillEffectivenessFeedbackRequest {
+  string workspace_id = 1;
+  string stable_skill_name = 2;
+  optional string lifecycle_version_id = 3;
+}
+
+message GetSkillEffectivenessFeedbackReply {
+  SkillEffectivenessFeedbackSnapshot snapshot = 1;
+}
+
+message SkillCatalogEffectivenessSummary {
+  string posture = 1;
+  uint32 usage_count = 2;
+  uint32 success_count = 3;
+  uint32 failure_count = 4;
+  repeated string reason_codes = 5;
+  SkillEffectivenessFeedbackSnapshot feedback = 6;
+}
+
+message SkillCatalogLifecycleSummary {
+  bool has_registry_entry = 1;
+  bool has_active_version = 2;
+  bool rollback_available = 3;
+  string readiness_posture = 4;
+}
+
+message SkillCatalogEntry {
+  SkillCatalogEntryIdentity identity = 1;
+  string display_name = 2;
+  string description = 3;
+  string category = 4;
+  repeated string tags = 5;
+  string format = 6;
+  string runtime_state = 7;
+  string scan_verdict = 8;
+  bool is_attachable = 9;
+  SkillCatalogDiagnosticsSummary diagnostics = 10;
+  SkillCatalogReadinessSummary readiness = 11;
+  SkillCatalogEffectivenessSummary effectiveness = 12;
+  SkillCatalogLifecycleSummary lifecycle = 13;
+  string availability = 14;
+  repeated string reason_codes = 15;
+  string next_action = 16;
+  repeated SkillCatalogSourceIdentity shadowed_sources = 17;
+  string human_summary = 18;
+}
+
+message SkillCatalogProjectionSnapshot {
+  SkillCatalogScopeMetadata scope = 1;
+  string generated_at = 2;
+  repeated SkillCatalogEntry entries = 3;
+}
+
+message ListSkillCatalogRequest {
+  bool refresh = 1;
+}
+
+message ListSkillCatalogReply {
+  SkillCatalogProjectionSnapshot projection = 1;
+}
+
+message ExplainSkillCatalogRequest {
+  string skill_name = 1;
+  bool refresh = 2;
+}
+
+message ExplainSkillCatalogReply {
+  SkillCatalogEntry entry = 1;
+  SkillCatalogScopeMetadata scope = 2;
+  string generated_at = 3;
+}
+message RecommendSkillsRequest {
+  string prompt_preview = 1;
+  optional string session_id = 2;
+  repeated string active_skill_names = 3;
+  uint32 limit = 4;
+}
+
+message SkillRecommendationEntry {
+  SkillCatalogEntryIdentity identity = 1;
+  string display_name = 2;
+  string description = 3;
+  string category = 4;
+  repeated string tags = 5;
+  uint32 relevance_score = 6;
+  sint32 effectiveness_adjustment = 7;
+  uint32 final_score = 8;
+  string posture = 9;
+  repeated string reason_codes = 10;
+  string human_summary = 11;
+  string availability = 12;
+  string next_action = 13;
+  SkillEffectivenessFeedbackSnapshot effectiveness = 14;
+}
+
+message SkillRecommendationOmittedCounts {
+  uint32 recommended = 1;
+  uint32 already_active = 2;
+  uint32 setup_needed = 3;
+  uint32 blocked = 4;
+}
+
+message SkillRecommendationSnapshot {
+  SkillCatalogScopeMetadata catalog_scope = 1;
+  string catalog_generated_at = 2;
+  repeated SkillRecommendationEntry entries = 3;
+  uint32 matched_count = 4;
+  uint32 returned_count = 5;
+  SkillRecommendationOmittedCounts omitted_counts = 6;
+  repeated string reason_codes = 7;
+  string human_summary = 8;
+  optional string next_action = 9;
+  repeated string unknown_active_skill_names = 10;
+  uint32 omitted_unknown_active_skill_count = 11;
+}
+
+message RecommendSkillsReply {
+  SkillRecommendationSnapshot snapshot = 1;
+}
+
+message PreviewSkillDailyPlanRequest {
+  string workspace_id = 1;
+  optional string focus_skill_name = 2;
+  optional string prompt_preview = 3;
+  repeated string active_skill_names = 4;
+  uint32 limit = 5;
+}
+
+message SkillDailyActionItem {
+  string stable_name = 1;
+  string display_name = 2;
+  string availability = 3;
+  optional string recommendation_posture = 4;
+  optional uint32 recommendation_score = 5;
+  repeated string reason_codes = 6;
+  string next_action = 7;
+  optional string command_hint = 8;
+  bool requires_confirmation = 9;
+  bool is_directly_usable = 10;
+  string human_summary = 11;
+  SkillEffectivenessFeedbackSnapshot effectiveness = 12;
+}
+
+message SkillDailyPlanSnapshot {
+  string mode = 1;
+  string catalog_generated_at = 2;
+  string generated_at = 3;
+  repeated string active_skill_names = 4;
+  repeated SkillDailyActionItem items = 5;
+  repeated string unknown_active_skill_names = 6;
+  optional string next_action = 7;
+  string human_summary = 8;
+}
+
+message PreviewSkillDailyPlanReply {
+  SkillDailyPlanSnapshot snapshot = 1;
+}
+
+message PreviewSkillForSessionRequest {
+  string session_id = 1;
+  string skill_name = 2;
+  optional string intent_summary = 3;
+}
+
+message SkillPreviewContentIdentity {
+  uint32 identity_version = 9;
+  string stable_skill_name = 1;
+  string source_kind = 2;
+  string source_root_identity = 3;
+  optional string package_version = 4;
+  optional string lifecycle_version_id = 5;
+  string content_hash = 6;
+  string catalog_scope_fingerprint = 7;
+  string attachment_decision_digest = 8;
+}
+
+message SkillPreviewMetadata {
+  string display_name = 1;
+  string description = 2;
+  string category = 3;
+  repeated string tags = 4;
+}
+
+message SkillPreviewDiagnostics {
+  string scan_verdict = 1;
+  repeated string reason_codes = 2;
+  uint32 issue_count = 3;
+  repeated string missing_requirement_names = 4;
+  repeated string required_tools = 5;
+  repeated string required_toolsets = 6;
+  repeated string required_runtimes = 7;
+}
+
+message SkillPreviewLinkedFile {
+  string kind = 1;
+  string relative_path = 2;
+  uint64 size_bytes = 3;
+  string content_digest = 4;
+  string scan_state = 5;
+}
+
+message SkillPreviewBudget {
+  uint32 estimated_context_bytes = 1;
+  uint32 estimated_context_tokens = 2;
+  optional uint32 context_limit_tokens = 3;
+  string posture = 4;
+}
+
+message SkillPreviewExecutableSummary {
+  uint32 declaration_count = 1;
+  string state = 2;
+  bool enabled = 3;
+  uint32 approval_required_count = 4;
+  repeated string required_sandbox_capabilities = 5;
+  repeated string reason_codes = 6;
+}
+
+message SkillPreviewProposalSummary {
+  string proposal_id = 1;
+  string status = 2;
+  string created_at = 3;
+  string expires_at = 4;
+}
+
+message SkillPreviewOmittedCounts {
+  uint32 diagnostics = 1;
+  uint32 requirements = 2;
+  uint32 linked_files = 3;
+}
+
+message SkillPreviewSnapshot {
+  string contract_kind = 1;
+  SkillPreviewContentIdentity content_identity = 2;
+  SkillPreviewMetadata metadata = 3;
+  string catalog_generated_at = 4;
+  string posture = 5;
+  repeated string match_reason_codes = 6;
+  SkillPreviewDiagnostics diagnostics = 7;
+  repeated SkillPreviewLinkedFile linked_files = 8;
+  SkillPreviewBudget budget = 9;
+  SkillPreviewExecutableSummary executable = 10;
+  optional SkillPreviewProposalSummary proposal = 11;
+  repeated string reason_codes = 12;
+  string next_action = 13;
+  SkillPreviewOmittedCounts omitted_counts = 14;
+  string human_summary = 15;
+}
+
+message PreviewSkillForSessionReply {
+  SkillPreviewSnapshot snapshot = 1;
+}
+
+message ResolveSkillAttachmentProposalRequest {
+  string session_id = 1;
+  string proposal_id = 2;
+  string decision = 3;
+  uint64 expected_revision = 4;
+  string operator_source = 5;
+}
+
+message AttachSessionSkillRequest {
+  string session_id = 1;
+  string skill_name = 2;
+  uint64 expected_revision = 3;
+  string operator_source = 4;
+}
+
+message DetachSessionSkillRequest {
+  string session_id = 1;
+  string skill_name = 2;
+  uint64 expected_revision = 3;
+  string operator_source = 4;
+}
+
+message GetSessionSkillStateRequest { string session_id = 1; }
+
+message SessionSkillAttachmentSnapshot {
+  string stable_skill_name = 1;
+  string content_identity_digest = 2;
+  optional string proposal_id = 3;
+  string attached_by = 4;
+  int64 attached_at_unix_secs = 5;
+}
+
+message SessionSkillPendingProposalSnapshot {
+  string proposal_id = 1;
+  string stable_skill_name = 2;
+  string status = 3;
+  string content_identity_digest = 4;
+  int64 created_at_unix_secs = 5;
+  int64 expires_at_unix_secs = 6;
+  repeated string reason_codes = 7;
+}
+
+message SessionSkillStateSnapshot {
+  string session_id = 1;
+  uint64 revision = 2;
+  repeated SessionSkillAttachmentSnapshot active = 3;
+  repeated SessionSkillPendingProposalSnapshot pending = 4;
+  int64 updated_at_unix_secs = 5;
+}
+
+message SessionSkillMutationSnapshot {
+  string posture = 1;
+  string reason_code = 2;
+  string next_action = 3;
+  string human_summary = 4;
+  SessionSkillStateSnapshot state = 5;
+  optional SessionSkillPendingProposalSnapshot proposal = 6;
+}
+
+message ResolveSkillAttachmentProposalReply { SessionSkillMutationSnapshot snapshot = 1; }
+message AttachSessionSkillReply { SessionSkillMutationSnapshot snapshot = 1; }
+message DetachSessionSkillReply { SessionSkillMutationSnapshot snapshot = 1; }
+message GetSessionSkillStateReply { SessionSkillStateSnapshot snapshot = 1; }
+
+message PrepareSkillUseRequest {
+  string session_id = 1;
+  string skill_name = 2;
+  string operator_source = 3;
+}
+
+message ConfirmSkillUseRequest {
+  string session_id = 1;
+  string skill_name = 2;
+  string proposal_id = 3;
+  uint64 expected_revision = 4;
+  string operator_source = 5;
+}
+
+message GetSessionSkillUsageRequest {
+  string session_id = 1;
+  uint32 page_size = 2;
+  optional string page_token = 3;
+  bool refresh = 4;
+}
+
+message SkillUsageSourceSnapshot {
+  string kind = 1;
+  string scope = 2;
+  string stable_name = 3;
+  optional string version_id = 4;
+  bool effective = 5;
+}
+
+message SkillUsageItemSnapshot {
+  string skill_name = 1;
+  string display_name = 2;
+  string purpose = 3;
+  string admission = 4;
+  string selection = 5;
+  string last_turn = 6;
+  repeated string last_turn_reason_codes = 7;
+  repeated SkillUsageSourceSnapshot sources = 8;
+  repeated string reason_codes = 9;
+  repeated string missing_requirement_names = 10;
+  string primary_action = 11;
+  bool truncated = 12;
+  uint32 omitted_count = 13;
+  bool removal_available = 14;
+}
+
+message SessionSkillUsageSnapshot {
+  string session_id = 1;
+  optional uint64 revision = 2;
+  bool daily_use_ui_enabled = 3;
+  bool catalog_available = 4;
+  bool selection_available = 5;
+  bool sources_available = 6;
+  bool evidence_available = 7;
+  optional string last_turn_id = 8;
+  repeated SkillUsageItemSnapshot items = 9;
+  optional string next_page_token = 10;
+  int64 generated_at_unix_secs = 11;
+  bool truncated = 12;
+  uint32 omitted_count = 13;
+}
+
+message SkillUseReviewSnapshot {
+  string session_id = 1;
+  string skill_name = 2;
+  optional uint64 expected_revision = 3;
+  string outcome = 4;
+  optional string proposal_id = 5;
+  optional int64 expires_at_unix_secs = 6;
+  string purpose = 7;
+  string source = 8;
+  optional string version = 9;
+  optional string content_identity_digest = 10;
+  repeated string warnings = 11;
+  repeated string missing_requirement_names = 12;
+  repeated string reason_codes = 13;
+  string primary_action = 14;
+  bool truncated = 15;
+  uint32 omitted_count = 16;
+}
+
+message SkillUseMutationSnapshot {
+  string session_id = 1;
+  string skill_name = 2;
+  string outcome = 3;
+  SessionSkillStateSnapshot state = 4;
+  repeated string reason_codes = 5;
+  string primary_action = 6;
+  string human_summary = 7;
+}
+
+message PrepareSkillUseReply { SkillUseReviewSnapshot snapshot = 1; }
+
+message ConfirmSkillUseReply { SkillUseMutationSnapshot snapshot = 1; }
+
+message GetSessionSkillUsageReply { SessionSkillUsageSnapshot snapshot = 1; }
+
+message CreateSkillPackageRequest {
+  string workspace_id = 1;
+  string name = 2;
+  string description = 3;
+  optional string category = 4;
+  repeated string tags = 5;
+}
+message CheckSkillPackageRequest { string workspace_id = 1; string name = 2; }
+message DryRunSkillPackageRequest { string workspace_id = 1; string name = 2; string fixture_prompt = 3; }
+message SkillAuthoringIssueCounts { uint32 errors = 1; uint32 warnings = 2; uint32 infos = 3; }
+message SkillAuthoringIssueSnapshot {
+  string severity = 1; string code = 2; string source_kind = 3;
+  optional string relative_source_path = 4; optional uint32 line = 5; optional uint32 column = 6;
+  string message = 7; string next_action = 8;
+}
+message SkillAuthoringCheckSnapshot {
+  string workspace_id = 1; string stable_name = 2; string catalog_fingerprint = 3;
+  string posture = 4; repeated SkillAuthoringIssueSnapshot issues = 5;
+  SkillAuthoringIssueCounts counts = 6; string next_action = 7;
+}
+message SkillAuthoringCreateSnapshot {
+  string workspace_id = 1; string stable_name = 2; string relative_package_path = 3;
+  string posture = 4; optional SkillAuthoringCheckSnapshot check = 5;
+  optional string failure_reason = 6; string next_action = 7;
+}
+message SkillAuthoringBlockSummarySnapshot {
+  string title = 1; uint32 estimated_bytes = 2; bool included = 3; optional string reason = 4;
+}
+message SkillAuthoringRequirementSnapshot { string kind = 1; string name = 2; bool available = 3; }
+message SkillAuthoringWouldRequireSnapshot { string kind = 1; string reason = 2; }
+message SkillAuthoringDryRunSnapshot {
+  SkillAuthoringCheckSnapshot check = 1; string simulation_posture = 2;
+  repeated string attachment_reasons = 3; repeated SkillAuthoringBlockSummarySnapshot blocks = 4;
+  string rendered_preview = 5; string rendered_digest = 6; uint32 estimated_bytes = 7;
+  uint32 estimated_tokens = 8; uint32 limit_bytes = 9; string budget_posture = 10;
+  repeated SkillAuthoringRequirementSnapshot requirements = 11;
+  repeated SkillAuthoringWouldRequireSnapshot would_require = 12; string side_effects = 13;
+}
+message CreateSkillPackageReply { SkillAuthoringCreateSnapshot snapshot = 1; }
+message CheckSkillPackageReply { SkillAuthoringCheckSnapshot snapshot = 1; }
+message DryRunSkillPackageReply { SkillAuthoringDryRunSnapshot snapshot = 1; }
+message SubmitGatewayPromptRequest {
+  string gateway_name = 1;
+  string external_thread_id = 2;
+  string prompt_text = 3;
+  repeated string skill_names = 4;
+}
+
+message SubmitGatewayPromptReply {
+  string session_id = 1;
+  string task_id = 2;
+  string task_lifecycle_state = 3;
+  bool created_session = 4;
+  repeated string applied_skills = 5;
+}
+
+message ChannelSnapshot {
+  string adapter_id = 1;
+  string kind = 2;
+  string state = 3;
+  string risk_class = 4;
+  repeated string capabilities = 5;
+  optional string channel_trace_id = 6;
+  optional string governance_decision = 7;
+  optional string governance_reason_code = 8;
+  optional string next_eligible_at = 9;
+}
+
+message ChannelIdentityBindingSnapshot {
+  string identity_binding_id = 1;
+  string adapter_id = 2;
+  string external_user_id = 3;
+  string state = 4;
+  string workspace_id = 5;
+}
+
+message ChannelThreadBindingSnapshot {
+  string thread_binding_id = 1;
+  string adapter_id = 2;
+  string external_thread_id = 3;
+  string session_id = 4;
+  string state = 5;
+}
+
+message DeliveryAttemptSnapshot {
+  string delivery_attempt_id = 1;
+  string egress_event_id = 2;
+  string state = 3;
+  string details = 4;
+  uint32 retry_count = 5;
+  uint32 max_attempts = 6;
+  string next_attempt_at = 7;
+  string last_error = 8;
+  string terminal_reason = 9;
+  string adapter_payload_hash = 10;
+  optional string channel_trace_id = 11;
+  optional string governance_decision = 12;
+  optional string governance_reason_code = 13;
+  optional string next_eligible_at = 14;
+}
+
+message ChannelDeliveryWorkerStatusSnapshot {
+  bool enabled = 1;
+  string lease_name = 2;
+  bool lease_acquired = 3;
+  string holder_summary = 4;
+  bool held_by_current_process = 5;
+  string heartbeat_at = 6;
+  string expires_at = 7;
+  string last_tick_started_at = 8;
+  string last_tick_finished_at = 9;
+  string last_tick_result_summary = 10;
+  string contention_state = 11;
+  string backoff_reason = 12;
+}
+
+message ChannelPairingChallengeSnapshot {
+  string pairing_challenge_id = 1;
+  optional string channel_trace_id = 2;
+  string adapter_id = 3;
+  string external_user_summary = 4;
+  string external_thread_summary = 5;
+  string state = 6;
+  uint32 attempt_count = 7;
+  uint32 max_attempts = 8;
+  string expires_at = 9;
+  string created_at = 10;
+  optional string consumed_at = 11;
+  optional string binding_decision_id = 12;
+  optional string egress_event_id = 13;
+  optional string delivery_attempt_id = 14;
+  string disposition = 15;
+  string reason_code = 16;
+  bool response_queue_failed = 17;
+}
+
+message ChannelTraceSnapshot {
+  string trace_state = 1;
+  optional string channel_trace_id = 2;
+  optional string adapter_id = 3;
+  optional string channel_kind = 4;
+  optional string ingress_disposition = 5;
+  optional string binding_decision_kind = 6;
+  optional string binding_reason_summary = 7;
+  optional string session_id_summary = 8;
+  optional string task_id_summary = 9;
+  optional string command_outcome = 10;
+  optional string pairing_outcome = 11;
+  optional string egress_event_id = 12;
+  optional string delivery_attempt_id = 13;
+  optional string delivery_state = 14;
+  optional string governance_reason_code = 15;
+  optional string provider_message_id_summary = 16;
+  optional string adapter_payload_hash = 17;
+  optional string created_at = 18;
+  optional string ingress_recorded_at = 19;
+  optional string binding_decided_at = 20;
+  optional string egress_created_at = 21;
+  optional string delivery_updated_at = 22;
+}
+
+message ChannelTraceListItemSnapshot {
+  string channel_trace_id = 1;
+  string adapter_id = 2;
+  string channel_kind = 3;
+  optional string ingress_disposition = 4;
+  optional string delivery_state = 5;
+  string created_at = 6;
+  string updated_at = 7;
+}
+
+message SubmitPairingCodeRequest {
+  string adapter_id = 1;
+  string external_user_id = 2;
+  string external_thread_id = 3;
+  string code = 4;
+  string action = 5;
+}
+
+message SubmitPairingCodeReply {
+  optional ChannelPairingChallengeSnapshot snapshot = 1;
+}
+
+message ListChannelPairingChallengesRequest {
+  string adapter_id = 1;
+  uint32 limit = 2;
+}
+
+message ListChannelPairingChallengesReply {
+  repeated ChannelPairingChallengeSnapshot challenges = 1;
+}
+
+message GetChannelBindingStatusRequest {
+  string adapter_id = 1;
+  string external_user_id = 2;
+  string external_thread_id = 3;
+}
+
+message GetChannelBindingStatusReply {
+  optional ChannelIdentityBindingSnapshot identity_binding = 1;
+  optional ChannelThreadBindingSnapshot thread_binding = 2;
+  optional ChannelBindingDecisionSnapshot latest_decision = 3;
+}
+
+message InspectChannelTraceRequest {
+  string channel_trace_id = 1;
+}
+
+message InspectChannelTraceReply {
+  optional ChannelTraceSnapshot snapshot = 1;
+}
+
+message ListChannelTracesRequest {
+  uint32 limit = 1;
+}
+
+message ListChannelTracesReply {
+  repeated ChannelTraceListItemSnapshot traces = 1;
+}
+message ListChannelsRequest {}
+
+message ListChannelsReply {
+  repeated ChannelSnapshot channels = 1;
+}
+
+message SetChannelEnabledRequest {
+  string adapter_id = 1;
+  bool enabled = 2;
+}
+
+message SetChannelEnabledReply {
+  optional ChannelSnapshot channel = 1;
+}
+
+message TestChannelRequest {
+  string adapter_id = 1;
+}
+
+message TestChannelReply {
+  string adapter_id = 1;
+  string status = 2;
+  string details = 3;
+}
+
+message TestChannelTransportRequest {
+  string adapter_id = 1;
+}
+
+message TestChannelTransportReply {
+  string adapter_id = 1;
+  string status = 2;
+  string details = 3;
+  string checked_at = 4;
+}
+
+message FeishuChannelCheckEvidenceSnapshot {
+  string adapter_id = 1;
+  string state = 2;
+  string reason_code = 3;
+  string transport = 4;
+  string endpoint_host_summary = 5;
+  repeated string credential_ref_summary = 6;
+  string trust_posture = 7;
+  string network_egress_posture = 8;
+  string redaction_marker = 9;
+  optional string message = 10;
+  string checked_at = 11;
+}
+
+message RunFeishuTransportCheckRequest {
+  string adapter_id = 1;
+  string operator_id = 2;
+}
+
+message RunFeishuTransportCheckReply {
+  optional FeishuChannelCheckEvidenceSnapshot check = 1;
+}
+
+message SubmitChannelIngressRequest {
+  string adapter_id = 1;
+  string external_message_id = 2;
+  string external_thread_id = 3;
+  string external_user_id = 4;
+  string text = 5;
+  string attachments_json = 6;
+  repeated string skill_names = 7;
+}
+
+message SubmitChannelIngressReply {
+  string session_id = 1;
+  string task_id = 2;
+  string task_lifecycle_state = 3;
+  bool created_session = 4;
+  bool duplicate_ingress = 5;
+  string binding_state = 6;
+  string binding_decision_id = 7;
+  string ingress_diagnostic_id = 8;
+  string duplicate_reason = 9;
+}
+
+message SubmitIngressRequest {
+  string ingress_kind = 1;
+  string adapter_id = 2;
+  optional string external_message_id = 3;
+  string external_thread_id = 4;
+  optional string external_user_id = 5;
+  string text = 6;
+  optional string attachments_json = 7;
+  repeated string skill_names = 8;
+}
+
+message SubmitIngressReply {
+  string ingress_kind = 1;
+  string adapter_id = 2;
+  oneof result {
+    SubmitGatewayPromptReply gateway_result = 3;
+    SubmitChannelIngressReply channel_result = 4;
+  }
+}
+
+message ForwardFeishuCallbackRequest {
+  string adapter_id = 1;
+  string x_lark_request_timestamp = 2;
+  string x_lark_request_nonce = 3;
+  string x_lark_signature = 4;
+  map<string, string> query_summary = 5;
+  bytes body = 6;
+  string received_at_rfc3339 = 7;
+  string remote_addr_summary = 8;
+}
+
+message ForwardFeishuCallbackReply {
+  int32 http_status = 1;
+  bytes response_body = 2;
+  string reason_code = 3;
+  string receipt_id = 4;
+  string adapter_payload_hash = 5;
+  string redaction_marker = 6;
+}
+
+message ChannelBindingDecisionSnapshot {
+  string binding_decision_id = 1;
+  string adapter_id = 2;
+  string external_user_id = 3;
+  string external_thread_id = 4;
+  string decision_kind = 5;
+  string reason = 6;
+  string operator_id = 7;
+  string created_at = 8;
+  optional string channel_trace_id = 9;
+}
+
+message ChannelIngressDiagnosticSnapshot {
+  string ingress_diagnostic_id = 1;
+  string adapter_id = 2;
+  string external_message_id = 3;
+  string external_thread_id = 4;
+  string external_user_id = 5;
+  string binding_state = 6;
+  string duplicate_reason = 7;
+  string out_of_order_reason = 8;
+  string attachment_skipped_reason = 9;
+  string payload_hash = 10;
+  string cursor = 11;
+  string received_at = 12;
+  string normalized_at = 13;
+  string binding_decision_id = 14;
+  optional string channel_trace_id = 15;
+}
+
+message ChannelPromptEvidenceSnapshot {
+  string task_id = 1;
+  string adapter_id = 2;
+  string channel_kind = 3;
+  string risk_class = 4;
+  string external_message_id = 5;
+  string external_thread_id = 6;
+  string external_user_id = 7;
+  string identity_binding_id = 8;
+  string thread_binding_id = 9;
+  string binding_state = 10;
+  string attachment_skipped_reason = 11;
+  string ingress_diagnostic_id = 12;
+  string source_ingress_event_id = 13;
+  string delivery_target = 14;
+}
+
+message DraftFollowUpResumeSnapshot {
+  string follow_up_task_id = 1;
+  string goal_id = 2;
+  string source_session_id = 3;
+  string draft_task_id = 4;
+  string status = 5;
+  string autonomy_decision_kind = 6;
+  string blocked_reason = 7;
+  string delegation_scope_id = 8;
+  string channel_adapter_id = 9;
+  string external_thread_id = 10;
+  string source_channel_message_id = 11;
+  string trigger_evidence = 12;
+}
+
+message ListChannelBindingsRequest {
+  string adapter_id = 1;
+}
+
+message ListChannelBindingsReply {
+  repeated ChannelIdentityBindingSnapshot identity_bindings = 1;
+  repeated ChannelThreadBindingSnapshot thread_bindings = 2;
+}
+
+message ApproveChannelBindingRequest {
+  string adapter_id = 1;
+  string external_user_id = 2;
+  string external_thread_id = 3;
+  string workspace_id = 4;
+  string session_id = 5;
+  string reason = 6;
+  string operator_id = 7;
+}
+
+message ApproveChannelBindingReply {
+  optional ChannelBindingDecisionSnapshot decision = 1;
+}
+
+message RejectChannelBindingRequest {
+  string adapter_id = 1;
+  string external_user_id = 2;
+  string external_thread_id = 3;
+  string workspace_id = 4;
+  string reason = 5;
+  string operator_id = 6;
+}
+
+message RejectChannelBindingReply {
+  optional ChannelBindingDecisionSnapshot decision = 1;
+}
+
+message ResetChannelBindingRequest {
+  string binding_kind = 1;
+  string binding_id = 2;
+  string reason = 3;
+  string operator_id = 4;
+}
+
+message ResetChannelBindingReply {
+  optional ChannelIdentityBindingSnapshot identity_binding = 1;
+  optional ChannelThreadBindingSnapshot thread_binding = 2;
+}
+
+message RebindChannelThreadRequest {
+  string thread_binding_id = 1;
+  string session_id = 2;
+  string workspace_id = 3;
+  string reason = 4;
+  string operator_id = 5;
+}
+
+message RebindChannelThreadReply {
+  optional ChannelThreadBindingSnapshot thread_binding = 1;
+}
+
+message ListChannelBindingDecisionsRequest {
+  string adapter_id = 1;
+  uint32 limit = 2;
+}
+
+message ListChannelBindingDecisionsReply {
+  repeated ChannelBindingDecisionSnapshot decisions = 1;
+}
+
+message ListChannelIngressDiagnosticsRequest {
+  string adapter_id = 1;
+  uint32 limit = 2;
+}
+
+message ListChannelIngressDiagnosticsReply {
+  repeated ChannelIngressDiagnosticSnapshot diagnostics = 1;
+}
+
+message ListChannelThreadBindingsRequest {
+  string adapter_id = 1;
+}
+
+message ListChannelThreadBindingsReply {
+  repeated ChannelThreadBindingSnapshot bindings = 1;
+}
+
+message ListChannelDeliveryAttemptsRequest {
+  uint32 limit = 1;
+}
+
+message ListChannelDeliveryAttemptsReply {
+  repeated DeliveryAttemptSnapshot attempts = 1;
+}
+
+message GetChannelDeliveryWorkerStatusRequest {}
+
+message GetChannelDeliveryWorkerStatusReply {
+  optional ChannelDeliveryWorkerStatusSnapshot status = 1;
+}
+
+message TickChannelDeliveryRequest {
+  uint32 limit = 1;
+}
+
+message TickChannelDeliveryReply {
+  uint32 processed_attempts = 1;
+  uint32 sent = 2;
+  uint32 retry_scheduled = 3;
+  uint32 degraded = 4;
+  uint32 failed = 5;
+}
+
+message PollChannelTransportRequest {
+  string adapter_id = 1;
+  string cursor = 2;
+  uint32 limit = 3;
+}
+
+message PollChannelTransportReply {
+  string adapter_id = 1;
+  string cursor = 2;
+  string next_cursor = 3;
+  uint32 polled_messages = 4;
+  uint32 accepted_messages = 5;
+  uint32 review_needed = 6;
+  uint32 duplicate_messages = 7;
+  string degraded_reason = 8;
+}
+
+message TickChannelTransportDeliveryRequest {
+  string adapter_id = 1;
+  uint32 limit = 2;
+}
+
+message TickChannelTransportDeliveryReply {
+  uint32 processed_attempts = 1;
+  uint32 sent = 2;
+  uint32 retry_scheduled = 3;
+  uint32 degraded = 4;
+  uint32 failed = 5;
+}
+
+message TaskSnapshot {
+  string task_id = 1;
+  string session_id = 2;
+  string lifecycle_state = 3;
+  string workspace_id = 4;
+  string input_text = 5;
+  uint64 task_event_count = 6;
+  string last_event_type = 7;
+  string latest_approval_request_id = 8;
+  string latest_approval_request_state = 9;
+  string latest_background_job_id = 10;
+  string latest_background_job_state = 11;
+}
+
+message ListTasksRequest {}
+
+message ListTasksReply {
+  repeated TaskSnapshot tasks = 1;
+}
+
+message GetTaskRequest {
+  string task_id = 1;
+}
+
+message GetTaskReply {
+  optional TaskSnapshot task = 1;
+}
+
+message CancelTaskRequest {
+  string task_id = 1;
+  string note = 2;
+}
+
+message CancelTaskReply {
+  optional TaskSnapshot task = 1;
+}
+
+message TaskGraphChildDiagnosticsSnapshot {
+  string task_id = 1;
+  string lifecycle_state = 2;
+  string relationship_kind = 3;
+  string propagation_policy = 4;
+  string operator_reason = 5;
+  string progress_state = 6;
+}
+
+message TaskGraphDiagnosticsSnapshot {
+  string root_task_id = 1;
+  string inspected_task_id = 2;
+  string parent_task_id = 3;
+  uint32 graph_depth = 4;
+  uint64 child_count = 5;
+  uint64 running_child_count = 6;
+  uint64 completed_child_count = 7;
+  uint64 failed_child_count = 8;
+  uint64 canceled_child_count = 9;
+  uint64 waiting_approval_child_count = 10;
+  string progress_state = 11;
+  string parent_propagation_state = 12;
+  string resume_readiness = 13;
+  string latest_child_failure = 14;
+  string latest_child_approval = 15;
+  repeated TaskGraphChildDiagnosticsSnapshot children = 16;
+  string redaction_marker = 17;
+}
+
+message TaskGraphResumeProjectionSnapshot {
+  string parent_task_id = 1;
+  string progress_state = 2;
+  uint64 completed_child_count = 3;
+  uint64 failed_child_count = 4;
+  uint64 canceled_child_count = 5;
+  repeated string child_completion_summary = 6;
+  repeated string child_failure_summary = 7;
+  repeated string bounded_output_summary = 8;
+  string redaction_marker = 9;
+}
+
+message DelegatedTaskScopeSnapshot {
+  string workspace_id = 1;
+  string session_id = 2;
+  string goal = 3;
+  string input_summary = 4;
+  repeated string allowed_toolsets = 5;
+  repeated string denied_toolsets = 6;
+  repeated string allowed_tools = 7;
+  repeated string sandbox_capabilities = 8;
+  uint32 budget_cap_units = 9;
+  string approval_posture = 10;
+  string skill_attachment_policy = 11;
+  string memory_context_policy = 12;
+  string operator_reason = 13;
+  string redaction_marker = 14;
+}
+
+message DelegatedTaskPlanSnapshot {
+  string plan_id = 1;
+  string parent_task_id = 2;
+  string state = 3;
+  optional DelegatedTaskScopeSnapshot scope = 4;
+  string propagation_policy = 5;
+  string review_reason = 6;
+  string child_task_id = 7;
+  string redaction_marker = 8;
+}
+
+message ListTaskGraphsRequest {
+  uint32 limit = 1;
+}
+
+message ListTaskGraphsReply {
+  repeated TaskGraphDiagnosticsSnapshot graphs = 1;
+}
+
+message GetTaskGraphRequest {
+  string task_id = 1;
+}
+
+message GetTaskGraphReply {
+  optional TaskGraphDiagnosticsSnapshot graph = 1;
+}
+
+message CreateDelegatedTaskPlanRequest {
+  string parent_task_id = 1;
+  string goal = 2;
+  repeated string requested_toolsets = 3;
+  repeated string requested_sandbox_capabilities = 4;
+  uint32 requested_budget_cap_units = 5;
+  string requested_approval_posture = 6;
+  string operator_reason = 7;
+}
+
+message CreateDelegatedTaskPlanReply {
+  optional DelegatedTaskPlanSnapshot plan = 1;
+}
+
+message ReviewDelegatedTaskPlanRequest {
+  string plan_id = 1;
+  string decision = 2;
+  string operator_reason = 3;
+}
+
+message ReviewDelegatedTaskPlanReply {
+  optional DelegatedTaskPlanSnapshot plan = 1;
+}
+
+message CancelChildTaskRequest {
+  string child_task_id = 1;
+  string note = 2;
+}
+
+message CancelChildTaskReply {
+  optional TaskGraphDiagnosticsSnapshot graph = 1;
+}
+
+message CancelTaskGraphRequest {
+  string root_task_id = 1;
+  string note = 2;
+}
+
+message CancelTaskGraphReply {
+  optional TaskGraphDiagnosticsSnapshot graph = 1;
+}
+
+message ResumeParentFromTaskGraphRequest {
+  string parent_task_id = 1;
+  string operator_reason = 2;
+}
+
+message ResumeParentFromTaskGraphReply {
+  optional TaskGraphResumeProjectionSnapshot projection = 1;
+}
+
+message WatchTaskEventsRequest {
+  string task_id = 1;
+  uint64 after_sequence_no = 2;
+}
+
+message WatchTaskEventsReply {
+  string task_id = 1;
+  uint64 sequence_no = 2;
+  string event_type = 3;
+  string payload_json = 4;
+  string recorded_at = 5;
+}
+
+message BudgetUsageSnapshot {
+  string session_id = 1;
+  uint32 consumed_tool_units = 2;
+  uint32 max_tool_units = 3;
+}
+
+message ToolCallSnapshot {
+  string tool_call_id = 1;
+  string task_id = 2;
+  string tool_name = 3;
+  string lifecycle_state = 4;
+  string output_json = 5;
+}
+
+message ToolRegistryConflictSnapshot {
+  string tool_name = 1;
+  repeated string source_names = 2;
+  string reason = 3;
+}
+
+message ToolDiagnosticsEntrySnapshot {
+  string name = 1;
+  string description = 2;
+  string source = 3;
+  string category = 4;
+  string scope = 5;
+  string permission_level = 6;
+  string toolset = 7;
+  repeated string required_sandbox_capabilities = 8;
+  bool requires_approval_hint = 9;
+  string availability = 10;
+  bool is_high_frequency = 11;
+  uint32 max_result_bytes = 12;
+  string default_compaction_rule = 13;
+  bool concurrency_safe = 14;
+  bool model_visible = 15;
+  string visibility_reason_code = 16;
+  string visibility_reason = 17;
+}
+
+message McpServerDiagnosticsSnapshot {
+  string server_id = 1;
+  string connection_state = 2;
+  uint32 tool_count = 3;
+  uint32 resource_count = 4;
+  string catalog_state = 5;
+  string trust_state = 6;
+  bool read_only = 7;
+  repeated string conflict_owners = 8;
+  string reason_code = 9;
+  string degraded_reason = 10;
+  string latest_check_reason_code = 11;
+  string latest_check_message = 12;
+  string latest_check_checked_at = 13;
+  string transport = 14;
+  string endpoint_summary = 15;
+  string network_egress_posture = 16;
+  string tls_policy = 17;
+  string latest_check_transport = 18;
+  string latest_check_network_egress_posture = 19;
+  string latest_check_tls_policy = 20;
+  string latest_runtime_kind = 21;
+  string latest_runtime_source = 22;
+  string latest_runtime_state = 23;
+  string latest_runtime_version = 24;
+  string latest_runtime_path_label = 25;
+  string latest_runtime_reason_code = 26;
+}
+
+message McpResourceReadOutcomeSnapshot {
+  string server_id = 1;
+  string normalized_resource_uri = 2;
+  string outcome = 3;
+  uint32 returned_bytes = 4;
+  bool truncated = 5;
+  string reason_code = 6;
+  uint32 original_bytes = 7;
+  string truncation_reason_code = 8;
+  string transport = 9;
+}
+
+message McpToolInvokeOutcomeSnapshot {
+  string server_id = 1;
+  string normalized_tool_name = 2;
+  string raw_tool_name = 3;
+  string outcome = 4;
+  uint32 returned_bytes = 5;
+  bool truncated = 6;
+  string reason_code = 7;
+  uint32 original_bytes = 8;
+  string truncation_reason_code = 9;
+  string transport = 10;
+}
+
+message McpRuntimeDiagnosticsSnapshot {
+  uint32 configured_server_count = 1;
+  uint32 active_connection_count = 2;
+  uint32 degraded_connection_count = 3;
+  uint32 conflict_count = 4;
+  repeated McpServerDiagnosticsSnapshot servers = 5;
+  optional McpResourceReadOutcomeSnapshot latest_resource_read = 6;
+  optional McpToolInvokeOutcomeSnapshot latest_tool_invoke = 7;
+}
+
+message McpServerCheckEvidence {
+  string evidence_id = 1;
+  string workspace_id = 2;
+  string server_id = 3;
+  string config_digest = 4;
+  string runtime_state = 5;
+  string reason_code = 6;
+  string message = 7;
+  repeated string credential_refs = 8;
+  string trust_state = 9;
+  string startup_result = 10;
+  uint64 timeout_ms = 11;
+  uint32 tool_count = 12;
+  uint32 resource_count = 13;
+  uint32 degraded_resource_count = 14;
+  uint32 degraded_tool_count = 15;
+  string redaction_marker = 16;
+  string checked_at = 17;
+  string transport = 18;
+  string endpoint_summary = 19;
+  string network_egress_posture = 20;
+  string tls_policy = 21;
+  uint64 response_byte_bound = 22;
+  string transport_error_category = 23;
+  string runtime_kind = 24;
+  string runtime_source = 25;
+  string runtime_resolution_state = 26;
+  string runtime_version = 27;
+  string runtime_path_label = 28;
+  string runtime_reason_code = 29;
+}
+
+message McpServerOperatorSnapshot {
+  string server_id = 1;
+  string display_name = 2;
+  bool enabled = 3;
+  string transport = 4;
+  string runtime_state = 5;
+  string reason_code = 6;
+  string config_digest = 7;
+  string startup_policy = 8;
+  bool read_only = 9;
+  repeated string credential_refs = 10;
+  string trust_state = 11;
+  repeated string allowed_tool_name_prefixes = 12;
+  repeated string allowed_resource_uri_prefixes = 13;
+  optional McpServerCheckEvidence latest_check = 14;
+  string next_action = 15;
+  string endpoint_summary = 16;
+  string network_egress_posture = 17;
+  string tls_policy = 18;
+  string runtime_kind = 19;
+  string runtime_source = 20;
+  string runtime_resolution_state = 21;
+  string runtime_version = 22;
+  string runtime_path_label = 23;
+  string runtime_reason_code = 24;
+  optional string authorization_state = 25;
+  optional string authorization_reason_code = 26;
+  optional string authorization_expiry = 27;
+  optional string authorization_redaction_marker = 28;
+  bool operator_attest_read_only = 29;
+  string read_only_source = 30;
+}
+
+message ListMcpServersRequest {}
+
+message ListMcpServersReply {
+  repeated McpServerOperatorSnapshot servers = 1;
+}
+
+message InspectMcpServerRequest {
+  string server_id = 1;
+}
+
+message InspectMcpServerReply {
+  optional McpServerOperatorSnapshot server = 1;
+}
+
+message SetMcpServerEnabledRequest {
+  string server_id = 1;
+  bool enabled = 2;
+  string reason = 3;
+}
+
+message SetMcpServerEnabledReply {
+  optional McpServerOperatorSnapshot server = 1;
+}
+
+message CheckMcpServerRequest {
+  string server_id = 1;
+}
+
+message CheckMcpServerReply {
+  optional McpServerCheckEvidence evidence = 1;
+}
+
+enum McpAuthorizationGrantIntent {
+  MCP_AUTHORIZATION_GRANT_INTENT_UNSPECIFIED = 0;
+  MCP_AUTHORIZATION_GRANT_INTENT_DEVICE_AUTHORIZATION = 1;
+  MCP_AUTHORIZATION_GRANT_INTENT_AUTHORIZATION_CODE_PKCE = 2;
+}
+
+message StartMcpAuthorizationRequest {
+  string server_id = 1;
+  McpAuthorizationGrantIntent grant_intent = 2;
+}
+
+message McpServerAuthorizationStartSnapshot {
+  string server_id = 1;
+  string job_id = 2;
+  string verification_uri = 3;
+  string user_code = 4;
+  string expires_at = 5;
+  uint64 poll_interval_secs = 6;
+  string state = 7;
+  string reason_code = 8;
+  string redaction_marker = 9;
+  string grant_type = 10;
+  string authorization_url = 11;
+  string redirect_uri = 12;
+  string callback_address = 13;
+  string binding_digest = 14;
+}
+
+message StartMcpAuthorizationReply {
+  optional McpServerAuthorizationStartSnapshot authorization = 1;
+}
+
+message CompleteMcpPkceAuthorizationRequest {
+  string job_id = 1;
+  string authorization_code = 2;
+  string state = 3;
+  string redirect_uri = 4;
+}
+
+message WaitForMcpPkceCallbackRequest {
+  string job_id = 1;
+  uint64 timeout_millis = 2;
+}
+
+message GetMcpAuthorizationStatusRequest {
+  string server_id = 1;
+}
+
+message McpAuthorizationSnapshot {
+  string server_id = 1;
+  string state = 2;
+  string reason_code = 3;
+  string job_id = 4;
+  string job_state = 5;
+  string next_action = 6;
+  string redaction_marker = 7;
+  string grant_type = 8;
+  string binding_digest = 9;
+}
+
+message GetMcpAuthorizationStatusReply {
+  optional McpAuthorizationSnapshot authorization = 1;
+}
+
+message RevokeMcpAuthorizationRequest {
+  string server_id = 1;
+}
+
+message RevokeMcpAuthorizationReply {
+  optional McpAuthorizationSnapshot authorization = 1;
+}
+
+message ApplyMcpRegistryDraftRequest {
+  string workspace_id = 1;
+  string candidate_id = 2;
+  string draft_digest = 3;
+  optional string expected_config_revision = 4;
+}
+
+message McpRegistryApplySnapshot {
+  string state = 1;
+  string reason_code = 2;
+  optional string config_revision = 3;
+  string next_action = 4;
+  string redaction_marker = 5;
+}
+
+message ApplyMcpRegistryDraftReply {
+  optional McpRegistryApplySnapshot apply = 1;
+}
+
+message ExecutableSourceDiagnosticsSnapshot {
+  string source_kind = 1;
+  string source_id = 2;
+  string source_version = 3;
+  string display_name = 4;
+  bool enabled = 5;
+  string state = 6;
+  string reason_code = 7;
+  optional string trust_policy_ref = 8;
+  repeated string required_sandbox_capabilities = 9;
+  uint32 requires_approval_count = 10;
+  uint32 tool_count = 11;
+  repeated string normalized_tool_names = 12;
+  repeated string required_env_names = 13;
+  repeated string required_config_keys = 14;
+  repeated string conflict_tool_names = 15;
+  repeated string conflict_source_names = 16;
+  optional string next_action = 17;
+  string lifecycle_state = 18;
+  string latest_lifecycle_reason_code = 19;
+  string latest_lifecycle_reason = 20;
+  bool recoverable = 21;
+  string rollback_posture = 22;
+  string latest_runtime_kind = 23;
+  string latest_runtime_source = 24;
+  string latest_runtime_state = 25;
+  string latest_runtime_version = 26;
+  string latest_runtime_path_label = 27;
+  string latest_runtime_reason_code = 28;
+}
+
+message ExecutableSourceLifecycleEvidence {
+  string evidence_id = 1;
+  string workspace_id = 2;
+  string source_kind = 3;
+  string source_id = 4;
+  repeated string tool_names = 5;
+  string action = 6;
+  string previous_state = 7;
+  string next_state = 8;
+  string reason_code = 9;
+  string reason = 10;
+  string operator_intent_id = 11;
+  string trust_state = 12;
+  repeated string credential_refs = 13;
+  string manifest_digest = 14;
+  string tool_metadata_digest = 15;
+  string rollback_posture = 16;
+  string next_action = 17;
+  string recorded_at = 18;
+}
+
+message ExecutableSourceLifecycleSnapshot {
+  string source_kind = 1;
+  string source_id = 2;
+  string state = 3;
+  bool recoverable = 4;
+  string rollback_posture = 5;
+  optional ExecutableSourceLifecycleEvidence latest_transition = 6;
+  string next_action = 7;
+}
+
+message InspectExecutableSourceLifecycleRequest {
+  string source_kind = 1;
+  string source_id = 2;
+}
+
+message InspectExecutableSourceLifecycleReply {
+  optional ExecutableSourceLifecycleSnapshot source = 1;
+}
+
+message SetExecutableSourceLifecycleRequest {
+  string source_kind = 1;
+  string source_id = 2;
+  string action = 3;
+  string reason = 4;
+  string rollback_posture = 5;
+  string operator_intent_id = 6;
+}
+
+message SetExecutableSourceLifecycleReply {
+  optional ExecutableSourceLifecycleEvidence evidence = 1;
+  optional ExecutableSourceLifecycleSnapshot source = 2;
+}
+
+message ToolDiagnosticsSnapshot {
+  uint32 registered_tool_count = 1;
+  uint32 visible_tool_count = 2;
+  uint32 conflict_count = 3;
+  repeated string toolsets = 4;
+  repeated ToolDiagnosticsEntrySnapshot tools = 5;
+  repeated ToolRegistryConflictSnapshot conflicts = 6;
+  optional McpRuntimeDiagnosticsSnapshot mcp_runtime = 7;
+  repeated ExecutableSourceDiagnosticsSnapshot executable_sources = 8;
+}
+
+message EcosystemSourceSnapshot {
+  string source_id = 1;
+  string display_name = 2;
+  string source_kind = 3;
+  string state = 4;
+  string reason_code = 5;
+  string original_reason_code = 6;
+  string trust_state = 7;
+  repeated string credential_refs = 8;
+  string lifecycle_state = 9;
+  string rollback_posture = 10;
+  string latest_evidence = 11;
+  repeated string next_actions = 12;
+  bool recoverable = 13;
+}
+
+message EcosystemToolSnapshot {
+  string tool_name = 1;
+  string source_id = 2;
+  string visibility = 3;
+  string reason_code = 4;
+  string original_reason_code = 5;
+  bool requires_approval = 6;
+  repeated string required_sandbox_capabilities = 7;
+  repeated string next_actions = 8;
+}
+
+message LocalEcosystemSnapshot {
+  bool ecosystem_ready = 1;
+  uint32 source_count = 2;
+  uint32 visible_tool_count = 3;
+  uint32 hidden_tool_count = 4;
+  uint32 mcp_server_count = 5;
+  uint32 skill_package_count = 6;
+  uint32 plugin_source_count = 7;
+  uint32 invalid_count = 8;
+  uint32 trust_blocked_count = 9;
+  uint32 credential_missing_count = 10;
+  uint32 degraded_count = 11;
+  uint32 conflicted_count = 12;
+  string side_effects = 13;
+  repeated string next_actions = 14;
+  repeated EcosystemSourceSnapshot sources = 15;
+  repeated EcosystemToolSnapshot tools = 16;
+}
+
+message ApprovalMountSnapshot {
+  string target = 1;
+  string access = 2;
+}
+
+message ApprovalEnvironmentPolicySnapshot {
+  string name = 1;
+  string digest = 2;
+}
+
+message ApprovalResourceCeilingsSnapshot {
+  uint64 memory_bytes = 1;
+  uint32 cpu_millis = 2;
+  uint32 process_count = 3;
+  uint64 timeout_millis = 4;
+}
+
+message TypedApprovalSummarySnapshot {
+  string safe_action = 1;
+  string target = 2;
+  string workspace_id = 3;
+  string operation_family = 4;
+  repeated string risks = 5;
+  string policy_revision = 6;
+  string backend = 7;
+  string bounded_attestation = 8;
+  bool resource_identity_changed = 9;
+  repeated ApprovalMountSnapshot mounts = 10;
+  string network_mode = 11;
+  optional ApprovalEnvironmentPolicySnapshot environment_policy = 12;
+  optional ApprovalResourceCeilingsSnapshot resource_ceilings = 13;
+  string expires_at = 14;
+  string execution_state = 15;
+  string breaker_state = 16;
+}
+
+message SandboxReadinessSnapshot {
+  string state = 1;
+  repeated string blocking_reasons = 2;
+  string backend = 3;
+  string attestation = 4;
+  string authority_store_state = 5;
+  string audit_breaker_state = 6;
+}
+
+message ApprovalRequestSnapshot {
+  string approval_request_id = 1;
+  string task_id = 2;
+  string approval_state = 3;
+  string requested_action = 4;
+  string reason = 5;
+  string resolution_note = 6;
+  optional string command = 7;
+  optional string path = 8;
+  optional string workspace_root = 9;
+  string sandbox_profile_name = 10;
+  uint32 estimated_tool_units = 11;
+  string risk_reason = 12;
+  string pattern_key = 13;
+  string operator_explanation = 14;
+  string remembered_decision_state = 15;
+  optional string authorization_root = 16;
+  optional string working_directory = 17;
+  optional TypedApprovalSummarySnapshot execution_summary = 18;
+  optional TypedApprovalSummarySnapshot reusable_scope_summary = 19;
+  repeated ApprovalScopeValue legal_scopes = 20;
+  ApprovalScopeValue requested_scope = 21;
+  ApprovalScopeValue effective_scope = 22;
+  string origin = 23;
+  optional SandboxReadinessSnapshot sandbox_readiness = 24;
+}
+
+message RememberedApprovalDecisionSnapshot {
+  string remembered_approval_id = 1;
+  string profile_id = 2;
+  string pattern_key = 3;
+  string decision = 4;
+  string note = 5;
+  string created_at = 6;
+}
+
+message ProfileFactSnapshot {
+  string profile_fact_id = 1;
+  string profile_key = 2;
+  string workspace_id = 3;
+  string kind = 4;
+  string scope = 5;
+  string state = 6;
+  string value = 7;
+  string explanation = 8;
+  uint32 confidence = 9;
+  uint32 stable_evidence_count = 10;
+  repeated string source_experience_ids = 11;
+  string disabled_reason = 12;
+}
+
+message ListRememberedApprovalsRequest {}
+
+message ListRememberedApprovalsReply {
+  repeated RememberedApprovalDecisionSnapshot decisions = 1;
+}
+
+message RevokeRememberedApprovalRequest {
+  string remembered_approval_id = 1;
+}
+
+message RevokeRememberedApprovalReply {
+  bool revoked = 1;
+}
+
+message ListProfileFactsRequest {
+  string state = 1;
+  uint32 limit = 2;
+}
+
+message ListProfileFactsReply {
+  repeated ProfileFactSnapshot facts = 1;
+}
+
+message GetProfileFactRequest {
+  string profile_fact_id = 1;
+}
+
+message GetProfileFactReply {
+  optional ProfileFactSnapshot fact = 1;
+}
+
+message ExplainProfileFactRequest {
+  string profile_fact_id = 1;
+}
+
+message ExplainProfileFactReply {
+  string profile_fact_id = 1;
+  string explanation = 2;
+  repeated string source_experience_ids = 3;
+}
+
+message DisableProfileFactRequest {
+  string profile_fact_id = 1;
+  string reason = 2;
+}
+
+message DisableProfileFactReply {
+  optional ProfileFactSnapshot fact = 1;
+}
+
+message ResetProfileFactsRequest {}
+
+message ResetProfileFactsReply {
+  uint64 reset_count = 1;
+}
+
+message SkillCandidateSource {
+  string source_kind = 1;
+  string source_id = 2;
+}
+
+message SkillCandidateContentBlock {
+  string title = 1;
+  string content = 2;
+}
+
+message SkillCandidateSnapshot {
+  string skill_candidate_id = 1;
+  string dedupe_key = 2;
+  string title = 3;
+  string rationale = 4;
+  repeated SkillCandidateContentBlock proposed_blocks = 5;
+  repeated SkillCandidateSource source_links = 6;
+  string risk_label = 7;
+  string state = 8;
+  uint32 confidence = 9;
+  string review_decision = 10;
+}
+
+message ListSkillCandidatesRequest {
+  string state = 1;
+  uint32 limit = 2;
+}
+
+message ListSkillCandidatesReply {
+  repeated SkillCandidateSnapshot candidates = 1;
+}
+
+message LearningIntentSourceSnapshot {
+  string source_kind = 1;
+  string source_id = 2;
+}
+
+message LearningIntentRouteResultSnapshot {
+  string target = 1;
+  string target_id = 2;
+  string status = 3;
+  string degraded_reason = 4;
+}
+
+message LearningIntentSnapshot {
+  string learning_intent_id = 1;
+  string workspace_id = 2;
+  string kind = 3;
+  string proposed_content = 4;
+  uint32 confidence = 5;
+  string risk_label = 6;
+  string dedupe_key = 7;
+  string review_state = 8;
+  string source_session_id = 9;
+  string source_task_id = 10;
+  string source_goal_id = 11;
+  repeated LearningIntentSourceSnapshot source_links = 12;
+  optional LearningIntentRouteResultSnapshot route_result = 13;
+}
+
+message ListLearningIntentsRequest {
+  string workspace_id = 1;
+  string state_filter = 2;
+  uint32 limit = 3;
+}
+
+message ListLearningIntentsReply {
+  repeated LearningIntentSnapshot intents = 1;
+}
+
+message ReviewLearningIntentRequest {
+  string learning_intent_id = 1;
+  string decision = 2;
+  string reviewed_by = 3;
+  string review_note = 4;
+}
+
+message ReviewLearningIntentReply {
+  optional LearningIntentSnapshot intent = 1;
+}
+
+message RouteLearningIntentRequest {
+  string learning_intent_id = 1;
+  string operator_id = 2;
+  string route_note = 3;
+}
+
+message RouteLearningIntentReply {
+  optional LearningIntentSnapshot intent = 1;
+}
+
+message GetSkillCandidateRequest {
+  string skill_candidate_id = 1;
+}
+
+message GetSkillCandidateReply {
+  optional SkillCandidateSnapshot candidate = 1;
+}
+
+message ReviewSkillCandidateRequest {
+  string skill_candidate_id = 1;
+  string decision = 2;
+  string operator_note = 3;
+}
+
+message ReviewSkillCandidateReply {
+  optional SkillCandidateSnapshot candidate = 1;
+}
+
+message SkillVersionSnapshot {
+  string skill_version_id = 1;
+  uint32 version = 2;
+  string rollout_state = 3;
+  string content_hash = 4;
+  repeated string context_titles = 5;
+  uint64 usage_count = 6;
+  uint64 successful_usage_count = 7;
+  uint64 failed_usage_count = 8;
+  uint64 operator_correction_count = 9;
+  string latest_outcome = 10;
+  string source_candidate_id = 11;
+  string filesystem_provenance_kind = 12;
+  string filesystem_package_name = 13;
+  string filesystem_package_version = 14;
+  string filesystem_package_path = 15;
+  string filesystem_operator_note = 16;
+}
+
+message SkillRegistryEntrySnapshot {
+  string skill_registry_entry_id = 1;
+  string stable_name = 2;
+  string display_name = 3;
+  string description = 4;
+  string state = 5;
+  string active_version_id = 6;
+  string source_candidate_id = 7;
+  repeated SkillVersionSnapshot versions = 8;
+}
+
+message ImportSkillCandidateRequest {
+  string skill_candidate_id = 1;
+  string operator_note = 2;
+}
+
+message ImportSkillCandidateReply {
+  optional SkillRegistryEntrySnapshot entry = 1;
+}
+
+message ImportSkillPackageRequest {
+  string skill_name = 1;
+  string operator_note = 2;
+}
+
+message ImportSkillPackageReply {
+  optional SkillRegistryEntrySnapshot entry = 1;
+}
+
+message SkillPackageExportSnapshot {
+  string skill_registry_entry_id = 1;
+  string skill_version_id = 2;
+  string stable_name = 3;
+  string package_dir = 4;
+  string skill_md_relative_path = 5;
+  string content_hash = 6;
+  string operator_note = 7;
+  bool overwritten = 8;
+}
+
+message ExportSkillPackageRequest {
+  string skill_registry_entry_id = 1;
+  string target_package_dir = 2;
+  bool overwrite = 3;
+  string operator_note = 4;
+}
+
+message ExportSkillPackageReply {
+  optional SkillPackageExportSnapshot export = 1;
+}
+
+message ListSkillRegistryEntriesRequest {
+  string state = 1;
+  uint32 limit = 2;
+}
+
+message ListSkillRegistryEntriesReply {
+  repeated SkillRegistryEntrySnapshot entries = 1;
+}
+
+message ActivateSkillVersionRequest {
+  string skill_registry_entry_id = 1;
+  string skill_version_id = 2;
+}
+
+message SkillRegistryEntryReply {
+  optional SkillRegistryEntrySnapshot entry = 1;
+}
+
+message DisableSkillRegistryEntryRequest {
+  string skill_registry_entry_id = 1;
+}
+
+message RetireSkillRegistryEntryRequest {
+  string skill_registry_entry_id = 1;
+}
+
+message RollbackSkillRegistryEntryRequest {
+  string skill_registry_entry_id = 1;
+  string target_skill_version_id = 2;
+}
+
+message BackgroundJobSnapshot {
+  string background_job_id = 1;
+  string task_id = 2;
+  string lifecycle_state = 3;
+  string job_type = 4;
+  string due_at = 5;
+  string output_json = 6;
+}
+
+message MemoryEvidenceProvenanceSnapshot {
+  string source_kind = 1;
+  string source_identity = 2;
+  string source_session_id = 3;
+  string source_task_id = 4;
+  string source_goal_id = 5;
+}
+
+message MemoryEvidenceChunkSnapshot {
+  string chunk_id = 1;
+  string workspace_id = 2;
+  string normalized_content = 3;
+  uint32 chunk_index = 4;
+  uint32 score = 5;
+  string lifecycle_state = 6;
+  string review_state = 7;
+  MemoryEvidenceProvenanceSnapshot provenance = 8;
+}
+
+message ListMemoryEvidenceRequest {
+  string workspace_id = 1;
+  string goal_id = 2;
+  string session_id = 3;
+  string scope = 4;
+  uint32 limit = 5;
+}
+
+message ListMemoryEvidenceReply {
+  repeated MemoryEvidenceChunkSnapshot chunks = 1;
+}
+
+message RuntimeEventSnapshot {
+  uint64 sequence_no = 1;
+  string event_type = 2;
+  string payload_json = 3;
+  string recorded_at = 4;
+}
+
+message TaskEventSnapshot {
+  uint64 sequence_no = 1;
+  string event_type = 2;
+  string payload_json = 3;
+  string recorded_at = 4;
+}
+
+message ProviderRouteSummary {
+  string provider = 1;
+  string model = 2;
+  string route_id = 3;
+  string api_format = 4;
+  string streaming_state = 5;
+}
+
+message ProviderStatusSnapshot {
+  string provider = 1;
+  string active_model = 2;
+  optional string base_url = 3;
+  optional string api_key_env = 4;
+  uint64 timeout_secs = 5;
+  bool streaming = 6;
+  bool tool_calls = 7;
+  optional uint32 max_context_units = 8;
+  optional string unsupported_feature_reason = 9;
+  string streaming_state = 10;
+  optional string streaming_unsupported_reason = 11;
+  string tool_calls_state = 12;
+  optional string tool_calls_unsupported_reason = 13;
+  string api_format = 14;
+  string provider_family = 15;
+  optional string api_version = 16;
+  string runtime_implementation = 17;
+  string active_route_summary = 18;
+  repeated ProviderRouteSummary fallback_routes = 19;
+  string streaming_mode = 20;
+  string catalog_validation_state = 21;
+  string rollback_hint = 22;
+  string latest_provider_check_status = 23;
+  string latest_provider_check_reason = 24;
+  string latest_provider_fallback_summary = 25;
+  string latest_provider_error_category = 26;
+  string latest_provider_error_message = 27;
+  string configured_tool_name_policy = 28;
+  string effective_tool_name_policy = 29;
+}
+
+message ModelDescriptor {
+  string model = 1;
+  string display_name = 2;
+  optional uint32 max_context_units = 3;
+  bool supports_tools = 4;
+  bool supports_streaming = 5;
+  string streaming_state = 6;
+  optional string streaming_unsupported_reason = 7;
+  string tool_calls_state = 8;
+  optional string tool_calls_unsupported_reason = 9;
+}
+
+message GetProviderStatusRequest {}
+
+message GetProviderStatusReply {
+  optional ProviderStatusSnapshot status = 1;
+}
+
+message ListModelsRequest {}
+
+message ListModelsReply {
+  string active_model = 1;
+  repeated ModelDescriptor models = 2;
+}
+
+message SwitchModelRequest {
+  string model = 1;
+}
+
+message SwitchModelReply {
+  optional ProviderStatusSnapshot status = 1;
+  string previous_model = 2;
+}
+
+message ProviderCheckEvidenceSnapshot {
+  string provider = 1;
+  string provider_family = 2;
+  string profile_name = 3;
+  string profile_id = 4;
+  string active_model = 5;
+  string api_format = 6;
+  optional string api_version = 7;
+  optional string base_url_host_summary = 8;
+  string transport = 9;
+  optional string credential_ref = 10;
+  string trust_state = 11;
+  string endpoint_posture = 12;
+  string redaction_marker = 13;
+  string checked_at = 14;
+  string status = 15;
+  string reason_code = 16;
+  string message = 17;
+}
+
+message CheckProviderProfileRequest {
+  optional string profile_name = 1;
+}
+
+message CheckProviderProfileReply {
+  optional ProviderCheckEvidenceSnapshot evidence = 1;
+}
+
+message ProviderProfileSnapshot {
+  string profile_id = 1;
+  string profile_name = 2;
+  string provider = 3;
+  string api_format = 4;
+  string auth_source = 5;
+  optional string credential_ref = 6;
+  optional string base_url_host_summary = 7;
+  string default_model = 8;
+  string active_model = 9;
+  uint32 allowed_model_count = 10;
+  string tool_calls_state = 11;
+  optional string tool_calls_unsupported_reason = 12;
+  string streaming_state = 13;
+  optional string streaming_unsupported_reason = 14;
+  uint32 max_context_units = 15;
+  uint32 auto_compact_threshold = 16;
+  string readiness_state = 17;
+  optional string trust_policy_ref = 18;
+  string provider_family = 19;
+  optional string api_version = 20;
+  string endpoint_posture = 21;
+  optional ProviderCheckEvidenceSnapshot latest_check = 22;
+}
+
+message ListProviderProfilesRequest {}
+
+message ListProviderProfilesReply {
+  string active_profile_name = 1;
+  repeated ProviderProfileSnapshot profiles = 2;
+}
+
+message CreateProviderProfileRequest {
+  string profile_json = 1;
+}
+
+message CreateProviderProfileReply {
+  optional ProviderProfileSnapshot profile = 1;
+}
+
+message SwitchProviderProfileRequest {
+  string profile_name = 1;
+}
+
+message SwitchProviderProfileReply {
+  optional ProviderProfileSnapshot profile = 1;
+  string previous_profile_name = 2;
+}
+
+message GetSessionDiagnosticsRequest {
+  string session_id = 1;
+  uint64 after_sequence_no = 2;
+  uint32 limit = 3;
+}
+
+message ModelReliabilitySnapshot {
+  bool transient_recovery_enabled = 1;
+  uint32 max_attempts_per_provider = 2;
+  uint32 max_total_attempts = 3;
+  uint64 base_delay_ms = 4;
+  uint64 max_delay_ms = 5;
+  optional uint32 client_rebuild_after_failures = 6;
+  bool fallback_enabled = 7;
+  string active_attempt_id = 8;
+  uint32 provider_generation = 9;
+  string recovery_path = 10;
+}
+
+message AssistantTerminalSnapshot {
+  string category = 1;
+  string display_message = 2;
+  bool partial_output_preserved = 3;
+}
+
+message ContextEvidenceReasonCountSnapshot {
+  string reason = 1;
+  uint32 count = 2;
+}
+
+message BudgetEvidenceV2Snapshot {
+  uint32 section_schema_revision = 1;
+  uint32 estimator_revision = 2;
+  uint32 provider_window_units = 3;
+  uint32 output_reserve_units = 4;
+  uint32 protocol_overhead_units = 5;
+  uint32 hard_input_limit_units = 6;
+  uint32 raw_estimated_input_units = 7;
+  uint32 effective_estimated_input_units = 8;
+  string pressure_state = 9;
+  string degraded_reason = 10;
+  string final_guard_evaluation = 11;
+  string final_guard_state = 12;
+  string final_guard_reason = 13;
+  optional bool provider_call_allowed = 14;
+}
+
+message AssemblyEvidenceV2Snapshot {
+  uint32 section_schema_revision = 1;
+  string request_source = 2;
+  string policy_source = 3;
+  string normalization_reason = 4;
+  uint32 candidate_count = 5;
+  uint32 decision_count = 6;
+  uint32 selected_candidate_count = 7;
+  uint32 dropped_candidate_count = 8;
+  uint32 estimated_input_units = 9;
+  uint32 rendered_input_units = 10;
+  sint64 estimate_drift_units = 11;
+  bool requires_reduction = 12;
+  uint64 planning_latency_micros = 13;
+  repeated ContextEvidenceReasonCountSnapshot decision_reason_counts = 14;
+}
+
+message ReductionEvidenceV2Snapshot {
+  uint32 section_schema_revision = 1;
+  string invocation = 2;
+  string apply_mode = 3;
+  uint32 effective_units_before = 4;
+  uint32 effective_units_after = 5;
+  repeated string applied_stages = 6;
+  repeated string skipped_reasons = 7;
+  repeated string degraded_reasons = 8;
+  uint32 stage_remeasure_count = 9;
+  uint32 final_estimated_input_units = 10;
+  string final_guard_evaluation = 11;
+  string final_guard_state = 12;
+  string final_guard_reason = 13;
+  optional bool provider_call_allowed = 14;
+}
+
+message FrontierEvidenceV2Snapshot {
+  uint32 section_schema_revision = 1;
+  string configured_mode = 2;
+  string effective_mode = 3;
+  string policy_source = 4;
+  string resolution_reason = 5;
+  string selection = 6;
+  string skip_reason = 7;
+  string terminal_reason = 8;
+  optional int64 source_sequence_start = 9;
+  optional int64 source_sequence_end = 10;
+  string checkpoint_id = 11;
+  optional int64 projection_through_sequence_no = 12;
+  uint32 cas_count = 13;
+  string cas_outcome = 14;
+  bool final_guard_required = 15;
+  optional SemanticFoldEvidenceV2Snapshot semantic_fold = 16;
+}
+
+message SemanticFoldEvidenceV2Snapshot {
+  string evaluation = 1;
+  string mode = 2;
+  string attempt_state = 3;
+  string fallback_reason = 4;
+  string outbound_digest_sha256 = 5;
+  string outbound_policy_decision = 6;
+  uint32 outbound_policy_revision = 7;
+  repeated string outbound_data_classes = 8;
+  optional uint32 summary_bytes = 9;
+  optional uint32 summary_units = 10;
+  optional uint64 input_tokens = 11;
+  optional uint64 output_tokens = 12;
+  optional uint64 total_tokens = 13;
+  optional uint64 estimated_cost_micros = 14;
+  string cost_state = 15;
+  optional uint64 latency_micros = 16;
+}
+
+message RecallEvidenceV2Snapshot {
+  uint32 section_schema_revision = 1;
+  uint32 score_revision = 2;
+  string configured_mode = 3;
+  string production_path = 4;
+  string runtime_reason = 5;
+  uint32 channel_count = 6;
+  uint32 raw_hit_count = 7;
+  uint32 unique_identity_count = 8;
+  uint32 merged_candidate_count = 9;
+  uint32 scored_count = 10;
+  uint32 post_gate_count = 11;
+  uint32 selected_count = 12;
+  repeated ContextEvidenceReasonCountSnapshot reason_counts = 13;
+}
+
+message CalibrationEvidenceV2Snapshot {
+  uint32 section_schema_revision = 1;
+  string evaluation = 2;
+  string state = 3;
+  string provider_id = 4;
+  string model_id = 5;
+  uint32 estimator_revision = 6;
+  uint32 policy_revision = 7;
+  string configured_mode = 8;
+  string production_path = 9;
+  string runtime_reason = 10;
+  string estimate_reason = 11;
+  string invalid_reason = 12;
+  uint32 raw_estimated_input_units = 13;
+  uint32 effective_estimated_input_units = 14;
+  optional uint32 effective_ratio_millis = 15;
+  optional uint32 canary_bucket = 16;
+}
+
+message ContextControlEvidenceV2Snapshot {
+  uint32 schema_revision = 1;
+  optional BudgetEvidenceV2Snapshot budget = 2;
+  optional AssemblyEvidenceV2Snapshot assembly = 3;
+  optional ReductionEvidenceV2Snapshot reduction = 4;
+  optional FrontierEvidenceV2Snapshot frontier = 5;
+  optional RecallEvidenceV2Snapshot recall = 6;
+  optional CalibrationEvidenceV2Snapshot calibration = 7;
+}
+
+message GetSessionDiagnosticsReply {
+  optional GetSessionReply session = 1;
+  optional TaskSnapshot latest_task = 2;
+  optional ApprovalRequestSnapshot latest_approval = 3;
+  optional BackgroundJobSnapshot latest_background_job = 4;
+  optional BudgetUsageSnapshot budget_usage = 5;
+  repeated RuntimeEventSnapshot runtime_events = 6;
+  uint64 latest_runtime_sequence_no = 7;
+  string latest_streaming_event_type = 8;
+  string latest_context_pressure_state = 9;
+  uint32 latest_context_used_units = 10;
+  uint32 latest_context_max_units = 11;
+  string memory_recall_state = 12;
+  uint32 memory_recall_count = 13;
+  string memory_write_state = 14;
+  string recovery_projection_state = 15;
+  string latest_compression_summary = 16;
+  string latest_provider_error_category = 17;
+  string latest_provider_error_message = 18;
+  string active_provider = 19;
+  string active_model = 20;
+  string latest_tool_name = 21;
+  string latest_tool_outcome = 22;
+  string latest_tool_contract_kind = 23;
+  bool latest_tool_not_executed = 24;
+  string latest_tool_message = 25;
+  string active_streaming_state = 26;
+  optional string active_streaming_unsupported_reason = 27;
+  string active_tool_calls_state = 28;
+  optional string active_tool_calls_unsupported_reason = 29;
+  optional uint32 active_max_context_units = 30;
+  string latest_provider_error_provider = 31;
+  string latest_provider_error_model = 32;
+  string latest_provider_error_note = 33;
+  string latest_failure_chain = 34;
+  string latest_stuck_reason = 35;
+  string latest_recovery_path = 36;
+  string latest_replay_rebuild_source = 37;
+  string latest_experience_id = 38;
+  string latest_experience_outcome = 39;
+  string latest_experience_extraction_status = 40;
+  string latest_experience_summary = 41;
+  string profile_context_state = 42;
+  uint32 profile_context_count = 43;
+  uint32 active_skill_version_count = 44;
+  repeated string latest_active_skill_version_ids = 45;
+  string skill_context_state = 46;
+  string latest_channel_message_id = 47;
+  string latest_channel_user_id = 48;
+  string latest_channel_identity_binding_id = 49;
+  string latest_channel_thread_binding_id = 50;
+  string latest_channel_attachment_skipped_reason = 51;
+  string latest_channel_ingress_diagnostic_id = 52;
+  string latest_channel_source_event_id = 53;
+  uint32 learning_intent_count = 54;
+  uint32 pending_learning_intent_count = 55;
+  string latest_learning_intent_kind = 56;
+  string latest_learning_intent_state = 57;
+  string latest_learning_route_target = 58;
+  string learning_degraded_reason = 59;
+  uint32 memory_evidence_chunk_count = 60;
+  uint32 memory_evidence_pending_review_count = 61;
+  string latest_memory_evidence_chunk_id = 62;
+  string latest_memory_evidence_source_kind = 63;
+  string latest_memory_evidence_lifecycle_state = 64;
+  uint32 memory_evidence_prompt_summary_count = 65;
+  string memory_evidence_source_ordering = 66;
+  string memory_evidence_degraded_reason = 67;
+  optional ToolDiagnosticsSnapshot tool_diagnostics = 68;
+  string latest_policy_tool_category = 69;
+  string latest_policy_tool_scope = 70;
+  string latest_policy_tool_permission_level = 71;
+  string latest_policy_tool_toolset = 72;
+  string latest_policy_tool_source = 73;
+  string latest_policy_tool_availability = 74;
+  bool latest_policy_requires_approval_hint = 75;
+  repeated string latest_sandbox_required_capabilities = 76;
+  string latest_sandbox_tool_permission_level = 77;
+  string latest_sandbox_tool_toolset = 78;
+  string latest_budget_tool_toolset = 79;
+  string latest_budget_tool_source = 80;
+  string latest_budget_default_compaction_rule = 81;
+  string latest_checkpoint_id = 82;
+  string latest_checkpoint_layer = 83;
+  string latest_checkpoint_trigger_reason = 84;
+  int64 latest_checkpoint_gap = 85;
+  bool microcompact_available = 86;
+  bool reactive_retry_available = 87;
+  string latest_retry_attempt_id = 88;
+  string latest_retry_state = 89;
+  string latest_retry_trigger_error = 90;
+  uint32 latest_retry_input_units_before = 91;
+  uint32 latest_retry_input_units_after = 92;
+  optional LocalEcosystemSnapshot local_ecosystem = 93;
+  uint32 latest_thinking_delta_count = 94;
+  string latest_thinking_event_summary = 95;
+  string latest_provider_usage_summary = 96;
+  string latest_provider_cost_summary = 97;
+  string latest_memory_recall_summary = 98;
+  repeated MemoryRecallCitationSnapshot memory_recall_citations = 99;
+  int64 latest_checkpoint_source_sequence_start = 100;
+  int64 latest_checkpoint_source_sequence_end = 101;
+  bool llm_compaction_policy_enabled = 102;
+  string llm_compaction_configured_mode = 103;
+  string llm_compaction_active_mode = 104;
+  string llm_compaction_breaker_state = 105;
+  string llm_compaction_breaker_reason = 106;
+  uint32 llm_compaction_consecutive_failures = 107;
+  string latest_llm_compaction_attempt_id = 108;
+  string latest_llm_compaction_attempt_layer = 109;
+  string latest_llm_compaction_attempt_state = 110;
+  string latest_llm_compaction_provider = 111;
+  string latest_llm_compaction_model = 112;
+  uint32 latest_llm_compaction_input_units = 113;
+  uint32 latest_llm_compaction_output_units = 114;
+  string latest_llm_compaction_fallback_reason = 115;
+  string latest_llm_compaction_validation_failure = 116;
+  uint64 latest_llm_compaction_cost_micros = 117;
+  bool llm_compaction_deterministic_fallback_available = 118;
+  optional MemoryDepositionDiagnosticsSnapshot memory_deposition = 119;
+  optional MemoryRecallToolDiagnosticsSnapshot memory_recall_tool = 120;
+  string memory_recall_adapter_path = 121;
+  uint32 memory_recall_candidate_count = 122;
+  uint32 memory_recall_scored_count = 123;
+  uint32 memory_recall_post_min_score_count = 124;
+  uint32 memory_recall_selected_count = 125;
+  string memory_recall_zero_match_bucket = 126;
+  string memory_recall_degraded_reason = 127;
+  string memory_recall_top_result_breakdown = 128;
+  string tool_rule_projection_state = 129;
+  uint32 tool_rule_projection_count = 130;
+  uint32 tool_rule_projection_rendered_chars = 131;
+  bool tool_rule_projection_truncated = 132;
+  string tool_rule_projection_note = 133;
+  uint32 context_effective_units_before = 134;
+  uint32 context_effective_units_after = 135;
+  string reduction_apply_mode = 136;
+  string reduction_apply_degraded_reason = 137;
+  optional ModelReliabilitySnapshot model_reliability = 138;
+  optional AssistantTerminalSnapshot assistant_terminal = 139;
+  optional ContextControlEvidenceV2Snapshot context_control_evidence_v2 = 140;
+  string context_evidence_authority_source = 141;
+  uint32 context_evidence_conflict_count = 142;
+  string context_evidence_degraded_reason = 143;
+}
+
+message MemoryRecallCitationSnapshot {
+  string memory_id = 1;
+  string scope = 2;
+  uint32 score = 3;
+  string reason = 4;
+  repeated string matched_terms = 5;
+  string title = 6;
+  string updated_at = 7;
+  optional string degraded_reason = 8;
+}
+
+message MemoryDepositionDiagnosticsSnapshot {
+  bool policy_enabled = 1;
+  string archivist_mode = 2;
+  string archivist_trigger = 3;
+  optional string latest_run_trigger = 4;
+  optional int64 latest_run_source_sequence_start = 5;
+  optional int64 latest_run_source_sequence_end = 6;
+  uint32 proposed_count = 7;
+  uint32 skipped_count = 8;
+  uint32 accepted_count = 9;
+  uint32 degraded_count = 10;
+  uint32 duplicate_count = 11;
+  optional string latest_candidate_kind = 12;
+  optional string latest_candidate_state = 13;
+  optional string latest_skip_reason = 14;
+  optional string latest_degraded_reason = 15;
+  optional string latest_confidence_label = 16;
+  uint32 accepted_write_count = 17;
+  string accepted_write_sanitization_posture = 18;
+  string confidence_vs_recall_score_note = 19;
+  optional string diagnostics_degraded_reason = 20;
+  string archivist_preset = 21;
+  bool threshold_opt_in_effective = 22;
+  uint32 threshold_turn_count = 23;
+  uint32 threshold_tool_call_count = 24;
+  uint32 threshold_context_pressure_basis_points = 25;
+  optional string latest_threshold_outcome = 26;
+  MemoryDepositionHygieneSnapshot hygiene = 27;
+}
+
+message MemoryDepositionHygieneSnapshot {
+  uint32 run_retention_limit = 1;
+  uint32 candidate_retention_limit = 2;
+  uint32 duplicate_window = 3;
+  uint32 observed_run_count = 4;
+  uint32 observed_candidate_count = 5;
+  uint32 duplicate_count = 6;
+  optional string latest_duplicate_reason = 7;
+  uint32 accepted_count = 8;
+  uint32 accepted_sanitized_count = 9;
+  uint32 zero_accepted_run_streak = 10;
+  repeated string misconfiguration_hints = 11;
+  optional string degraded_reason = 12;
+}
+
+message MemoryRecallToolDiagnosticsSnapshot {
+  string state = 1;
+  string reason = 2;
+  uint32 citation_count = 3;
+  optional string summary = 4;
+  uint64 rendered_chars = 5;
+  optional string diagnostics_degraded_reason = 6;
+  string adapter_path = 7;
+  uint32 candidate_count = 8;
+  uint32 scored_count = 9;
+  uint32 post_min_score_count = 10;
+  uint32 selected_count = 11;
+  optional string zero_match_bucket = 12;
+  optional string degraded_reason = 13;
+  optional string top_result_breakdown = 14;
+}
+
+message RecallMemoryOnDemandRequest {
+  string workspace_id = 1;
+  optional string session_id = 2;
+  string query_text = 3;
+  repeated string scopes = 4;
+  uint32 limit = 5;
+  optional uint32 min_score = 6;
+  optional uint32 char_budget = 7;
+}
+
+message RecallMemoryOnDemandReply {
+  string state = 1;
+  string reason = 2;
+  optional string summary = 3;
+  repeated MemoryRecallCitationSnapshot citations = 4;
+  uint64 rendered_chars = 5;
+  string adapter_path = 6;
+  uint32 candidate_count = 7;
+  uint32 scored_count = 8;
+  uint32 post_min_score_count = 9;
+  uint32 selected_count = 10;
+  optional string zero_match_bucket = 11;
+  optional string degraded_reason = 12;
+  optional string top_result_breakdown = 13;
+}
+
+message MemoryImportanceSnapshot {
+  string workspace_id = 1;
+  string memory_id = 2;
+  string tag = 3;
+  string signal = 4;
+  string source = 5;
+  string review_state = 6;
+  string operator_note = 7;
+  string updated_at = 8;
+}
+
+message ListMemoryImportanceRequest {
+  string workspace_id = 1;
+  string review_state = 2;
+  uint32 limit = 3;
+}
+
+message ListMemoryImportanceReply {
+  repeated MemoryImportanceSnapshot records = 1;
+}
+
+message CommitMemoryImportanceRequest {
+  string workspace_id = 1;
+  string memory_id = 2;
+  string operator_note = 3;
+}
+
+message CommitMemoryImportanceReply {
+  MemoryImportanceSnapshot record = 1;
+}
+
+message OverrideMemoryImportanceRequest {
+  string workspace_id = 1;
+  string memory_id = 2;
+  string tag = 3;
+  string operator_note = 4;
+}
+
+message OverrideMemoryImportanceReply {
+  MemoryImportanceSnapshot record = 1;
+}
+
+message MemoryQualityRateSnapshot {
+  uint32 numerator = 1;
+  uint32 denominator = 2;
+  uint32 basis_points = 3;
+}
+
+message MemoryQualityZeroMatchBucketRateSnapshot {
+  string bucket = 1;
+  MemoryQualityRateSnapshot rate = 2;
+}
+
+message MemoryQualityAdapterPathRateSnapshot {
+  string adapter_path = 1;
+  MemoryQualityRateSnapshot rate = 2;
+}
+
+message MemoryQualitySnapshot {
+  string workspace_id = 1;
+  uint32 active_memory_count = 2;
+  uint32 archived_memory_count = 3;
+  uint32 deposition_pending_count = 4;
+  uint32 deposition_accepted_count = 5;
+  uint32 deposition_skipped_count = 6;
+  uint32 deposition_rejected_count = 7;
+  uint32 committed_importance_count = 8;
+  MemoryQualityRateSnapshot skipped_deposition_rate = 9;
+  MemoryQualityRateSnapshot recall_zero_match_rate = 10;
+  MemoryQualityRateSnapshot recall_degraded_rate = 11;
+  MemoryQualityRateSnapshot recall_keyword_fallback_rate = 12;
+  MemoryQualityRateSnapshot recall_high_confidence_rate = 13;
+  repeated MemoryQualityZeroMatchBucketRateSnapshot zero_match_bucket_rates = 14;
+  repeated MemoryQualityAdapterPathRateSnapshot adapter_path_rates = 15;
+  string vector_candidate_readiness = 16;
+  repeated string advisory_notes = 17;
+  optional string degraded_reason = 18;
+}
+
+message GetMemoryQualityRequest {
+  string workspace_id = 1;
+}
+
+message GetMemoryQualityReply {
+  MemoryQualitySnapshot snapshot = 1;
+}
+
+message GetTaskDiagnosticsRequest {
+  string task_id = 1;
+  uint64 after_sequence_no = 2;
+  uint32 limit = 3;
+}
+
+message GetTaskDiagnosticsReply {
+  optional TaskSnapshot task = 1;
+  optional ApprovalRequestSnapshot latest_approval = 2;
+  repeated BackgroundJobSnapshot background_jobs = 3;
+  repeated ToolCallSnapshot tool_calls = 4;
+  repeated TaskEventSnapshot task_events = 5;
+  string latest_failure_chain = 6;
+  string latest_stuck_reason = 7;
+  string latest_recovery_path = 8;
+  string latest_replay_rebuild_source = 9;
+  optional ChannelPromptEvidenceSnapshot channel_prompt_evidence = 10;
+  optional DraftFollowUpResumeSnapshot draft_follow_up_resume = 11;
+}
+
+message GetReadinessRequest {
+  optional string session_id = 1;
+  string prompt_text = 2;
+  repeated string skill_names = 3;
+  string shell_command = 4;
+  string path = 5;
+}
+
+message ReadinessCheckSnapshot {
+  string check_id = 1;
+  string category = 2;
+  string state = 3;
+  string reason_code = 4;
+  string message = 5;
+  string evidence_json = 6;
+  optional string next_action = 7;
+}
+
+message ReadinessSummarySnapshot {
+  uint32 ready_count = 1;
+  uint32 warning_count = 2;
+  uint32 blocked_count = 3;
+}
+
+message ReadinessSnapshot {
+  string snapshot_id = 1;
+  string generated_at = 2;
+  string workspace_id = 3;
+  optional string session_id = 4;
+  string overall_state = 5;
+  repeated ReadinessCheckSnapshot checks = 6;
+  optional ReadinessSummarySnapshot summary = 7;
+  repeated string next_actions = 8;
+  string side_effects = 9;
+}
+
+message GetReadinessReply {
+  optional ReadinessSnapshot snapshot = 1;
+}
+
+message BootstrapManagedRuntimeRequest {
+  string runtime_kind = 1;
+  string download_source = 2;
+  string checksum = 3;
+  string cache_dir = 4;
+}
+
+message BootstrapManagedRuntimeReply {
+  string evidence_json = 1;
+  string resolved_evidence_json = 2;
+  optional string source_policy_state = 3;
+  optional string source_policy_reason_code = 4;
+  optional string source_policy_label = 5;
+}
+
+message ListManagedRuntimesRequest {
+  string cache_dir = 1;
+}
+
+message ManagedRuntimeStatusSnapshot {
+  string runtime_kind = 1;
+  bool enabled = 2;
+  string required_version = 3;
+  string resolution_state = 4;
+  string resolution_source = 5;
+  string reason_code = 6;
+  optional string resolved_version = 7;
+  optional string path_label = 8;
+  optional string cache_key = 9;
+  optional string checksum_state = 10;
+  optional string download_source_label = 11;
+  optional string operator_hint = 12;
+  string side_effects = 13;
+  optional string latest_bootstrap_state = 14;
+  optional string latest_bootstrap_reason_code = 15;
+  optional string latest_bootstrap_source = 16;
+  optional string latest_bootstrap_cache_key = 17;
+  optional string latest_bootstrap_checksum_state = 18;
+  optional string latest_bootstrap_download_source_label = 19;
+  optional string latest_bootstrap_path_label = 20;
+}
+
+message ListManagedRuntimesReply {
+  repeated ManagedRuntimeStatusSnapshot runtimes = 1;
+}
+
+message RuntimeSourcePolicyRuleSnapshot {
+  string source_label = 1;
+  string url_prefix = 2;
+  bool required_checksum = 3;
+  repeated string supported_platforms = 4;
+}
+
+message RuntimeSourcePolicySnapshot {
+  string policy_id = 1;
+  bool enabled = 2;
+  bool offline_mode = 3;
+  repeated RuntimeSourcePolicyRuleSnapshot rules = 4;
+}
+
+message ListRuntimeSourcePoliciesRequest {}
+
+message ListRuntimeSourcePoliciesReply {
+  repeated RuntimeSourcePolicySnapshot policies = 1;
+}
+
+message DependencyPreparationSnapshot {
+  string manager = 1;
+  string state = 2;
+  string reason_code = 3;
+  string manifest_path_label = 4;
+  optional string lockfile_path_label = 5;
+  optional string dependency_root_label = 6;
+  optional string operator_hint = 7;
+}
+
+message DependencyPreparationCommandPreviewSnapshot {
+  string executable = 1;
+  repeated string args = 2;
+  string working_dir_label = 3;
+}
+
+message DependencyPreparationProposalSnapshot {
+  string proposal_id = 1;
+  string manager = 2;
+  string state = 3;
+  string reason_code = 4;
+  optional DependencyPreparationCommandPreviewSnapshot command = 5;
+  string workspace_impact_summary = 6;
+  repeated string required_sandbox_capabilities = 7;
+  bool requires_approval = 8;
+  string run_policy = 9;
+  optional string review_decision = 10;
+}
+
+message InspectDependencyPreparationRequest {
+  string manager = 1;
+  string manifest_path_label = 2;
+  optional string lockfile_path_label = 3;
+  optional string dependency_root_label = 4;
+}
+
+message InspectDependencyPreparationReply {
+  optional DependencyPreparationSnapshot snapshot = 1;
+}
+
+message CreateDependencyPreparationProposalRequest {
+  string manager = 1;
+  string manifest_path_label = 2;
+  optional string lockfile_path_label = 3;
+  optional string dependency_root_label = 4;
+}
+
+message CreateDependencyPreparationProposalReply {
+  optional DependencyPreparationProposalSnapshot proposal = 1;
+}
+
+message ReviewDependencyPreparationProposalRequest {
+  string proposal_id = 1;
+  string decision = 2;
+}
+
+message ReviewDependencyPreparationProposalReply {
+  optional DependencyPreparationProposalSnapshot proposal = 1;
+}
+
+message RunDependencyPreparationProposalRequest {
+  string proposal_id = 1;
+}
+
+message RunDependencyPreparationProposalReply {
+  string proposal_id = 1;
+  string state = 2;
+  string reason_code = 3;
+  string message = 4;
+}
+
+message RuntimeCacheEntrySnapshot {
+  string runtime_kind = 1;
+  string cache_key = 2;
+  string required_version = 3;
+  optional string resolved_version = 4;
+  string manifest_status = 5;
+  optional string verification_state = 6;
+  optional string checksum_state = 7;
+  optional string source_label = 8;
+  string path_label = 9;
+  string reason_code = 10;
+  optional string operator_hint = 11;
+}
+
+message RuntimeCachePruneProposalSnapshot {
+  string proposal_id = 1;
+  bool dry_run = 2;
+  repeated RuntimeCacheEntrySnapshot entries = 3;
+  string reason_code = 4;
+  bool requires_operator_intent = 5;
+}
+
+message RuntimeCacheCleanupEvidenceSnapshot {
+  string proposal_id = 1;
+  bool applied = 2;
+  repeated string deleted_cache_keys = 3;
+  repeated string skipped_cache_keys = 4;
+  string reason_code = 5;
+  optional string operator_hint = 6;
+}
+
+message ListRuntimeCacheEntriesRequest {
+  string cache_dir = 1;
+}
+
+message ListRuntimeCacheEntriesReply {
+  repeated RuntimeCacheEntrySnapshot entries = 1;
+}
+
+message InspectRuntimeCacheEntryRequest {
+  string cache_dir = 1;
+  string cache_key = 2;
+}
+
+message InspectRuntimeCacheEntryReply {
+  optional RuntimeCacheEntrySnapshot entry = 1;
+}
+
+message VerifyRuntimeCacheEntryRequest {
+  string cache_dir = 1;
+  string cache_key = 2;
+}
+
+message VerifyRuntimeCacheEntryReply {
+  optional RuntimeCacheEntrySnapshot entry = 1;
+}
+
+message CreateRuntimeCachePruneProposalRequest {
+  string cache_dir = 1;
+}
+
+message CreateRuntimeCachePruneProposalReply {
+  optional RuntimeCachePruneProposalSnapshot proposal = 1;
+}
+
+message ApplyRuntimeCacheCleanupRequest {
+  string cache_dir = 1;
+  bool apply = 2;
+  optional RuntimeCachePruneProposalSnapshot proposal = 3;
+}
+
+message ApplyRuntimeCacheCleanupReply {
+  optional RuntimeCacheCleanupEvidenceSnapshot evidence = 1;
+}
+
+message ExternalSourceTrustPolicySnapshot {
+  string source_kind = 1;
+  string source_id = 2;
+  repeated string allowed_credential_scopes = 3;
+  repeated string allowed_tool_permission_levels = 4;
+  repeated string allowed_transports = 5;
+  bool allow_network_egress = 6;
+  bool allow_local_process = 7;
+  string secret_injection_mode = 8;
+  string diagnostics_visibility = 9;
+  optional string approval_requirement_override = 10;
+  optional string redaction_policy_ref = 11;
+  string readiness_state = 12;
+}
+
+message ListExternalSourceTrustPoliciesRequest {}
+
+message ListExternalSourceTrustPoliciesReply {
+  repeated ExternalSourceTrustPolicySnapshot policies = 1;
+}
+
+message UpsertExternalSourceTrustPolicyRequest {
+  string source_kind = 1;
+  string source_id = 2;
+  repeated string allowed_credential_scopes = 3;
+  repeated string allowed_tool_permission_levels = 4;
+  repeated string allowed_transports = 5;
+  bool allow_network_egress = 6;
+  bool allow_local_process = 7;
+  string secret_injection_mode = 8;
+  string diagnostics_visibility = 9;
+  string readiness_state = 10;
+}
+
+message UpsertExternalSourceTrustPolicyReply {
+  optional ExternalSourceTrustPolicySnapshot policy = 1;
+}
+
+message ListCompatibilityRequest {}
+
+message CompatibilityEntry {
+  string entry_id = 1;
+  string legacy_surface = 2;
+  string replacement_surface = 3;
+  string status = 4;
+  string operator_action = 5;
+  string evidence_ref = 6;
+}
+
+message ListCompatibilityReply {
+  repeated CompatibilityEntry entries = 1;
+}
+
+message StewardshipGoalSnapshot {
+  string goal_id = 1;
+  string workspace_id = 2;
+  string title = 3;
+  string success_criteria = 4;
+  string stewardship_scope = 5;
+  string state = 6;
+  string close_reason = 7;
+  string created_at = 8;
+  string updated_at = 9;
+}
+
+message FollowUpTaskSnapshot {
+  string follow_up_task_id = 1;
+  string goal_id = 2;
+  string session_id = 3;
+  string action_summary = 4;
+  string state = 5;
+  string ready_reason = 6;
+  string cancel_reason = 7;
+  string created_at = 8;
+  string updated_at = 9;
+}
+
+message WatchTriggerSnapshot {
+  string watch_trigger_id = 1;
+  string goal_id = 2;
+  string follow_up_task_id = 3;
+  string kind = 4;
+  string state = 5;
+  string due_at = 6;
+  string channel_adapter_id = 7;
+  string external_thread_id = 8;
+  string task_id = 9;
+  string fire_reason = 10;
+  string cancel_reason = 11;
+  string created_at = 12;
+  string updated_at = 13;
+  string origin_schedule_intent_id = 14;
+  string recurrence_summary = 15;
+  string timezone = 16;
+  string next_due_at = 17;
+  string last_fired_at = 18;
+  uint32 run_count = 19;
+  uint32 failure_count = 20;
+  string scheduler_gate_policy = 21;
+  string scheduler_gate_reason = 22;
+  string pause_reason = 23;
+  string degraded_reason = 24;
+}
+
+message ScheduleIntentSnapshot {
+  string schedule_intent_id = 1;
+  string workspace_id = 2;
+  string goal_id = 3;
+  string goal_proposal = 4;
+  string action_summary = 5;
+  string recurrence_kind = 6;
+  string recurrence_summary = 7;
+  string timezone = 8;
+  string next_due_at = 9;
+  string target_action = 10;
+  string target_channel_id = 11;
+  repeated string allowed_tools = 12;
+  string required_autonomy_level = 13;
+  string source_text = 14;
+  string prompt_guard_verdict = 15;
+  string state = 16;
+  string review_state = 17;
+  string review_note = 18;
+  string blocked_reason = 19;
+  string cancel_reason = 20;
+  bool watch_trigger_created = 21;
+  string created_at = 22;
+  string updated_at = 23;
+}
+
+message ScheduleRunPreviewSnapshot {
+  string schedule_intent_id = 1;
+  string watch_trigger_id = 2;
+  string workspace_id = 3;
+  string goal_id = 4;
+  string action_summary = 5;
+  string recurrence_summary = 6;
+  string timezone = 7;
+  string next_due_at = 8;
+  repeated string upcoming_due_at = 9;
+  string scheduler_gate_policy = 10;
+  string scheduler_gate_reason = 11;
+  string missed_run_policy = 12;
+  string missed_run_outcome = 13;
+  string retry_policy = 14;
+  string retry_posture = 15;
+  string reason_code = 16;
+  string blocked_reason = 17;
+  string degraded_reason = 18;
+  string side_effects = 19;
+  string redaction_marker = 20;
+}
+
+message ScheduledAutomationRunSnapshot {
+  string scheduled_automation_run_id = 1;
+  string workspace_id = 2;
+  string goal_id = 3;
+  string follow_up_task_id = 4;
+  string watch_trigger_id = 5;
+  string origin_schedule_intent_id = 6;
+  uint32 trigger_run_count = 7;
+  string kind = 8;
+  string state = 9;
+  string dedupe_key = 10;
+  string action_summary = 11;
+  string autonomy_level = 12;
+  string autonomy_decision_kind = 13;
+  string scheduler_gate_policy = 14;
+  string scheduler_gate_reason = 15;
+  string prompt_guard_verdict = 16;
+  string approval_request_id = 17;
+  string delivery_attempt_id = 18;
+  string tool_call_id = 19;
+  string draft_task_id = 20;
+  string audit_event_id = 21;
+  string blocked_reason = 22;
+  string degraded_reason = 23;
+  string created_at = 24;
+  string updated_at = 25;
+  string graph_evidence_pointer = 26;
+}
+
+message GoalMemoryLinkSnapshot {
+  string goal_memory_link_id = 1;
+  string goal_id = 2;
+  string kind = 3;
+  string source_id = 4;
+  string source_description = 5;
+  string created_at = 6;
+}
+
+message GetAggregatedDiagnosticsRequest {
+  string session_id = 1;
+  string goal_id = 2;
+  string channel_adapter_id = 3;
+  uint32 limit = 4;
+}
+
+message GetWorkspaceReductionMetricsRequest {
+  string workspace_id = 1;
+  int64 window_start_unix_secs = 2;
+  int64 window_end_unix_secs = 3;
+}
+
+message ReductionMetricsRollup {
+  string workspace_id = 1;
+  string policy_digest = 2;
+  string policy_source = 3;
+  string provider = 4;
+  string model = 5;
+  uint32 effective_max_context_units = 6;
+  string invocation_kind = 7;
+  uint32 sample_schema_revision = 8;
+  int64 window_start_unix_secs = 9;
+  int64 window_end_unix_secs = 10;
+  uint64 eligible_invocation_count = 11;
+  uint64 apply_success_count = 12;
+  uint64 noop_count = 13;
+  uint64 context_exhausted_count = 14;
+  uint64 compaction_disabled_count = 15;
+  uint64 replay_baseline_skip_count = 16;
+  uint64 degraded_reason_nonzero_count = 17;
+  optional uint32 effective_units_ratio_p95_x100 = 18;
+  bool insufficient_data = 19;
+  optional string insufficient_data_reason = 20;
+  uint64 llm_attempt_count = 21;
+  uint64 llm_breaker_open_count = 22;
+  uint64 llm_validation_failure_count = 23;
+  uint64 llm_provider_timeout_count = 24;
+}
+
+message GetWorkspaceReductionMetricsReply {
+  repeated ReductionMetricsRollup rollups = 1;
+}
+
+message ReductionMetricsRollupKey {
+  string workspace_id = 1;
+  string policy_digest = 2;
+  string policy_source = 3;
+  string provider = 4;
+  string model = 5;
+  uint32 effective_max_context_units = 6;
+  string invocation_kind = 7;
+  uint32 sample_schema_revision = 8;
+}
+
+message RecordCanaryPromotionAssessmentRequest {
+  string workspace_id = 1;
+  ReductionMetricsRollupKey baseline_key = 2;
+  ReductionMetricsRollupKey canary_key = 3;
+  int64 baseline_window_start_unix_secs = 4;
+  int64 baseline_window_end_unix_secs = 5;
+  int64 canary_window_start_unix_secs = 6;
+  int64 canary_window_end_unix_secs = 7;
+  string rollback_owner = 8;
+  optional string operator_note = 9;
+  string intent = 10;
+}
+
+message CanaryPromotionRecordSnapshot {
+  string record_id = 1;
+  string workspace_id = 2;
+  string baseline_policy_digest = 3;
+  string canary_policy_digest = 4;
+  string baseline_policy_source = 5;
+  string canary_policy_source = 6;
+  string provider = 7;
+  string model = 8;
+  uint32 effective_max_context_units = 9;
+  string invocation_kind = 10;
+  uint32 sample_schema_revision = 11;
+  int64 baseline_window_start_unix_secs = 12;
+  int64 baseline_window_end_unix_secs = 13;
+  int64 canary_window_start_unix_secs = 14;
+  int64 canary_window_end_unix_secs = 15;
+  uint64 baseline_eligible_invocation_count = 16;
+  uint64 canary_eligible_invocation_count = 17;
+  uint32 baseline_context_exhausted_rate_bps = 18;
+  uint32 canary_context_exhausted_rate_bps = 19;
+  uint32 baseline_compaction_disabled_rate_bps = 20;
+  uint32 canary_compaction_disabled_rate_bps = 21;
+  uint32 baseline_replay_baseline_skip_rate_bps = 22;
+  uint32 canary_replay_baseline_skip_rate_bps = 23;
+  optional uint32 baseline_pressure_p95_x100 = 24;
+  optional uint32 canary_pressure_p95_x100 = 25;
+  optional int32 pressure_improvement_x100 = 26;
+  bool degraded_reason_nonzero = 27;
+  string slo_verdict = 28;
+  optional string insufficient_data_reason = 29;
+  string rollback_owner = 30;
+  optional string operator_note = 31;
+  int64 recorded_at_unix_secs = 32;
+  uint64 baseline_llm_attempt_count = 33;
+  uint64 canary_llm_attempt_count = 34;
+  uint64 baseline_llm_breaker_open_count = 35;
+  uint64 canary_llm_breaker_open_count = 36;
+  uint64 baseline_llm_validation_failure_count = 37;
+  uint64 canary_llm_validation_failure_count = 38;
+  uint64 baseline_llm_provider_timeout_count = 39;
+  uint64 canary_llm_provider_timeout_count = 40;
+}
+
+message RecordCanaryPromotionAssessmentReply {
+  optional CanaryPromotionRecordSnapshot record = 1;
+}
+
+message GetCanaryPromotionAssessmentRequest {
+  string record_id = 1;
+}
+
+message GetCanaryPromotionAssessmentReply {
+  optional CanaryPromotionRecordSnapshot record = 1;
+}
+
+message ListCanaryPromotionAssessmentsRequest {
+  string workspace_id = 1;
+  uint32 limit = 2;
+}
+
+message ListCanaryPromotionAssessmentsReply {
+  repeated CanaryPromotionRecordSnapshot records = 1;
+}
+
+message AggregatedDiagnosticsSnapshot {
+  string scope_kind = 1;
+  string session_id = 2;
+  string goal_id = 3;
+  string channel_adapter_id = 4;
+  string active_goal_id = 5;
+  string latest_task_id = 6;
+  string latest_channel_adapter_id = 7;
+  string latest_channel_thread_id = 8;
+  string latest_channel_message_id = 9;
+  string latest_channel_delivery_state = 10;
+  string latest_autonomy_decision_kind = 11;
+  string latest_draft_status = 12;
+  string latest_draft_task_id = 13;
+  uint32 follow_up_count = 14;
+  uint32 ready_follow_up_count = 15;
+  uint32 watch_trigger_count = 16;
+  uint32 goal_memory_link_count = 17;
+  uint32 memory_evidence_chunk_count = 18;
+  uint32 memory_evidence_pending_review_count = 19;
+  string latest_memory_evidence_chunk_id = 20;
+  string latest_memory_evidence_source_kind = 21;
+  string latest_memory_evidence_lifecycle_state = 22;
+  string memory_evidence_degraded_reason = 23;
+  repeated string degraded_sections = 24;
+  repeated GoalMemoryLinkSnapshot goal_memory_links = 25;
+  uint32 schedule_intent_count = 26;
+  uint32 pending_schedule_intent_count = 27;
+  string latest_schedule_intent_id = 28;
+  string latest_schedule_intent_state = 29;
+  string latest_schedule_next_due_at = 30;
+  string schedule_intent_degraded_reason = 31;
+  uint32 recurring_trigger_count = 32;
+  uint32 due_recurring_trigger_count = 33;
+  string latest_recurring_trigger_id = 34;
+  string latest_recurring_next_due_at = 35;
+  string latest_recurring_last_fired_at = 36;
+  string latest_scheduler_gate_policy = 37;
+  string latest_scheduler_gate_reason = 38;
+  string recurring_trigger_degraded_reason = 39;
+  uint32 scheduled_automation_run_count = 40;
+  string latest_scheduled_automation_run_id = 41;
+  string latest_scheduled_automation_state = 42;
+  string latest_scheduled_automation_kind = 43;
+  string latest_scheduled_automation_autonomy_decision_kind = 44;
+  string latest_scheduled_automation_delivery_attempt_id = 45;
+  string latest_scheduled_automation_tool_call_id = 46;
+  string latest_scheduled_automation_approval_request_id = 47;
+  string scheduled_automation_degraded_reason = 48;
+  uint32 learning_intent_count = 49;
+  uint32 pending_learning_intent_count = 50;
+  string latest_learning_intent_kind = 51;
+  string latest_learning_intent_state = 52;
+  string latest_learning_route_target = 53;
+  string learning_degraded_reason = 54;
+  string latest_prompt_guard_verdict = 55;
+  string latest_prompt_guard_reason_code = 56;
+  string latest_tool_compaction_rule_id = 57;
+  uint32 latest_tool_compaction_original_bytes = 58;
+  uint32 latest_tool_compaction_compacted_bytes = 59;
+  string latest_tool_compaction_reason = 60;
+  string tool_compaction_degraded_reason = 61;
+  uint32 tool_registered_count = 62;
+  uint32 tool_visible_count = 63;
+  uint32 tool_conflict_count = 64;
+  repeated string toolsets = 65;
+}
+
+message GetAggregatedDiagnosticsReply {
+  optional AggregatedDiagnosticsSnapshot snapshot = 1;
+}
+
+message CreateStewardshipGoalRequest {
+  string title = 1;
+  string success_criteria = 2;
+  string stewardship_scope = 3;
+}
+
+message CreateStewardshipGoalReply {
+  optional StewardshipGoalSnapshot goal = 1;
+}
+
+message ListStewardshipGoalsRequest {
+  string state = 1;
+  uint32 limit = 2;
+}
+
+message ListStewardshipGoalsReply {
+  repeated StewardshipGoalSnapshot goals = 1;
+}
+
+message GetStewardshipGoalRequest {
+  string goal_id = 1;
+}
+
+message GetStewardshipGoalReply {
+  optional StewardshipGoalSnapshot goal = 1;
+}
+
+message CloseStewardshipGoalRequest {
+  string goal_id = 1;
+  string reason = 2;
+}
+
+message CloseStewardshipGoalReply {
+  optional StewardshipGoalSnapshot goal = 1;
+}
+
+message CreateFollowUpRequest {
+  string goal_id = 1;
+  string session_id = 2;
+  string action_summary = 3;
+}
+
+message CreateFollowUpReply {
+  optional FollowUpTaskSnapshot follow_up = 1;
+}
+
+message ListFollowUpsRequest {
+  string goal_id = 1;
+  uint32 limit = 2;
+}
+
+message ListFollowUpsReply {
+  repeated FollowUpTaskSnapshot follow_ups = 1;
+}
+
+message GetFollowUpRequest {
+  string follow_up_task_id = 1;
+}
+
+message GetFollowUpReply {
+  optional FollowUpTaskSnapshot follow_up = 1;
+}
+
+message CancelFollowUpRequest {
+  string follow_up_task_id = 1;
+  string reason = 2;
+}
+
+message CancelFollowUpReply {
+  optional FollowUpTaskSnapshot follow_up = 1;
+}
+
+message ExplainFollowUpRequest {
+  string follow_up_task_id = 1;
+}
+
+message ExplainFollowUpReply {
+  string follow_up_task_id = 1;
+  string explanation = 2;
+}
+
+message CreateWatchTriggerRequest {
+  string goal_id = 1;
+  string follow_up_task_id = 2;
+  string kind = 3;
+  string due_at = 4;
+  string channel_adapter_id = 5;
+  string external_thread_id = 6;
+  string task_id = 7;
+}
+
+message CreateWatchTriggerReply {
+  optional WatchTriggerSnapshot trigger = 1;
+}
+
+message ListWatchTriggersRequest {
+  string goal_id = 1;
+  uint32 limit = 2;
+}
+
+message ListWatchTriggersReply {
+  repeated WatchTriggerSnapshot triggers = 1;
+}
+
+message CreateScheduleIntentRequest {
+  string workspace_id = 1;
+  string goal_id = 2;
+  string natural_language = 3;
+  string target_channel_id = 4;
+  repeated string allowed_tools = 5;
+  string required_autonomy_level = 6;
+}
+
+message CreateScheduleIntentReply {
+  optional ScheduleIntentSnapshot intent = 1;
+}
+
+message ListScheduleIntentsRequest {
+  string workspace_id = 1;
+  string state = 2;
+  uint32 limit = 3;
+}
+
+message ListScheduleIntentsReply {
+  repeated ScheduleIntentSnapshot intents = 1;
+}
+
+message GetScheduleIntentRequest {
+  string schedule_intent_id = 1;
+}
+
+message GetScheduleIntentReply {
+  optional ScheduleIntentSnapshot intent = 1;
+}
+
+message PreviewScheduleRequest {
+  string schedule_intent_id = 1;
+  string now = 2;
+}
+
+message PreviewScheduleReply {
+  optional ScheduleRunPreviewSnapshot preview = 1;
+}
+
+message ApproveScheduleIntentRequest {
+  string schedule_intent_id = 1;
+  string review_note = 2;
+}
+
+message ApproveScheduleIntentReply {
+  optional ScheduleIntentSnapshot intent = 1;
+}
+
+message CancelScheduleIntentRequest {
+  string schedule_intent_id = 1;
+  string reason = 2;
+}
+
+message CancelScheduleIntentReply {
+  optional ScheduleIntentSnapshot intent = 1;
+}
+
+message RejectScheduleIntentRequest {
+  string schedule_intent_id = 1;
+  string review_note = 2;
+}
+
+message RejectScheduleIntentReply {
+  optional ScheduleIntentSnapshot intent = 1;
+}
+
+message ActivateScheduleIntentRequest {
+  string schedule_intent_id = 1;
+  string operator_note = 2;
+}
+
+message ActivateScheduleIntentReply {
+  optional ScheduleIntentSnapshot intent = 1;
+  string follow_up_task_id = 2;
+  string watch_trigger_id = 3;
+  bool created = 4;
+}
+
+message PauseRecurringTriggerRequest {
+  string watch_trigger_id = 1;
+  string reason = 2;
+}
+
+message PauseRecurringTriggerReply {
+  optional WatchTriggerSnapshot trigger = 1;
+}
+
+message ResumeRecurringTriggerRequest {
+  string watch_trigger_id = 1;
+  string reason = 2;
+}
+
+message ResumeRecurringTriggerReply {
+  optional WatchTriggerSnapshot trigger = 1;
+}
+
+message CancelRecurringTriggerRequest {
+  string watch_trigger_id = 1;
+  string reason = 2;
+}
+
+message CancelRecurringTriggerReply {
+  optional WatchTriggerSnapshot trigger = 1;
+}
+
+message ListUpcomingSchedulesRequest {
+  string workspace_id = 1;
+  string now = 2;
+  uint32 limit = 3;
+}
+
+message ListUpcomingSchedulesReply {
+  repeated ScheduleRunPreviewSnapshot previews = 1;
+}
+
+message EvaluateFollowUpTriggersRequest {
+  uint32 limit = 1;
+}
+
+message EvaluateFollowUpTriggersReply {
+  uint64 fired_trigger_count = 1;
+  uint64 ready_follow_up_count = 2;
+  uint64 rescheduled_trigger_count = 3;
+  uint64 skipped_trigger_count = 4;
+  uint64 gated_trigger_count = 5;
+  uint64 degraded_trigger_count = 6;
+}
+
+message ExecuteScheduledAutomationRunsRequest {
+  string workspace_id = 1;
+  uint32 limit = 2;
+}
+
+message ExecuteScheduledAutomationRunsReply {
+  uint64 inspected_count = 1;
+  uint64 observed_count = 2;
+  uint64 draft_created_count = 3;
+  uint64 approval_created_count = 4;
+  uint64 delivery_queued_count = 5;
+  uint64 tool_executed_count = 6;
+  uint64 blocked_count = 7;
+  uint64 degraded_count = 8;
+  uint64 deduped_count = 9;
+  uint64 missed_count = 10;
+  uint64 retry_scheduled_count = 11;
+}
+
+message ListScheduledAutomationRunsRequest {
+  string goal_id = 1;
+  uint32 limit = 2;
+}
+
+message ListScheduledAutomationRunsReply {
+  repeated ScheduledAutomationRunSnapshot runs = 1;
+}
+
+message ManualResumeFollowUpRequest {
+  string follow_up_task_id = 1;
+  string reason = 2;
+}
+
+message ManualResumeFollowUpReply {
+  optional FollowUpTaskSnapshot follow_up = 1;
+}
+
+message DraftResumeFollowUpRequest {
+  string follow_up_task_id = 1;
+  string operator_reason = 2;
+}
+
+message DraftResumeFollowUpReply {
+  optional DraftFollowUpResumeSnapshot draft = 1;
+}
+
+message ListGoalMemoryLinksRequest {
+  string goal_id = 1;
+  uint32 limit = 2;
+}
+
+message ListGoalMemoryLinksReply {
+  repeated GoalMemoryLinkSnapshot links = 1;
+}
+
+message AutonomyLevelSnapshot {
+  string workspace_id = 1;
+  string level = 2;
+}
+
+message DelegationScopeSnapshot {
+  string delegation_scope_id = 1;
+  string workspace_id = 2;
+  string goal_id = 3;
+  string autonomy_level = 4;
+  repeated string allowed_actions = 5;
+  repeated string allowed_tools = 6;
+  repeated string allowed_channels = 7;
+  string state = 8;
+  string grant_reason = 9;
+  string revoke_reason = 10;
+}
+
+message AutonomyDecisionSnapshot {
+  string decision_kind = 1;
+  string action_kind = 2;
+  string reason = 3;
+}
+
+message AutonomyAuditEventSnapshot {
+  string autonomy_audit_event_id = 1;
+  string event_kind = 2;
+  string decision_kind = 3;
+  string action_kind = 4;
+  string reason = 5;
+  string evidence = 6;
+  string workspace_id = 7;
+  string delegation_scope_id = 8;
+}
+
+message SetAutonomyLevelRequest {
+  string workspace_id = 1;
+  string level = 2;
+}
+
+message SetAutonomyLevelReply {
+  optional AutonomyLevelSnapshot level = 1;
+}
+
+message GetAutonomyLevelRequest {
+  string workspace_id = 1;
+}
+
+message GetAutonomyLevelReply {
+  optional AutonomyLevelSnapshot level = 1;
+}
+
+message GrantDelegationScopeRequest {
+  string workspace_id = 1;
+  string goal_id = 2;
+  string autonomy_level = 3;
+  repeated string allowed_actions = 4;
+  repeated string allowed_tools = 5;
+  repeated string allowed_channels = 6;
+  string starts_at = 7;
+  string expires_at = 8;
+  string grant_reason = 9;
+}
+
+message GrantDelegationScopeReply {
+  optional DelegationScopeSnapshot scope = 1;
+}
+
+message ListDelegationScopesRequest {
+  string workspace_id = 1;
+  string state = 2;
+  uint32 limit = 3;
+}
+
+message ListDelegationScopesReply {
+  repeated DelegationScopeSnapshot scopes = 1;
+}
+
+message RevokeDelegationScopeRequest {
+  string delegation_scope_id = 1;
+  string reason = 2;
+}
+
+message RevokeDelegationScopeReply {
+  optional DelegationScopeSnapshot scope = 1;
+}
+
+message DecideAutonomyRequest {
+  string workspace_id = 1;
+  string action_kind = 2;
+  string goal_id = 3;
+  string session_id = 4;
+  string channel_adapter_id = 5;
+  string tool_name = 6;
+  string reason = 7;
+}
+
+message DecideAutonomyReply {
+  optional AutonomyDecisionSnapshot decision = 1;
+}
+
+message ListAutonomyAuditEventsRequest {
+  string workspace_id = 1;
+  uint32 limit = 2;
+}
+
+message ListAutonomyAuditEventsReply {
+  repeated AutonomyAuditEventSnapshot events = 1;
+}
+
+enum SchedulerHealthState {
+  SCHEDULER_HEALTH_STATE_UNSPECIFIED = 0;
+  SCHEDULER_HEALTH_STATE_DISABLED = 1;
+  SCHEDULER_HEALTH_STATE_HEALTHY = 2;
+  SCHEDULER_HEALTH_STATE_DEGRADED = 3;
+  SCHEDULER_HEALTH_STATE_STALLED = 4;
+  SCHEDULER_HEALTH_STATE_RECOVERY_REQUIRED = 5;
+}
+
+enum SchedulerWorkerState {
+  SCHEDULER_WORKER_STATE_UNSPECIFIED = 0;
+  SCHEDULER_WORKER_STATE_DISABLED = 1;
+  SCHEDULER_WORKER_STATE_STARTING = 2;
+  SCHEDULER_WORKER_STATE_IDLE = 3;
+  SCHEDULER_WORKER_STATE_RUNNING = 4;
+  SCHEDULER_WORKER_STATE_THROTTLED = 5;
+  SCHEDULER_WORKER_STATE_STOPPING = 6;
+  SCHEDULER_WORKER_STATE_STOPPED = 7;
+  SCHEDULER_WORKER_STATE_UNAVAILABLE = 8;
+}
+
+enum SchedulerExecutionState {
+  SCHEDULER_EXECUTION_STATE_UNSPECIFIED = 0;
+  SCHEDULER_EXECUTION_STATE_READY = 1;
+  SCHEDULER_EXECUTION_STATE_CLAIMED = 2;
+  SCHEDULER_EXECUTION_STATE_EXECUTING = 3;
+  SCHEDULER_EXECUTION_STATE_SUCCEEDED = 4;
+  SCHEDULER_EXECUTION_STATE_RETRY_SCHEDULED = 5;
+  SCHEDULER_EXECUTION_STATE_DEAD_LETTERED = 6;
+  SCHEDULER_EXECUTION_STATE_RECOVERY_REQUIRED = 7;
+  SCHEDULER_EXECUTION_STATE_CANCELED = 8;
+}
+
+enum SchedulerLeaseState {
+  SCHEDULER_LEASE_STATE_UNSPECIFIED = 0;
+  SCHEDULER_LEASE_STATE_NONE = 1;
+  SCHEDULER_LEASE_STATE_ACTIVE = 2;
+  SCHEDULER_LEASE_STATE_EXPIRED = 3;
+}
+
+enum SchedulerOperationResult {
+  SCHEDULER_OPERATION_RESULT_UNSPECIFIED = 0;
+  SCHEDULER_OPERATION_RESULT_APPLIED = 1;
+  SCHEDULER_OPERATION_RESULT_NOT_FOUND = 2;
+  SCHEDULER_OPERATION_RESULT_INVALID_STATE = 3;
+  SCHEDULER_OPERATION_RESULT_STALE_EXPECTATION = 4;
+  SCHEDULER_OPERATION_RESULT_PREVIEW_EXPIRED = 5;
+  SCHEDULER_OPERATION_RESULT_UNSUPPORTED_KIND = 6;
+}
+
+enum SchedulerRetryDisposition {
+  SCHEDULER_RETRY_DISPOSITION_UNSPECIFIED = 0;
+  SCHEDULER_RETRY_DISPOSITION_NO_RETRY = 1;
+  SCHEDULER_RETRY_DISPOSITION_RETRY_SCHEDULED = 2;
+  SCHEDULER_RETRY_DISPOSITION_DEAD_LETTERED = 3;
+  SCHEDULER_RETRY_DISPOSITION_RECOVERY_REQUIRED = 4;
+}
+
+message SchedulerHealthStateValue {
+  SchedulerHealthState value = 1;
+  string code = 2;
+}
+
+message SchedulerWorkerStateValue {
+  SchedulerWorkerState value = 1;
+  string code = 2;
+}
+
+message SchedulerExecutionStateValue {
+  SchedulerExecutionState value = 1;
+  string code = 2;
+}
+
+message SchedulerLeaseStateValue {
+  SchedulerLeaseState value = 1;
+  string code = 2;
+}
+
+message SchedulerOperationResultValue {
+  SchedulerOperationResult value = 1;
+  string code = 2;
+}
+
+message SchedulerRetryDispositionValue {
+  SchedulerRetryDisposition value = 1;
+  string code = 2;
+}
+
+message SchedulerWorkRef {
+  string kind_code = 1;
+  string work_id = 2;
+}
+
+message SchedulerHealthReasonSnapshot {
+  string code = 1;
+  optional string worker_kind_code = 2;
+}
+
+message SchedulerWorkerSnapshot {
+  string kind_code = 1;
+  SchedulerWorkerStateValue state = 2;
+  optional string last_tick_at = 3;
+  optional string last_success_at = 4;
+  optional string last_heartbeat_at = 5;
+  optional string last_error_code = 6;
+  optional uint64 last_duration_ms = 7;
+  uint64 completed_tick_count = 8;
+  uint64 failed_tick_count = 9;
+  uint64 skipped_overlap_count = 10;
+  uint32 throttle_multiplier = 11;
+}
+
+message SchedulerQueueMetricsSnapshot {
+  uint64 due_count = 1;
+  uint64 running_count = 2;
+  uint64 retry_scheduled_count = 3;
+  uint64 recovery_required_count = 4;
+  uint64 dead_lettered_count = 5;
+  optional uint64 oldest_due_age_ms = 6;
+  uint64 active_lease_count = 7;
+  uint64 expired_lease_count = 8;
+}
+
+message SchedulerProcessMetricsSnapshot {
+  uint64 continued_count = 11;
+  uint64 claimed_count = 1;
+  uint64 executed_count = 2;
+  uint64 failed_count = 3;
+  uint64 retry_scheduled_count = 4;
+  uint64 dead_lettered_count = 5;
+  uint64 recovery_required_count = 6;
+  uint64 stale_fence_count = 7;
+  uint64 claim_conflict_count = 8;
+  uint64 deduplicated_count = 9;
+  uint64 skipped_overlap_count = 10;
+}
+
+message SchedulerStatusSnapshot {
+  string observed_at = 1;
+  SchedulerHealthStateValue health = 2;
+  repeated SchedulerHealthReasonSnapshot health_reasons = 3;
+  bool enabled = 4;
+  optional string started_at = 5;
+  repeated SchedulerWorkerSnapshot workers = 6;
+  SchedulerQueueMetricsSnapshot queue = 7;
+  SchedulerProcessMetricsSnapshot process = 8;
+}
+
+message SchedulerQueueItemSnapshot {
+  SchedulerWorkRef work = 1;
+  SchedulerExecutionStateValue execution_state = 2;
+  string business_state_code = 3;
+  optional string action_state_code = 4;
+  optional string effective_due_at = 5;
+  uint32 attempt_count = 6;
+  uint32 max_attempts = 7;
+  SchedulerLeaseStateValue lease_state = 8;
+  optional string lease_expires_at = 9;
+  optional string last_heartbeat_at = 10;
+  optional string last_error_code = 11;
+  optional string failure_class_code = 12;
+  optional string recovery_note_code = 13;
+  string updated_at = 14;
+}
+
+message SchedulerWorkDetailSnapshot {
+  SchedulerQueueItemSnapshot item = 1;
+  optional string safe_summary = 2;
+}
+
+message SchedulerRecoveryPreviewSnapshot {
+  string preview_token = 1;
+  SchedulerWorkRef work = 2;
+  SchedulerExecutionStateValue expected_state = 3;
+  string expected_updated_at = 4;
+  string recovery_reason_code = 5;
+  SchedulerRetryDispositionValue proposed_disposition = 6;
+  string expires_at = 7;
+}
+
+message SchedulerOperationSnapshot {
+  SchedulerOperationResultValue result = 1;
+  optional SchedulerWorkDetailSnapshot work = 2;
+}
+
+message GetSchedulerStatusRequest {}
+message GetSchedulerStatusReply { SchedulerStatusSnapshot status = 1; }
+
+message ListSchedulerQueueRequest {
+  optional string kind_code = 1;
+  optional SchedulerExecutionStateValue execution_state = 2;
+  uint32 limit = 3;
+}
+message ListSchedulerQueueReply { repeated SchedulerQueueItemSnapshot items = 1; }
+
+message InspectSchedulerWorkRequest { SchedulerWorkRef work = 1; }
+message InspectSchedulerWorkReply { optional SchedulerWorkDetailSnapshot work = 1; }
+
+message RetrySchedulerWorkRequest {
+  SchedulerWorkRef work = 1;
+  SchedulerExecutionStateValue expected_state = 2;
+  string expected_updated_at = 3;
+  string operator_reason = 4;
+}
+message RetrySchedulerWorkReply { SchedulerOperationSnapshot operation = 1; }
+
+message CancelSchedulerWorkRequest {
+  SchedulerWorkRef work = 1;
+  SchedulerExecutionStateValue expected_state = 2;
+  string expected_updated_at = 3;
+  string operator_reason = 4;
+}
+message CancelSchedulerWorkReply { SchedulerOperationSnapshot operation = 1; }
+
+message PreviewRecoverStaleSchedulerWorkRequest {
+  optional string kind_code = 1;
+  uint32 limit = 2;
+}
+message PreviewRecoverStaleSchedulerWorkReply { repeated SchedulerRecoveryPreviewSnapshot candidates = 1; }
+
+message ApplyRecoverStaleSchedulerWorkRequest {
+  string preview_token = 1;
+  string operator_reason = 2;
+}
+message ApplyRecoverStaleSchedulerWorkReply { SchedulerOperationSnapshot operation = 1; }
+
+enum KnowledgeCheckStateValue {
+  KNOWLEDGE_CHECK_STATE_UNSPECIFIED = 0;
+  KNOWLEDGE_CHECK_STATE_READY = 1;
+  KNOWLEDGE_CHECK_STATE_DEGRADED = 2;
+  KNOWLEDGE_CHECK_STATE_BLOCKED = 3;
+}
+
+message KnowledgeBackendPolicySnapshot {
+  bool enabled = 1;
+  bool required = 2;
+  string prompt_retrieval = 3;
+}
+
+message KnowledgeBackendCapabilitiesSnapshot {
+  bool keyword = 1;
+  bool vector = 2;
+  bool hybrid = 3;
+  bool metadata_filter = 4;
+  bool fetch = 5;
+  bool freshness = 6;
+  bool citations = 7;
+  uint32 max_query_bytes = 8;
+  uint32 max_top_k = 9;
+  uint32 max_result_count = 10;
+  uint32 max_result_bytes = 11;
+}
+
+message KnowledgeConfigSourceSnapshot {
+  optional string backend_id = 1;
+  string source_scope = 2;
+  string source_label = 3;
+  string state = 4;
+  bool final_source = 5;
+  repeated string shadowed_sources = 6;
+  optional bool enabled = 7;
+  optional bool required = 8;
+  optional string prompt_retrieval = 9;
+  string reason_code = 10;
+}
+
+message KnowledgeValidationSnapshot {
+  optional string backend_id = 1;
+  string reason_code = 2;
+  string message = 3;
+}
+
+message KnowledgeCheckEvidenceSnapshot {
+  string backend_id = 1;
+  KnowledgeCheckStateValue state = 2;
+  string reason_code = 3;
+  uint32 inspected_count = 4;
+  uint32 readable_count = 5;
+  uint32 failure_count = 6;
+  string latency_bucket = 7;
+  string checked_at = 8;
+}
+
+message KnowledgeBackendSnapshot {
+  string backend_id = 1;
+  string display_name = 2;
+  string adapter_kind = 3;
+  KnowledgeBackendPolicySnapshot policy = 4;
+  string source_scope = 5;
+  string location_label = 6;
+  bool allow_network = 7;
+  bool allow_local_process = 8;
+  KnowledgeBackendCapabilitiesSnapshot capabilities = 9;
+  optional KnowledgeConfigSourceSnapshot source = 10;
+  optional KnowledgeCheckEvidenceSnapshot latest_check = 11;
+}
+
+message ListKnowledgeBackendsRequest {}
+message ListKnowledgeBackendsReply {
+  repeated KnowledgeBackendSnapshot backends = 1;
+  repeated KnowledgeConfigSourceSnapshot sources = 2;
+  repeated KnowledgeConfigSourceSnapshot invalid_sources = 3;
+  repeated KnowledgeValidationSnapshot validation_errors = 4;
+}
+
+message InspectKnowledgeBackendRequest { string backend_id = 1; }
+message InspectKnowledgeBackendReply { KnowledgeBackendSnapshot backend = 1; }
+
+message CheckKnowledgeBackendRequest { string backend_id = 1; }
+message CheckKnowledgeBackendReply { KnowledgeCheckEvidenceSnapshot evidence = 1; }
+
+message SearchKnowledgeRequest {
+  string query_text = 1;
+  repeated string backend_ids = 2;
+  repeated string source_ids = 3;
+  map<string, string> metadata_filter = 4;
+  uint32 top_k = 5;
+  uint32 token_budget = 6;
+  uint64 timeout_ms = 7;
+}
+
+message KnowledgeReferenceSnapshot {
+  string backend_id = 1;
+  string source_id = 2;
+  string document_id = 3;
+  optional string chunk_id = 4;
+  optional string uri = 5;
+  optional string content_digest = 6;
+}
+
+message KnowledgeCitationSnapshot {
+  KnowledgeReferenceSnapshot reference = 1;
+  string title = 2;
+}
+
+message KnowledgeHitSnapshot {
+  KnowledgeCitationSnapshot citation = 1;
+  string excerpt = 2;
+  uint32 backend_rank = 3;
+  optional uint32 score_millis = 4;
+  optional string updated_at = 5;
+  map<string, string> metadata = 6;
+}
+
+message KnowledgeBackendDiagnosticSnapshot {
+  string backend_id = 1;
+  string state = 2;
+  string reason_code = 3;
+  uint32 candidate_count = 4;
+  uint32 selected_count = 5;
+  string latency_bucket = 6;
+}
+
+message KnowledgeSearchDiagnosticsSnapshot {
+  string state = 1;
+  string reason_code = 2;
+  uint32 configured_backend_count = 3;
+  uint32 selected_backend_count = 4;
+  uint32 ready_backend_count = 5;
+  uint32 zero_match_backend_count = 6;
+  uint32 degraded_backend_count = 7;
+  uint32 timeout_backend_count = 8;
+  uint32 candidate_count = 9;
+  uint32 deduplicated_count = 10;
+  uint32 selected_hit_count = 11;
+  uint32 citation_count = 12;
+  string latency_bucket = 13;
+  repeated KnowledgeBackendDiagnosticSnapshot backend_diagnostics = 14;
+  bool truncated = 15;
+}
+
+message SearchKnowledgeReply {
+  repeated KnowledgeHitSnapshot hits = 1;
+  KnowledgeSearchDiagnosticsSnapshot diagnostics = 2;
+}
+
+service SchedulerControl {
+  rpc GetSchedulerStatus(GetSchedulerStatusRequest) returns (GetSchedulerStatusReply);
+  rpc ListSchedulerQueue(ListSchedulerQueueRequest) returns (ListSchedulerQueueReply);
+  rpc InspectSchedulerWork(InspectSchedulerWorkRequest) returns (InspectSchedulerWorkReply);
+  rpc RetrySchedulerWork(RetrySchedulerWorkRequest) returns (RetrySchedulerWorkReply);
+  rpc CancelSchedulerWork(CancelSchedulerWorkRequest) returns (CancelSchedulerWorkReply);
+  rpc PreviewRecoverStaleSchedulerWork(PreviewRecoverStaleSchedulerWorkRequest) returns (PreviewRecoverStaleSchedulerWorkReply);
+  rpc ApplyRecoverStaleSchedulerWork(ApplyRecoverStaleSchedulerWorkRequest) returns (ApplyRecoverStaleSchedulerWorkReply);
+}
+
+message RecordKnowledgeFeedbackRequest {
+  string session_id = 1;
+  string request_id = 2;
+  string search_id = 3;
+  optional string source_id = 4;
+  optional string content_version = 5;
+  string label = 6;
+}
+message KnowledgeFeedbackReceiptSnapshot { string feedback_id = 1; bool stored = 2; }
+message RecordKnowledgeFeedbackReply { KnowledgeFeedbackReceiptSnapshot receipt = 1; }
+message GetKnowledgeUsageRequest { string session_id = 1; uint32 days = 2; }
+message GetKnowledgeUsageReply { KnowledgeUsageReportSnapshot report = 1; }
+message KnowledgeSourceUsageSnapshot {
+  string source_id = 1;
+  optional string content_version = 2;
+  uint64 fetched = 3;
+  uint64 consumed = 4;
+  uint64 cited = 5;
+  uint64 user_incorrect = 6;
+  uint64 user_outdated = 7;
+  uint64 agent_observations = 8;
+  uint64 sample_count = 9;
+}
+message KnowledgeUsageReportSnapshot {
+  uint32 days = 1;
+  string window_start = 2;
+  string window_end = 3;
+  uint64 searches = 4;
+  uint64 no_results = 5;
+  uint64 search_failed = 6;
+  uint64 fetched = 7;
+  uint64 fetch_failed = 8;
+  uint64 consumed = 9;
+  uint64 cited = 10;
+  uint64 user_useful = 11;
+  uint64 user_not_useful = 12;
+  uint64 user_incorrect = 13;
+  uint64 user_outdated = 14;
+  uint64 agent_observations = 15;
+  uint64 dropped_count = 16;
+  bool dropped_count_complete = 17;
+  uint64 sample_count = 18;
+  repeated KnowledgeSourceUsageSnapshot sources = 19;
+  bool sources_truncated = 20;
+}
+
+service KnowledgeControl {
+  rpc RecordKnowledgeFeedback(RecordKnowledgeFeedbackRequest) returns (RecordKnowledgeFeedbackReply);
+  rpc GetKnowledgeUsage(GetKnowledgeUsageRequest) returns (GetKnowledgeUsageReply);
+  rpc ListKnowledgeBackends(ListKnowledgeBackendsRequest) returns (ListKnowledgeBackendsReply);
+  rpc InspectKnowledgeBackend(InspectKnowledgeBackendRequest) returns (InspectKnowledgeBackendReply);
+  rpc CheckKnowledgeBackend(CheckKnowledgeBackendRequest) returns (CheckKnowledgeBackendReply);
+  rpc SearchKnowledge(SearchKnowledgeRequest) returns (SearchKnowledgeReply);
+}
+
+service HealthControl {
+  rpc Check(HealthCheckRequest) returns (HealthCheckReply);
+}
+
+service RuntimeControl {
+  rpc GetVersion(GetVersionRequest) returns (GetVersionReply);
+  rpc ListManagedRuntimes(ListManagedRuntimesRequest) returns (ListManagedRuntimesReply);
+  rpc BootstrapManagedRuntime(BootstrapManagedRuntimeRequest) returns (BootstrapManagedRuntimeReply);
+  rpc ListRuntimeSourcePolicies(ListRuntimeSourcePoliciesRequest) returns (ListRuntimeSourcePoliciesReply);
+  rpc InspectDependencyPreparation(InspectDependencyPreparationRequest) returns (InspectDependencyPreparationReply);
+  rpc CreateDependencyPreparationProposal(CreateDependencyPreparationProposalRequest) returns (CreateDependencyPreparationProposalReply);
+  rpc ReviewDependencyPreparationProposal(ReviewDependencyPreparationProposalRequest) returns (ReviewDependencyPreparationProposalReply);
+  rpc RunDependencyPreparationProposal(RunDependencyPreparationProposalRequest) returns (RunDependencyPreparationProposalReply);
+  rpc ListRuntimeCacheEntries(ListRuntimeCacheEntriesRequest) returns (ListRuntimeCacheEntriesReply);
+  rpc InspectRuntimeCacheEntry(InspectRuntimeCacheEntryRequest) returns (InspectRuntimeCacheEntryReply);
+  rpc VerifyRuntimeCacheEntry(VerifyRuntimeCacheEntryRequest) returns (VerifyRuntimeCacheEntryReply);
+  rpc CreateRuntimeCachePruneProposal(CreateRuntimeCachePruneProposalRequest) returns (CreateRuntimeCachePruneProposalReply);
+  rpc ApplyRuntimeCacheCleanup(ApplyRuntimeCacheCleanupRequest) returns (ApplyRuntimeCacheCleanupReply);
+}
+
+service ExtensionControl {
+  rpc PrepareSkillUse(PrepareSkillUseRequest) returns (PrepareSkillUseReply);
+  rpc ConfirmSkillUse(ConfirmSkillUseRequest) returns (ConfirmSkillUseReply);
+  rpc GetSessionSkillUsage(GetSessionSkillUsageRequest) returns (GetSessionSkillUsageReply);
+  rpc ListExtensions(ListExtensionsRequest) returns (ListExtensionsReply);
+  rpc ListSkillPackages(ListSkillPackagesRequest) returns (ListSkillPackagesReply);
+  rpc InspectSkillPackage(InspectSkillPackageRequest) returns (InspectSkillPackageReply);
+  rpc ViewSkillPackageFile(ViewSkillPackageFileRequest) returns (ViewSkillPackageFileReply);
+  rpc SetSkillPackageState(SetSkillPackageStateRequest) returns (SetSkillPackageStateReply);
+  rpc ExplainSkillPackage(ExplainSkillPackageRequest) returns (ExplainSkillPackageReply);
+  rpc ListSkillCatalog(ListSkillCatalogRequest) returns (ListSkillCatalogReply);
+  rpc ExplainSkillCatalog(ExplainSkillCatalogRequest) returns (ExplainSkillCatalogReply);
+  rpc RecommendSkills(RecommendSkillsRequest) returns (RecommendSkillsReply);
+  rpc PreviewSkillDailyPlan(PreviewSkillDailyPlanRequest) returns (PreviewSkillDailyPlanReply);
+  rpc PreviewSkillForSession(PreviewSkillForSessionRequest) returns (PreviewSkillForSessionReply);
+  rpc ResolveSkillAttachmentProposal(ResolveSkillAttachmentProposalRequest) returns (ResolveSkillAttachmentProposalReply);
+  rpc AttachSessionSkill(AttachSessionSkillRequest) returns (AttachSessionSkillReply);
+  rpc DetachSessionSkill(DetachSessionSkillRequest) returns (DetachSessionSkillReply);
+  rpc GetSessionSkillState(GetSessionSkillStateRequest) returns (GetSessionSkillStateReply);
+  rpc RecordExplicitSkillFeedback(RecordExplicitSkillFeedbackRequest) returns (RecordExplicitSkillFeedbackReply);
+  rpc GetSkillEffectivenessFeedback(GetSkillEffectivenessFeedbackRequest) returns (GetSkillEffectivenessFeedbackReply);
+  rpc CreateSkillPackage(CreateSkillPackageRequest) returns (CreateSkillPackageReply);
+  rpc CheckSkillPackage(CheckSkillPackageRequest) returns (CheckSkillPackageReply);
+  rpc DryRunSkillPackage(DryRunSkillPackageRequest) returns (DryRunSkillPackageReply);
+  rpc SubmitGatewayPrompt(SubmitGatewayPromptRequest) returns (SubmitGatewayPromptReply);
+  rpc ListMcpServers(ListMcpServersRequest) returns (ListMcpServersReply);
+  rpc InspectMcpServer(InspectMcpServerRequest) returns (InspectMcpServerReply);
+  rpc SetMcpServerEnabled(SetMcpServerEnabledRequest) returns (SetMcpServerEnabledReply);
+  rpc CheckMcpServer(CheckMcpServerRequest) returns (CheckMcpServerReply);
+  rpc StartMcpAuthorization(StartMcpAuthorizationRequest) returns (StartMcpAuthorizationReply);
+  rpc CompleteMcpPkceAuthorization(CompleteMcpPkceAuthorizationRequest) returns (RevokeMcpAuthorizationReply);
+  rpc WaitForMcpPkceCallback(WaitForMcpPkceCallbackRequest) returns (RevokeMcpAuthorizationReply);
+  rpc GetMcpAuthorizationStatus(GetMcpAuthorizationStatusRequest) returns (GetMcpAuthorizationStatusReply);
+  rpc RevokeMcpAuthorization(RevokeMcpAuthorizationRequest) returns (RevokeMcpAuthorizationReply);
+  rpc ApplyMcpRegistryDraft(ApplyMcpRegistryDraftRequest) returns (ApplyMcpRegistryDraftReply);
+  rpc InspectExecutableSourceLifecycle(InspectExecutableSourceLifecycleRequest) returns (InspectExecutableSourceLifecycleReply);
+  rpc SetExecutableSourceLifecycle(SetExecutableSourceLifecycleRequest) returns (SetExecutableSourceLifecycleReply);
+  rpc ListRemoteRegistries(ListRemoteRegistriesRequest) returns (ListRemoteRegistriesReply);
+  rpc InspectRemoteRegistry(InspectRemoteRegistryRequest) returns (InspectRemoteRegistryReply);
+  rpc RefreshRemoteRegistry(RefreshRemoteRegistryRequest) returns (RefreshRemoteRegistryReply);
+  rpc ListRemoteCatalogEntries(ListRemoteCatalogEntriesRequest) returns (ListRemoteCatalogEntriesReply);
+  rpc InspectRemoteCatalogEntry(InspectRemoteCatalogEntryRequest) returns (InspectRemoteCatalogEntryReply);
+  rpc ReviewRemoteCatalogEntry(ReviewRemoteCatalogEntryRequest) returns (ReviewRemoteCatalogEntryReply);
+  rpc ApproveRemoteRegistryReview(ApproveRemoteRegistryReviewRequest) returns (RemoteRegistryReviewReply);
+  rpc RejectRemoteRegistryReview(RejectRemoteRegistryReviewRequest) returns (RemoteRegistryReviewReply);
+  rpc ListRemoteRegistryStagedProposals(ListRemoteRegistryStagedProposalsRequest) returns (ListRemoteRegistryStagedProposalsReply);
+}
+
+service ChannelControl {
+  rpc ListChannels(ListChannelsRequest) returns (ListChannelsReply);
+  rpc SetChannelEnabled(SetChannelEnabledRequest) returns (SetChannelEnabledReply);
+  rpc TestChannel(TestChannelRequest) returns (TestChannelReply);
+  rpc TestChannelTransport(TestChannelTransportRequest) returns (TestChannelTransportReply);
+  rpc SubmitChannelIngress(SubmitChannelIngressRequest) returns (SubmitChannelIngressReply);
+  rpc SubmitIngress(SubmitIngressRequest) returns (SubmitIngressReply);
+  rpc SubmitPairingCode(SubmitPairingCodeRequest) returns (SubmitPairingCodeReply);
+  rpc ListChannelPairingChallenges(ListChannelPairingChallengesRequest) returns (ListChannelPairingChallengesReply);
+  rpc GetChannelBindingStatus(GetChannelBindingStatusRequest) returns (GetChannelBindingStatusReply);
+  rpc InspectChannelTrace(InspectChannelTraceRequest) returns (InspectChannelTraceReply);
+  rpc ListChannelTraces(ListChannelTracesRequest) returns (ListChannelTracesReply);
+  rpc ForwardFeishuCallback(ForwardFeishuCallbackRequest) returns (ForwardFeishuCallbackReply);
+  rpc ListChannelBindings(ListChannelBindingsRequest) returns (ListChannelBindingsReply);
+  rpc ApproveChannelBinding(ApproveChannelBindingRequest) returns (ApproveChannelBindingReply);
+  rpc RejectChannelBinding(RejectChannelBindingRequest) returns (RejectChannelBindingReply);
+  rpc ResetChannelBinding(ResetChannelBindingRequest) returns (ResetChannelBindingReply);
+  rpc RebindChannelThread(RebindChannelThreadRequest) returns (RebindChannelThreadReply);
+  rpc ListChannelBindingDecisions(ListChannelBindingDecisionsRequest) returns (ListChannelBindingDecisionsReply);
+  rpc ListChannelIngressDiagnostics(ListChannelIngressDiagnosticsRequest) returns (ListChannelIngressDiagnosticsReply);
+  rpc ListChannelThreadBindings(ListChannelThreadBindingsRequest) returns (ListChannelThreadBindingsReply);
+  rpc ListChannelDeliveryAttempts(ListChannelDeliveryAttemptsRequest) returns (ListChannelDeliveryAttemptsReply);
+  rpc GetChannelDeliveryWorkerStatus(GetChannelDeliveryWorkerStatusRequest) returns (GetChannelDeliveryWorkerStatusReply);
+  rpc TickChannelDelivery(TickChannelDeliveryRequest) returns (TickChannelDeliveryReply);
+  rpc PollChannelTransport(PollChannelTransportRequest) returns (PollChannelTransportReply);
+  rpc TickChannelTransportDelivery(TickChannelTransportDeliveryRequest) returns (TickChannelTransportDeliveryReply);
+  rpc RunFeishuTransportCheck(RunFeishuTransportCheckRequest) returns (RunFeishuTransportCheckReply);
+}
+
+service CompatibilityControl {
+  rpc ListCompatibility(ListCompatibilityRequest) returns (ListCompatibilityReply);
+}
+
+service StewardshipControl {
+  rpc CreateStewardshipGoal(CreateStewardshipGoalRequest) returns (CreateStewardshipGoalReply);
+  rpc ListStewardshipGoals(ListStewardshipGoalsRequest) returns (ListStewardshipGoalsReply);
+  rpc GetStewardshipGoal(GetStewardshipGoalRequest) returns (GetStewardshipGoalReply);
+  rpc CloseStewardshipGoal(CloseStewardshipGoalRequest) returns (CloseStewardshipGoalReply);
+  rpc CreateFollowUp(CreateFollowUpRequest) returns (CreateFollowUpReply);
+  rpc ListFollowUps(ListFollowUpsRequest) returns (ListFollowUpsReply);
+  rpc GetFollowUp(GetFollowUpRequest) returns (GetFollowUpReply);
+  rpc CancelFollowUp(CancelFollowUpRequest) returns (CancelFollowUpReply);
+  rpc ExplainFollowUp(ExplainFollowUpRequest) returns (ExplainFollowUpReply);
+  rpc CreateWatchTrigger(CreateWatchTriggerRequest) returns (CreateWatchTriggerReply);
+  rpc ListWatchTriggers(ListWatchTriggersRequest) returns (ListWatchTriggersReply);
+  rpc CreateScheduleIntent(CreateScheduleIntentRequest) returns (CreateScheduleIntentReply);
+  rpc ListScheduleIntents(ListScheduleIntentsRequest) returns (ListScheduleIntentsReply);
+  rpc GetScheduleIntent(GetScheduleIntentRequest) returns (GetScheduleIntentReply);
+  rpc PreviewSchedule(PreviewScheduleRequest) returns (PreviewScheduleReply);
+  rpc ApproveScheduleIntent(ApproveScheduleIntentRequest) returns (ApproveScheduleIntentReply);
+  rpc CancelScheduleIntent(CancelScheduleIntentRequest) returns (CancelScheduleIntentReply);
+  rpc RejectScheduleIntent(RejectScheduleIntentRequest) returns (RejectScheduleIntentReply);
+  rpc ActivateScheduleIntent(ActivateScheduleIntentRequest) returns (ActivateScheduleIntentReply);
+  rpc PauseRecurringTrigger(PauseRecurringTriggerRequest) returns (PauseRecurringTriggerReply);
+  rpc ResumeRecurringTrigger(ResumeRecurringTriggerRequest) returns (ResumeRecurringTriggerReply);
+  rpc CancelRecurringTrigger(CancelRecurringTriggerRequest) returns (CancelRecurringTriggerReply);
+  rpc ListUpcomingSchedules(ListUpcomingSchedulesRequest) returns (ListUpcomingSchedulesReply);
+  rpc EvaluateFollowUpTriggers(EvaluateFollowUpTriggersRequest) returns (EvaluateFollowUpTriggersReply);
+  rpc ExecuteScheduledAutomationRuns(ExecuteScheduledAutomationRunsRequest) returns (ExecuteScheduledAutomationRunsReply);
+  rpc ListScheduledAutomationRuns(ListScheduledAutomationRunsRequest) returns (ListScheduledAutomationRunsReply);
+  rpc ManualResumeFollowUp(ManualResumeFollowUpRequest) returns (ManualResumeFollowUpReply);
+  rpc DraftResumeFollowUp(DraftResumeFollowUpRequest) returns (DraftResumeFollowUpReply);
+  rpc ListGoalMemoryLinks(ListGoalMemoryLinksRequest) returns (ListGoalMemoryLinksReply);
+}
+
+service AutonomyControl {
+  rpc SetAutonomyLevel(SetAutonomyLevelRequest) returns (SetAutonomyLevelReply);
+  rpc GetAutonomyLevel(GetAutonomyLevelRequest) returns (GetAutonomyLevelReply);
+  rpc GrantDelegationScope(GrantDelegationScopeRequest) returns (GrantDelegationScopeReply);
+  rpc ListDelegationScopes(ListDelegationScopesRequest) returns (ListDelegationScopesReply);
+  rpc RevokeDelegationScope(RevokeDelegationScopeRequest) returns (RevokeDelegationScopeReply);
+  rpc DecideAutonomy(DecideAutonomyRequest) returns (DecideAutonomyReply);
+  rpc ListAutonomyAuditEvents(ListAutonomyAuditEventsRequest) returns (ListAutonomyAuditEventsReply);
+}
+
+service ProviderControl {
+  rpc GetProviderStatus(GetProviderStatusRequest) returns (GetProviderStatusReply);
+  rpc ListModels(ListModelsRequest) returns (ListModelsReply);
+  rpc SwitchModel(SwitchModelRequest) returns (SwitchModelReply);
+  rpc ListProviderProfiles(ListProviderProfilesRequest) returns (ListProviderProfilesReply);
+  rpc CreateProviderProfile(CreateProviderProfileRequest) returns (CreateProviderProfileReply);
+  rpc SwitchProviderProfile(SwitchProviderProfileRequest) returns (SwitchProviderProfileReply);
+  rpc CheckProviderProfile(CheckProviderProfileRequest) returns (CheckProviderProfileReply);
+}
+
+service SessionControl {
+  rpc GetSessionShell(GetSessionShellRequest) returns (GetSessionShellReply);
+  rpc StartSession(StartSessionRequest) returns (StartSessionReply);
+  rpc ValidateSessionResourcePath(ValidateSessionResourcePathRequest) returns (ValidateSessionResourcePathReply);
+  rpc GetSession(GetSessionRequest) returns (GetSessionReply);
+  rpc ListSessions(ListSessionsRequest) returns (ListSessionsReply);
+  rpc InterruptSession(InterruptSessionRequest) returns (InterruptSessionReply);
+  rpc CancelTurn(CancelTurnRequest) returns (CancelTurnReply);
+  rpc ResumeSession(ResumeSessionRequest) returns (ResumeSessionReply);
+  rpc SubmitPrompt(SubmitPromptRequest) returns (SubmitPromptReply);
+  rpc SubmitAcpPrompt(SubmitPromptRequest) returns (SubmitPromptReply);
+  rpc GetSessionTranscript(GetSessionTranscriptRequest) returns (GetSessionTranscriptReply);
+  rpc WatchSessionEvents(WatchSessionEventsRequest) returns (stream WatchSessionEventsReply);
+}
+
+service ApprovalControl {
+  rpc GetApprovalDecisionSummary(GetApprovalDecisionSummaryRequest) returns (GetApprovalDecisionSummaryReply);
+  rpc RespondApproval(RespondApprovalRequest) returns (RespondApprovalReply);
+  rpc ListRememberedApprovals(ListRememberedApprovalsRequest) returns (ListRememberedApprovalsReply);
+  rpc RevokeRememberedApproval(RevokeRememberedApprovalRequest) returns (RevokeRememberedApprovalReply);
+}
+
+service ProfileControl {
+  rpc ListProfileFacts(ListProfileFactsRequest) returns (ListProfileFactsReply);
+  rpc GetProfileFact(GetProfileFactRequest) returns (GetProfileFactReply);
+  rpc ExplainProfileFact(ExplainProfileFactRequest) returns (ExplainProfileFactReply);
+  rpc DisableProfileFact(DisableProfileFactRequest) returns (DisableProfileFactReply);
+  rpc ResetProfileFacts(ResetProfileFactsRequest) returns (ResetProfileFactsReply);
+}
+
+service SkillCandidateControl {
+  rpc ListSkillCandidates(ListSkillCandidatesRequest) returns (ListSkillCandidatesReply);
+  rpc GetSkillCandidate(GetSkillCandidateRequest) returns (GetSkillCandidateReply);
+  rpc ReviewSkillCandidate(ReviewSkillCandidateRequest) returns (ReviewSkillCandidateReply);
+}
+
+service LearningIntentControl {
+  rpc ListLearningIntents(ListLearningIntentsRequest) returns (ListLearningIntentsReply);
+  rpc ReviewLearningIntent(ReviewLearningIntentRequest) returns (ReviewLearningIntentReply);
+  rpc RouteLearningIntent(RouteLearningIntentRequest) returns (RouteLearningIntentReply);
+}
+
+service SkillLifecycleControl {
+  rpc ImportSkillCandidate(ImportSkillCandidateRequest) returns (ImportSkillCandidateReply);
+  rpc ImportSkillPackage(ImportSkillPackageRequest) returns (ImportSkillPackageReply);
+  rpc ExportSkillPackage(ExportSkillPackageRequest) returns (ExportSkillPackageReply);
+  rpc ListSkillRegistryEntries(ListSkillRegistryEntriesRequest) returns (ListSkillRegistryEntriesReply);
+  rpc ActivateSkillVersion(ActivateSkillVersionRequest) returns (SkillRegistryEntryReply);
+  rpc DisableSkillRegistryEntry(DisableSkillRegistryEntryRequest) returns (SkillRegistryEntryReply);
+  rpc RetireSkillRegistryEntry(RetireSkillRegistryEntryRequest) returns (SkillRegistryEntryReply);
+  rpc RollbackSkillRegistryEntry(RollbackSkillRegistryEntryRequest) returns (SkillRegistryEntryReply);
+}
+
+service MemoryEvidenceControl {
+  rpc ListMemoryEvidence(ListMemoryEvidenceRequest) returns (ListMemoryEvidenceReply);
+  rpc RecallMemoryOnDemand(RecallMemoryOnDemandRequest) returns (RecallMemoryOnDemandReply);
+  rpc GetMemoryQuality(GetMemoryQualityRequest) returns (GetMemoryQualityReply);
+  rpc ListMemoryImportance(ListMemoryImportanceRequest) returns (ListMemoryImportanceReply);
+  rpc CommitMemoryImportance(CommitMemoryImportanceRequest) returns (CommitMemoryImportanceReply);
+  rpc OverrideMemoryImportance(OverrideMemoryImportanceRequest) returns (OverrideMemoryImportanceReply);
+}
+
+service TaskControl {
+  rpc ListTasks(ListTasksRequest) returns (ListTasksReply);
+  rpc GetTask(GetTaskRequest) returns (GetTaskReply);
+  rpc CancelTask(CancelTaskRequest) returns (CancelTaskReply);
+  rpc ListTaskGraphs(ListTaskGraphsRequest) returns (ListTaskGraphsReply);
+  rpc GetTaskGraph(GetTaskGraphRequest) returns (GetTaskGraphReply);
+  rpc CreateDelegatedTaskPlan(CreateDelegatedTaskPlanRequest) returns (CreateDelegatedTaskPlanReply);
+  rpc ReviewDelegatedTaskPlan(ReviewDelegatedTaskPlanRequest) returns (ReviewDelegatedTaskPlanReply);
+  rpc CancelChildTask(CancelChildTaskRequest) returns (CancelChildTaskReply);
+  rpc CancelTaskGraph(CancelTaskGraphRequest) returns (CancelTaskGraphReply);
+  rpc ResumeParentFromTaskGraph(ResumeParentFromTaskGraphRequest) returns (ResumeParentFromTaskGraphReply);
+  rpc WatchTaskEvents(WatchTaskEventsRequest) returns (stream WatchTaskEventsReply);
+}
+
+service DiagnosticsControl {
+  rpc GetSessionDiagnostics(GetSessionDiagnosticsRequest) returns (GetSessionDiagnosticsReply);
+  rpc GetTaskDiagnostics(GetTaskDiagnosticsRequest) returns (GetTaskDiagnosticsReply);
+  rpc GetAggregatedDiagnostics(GetAggregatedDiagnosticsRequest) returns (GetAggregatedDiagnosticsReply);
+  rpc GetWorkspaceReductionMetrics(GetWorkspaceReductionMetricsRequest) returns (GetWorkspaceReductionMetricsReply);
+  rpc RecordCanaryPromotionAssessment(RecordCanaryPromotionAssessmentRequest) returns (RecordCanaryPromotionAssessmentReply);
+  rpc GetCanaryPromotionAssessment(GetCanaryPromotionAssessmentRequest) returns (GetCanaryPromotionAssessmentReply);
+  rpc ListCanaryPromotionAssessments(ListCanaryPromotionAssessmentsRequest) returns (ListCanaryPromotionAssessmentsReply);
+  rpc GetReadiness(GetReadinessRequest) returns (GetReadinessReply);
+  rpc BootstrapManagedRuntime(BootstrapManagedRuntimeRequest) returns (BootstrapManagedRuntimeReply);
+  rpc ListExternalSourceTrustPolicies(ListExternalSourceTrustPoliciesRequest) returns (ListExternalSourceTrustPoliciesReply);
+  rpc UpsertExternalSourceTrustPolicy(UpsertExternalSourceTrustPolicyRequest) returns (UpsertExternalSourceTrustPolicyReply);
+}
+
+// One login protocol shared by CLI, TUI and ACP; never accept a caller-supplied UserId.
+message StartDeviceLoginRequest { string device_kind = 1; string label = 2; }
+message StartDeviceLoginReply { string device_secret = 1; string user_code = 2; string verification_uri = 3; uint32 expires_in = 4; uint32 interval = 5; }
+message PollDeviceLoginRequest { string device_secret = 1; }
+message PollDeviceLoginReply { string status = 1; string token = 2; string user_id = 3; uint32 expires_in = 4; }
+message TeamWhoAmIRequest {}
+message TeamWhoAmIReply { string user_id = 1; string display_name = 2; string org_role = 3; }
+message RevokeCurrentTokenRequest {}
+message RevokeCurrentTokenReply {}
+service TeamAuthControl {
+  rpc StartDeviceLogin(StartDeviceLoginRequest) returns (StartDeviceLoginReply);
+  rpc PollDeviceLogin(PollDeviceLoginRequest) returns (PollDeviceLoginReply);
+  rpc WhoAmI(TeamWhoAmIRequest) returns (TeamWhoAmIReply);
+  rpc RevokeCurrentToken(RevokeCurrentTokenRequest) returns (RevokeCurrentTokenReply);
+}

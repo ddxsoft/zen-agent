@@ -193,6 +193,7 @@ fn worker_snapshot(
         holder_id: "test-holder-secret".to_owned(),
         started_at: heartbeat,
         workers: vec![SchedulerWorkerSnapshot {
+            continued_count: 0,
             kind: SchedulerWorkerKind::BackgroundJob,
             state,
             last_tick_at: heartbeat,

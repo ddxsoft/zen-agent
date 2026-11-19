@@ -57,6 +57,7 @@ pub struct SchedulerQueueMetricsSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SchedulerProcessMetricsSnapshot {
+    pub continued_count: u64,
     pub claimed_count: u64,
     pub executed_count: u64,
     pub failed_count: u64,
