@@ -460,7 +460,7 @@ fn evidence_prompt_scope(chunk: &MemoryEvidenceChunk) -> &'static str {
     }
 }
 
-fn bounded_line(value: &str, max_chars: usize) -> String {
+pub(crate) fn bounded_line(value: &str, max_chars: usize) -> String {
     let flattened = value.split_whitespace().collect::<Vec<_>>().join(" ");
     if flattened.chars().count() <= max_chars {
         return flattened;

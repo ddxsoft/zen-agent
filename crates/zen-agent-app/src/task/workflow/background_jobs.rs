@@ -37,13 +37,8 @@ pub(crate) fn execute_deterministic_background_job(
                 json!({ "text": text }).to_string(),
             ))
         }
-        "memory_evidence.rescore" | "memory_evidence.summary" => Ok((
-            String::new(),
-            json!({
-                "status": "queued_reference_processed",
-                "job_type": job.job_type,
-            })
-            .to_string(),
+        "memory_evidence.rescore" => Err(anyhow!(
+            crate::maintenance::evidence_derivation::RESCORE_UNSUPPORTED
         )),
         other => Err(anyhow!("unsupported background job type: {other}")),
     }

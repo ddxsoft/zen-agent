@@ -77,6 +77,7 @@ use crate::{
 
 #[derive(Clone)]
 pub(crate) struct TaskServiceDeps {
+    pub memory_evidence: Arc<dyn zen_agent_ports::MemoryEvidenceStorePort>,
     pub tasks: Arc<dyn TaskStorePort>,
     pub task_events: Arc<dyn TaskEventStorePort>,
     pub approvals: Arc<dyn LegacyApprovalHistoryReader>,
@@ -2491,7 +2492,8 @@ impl TaskService {
         // Only dedicated background-prompt tasks (PLANNED) may have their lifecycle driven by
         // the scheduler. Sidecar jobs (e.g. memory_evidence.*) attached to a live chat task
         // must not steal WAITING_APPROVAL / EXECUTING turns.
-        let drives_task_lifecycle = background_job_drives_task_lifecycle(&task.lifecycle_state);
+        let drives_task_lifecycle = !claimed.job.job_type.starts_with("memory_evidence.")
+            && background_job_drives_task_lifecycle(&task.lifecycle_state);
         let executing_task = if drives_task_lifecycle {
             match self
                 .transition_record_and_runtime_event(
@@ -2522,7 +2524,17 @@ impl TaskService {
             task
         };
 
-        let execution = if claimed.job.job_type == "memory_deposition.threshold_check" {
+        let execution = if claimed.job.job_type == "memory_evidence.summary" {
+            crate::maintenance::evidence_derivation::derive_summary(
+                self.deps.memory_evidence.as_ref(),
+                self.deps.sessions.as_ref(),
+                &claimed.job,
+                &executing_task,
+            )
+            .await
+            .map(|output| (String::new(), output))
+            .map_err(anyhow::Error::from)
+        } else if claimed.job.job_type == "memory_deposition.threshold_check" {
             self.execute_memory_archivist_threshold_check(&claimed.job)
                 .await
         } else if claimed.job.job_type == "memory_deposition.archivist" {
@@ -2531,6 +2543,11 @@ impl TaskService {
             execute_deterministic_background_job(&claimed.job)
         };
 
+        let finished_at = if claimed.job.job_type.starts_with("memory_evidence.") {
+            now.max(OffsetDateTime::now_utc())
+        } else {
+            now
+        };
         match execution {
             Ok((assistant_text, output_json)) => {
                 if drives_task_lifecycle {
@@ -2604,7 +2621,7 @@ impl TaskService {
                     .background_jobs
                     .complete_background_job(BackgroundJobCompletionRequest {
                         claim: claimed.claim.clone(),
-                        completed_at: now,
+                        completed_at: finished_at,
                         output_json: output_json.clone(),
                     })
                     .await
@@ -2637,12 +2654,15 @@ impl TaskService {
                 }
             }
             Err(error) => {
+                let failure_class = error
+                    .downcast_ref::<crate::maintenance::evidence_derivation::DerivationFailure>()
+                    .map_or(SchedulerFailureClass::OutcomeUnknown, |failure| failure.class.clone());
                 self.persist_claim_failure(
                     &claimed,
                     Some(executing_task),
-                    now,
+                    finished_at,
                     error.to_string(),
-                    SchedulerFailureClass::OutcomeUnknown,
+                    failure_class,
                     retry,
                     result,
                 )
@@ -2653,6 +2673,11 @@ impl TaskService {
 
     fn validate_claimed_background_job(job: &BackgroundJobRecord) -> Result<()> {
         match job.job_type.as_str() {
+            "memory_evidence.summary" => {
+                crate::maintenance::evidence_derivation::parse_payload(&job.payload_json)
+                    .map(|_| ())
+                    .map_err(anyhow::Error::from)
+            }
             "memory_deposition.threshold_check" | "memory_deposition.archivist" => {
                 let payload: serde_json::Value = serde_json::from_str(&job.payload_json)?;
                 anyhow::ensure!(
@@ -2731,15 +2756,17 @@ impl TaskService {
                                 .max()
                                 .unwrap_or(0)
                                 + 1;
-                            let _ = self
-                                .transition_record_and_runtime_event(
-                                    &claimed.job.session_id,
-                                    task,
-                                    TaskLifecycleState::Failed,
-                                    "background job failed",
-                                    &mut next_sequence_no,
-                                )
-                                .await;
+                            if !claimed.job.job_type.starts_with("memory_evidence.") {
+                                let _ = self
+                                    .transition_record_and_runtime_event(
+                                        &claimed.job.session_id,
+                                        task,
+                                        TaskLifecycleState::Failed,
+                                        "background job failed",
+                                        &mut next_sequence_no,
+                                    )
+                                    .await;
+                            }
                             let _ = self
                                 .deps
                                 .journal

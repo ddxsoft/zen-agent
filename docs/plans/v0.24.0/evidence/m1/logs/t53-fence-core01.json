@@ -1,0 +1,68 @@
+﻿{
+    "id":  "t53-fence-core01",
+    "utc":  "2026-11-19T00:48:53.7647469Z",
+    "source_commit":  "c54e7f848444f17f553666bacbcbfc1e43a6afd2",
+    "source_snapshots":  [
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/composition/services_build.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t53-fence-core01-source\\crates\\zen-agent-app\\src\\app\\composition\\services_build.rs",
+                                 "sha256":  "0e84ec91b3a80209294f5bbe7332d5c6449d6b3d4353120ef59319a469540145"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/memory.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t53-fence-core01-source\\crates\\zen-agent-app\\src\\app\\services\\memory.rs",
+                                 "sha256":  "da5b9a49270801b4ac5c39e10f97bc3429a8552e81d035dfe59dba3fb38f9837"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/app/services/task.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t53-fence-core01-source\\crates\\zen-agent-app\\src\\app\\services\\task.rs",
+                                 "sha256":  "04b12b1b0863fdfd27213a1cdd47084857045cd87636c53abfbc6bd20edd3fba"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/maintenance/evidence_derivation.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t53-fence-core01-source\\crates\\zen-agent-app\\src\\maintenance\\evidence_derivation.rs",
+                                 "sha256":  "fc8e0a8a6f520a354cda801d1b93eab84cf7257ce480db915501dd227321898f"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/maintenance/mod.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t53-fence-core01-source\\crates\\zen-agent-app\\src\\maintenance\\mod.rs",
+                                 "sha256":  "2452b6a300ae3ced4da267ee61299d1a4ec6cff63573268dc6db9eaea4dadc45"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/memory/workflow/retrieval.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t53-fence-core01-source\\crates\\zen-agent-app\\src\\memory\\workflow\\retrieval.rs",
+                                 "sha256":  "58c1dfa25598b89a104a2b03026b049686783b9d94a5ce9d4f9c670c283092c9"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/task/workflow/background_jobs.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t53-fence-core01-source\\crates\\zen-agent-app\\src\\task\\workflow\\background_jobs.rs",
+                                 "sha256":  "719e007a5a12b3c51ebdc267027b2db914a078f60ffe001adc3cd7f41b22c8d4"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_evidence_derivation_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t53-fence-core01-source\\crates\\zen-agent-app\\tests\\v024_evidence_derivation_smoke.rs",
+                                 "sha256":  "38fc6d985c1330abe5a930583110fc6b8a9d72a3f28ade7a8ac6178ecd88c2e9"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "background_job_recovery_smoke",
+                      "stale_fence_cannot_report_success",
+                      "--",
+                      "--exact",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  4.166,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t53-fence-core01.log"
+}

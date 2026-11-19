@@ -1,0 +1,411 @@
+#[allow(unused_imports)]
+use super::*;
+
+impl RuntimeServices {
+    pub(crate) fn build(
+        handles: &RuntimeDependencyHandles,
+        options: &RuntimeOptions,
+        skill_attachment_policy_source: SkillAttachmentPolicySource,
+        workspace_root: PathBuf,
+        session_tool_budget_limit: PersonalBudgetLimit,
+    ) -> Self {
+        let session = Arc::new(
+            SessionService::new(SessionServiceDeps {
+                authorization_root: workspace_root.clone(),
+                sessions: handles.sessions.clone(),
+                runtime_events: handles.runtime_events.clone(),
+                context_projections: handles.context_projections.clone(),
+                context_guard: handles.context_guard.clone(),
+                tasks: handles.tasks.clone(),
+                approvals: handles.approvals.clone(),
+                scoped_approvals: options.scoped_approval_handoff.clone(),
+                background_jobs: handles.background_jobs.clone(),
+                session_skill_states: handles.session_skill_states.clone(),
+            })
+            .with_team_identity_store(
+                options
+                    .team_feishu
+                    .as_ref()
+                    .and(options.team_stores.clone()),
+            )
+            .with_session_workspace(options.session_workspace.clone()),
+        );
+        let session_skill_state = Arc::new(SessionSkillStateService::new(
+            handles.skill_attachment_proposals.clone(),
+            handles.session_skill_states.clone(),
+            handles.session_skill_confirmations.clone(),
+        ));
+        let mut knowledge_deps = options
+            .knowledge
+            .clone()
+            .unwrap_or_else(crate::RuntimeKnowledgeDeps::empty);
+        if options.team_enforced || options.team_feishu.is_some() {
+            knowledge_deps.registry = match options.team_knowledge_store.clone() {
+                Some(store) => Arc::new(zen_agent_adapters::TeamKnowledgeRegistry::new(
+                    knowledge_deps.registry.clone(),
+                    store,
+                )),
+                None => Arc::new(zen_agent_adapters::EmptyKnowledgeBackendRegistry),
+            };
+            knowledge_deps.coordinator = Arc::new(
+                knowledge_deps
+                    .coordinator
+                    .with_registry(knowledge_deps.registry.clone()),
+            );
+        }
+        let knowledge = Arc::new(KnowledgeService::new(KnowledgeServiceDeps {
+            sessions: session.clone(),
+            registry: knowledge_deps.registry,
+            coordinator: knowledge_deps.coordinator,
+            prompt_guard: handles.prompt_guard.clone(),
+            allowed_backend_ids: knowledge_deps.allowed_backend_ids,
+            operator: knowledge_deps.operator,
+        }));
+        let mut prompt_context = PromptContextService::new_with_policies(
+            PromptContextServiceDeps {
+                memories: handles.memories.clone(),
+                memory_deposition: handles.memory_deposition.clone(),
+                evidence: handles.memory_evidence.clone(),
+                profiles: handles.profiles.clone(),
+                skill_registry: handles.skill_registry.clone(),
+                vector_index: handles.memory_vector_index.clone(),
+                hybrid_triage_evidence: options.hybrid_recall_triage_evidence.clone(),
+                knowledge: Some(knowledge.clone()),
+            },
+            options.context_budget_policy.clone(),
+            options.recall_rollout_policy.clone(),
+        );
+        prompt_context.set_semantic_memory(options.semantic_memory.clone());
+        let prompt_context = Arc::new(prompt_context);
+        let task = Arc::new(TaskService::new(TaskServiceDeps {
+            memory_evidence: handles.memory_evidence.clone(),
+            tasks: handles.tasks.clone(),
+            task_events: handles.task_events.clone(),
+            approvals: handles.approvals.clone(),
+            scoped_approvals: options.scoped_approval_handoff.clone(),
+            policy_tool_approvals: options.policy_tool_approval_handoff.clone(),
+            sandbox_process_bridge: options.sandbox_process_bridge.clone(),
+            tool_calls: handles.tool_calls.clone(),
+            sessions: handles.sessions.clone(),
+            background_jobs: handles.background_jobs.clone(),
+            journal: session.clone(),
+            memories: handles.memories.clone(),
+            memory_deposition: handles.memory_deposition.clone(),
+            learning_intents: handles.learning_intents.clone(),
+            memory_deposition_policy: options.memory_deposition_policy.clone(),
+            workspace_root: workspace_root.clone(),
+            local_approval_profile_id: "local".to_owned(),
+        }));
+        let channel_delivery_source_authorization =
+            Arc::new(RuntimeChannelDeliverySourceAuthorization::new(
+                handles.stewardship.clone(),
+                handles.autonomy.clone(),
+            ));
+        let channel = Arc::new(ChannelService::new(ChannelServiceDeps {
+            team_identity: if options.team_enforced || options.team_feishu.is_some() {
+                options
+                    .team_stores
+                    .as_ref()
+                    .map(|stores| stores.identities.clone())
+            } else {
+                None
+            },
+            team_feishu: options.team_feishu.clone(),
+            gateway_bindings: handles.gateway_bindings.clone(),
+            channels: handles.channels.clone(),
+            channel_pairings: handles.channel_pairings.clone(),
+            channel_traces: handles.channel_traces.clone(),
+            delivery_governance: handles.channel_delivery_governance.clone(),
+            delivery_source_authorization: channel_delivery_source_authorization,
+            credential_pool: options.credential_pool.clone(),
+            sessions: session.clone(),
+            control_sessions: session.clone(),
+            tasks: task.clone(),
+            extension_catalog: handles.extensions.clone(),
+            transport_registry: handles.channel_transport_registry.clone(),
+        }));
+        let autonomy = Arc::new(AutonomyService::new(AutonomyServiceDeps {
+            autonomy: handles.autonomy.clone(),
+            policy: handles.policy.clone(),
+        }));
+        let stewardship = Arc::new(StewardshipService::new(StewardshipServiceDeps {
+            stewardship: handles.stewardship.clone(),
+            sessions: session.clone(),
+            channels: channel.clone(),
+            autonomy: autonomy.clone(),
+            prompt_guard: handles.prompt_guard.clone(),
+            tasks: task.clone(),
+            experiences: handles.experiences.clone(),
+            profiles: handles.profiles.clone(),
+            skill_registry: handles.skill_registry.clone(),
+        }));
+        let memory = Arc::new(MemoryService::new(MemoryServiceDeps {
+            prompt_context: prompt_context.clone(),
+            memories: handles.memories.clone(),
+            evidence: handles.memory_evidence.clone(),
+            deposition: handles.memory_deposition.clone(),
+            sessions: session.clone(),
+            goals: stewardship.clone(),
+            goal_links: stewardship.clone(),
+            journal: session.clone(),
+            background_jobs: handles.background_jobs.clone(),
+            learning_intents: handles.learning_intents.clone(),
+            deposition_policy: options.memory_deposition_policy.clone(),
+        }));
+        let skill_catalog_cache = Arc::new(SkillCatalogProjectionCache::new(
+            Duration::from_secs(30),
+            256,
+        ));
+        let skill_effectiveness = Arc::new(
+            crate::SkillEffectivenessLearningService::with_skill_sources(
+                handles.skill_effectiveness_feedback.clone(),
+                handles.extensions.clone(),
+                handles.skill_registry.clone(),
+            ),
+        );
+        let extensions = Arc::new(ExtensionService::new(ExtensionServiceDeps {
+            catalog: handles.extensions.clone(),
+            package_state: handles.skill_package_state.clone(),
+            skill_registry: handles.skill_registry.clone(),
+            skill_catalog_cache: skill_catalog_cache.clone(),
+            authoring: Arc::new(crate::SkillAuthoringService::new_with_tools(
+                workspace_root.clone(),
+                Arc::new(zen_agent_adapters::FilesystemSkillPackageWriter::default()),
+                handles.extensions.clone(),
+                handles.tool_registry.clone(),
+            )),
+            tools: handles.tool_registry.clone(),
+            model_supports_tools: handles.chat_model.supports_tools(),
+            runtime_events: handles.runtime_events.clone(),
+            tasks: handles.tasks.clone(),
+            task_graphs: handles.task_graphs.clone(),
+            workspace_root: workspace_root.clone(),
+            mcp_client: options.mcp_client.clone(),
+            mcp_operator_store: options.mcp_operator_store.clone(),
+            mcp_registry_store: options.mcp_registry_store.clone(),
+            mcp_config_store: options.mcp_config_store.clone(),
+            mcp_operator_config_catalog: Arc::new(std::sync::RwLock::new(
+                options.mcp_operator_config_catalog.clone(),
+            )),
+            mcp_authorization_store: options.mcp_authorization_store.clone(),
+            mcp_oauth_device_authorization_store: options
+                .mcp_oauth_device_authorization_store
+                .clone(),
+            external_source_trust_policy: options.external_source_trust_policy_store.clone(),
+            remote_registry_catalog: options.remote_registry_catalog.clone(),
+            remote_registry_evidence: options.remote_registry_evidence_store.clone(),
+            remote_registry_review: options.remote_registry_review_store.clone(),
+            executable_source_lifecycle: options.executable_source_lifecycle_store.clone(),
+            skill_effectiveness: skill_effectiveness.clone(),
+            sessions: session.clone(),
+            session_skill_state: session_skill_state.clone(),
+            skill_daily_use_ui_enabled: options.skill_daily_use_ui_enabled,
+            skill_proposal_creation_enabled: options.skill_proposal_creation_enabled,
+            session_skill_prompt_inheritance_enabled: options
+                .session_skill_prompt_inheritance_enabled,
+            sandbox_process_bridge: options.sandbox_process_bridge.clone(),
+        }));
+        let learning = Arc::new(LearningService::new(LearningServiceDeps {
+            experiences: handles.experiences.clone(),
+            learning_intents: handles.learning_intents.clone(),
+            profiles: handles.profiles.clone(),
+            skill_candidates: handles.skill_candidates.clone(),
+            skill_registry: handles.skill_registry.clone(),
+            skill_catalog_cache: skill_catalog_cache.clone(),
+            tasks: task.clone(),
+            memory_evidence: memory.clone(),
+            goal_links: stewardship.clone(),
+            extension_catalog: handles.extensions.clone(),
+            journal: session.clone(),
+            terminal_projection: stewardship.clone(),
+            skill_effectiveness,
+        }));
+        let side_effects = Arc::new(RuntimeSideEffectBridge::new(RuntimeSideEffectBridgeDeps {
+            hook_lifecycle_observer: options.hook_lifecycle_observer.clone(),
+        }));
+        let tool = Arc::new(
+            ToolService::new(ToolServiceDeps {
+                remote_bindings: options
+                    .result_admission
+                    .as_ref()
+                    .map(|c| c.bindings.clone()),
+                retrieval: Arc::new(
+                    crate::retrieval::runtime::RetrievalRuntime::new(
+                        knowledge.clone(),
+                        handles.prompt_guard.clone(),
+                    )
+                    .with_state(options.retrieval_state.clone().unwrap_or_default())
+                    .with_web_deps(options.web_retrieval.clone())
+                    .with_knowledge_use_tracker(options.knowledge_use_tracker.clone())
+                    .with_knowledge_feedback(options.knowledge_feedback.clone())
+                    .with_history(options.history_deps.clone(), handles.sessions.clone()),
+                ),
+                registry: handles.tool_registry.clone(),
+                executor: handles.tool_executor.clone(),
+                memory_recall: memory.clone(),
+                skill_discovery: extensions.clone(),
+                tool_calls: handles.tool_calls.clone(),
+                sessions: handles.sessions.clone(),
+                policy: handles.policy.clone(),
+                sandbox_profiles: handles.sandbox_profiles.clone(),
+                budget: handles.budget.clone(),
+                output_compactor: handles.tool_output_compactor.clone(),
+                approval_requests: handles.approvals.clone(),
+                mcp_tool_grants: options.mcp_tool_grant_store.clone(),
+                workspace_root: workspace_root.clone(),
+                local_approval_profile_id: "local".to_owned(),
+                session_tool_budget_limit: session_tool_budget_limit.clone(),
+                model_supports_tools: handles.chat_model.supports_tools(),
+                journal: session.clone(),
+                approvals: task.clone(),
+                diagnostics_evidence: extensions.clone(),
+                mcp_catalog_registry: Some(extensions.clone()),
+                side_effects: Some(side_effects.clone()),
+                sandbox_process_bridge: options.sandbox_process_bridge.clone(),
+                scoped_approval_handoff: options.scoped_approval_handoff.clone(),
+                constrained_process_descriptor: options.constrained_process_descriptor.clone(),
+            })
+            .with_session_workspace(options.session_workspace.clone()),
+        );
+        let turn = Arc::new(TurnService::new(TurnServiceDeps {
+            chat_model: handles.chat_model.clone(),
+            prompt_guard: handles.prompt_guard.clone(),
+            context_projections: handles.context_projections.clone(),
+            runtime_events: handles.runtime_events.clone(),
+            memories: handles.memories.clone(),
+            memory_evidence: handles.memory_evidence.clone(),
+            profiles: handles.profiles.clone(),
+            extension_catalog: handles.extensions.clone(),
+            extensions: extensions.clone(),
+            tool: tool.clone(),
+            stewardship: handles.stewardship.clone(),
+            context_sources: Some(prompt_context.clone()),
+            provider_cost_estimator: options.provider_cost_estimator.clone(),
+            llm_compaction_policy: options.llm_compaction_policy.clone(),
+            llm_compaction_breaker_policy: options.llm_compaction_breaker_policy.clone(),
+            side_effects: Some(side_effects.clone()),
+        }));
+        let prompt_execution = Arc::new(PromptExecutionEngine::new(PromptExecutionEngineDeps));
+        let readiness_skill_reader = Arc::new(RuntimeReadinessSkillReader {
+            extensions: extensions.clone(),
+            tool: tool.clone(),
+            skill_attachment_policy_source,
+        });
+        let readiness_session_reader = Arc::new(RuntimeReadinessSessionReader {
+            session: session.clone(),
+        });
+        let readiness = Arc::new(ReadinessService::new(ReadinessServiceDeps {
+            session_reader: readiness_session_reader,
+            provider_reader: turn.clone(),
+            tool_reader: tool.clone(),
+            extension_reader: extensions.clone(),
+            skill_reader: readiness_skill_reader.clone(),
+            learning_reader: learning.clone(),
+            prompt_context_reader: turn.clone(),
+            knowledge: knowledge.clone(),
+            session_skill_operations: handles.session_skill_operations.clone(),
+            session_skill_stores_configured: options.session_skill_deps.is_some(),
+            options: options.clone(),
+            workspace_root: workspace_root.clone(),
+            session_tool_budget_limit: session_tool_budget_limit.clone(),
+        }));
+        let diagnostics = Arc::new(DiagnosticsService::new(DiagnosticsServiceDeps {
+            session_reader: session.clone(),
+            task_reader: task.clone(),
+            tool_reader: tool.clone(),
+            memory_reader: memory.clone(),
+            learning_reader: learning.clone(),
+            channel_reader: channel.clone(),
+            extension_reader: extensions.clone(),
+            prompt_context_reader: turn.clone(),
+            stewardship_reader: stewardship.clone(),
+            autonomy_reader: autonomy.clone(),
+        }));
+        let session_skill_maintenance = crate::SessionSkillMaintenanceRunner::new(
+            handles.session_skill_operations.clone(),
+            handles.runtime_events.clone(),
+            options.session_skill_maintenance_policy.clone(),
+        )
+        .expect("runtime session skill maintenance policy must be validated");
+        let session_skill_metrics =
+            crate::SessionSkillMetricsInspector::new(handles.session_skill_operations.clone());
+
+        Self {
+            session,
+            session_skill_state,
+            session_skill_maintenance,
+            session_skill_metrics,
+            turn,
+            task,
+            tool,
+            prompt_execution,
+            memory,
+            knowledge,
+            prompt_context,
+            learning,
+            channel,
+            stewardship,
+            autonomy,
+            extensions,
+            readiness,
+            diagnostics,
+        }
+    }
+
+    pub(crate) fn service_names(&self) -> Vec<&'static str> {
+        let _ = (
+            self.prompt_execution.dependency_count(),
+            self.extensions.dependency_count(),
+            self.readiness.dependency_count(),
+            self.diagnostics.dependency_count(),
+        );
+        vec![
+            self.session.service_name(),
+            self.session_skill_state.service_name(),
+            self.turn.service_name(),
+            self.task.service_name(),
+            self.tool.service_name(),
+            self.prompt_execution.service_name(),
+            self.memory.service_name(),
+            self.knowledge.service_name(),
+            self.prompt_context.service_name(),
+            self.learning.service_name(),
+            self.channel.service_name(),
+            self.stewardship.service_name(),
+            self.autonomy.service_name(),
+            self.extensions.service_name(),
+            self.readiness.service_name(),
+            self.diagnostics.service_name(),
+        ]
+    }
+
+    pub(crate) fn dependency_counts(&self) -> Vec<(String, usize)> {
+        vec![
+            ("session".to_owned(), self.session.dependency_count()),
+            (
+                "session_skill_state".to_owned(),
+                self.session_skill_state.dependency_count(),
+            ),
+            ("turn".to_owned(), self.turn.dependency_count()),
+            ("task".to_owned(), self.task.dependency_count()),
+            ("tool".to_owned(), self.tool.dependency_count()),
+            (
+                "prompt_execution".to_owned(),
+                self.prompt_execution.dependency_count(),
+            ),
+            ("memory".to_owned(), self.memory.dependency_count()),
+            ("knowledge".to_owned(), self.knowledge.dependency_count()),
+            (
+                "prompt_context".to_owned(),
+                self.prompt_context.dependency_count(),
+            ),
+            ("learning".to_owned(), self.learning.dependency_count()),
+            ("channel".to_owned(), self.channel.dependency_count()),
+            (
+                "stewardship".to_owned(),
+                self.stewardship.dependency_count(),
+            ),
+            ("autonomy".to_owned(), self.autonomy.dependency_count()),
+        ]
+    }
+}

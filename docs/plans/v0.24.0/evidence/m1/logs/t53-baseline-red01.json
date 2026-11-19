@@ -1,0 +1,32 @@
+﻿{
+    "id":  "t53-baseline-red01",
+    "utc":  "2026-11-19T00:41:21.3747358Z",
+    "source_commit":  "c54e7f848444f17f553666bacbcbfc1e43a6afd2",
+    "source_snapshots":  [
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_evidence_derivation_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t53-baseline-red01-source\\crates\\zen-agent-app\\tests\\v024_evidence_derivation_smoke.rs",
+                                 "sha256":  "38fc6d985c1330abe5a930583110fc6b8a9d72a3f28ade7a8ac6178ecd88c2e9"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_evidence_derivation_smoke",
+                      "v024_t53_",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  26.285,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t53-baseline-red01.log"
+}

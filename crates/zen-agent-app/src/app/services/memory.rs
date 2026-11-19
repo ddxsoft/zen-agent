@@ -1152,6 +1152,7 @@ impl MemoryService {
         .to_string();
 
         for job_type in ["memory_evidence.rescore", "memory_evidence.summary"] {
+            let unsupported = job_type == "memory_evidence.rescore";
             self.deps
                 .background_jobs
                 .create_background_job(BackgroundJobRecord {
@@ -1160,14 +1161,20 @@ impl MemoryService {
                     session_id: session_id.clone(),
                     job_type: job_type.to_owned(),
                     payload_json: payload_json.clone(),
-                    due_at: now + time::Duration::minutes(5),
-                    lifecycle_state: BackgroundJobLifecycleState::Pending,
+                    due_at: if unsupported { now } else { now + time::Duration::minutes(5) },
+                    lifecycle_state: if unsupported {
+                        BackgroundJobLifecycleState::Failed
+                    } else {
+                        BackgroundJobLifecycleState::Pending
+                    },
                     output_json: None,
-                    last_error: None,
+                    last_error: unsupported.then(|| {
+                        crate::maintenance::evidence_derivation::RESCORE_UNSUPPORTED.to_owned()
+                    }),
                     created_at: now,
                     updated_at: now,
                     started_at: None,
-                    finished_at: None,
+                    finished_at: unsupported.then_some(now),
                 })
                 .await?;
         }
@@ -1316,7 +1323,7 @@ impl MemoryService {
     }
 }
 
-const MEMORY_EVIDENCE_DERIVATION_JOB_SCHEMA_VERSION: &str = "v0.5.3-m3-job-v1";
+const MEMORY_EVIDENCE_DERIVATION_JOB_SCHEMA_VERSION: &str = crate::maintenance::evidence_derivation::PAYLOAD_SCHEMA;
 
 fn build_memory_deposition_hygiene_snapshot(
     policy: &MemoryDepositionPolicy,

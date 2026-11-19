@@ -78,6 +78,7 @@ impl RuntimeServices {
         prompt_context.set_semantic_memory(options.semantic_memory.clone());
         let prompt_context = Arc::new(prompt_context);
         let task = Arc::new(TaskService::new(TaskServiceDeps {
+            memory_evidence: handles.memory_evidence.clone(),
             tasks: handles.tasks.clone(),
             task_events: handles.task_events.clone(),
             approvals: handles.approvals.clone(),
