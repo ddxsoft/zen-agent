@@ -24,6 +24,8 @@ M1 实际完成 **15/16 工作包、4/5 父任务**（T1/T2/T3/T5），全版 **
 
 现存 Unix `NO_COLOR` 测试 helper 修改、Linux probe 与失败日志作为延期草稿保留，尚未计为已验证交付。不得删除失败记录、放宽停止断言、使用 fixture 邮件作为真实收发，或取消认证／沙箱以补齐结果。
 
+2026-11-19 按用户“提交更改，推送远端”的要求归档上述草稿：[Linux probe](probes/t44-linux-core.sh)、三次原始命令记录（[01](logs/t44-linux-core01.json)、[02](logs/t44-linux-core02.json)、[03](logs/t44-linux-core03.json)）及 [03 内层失败记录](logs/t44-linux-core03-inner/t44-linux-channeld.json)。这些记录对应修改前的失败尝试；`NO_COLOR` 修改尚未完成 Linux 运行复验。本次仅检查补丁、脚本语法及记录完整性，不启动 Docker、不重复全量测试，也不改变 T4.4 延期状态。
+
 下列动作前必须恢复 T4.4 验收：改变渠道运行时／原生停止／重连／checkpoint／桥接可信绑定，宣称 Linux／Team／真实渠道可用，或关闭 M1 全量出口及发布门禁。恢复时先核对当前源码和存储健康，只补缺失／受影响核心验证；继续保留新写入、撤销与未知效果，不以重置 Docker 或删除数据修复环境。
 
 ## M2 依赖准入

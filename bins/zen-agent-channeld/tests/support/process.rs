@@ -275,6 +275,7 @@ impl Process {
             let child = std::process::Command::new(exe)
                 .args(["serve", "--config"])
                 .arg(config)
+                .env("NO_COLOR", "1")
                 .stdin(std::process::Stdio::null())
                 .stdout(out)
                 .stderr(err)

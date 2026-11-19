@@ -1,0 +1,4 @@
+START t44-linux-channeld 2026-11-19T01:48:27Z
+info: syncing channel updates for stable-x86_64-unknown-linux-gnu
+error: could not create temp file /usr/local/rustup/tmp/uouh3xt52jeg0ggp_file: Read-only file system (os error 30)
+END t44-linux-channeld exit=1
