@@ -1,2 +1,3 @@
 logs/*-source/** -text -diff
 reports/t33/** -text
+reports/t12/** -text

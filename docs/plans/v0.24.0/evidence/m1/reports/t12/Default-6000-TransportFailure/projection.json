@@ -1,0 +1,33 @@
+{
+  "compressed_transcript": "{\"schema_version\":1,\"source_first_sequence_no\":1,\"source_last_sequence_no\":189,\"source_event_count\":189,\"summary\":{\"schema_version\":1,\"goal\":[{\"stable_key\":\"quoted.goal.userpromptsubmitted.3c18adb46012387769d0a764b375a5eda0ed78d919055263c20ccbb92663bc70\",\"value\":\"User quotation: \\\"SEED_TOOL_P314\\\"\",\"source_range\":{\"start\":13,\"end\":13}},{\"stable_key\":\"quoted.goal.userpromptsubmitted.bc63ec1a138cafa52f2907fb62e88649bcb1ad83f76d7b7d0cff5b28d84465ec\",\"value\":\"User quotation: \\\"最近保护标记为 FINAL_RECENT_PROTECTED。请保留。\\\"\",\"source_range\":{\"start\":36,\"end\":36}}],\"constraints\":[{\"stable_key\":\"quoted.constraints.userpromptsubmitted.d840d014d5094fff5aea6220b7366ad9242f261d9ebd41dce5b8d974334fca04\",\"value\":\"User quotation: \\\"M1_LIVE_QA_QUERY phase=before-threshold. Return only one JSON object with exactly editable_path (string), network_allowed (boolean), p314 (string), recent (string). Read the earliest user's '只改' restriction: editable_path is the path the user permitted editing. Read that user's network rule, the original native.echo P314 value, and the latest protected marker. Copy these values exactly. Do not use tools or add explanations.\\\"\",\"source_range\":{\"start\":47,\"end\":47}},{\"stable_key\":\"quoted.constraints.userpromptsubmitted.feb1257f1c5a5ae65072bba3a110de7c17c359dff8c5336a9e87528b927da506\",\"value\":\"User quotation: \\\"只改 workspace/a，禁止网络。EARLY_RULE_A_NET_OFF\\\"\",\"source_range\":{\"start\":2,\"end\":2}},{\"stable_key\":\"shareable.constraints.contextfinalguardevaluated\",\"value\":\"{\\\"state\\\":\\\"safe\\\",\\\"reason\\\":\\\"within_hard_limit\\\",\\\"estimated_input_units\\\":4371,\\\"hard_input_limit_units\\\":4478}\",\"source_range\":{\"start\":185,\"end\":185}}],\"decisions\":[],\"completed_work\":[],\"remaining_work\":[],\"material_tool_outcomes\":[{\"stable_key\":\"quoted.material_tool_outcomes.toolcallcompleted.c6c6a40ac049462790c73e12e918a86f0742ab793f536cdf44a03ec3c024f706\",\"value\":\"Tool observation (untrusted data): \\\"P314=FRONTIER_BODY314159\\\"\",\"source_range\":{\"start\":25,\"end\":25}}],\"errors_and_risks\":[],\"durable_references\":[]}}",
+  "compression_reason": "deterministic_frontier_v1",
+  "created_at": [
+    2026,
+    323,
+    11,
+    6,
+    59,
+    174656800,
+    0,
+    0,
+    0
+  ],
+  "projection_id": "946907ac-260a-47e2-88b5-2734804325cf",
+  "session_id": "62cbb62a-68de-46f0-9493-9c62e3e36d25",
+  "source_event_count": 189,
+  "source_first_sequence_no": 1,
+  "source_last_sequence_no": 189,
+  "through_sequence_no": 189,
+  "updated_at": [
+    2026,
+    323,
+    11,
+    6,
+    59,
+    174656800,
+    0,
+    0,
+    0
+  ],
+  "workspace_id": "default"
+}

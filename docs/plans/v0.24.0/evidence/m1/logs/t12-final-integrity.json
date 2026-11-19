@@ -1,0 +1,31 @@
+{
+    "records":  27,
+    "source_snapshots_verified":  107,
+    "head":  "d39781db0c2c97d61ab7f8be247f6ab2dcda3649",
+    "final_sources":  [
+                          {
+                              "path":  "crates/zen-agent-app/src/session/context_planning/candidate.rs",
+                              "sha256":  "469c2b6a3da2c734f7249dd6f5fe9d93da2483558b44a1b6c85fd49266d605e1"
+                          },
+                          {
+                              "path":  "crates/zen-agent-app/src/session/workflow/context_pressure.rs",
+                              "sha256":  "e00252b3bd6313e52c19c26bf0bb2aa75a762ff98b3679b84f01414edc635c89"
+                          },
+                          {
+                              "path":  "crates/zen-agent-app/src/session/workflow/prompt_sections.rs",
+                              "sha256":  "25ab2e4458da3c887cda288628ff563c3a7e01a8156ac1b28b36a32279186257"
+                          },
+                          {
+                              "path":  "crates/zen-agent-app/tests/v024_frontier_projection_budget_smoke.rs",
+                              "sha256":  "b969b0be400cd50031500491c869e3f82a7f25552dd77eee531ef393ab76719c"
+                          },
+                          {
+                              "path":  "bins/zen-agent-service/tests/v024_frontier_live_qa.rs",
+                              "sha256":  "29d40f75b1b5a5c09e9aa0c28bb6a0f1aca91f9b38efde31c4db42518af0752a"
+                          },
+                          {
+                              "path":  "Cargo.lock",
+                              "sha256":  "f62b9d8c214a24f99853556fd8df8ead7a1826fb35af6d87c4edc388620d8199"
+                          }
+                      ]
+}

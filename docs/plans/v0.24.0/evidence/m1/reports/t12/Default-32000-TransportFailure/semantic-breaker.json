@@ -1,0 +1,3 @@
+{
+  "record": "Some(SemanticFoldBreakerRecord { workspace_id: \"default\", route_id: \"primary\", provider_id: \"m1-local-qa\", model_id: \"m1-qwen3-4b-instruct2507\", data_processing_policy_id: \"public-local-qa-fixture\", data_processing_policy_revision: 1, state: Closed, reason: None, consecutive_failures: 2, opened_at: None, half_open_probe_started_at: None, updated_at: 2026-11-19 11:04:32.7721753 +00:00:00 })"
+}

@@ -1,0 +1,59 @@
+﻿{
+    "id":  "t12-live-matrix02",
+    "utc":  "2026-11-19T11:00:26.9130790Z",
+    "source_commit":  "d39781db0c2c97d61ab7f8be247f6ab2dcda3649",
+    "source_snapshots":  [
+                             {
+                                 "source":  "bins/zen-agent-channeld/tests/support/process.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t12-live-matrix02-source\\bins\\zen-agent-channeld\\tests\\support\\process.rs",
+                                 "sha256":  "50c5c7d8ce61a3d001788e414f7d04a03caaa094eeba479dc2f20d0e8ddebc3e"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/tests/v024_frontier_live_qa.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t12-live-matrix02-source\\bins\\zen-agent-service\\tests\\v024_frontier_live_qa.rs",
+                                 "sha256":  "313d6e115d9a4677d98b44f9de97493052104207da5479f1a159ddde5438580d"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/session/context_planning/candidate.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t12-live-matrix02-source\\crates\\zen-agent-app\\src\\session\\context_planning\\candidate.rs",
+                                 "sha256":  "469c2b6a3da2c734f7249dd6f5fe9d93da2483558b44a1b6c85fd49266d605e1"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/session/workflow/context_pressure.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t12-live-matrix02-source\\crates\\zen-agent-app\\src\\session\\workflow\\context_pressure.rs",
+                                 "sha256":  "e00252b3bd6313e52c19c26bf0bb2aa75a762ff98b3679b84f01414edc635c89"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/src/session/workflow/prompt_sections.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t12-live-matrix02-source\\crates\\zen-agent-app\\src\\session\\workflow\\prompt_sections.rs",
+                                 "sha256":  "25ab2e4458da3c887cda288628ff563c3a7e01a8156ac1b28b36a32279186257"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_frontier_projection_budget_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t12-live-matrix02-source\\crates\\zen-agent-app\\tests\\v024_frontier_projection_budget_smoke.rs",
+                                 "sha256":  "b969b0be400cd50031500491c869e3f82a7f25552dd77eee531ef393ab76719c"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-service",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_frontier_live_qa",
+                      "v024_t12_real_model_pressure_semantic_restart_matrix",
+                      "--",
+                      "--ignored",
+                      "--exact",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  467.776,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t12-live-matrix02.log"
+}

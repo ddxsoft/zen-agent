@@ -1,0 +1,39 @@
+﻿{
+    "id":  "t12-live-core02",
+    "utc":  "2026-11-19T02:36:10.3684999Z",
+    "source_commit":  "d39781db0c2c97d61ab7f8be247f6ab2dcda3649",
+    "source_snapshots":  [
+                             {
+                                 "source":  "bins/zen-agent-channeld/tests/support/process.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t12-live-core02-source\\bins\\zen-agent-channeld\\tests\\support\\process.rs",
+                                 "sha256":  "50c5c7d8ce61a3d001788e414f7d04a03caaa094eeba479dc2f20d0e8ddebc3e"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/tests/v024_frontier_live_qa.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t12-live-core02-source\\bins\\zen-agent-service\\tests\\v024_frontier_live_qa.rs",
+                                 "sha256":  "1e8d1e132c0209b1021b4cbfd14ff8e007f38cb5a08ac2c9ee88e6466c88bfed"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-service",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_frontier_live_qa",
+                      "v024_t12_real_model_pressure_semantic_restart_matrix",
+                      "--",
+                      "--ignored",
+                      "--exact",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  2.199,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t12-live-core02.log"
+}

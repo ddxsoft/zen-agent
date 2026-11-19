@@ -1,0 +1,41 @@
+﻿{
+    "id":  "t12-projection-red02",
+    "utc":  "2026-11-19T08:34:30.2487353Z",
+    "source_commit":  "d39781db0c2c97d61ab7f8be247f6ab2dcda3649",
+    "source_snapshots":  [
+                             {
+                                 "source":  "bins/zen-agent-channeld/tests/support/process.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t12-projection-red02-source\\bins\\zen-agent-channeld\\tests\\support\\process.rs",
+                                 "sha256":  "50c5c7d8ce61a3d001788e414f7d04a03caaa094eeba479dc2f20d0e8ddebc3e"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/tests/v024_frontier_live_qa.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t12-projection-red02-source\\bins\\zen-agent-service\\tests\\v024_frontier_live_qa.rs",
+                                 "sha256":  "c2ec75b631b66ba89a0332010ee05ac4841eed1d35b0aec73d7a3a59ba770581"
+                             },
+                             {
+                                 "source":  "crates/zen-agent-app/tests/v024_frontier_projection_budget_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t12-projection-red02-source\\crates\\zen-agent-app\\tests\\v024_frontier_projection_budget_smoke.rs",
+                                 "sha256":  "b969b0be400cd50031500491c869e3f82a7f25552dd77eee531ef393ab76719c"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-app",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_frontier_projection_budget_smoke",
+                      "--",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  101,
+    "elapsed_seconds":  10.884,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t12-projection-red02.log"
+}

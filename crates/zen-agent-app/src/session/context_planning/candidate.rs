@@ -40,7 +40,7 @@ pub(crate) fn seed_from_prompt_sections_and_messages(
     estimator: &dyn ContextUnitEstimator,
 ) -> ContextPlanningSeed {
     let mut candidates = candidates_from_prompt_sections(sections, policy, estimator);
-    candidates.extend(candidates_from_messages(messages, estimator));
+    candidates.extend(frontier_tail_candidates(messages, estimator));
     ContextPlanningSeed {
         mode: if policy.global_context_planner_shadow_enabled {
             ContextPlanningRuntimeMode::Shadow
@@ -94,7 +94,7 @@ pub(crate) fn refresh_seed_for_messages(
             estimator,
         )]
     };
-    candidates.extend(candidates_from_messages(messages, estimator));
+    candidates.extend(frontier_tail_candidates(messages, estimator));
     ContextPlanningSeed {
         mode: seed.mode,
         shadow_enabled: seed.shadow_enabled,
@@ -105,6 +105,38 @@ pub(crate) fn refresh_seed_for_messages(
         candidates,
         tail_messages: messages.to_vec(),
     }
+}
+
+fn frontier_tail_candidates(
+    messages: &[ModelMessage],
+    estimator: &dyn ContextUnitEstimator,
+) -> Vec<ContextCandidate> {
+    // The Frontier already chose the retained replay suffix. The downstream
+    // planner must not split its conversation turns to make the request fit.
+    let has_frontier = messages
+        .iter()
+        .filter(|m| m.role == ModelMessageRole::System)
+        .any(|m| {
+            let lines = m.content.lines().collect::<Vec<_>>();
+            lines.windows(2).any(|pair| {
+                pair[0].trim() == "ZEN_AGENT_DETERMINISTIC_FRONTIER_V1"
+                    && serde_json::from_str::<zen_agent_domain::FrontierProjectionPayloadV1>(
+                        pair[1],
+                    )
+                    .is_ok_and(|payload| payload.validate().is_ok())
+            })
+        });
+    let mut candidates = candidates_from_messages(messages, estimator);
+    if has_frontier {
+        for candidate in &mut candidates {
+            if candidate.source == ContextSourceKind::Replay {
+                candidate.required = true;
+                candidate.min_units = candidate.estimated_units;
+                candidate.trim_strategy = ContextTrimStrategy::RejectIfOversized;
+            }
+        }
+    }
+    candidates
 }
 
 pub(crate) fn disabled_seed_for_messages(
@@ -212,7 +244,15 @@ pub(crate) fn candidates_from_prompt_sections(
                 .and_then(|budget| budget.max_rendered_bytes)
                 .or_else(|| section.kind.m1_budget_rendered_bytes(policy));
             let max_units = explicit_budget.and_then(|budget| budget.max_context_units);
-            let (source, required, trim_strategy) = section_contract(section.kind);
+            let (source, mut required, mut trim_strategy) = section_contract(section.kind);
+            // A persisted Frontier replaces original replay events. Keeping its
+            // header while trimming the JSON body silently discards those facts.
+            // Treat the validated payload as one required item; the same planner
+            // and final guard still reject it when the budget cannot contain it.
+            if section.has_frontier_payload() {
+                required = true;
+                trim_strategy = ContextTrimStrategy::RejectIfOversized;
+            }
             candidate_from_rendered_content(
                 id,
                 source,
@@ -532,4 +572,141 @@ pub fn context_candidates_from_tools_with_active_names_for_test(
 #[doc(hidden)]
 pub fn context_source_render_rank_for_test(source: ContextSourceKind) -> u16 {
     source_render_rank(source)
+}
+
+#[cfg(test)]
+mod v024_t12_frontier_tail_tests {
+    use super::*;
+    use crate::session::context_planning::{
+        estimator::CharFallbackContextUnitEstimator, planner::plan_context,
+        renderer::render_context_plan,
+    };
+    use zen_agent_domain::{
+        ContextBudgetEnvelope, ContextPlanningError, GlobalBudgetPlanInput, PromptAssemblyPlan,
+    };
+
+    fn fixture() -> (Vec<PromptSection>, Vec<ModelMessage>) {
+        let payload:zen_agent_domain::FrontierProjectionPayloadV1=serde_json::from_value(serde_json::json!({
+            "schema_version":1,"source_first_sequence_no":1,"source_last_sequence_no":1,"source_event_count":1,
+            "summary":{"schema_version":1,"goal":[],"constraints":[{"stable_key":"quoted.constraints.original",
+                "value":"only workspace/a; no network","source_range":{"start":1,"end":1}}],
+                "decisions":[],"completed_work":[],"remaining_work":[],"material_tool_outcomes":[],
+                "errors_and_risks":[],"durable_references":[]}})).unwrap();
+        payload.validate().unwrap();
+        let content = format!(
+            "ZEN_AGENT_DETERMINISTIC_FRONTIER_V1\n{}",
+            serde_json::to_string(&payload).unwrap()
+        );
+        let sections = vec![PromptSection {
+            kind: PromptSectionKind::Compression,
+            evidence_class: PromptSectionEvidenceClass::PromptProjection,
+            content: content.clone(),
+            origin: ContextOrigin {
+                source_item_id: Some("projection:compression".into()),
+                source_sequence_start: Some(1),
+                source_sequence_end: Some(1),
+            },
+        }];
+        let messages = vec![
+            ModelMessage::system(content),
+            ModelMessage::user("recent protected user"),
+            ModelMessage::assistant("recent protected answer"),
+            ModelMessage::user("previous question ".repeat(30)),
+            ModelMessage::assistant("answer to the previous question"),
+            ModelMessage::user("current question"),
+        ];
+        (sections, messages)
+    }
+
+    fn plan(
+        seed: &ContextPlanningSeed,
+        capacity: u32,
+    ) -> std::result::Result<PromptAssemblyPlan, ContextPlanningError> {
+        plan_context(GlobalBudgetPlanInput {
+            candidates: seed.candidates.clone(),
+            envelope: ContextBudgetEnvelope {
+                provider_window_units: 1000,
+                effective_window_units: 1000,
+                requested_output_units: 100,
+                output_reserve_units: 100,
+                provider_input_capacity_units: 900,
+                tool_schema_reserve_units: 0,
+                protocol_overhead_units: 0,
+                safety_margin_units: 0,
+                hard_input_limit_units: capacity,
+                candidate_capacity_units: capacity,
+                soft_trigger_units: 700,
+                estimator_revision: 1,
+                degraded_reason: None,
+            },
+        })
+    }
+
+    fn assert_atomic(seed: ContextPlanningSeed) {
+        let units = seed
+            .candidates
+            .iter()
+            .map(|c| c.estimated_units)
+            .sum::<u32>();
+        let full = plan(&seed, units).unwrap();
+        let rendered = render_context_plan(&full, &seed.tail_messages, &[]).unwrap();
+        let expected = seed
+            .tail_messages
+            .iter()
+            .filter(|m| m.role != ModelMessageRole::System)
+            .collect::<Vec<_>>();
+        let actual = rendered
+            .messages
+            .iter()
+            .filter(|m| m.role != ModelMessageRole::System)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            actual, expected,
+            "all retained Frontier tail messages must preserve order, roles and bytes"
+        );
+        assert!(
+            matches!(
+                plan(&seed, units - 1),
+                Err(ContextPlanningError::CriticalInputExceedsBudget { .. })
+            ),
+            "the final planner must reject instead of separating retained user/assistant turns"
+        );
+    }
+
+    #[test]
+    fn v024_t12_persisted_frontier_tail_is_indivisible_under_pressure() {
+        let (sections, messages) = fixture();
+        assert_atomic(seed_from_prompt_sections_and_messages(
+            &sections,
+            &messages,
+            &ContextBudgetPolicy::default(),
+            &CharFallbackContextUnitEstimator,
+        ));
+    }
+
+    #[test]
+    fn v024_t12_provider_refresh_preserves_frontier_tail_for_both_system_paths() {
+        let (sections, messages) = fixture();
+        let seed = seed_from_prompt_sections_and_messages(
+            &sections,
+            &messages,
+            &ContextBudgetPolicy::default(),
+            &CharFallbackContextUnitEstimator,
+        );
+        assert_atomic(refresh_seed_for_messages(
+            &seed,
+            &messages,
+            &CharFallbackContextUnitEstimator,
+        ));
+        let mut changed = messages.clone();
+        changed[0].content = format!(
+            "trusted operator note\n{}\nprovider protocol note",
+            changed[0].content
+        );
+        assert_atomic(refresh_seed_for_messages(
+            &seed,
+            &changed,
+            &CharFallbackContextUnitEstimator,
+        ));
+    }
 }

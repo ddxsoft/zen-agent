@@ -8,6 +8,75 @@ use zen_agent_domain::{
 
 use super::prompt_sections::{PromptSection, PromptSectionKind, PromptSectionSnapshot};
 
+#[cfg(test)]
+mod v024_t12_frontier_pressure_tests {
+    use super::super::prompt_sections::PromptSectionEvidenceClass;
+    use super::*;
+
+    fn frontier() -> PromptSection {
+        let body = serde_json::json!({"schema_version":1,"source_first_sequence_no":1,
+            "source_last_sequence_no":1,"source_event_count":1,
+            "summary":{"schema_version":1,"goal":[],"constraints":[{
+                "stable_key":"quoted.constraints.original","value":"only workspace/a; no network",
+                "source_range":{"start":1,"end":1}}],"decisions":[],"completed_work":[],
+                "remaining_work":[],"material_tool_outcomes":[],"errors_and_risks":[],"durable_references":[]}});
+        let payload: zen_agent_domain::FrontierProjectionPayloadV1 =
+            serde_json::from_value(body).unwrap();
+        payload.validate().unwrap();
+        PromptSection {
+            kind: PromptSectionKind::Compression,
+            evidence_class: PromptSectionEvidenceClass::PromptProjection,
+            content: format!(
+                "\n\nZEN_AGENT_DETERMINISTIC_FRONTIER_V1\n{}",
+                serde_json::to_string(&payload).unwrap()
+            ),
+            origin: zen_agent_domain::ContextOrigin {
+                source_item_id: Some("projection:compression".into()),
+                source_sequence_start: Some(1),
+                source_sequence_end: Some(1),
+            },
+        }
+    }
+
+    #[test]
+    fn v024_t12_section_cap_leaves_atomic_frontier_for_planner_rejection() {
+        let section = frontier();
+        let mut policy = ContextBudgetPolicy::default();
+        policy.section_budgets = vec![ContextSectionBudget {
+            kind: "compression".into(),
+            priority: ContextSectionPriority::High,
+            max_rendered_bytes: Some(60),
+            max_context_units: None,
+        }];
+        let output = ContextPressureController.apply(ContextPressureControllerInput {
+            max_context_units: 800,
+            used_context_units: 0,
+            pressure_state: "normal".into(),
+            context_budget_policy: policy,
+            sections: vec![section.clone()],
+        });
+        assert_eq!(output.sections[0].content,section.content,
+            "section cap must reach the planner as an indivisible required Frontier, never partial JSON");
+    }
+
+    #[test]
+    fn v024_t12_pressure_cannot_drop_frontier_before_final_guard() {
+        let section = frontier();
+        let output = ContextPressureController.apply(ContextPressureControllerInput {
+            max_context_units: 1,
+            used_context_units: 0,
+            pressure_state: "normal".into(),
+            context_budget_policy: ContextBudgetPolicy::default(),
+            sections: vec![section.clone()],
+        });
+        assert_eq!(
+            output.sections[0].content, section.content,
+            "pressure must be reported to the final guard instead of losing original facts"
+        );
+        assert_eq!(output.decision, ContextPressureDecisionKind::Critical);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ContextPressureControllerInput {
     pub max_context_units: u32,
@@ -199,6 +268,13 @@ fn apply_section_budgets(
         snapshot.budget_rendered_bytes = max_rendered_bytes;
         snapshot.budget_source = budget_source_for_section(section.kind, section_budget).to_owned();
 
+        // The global planner must see this entire replacement for raw replay.
+        // It applies the explicit cap as rejection for this required item.
+        if section.has_frontier_payload() {
+            snapshot.rendered_bytes = section.content.len();
+            continue;
+        }
+
         if let Some(limit) = max_rendered_bytes {
             if section.content.len() > limit {
                 section.content = truncate_to_bytes(&section.content, limit);
@@ -274,10 +350,12 @@ fn trim_by_priority(
         if sections[index].kind.m1_priority() != priority {
             continue;
         }
-        if matches!(
-            sections[index].kind.m1_priority(),
-            ContextSectionPriority::Critical
-        ) {
+        if sections[index].has_frontier_payload()
+            || matches!(
+                sections[index].kind.m1_priority(),
+                ContextSectionPriority::Critical
+            )
+        {
             continue;
         }
         if snapshots[index].state

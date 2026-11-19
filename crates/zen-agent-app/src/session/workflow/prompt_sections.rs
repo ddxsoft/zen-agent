@@ -209,6 +209,20 @@ pub(crate) fn normalize_prompt_sections(mut sections: Vec<PromptSection>) -> Vec
         .collect::<Vec<_>>()
 }
 
+impl PromptSection {
+    pub(crate) fn has_frontier_payload(&self) -> bool {
+        self.kind == PromptSectionKind::Compression
+            && self
+                .content
+                .trim()
+                .strip_prefix("ZEN_AGENT_DETERMINISTIC_FRONTIER_V1\n")
+                .and_then(|body| {
+                    serde_json::from_str::<zen_agent_domain::FrontierProjectionPayloadV1>(body).ok()
+                })
+                .is_some_and(|payload| payload.validate().is_ok())
+    }
+}
+
 impl PromptSectionKind {
     pub(crate) fn as_str(self) -> &'static str {
         match self {

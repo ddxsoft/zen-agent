@@ -4,3 +4,4 @@ bins/zen-agent-tui/m2.txt
 .zen-agent/
 .worktrees/
 .superpowers/sdd/
+.superpowers/models/
