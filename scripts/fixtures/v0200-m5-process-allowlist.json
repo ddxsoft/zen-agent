@@ -120,6 +120,18 @@
       "operation_or_control_kind": "authorized_session_workload",
       "contract_revision": "v0.24.0-m2-session-process-v1",
       "dynamic_test": "v024_session_worker_boundary; local_skill_executable_tool_executor_smoke; local_plugin_executable_tool_executor_smoke; native_git_tools_smoke"
+    },
+    {
+      "path": "crates/zen-agent-adapters/src/bin/session_worker.rs",
+      "owner_type": "module",
+      "enclosing_function": "repository_bundle_command",
+      "constructor": "tokio::process::Command",
+      "callsite_anchor": "repository_bundle_command::tokio::process::Command::new#1",
+      "expected_cardinality": 1,
+      "boundary_kind": "container_session_worker",
+      "operation_or_control_kind": "fixed_repository_candidate_bundle",
+      "contract_revision": "v0.24.0-m2-repository-bundle-v1",
+      "dynamic_test": "v024_session_worker_boundary repository_bundle_"
     }
   ]
 }

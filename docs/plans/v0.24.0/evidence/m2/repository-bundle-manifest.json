@@ -1,0 +1,62 @@
+﻿{
+    "base_commit":  "6602d9bb326c1a97cd0b0d87ab9af4fe2181a37f",
+    "collected_utc":  "2026-11-19T23:00:01.6012007Z",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-adapters/src/bin/session_worker.rs",
+                        "sha256":  "810f450f73f7ac458c4730f2cf6ef5453bf25b8da32208bc9618a3bcf1ba9d06"
+                    },
+                    {
+                        "path":  "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+                        "sha256":  "d2d8d4993e641f0c2c9ae4aa945285224cbbc17056a2cf623d68df12c15151c5"
+                    },
+                    {
+                        "path":  "scripts/fixtures/v0200-m5-process-allowlist.json",
+                        "sha256":  "a6a6867a493fe152c930d104e43359f2726c8659352398dcc987e04c8e06455b"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "t13-repository-bundle-final.log",
+                     "sha256":  "8ac3b150d3a70c5848f72d11f7e09073b1a46829edbbdc29e8f3f7c05dadb2ce"
+                 },
+                 {
+                     "path":  "t13-repository-bundle-green.log",
+                     "sha256":  "732a8a33c043e93eb53c1dc4987c0f49726698c46d112c31541b4c65812df102"
+                 },
+                 {
+                     "path":  "t13-repository-bundle-red.log",
+                     "sha256":  "9d9abf1b5cc5dd280804a619f0cf2bd2b2863c02f787fa9eba41e4f81b76f6d8"
+                 },
+                 {
+                     "path":  "t13-repository-env-red.log",
+                     "sha256":  "af000c9695e6c886886ce8a3b5820c4ba66fb0b9e3ca146fef931d3e0ec2e0a4"
+                 },
+                 {
+                     "path":  "t13-repository-full-closure.log",
+                     "sha256":  "793c1d27cdb3060274242d381c6b5a820f6fefe801afb2a2c474dd6e2b999315"
+                 },
+                 {
+                     "path":  "t13-repository-worker-closure.log",
+                     "sha256":  "1f5caa74a212dab4aea514078193a82face340ab79171be1659c954983b7ab34"
+                 }
+             ],
+    "bundle_final":  {
+                         "ordinary_probe_early_return":  1,
+                         "harness_passed":  6,
+                         "exit_code":  0
+                     },
+    "worker_closure":  {
+                           "exit_code":  0,
+                           "passed":  2
+                       },
+    "full_closure":  {
+                         "next_gap":  "create_directory_link::std::process::Command::new#1",
+                         "failed":  1,
+                         "exit_code":  101
+                     },
+    "unix_symlink_test_run":  false,
+    "linux_compile_run":  false,
+    "linux_container_run":  false,
+    "parent_m2_t1_complete":  false
+}

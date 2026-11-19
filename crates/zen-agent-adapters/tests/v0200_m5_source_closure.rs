@@ -278,7 +278,16 @@ fn session_worker_common_process_calls_match_exact_registered_boundary() {
     // gate still checks the Linux repository_bundle function and must not be replaced.
     let common = source.split_once("fn plain_relative(").expect("common section boundary").0;
     let mut allowlist: serde_json::Value = serde_json::from_str(include_str!("../../../scripts/fixtures/v0200-m5-process-allowlist.json")).unwrap();
-    allowlist["entries"].as_array_mut().unwrap().retain(|entry| entry["path"] == PATH);
+    allowlist["entries"].as_array_mut().unwrap().retain(|entry| entry["path"] == PATH && matches!(entry["enclosing_function"].as_str(), Some("session_process_command" | "process")));
     assert_eq!(allowlist["entries"].as_array().unwrap().len(), 2);
     scan_fixture(&[FixtureFile::new(PATH, common)], &allowlist.to_string()).unwrap();
+}
+
+#[test]
+fn session_worker_all_process_calls_match_exact_registered_boundary() {
+    const PATH: &str = "crates/zen-agent-adapters/src/bin/session_worker.rs";
+    let mut allowlist: serde_json::Value = serde_json::from_str(include_str!("../../../scripts/fixtures/v0200-m5-process-allowlist.json")).unwrap();
+    allowlist["entries"].as_array_mut().unwrap().retain(|entry| entry["path"] == PATH);
+    assert_eq!(allowlist["entries"].as_array().unwrap().len(), 3);
+    scan_fixture(&[FixtureFile::new(PATH, include_str!("../src/bin/session_worker.rs"))], &allowlist.to_string()).unwrap();
 }
