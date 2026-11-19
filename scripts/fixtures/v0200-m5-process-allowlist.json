@@ -96,6 +96,30 @@
       "operation_or_control_kind": "fixed_document_conversion",
       "contract_revision": "v0.24.0-m2-document-fixed-tools-v1",
       "dynamic_test": "zen-agent-document-worker --lib process_boundary_tests; --test v0222_worker_render"
+    },
+    {
+      "path": "crates/zen-agent-adapters/src/bin/session_worker.rs",
+      "owner_type": "module",
+      "enclosing_function": "session_process_command",
+      "constructor": "tokio::process::Command",
+      "callsite_anchor": "session_process_command::tokio::process::Command::new#1",
+      "expected_cardinality": 1,
+      "boundary_kind": "container_session_worker",
+      "operation_or_control_kind": "authorized_session_workload",
+      "contract_revision": "v0.24.0-m2-session-process-v1",
+      "dynamic_test": "v024_session_worker_boundary; local_skill_executable_tool_executor_smoke; local_plugin_executable_tool_executor_smoke; native_git_tools_smoke"
+    },
+    {
+      "path": "crates/zen-agent-adapters/src/bin/session_worker.rs",
+      "owner_type": "module",
+      "enclosing_function": "process",
+      "constructor": "tokio::process::Command::spawn",
+      "callsite_anchor": "process::tokio::process::Command::spawn#1",
+      "expected_cardinality": 1,
+      "boundary_kind": "container_session_worker",
+      "operation_or_control_kind": "authorized_session_workload",
+      "contract_revision": "v0.24.0-m2-session-process-v1",
+      "dynamic_test": "v024_session_worker_boundary; local_skill_executable_tool_executor_smoke; local_plugin_executable_tool_executor_smoke; native_git_tools_smoke"
     }
   ]
 }

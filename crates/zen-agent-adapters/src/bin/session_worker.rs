@@ -7,13 +7,19 @@ use std::{
 use zen_agent_domain::{SandboxCapability, SandboxExecResult, ToolBackend};
 use zen_agent_ports::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
 
-async fn process(
-    argv: Vec<String>,
-    stdin: Vec<u8>,
-    limit: usize,
-    timeout_ms: u64,
-) -> Result<SandboxExecResult> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+fn configure_session_environment(command: &mut tokio::process::Command) {
+    command
+        .env_clear()
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .env("HOME", "/tmp")
+        .env("LANG", "C.UTF-8")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_ATTR_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0");
+}
+
+fn session_process_command(argv: &[String], limit: usize) -> Result<tokio::process::Command> {
     ensure!(
         !argv.is_empty() && (1..=1024 * 1024).contains(&limit),
         "session.invalid_command"
@@ -22,20 +28,24 @@ async fn process(
     command
         .args(&argv[1..])
         .current_dir("/workspace")
-        .env_clear()
-        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
-        .env("HOME", "/tmp")
-        .env("LANG", "C.UTF-8")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_ATTR_NOSYSTEM", "1")
-        .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
+    configure_session_environment(&mut command);
     #[cfg(unix)]
     command.process_group(0);
+    Ok(command)
+}
+
+async fn process(
+    argv: Vec<String>,
+    stdin: Vec<u8>,
+    limit: usize,
+    timeout_ms: u64,
+) -> Result<SandboxExecResult> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut command = session_process_command(&argv, limit)?;
     let mut child = command
         .spawn()
         .map_err(|_| anyhow::anyhow!("session.dependency_unavailable"))?;
@@ -78,7 +88,7 @@ async fn process(
         _ => {
             #[cfg(unix)]
             unsafe {
-                libc::kill(-(pid as i32), libc::SIGKILL);
+                libc::kill(-(_pid as i32), libc::SIGKILL);
             }
             let _ = child.kill().await;
             let _ = child.wait().await;
@@ -490,3 +500,70 @@ async fn main() {
         std::process::exit(70);
     }
 }
+
+#[cfg(test)]
+mod process_boundary_tests {
+    use super::*;
+
+    #[test]
+    fn session_process_command_preserves_literal_arguments_and_closed_environment() {
+        let argv = vec!["/usr/bin/git".into(), "literal ; shell-like text".into()];
+        let command = session_process_command(&argv, 65536).unwrap();
+        let command = command.as_std();
+        assert_eq!(command.get_program(), std::ffi::OsStr::new("/usr/bin/git"));
+        assert_eq!(command.get_args().collect::<Vec<_>>(), vec![std::ffi::OsStr::new("literal ; shell-like text")]);
+        assert_eq!(command.get_current_dir(), Some(Path::new("/workspace")));
+        let environment = command.get_envs().map(|(k,v)| (k.to_string_lossy().into_owned(), v.unwrap().to_string_lossy().into_owned())).collect::<std::collections::BTreeMap<_,_>>();
+        assert_eq!(environment, [
+            ("PATH", "/usr/local/bin:/usr/bin:/bin"), ("HOME", "/tmp"), ("LANG", "C.UTF-8"),
+            ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_ATTR_NOSYSTEM", "1"), ("GIT_TERMINAL_PROMPT", "0"),
+        ].into_iter().map(|(k,v)| (k.to_owned(),v.to_owned())).collect());
+    }
+
+    #[test]
+    fn session_process_command_rejects_invalid_budgets_before_launch() {
+        for limit in [0, 1024 * 1024 + 1, usize::MAX] {
+            assert!(session_process_command(&["/bin/sh".into()], limit).is_err());
+        }
+        assert!(session_process_command(&[], 1).is_err());
+        for limit in [1, 1024 * 1024] {
+            assert!(session_process_command(&["/bin/sh".into()], limit).is_ok());
+        }
+    }
+
+    #[test]
+    fn session_extension_paths_cannot_escape_the_verified_root() {
+        for path in ["", "/absolute", "../escape", "a/../escape", "a/./b", "a//b", "C:/escape", "a\\b"] {
+            assert!(plain_relative(path).is_err(), "{path}");
+        }
+        assert!(plain_relative("bin/tool").is_ok());
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[tokio::test]
+    async fn session_worker_refuses_host_before_reading_or_executing_request() {
+        assert_eq!(run().await.unwrap_err().to_string(), "session.worker_container_required");
+    }
+
+    #[tokio::test]
+    async fn session_environment_clears_secrets_in_real_child() {
+        let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+        command.env("ZEN_SESSION_WORKER_SECRET", "must-not-inherit").env("GIT_CONFIG_COUNT", "99");
+        configure_session_environment(&mut command);
+        command.env("ZEN_SESSION_WORKER_PROBE", "1");
+        let result = command.args(["--exact", "session_worker::process_boundary_tests::session_environment_child_probe", "--nocapture"]).output().await.unwrap();
+        assert!(result.status.success(), "{} stderr={}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+        assert!(String::from_utf8_lossy(&result.stdout).contains("SESSION_ENVIRONMENT_VERIFIED"));
+    }
+
+    #[test]
+    fn session_environment_child_probe() {
+        if std::env::var("ZEN_SESSION_WORKER_PROBE").as_deref() != Ok("1") { return; }
+        assert!(std::env::var_os("ZEN_SESSION_WORKER_SECRET").is_none());
+        assert!(std::env::var_os("GIT_CONFIG_COUNT").is_none());
+        assert_eq!(std::env::var("PATH").unwrap(), "/usr/local/bin:/usr/bin:/bin");
+        assert_eq!(std::env::var("HOME").unwrap(), "/tmp");
+        assert_eq!(std::env::var("LANG").unwrap(), "C.UTF-8");
+        println!("SESSION_ENVIRONMENT_VERIFIED");
+    }}

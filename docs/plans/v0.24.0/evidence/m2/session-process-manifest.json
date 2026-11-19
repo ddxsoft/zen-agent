@@ -1,0 +1,81 @@
+﻿{
+    "base_commit":  "acb5577b9325d4fc6996c60d8734262d932539da",
+    "collected_utc":  "2026-11-19T22:51:05.0821139Z",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-adapters/src/bin/session_worker.rs",
+                        "sha256":  "38bf24e6cd9a14c02ccc016bfa8b14965450c2e9428c0715e1fa69f32084a114"
+                    },
+                    {
+                        "path":  "crates/zen-agent-adapters/tests/v024_session_worker_boundary.rs",
+                        "sha256":  "9ce476dbe986065e61c241ea99347c9b95116f8f9ca521a34104611f11640eac"
+                    },
+                    {
+                        "path":  "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+                        "sha256":  "68858c8224e928e6420d78f852914c4e6196935f72b4a133bfa4af363e0fffa8"
+                    },
+                    {
+                        "path":  "scripts/fixtures/v0200-m5-process-allowlist.json",
+                        "sha256":  "1e0222e825f97129bfa7a78306fbef3251d6d0efb36f4c49710d9f3790c696cf"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "t13-session-closure-final.log",
+                     "sha256":  "bb2f6fdf5a3fa4b0b01019b97cf89a381aa267f5d5fb88d37b59603642f76fd6"
+                 },
+                 {
+                     "path":  "t13-session-common-closure.log",
+                     "sha256":  "cf46a73432caff7e3bf19d1b32f84ec3f7bbb59d7c46f287517620f827a995fb"
+                 },
+                 {
+                     "path":  "t13-session-env-red.log",
+                     "sha256":  "e1e7f9082d17468838bc52b16ec39b028ba4c49a8c4e05c93093fee23e8b78ba"
+                 },
+                 {
+                     "path":  "t13-session-git-denial.log",
+                     "sha256":  "2228ef09c181e3a50e34eb5f075b4950e7087eef72a41199575f09b0b21b92ad"
+                 },
+                 {
+                     "path":  "t13-session-host-denial.log",
+                     "sha256":  "83e343d08164250c08699bb830ad88dcef323b831e7667068c16338fa808b78e"
+                 },
+                 {
+                     "path":  "t13-session-worker-final.log",
+                     "sha256":  "ce21cad4158c040e717f318521a4ab3ff1b711c6e2e67042249200ad64af77d2"
+                 },
+                 {
+                     "path":  "t13-session-worker-green.log",
+                     "sha256":  "03ed1ef09f34deaa03329dce7a6c02bc3e3e2fd6d114303b1b37d50061b1fdc0"
+                 },
+                 {
+                     "path":  "t13-session-worker-red.log",
+                     "sha256":  "0c7572fa945ff2598009931819ef411398060bbb0611be2661d7c3fc19151508"
+                 }
+             ],
+    "worker_final":  {
+                         "ordinary_probe_early_return":  1,
+                         "harness_passed":  6,
+                         "exit_code":  0
+                     },
+    "host_denial":  {
+                        "exit_code":  0,
+                        "passed":  4
+                    },
+    "git_denial":  {
+                       "exit_code":  0,
+                       "passed":  4
+                   },
+    "common_scoped_closure":  {
+                                  "exit_code":  0,
+                                  "passed":  1
+                              },
+    "full_closure":  {
+                         "next_gap":  "repository_bundle::tokio::process::Command::new#1",
+                         "failed":  1,
+                         "exit_code":  101
+                     },
+    "linux_compile_run":  false,
+    "linux_container_run":  false,
+    "parent_m2_t1_complete":  false
+}

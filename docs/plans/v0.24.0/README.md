@@ -12,7 +12,7 @@
 
 工作区同时支持个人本地服务和 10–20 人团队单机节点；保留团队权限、配额、审计与沙箱 fail-closed。删行数、包/trait/缓存/表数量、映射缩减比例、提速比例和移除 16MiB 配置均不作为硬出口。
 
-M2 当前执行见 [可实施计划](2026-11-19-v0.24.0-m2-implementation-plan.md) 和 [首批测试保护证据](evidence/m2/01-test-protection.md)。T1.1/T1.2 已提交；[T1.3 schema 基线](evidence/m2/02-schema-baseline.md)已修正并通过3项核心场景，[C07文档worker边界](evidence/m2/03-document-process-boundary.md)已补保护与登记，[sandbox-init登记](evidence/m2/04-init-registration.md)已迁移，全仓仍失败于session_worker构造点，待继续处理；不增加父任务完成计数。
+M2 当前执行见 [可实施计划](2026-11-19-v0.24.0-m2-implementation-plan.md) 和 [首批测试保护证据](evidence/m2/01-test-protection.md)。T1.1/T1.2 已提交；[T1.3 schema 基线](evidence/m2/02-schema-baseline.md)已修正并通过3项核心场景，[C07文档worker边界](evidence/m2/03-document-process-boundary.md)已补保护与登记，[sandbox-init登记](evidence/m2/04-init-registration.md)已迁移，[Session通用进程边界](evidence/m2/05-session-process-boundary.md)已补保护与登记，全仓仍失败于repository_bundle构造点，待继续处理；不增加父任务完成计数。
 
 ## 文档入口
 
