@@ -1,0 +1,121 @@
+{
+  "active_grants": 0,
+  "artifacts_retained": "E:\\taiyi-soft\\zen-agent\\target/v024-m1/win10-x64-rust1991/process-drills\\t54-restore-0fdb8136-a236-40c9-a36a-268c9d31dca8",
+  "baseline_commit": "5c72a0ec9e6f54302b139c78f4a7cc63bb047133",
+  "baseline_ddl_sha256": "c9a228dfb900da424441f981b31754ffb97c0aacf688d6f7f0329d9cada28fdb",
+  "binary_sha256": "e4c242fb4a798f16856eb0a880852f2a4be4a1be66d369ceba004978b5b236d8",
+  "epoch_sha256": "7e32c3d632f882513d9839cf781ff727d23f47087adfd61ebdfbcb05ed3aa11f",
+  "gate_kind": "test operational assertions, not a product restore/write-enable command",
+  "kind": "current_unpublished_baseline_affected_schema_actual_writer_interrupt_and_service_migrate_restore",
+  "latest_snapshot": {
+    "files": [
+      {
+        "bytes": 2486272,
+        "path": "runtime-v0200.sqlite3",
+        "sha256": "8dad28fb78ba54df437ecfdc63fceb2b29ecbfb4a96acd87af45bc568985e055"
+      },
+      {
+        "bytes": 90,
+        "path": "epoch-v0200.json",
+        "sha256": "7e32c3d632f882513d9839cf781ff727d23f47087adfd61ebdfbcb05ed3aa11f"
+      }
+    ],
+    "method": "owned writers stopped; checkpoint busy=0; VACUUM INTO + exact epoch copy"
+  },
+  "live_writes_permitted": false,
+  "native_graceful_exit": 0,
+  "negative_stale_restore_rejected": true,
+  "new_write_and_revocation_preserved": true,
+  "original_snapshot": {
+    "files": [
+      {
+        "bytes": 2473984,
+        "path": "runtime-v0200.sqlite3",
+        "sha256": "4c676b2cc825b3d63b2c99141507daba6c85fbb0fb46686dbd6c4ef49dcad9df"
+      },
+      {
+        "bytes": 90,
+        "path": "epoch-v0200.json",
+        "sha256": "7e32c3d632f882513d9839cf781ff727d23f47087adfd61ebdfbcb05ed3aa11f"
+      }
+    ],
+    "method": "owned writers stopped; checkpoint busy=0; VACUUM INTO + exact epoch copy"
+  },
+  "restored_service_pid": 20824,
+  "service_children": 3,
+  "unknown_effects": "RECOVERY_REQUIRED_not_replayed",
+  "upgrade_service_pids": [
+    1148,
+    16576
+  ],
+  "upgraded_schema_sha256": "d135c538cb38fdbafe85bfe09676f45ce7b7676124f3edf022354b99eb2fd053",
+  "writer_cutpoints": [
+    {
+      "barrier": "before",
+      "columns_after_crash": [
+        "maintenance_job_id",
+        "job_type",
+        "payload_json",
+        "due_at",
+        "lifecycle_state",
+        "output_json",
+        "last_error",
+        "created_at",
+        "updated_at",
+        "started_at",
+        "finished_at"
+      ],
+      "epoch_sha256": "7e32c3d632f882513d9839cf781ff727d23f47087adfd61ebdfbcb05ed3aa11f",
+      "forced_exit": 1,
+      "phase": "before",
+      "schema_sha256": "75dbc149b4f83ef728cef06b3a9b2a0b9532ab61956b35a18baaf31835c17a00",
+      "signal_exit": true,
+      "writer_pid": 12356
+    },
+    {
+      "barrier": "transaction",
+      "columns_after_crash": [
+        "maintenance_job_id",
+        "job_type",
+        "payload_json",
+        "due_at",
+        "lifecycle_state",
+        "output_json",
+        "last_error",
+        "created_at",
+        "updated_at",
+        "started_at",
+        "finished_at"
+      ],
+      "epoch_sha256": "7e32c3d632f882513d9839cf781ff727d23f47087adfd61ebdfbcb05ed3aa11f",
+      "forced_exit": 1,
+      "phase": "transaction",
+      "schema_sha256": "75dbc149b4f83ef728cef06b3a9b2a0b9532ab61956b35a18baaf31835c17a00",
+      "signal_exit": true,
+      "writer_pid": 21800
+    },
+    {
+      "barrier": "partial",
+      "columns_after_crash": [
+        "maintenance_job_id",
+        "job_type",
+        "payload_json",
+        "due_at",
+        "lifecycle_state",
+        "output_json",
+        "last_error",
+        "created_at",
+        "updated_at",
+        "started_at",
+        "finished_at",
+        "claimed_by"
+      ],
+      "epoch_sha256": "7e32c3d632f882513d9839cf781ff727d23f47087adfd61ebdfbcb05ed3aa11f",
+      "forced_exit": 1,
+      "phase": "partial",
+      "schema_sha256": "26abf70c72bd5fa575fa1f9503576b9027d54243882892bb6e5206bf20b6f1d7",
+      "signal_exit": true,
+      "writer_pid": 17652
+    }
+  ]
+}

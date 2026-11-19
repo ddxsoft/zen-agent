@@ -1,0 +1,43 @@
+﻿{
+    "id":  "t54-process-core04",
+    "utc":  "2026-11-19T01:30:02.7851862Z",
+    "source_commit":  "82a1da3d6f83a26474e1d3fd4e1fc256fc40a691",
+    "source_snapshots":  [
+                             {
+                                 "source":  "bins/zen-agent-service/tests/fixtures/v024_current_baseline_maintenance.sql",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t54-process-core04-source\\bins\\zen-agent-service\\tests\\fixtures\\v024_current_baseline_maintenance.sql",
+                                 "sha256":  "c9a228dfb900da424441f981b31754ffb97c0aacf688d6f7f0329d9cada28fdb"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/tests/support/v024_owned_service.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t54-process-core04-source\\bins\\zen-agent-service\\tests\\support\\v024_owned_service.rs",
+                                 "sha256":  "1053fa35dd009ce661025ab6a2958b58efd8551fc3bb190252cd3614a67f4bd2"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/tests/v024_maintenance_process_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t54-process-core04-source\\bins\\zen-agent-service\\tests\\v024_maintenance_process_smoke.rs",
+                                 "sha256":  "40a456d82cfb335d091c0e8d4c61858e6039f4aa5f114a56ea283b1fbf8765b4"
+                             }
+                         ],
+    "executable":  "cargo",
+    "arguments":  [
+                      "test",
+                      "--locked",
+                      "--offline",
+                      "-j1",
+                      "-p",
+                      "zen-agent-service",
+                      "--target-dir",
+                      "target/v024-m1/win10-x64-rust1991/default",
+                      "--test",
+                      "v024_maintenance_process_smoke",
+                      "v024_t54_service_startup_executes_and_recovers_maintenance",
+                      "--",
+                      "--exact",
+                      "--nocapture",
+                      "--test-threads=1"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  43.735,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t54-process-core04.log"
+}

@@ -1,0 +1,35 @@
+﻿{
+    "id":  "t54-leaf-format01",
+    "utc":  "2026-11-19T01:32:40.3813219Z",
+    "source_commit":  "82a1da3d6f83a26474e1d3fd4e1fc256fc40a691",
+    "source_snapshots":  [
+                             {
+                                 "source":  "bins/zen-agent-service/tests/fixtures/v024_current_baseline_maintenance.sql",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t54-leaf-format01-source\\bins\\zen-agent-service\\tests\\fixtures\\v024_current_baseline_maintenance.sql",
+                                 "sha256":  "c9a228dfb900da424441f981b31754ffb97c0aacf688d6f7f0329d9cada28fdb"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/tests/support/v024_owned_service.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t54-leaf-format01-source\\bins\\zen-agent-service\\tests\\support\\v024_owned_service.rs",
+                                 "sha256":  "1053fa35dd009ce661025ab6a2958b58efd8551fc3bb190252cd3614a67f4bd2"
+                             },
+                             {
+                                 "source":  "bins/zen-agent-service/tests/v024_maintenance_process_smoke.rs",
+                                 "snapshot":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t54-leaf-format01-source\\bins\\zen-agent-service\\tests\\v024_maintenance_process_smoke.rs",
+                                 "sha256":  "40a456d82cfb335d091c0e8d4c61858e6039f4aa5f114a56ea283b1fbf8765b4"
+                             }
+                         ],
+    "executable":  "rustfmt",
+    "arguments":  [
+                      "--check",
+                      "--edition",
+                      "2021",
+                      "--config",
+                      "skip_children=true",
+                      "bins/zen-agent-service/tests/support/v024_owned_service.rs",
+                      "bins/zen-agent-service/tests/v024_maintenance_process_smoke.rs"
+                  ],
+    "exit_code":  0,
+    "elapsed_seconds":  0.174,
+    "log":  "docs\\plans\\v0.24.0\\evidence\\m1\\logs\\t54-leaf-format01.log"
+}

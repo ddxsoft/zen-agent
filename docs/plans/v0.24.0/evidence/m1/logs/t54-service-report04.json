@@ -1,0 +1,38 @@
+{
+  "binary": "E:\\taiyi-soft\\zen-agent\\target/v024-m1/win10-x64-rust1991/default\\debug\\zen-agent-service.exe",
+  "binary_sha256": "e4c242fb4a798f16856eb0a880852f2a4be4a1be66d369ceba004978b5b236d8",
+  "kind": "actual_service_binary_owned_process_crash_and_native_shutdown",
+  "results": [
+    {
+      "epoch_sha256": "7e32c3d632f882513d9839cf781ff727d23f47087adfd61ebdfbcb05ed3aa11f",
+      "first_pid": 2900,
+      "forced_exit": 9,
+      "fts_rows": 4,
+      "new_token": 2,
+      "old_token": 1,
+      "phase": "claim-before-backfill-commit",
+      "repeat_graceful_exit": 0,
+      "repeat_pid": 9436,
+      "restart_graceful_exit": 0,
+      "restart_pid": 17176,
+      "schema_sha256": "43e2099b18794db3bdc324ea05f88f948ae0e1e5bab0dbd9fb5065ee6a0f4d70",
+      "unknown": "RECOVERY_REQUIRED_not_replayed"
+    },
+    {
+      "epoch_sha256": "7e32c3d632f882513d9839cf781ff727d23f47087adfd61ebdfbcb05ed3aa11f",
+      "first_pid": 2848,
+      "forced_exit": 9,
+      "fts_rows": 4,
+      "new_token": 2,
+      "old_token": 1,
+      "phase": "before-terminal-commit",
+      "repeat_graceful_exit": 0,
+      "repeat_pid": 5704,
+      "restart_graceful_exit": 0,
+      "restart_pid": 9644,
+      "schema_sha256": "43e2099b18794db3bdc324ea05f88f948ae0e1e5bab0dbd9fb5065ee6a0f4d70",
+      "unknown": "RECOVERY_REQUIRED_not_replayed"
+    }
+  ],
+  "service_children": 6
+}
