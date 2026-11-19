@@ -72,6 +72,30 @@
       "operation_or_control_kind": "verified_bundle_workload",
       "contract_revision": "v0.20.0-m2-init-bundle-v1",
       "dynamic_test": "v0200_m2_init_contract"
+    },
+    {
+      "path": "bins/zen-agent-document-worker/src/render.rs",
+      "owner_type": "module",
+      "enclosing_function": "document_tool_command",
+      "constructor": "std::process::Command",
+      "callsite_anchor": "document_tool_command::std::process::Command::new#1",
+      "expected_cardinality": 1,
+      "boundary_kind": "document_worker",
+      "operation_or_control_kind": "fixed_document_conversion",
+      "contract_revision": "v0.24.0-m2-document-fixed-tools-v1",
+      "dynamic_test": "zen-agent-document-worker --lib process_boundary_tests; --test v0222_worker_render"
+    },
+    {
+      "path": "bins/zen-agent-document-worker/src/render.rs",
+      "owner_type": "ProcessRunner",
+      "enclosing_function": "ToolRunner::run",
+      "constructor": "std::process::Command::spawn",
+      "callsite_anchor": "ToolRunner::run::std::process::Command::spawn#1",
+      "expected_cardinality": 1,
+      "boundary_kind": "document_worker",
+      "operation_or_control_kind": "fixed_document_conversion",
+      "contract_revision": "v0.24.0-m2-document-fixed-tools-v1",
+      "dynamic_test": "zen-agent-document-worker --lib process_boundary_tests; --test v0222_worker_render"
     }
   ]
 }

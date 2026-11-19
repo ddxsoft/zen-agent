@@ -235,3 +235,28 @@ fn repository_process_sources_match_the_closed_allowlist() {
     )
     .unwrap();
 }
+
+#[test]
+fn standard_command_import_keeps_standard_spawn_identity() {
+    let entry = |constructor: &str, anchor: &str| serde_json::json!({
+        "path":"crates/x/src/lib.rs", "owner_type":"Root", "enclosing_function":"Root::run",
+        "constructor":constructor, "callsite_anchor":anchor, "expected_cardinality":1,
+        "boundary_kind":"fixture", "operation_or_control_kind":"fixture",
+        "contract_revision":"v1", "dynamic_test":"standard_command_import_keeps_standard_spawn_identity"
+    });
+    let allowlist = serde_json::json!({"schema_revision":"v0.20.0-m5-process-allowlist-v1", "entries":[
+        entry("std::process::Command", "Root::run::std::process::Command::new#1"),
+        entry("std::process::Command::spawn", "Root::run::std::process::Command::spawn#1")
+    ]});
+    scan_fixture(&[FixtureFile::new("crates/x/src/lib.rs",
+        "use std::process::Command; struct Root; impl Root {fn run(){let mut command=Command::new(\"x\"); command.spawn();}}")], &allowlist.to_string()).unwrap();
+}
+
+#[test]
+fn document_worker_process_calls_match_exact_registered_boundary() {
+    const PATH: &str = "bins/zen-agent-document-worker/src/render.rs";
+    let mut allowlist: serde_json::Value = serde_json::from_str(include_str!("../../../scripts/fixtures/v0200-m5-process-allowlist.json")).unwrap();
+    allowlist["entries"].as_array_mut().unwrap().retain(|entry| entry["path"] == PATH);
+    assert_eq!(allowlist["entries"].as_array().unwrap().len(), 2);
+    scan_fixture(&[FixtureFile::new(PATH, include_str!("../../../bins/zen-agent-document-worker/src/render.rs"))], &allowlist.to_string()).unwrap();
+}

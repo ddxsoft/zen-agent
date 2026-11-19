@@ -346,7 +346,15 @@ impl ProcessVisitor {
     }
 
     fn record_spawn(&mut self) {
-        let constructor = "tokio::process::Command::spawn".to_owned();
+        // Preserve an explicit std Command import instead of labelling every
+        // process method as Tokio. This remains a conservative source rule;
+        // unresolved method calls are still recorded and require an exact entry.
+        let command = self.aliases.get("Command").map(String::as_str);
+        let constructor = if command == Some("std::process::Command") {
+            "std::process::Command::spawn"
+        } else {
+            "tokio::process::Command::spawn"
+        }.to_owned();
         let enclosing = self.enclosing();
         let ordinal = *self
             .ordinals

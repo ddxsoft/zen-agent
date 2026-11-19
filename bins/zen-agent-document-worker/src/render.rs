@@ -242,70 +242,79 @@ fn reader(mut source: impl Read, used: Arc<AtomicUsize>) -> WorkerResult<Vec<u8>
     }
     Ok(output)
 }
+fn configure_document_environment(command: &mut Command) {
+    command
+        .env_clear()
+        .env("LANG", "C.UTF-8")
+        .env("LC_ALL", "C.UTF-8")
+        .env("HOME", "/tmp");
+}
+fn document_tool_command(tool: Tool, scratch: &Path, output: &Path) -> WorkerResult<Command> {
+    let pdf = output.join("report.pdf");
+    let executable = match tool {
+        Tool::Compile => "typst",
+        Tool::PdfInfo => "pdfinfo",
+        Tool::PdfFonts => "pdffonts",
+        Tool::PdfText => "pdftotext",
+        Tool::Raster(_) => "pdftoppm",
+    };
+    let mut command = Command::new(format!("/opt/document/{executable}"));
+    configure_document_environment(&mut command);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    match tool {
+        Tool::Compile => {
+            command
+                .args(["compile", "--root"])
+                .arg(scratch)
+                .args([
+                    "--ignore-system-fonts",
+                    "--font-path",
+                    "/opt/document/fonts",
+                    "--creation-timestamp",
+                    "0",
+                ])
+                .arg(scratch.join("report.typ"))
+                .arg(&pdf);
+        }
+        Tool::PdfInfo | Tool::PdfFonts => {
+            command.arg(&pdf);
+        }
+        Tool::PdfText => {
+            command.arg(&pdf).arg("-");
+        }
+        Tool::Raster(page) => {
+            if !(1..=20).contains(&page) {
+                return Err(WorkerError::InvalidInput);
+            }
+            command
+                .args([
+                    "-png",
+                    "-singlefile",
+                    "-scale-to",
+                    "1600",
+                    "-r",
+                    "144",
+                    "-f",
+                ])
+                .arg(page.to_string())
+                .arg("-l")
+                .arg(page.to_string())
+                .arg(&pdf)
+                .arg(output.join(format!("page-{page:03}")));
+        }
+    }
+    Ok(command)
+}
+
 impl ToolRunner for ProcessRunner {
     fn run(&self, tool: Tool, scratch: &Path, output: &Path) -> WorkerResult<ToolOutput> {
         if Instant::now() >= self.deadline {
             return Err(WorkerError::OutputLimitExceeded);
         }
-        let pdf = output.join("report.pdf");
-        let executable = match tool {
-            Tool::Compile => "typst",
-            Tool::PdfInfo => "pdfinfo",
-            Tool::PdfFonts => "pdffonts",
-            Tool::PdfText => "pdftotext",
-            Tool::Raster(_) => "pdftoppm",
-        };
-        let mut command = Command::new(format!("/opt/document/{executable}"));
-        command
-            .env_clear()
-            .env("LANG", "C.UTF-8")
-            .env("LC_ALL", "C.UTF-8")
-            .env("HOME", "/tmp")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        match tool {
-            Tool::Compile => {
-                command
-                    .args(["compile", "--root"])
-                    .arg(scratch)
-                    .args([
-                        "--ignore-system-fonts",
-                        "--font-path",
-                        "/opt/document/fonts",
-                        "--creation-timestamp",
-                        "0",
-                    ])
-                    .arg(scratch.join("report.typ"))
-                    .arg(&pdf);
-            }
-            Tool::PdfInfo | Tool::PdfFonts => {
-                command.arg(&pdf);
-            }
-            Tool::PdfText => {
-                command.arg(&pdf).arg("-");
-            }
-            Tool::Raster(page) => {
-                if !(1..=20).contains(&page) {
-                    return Err(WorkerError::InvalidInput);
-                }
-                command
-                    .args([
-                        "-png",
-                        "-singlefile",
-                        "-scale-to",
-                        "1600",
-                        "-r",
-                        "144",
-                        "-f",
-                    ])
-                    .arg(page.to_string())
-                    .arg("-l")
-                    .arg(page.to_string())
-                    .arg(&pdf)
-                    .arg(output.join(format!("page-{page:03}")));
-            }
-        }
+        let mut command = document_tool_command(tool, scratch, output)?;
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -369,4 +378,146 @@ pub fn verify_assets(input: &DocumentEngineInput) -> WorkerResult<()> {
         return Err(WorkerError::PdfExportFailed);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod process_boundary_tests {
+    use super::*;
+
+    #[test]
+    fn document_commands_are_closed_and_clear_inherited_environment() {
+        let scratch = Path::new("scratch ; hostile");
+        let output = Path::new("output ; hostile");
+        for (tool, executable, expected) in [
+            (
+                Tool::Compile,
+                "typst",
+                vec![
+                    "compile".into(),
+                    "--root".into(),
+                    scratch.as_os_str().to_owned(),
+                    "--ignore-system-fonts".into(),
+                    "--font-path".into(),
+                    "/opt/document/fonts".into(),
+                    "--creation-timestamp".into(),
+                    "0".into(),
+                    scratch.join("report.typ").into_os_string(),
+                    output.join("report.pdf").into_os_string(),
+                ],
+            ),
+            (
+                Tool::PdfInfo,
+                "pdfinfo",
+                vec![output.join("report.pdf").into_os_string()],
+            ),
+            (
+                Tool::PdfFonts,
+                "pdffonts",
+                vec![output.join("report.pdf").into_os_string()],
+            ),
+            (
+                Tool::PdfText,
+                "pdftotext",
+                vec![output.join("report.pdf").into_os_string(), "-".into()],
+            ),
+            (
+                Tool::Raster(20),
+                "pdftoppm",
+                vec![
+                    "-png".into(),
+                    "-singlefile".into(),
+                    "-scale-to".into(),
+                    "1600".into(),
+                    "-r".into(),
+                    "144".into(),
+                    "-f".into(),
+                    "20".into(),
+                    "-l".into(),
+                    "20".into(),
+                    output.join("report.pdf").into_os_string(),
+                    output.join("page-020").into_os_string(),
+                ],
+            ),
+        ] {
+            let command = document_tool_command(tool, scratch, output).unwrap();
+            assert_eq!(
+                command.get_program(),
+                std::ffi::OsStr::new(&format!("/opt/document/{executable}"))
+            );
+            assert_eq!(
+                command.get_args().map(|a| a.to_owned()).collect::<Vec<_>>(),
+                expected
+            );
+            assert_eq!(
+                command
+                    .get_envs()
+                    .map(|(k, v)| (
+                        k.to_string_lossy().into_owned(),
+                        v.unwrap().to_string_lossy().into_owned()
+                    ))
+                    .collect::<std::collections::BTreeMap<_, _>>(),
+                [
+                    ("HOME".into(), "/tmp".into()),
+                    ("LANG".into(), "C.UTF-8".into()),
+                    ("LC_ALL".into(), "C.UTF-8".into())
+                ]
+                .into_iter()
+                .collect()
+            );
+        }
+    }
+
+    #[test]
+    fn document_raster_rejects_invalid_pages_before_launch() {
+        for page in [0, 21, u16::MAX] {
+            assert!(matches!(
+                document_tool_command(
+                    Tool::Raster(page),
+                    Path::new("scratch"),
+                    Path::new("output")
+                ),
+                Err(WorkerError::InvalidInput)
+            ));
+        }
+        assert!(
+            document_tool_command(Tool::Raster(1), Path::new("scratch"), Path::new("output"))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn document_environment_drops_inherited_secrets_in_real_child() {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.env("ZEN_DOCUMENT_BOUNDARY_SECRET", "must-not-inherit");
+        command.env("PATH", "untrusted-path");
+        configure_document_environment(&mut command);
+        let result = command
+            .args([
+                "--exact",
+                "render::process_boundary_tests::document_environment_child_probe",
+                "--nocapture",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{} stderr={}",
+            String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(String::from_utf8_lossy(&result.stdout).contains("DOCUMENT_ENVIRONMENT_VERIFIED"));
+    }
+
+    #[test]
+    fn document_environment_child_probe() {
+        // The ordinary test harness has a host environment; the dedicated child does not.
+        if std::env::var("LANG").as_deref() != Ok("C.UTF-8")
+            || std::env::var("HOME").as_deref() != Ok("/tmp")
+        {
+            return;
+        }
+        assert!(std::env::var_os("ZEN_DOCUMENT_BOUNDARY_SECRET").is_none());
+        assert!(std::env::var_os("PATH").is_none());
+        assert_eq!(std::env::var("LC_ALL").unwrap(), "C.UTF-8");
+        println!("DOCUMENT_ENVIRONMENT_VERIFIED");
+    }
 }

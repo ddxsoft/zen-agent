@@ -1,0 +1,89 @@
+﻿{
+    "base_commit":  "ff64e724f9e7dedaedf573834e380ca22a02611b",
+    "collected_utc":  "2026-11-19T22:34:22.0142101Z",
+    "sources":  [
+                    {
+                        "path":  "bins/zen-agent-document-worker/src/render.rs",
+                        "sha256":  "1bde8cb1ec19cf98fb5dd2941f3a76d5032d6d2d40950d8fdaffb03a93352d02"
+                    },
+                    {
+                        "path":  "scripts/fixtures/v0200-m5-process-allowlist.json",
+                        "sha256":  "d7538c1d4f444616a0b66e1312eed08472f9c0be713f2e0528e046b160c88e1c"
+                    },
+                    {
+                        "path":  "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+                        "sha256":  "d95950b0bc1d2ebc57a7f71229cb31d2fade768645dab0a0a5741015379653d0"
+                    },
+                    {
+                        "path":  "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+                        "sha256":  "bb89036998107a33cfaa40e4b2fef7400f211025db993eccd13dde7eab4aaa11"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "t13-closure-final.log",
+                     "sha256":  "810529a017cec24c7a91a1302312fc0a2e621f12c834d7a0e96d4a8b6d4c8747"
+                 },
+                 {
+                     "path":  "t13-closure-final02.log",
+                     "sha256":  "dafa1520b298aa1ef157a7b3c8663357ae3eb1b1573da259f3ebba838e48a50d"
+                 },
+                 {
+                     "path":  "t13-document-closure.log",
+                     "sha256":  "7f6c6568c585ac051dc09b21d57d302bf967914c6f8d65b1939b574a721221d4"
+                 },
+                 {
+                     "path":  "t13-spawn-identity-red.log",
+                     "sha256":  "b537305ce5a01b1fc98d7e076eafa742ab158d06d0c176d0a722614dbe6ed8cc"
+                 },
+                 {
+                     "path":  "t13-worker-env-diagnostic.log",
+                     "sha256":  "662096a057358443ddf090f96b14e13e4c5e9b6c1c10d2d6569dc1e74c8d3249"
+                 },
+                 {
+                     "path":  "t13-worker-env-red.log",
+                     "sha256":  "8a4d03f69a742bf79aa83ed72aebb4b1b4964b1e6380aa19b7310d5e660e4d66"
+                 },
+                 {
+                     "path":  "t13-worker-final.log",
+                     "sha256":  "d8d2abb9f702d84c36cad1bb969ba60ffbdc295c11e7b07264322d3c2c370680"
+                 },
+                 {
+                     "path":  "t13-worker-final02.log",
+                     "sha256":  "78a742b864382b36707bf27125e0d5949397d5e9d072d8cdf8f8247bc04ca699"
+                 },
+                 {
+                     "path":  "t13-worker-green.log",
+                     "sha256":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                 },
+                 {
+                     "path":  "t13-worker-green02.log",
+                     "sha256":  "ffbcdbb2243360dfb19f782ec0b9da7825bbfcecdf63329fe4eacc559aa8b1de"
+                 },
+                 {
+                     "path":  "t13-worker-green03.log",
+                     "sha256":  "87fd0bb28f59a947deac556bde3fd5dc555e59e1b2f09ab0c2fcc30dc3827ac8"
+                 },
+                 {
+                     "path":  "t13-worker-red.log",
+                     "sha256":  "985cb97dd6235b6d0dd8ba4f7c1422a1d0609ba5f2fc9a7a7fd4c580642fbf5b"
+                 }
+             ],
+    "worker_final":  {
+                         "ordinary_probe_early_return":  1,
+                         "harness_passed":  12,
+                         "exit_code":  0
+                     },
+    "document_closure":  {
+                             "exit_code":  0,
+                             "passed":  1
+                         },
+    "full_closure":  {
+                         "passed":  13,
+                         "next_gap":  "run_bridge_inner::tokio::process::Command::spawn#1",
+                         "failed":  1,
+                         "exit_code":  101
+                     },
+    "linux_container_run":  false,
+    "parent_m2_t1_complete":  false
+}
