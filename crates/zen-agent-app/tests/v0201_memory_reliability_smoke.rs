@@ -1,5 +1,5 @@
 use anyhow::Result;
-use zen_agent_app::{sanitize_context_diagnostic_note_for_test, RuntimeTestBuilder};
+use zen_agent_app::RuntimeTestBuilder;
 
 #[tokio::test]
 async fn archivist_scheduler_does_not_use_another_sessions_high_cursor() -> Result<()> {
@@ -225,14 +225,6 @@ async fn archivist_budget_repeated_candidates_do_not_starve_a_later_new_candidat
     Ok(())
 }
 
-#[test]
-fn redaction_is_idempotent_for_an_already_redacted_bearer() {
-    let value = "Authorization: Bearer [REDACTED]";
-    let once = sanitize_context_diagnostic_note_for_test(value);
-    assert_eq!(once, "Authorization: [REDACTED]");
-    assert_eq!(sanitize_context_diagnostic_note_for_test(&once), once);
-}
-
 #[tokio::test]
 async fn archivist_source_accepts_only_verified_complete_direct_preferences() -> Result<()> {
     use zen_agent_domain::*;
@@ -411,32 +403,6 @@ async fn redaction_protects_legacy_memory_at_model_boundary() -> Result<()> {
         .iter()
         .any(|r| r.content.contains("synthetic-review-secret")));
     Ok(())
-}
-
-#[test]
-fn redaction_covers_structured_and_spaced_credentials() {
-    for input in [
-        r#"{"api_key":"sk-synthetic-review-secret"}"#,
-        "token= synthetic-review-secret",
-        "api_key: synthetic-review-secret",
-        r#"{"nested":[{"TOKEN":"synthetic-review-secret"}]}"#,
-        "Authorization: Bearer synthetic-review-secret",
-        "中文 secret = 'synthetic-review-secret' 保留说明",
-        r#"credential (sk-synthetic-review-secret), end"#,
-        r#"api_key: "synthetic-review-secret"#,
-    ] {
-        let output = sanitize_context_diagnostic_note_for_test(input);
-        assert!(
-            !output.contains("synthetic-review-secret"),
-            "unredacted input: {input}"
-        );
-        assert!(output.contains("[REDACTED]"));
-        assert_eq!(sanitize_context_diagnostic_note_for_test(&output), output);
-    }
-    assert_eq!(
-        sanitize_context_diagnostic_note_for_test("普通说明\n保留 空白"),
-        "普通说明\n保留 空白"
-    );
 }
 
 #[tokio::test]

@@ -1,0 +1,77 @@
+﻿{
+    "base_commit":  "a55d9019d0558a6c61355fb737ab5ffa4a5131c0",
+    "collected_utc":  "2026-11-19T16:38:57.5987779Z",
+    "rustc":  "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+    "cargo":  "cargo 1.99.1 (5f94df478 2026-08-27)",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-app/src/lib.rs",
+                        "sha256":  "0b836b8ea7c0160be197258e2fe6d02b3454e637b3283a74d7b9454a829f938d"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/prompt_sanitization.rs",
+                        "sha256":  "48b2c71a6e0a211fdc661ee01dec8622ecdafc09e38bef502ad25551f9d32534"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/diagnostics_runtime_smoke.rs",
+                        "sha256":  "dc207bd2c2991f9242068be3d074902d62d7da4e1c07af2c5ceae5d6d8a2431d"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+                        "sha256":  "b330386bd0ecf01d2b2fe4c4a491e60e77022ba0ebde39c9e95903c4e89c82c2"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/v0201_memory_reliability_smoke.rs",
+                        "sha256":  "974b635590101cf1230a6f3e3b34c7e3e5d0913bd1d77d333cec39e76e36f426"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "t11-diagnostics-green.log",
+                     "sha256":  "4ae2c14a3c708e0321467ebccd6a38ac5fa7427a900d5bc08b58416164a7792b"
+                 },
+                 {
+                     "path":  "t11-memory-green.log",
+                     "sha256":  "7a7c8d651836cbc5af5521338a50e6b63eaa688da27beeb191107aa9b10e2a3c"
+                 },
+                 {
+                     "path":  "t11-red.log",
+                     "sha256":  "21eb96a46b96abcca94ba52d5e354ffc5d5df788d1ac68c51a4a5ce861702037"
+                 },
+                 {
+                     "path":  "t11-unit-green.log",
+                     "sha256":  "7e65ff266eb24e71759d44ad31896b3b8009a7c1489eac6bfcbd823321840218"
+                 },
+                 {
+                     "path":  "t12-guard-red.log",
+                     "sha256":  "6cf0473663c6cc5d3111fada30bc80cc6eb018af39c5acfba90926c98338b868"
+                 },
+                 {
+                     "path":  "t12-guards-green.log",
+                     "sha256":  "6391e68d49972057ad5a0125ca9363696d7a6ad534283343bf838ab51d6e3322"
+                 },
+                 {
+                     "path":  "t12-new-guards-green.log",
+                     "sha256":  "c3a5496849abcb405ddbe098d0c7eed0def3de40e52fc947d4a1aeaafd86086d"
+                 },
+                 {
+                     "path":  "t12-services-green.log",
+                     "sha256":  "c5068a57984ed48223533c8d5488fdc8c2eeb03b838f6009e0ea57503a6b1a5f"
+                 },
+                 {
+                     "path":  "t12-sqlite-final-green.log",
+                     "sha256":  "05c7b51c7d15689da85a5779ae209c348c1d601b8144ba879256c1ce5861f945"
+                 },
+                 {
+                     "path":  "t12-sqlite-green.log",
+                     "sha256":  "a30c855c1789ccf5baf37528a76b3dc05b1b9bda1a271e3d5efa7fd96181a5e1"
+                 },
+                 {
+                     "path":  "t12-v024-final-green.log",
+                     "sha256":  "419f56e704d638307518521562636d307fbf36f03f7888cfd2c18a55a4c123a0"
+                 }
+             ],
+    "unique_final_core_cases":  13,
+    "full_regression_run":  false,
+    "parent_m2_t1_complete":  false
+}

@@ -9441,28 +9441,59 @@ fn app_source(relative: &str) -> String {
         .replace("\r\n", "\n")
 }
 
-fn assert_module_has_no_sqlite_runtime_dependency(root_file: &std::path::Path) {
-    let mut files = vec![root_file.to_path_buf()];
-    if root_file.file_stem().and_then(|stem| stem.to_str()) == Some("composition") {
-        let mut subfiles: Vec<_> = fs::read_dir(root_file.with_extension(""))
-            .expect("composition module directory")
-            .map(|entry| entry.expect("composition source entry").path())
-            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("rs"))
-            .collect();
-        subfiles.sort();
-        files.extend(subfiles);
+fn module_source_files(root_file: &std::path::Path) -> Vec<PathBuf> {
+    fn collect(directory: &std::path::Path, files: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(directory).expect("module directory") {
+            let entry = entry.expect("module source entry");
+            let kind = entry.file_type().expect("module source type");
+            let path = entry.path();
+            if kind.is_dir() {
+                collect(&path, files);
+            } else if kind.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+                files.push(path);
+            }
+        }
     }
-    for path in files {
+    let mut files = vec![root_file.to_path_buf()];
+    let directory = if root_file.file_name().and_then(|name| name.to_str()) == Some("mod.rs") {
+        root_file.parent().expect("module parent").to_path_buf()
+    } else {
+        root_file.with_extension("")
+    };
+    if directory.is_dir() {
+        collect(&directory, &mut files);
+    }
+    // A separately declared #[cfg(test)] mod tests is not production code.
+    let root_source = fs::read_to_string(root_file).expect("module source").replace("\r\n", "\n");
+    if root_source.contains("#[cfg(test)]\nmod tests;") {
+        let test_file = directory.join("tests.rs");
+        files.retain(|path| path != &test_file);
+    }
+    files.sort();
+    files.dedup();
+    files
+}
+
+fn assert_module_has_no_forbidden_dependency(root_file: &std::path::Path, forbidden: &[&str]) {
+    for path in module_source_files(root_file) {
         let content = fs::read_to_string(&path)
             .expect("app source should be readable")
             .replace("\r\n", "\n");
+        // Existing conservative text rule: exclude each file's trailing test module.
+        // This is a source boundary guard, not Rust name resolution.
         let prod_only = content.split("\n#[cfg(test)]").next().unwrap_or(&content);
-        assert!(
-            !prod_only.contains("SqliteRuntimeStateStore"),
-            "{} production code must not reference SqliteRuntimeStateStore",
-            path.display()
-        );
+        for dependency in forbidden {
+            assert!(
+                !prod_only.contains(dependency),
+                "{} production code must not reference {dependency}",
+                path.display()
+            );
+        }
     }
+}
+
+fn assert_module_has_no_sqlite_runtime_dependency(root_file: &std::path::Path) {
+    assert_module_has_no_forbidden_dependency(root_file, &["SqliteRuntimeStateStore"]);
 }
 
 #[test]
@@ -10418,4 +10449,59 @@ fn v0231_s1_app_services_and_workspace_do_not_depend_on_sqlite_runtime_state_sto
         workspace.contains("pub struct WorkspaceService {"),
         "WorkspaceService must be non-generic after S1-T1"
     );
+}
+
+#[test]
+fn v024_sqlite_dependency_guard_rejects_deeply_nested_production_modules() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("composition.rs");
+    fs::write(&root, "struct Runtime;\n#[cfg(test)]\nmod tests {}\n").unwrap();
+    fs::create_dir_all(dir.path().join("composition/nested")).unwrap();
+    fs::write(dir.path().join("composition/nested/deeper.rs"),
+        "use zen_agent_adapters::SqliteRuntimeStateStore as Backend;\n").unwrap();
+    assert!(std::panic::catch_unwind(|| assert_module_has_no_sqlite_runtime_dependency(&root)).is_err(),
+        "nested production SQLite dependency must be rejected after root tests");
+}
+
+#[test]
+fn v024_app_services_do_not_depend_on_facade_or_full_container() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/app/services/mod.rs");
+    assert_module_has_no_forbidden_dependency(&root, &[
+        "ZenAgentApp", "SessionRuntimeAppService", "RuntimeDependencyHandles",
+        "RuntimeCoordinator", "RuntimeServices",
+    ]);
+}
+
+#[test]
+fn v024_facade_dependency_guard_rejects_nested_aliases_and_allows_test_fixture() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("services.rs");
+    fs::write(&root, "struct Services;\n#[cfg(test)]\nmod tests {}\n").unwrap();
+    fs::create_dir_all(dir.path().join("services/memory")).unwrap();
+    let nested = dir.path().join("services/memory/query.rs");
+    fs::write(&nested, "use crate::ZenAgentApp as HiddenFacade;\n").unwrap();
+    assert!(std::panic::catch_unwind(||
+        assert_module_has_no_forbidden_dependency(&root, &["ZenAgentApp"])).is_err());
+    fs::write(&nested, "struct Query;\n#[cfg(test)]\nmod tests { use crate::ZenAgentApp; }\n").unwrap();
+    assert_module_has_no_forbidden_dependency(&root, &["ZenAgentApp"]);
+}
+
+#[test]
+fn v024_dependency_guard_excludes_only_explicitly_declared_test_sidecar() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("services")).unwrap();
+    let root = dir.path().join("services/mod.rs");
+    let sidecar = dir.path().join("services/tests.rs");
+    fs::write(&root, "struct Service;\n").unwrap();
+    fs::write(&sidecar, "use crate::ZenAgentApp;\n").unwrap();
+    assert!(std::panic::catch_unwind(||
+        assert_module_has_no_forbidden_dependency(&root, &["ZenAgentApp"])).is_err(),
+        "a tests.rs filename alone must not bypass the guard");
+    fs::write(&root, "struct Service;\n#[cfg(test)]\nmod tests;\n").unwrap();
+    assert_module_has_no_forbidden_dependency(&root, &["ZenAgentApp"]);
+    fs::create_dir(dir.path().join("services/nested")).unwrap();
+    fs::write(dir.path().join("services/nested/production.rs"),
+        "use crate::ZenAgentApp as Facade;\n").unwrap();
+    assert!(std::panic::catch_unwind(||
+        assert_module_has_no_forbidden_dependency(&root, &["ZenAgentApp"])).is_err());
 }

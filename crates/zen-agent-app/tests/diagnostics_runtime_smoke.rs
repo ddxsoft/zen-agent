@@ -43,17 +43,6 @@ use zen_agent_ports::{
     SessionStorePort, StewardshipStorePort,
 };
 
-#[test]
-fn context_diagnostics_do_not_expose_raw_secret_like_values() {
-    let note = zen_agent_app::sanitize_context_diagnostic_note_for_test(
-        "recovery=sk-live-m3-secret token=m3-secret-value",
-    );
-
-    assert!(!note.contains("sk-live-m3-secret"));
-    assert!(!note.contains("token=m3-secret-value"));
-    assert!(note.contains("[REDACTED]"));
-}
-
 #[tokio::test]
 async fn context_planning_shadow_diagnostics_expose_only_bounded_summary() -> Result<()> {
     let mut policy = zen_agent_domain::ContextBudgetPolicy::legacy_default();
