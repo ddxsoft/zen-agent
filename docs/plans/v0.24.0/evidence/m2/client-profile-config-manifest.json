@@ -1,0 +1,119 @@
+{
+  "task": "M2-T2-Batch-A",
+  "date": "2026-11-21",
+  "base_commit": "6d232faf",
+  "files": [
+    {
+      "path": "Cargo.lock",
+      "sha256": "f6d834e6fb03f11e62ae258220a4b81ea08d99d232a10c12ee40c9f7e1d9e084"
+    },
+    {
+      "path": "crates/zen-agent-client/Cargo.toml",
+      "sha256": "02c29518d7a84f6ce1c1c247a32d5adec1ee021a1642ee4d8ee9e83255e4ff0f"
+    },
+    {
+      "path": "crates/zen-agent-client/src/config.rs",
+      "sha256": "1d17574f2b54b6d6754ee69212b4c0c57e022a0eb088515e27c04e668f2a89aa"
+    },
+    {
+      "path": "crates/zen-agent-client/src/lib.rs",
+      "sha256": "e057d0ff40ce809ba38a31ee07069155305007fef306d5c87defc00181af0bf0"
+    },
+    {
+      "path": "crates/zen-agent-client/tests/client_probe_smoke.rs",
+      "sha256": "597ba0940e0488cb295af08c25f9de6eaba3e7126e81e680edef4f6fcaf7a5e7"
+    },
+    {
+      "path": "bins/zen-agent-cli/Cargo.toml",
+      "sha256": "b092b3b1e6a69b65f19b838cc11cb12f0b0d1a5d7ed16f4ea3f16766c666b50f"
+    },
+    {
+      "path": "bins/zen-agent-cli/src/doctor.rs",
+      "sha256": "1c2d0d4d9c3296ccec64557caf344972540f056dd654af14e7417245fbadc9f9"
+    },
+    {
+      "path": "bins/zen-agent-cli/tests/cli_doctor_smoke.rs",
+      "sha256": "1b54624260eb12a7378dc0697b7d833bff13fe0bfe653b5fdc39126733747fbe"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/32-client-profile-config-decoupling.md",
+      "sha256": "a31014e51bedc5055d53f4de3a02c57f4f1acd1952accffa21579dd1b9015c5b"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-baseline-zen-agent-client-normal.log",
+      "sha256": "98ed42a97068e6cacba895dd30a1d7bef4fe793473278917a22e20947b5e198a"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-baseline-zen-agent-client-all.log",
+      "sha256": "e20a40f56a8f27a05ff9cb52f6306d7acafa6f026593c9b338ace5000917cd77"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-baseline-zen-agent-cli-normal.log",
+      "sha256": "aeab4615ffaab55edaae2cbcd6dd3554f6c22ddc20e1275ac13542dcf611eb98"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-baseline-zen-agent-cli-all.log",
+      "sha256": "c4d82e528bfe578b6dbf718a93480dee59630351d69dabde392a7568bf27d5fe"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-baseline-zen-agent-tui-app-normal.log",
+      "sha256": "33fed9234d14bc4481dafaaff066f59787f3161c6c3b11ec17183bf6a3fa861c"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-baseline-zen-agent-tui-app-all.log",
+      "sha256": "146597af87c9c7e4f7257d66491691357395a4ed494e713ce1959f072509bbb9"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-baseline-zen-agent-acp-normal.log",
+      "sha256": "b013601445a0bf69de25897e2315a6ffee464987f5a8d65c10eafeb3a288d594"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-baseline-zen-agent-acp-all.log",
+      "sha256": "0b5d78f2c5a694c01706fc7456e985c9d16d61b22e0af73f1024059f26499f18"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-baseline-zen-agent-tui-normal.log",
+      "sha256": "2f12abcecdc22593064c49dc3c4eba0d29b9c170c012dab6ddc7fbb86319f36e"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-baseline-zen-agent-tui-all.log",
+      "sha256": "ccb38ecbc180274ece1cf952388992cda400a0dcfd71be863c588c8cad546002"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-baseline-zen-agent-presentation-normal.log",
+      "sha256": "fd3a91085b6031036e454d982d75cb0f7cc66c11663d64d0a26c29cdd07183ce"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-baseline-zen-agent-presentation-all.log",
+      "sha256": "1bc5f9093e9f119391697ca956a6a1561c888b588028dacb78376b11d85685ec"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-baseline-zen-agent-adapters-protected-secrets-normal.log",
+      "sha256": "3f13c60db724485d880dd60e6c62b0dacd40c2229e6095c55983546644fa417e"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-baseline-zen-agent-adapters-channels-normal.log",
+      "sha256": "40417858174f89195ea984e318ed75fd90a85e292f63b155e9efb95f5e587234"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-profile-config-red.log",
+      "sha256": "6de9139dfd13dd3857fdae085c118ee4f7dfe492b49d0d2bd1b8c7782f18ac63"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-profile-config-green.log",
+      "sha256": "d695bd5994847d08a082cc1629f803b4678f07c49748f2263ffb9aa10701f5c8"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-profile-client-probe-green.log",
+      "sha256": "09ac840fb5e85c512e67b5ba0b96b2b7825dcf3fc540a7a5b3a23f80328ebd90"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-profile-cli-doctor-smoke-green.log",
+      "sha256": "654477719adcce92b2c26195c96db6466f42c3123e27746a1b528cd7dd2680b1"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-profile-core-smoke-green.log",
+      "sha256": "f3e31a28db1fae965b78177581f04331cc85a2356adadce6e51497789c3ace83"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+   Compiling zen-agent-client v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-client)
+    Finished `test` profile [unoptimized] target(s) in 18.89s
+     Running tests\client_probe_smoke.rs (target/v024-m1/win10-x64-rust1991/default\debug\deps\client_probe_smoke-3f1b94574dfe1b51.exe)
+
+running 8 tests
+test client_package_smoke_compiles ... ok
+test connect_rejects_invalid_endpoint_before_network ... ok
+test default_endpoint_targets_local_service_shell ... ok
+test endpoint_falls_back_to_profile_file_before_default ... ok
+test endpoint_prefers_explicit_override ... ok
+test format_client_error_redacts_bearer_like_tokens ... ok
+test invalid_endpoint_is_classified ... ok
+test probe_times_out_on_unreachable_endpoint ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+

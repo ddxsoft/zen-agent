@@ -2,10 +2,9 @@ use async_trait::async_trait;
 use serde::Serialize;
 use std::{env, fs, path::PathBuf};
 use zen_agent_client::{
-    ClientError, KnowledgeListSnapshot, McpServerOperatorSnapshot, ProviderStatusSnapshot,
-    ReadinessSnapshot, DEFAULT_SERVICE_ENDPOINT,
+    load_client_profile_config, ClientError, KnowledgeListSnapshot, LocalProfileLayout,
+    McpServerOperatorSnapshot, ProviderStatusSnapshot, ReadinessSnapshot, DEFAULT_SERVICE_ENDPOINT,
 };
-use zen_agent_core::{load_client_profile_config, LocalProfileLayout};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]

@@ -45,7 +45,8 @@ pub use chat_session::{
 };
 pub use compatibility::*;
 pub use config::{
-    default_profile_dir, resolve_service_endpoint, service_endpoint, service_endpoint_with_profile,
+    default_profile_dir, load_client_profile_config, resolve_service_endpoint, service_endpoint,
+    service_endpoint_with_profile, ClientProfileConfig, LocalProfileLayout,
     DEFAULT_SERVICE_ENDPOINT,
 };
 pub use connect::{connect_channel, connect_channel_lazy, map_status};

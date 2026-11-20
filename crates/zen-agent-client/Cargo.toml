@@ -5,13 +5,13 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+anyhow.workspace = true
 reqwest = { workspace = true, features = ["stream"] }
 zen-agent-adapters = { path = "../zen-agent-adapters", default-features = false, features = ["protected-secrets"] }
 sha2.workspace = true
 tokio-util = { workspace = true, features = ["io"] }
 tower.workspace = true
 url.workspace = true
-zen-agent-core = { path = "../zen-agent-core" }
 zen-agent-proto = { path = "../zen-agent-proto" }
 http.workspace = true
 futures.workspace = true

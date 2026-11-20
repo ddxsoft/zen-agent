@@ -9,11 +9,10 @@ use zen_agent_cli::doctor::{
 use zen_agent_cli::doctor::{DoctorBackend, DoctorOptions};
 use zen_agent_client::{
     ClientError, KnowledgeBackendSnapshot, KnowledgeCapabilitiesSnapshot, KnowledgeCheckSnapshot,
-    KnowledgeListSnapshot, KnowledgeValidationSnapshot, McpServerCheckEvidenceSnapshot,
-    McpServerOperatorSnapshot, ProviderStatusSnapshot, ReadinessCheckSnapshot, ReadinessSnapshot,
-    ReadinessSummarySnapshot,
+    KnowledgeListSnapshot, KnowledgeValidationSnapshot, LocalProfileLayout,
+    McpServerCheckEvidenceSnapshot, McpServerOperatorSnapshot, ProviderStatusSnapshot,
+    ReadinessCheckSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot,
 };
-use zen_agent_core::LocalProfileLayout;
 
 fn sample_report() -> DoctorReport {
     DoctorReport::from_checks(
@@ -120,6 +119,35 @@ fn explicit_endpoint_remains_usable_when_client_config_is_invalid() -> anyhow::R
         layout.profile_dir,
     );
     assert_eq!(endpoint.as_deref(), Some("http://127.0.0.1:61234"));
+    Ok(())
+}
+
+#[test]
+fn doctor_local_checks_accept_whitespace_and_configured_client_json() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = LocalProfileLayout::from_profile_dir(temp.path().join("profile"));
+    fs::create_dir_all(&layout.profile_dir)?;
+
+    fs::write(&layout.client_config_path, "  \n\t ")?;
+    let whitespace_checks = inspect_local_checks_for_test(layout.profile_dir.clone(), None);
+    assert_eq!(whitespace_checks[0].status, DoctorCheckStatus::Pass);
+    assert_eq!(whitespace_checks[1].status, DoctorCheckStatus::Pass);
+    let default_endpoint =
+        zen_agent_cli::doctor::resolve_doctor_endpoint_for_test(None, layout.profile_dir.clone());
+    assert_eq!(default_endpoint.as_deref(), Some("http://127.0.0.1:50051"));
+
+    fs::write(
+        &layout.client_config_path,
+        r#"{"service_endpoint":"http://127.0.0.1:61333"}"#,
+    )?;
+    let configured_checks = inspect_local_checks_for_test(layout.profile_dir.clone(), None);
+    assert_eq!(configured_checks[1].status, DoctorCheckStatus::Pass);
+    let configured_endpoint =
+        zen_agent_cli::doctor::resolve_doctor_endpoint_for_test(None, layout.profile_dir);
+    assert_eq!(
+        configured_endpoint.as_deref(),
+        Some("http://127.0.0.1:61333")
+    );
     Ok(())
 }
 #[derive(Clone)]

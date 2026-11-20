@@ -1,0 +1,56 @@
+   Compiling syn v2.0.117
+   Compiling synstructure v0.13.2
+   Compiling zerofrom-derive v0.1.7
+   Compiling zerofrom v0.1.8
+   Compiling yoke-derive v0.8.2
+   Compiling yoke v0.8.2
+   Compiling zerovec-derive v0.11.3
+   Compiling zerovec v0.11.6
+   Compiling displaydoc v0.2.6
+   Compiling darling_core v0.20.11
+   Compiling tinystr v0.8.3
+   Compiling icu_locale_core v2.2.0
+   Compiling darling_macro v0.20.11
+   Compiling zerotrie v0.2.4
+   Compiling potential_utf v0.1.5
+   Compiling icu_collections v2.2.0
+   Compiling icu_provider v2.2.0
+   Compiling darling v0.20.11
+   Compiling derive_builder_core v0.20.2
+   Compiling strum_macros v0.27.2
+   Compiling icu_normalizer v2.2.0
+   Compiling icu_properties v2.2.0
+   Compiling derive_builder_macro v0.20.2
+   Compiling derive_builder v0.20.2
+   Compiling idna_adapter v1.2.2
+   Compiling strum v0.27.2
+   Compiling serde_derive v1.0.228
+   Compiling percent-encoding v2.3.2
+   Compiling memchr v2.8.1
+   Compiling serde_json v1.0.150
+   Compiling form_urlencoded v1.2.2
+   Compiling serde v1.0.228
+   Compiling croner v3.0.1
+   Compiling idna v1.1.0
+   Compiling zen-agent-domain v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-domain)
+   Compiling url v2.5.8
+   Compiling once_cell v1.21.4
+   Compiling tempfile v3.27.0
+   Compiling zen-agent-core v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-core)
+    Finished `test` profile [unoptimized] target(s) in 54.53s
+     Running tests\local_profile_smoke.rs (target/v024-m1/win10-x64-rust1991/default\debug\deps\local_profile_smoke-4ec28e1433824a00.exe)
+
+running 10 tests
+test capability_taxonomy_exposes_stable_operator_names ... ok
+test chat_model_reliability_profile_roundtrips_nullable_rebuild_and_route_timeouts ... ok
+test initialize_profile_materializes_directories_and_default_config_files ... ok
+test service_profile_config_round_trips_chat_model_block ... ok
+test service_profile_config_round_trips_llm_compaction_block ... ok
+test service_profile_round_trips_chat_model_capabilities_and_model_entries ... ok
+test service_profile_round_trips_model_level_capability_reasons ... ok
+test service_profile_round_trips_unified_scheduler_block ... ok
+test workspace_local_profile_bootstrap_creates_skills_dir ... ok
+test workspace_local_profile_freezes_expected_layout_contract ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+

@@ -1,0 +1,304 @@
+   Compiling zen-agent-proto v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-proto)
+   Compiling taiyi-llm-core v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+   Compiling darling_core v0.23.0
+   Compiling anstyle-query v1.1.5
+   Compiling winapi-util v0.1.11
+   Compiling colorchoice v1.0.5
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstream v1.0.0
+   Compiling same-file v1.0.6
+   Compiling darling_macro v0.23.0
+   Compiling instability v0.3.12
+   Compiling clap_lex v1.1.0
+   Compiling unicode-width v0.1.14
+   Compiling clap_builder v4.6.0
+   Compiling darling v0.23.0
+   Compiling walkdir v2.5.0
+   Compiling taiyi-llm-reliable v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+   Compiling crossterm_winapi v0.9.1
+   Compiling strum_macros v0.26.4
+   Compiling clap_derive v4.6.1
+   Compiling itertools v0.13.0
+   Compiling quick-xml v0.41.0
+   Compiling indoc v2.0.7
+   Compiling unicode-width v0.2.0
+   Compiling pulldown-cmark v0.13.4
+   Compiling cfg_aliases v0.1.1
+   Compiling linked-hash-map v0.5.6
+   Compiling proc-macro2 v1.0.106
+   Compiling yaml-rust v0.4.5
+   Compiling nix v0.28.0
+   Compiling plist v1.10.0
+   Compiling unicode-truncate v1.1.0
+   Compiling clap v4.6.1
+   Compiling strum v0.26.3
+   Compiling crossterm v0.28.1
+   Compiling zen-agent-client v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-client)
+   Compiling zen-agent-channel-composition v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-channel-composition)
+   Compiling compact_str v0.8.2
+   Compiling fancy-regex v0.16.2
+   Compiling tempfile v3.27.0
+   Compiling lru v0.12.5
+   Compiling half v2.7.1
+   Compiling bincode v1.3.3
+   Compiling winreg v0.10.1
+   Compiling plotters-backend v0.3.7
+   Compiling unicase v2.9.0
+   Compiling ciborium-io v0.2.2
+   Compiling cassowary v0.3.0
+   Compiling ratatui v0.29.0
+   Compiling ciborium-ll v0.2.2
+   Compiling plotters-svg v0.3.7
+   Compiling syntect v5.3.0
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+warning: field `extension_reader` is never read
+  --> crates\zen-agent-app\src\app\services\diagnostics.rs:44:9
+   |
+37 | pub(crate) struct DiagnosticsServiceDeps {
+   |                   ---------------------- field in this struct
+...
+44 |     pub extension_reader: Arc<dyn ExtensionDiagnosticsReader>,
+   |         ^^^^^^^^^^^^^^^^
+   |
+   = note: `DiagnosticsServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `sandbox_process_bridge` is never read
+   --> crates\zen-agent-app\src\app\services\extensions.rs:300:9
+    |
+270 | pub(crate) struct ExtensionServiceDeps {
+    |                   -------------------- field in this struct
+...
+300 |     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
+    |         ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `ExtensionServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+   --> crates\zen-agent-app\src\app\services\model_loop_context.rs:132:14
+    |
+132 | pub async fn run_bounded_frontier(
+    |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `workspace_root` and `session_tool_budget_limit` are never read
+  --> crates\zen-agent-app\src\app\services\readiness.rs:41:9
+   |
+29 | pub(crate) struct ReadinessServiceDeps {
+   |                   -------------------- fields in this struct
+...
+41 |     pub workspace_root: PathBuf,
+   |         ^^^^^^^^^^^^^^
+42 |     pub session_tool_budget_limit: PersonalBudgetLimit,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `ReadinessServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `bridge_guard_state_to_llm_breaker` is never used
+  --> crates\zen-agent-app\src\session\reduction\guard.rs:93:8
+   |
+93 | pub fn bridge_guard_state_to_llm_breaker(
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `NoopContextReductionOrchestrator` is never constructed
+   --> crates\zen-agent-app\src\session\reduction\orchestrator.rs:121:19
+    |
+121 | pub(crate) struct NoopContextReductionOrchestrator;
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `skill_attachment_policy_source` is never read
+   --> crates\zen-agent-app\src\session\service.rs:182:5
+    |
+179 | pub struct SessionAppService<'a, C: ?Sized> {
+    |            ----------------- field in this struct
+...
+182 |     skill_attachment_policy_source: &'a SkillAttachmentPolicySource,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variants `Conflict` and `Rejected` are never constructed
+  --> crates\zen-agent-app\src\session\workflow\frontier_store_breaker.rs:11:5
+   |
+ 9 | pub enum FrontierStoreObservation {
+   |          ------------------------ variants in this enum
+10 |     Success,
+11 |     Conflict,
+   |     ^^^^^^^^
+12 |     Rejected,
+   |     ^^^^^^^^
+   |
+   = note: `FrontierStoreObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: method `as_str` is never used
+  --> crates\zen-agent-app\src\session\workflow\llm_compaction_breaker.rs:18:12
+   |
+17 | impl LlmCompactionAttemptDisposition {
+   | ------------------------------------ method in this implementation
+18 |     pub fn as_str(self) -> &'static str {
+   |            ^^^^^^
+
+warning: function `run_planned_llm_compaction_attempt` is never used
+   --> crates\zen-agent-app\src\session\workflow\llm_compaction_breaker.rs:147:8
+    |
+147 | pub fn run_planned_llm_compaction_attempt<T>(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ReplayAtomicGroupKey` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:10:12
+   |
+10 | pub struct ReplayAtomicGroupKey(pub String);
+   |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ReplayFrameSeed` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:13:12
+   |
+13 | pub struct ReplayFrameSeed {
+   |            ^^^^^^^^^^^^^^^
+
+warning: struct `ReplayFrameBuildResult` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:23:12
+   |
+23 | pub struct ReplayFrameBuildResult {
+   |            ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `WorkingFrame` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:52:8
+   |
+52 | struct WorkingFrame {
+   |        ^^^^^^^^^^^^
+
+warning: function `build_replay_frames` is never used
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:57:8
+   |
+57 | pub fn build_replay_frames(seeds: Vec<ReplayFrameSeed>) -> Result<ReplayFrameBuildResult> {
+   |        ^^^^^^^^^^^^^^^^^^^
+
+warning: function `validate_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:161:4
+    |
+161 | fn validate_seed(seed: &ReplayFrameSeed) -> Result<()> {
+    |    ^^^^^^^^^^^^^
+
+warning: function `frame_from_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:225:4
+    |
+225 | fn frame_from_seed(seed: ReplayFrameSeed) -> ReplayFrame {
+    |    ^^^^^^^^^^^^^^^
+
+warning: function `merge_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:236:4
+    |
+236 | fn merge_seed(working: &mut WorkingFrame, seed: ReplayFrameSeed) -> Result<()> {
+    |    ^^^^^^^^^^
+
+warning: function `merge_durable_ranges` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:271:4
+    |
+271 | fn merge_durable_ranges(
+    |    ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `merge_invocation_spans` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:290:4
+    |
+290 | fn merge_invocation_spans(
+    |    ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `protection_for` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:309:4
+    |
+309 | fn protection_for(kind: ReplayFrameKind, coverage: ReplayFrameCoverage) -> ReplayProtection {
+    |    ^^^^^^^^^^^^^^
+
+warning: variants `PolicyDenied`, `DuplicateCandidate`, and `StoreFault` are never constructed
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\breaker.rs:12:5
+   |
+ 9 | pub enum SemanticBreakerObservation {
+   |          -------------------------- variants in this enum
+...
+12 |     PolicyDenied,
+   |     ^^^^^^^^^^^^
+13 |     DuplicateCandidate,
+   |     ^^^^^^^^^^^^^^^^^^
+14 |     NoMeasurableBenefit,
+15 |     StoreFault,
+   |     ^^^^^^^^^^
+   |
+   = note: `SemanticBreakerObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: fields `route` and `estimated_input_units` are never read
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\preflight.rs:20:9
+   |
+18 | pub struct PreparedSemanticRequest {
+   |            ----------------------- fields in this struct
+19 |     pub request: ChatCompletionRequest,
+20 |     pub route: ModelRouteDescriptor,
+   |         ^^^^^
+...
+24 |     pub estimated_input_units: u32,
+   |         ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `PreparedSemanticRequest` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+  --> crates\zen-agent-app\src\session\workflow\submit_prompt.rs:59:14
+   |
+59 | pub async fn run_bounded_frontier(
+   |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `compute_next_due_after` is never used
+   --> crates\zen-agent-app\src\stewardship\workflow\schedules.rs:776:15
+    |
+776 | pub(crate) fn compute_next_due_after(
+    |               ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `zen-agent-app` (lib) generated 25 warnings
+   Compiling zen-agent-presentation v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-presentation)
+   Compiling taiyi-llm-catalog v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+   Compiling taiyi-llm-config v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+   Compiling taiyi-llm-adapters v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+   Compiling windows-sys v0.59.0
+   Compiling sharded-slab v0.1.7
+   Compiling matchers v0.2.0
+   Compiling tracing-log v0.2.0
+   Compiling itertools v0.10.5
+   Compiling nibble_vec v0.1.0
+   Compiling nu-ansi-term v0.50.3
+   Compiling thread_local v1.1.9
+   Compiling cast v0.3.0
+   Compiling error-code v3.3.2
+   Compiling endian-type v0.1.2
+   Compiling radix_trie v0.2.1
+   Compiling clipboard-win v5.4.1
+   Compiling criterion-plot v0.5.0
+   Compiling tracing-subscriber v0.3.23
+   Compiling fd-lock v4.0.4
+   Compiling zen-agent-llm-bridge v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-llm-bridge)
+   Compiling quote v1.0.45
+   Compiling zen-agent-tui-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-tui-app)
+   Compiling zen-agent-http v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-http)
+   Compiling plotters v0.3.7
+   Compiling ciborium v0.2.2
+   Compiling filedescriptor v0.8.3
+   Compiling shared_library v0.1.9
+   Compiling tinytemplate v1.2.1
+   Compiling home v0.5.12
+   Compiling is-terminal v0.4.17
+   Compiling serial2 v0.2.38
+   Compiling shell-words v1.1.1
+   Compiling anes v0.1.6
+   Compiling downcast-rs v1.2.1
+   Compiling oorandom v11.1.5
+   Compiling criterion v0.5.1
+   Compiling portable-pty v0.9.0
+   Compiling rustyline v14.0.0
+   Compiling zen-agent-service v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-service)
+   Compiling zen-agent-tui v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-tui)
+   Compiling syn v2.0.117
+   Compiling clap_complete v4.6.7
+   Compiling zen-agent-cli v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-cli)
+    Finished `test` profile [unoptimized] target(s) in 3m 35s
+     Running unittests src\lib.rs (target/v024-m1/win10-x64-rust1991/default\debug\deps\zen_agent_cli-cddaaa715d727725.exe)
+
+running 1 test
+test doctor::tests::inspect_local_profile_handles_absent_whitespace_valid_invalid_and_missing_dir ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.02s
+

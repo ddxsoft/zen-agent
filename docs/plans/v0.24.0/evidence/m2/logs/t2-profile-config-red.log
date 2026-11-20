@@ -1,0 +1,33 @@
+   Compiling zen-agent-proto v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-proto)
+   Compiling keyring v4.1.2
+   Compiling zen-agent-ports v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-ports)
+   Compiling zen-agent-sandbox-protocol v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-sandbox-protocol)
+   Compiling futures-executor v0.3.32
+   Compiling futures v0.3.32
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+   Compiling reqwest v0.12.28
+   Compiling zen-agent-core v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-core)
+   Compiling tempfile v3.27.0
+   Compiling zen-agent-client v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-client)
+    Finished `test` profile [unoptimized] target(s) in 40.30s
+     Running unittests src\lib.rs (target/v024-m1/win10-x64-rust1991/default\debug\deps\zen_agent_client-4ab1ac78f37d7842.exe)
+
+running 2 tests
+test config::tests::client_and_cli_doctor_normal_dependencies_do_not_pull_zen_agent_core ... FAILED
+test config::tests::resolve_service_endpoint_handles_missing_whitespace_valid_and_invalid_client_config ... ok
+
+failures:
+
+---- config::tests::client_and_cli_doctor_normal_dependencies_do_not_pull_zen_agent_core stdout ----
+
+thread 'config::tests::client_and_cli_doctor_normal_dependencies_do_not_pull_zen_agent_core' (13972) panicked at crates\zen-agent-client\src\config.rs:109:9:
+zen-agent-client Cargo.toml must not depend on zen-agent-core
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    config::tests::client_and_cli_doctor_normal_dependencies_do_not_pull_zen_agent_core
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p zen-agent-client --lib`

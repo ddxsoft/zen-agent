@@ -6181,6 +6181,7 @@ dependencies = [
 name = "zen-agent-client"
 version = "0.20.0-alpha.1"
 dependencies = [
+ "anyhow",
  "futures",
  "http",
  "reqwest",
@@ -6196,7 +6197,6 @@ dependencies = [
  "tracing",
  "url",
  "zen-agent-adapters",
- "zen-agent-core",
  "zen-agent-proto",
 ]
 

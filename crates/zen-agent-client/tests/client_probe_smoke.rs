@@ -50,7 +50,8 @@ fn endpoint_prefers_explicit_override() {
 #[test]
 fn endpoint_falls_back_to_profile_file_before_default() -> Result<(), Box<dyn std::error::Error>> {
     let temp = tempfile::tempdir()?;
-    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    let layout = zen_agent_client::LocalProfileLayout::workspace_local(temp.path());
+    std::fs::create_dir_all(&layout.profile_dir)?;
     std::fs::write(
         &layout.client_config_path,
         r#"{"service_endpoint":"http://127.0.0.1:61111"}"#,

@@ -1,12 +1,70 @@
 use crate::error::ClientError;
+use serde::{Deserialize, Serialize};
 use std::env;
-use std::path::PathBuf;
-use zen_agent_core::{load_client_profile_config, LocalProfileLayout};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const PROFILE_DIR_NAME: &str = ".zen-agent";
+const STATE_DB_NAME: &str = "state.sqlite3";
+const SERVICE_CONFIG_NAME: &str = "service.json";
+const CLIENT_CONFIG_NAME: &str = "client.json";
 
 pub const DEFAULT_SERVICE_ENDPOINT: &str = "http://127.0.0.1:50051";
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalProfileLayout {
+    pub profile_dir: PathBuf,
+    pub state_db_path: PathBuf,
+    pub service_config_path: PathBuf,
+    pub client_config_path: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientProfileConfig {
+    pub service_endpoint: String,
+}
+
+impl LocalProfileLayout {
+    pub fn workspace_local(root: impl AsRef<Path>) -> Self {
+        let profile_dir = root.as_ref().join(PROFILE_DIR_NAME);
+        Self::from_profile_dir(profile_dir)
+    }
+
+    pub fn from_profile_dir(profile_dir: impl AsRef<Path>) -> Self {
+        let profile_dir = profile_dir.as_ref().to_path_buf();
+        Self {
+            state_db_path: profile_dir.join(STATE_DB_NAME),
+            service_config_path: profile_dir.join(SERVICE_CONFIG_NAME),
+            client_config_path: profile_dir.join(CLIENT_CONFIG_NAME),
+            profile_dir,
+        }
+    }
+
+    pub fn database_url(&self) -> String {
+        let normalized = self.state_db_path.to_string_lossy().replace('\\', "/");
+        format!("sqlite://{normalized}")
+    }
+
+    pub fn skills_dir(&self) -> PathBuf {
+        self.profile_dir.join("skills")
+    }
+}
+
+pub fn load_client_profile_config(path: &Path) -> anyhow::Result<Option<ClientProfileConfig>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+
+    let raw = fs::read_to_string(path)?;
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+
+    Ok(Some(serde_json::from_str(&raw)?))
+}
+
 pub fn default_profile_dir() -> PathBuf {
-    PathBuf::from(".zen-agent")
+    PathBuf::from(PROFILE_DIR_NAME)
 }
 
 pub fn resolve_service_endpoint(
@@ -47,4 +105,134 @@ pub fn service_endpoint_with_profile(
     explicit_profile_dir: Option<PathBuf>,
 ) -> Result<String, ClientError> {
     resolve_service_endpoint(explicit, explicit_profile_dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::Path;
+
+    #[test]
+    fn resolve_service_endpoint_handles_missing_whitespace_valid_and_invalid_client_config() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let profile_dir = temp.path().join(".zen-agent");
+        fs::create_dir_all(&profile_dir).expect("create profile dir");
+        let client_config_path = profile_dir.join("client.json");
+
+        // 1. Missing client.json falls back to DEFAULT_SERVICE_ENDPOINT
+        let missing_endpoint =
+            resolve_service_endpoint(None, Some(profile_dir.clone())).expect("missing config ok");
+        assert_eq!(missing_endpoint, DEFAULT_SERVICE_ENDPOINT);
+
+        // 2. Empty / whitespace-only client.json falls back to DEFAULT_SERVICE_ENDPOINT
+        fs::write(&client_config_path, "   \n\t  ").expect("write whitespace config");
+        let empty_endpoint =
+            resolve_service_endpoint(None, Some(profile_dir.clone())).expect("empty config ok");
+        assert_eq!(empty_endpoint, DEFAULT_SERVICE_ENDPOINT);
+
+        // 3. Valid client.json resolves configured service_endpoint
+        fs::write(
+            &client_config_path,
+            r#"{"service_endpoint":"http://127.0.0.1:61234"}"#,
+        )
+        .expect("write valid config");
+        let configured_endpoint =
+            resolve_service_endpoint(None, Some(profile_dir.clone())).expect("valid config ok");
+        assert_eq!(configured_endpoint, "http://127.0.0.1:61234");
+
+        // 4. Invalid JSON or missing service_endpoint fails closed with ClientError::InvalidEndpoint
+        fs::write(&client_config_path, "{invalid json").expect("write invalid json");
+        let invalid_err = resolve_service_endpoint(None, Some(profile_dir.clone()))
+            .expect_err("invalid json must fail");
+        assert!(matches!(invalid_err, ClientError::InvalidEndpoint { .. }));
+
+        fs::write(&client_config_path, r#"{"unexpected":"field"}"#)
+            .expect("write missing service_endpoint json");
+        let missing_field_err = resolve_service_endpoint(None, Some(profile_dir))
+            .expect_err("missing service_endpoint field must fail");
+        assert!(matches!(
+            missing_field_err,
+            ClientError::InvalidEndpoint { .. }
+        ));
+    }
+
+    #[test]
+    fn local_profile_layout_and_loader_preserve_client_json_contract() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let layout = LocalProfileLayout::workspace_local(temp.path());
+        assert_eq!(layout.profile_dir, temp.path().join(".zen-agent"));
+        assert_eq!(
+            layout.state_db_path,
+            temp.path().join(".zen-agent").join("state.sqlite3")
+        );
+        assert_eq!(
+            layout.service_config_path,
+            temp.path().join(".zen-agent").join("service.json")
+        );
+        assert_eq!(
+            layout.client_config_path,
+            temp.path().join(".zen-agent").join("client.json")
+        );
+        assert_eq!(
+            layout.skills_dir(),
+            temp.path().join(".zen-agent").join("skills")
+        );
+        assert!(layout.database_url().starts_with("sqlite://"));
+        assert!(layout.database_url().ends_with("/.zen-agent/state.sqlite3"));
+
+        assert_eq!(
+            load_client_profile_config(&layout.client_config_path).expect("missing file ok"),
+            None
+        );
+        fs::create_dir_all(&layout.profile_dir).expect("create profile dir");
+        fs::write(&layout.client_config_path, " \n ").expect("write whitespace");
+        assert_eq!(
+            load_client_profile_config(&layout.client_config_path).expect("whitespace file ok"),
+            None
+        );
+        fs::write(
+            &layout.client_config_path,
+            r#"{"service_endpoint":"http://127.0.0.1:50099"}"#,
+        )
+        .expect("write client.json");
+        assert_eq!(
+            load_client_profile_config(&layout.client_config_path).expect("valid file ok"),
+            Some(ClientProfileConfig {
+                service_endpoint: "http://127.0.0.1:50099".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn client_and_cli_doctor_normal_dependencies_do_not_pull_zen_agent_core() {
+        let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let workspace_root = crate_root.join("../..");
+
+        let client_manifest =
+            fs::read_to_string(crate_root.join("Cargo.toml")).expect("read client Cargo.toml");
+        assert!(
+            !client_manifest.contains("zen-agent-core"),
+            "zen-agent-client Cargo.toml must not depend on zen-agent-core"
+        );
+
+        let cli_manifest =
+            fs::read_to_string(workspace_root.join("bins/zen-agent-cli/Cargo.toml"))
+                .expect("read cli Cargo.toml");
+        let (cli_normal_deps, _) = cli_manifest
+            .split_once("[dev-dependencies]")
+            .expect("cli Cargo.toml must separate dev-dependencies");
+        assert!(
+            !cli_normal_deps.contains("zen-agent-core"),
+            "zen-agent-cli normal [dependencies] must not depend on zen-agent-core"
+        );
+
+        let doctor_source =
+            fs::read_to_string(workspace_root.join("bins/zen-agent-cli/src/doctor.rs"))
+                .expect("read cli doctor.rs");
+        assert!(
+            !doctor_source.contains("zen_agent_core"),
+            "zen-agent-cli doctor.rs must not import zen_agent_core directly"
+        );
+    }
 }
