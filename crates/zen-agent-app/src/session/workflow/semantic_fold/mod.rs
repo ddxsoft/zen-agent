@@ -10,7 +10,7 @@ mod test_support;
 
 pub use assemble::{assemble_semantic_candidate, SemanticCandidateAssembly};
 pub use breaker::{
-    apply_semantic_breaker_observation, plan_semantic_breaker_attempt, SemanticBreakerAttemptPlan,
+    apply_semantic_breaker_observation, plan_semantic_breaker_attempt,
     SemanticBreakerObservation,
 };
 pub use coordinator::{

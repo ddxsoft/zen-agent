@@ -77,12 +77,6 @@ pub use session::workflow::frontier_commit::{
     FrontierCommitAttempt, FrontierCommitCoordinatorDecision, FrontierCommitCoordinatorEvidence,
     FrontierCommitCoordinatorInput, FrontierConflictRecomputeStep,
 };
-#[doc(hidden)]
-pub use session::workflow::frontier_store_breaker::{
-    apply_frontier_store_observation as apply_frontier_store_observation_for_test,
-    plan_frontier_store_attempt as plan_frontier_store_attempt_for_test, FrontierStoreAttemptPlan,
-    FrontierStoreObservation,
-};
 
 #[doc(hidden)]
 pub use crate::session::context_planning::candidate::{
@@ -761,12 +755,9 @@ pub use session::workflow::replay_projection::{
 pub use session::workflow::replay_window_loader::StoreReplayWindowLoader;
 #[doc(hidden)]
 pub use session::workflow::semantic_fold::{
-    apply_semantic_breaker_observation as apply_semantic_breaker_observation_for_test,
     extract_semantic_render_input as extract_semantic_render_input_for_test,
-    plan_semantic_breaker_attempt as plan_semantic_breaker_attempt_for_test,
     semantic_attempt_telemetry as semantic_attempt_telemetry_for_test,
     ChatModelSemanticRenderer, SemanticAttemptTelemetry,
-    SemanticBreakerAttemptPlan, SemanticBreakerObservation,
 };
 #[doc(hidden)]
 pub use session::workflow::semantic_fold::{

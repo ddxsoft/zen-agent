@@ -1,0 +1,108 @@
+{
+    "base_commit":  "872f7f4b",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-app/src/lib.rs",
+                        "sha256":  "b591fb8d30f3ca27b0d6c35184d18d1b5ec7f284be2705042e7ce8cd04e3509e"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier_store_breaker.rs",
+                        "sha256":  "8fd72487e8e1edc4e4c872293e0545c886b5f779489ef61cbea2379b4017b613"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/semantic_fold/breaker.rs",
+                        "sha256":  "c5b591091f9893805d319adce3fb2515487d08b563efe6c122d26742679b21ea"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/semantic_fold/mod.rs",
+                        "sha256":  "3a618b2f7fe4a75a8af9436f3b413577699b253f45dfeac1621acfeee093a819"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier_commit.rs",
+                        "sha256":  "d91012eec5dab48411a9d0eca7184d62edb7bab4d81f23dc865e39c7acd089e2"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/semantic_fold/coordinator.rs",
+                        "sha256":  "c96d0afcb8c64abf75d9408c1327ac7c7473f9192d3970684159a95efc0b3271"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/v0192_m5_semantic_fault_safety_smoke.rs",
+                        "sha256":  "d583f34172b68cd57197dfd983670931948e060afdd2d2b0931d643e460efdaa"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/support/v0192_m5_semantic.rs",
+                        "sha256":  "32d3c2511f4357fdb1be722b8c7d61cd90965e50ce81fbab3be26579d3a16016"
+                    }
+                ],
+    "artifacts":  [
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/breaker-private-consumers.json",
+                          "sha256":  "adb86e3b97627ed62de5122becf51b10b2c4a2166ceec2bc82b53748c015f3c4"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-breaker-store-private-red.log",
+                          "sha256":  "6d51c9989b3e47b2da5b0e4a436a6c3c253a360f92acdd667c78805f9abdd738"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-breaker-semantic-private-red.log",
+                          "sha256":  "616acf7e7362d88ee77f0f90012232c096b580501e7c6969f4dd9e31c6123317"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-breaker-store-private-green.log",
+                          "sha256":  "dd878eed0a303efd0b5619387d759a4bb89f4370ee36c07b3a54c01d87dfce2d"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-breaker-semantic-private-green.log",
+                          "sha256":  "0388705291e0545bf4497f8491d9db863c5ca8cb24b33853ed475cac18a65e21"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-breaker-isolation-component.log",
+                          "sha256":  "904d4720c56c1f1746964793aa4b37facaf52b572403cba3b5f16000dbc4b5d2"
+                      }
+                  ],
+    "removed_targets":  [
+                            {
+                                "path":  "crates/zen-agent-app/tests/frontier_store_breaker_smoke.rs",
+                                "baseline_git_blob":  "4a6e7db159697c02f39063c9e457f11810c22ea8"
+                            },
+                            {
+                                "path":  "crates/zen-agent-app/tests/v0192_m5_semantic_breaker_smoke.rs",
+                                "baseline_git_blob":  "1dca584daed3a98298b1d229eff4f6010a530660"
+                            }
+                        ],
+    "original_scenarios":  5,
+    "original_assertion_sites":  20,
+    "preserved_assertion_sites":  20,
+    "shared_fixture_functions":  1,
+    "removed_root_exports":  8,
+    "removed_function_alias_active_references":  0,
+    "tracked_non_doc_old_target_references":  0,
+    "internal_unused_return_type_reexport_removed":  true,
+    "underlying_return_types_and_observation_enums_preserved":  true,
+    "production_algorithms_and_coordinator_callers_unchanged":  true,
+    "mutations":  {
+                      "store_cooldown_zero_failed":  1,
+                      "semantic_identity_bypass_failed":  1,
+                      "each_exit_code":  101,
+                      "restored":  true
+                  },
+    "final_core":  {
+                       "store_units_passed":  3,
+                       "semantic_units_passed":  2,
+                       "isolation_component_passed":  1,
+                       "total_passed":  6,
+                       "failed":  0,
+                       "ignored":  0,
+                       "exit_code":  0
+                   },
+    "unchanged_prior_runtime_cases_repeated":  false,
+    "full_inventory_scan_repeated":  false,
+    "extra_runtime_validation_after_green":  false,
+    "full_regression":  false,
+    "real_provider_or_linux_team_qualification":  false,
+    "parent_m2_t1_complete":  false,
+    "implementation_complete":  false,
+    "release_ready":  false,
+    "review":  "author self-review;user forbids subagents",
+    "next":  "context planning pure test consumers and remaining T1 exit"
+}

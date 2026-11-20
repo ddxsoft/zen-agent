@@ -1,0 +1,46 @@
+{
+    "base_commit":  "872f7f4b",
+    "removed_root_function_aliases":  [
+                                          "apply_frontier_store_observation_for_test",
+                                          "plan_frontier_store_attempt_for_test",
+                                          "apply_semantic_breaker_observation_for_test",
+                                          "plan_semantic_breaker_attempt_for_test"
+                                      ],
+    "removed_root_type_exports":  [
+                                      "FrontierStoreAttemptPlan",
+                                      "FrontierStoreObservation",
+                                      "SemanticBreakerAttemptPlan",
+                                      "SemanticBreakerObservation"
+                                  ],
+    "removed_root_export_count":  8,
+    "removed_alias_active_references":  0,
+    "old_target_command_references":  0,
+    "internal_unused_reexport_removed":  "semantic_fold::SemanticBreakerAttemptPlan",
+    "underlying_return_types_and_observation_enums_preserved":  true,
+    "production_callers_unchanged":  [
+                                         "crates/zen-agent-app/src/session/workflow/frontier_commit.rs",
+                                         "crates/zen-agent-app/src/session/workflow/semantic_fold/coordinator.rs"
+                                     ],
+    "component_sources_unchanged":  [
+                                        "crates/zen-agent-app/tests/v0192_m5_semantic_fault_safety_smoke.rs",
+                                        "crates/zen-agent-app/tests/support/v0192_m5_semantic.rs"
+                                    ],
+    "source_reviews":  [
+                           {
+                               "family":  "store",
+                               "scenarios":  3,
+                               "assertion_sites":  12,
+                               "all_original_test_and_fixture_source_preserved_after_nested_format":  true,
+                               "production_prefix_unchanged":  true
+                           },
+                           {
+                               "family":  "semantic",
+                               "scenarios":  2,
+                               "assertion_sites":  8,
+                               "all_original_test_and_fixture_source_preserved_after_nested_format":  true,
+                               "production_prefix_unchanged":  true
+                           }
+                       ],
+    "root_and_module_scope_matches_expected":  true,
+    "full_inventory_rerun":  false
+}
