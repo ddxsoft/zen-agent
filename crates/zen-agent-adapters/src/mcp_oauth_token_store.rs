@@ -1,11 +1,15 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
+#[cfg(feature = "full")]
 use serde::Serialize;
+#[cfg(feature = "full")]
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
+#[cfg(feature = "full")]
 use zen_agent_domain::{McpOAuthTokenBinding, McpOAuthTokenMaterial};
+#[cfg(feature = "full")]
 use zen_agent_ports::{McpOAuthAccessToken, McpOAuthRefreshToken, McpOAuthTokenStorePort};
 
 const SERVICE: &str = "zen-agent.mcp-oauth.v1";
@@ -96,6 +100,7 @@ impl ProtectedSecretBackend for KeyringProtectedSecretBackend {
     }
 }
 
+#[cfg(feature = "full")]
 #[derive(Clone, Debug)]
 pub struct McpOAuthProtectedTokenStore<B = KeyringProtectedSecretBackend>
 where
@@ -104,6 +109,7 @@ where
     backend: B,
 }
 
+#[cfg(feature = "full")]
 impl McpOAuthProtectedTokenStore<KeyringProtectedSecretBackend> {
     pub fn production() -> Self {
         Self {
@@ -112,6 +118,7 @@ impl McpOAuthProtectedTokenStore<KeyringProtectedSecretBackend> {
     }
 }
 
+#[cfg(feature = "full")]
 impl<B> McpOAuthProtectedTokenStore<B>
 where
     B: ProtectedSecretBackend,
@@ -121,6 +128,7 @@ where
     }
 }
 
+#[cfg(feature = "full")]
 #[async_trait]
 impl<B> McpOAuthTokenStorePort for McpOAuthProtectedTokenStore<B>
 where
@@ -183,6 +191,7 @@ where
     }
 }
 
+#[cfg(feature = "full")]
 fn account_name(binding: &McpOAuthTokenBinding, slot: &str) -> Result<String> {
     let digest = binding_digest(binding)?;
     Ok(format!(
@@ -194,6 +203,7 @@ fn account_name(binding: &McpOAuthTokenBinding, slot: &str) -> Result<String> {
     ))
 }
 
+#[cfg(feature = "full")]
 fn binding_digest(binding: &McpOAuthTokenBinding) -> Result<String> {
     #[derive(Serialize)]
     struct StableBinding<'a> {
@@ -232,6 +242,26 @@ fn setup_needed_error(error: keyring::Error) -> anyhow::Error {
     anyhow!("credential.setup_needed: protected credential backend unavailable ({error})")
 }
 
+#[cfg(feature = "full")]
 fn redacted_setup_needed_error(_error: anyhow::Error) -> anyhow::Error {
     anyhow!("credential.setup_needed: protected credential backend unavailable")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyring_missing_and_setup_needed_mapping_matches_contract() {
+        assert_eq!(SERVICE, "zen-agent.mcp-oauth.v1");
+        assert!(is_missing_secret(&keyring::Error::NoEntry));
+        let unavailable = keyring::Error::NoStorageAccess(Box::new(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "keyring locked",
+        )));
+        assert!(!is_missing_secret(&unavailable));
+        assert!(setup_needed_error(unavailable)
+            .to_string()
+            .contains("credential.setup_needed"));
+    }
 }

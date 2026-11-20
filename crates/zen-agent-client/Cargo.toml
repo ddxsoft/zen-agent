@@ -6,8 +6,9 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+async-trait.workspace = true
+keyring.workspace = true
 reqwest = { workspace = true, features = ["stream"] }
-zen-agent-adapters = { path = "../zen-agent-adapters", default-features = false, features = ["protected-secrets"] }
 sha2.workspace = true
 tokio-util = { workspace = true, features = ["io"] }
 tower.workspace = true

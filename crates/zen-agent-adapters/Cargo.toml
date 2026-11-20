@@ -6,7 +6,7 @@ license.workspace = true
 
 [features]
 default = ["full"]
-protected-secrets = ["dep:anyhow", "dep:async-trait", "dep:keyring", "dep:serde", "dep:serde_json", "dep:sha2", "dep:zen-agent-domain", "dep:zen-agent-ports"]
+protected-secrets = ["dep:anyhow", "dep:async-trait", "dep:keyring"]
 local-embeddings = ["dep:ort", "dep:tokenizers", "dep:anyhow", "dep:serde", "dep:serde_json", "dep:sha2", "dep:async-trait", "dep:tokio", "dep:tokio-util", "dep:zen-agent-domain", "dep:zen-agent-ports"]
 web-test-fixture = ["full"]
 channels = [
@@ -42,7 +42,9 @@ full = [
   "dep:tokio",
   "dep:toml",
   "dep:zen-agent-core",
+  "dep:zen-agent-sandbox-protocol",
   "dep:zen-agent-sandbox-init",
+  "dep:windows-sys",
 ]
 
 [dependencies]
@@ -75,7 +77,7 @@ uuid = { workspace = true, optional = true }
 zen-agent-domain = { path = "../zen-agent-domain", optional = true }
 zen-agent-core = { path = "../zen-agent-core", optional = true }
 zen-agent-ports = { path = "../zen-agent-ports", optional = true }
-zen-agent-sandbox-protocol = { path = "../zen-agent-sandbox-protocol" }
+zen-agent-sandbox-protocol = { path = "../zen-agent-sandbox-protocol", optional = true }
 zen-agent-sandbox-init = { path = "../../bins/zen-agent-sandbox-init", optional = true }
 
 [dev-dependencies]
@@ -86,7 +88,7 @@ syn = { version = "2", features = ["full", "visit"] }
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = [
+windows-sys = { version = "0.61.2", optional = true, features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Authorization",

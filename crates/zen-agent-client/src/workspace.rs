@@ -1,9 +1,9 @@
 //! Minimal authenticated workspace transfers shared by command-line clients.
-use crate::{auth::TeamAuthClient, ClientError};
+use crate::auth::{KeyringProtectedSecretBackend, ProtectedSecretBackend, TeamAuthClient};
+use crate::ClientError;
 use reqwest::Method;
 use serde_json::Value;
 use std::path::Path;
-use zen_agent_adapters::{KeyringProtectedSecretBackend, ProtectedSecretBackend};
 
 const MAX_BYTES: u64 = 100 * 1024 * 1024;
 fn failure(code: &str) -> ClientError {

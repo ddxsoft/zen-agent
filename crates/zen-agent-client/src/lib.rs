@@ -34,6 +34,9 @@ pub mod util;
 pub mod workspace;
 
 pub use approval::*;
+pub use auth::{
+    InMemoryProtectedSecretBackend, KeyringProtectedSecretBackend, ProtectedSecretBackend,
+};
 pub use autonomy::*;
 pub use call::*;
 pub use channel::*;

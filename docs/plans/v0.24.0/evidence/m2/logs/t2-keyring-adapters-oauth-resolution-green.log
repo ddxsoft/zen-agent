@@ -1,0 +1,40 @@
+warning: function `prepare_repository_bundle_export` is never used
+   --> crates\zen-agent-adapters\src\bin\session_worker.rs:380:4
+    |
+380 | fn prepare_repository_bundle_export(repo: &Path, export: &Path, sha: &str) -> Result<()> {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `configure_repository_bundle_environment` is never used
+   --> crates\zen-agent-adapters\src\bin\session_worker.rs:393:4
+    |
+393 | fn configure_repository_bundle_environment(command: &mut tokio::process::Command) {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `repository_bundle_command` is never used
+   --> crates\zen-agent-adapters\src\bin\session_worker.rs:397:4
+    |
+397 | fn repository_bundle_command(export: &Path, temporary: &Path) -> tokio::process::Command {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `read_repository_bundle` is never used
+   --> crates\zen-agent-adapters\src\bin\session_worker.rs:407:4
+    |
+407 | fn read_repository_bundle(path: &Path) -> Result<Vec<u8>> {
+    |    ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `zen-agent-adapters` (bin "zen-agent-session-worker") generated 4 warnings
+    Finished `test` profile [unoptimized] target(s) in 0.79s
+     Running tests\mcp_oauth_credential_resolution_smoke.rs (target/v024-m1/win10-x64-rust1991/default\debug\deps\mcp_oauth_credential_resolution_smoke-bc2c868f7b0535a6.exe)
+
+running 6 tests
+test binding_change_disables_only_matching_server_credential ... ok
+test dynamic_pool_discovers_authorization_after_startup_and_blocks_revoke_before_http_send ... ok
+test generic_readiness_does_not_contact_oauth_token_backend ... ok
+test mcp_oauth_credential_errors_are_stable_and_redacted ... ok
+test mcp_oauth_credential_resolves_only_authorized_exact_binding ... ok
+test revoked_oauth_header_binding_is_rejected_even_if_protected_token_remains ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+

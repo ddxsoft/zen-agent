@@ -1,0 +1,99 @@
+{
+  "task": "M2-T2-Batch-B",
+  "date": "2026-11-21",
+  "base_commit": "57834af0",
+  "files": [
+    {
+      "path": "Cargo.lock",
+      "sha256": "f0f07d69b44a14347741841e82f0f6592f57390a6a107cf0ff2bd28e46520d55"
+    },
+    {
+      "path": "crates/zen-agent-client/Cargo.toml",
+      "sha256": "be7dbf45553a48b6ee3a22a045d6c65a2a20e9bd6e5ea8e529e9d9c2af2c4988"
+    },
+    {
+      "path": "crates/zen-agent-client/src/auth.rs",
+      "sha256": "ed77ab1bd87b80e164610fb7d37f9885202cf1619c70b7a476451c47ad07ad99"
+    },
+    {
+      "path": "crates/zen-agent-client/src/connect.rs",
+      "sha256": "b33fb4481ff7c62cac5857a69cecc8e1831a252a7658dc958362daddb75150e6"
+    },
+    {
+      "path": "crates/zen-agent-client/src/lib.rs",
+      "sha256": "6789c0eef83d4eb8fe696b47c695d795595644f1a35f7b9e7643e99f636d31cd"
+    },
+    {
+      "path": "crates/zen-agent-client/src/workspace.rs",
+      "sha256": "4f016d77d3201e3396c0e4693e9d62c3f9433ee7439ad3bf59ca2f74867f01d9"
+    },
+    {
+      "path": "crates/zen-agent-client/tests/team_auth_client.rs",
+      "sha256": "054fc3494457623dd863ea788ed5ae8791aca5b0f2096ab20a7bb3f2fa45130f"
+    },
+    {
+      "path": "crates/zen-agent-adapters/Cargo.toml",
+      "sha256": "448d8a958222fc5ffef1b6bddbf35cc7a747284461ed442247e79fa43bdf9ea2"
+    },
+    {
+      "path": "crates/zen-agent-adapters/src/lib.rs",
+      "sha256": "26c8c4c194d057c4c515ac6279ee2d7981a23804327b6f72686f15b154785aa0"
+    },
+    {
+      "path": "crates/zen-agent-adapters/src/mcp_oauth_token_store.rs",
+      "sha256": "4a870c5f4bc8ed1ec5f63b1879617c39321d3d3a65095d427296df3e6b340a3b"
+    },
+    {
+      "path": "bins/zen-agent-service/tests/workspace_files.rs",
+      "sha256": "1f30f6e4016397aec8a0e9611b90d2bb377bbef1070eea8ad21b4b2477209694"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/33-client-keyring-and-adapters-secrets-boundary.md",
+      "sha256": "e514942288e3ff8b2dfb64dfd4111309b5601185adda1c729344e1a025fc487f"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-after-zen-agent-client-normal.log",
+      "sha256": "effcfe06de3f510cb646ef8a8d6766dfed4b2468b21a360a47f0a2d68aac8e0e"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-after-zen-agent-client-all.log",
+      "sha256": "e79f9a536f325656df6681d15f4b07b51c508955430235066d970e5433979a4e"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-after-zen-agent-adapters-protected-secrets-normal.log",
+      "sha256": "a4981413398065ed393a11d0cb5047dabdbf8eb86698b55e9fce5d0205d07a39"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-after-zen-agent-adapters-channels-normal.log",
+      "sha256": "28cf875592e7eb0a5c2b1ae71c4ac4492daab09a8ae66e108eca02fb43e9377f"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-keyring-boundary-red.log",
+      "sha256": "5f363c2d9e8305c33bf2c352bfc84c09b098e53182eeedc34d5d7186a4d64633"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-keyring-client-auth-green.log",
+      "sha256": "fdd559a16a20d526e7c98bd695af9a2dffaced3869639af38210bf2674ca89e1"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-keyring-team-auth-client-green.log",
+      "sha256": "b62cbb74876a9d8228626db3e2923e2688236fa15de35d767c7d038b975e3699"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-keyring-adapters-secrets-lib-green.log",
+      "sha256": "0baa877783a014305570386ed8258e715e5e80c33ede5586d3d67cfa2f40405e"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-keyring-adapters-oauth-store-green.log",
+      "sha256": "f39847e1cfde749503017aa39c6a09aeb9df4b5f7b2ef75ea146ecb88a3f88a6"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-keyring-adapters-oauth-resolution-green.log",
+      "sha256": "74d2e2df26c67934ce3eb9ad02da1e25492e74fb9dd1e4aae4bbbe1c4d2de760"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-keyring-service-workspace-files-compile.log",
+      "sha256": "bbab18354d8a071443d38702cb724aa1b7f6163fc128af3c9d79cef1b30a6bc8"
+    }
+  ]
+}

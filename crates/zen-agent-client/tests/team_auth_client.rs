@@ -9,8 +9,7 @@ use tokio::net::TcpListener;
 use tokio_stream::{wrappers::TcpListenerStream, Stream};
 use tokio_util::sync::CancellationToken;
 use tonic::{transport::Server, Request, Response, Status};
-use zen_agent_adapters::InMemoryProtectedSecretBackend;
-use zen_agent_client::auth::TeamAuthClient;
+use zen_agent_client::auth::{InMemoryProtectedSecretBackend, TeamAuthClient};
 use zen_agent_proto::control::{
     session_control_server::{SessionControl, SessionControlServer},
     team_auth_control_server::{TeamAuthControl, TeamAuthControlServer},

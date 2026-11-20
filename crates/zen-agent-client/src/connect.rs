@@ -128,7 +128,7 @@ pub async fn connect_channel_with_policy(
     crate::auth::AuthenticatedChannel::new(
         raw,
         endpoint,
-        zen_agent_adapters::KeyringProtectedSecretBackend,
+        crate::auth::KeyringProtectedSecretBackend,
     )
 }
 pub async fn connect_channel(
@@ -146,7 +146,7 @@ pub fn connect_channel_lazy(
     crate::auth::AuthenticatedChannel::new(
         raw,
         endpoint,
-        zen_agent_adapters::KeyringProtectedSecretBackend,
+        crate::auth::KeyringProtectedSecretBackend,
     )
 }
 pub async fn connect_stream_channel(

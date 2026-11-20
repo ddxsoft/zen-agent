@@ -400,7 +400,7 @@ async fn workspace_http_is_authenticated_owned_and_versioned() -> Result<()> {
     );
     // Same API through a real socket and the shared streaming client, including create_new downloads.
     use sha2::{Digest, Sha256};
-    use zen_agent_adapters::{InMemoryProtectedSecretBackend, ProtectedSecretBackend};
+    use zen_agent_client::auth::{InMemoryProtectedSecretBackend, ProtectedSecretBackend};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     let endpoint = format!("http://{address}");

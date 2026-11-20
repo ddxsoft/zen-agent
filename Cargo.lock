@@ -6182,8 +6182,10 @@ name = "zen-agent-client"
 version = "0.20.0-alpha.1"
 dependencies = [
  "anyhow",
+ "async-trait",
  "futures",
  "http",
+ "keyring",
  "reqwest",
  "serde",
  "serde_json",
@@ -6196,7 +6198,6 @@ dependencies = [
  "tower 0.5.3",
  "tracing",
  "url",
- "zen-agent-adapters",
  "zen-agent-proto",
 ]
 

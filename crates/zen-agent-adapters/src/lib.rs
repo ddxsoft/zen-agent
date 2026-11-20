@@ -152,9 +152,10 @@ pub use mcp_oauth_http::{
 };
 #[cfg(feature = "protected-secrets")]
 pub use mcp_oauth_token_store::{
-    InMemoryProtectedSecretBackend, KeyringProtectedSecretBackend, McpOAuthProtectedTokenStore,
-    ProtectedSecretBackend,
+    InMemoryProtectedSecretBackend, KeyringProtectedSecretBackend, ProtectedSecretBackend,
 };
+#[cfg(feature = "full")]
+pub use mcp_oauth_token_store::McpOAuthProtectedTokenStore;
 #[cfg(feature = "full")]
 pub use mcp_pagination::CatalogPageBudget;
 #[cfg(feature = "full")]

@@ -1,0 +1,73 @@
+   Compiling futures-util v0.3.32
+   Compiling regex-automata v0.4.18
+   Compiling regex v1.12.3
+   Compiling tower v0.5.3
+   Compiling hyper-util v0.1.20
+   Compiling sqlx-core v0.8.6
+   Compiling futures-executor v0.3.32
+   Compiling windows-native-keyring-store v1.1.0
+   Compiling tower-http v0.6.11
+   Compiling sqlx-sqlite v0.8.6
+   Compiling hyper-rustls v0.27.9
+   Compiling fancy-regex v0.19.2
+   Compiling tokio-util v0.7.18
+   Compiling jsonschema v0.60.0
+   Compiling zen-agent-ports v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-ports)
+   Compiling reqwest v0.12.28
+   Compiling sqlx v0.8.6
+   Compiling keyring v4.1.2
+   Compiling zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+   Compiling matchers v0.2.0
+   Compiling nu-ansi-term v0.50.3
+   Compiling tracing-subscriber v0.3.23
+warning: function `prepare_repository_bundle_export` is never used
+   --> crates\zen-agent-adapters\src\bin\session_worker.rs:380:4
+    |
+380 | fn prepare_repository_bundle_export(repo: &Path, export: &Path, sha: &str) -> Result<()> {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `configure_repository_bundle_environment` is never used
+   --> crates\zen-agent-adapters\src\bin\session_worker.rs:393:4
+    |
+393 | fn configure_repository_bundle_environment(command: &mut tokio::process::Command) {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `repository_bundle_command` is never used
+   --> crates\zen-agent-adapters\src\bin\session_worker.rs:397:4
+    |
+397 | fn repository_bundle_command(export: &Path, temporary: &Path) -> tokio::process::Command {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `read_repository_bundle` is never used
+   --> crates\zen-agent-adapters\src\bin\session_worker.rs:407:4
+    |
+407 | fn read_repository_bundle(path: &Path) -> Result<Vec<u8>> {
+    |    ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `zen-agent-adapters` (bin "zen-agent-session-worker") generated 4 warnings
+    Finished `test` profile [unoptimized] target(s) in 1m 22s
+     Running tests\mcp_oauth_token_store_smoke.rs (target/v024-m1/win10-x64-rust1991/default\debug\deps\mcp_oauth_token_store_smoke-34f4a0885945f76d.exe)
+
+running 4 tests
+test native_keyring_survives_store_reconstruction ... ignored, writes only a uniquely named test credential to the native OS keyring
+test protected_token_store_round_trips_exact_binding_replaces_and_deletes ... ok
+test unavailable_backend_leaves_no_sqlite_authorization_or_token_trace ... FAILED
+test unavailable_protected_backend_fails_closed_without_secret_text ... ok
+
+failures:
+
+---- unavailable_backend_leaves_no_sqlite_authorization_or_token_trace stdout ----
+
+thread 'unavailable_backend_leaves_no_sqlite_authorization_or_token_trace' (11076) panicked at crates\zen-agent-adapters\tests\mcp_oauth_token_store_smoke.rs:179:5:
+assertion failed: !table_names.iter().any(|name| name.contains("token"))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    unavailable_backend_leaves_no_sqlite_authorization_or_token_trace
+
+test result: FAILED. 2 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+error: test failed, to rerun pass `-p zen-agent-adapters --test mcp_oauth_token_store_smoke`

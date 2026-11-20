@@ -1,0 +1,40 @@
+   Compiling windows-sys v0.61.2
+   Compiling socket2 v0.6.4
+   Compiling mio v1.2.1
+   Compiling tokio v1.52.3
+   Compiling tokio-util v0.7.18
+   Compiling serde_core v1.0.228
+   Compiling h2 v0.4.14
+   Compiling hyper v1.10.1
+   Compiling hyper-util v0.1.20
+   Compiling serde v1.0.228
+   Compiling tower v0.5.3
+   Compiling tokio-rustls v0.26.4
+   Compiling schannel v0.1.30
+   Compiling axum v0.7.9
+   Compiling rustls-native-certs v0.8.4
+   Compiling tower v0.4.13
+   Compiling hyper-timeout v0.5.2
+   Compiling tokio-stream v0.1.18
+   Compiling serde_urlencoded v0.7.1
+   Compiling windows-native-keyring-store v1.1.0
+   Compiling tower-http v0.6.11
+   Compiling tonic v0.12.3
+   Compiling hyper-rustls v0.27.9
+   Compiling serde_json v1.0.150
+   Compiling zen-agent-proto v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-proto)
+   Compiling reqwest v0.12.28
+   Compiling keyring v4.1.2
+   Compiling tempfile v3.27.0
+   Compiling zen-agent-client v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-client)
+    Finished `test` profile [unoptimized] target(s) in 53.88s
+     Running unittests src\lib.rs (target/v024-m1/win10-x64-rust1991/default\debug\deps\zen_agent_client-8b08e57eddcd22c0.exe)
+
+running 4 tests
+test auth::tests::client_and_adapters_secrets_boundary_contracts ... ok
+test auth::tests::keyring_error_mapping_preserves_missing_entry_and_setup_needed_contract ... ok
+test auth::tests::team_auth_handles_missing_and_invalid_stored_credentials_without_secret_leak ... ok
+test auth::tests::unavailable_backend_fails_closed_for_http_token_logout_and_channel ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 45 filtered out; finished in 0.00s
+
