@@ -1,0 +1,150 @@
+{
+    "base_commit":  "ad5e0a60",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-app/src/lib.rs",
+                        "sha256":  "85cacafe04f63de1023b047e79d805bdfc6c6eb7913e3607565373473cd8d0f1"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/semantic_fold/mod.rs",
+                        "sha256":  "32481d8c0c87430a388ae3c28eceeb3326c45c2bba9f22a6e3bc7e564fe97cf4"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/semantic_fold/extract.rs",
+                        "sha256":  "c530dd9a9e5f6cd361d66e8c35e2ddaeba65733fbbb88a45d3226a222c813288"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/semantic_fold/preflight.rs",
+                        "sha256":  "d12283bf0be0438eaeca25940aa4f8e4a7b33767daee0c8d58bce71ce59c7981"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/semantic_fold/render.rs",
+                        "sha256":  "640f5ba8afc73037278fe4f0813bd67edfc9b27c26b5739ecf35e1ec62ad81c8"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/semantic_fold/test_support.rs",
+                        "sha256":  "c7414d103e72a25978df59bbab409189248f60b4d961280b12ee95483918d289"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/semantic_fold/coordinator.rs",
+                        "sha256":  "c96d0afcb8c64abf75d9408c1327ac7c7473f9192d3970684159a95efc0b3271"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/v0192_m5_semantic_renderer_smoke.rs",
+                        "sha256":  "aeef6724bfe559e88808b3f5f172f6d1b8b08c8818b9b60e8e37e45f3d8ed17e"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/v0192_m5_semantic_fault_safety_smoke.rs",
+                        "sha256":  "d583f34172b68cd57197dfd983670931948e060afdd2d2b0931d643e460efdaa"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/v024_frontier_fact_retention_smoke.rs",
+                        "sha256":  "87c773e605e89b7aa398097976f7ab683657139f68007b29f5928cef6b8a3e82"
+                    },
+                    {
+                        "path":  "scripts/v0192-m6-qualification-common.ps1",
+                        "sha256":  "7a34279a4287f2c2289a08af6e22f80894b3a94cac9db06339b8c7ad1940873d"
+                    },
+                    {
+                        "path":  "scripts/fixtures/v0192-m6-qualification-inputs.json",
+                        "sha256":  "d6f3c7ecf886397d84c61e38e8ff4343d0f9936ede4829569574cd0f36c43aff"
+                    },
+                    {
+                        "path":  "scripts/test-v0.19.2-m6-qualification-negative.ps1",
+                        "sha256":  "dd98aeca8348e6fe9518c835d8187fedc58fd317e9504b346eec04b16b475205"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-semantic-preflight-private-red.log",
+                     "sha256":  "c1b365e7bd55fe67d5c66103d51b1c067a1227f6514fe3086fde3a39f18915c7"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-semantic-preflight-private-green.log",
+                     "sha256":  "700e452f94a08ab77a5770656e9733bc829d779b10212d3afd54d66bd0c223e0"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-semantic-preflight-private-renderer.log",
+                     "sha256":  "dc57618f910e0140a1dc59d9c5d8fb8c1035ede665e987e6bc1ede8e0c6a213e"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-semantic-preflight-private-no-dispatch.log",
+                     "sha256":  "7cd0ca2dc0a2273bada04f4e8458ffa7f15bd2acd40134dba4210517ce9210fb"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-semantic-preflight-private-inventory.log",
+                     "sha256":  "04454a1c813966257031a6de3b786ca9e90d1bcabbbed697348fb0aaa7bab10c"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-semantic-preflight-private-inventory-retry.log",
+                     "sha256":  "a9d85fa4a574074bae79ee3f9f2e154f73dc889431f53b27707bb9a83d7f1ae5"
+                 }
+             ],
+    "original_scenarios":  [
+                               "extractor_classifies_sorts_and_bounds_selected_facts",
+                               "any_unsafe_selected_seed_denies_the_complete_input",
+                               "canonical_typed_runtime_projection_is_shareable_but_untrusted_json_is_not",
+                               "preflight_builds_two_message_tools_empty_guarded_request",
+                               "preflight_and_dispatch_binding_fail_closed_before_call",
+                               "runtime_mismatch_and_route_budget_deny_preflight",
+                               "duplicate_resolution_and_utf8_truncation_are_deterministic"
+                           ],
+    "original_assertion_sites":  26,
+    "preserved_original_assertion_sites":  26,
+    "added_real_renderer_assertion_sites":  2,
+    "shared_fixture_inputs_unchanged":  true,
+    "ownership":  {
+                      "extract":  4,
+                      "render":  1,
+                      "preflight":  2
+                  },
+    "duplicate_validator_production_consumers":  0,
+    "removed_exports":  [
+                            "classify_semantic_seed_for_test",
+                            "prepare_semantic_request_for_test",
+                            "validate_semantic_dispatch_binding_for_test",
+                            "PreparedSemanticRequest"
+                        ],
+    "retained_export":  "extract_semantic_render_input_for_test",
+    "retained_consumers":  [
+                               "v024_frontier_fact_retention_smoke",
+                               "v0192_m5_semantic_fault_safety_smoke"
+                           ],
+    "actual_renderer_unchanged":  true,
+    "extractor_unchanged":  true,
+    "preflight_removals":  [
+                               "unused duplicate validator",
+                               "unused ModelAttemptContext import"
+                           ],
+    "prepared_route_field_retained_for_later_domain_audit":  true,
+    "mutation":  {
+                     "passed":  5,
+                     "real_model_calls_when_guard_bypassed":  1,
+                     "restored":  true,
+                     "failed":  2,
+                     "exit_code":  101
+                 },
+    "final_core":  {
+                       "exit_code":  0,
+                       "rust_total_passed":  9,
+                       "failed":  0,
+                       "units_passed":  7,
+                       "renderer_positive_passed":  1,
+                       "coordinator_no_dispatch_passed":  1
+                   },
+    "inventory_contract":  {
+                               "new_command":  "cargo test -j 1 -p zen-agent-app --lib session::workflow::semantic_fold::",
+                               "obsolete_target_in_negative_fixture_only":  true,
+                               "status":  "PASS",
+                               "full_qualification_run":  false,
+                               "retry_exit_code":  0,
+                               "initial_invocation":  "TOOL_ERROR;pwsh not started;diagnostic record reconstructed from tool result;no subprocess exit code",
+                               "gate_id":  "g1.23",
+                               "other_inventory_values_unchanged":  true
+                           },
+    "post_unit_change":  "unused import only;final integration compiled final source",
+    "full_regression":  false,
+    "live_model_rerun":  false,
+    "parent_m2_t1_complete":  false,
+    "review":  "author self-review;user forbids subagents"
+}

@@ -166,3 +166,131 @@ fn telemetry_without_cost(
         cost_currency: None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::preflight::{prepare_semantic_request, PreparedSemanticRequest};
+    use super::super::test_support::{facts, route, runtime};
+    use super::ChatModelSemanticRenderer;
+    use async_trait::async_trait;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    use zen_agent_domain::{
+        ChatCompletionRequest, ChatCompletionResult, SemanticFoldFallbackReason,
+        SemanticFoldPolicy, SemanticRouteAllowlistEntry, SourceSequenceRange,
+    };
+    use zen_agent_ports::{
+        ChatModelPort, ModelAttemptContext, ModelRouteDescriptor, SemanticRendererPort,
+    };
+
+    struct DeniedBindingModel {
+        calls: AtomicUsize,
+        route: ModelRouteDescriptor,
+    }
+
+    #[async_trait]
+    impl ChatModelPort for DeniedBindingModel {
+        async fn complete(
+            &self,
+            _request: ChatCompletionRequest,
+        ) -> anyhow::Result<ChatCompletionResult> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            anyhow::bail!("unexpected semantic provider dispatch")
+        }
+
+        fn primary_route(&self) -> ModelRouteDescriptor {
+            self.route.clone()
+        }
+    }
+
+    async fn assert_render_binding(
+        prepared: &PreparedSemanticRequest,
+        renderer_route: &ModelRouteDescriptor,
+        attempt: &ModelAttemptContext,
+    ) -> Result<(), SemanticFoldFallbackReason> {
+        let model = Arc::new(DeniedBindingModel {
+            calls: AtomicUsize::new(0),
+            route: renderer_route.clone(),
+        });
+        let renderer = ChatModelSemanticRenderer::new(model.clone());
+        let result = renderer
+            .render(prepared.request.clone(), &prepared.route_identity, attempt)
+            .await;
+        assert_eq!(
+            model.calls.load(Ordering::SeqCst),
+            0,
+            "binding drift must never invoke the model"
+        );
+        let error = result.expect_err("binding drift must reject at the real renderer");
+        assert_eq!(
+            error.to_string(),
+            "route_drift",
+            "unrelated provider errors do not count as binding rejection"
+        );
+        Err(SemanticFoldFallbackReason::RouteDrift)
+    }
+
+    #[tokio::test]
+    async fn preflight_and_dispatch_binding_fail_closed_before_call() {
+        let workspaces = vec!["workspace-a".to_owned()];
+        let routes = vec![SemanticRouteAllowlistEntry {
+            route_id: "primary".into(),
+            provider_id: "provider-a".into(),
+            model_id: "model-a".into(),
+            data_processing_policy_id: "policy-a".into(),
+            data_processing_policy_revision: 1,
+        }];
+        let mut missing_max = route();
+        missing_max.max_context_units = None;
+        assert_eq!(
+            prepare_semantic_request(
+                runtime(&workspaces, &routes),
+                missing_max,
+                SourceSequenceRange::new(1, 2).unwrap(),
+                &facts(),
+                &SemanticFoldPolicy::v0192_canary(),
+            )
+            .unwrap_err(),
+            SemanticFoldFallbackReason::FinalGuardBlocked
+        );
+
+        let prepared = prepare_semantic_request(
+            runtime(&workspaces, &routes),
+            route(),
+            SourceSequenceRange::new(1, 2).unwrap(),
+            &facts(),
+            &SemanticFoldPolicy::v0192_canary(),
+        )
+        .unwrap();
+        let mut drifted = route();
+        drifted.model = "model-b".into();
+        let drifted_attempt = ModelAttemptContext::for_route("turn", "call", 1, 1, None, &drifted);
+        assert_eq!(
+            assert_render_binding(&prepared, &drifted, &drifted_attempt).await,
+            Err(SemanticFoldFallbackReason::RouteDrift)
+        );
+        let fallback_attempt =
+            ModelAttemptContext::for_route("turn", "call", 1, 1, Some(0), &route());
+        assert_eq!(
+            assert_render_binding(&prepared, &route(), &fallback_attempt).await,
+            Err(SemanticFoldFallbackReason::RouteDrift)
+        );
+
+        let mut tools_tampered = prepared.clone();
+        tools_tampered
+            .request
+            .tools
+            .push(zen_agent_domain::ToolSpec::native(
+                "forbidden",
+                "must remain empty",
+                zen_agent_domain::ToolInputSchema::object(vec![]),
+            ));
+        let primary_attempt = ModelAttemptContext::for_route("turn", "call", 1, 1, None, &route());
+        assert_eq!(
+            assert_render_binding(&tools_tampered, &route(), &primary_attempt,).await,
+            Err(SemanticFoldFallbackReason::RouteDrift)
+        );
+    }
+}

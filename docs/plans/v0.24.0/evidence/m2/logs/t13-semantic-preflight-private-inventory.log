@@ -1,0 +1,5 @@
+TOOL_ERROR diagnostic record reconstructed from the tool result.
+The attempted pwsh process did not start; native stdout redirection left this file empty.
+pwsh.exe 无法运行: The file cannot be accessed by the system.
+No subprocess exit code was produced. The outer shell reported 0 because LASTEXITCODE was null; this is not a passing qualification result.
+The same InventoryContract invocation was retried with the sandbox escalation and produced exit 0 and status=PASS; see the inventory-retry log.

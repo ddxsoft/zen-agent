@@ -781,13 +781,10 @@ pub use session::workflow::replay_window_loader::StoreReplayWindowLoader;
 #[doc(hidden)]
 pub use session::workflow::semantic_fold::{
     apply_semantic_breaker_observation as apply_semantic_breaker_observation_for_test,
-    classify_semantic_seed as classify_semantic_seed_for_test,
     extract_semantic_render_input as extract_semantic_render_input_for_test,
     plan_semantic_breaker_attempt as plan_semantic_breaker_attempt_for_test,
-    prepare_semantic_request as prepare_semantic_request_for_test,
     semantic_attempt_telemetry as semantic_attempt_telemetry_for_test,
-    validate_semantic_dispatch_binding as validate_semantic_dispatch_binding_for_test,
-    ChatModelSemanticRenderer, PreparedSemanticRequest, SemanticAttemptTelemetry,
+    ChatModelSemanticRenderer, SemanticAttemptTelemetry,
     SemanticBreakerAttemptPlan, SemanticBreakerObservation,
 };
 #[doc(hidden)]

@@ -155,6 +155,11 @@ try {
         $candidate.focused_commands[1].id = $candidate.focused_commands[0].id
         $null = Test-V0192M6QualificationInventory -Inventory $candidate
     }
+    Expect-Rejection 'removed-semantic-preflight-target' {
+        $candidate = Copy-Inventory $inventory
+        ($candidate.focused_commands | Where-Object { $_.id -eq 'g1.23' }).command = 'cargo test -j 1 -p zen-agent-app --test v0192_m5_semantic_preflight_smoke'
+        $null = Test-V0192M6QualificationInventory -Inventory $candidate
+    }
     Expect-Rejection 'unordered-gate' {
         $candidate = Copy-Inventory $inventory
         $candidate.focused_commands[0].id = 'g1.99'

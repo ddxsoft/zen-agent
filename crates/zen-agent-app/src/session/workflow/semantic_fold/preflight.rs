@@ -10,7 +10,7 @@ use zen_agent_domain::{
     SemanticFoldRuntimeMode, SemanticOutboundEvidence, SemanticPolicyDecision, SemanticRenderInput,
     SemanticRouteIdentity, SourceSequenceRange,
 };
-use zen_agent_ports::{ModelAttemptContext, ModelRouteDescriptor};
+use zen_agent_ports::ModelRouteDescriptor;
 
 const SEMANTIC_SYSTEM_CONTRACT: &str = "Output only one outer JSON object with exactly schema_revision and summary. The summary value MUST be one plain-text JSON string. For every stable_key in the input, preserve its corresponding fact or reference and include the exact marker [fact:<stable_key>] in summary. Start summary with the first input marker and include every remaining marker in the same string. Never put { or } inside summary and never make summary an object or array. Correct: {\"schema_revision\":1,\"summary\":\"[fact:example.key] plain-text fact or reference\"}. Wrong: {\"schema_revision\":1,\"summary\":{\"example.key\":\"fact\"}}. Replace example.key with every input stable_key. Do not call tools.";
 
@@ -129,27 +129,95 @@ pub fn prepare_semantic_request(
     })
 }
 
-pub fn validate_semantic_dispatch_binding(
-    prepared: &PreparedSemanticRequest,
-    renderer_route: &ModelRouteDescriptor,
-    attempt: &ModelAttemptContext,
-) -> Result<(), SemanticFoldFallbackReason> {
-    let identity = &prepared.route_identity;
-    let exact = attempt.fallback_route_index.is_none()
-        && prepared.request.tools.is_empty()
-        && prepared.route == *renderer_route
-        && identity.route_id == renderer_route.route_id
-        && identity.provider_id == renderer_route.provider
-        && identity.model_id == renderer_route.model
-        && attempt.route == *renderer_route
-        && attempt.route.route_id == identity.route_id
-        && attempt.route.provider == identity.provider_id
-        && attempt.route.model == identity.model_id
-        && identity.data_processing_policy_revision == 1
-        && !identity.data_processing_policy_id.trim().is_empty();
-    if exact {
-        Ok(())
-    } else {
-        Err(SemanticFoldFallbackReason::RouteDrift)
+#[cfg(test)]
+mod tests {
+    use super::super::test_support::{facts, route, runtime};
+    use super::prepare_semantic_request;
+    use zen_agent_domain::{
+        SemanticFoldFallbackReason, SemanticFoldPolicy, SemanticRouteAllowlistEntry,
+        SourceSequenceRange,
+    };
+
+    #[test]
+    fn preflight_builds_two_message_tools_empty_guarded_request() {
+        let workspaces = vec!["workspace-a".to_owned()];
+        let routes = vec![SemanticRouteAllowlistEntry {
+            route_id: "primary".into(),
+            provider_id: "provider-a".into(),
+            model_id: "model-a".into(),
+            data_processing_policy_id: "policy-a".into(),
+            data_processing_policy_revision: 1,
+        }];
+        let prepared = prepare_semantic_request(
+            runtime(&workspaces, &routes),
+            route(),
+            SourceSequenceRange::new(1, 2).unwrap(),
+            &facts(),
+            &SemanticFoldPolicy::v0192_canary(),
+        )
+        .unwrap();
+        assert_eq!(prepared.request.messages.len(), 2);
+        assert!(prepared.request.tools.is_empty());
+        assert!(prepared.estimated_input_units > 0);
+        assert_eq!(prepared.route_identity.route_id, "primary");
+        let system = &prepared.request.messages[0].content;
+        assert!(system.contains("For every stable_key in the input"));
+        assert!(system.contains("exact marker [fact:<stable_key>]"));
+        assert!(system.contains("summary value MUST be one plain-text JSON string"));
+        assert!(system.contains("Never put { or } inside summary"));
+        assert!(system.contains(
+            r#"Correct: {"schema_revision":1,"summary":"[fact:example.key] plain-text fact or reference"}. Wrong: {"schema_revision":1,"summary":{"example.key":"fact"}}."#
+        ));
+    }
+
+    #[test]
+    fn runtime_mismatch_and_route_budget_deny_preflight() {
+        let workspaces = vec!["workspace-a".to_owned()];
+        let routes = vec![SemanticRouteAllowlistEntry {
+            route_id: "primary".into(),
+            provider_id: "provider-a".into(),
+            model_id: "model-a".into(),
+            data_processing_policy_id: "policy-a".into(),
+            data_processing_policy_revision: 1,
+        }];
+        let mut wrong_workspace = runtime(&workspaces, &routes);
+        wrong_workspace.workspace_id = "workspace-b";
+        assert_eq!(
+            prepare_semantic_request(
+                wrong_workspace,
+                route(),
+                SourceSequenceRange::new(1, 2).unwrap(),
+                &facts(),
+                &SemanticFoldPolicy::v0192_canary(),
+            )
+            .unwrap_err(),
+            SemanticFoldFallbackReason::WorkspaceNotAllowlisted
+        );
+        let mut wrong_policy = runtime(&workspaces, &routes);
+        wrong_policy.policy_id = Some("policy-b");
+        assert_eq!(
+            prepare_semantic_request(
+                wrong_policy,
+                route(),
+                SourceSequenceRange::new(1, 2).unwrap(),
+                &facts(),
+                &SemanticFoldPolicy::v0192_canary(),
+            )
+            .unwrap_err(),
+            SemanticFoldFallbackReason::PolicyMismatch
+        );
+        let mut tiny = route();
+        tiny.max_context_units = Some(640);
+        assert_eq!(
+            prepare_semantic_request(
+                runtime(&workspaces, &routes),
+                tiny,
+                SourceSequenceRange::new(1, 2).unwrap(),
+                &facts(),
+                &SemanticFoldPolicy::v0192_canary(),
+            )
+            .unwrap_err(),
+            SemanticFoldFallbackReason::FinalGuardBlocked
+        );
     }
 }

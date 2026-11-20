@@ -42,7 +42,7 @@ $script:V0192M6FocusedCommands = @(
     'cargo test -p zen-agent-domain --test v0192_m5_semantic_breaker_contract',
     'cargo test -p zen-agent-core --test v0192_m5_semantic_fold_profile_smoke',
     'cargo test -p zen-agent-app --test v0192_m5_semantic_config_smoke',
-    'cargo test -p zen-agent-app --test v0192_m5_semantic_preflight_smoke',
+    'cargo test -p zen-agent-app --lib session::workflow::semantic_fold::',
     'cargo test -p zen-agent-app --test v0192_m5_semantic_runtime_smoke',
     'cargo test -p zen-agent-app --test v0192_m5_semantic_assembler_smoke',
     'cargo test -p zen-agent-app --test v0192_m5_semantic_evidence_smoke',

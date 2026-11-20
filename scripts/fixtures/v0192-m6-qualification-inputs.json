@@ -30,7 +30,7 @@
     { "id": "g1.20", "command": "cargo test -j 1 -p zen-agent-domain --test v0192_m5_semantic_breaker_contract" },
     { "id": "g1.21", "command": "cargo test -j 1 -p zen-agent-core --test v0192_m5_semantic_fold_profile_smoke" },
     { "id": "g1.22", "command": "cargo test -j 1 -p zen-agent-app --test v0192_m5_semantic_config_smoke" },
-    { "id": "g1.23", "command": "cargo test -j 1 -p zen-agent-app --test v0192_m5_semantic_preflight_smoke" },
+    { "id": "g1.23", "command": "cargo test -j 1 -p zen-agent-app --lib session::workflow::semantic_fold::" },
     { "id": "g1.24", "command": "cargo test -j 1 -p zen-agent-app --test v0192_m5_semantic_runtime_smoke" },
     { "id": "g1.25", "command": "cargo test -j 1 -p zen-agent-app --test v0192_m5_semantic_assembler_smoke" },
     { "id": "g1.26", "command": "cargo test -j 1 -p zen-agent-app --test v0192_m5_semantic_fault_safety_smoke" },

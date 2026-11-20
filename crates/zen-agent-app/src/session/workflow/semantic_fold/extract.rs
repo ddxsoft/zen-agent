@@ -206,3 +206,96 @@ fn sort_input(input: &mut SemanticRenderInput) {
         .durable_references
         .sort_by(|a, b| a.stable_key.cmp(&b.stable_key));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_support::facts;
+    use super::{classify_semantic_seed, extract_semantic_render_input};
+    use zen_agent_domain::{
+        FrontierFactSection, FrontierFactSeed, FrontierFactSourceKind, SemanticFactClassification,
+        SemanticFoldFallbackReason, SemanticFoldPolicy, SourceSequenceRange,
+    };
+
+    #[test]
+    fn extractor_classifies_sorts_and_bounds_selected_facts() {
+        let mut seeds = facts();
+        seeds.reverse();
+        seeds.push(FrontierFactSeed {
+            section: FrontierFactSection::RemainingWork,
+            stable_key: "shareable.remaining.outside".into(),
+            value: "outside".into(),
+            source_range: SourceSequenceRange::new(9, 9).unwrap(),
+            source_kind: FrontierFactSourceKind::AssistantMessage,
+        });
+        let input = extract_semantic_render_input(
+            SourceSequenceRange::new(1, 2).unwrap(),
+            &seeds,
+            &SemanticFoldPolicy::v0192_canary(),
+        )
+        .unwrap();
+        assert_eq!(input.goal.unwrap().stable_key, "shareable.goal.primary");
+        assert_eq!(input.decisions.len(), 1);
+        assert!(input.remaining_work.is_empty());
+        assert_eq!(
+            classify_semantic_seed(&seeds[0]),
+            SemanticFactClassification::Shareable
+        );
+    }
+
+    #[test]
+    fn any_unsafe_selected_seed_denies_the_complete_input() {
+        let mut seeds = facts();
+        seeds.push(FrontierFactSeed {
+            section: FrontierFactSection::MaterialToolOutcomes,
+            stable_key: "shareable.outcomes.raw".into(),
+            value: "{\"authorization\":\"Bearer poison\"}".into(),
+            source_range: SourceSequenceRange::new(2, 2).unwrap(),
+            source_kind: FrontierFactSourceKind::RawToolPayload,
+        });
+        assert_eq!(
+            extract_semantic_render_input(
+                SourceSequenceRange::new(1, 2).unwrap(),
+                &seeds,
+                &SemanticFoldPolicy::v0192_canary(),
+            ),
+            Err(SemanticFoldFallbackReason::ClassificationDenied)
+        );
+    }
+
+    #[test]
+    fn canonical_typed_runtime_projection_is_shareable_but_untrusted_json_is_not() {
+        let mut trusted = facts()[0].clone();
+        trusted.value = r#"{"to_state":"completed"}"#.into();
+        trusted.source_kind = FrontierFactSourceKind::RuntimeEventProjection;
+        assert_eq!(
+            classify_semantic_seed(&trusted),
+            SemanticFactClassification::Shareable
+        );
+        trusted.source_kind = FrontierFactSourceKind::AssistantMessage;
+        assert_eq!(
+            classify_semantic_seed(&trusted),
+            SemanticFactClassification::Unknown
+        );
+    }
+
+    #[test]
+    fn duplicate_resolution_and_utf8_truncation_are_deterministic() {
+        let mut seeds = facts();
+        seeds.push(FrontierFactSeed {
+            section: FrontierFactSection::Decisions,
+            stable_key: "shareable.decisions.route".into(),
+            value: "较新的决定".repeat(100),
+            source_range: SourceSequenceRange::new(2, 2).unwrap(),
+            source_kind: FrontierFactSourceKind::AssistantMessage,
+        });
+        let input = extract_semantic_render_input(
+            SourceSequenceRange::new(1, 2).unwrap(),
+            &seeds,
+            &SemanticFoldPolicy::v0192_canary(),
+        )
+        .unwrap();
+        assert_eq!(input.decisions.len(), 1);
+        assert!(input.decisions[0].value.len() <= 256);
+        assert!(std::str::from_utf8(input.decisions[0].value.as_bytes()).is_ok());
+    }
+}
