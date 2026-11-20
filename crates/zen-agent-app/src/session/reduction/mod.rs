@@ -24,15 +24,11 @@ use crate::session::workflow::{
     },
 };
 
-pub use guard::{
-    apply_context_guard_failures_for_test, evaluate_final_hard_limit_for_test,
-    FinalGuardTestOutcome,
-};
+pub use guard::{evaluate_final_hard_limit_for_test, FinalGuardTestOutcome};
 pub(crate) use guard::{evaluate_final_hard_limit, FinalGuardInput};
 pub(crate) use orchestrator::{
-    ContextReductionOrchestrator, NoopContextReductionOrchestrator,
-    ProductionContextReductionOrchestrator, ProductionReductionContext, ReductionInput,
-    ReductionRequestView, SourceSequenceRange,
+    ContextReductionOrchestrator, ProductionContextReductionOrchestrator,
+    ProductionReductionContext, ReductionInput, ReductionRequestView, SourceSequenceRange,
 };
 
 /// SubmitPrompt has already applied the workflow-owned M3 reduction pipeline before provider
@@ -57,15 +53,6 @@ impl crate::session::context_planning::preparation::ProviderAttemptReductionPort
             },
         )
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReductionNoopTestOutcome {
-    pub outcome: ReductionOutcome,
-    pub messages: Vec<ModelMessage>,
-    pub messages_len: usize,
-    pub apply_metadata: zen_agent_domain::ReductionApplyMetadata,
-    pub stats: ContextReductionStats,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,36 +128,6 @@ fn production_reduction_test_outcome(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReplaySequenceGuardTestOutcome {
-    pub allowed: bool,
-    pub stage: String,
-    pub reason: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReductionApplyPlanTestOutcome {
-    pub apply_mode: zen_agent_domain::ReductionApplyMode,
-    pub applied_source_range: Option<(i64, i64)>,
-    pub apply_target: Option<zen_agent_domain::ReductionApplyTarget>,
-    pub degraded_reason: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GuardLinkedPipelineFixtureOutcome {
-    pub outcome: ReductionOutcome,
-    pub stage: String,
-    pub bytes_freed: u64,
-    pub guard_last_utilization_pct: Option<u8>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GuardLinkedPipelineFailureFixtureOutcome {
-    pub compaction_disabled: bool,
-    pub consecutive_compaction_failures: u8,
-    pub last_failure_reason: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StageAdapterTestOutcome {
     pub stage_id: String,
     pub control: String,
@@ -180,13 +137,6 @@ pub struct StageAdapterTestOutcome {
     pub apply_metadata: zen_agent_domain::ReductionApplyMetadata,
     pub checkpoint_updated: bool,
     pub source_range: Option<(i64, i64)>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StageAccumulationTestOutcome {
-    pub applied_stages: Vec<String>,
-    pub skipped_stages: Vec<String>,
-    pub remaining_reducible_stage_count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -401,25 +351,6 @@ pub async fn summarize_tool_output_with_optional_llm_for_test(
     })
 }
 
-pub fn reduce_messages_noop_for_test(
-    messages: Vec<ModelMessage>,
-    policy: ContextReductionPolicy,
-    invocation: ReductionInvocation,
-) -> ReductionNoopTestOutcome {
-    let _orchestrator: &dyn ContextReductionOrchestrator = &NoopContextReductionOrchestrator;
-    let result = orchestrator::reduce_messages_noop(ReductionInput::legacy_noop_for_test(
-        messages, policy, invocation,
-    ));
-
-    ReductionNoopTestOutcome {
-        outcome: result.outcome,
-        messages_len: result.messages.len(),
-        messages: result.messages,
-        apply_metadata: result.apply_metadata,
-        stats: result.stats,
-    }
-}
-
 pub fn reduce_messages_with_production_orchestrator_for_test(
     messages: Vec<ModelMessage>,
     policy: ContextReductionPolicy,
@@ -512,26 +443,6 @@ pub fn reduce_messages_with_production_context_and_events_for_test(
         replay_baseline_ranges,
         utilization_pct.map(u32::from),
         Some(100),
-        events,
-    )
-}
-
-pub fn reduce_messages_with_production_pressure_for_test(
-    messages: Vec<ModelMessage>,
-    policy: ContextReductionPolicy,
-    invocation: ReductionInvocation,
-    used_units: u32,
-    max_units: u32,
-    events: Vec<(&str, String)>,
-) -> Result<ProductionReductionTestOutcome> {
-    reduce_messages_with_production_pressure_context_and_events_for_test(
-        messages,
-        policy,
-        invocation,
-        None,
-        Vec::new(),
-        Some(used_units),
-        Some(max_units),
         events,
     )
 }
@@ -648,89 +559,6 @@ pub fn run_composable_reduction_pipeline_with_request_view_for_test(
     let result =
         runtime.block_on(ProductionContextReductionOrchestrator.reduce_before_model_call(input))?;
     Ok(production_reduction_test_outcome(result))
-}
-
-pub type StageControlTestInput = (String, String, Option<String>, Option<(i64, i64)>);
-
-pub fn accumulate_stage_controls_for_test(
-    controls: Vec<StageControlTestInput>,
-) -> StageAccumulationTestOutcome {
-    let mut state = pipeline::ReductionPipelineState::new(
-        vec![ModelMessage::system("fixture")],
-        10,
-        Vec::new(),
-    );
-    let total = controls.len();
-    for (index, (stage, control, reason, source_range)) in controls.into_iter().enumerate() {
-        let stage_id = match stage.as_str() {
-            "tool_projection_reload" => zen_agent_domain::ReductionStageId::ToolProjectionReload,
-            "microcompact" => zen_agent_domain::ReductionStageId::Microcompact,
-            "deterministic_autocompact" => {
-                zen_agent_domain::ReductionStageId::DeterministicAutocompact
-            }
-            "transcript_llm_autocompact" => {
-                zen_agent_domain::ReductionStageId::TranscriptLlmAutocompact
-            }
-            other => panic!("unsupported stage fixture: {other}"),
-        };
-        let skip_reason = reason.as_deref().map(|reason| match reason {
-            "replay_range_covered" => zen_agent_domain::ReductionSkipReason::ReplayRangeCovered,
-            "below_soft_trigger" => zen_agent_domain::ReductionSkipReason::BelowSoftTrigger,
-            "disabled_by_policy" => zen_agent_domain::ReductionSkipReason::DisabledByPolicy,
-            "no_eligible_input" => zen_agent_domain::ReductionSkipReason::NoEligibleInput,
-            "breaker_open" => zen_agent_domain::ReductionSkipReason::BreakerOpen,
-            other => panic!("unsupported skip reason fixture: {other}"),
-        });
-        let stage_control = match control.as_str() {
-            "continue_changed" => stage::StageControl::Continue { changed: true },
-            "continue_unchanged" => stage::StageControl::Continue { changed: false },
-            "skip" => stage::StageControl::Skip {
-                reason: skip_reason.expect("skip fixture needs reason"),
-            },
-            other => panic!("unsupported control fixture: {other}"),
-        };
-        let mut apply_metadata =
-            zen_agent_domain::ReductionApplyMetadata::no_apply(state.current_estimated_input_units);
-        if matches!(
-            stage_control,
-            stage::StageControl::Continue { changed: true }
-        ) {
-            apply_metadata.apply_mode = zen_agent_domain::ReductionApplyMode::InPlaceMutate;
-            apply_metadata.effective_units_after =
-                apply_metadata.effective_units_before.saturating_sub(1);
-        }
-        state.record(
-            stage::StageExecution {
-                stage_id,
-                control: stage_control,
-                messages: state.messages.clone(),
-                apply_metadata,
-                checkpoint_update: None,
-                outcome: ReductionOutcome::NoOp,
-                source_range: source_range.map(
-                    |(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
-                        source_first_sequence_no,
-                        source_last_sequence_no,
-                    },
-                ),
-                degraded_reason: None,
-            },
-            total.saturating_sub(index + 1) as u32,
-        );
-    }
-    StageAccumulationTestOutcome {
-        applied_stages: state
-            .applied_stages
-            .iter()
-            .map(|item| item.stage_id.canonical_name().to_owned())
-            .collect(),
-        skipped_stages: state
-            .skipped_stages
-            .iter()
-            .map(|item| item.stage_id.canonical_name().to_owned())
-            .collect(),
-        remaining_reducible_stage_count: state.remaining_reducible_stage_count,
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -855,51 +683,6 @@ pub fn assert_production_orchestrator_constructible_for_test() {
     let _ = ProductionContextReductionOrchestrator;
 }
 
-pub fn inspect_production_reduction_context_for_test(
-    session_id: SessionId,
-    workspace_id: String,
-    projection_through_sequence_no: Option<i64>,
-    replay_baseline_ranges: Vec<(i64, i64)>,
-    guard_state: Option<ContextGuardState>,
-) -> ProductionReductionContextTestOutcome {
-    let context = ProductionReductionContext {
-        session_id,
-        workspace_id,
-        invocation: ReductionInvocation::SubmitPrompt,
-        projection_through_sequence_no,
-        replay_baseline_ranges: replay_baseline_ranges
-            .into_iter()
-            .map(
-                |(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
-                    source_first_sequence_no,
-                    source_last_sequence_no,
-                },
-            )
-            .collect(),
-        guard_state,
-    };
-
-    ProductionReductionContextTestOutcome {
-        session_id: context.session_id,
-        workspace_id: context.workspace_id,
-        projection_through_sequence_no: context.projection_through_sequence_no,
-        replay_baseline_ranges: context
-            .replay_baseline_ranges
-            .iter()
-            .map(|range| {
-                (
-                    range.source_first_sequence_no,
-                    range.source_last_sequence_no,
-                )
-            })
-            .collect(),
-        guard_last_utilization_pct: context
-            .guard_state
-            .as_ref()
-            .and_then(|state| state.last_utilization_pct),
-    }
-}
-
 pub(crate) fn apply_reduction_result_to_trace(
     trace: &mut crate::session::workflow::submit_prompt::PromptAssemblyTrace,
     invocation: ReductionInvocation,
@@ -963,39 +746,6 @@ fn bounded_reduction_degraded_reason(reason: &str) -> Option<&'static str> {
     .find_map(|candidate| {
         (reason == candidate.canonical_name()).then_some(candidate.canonical_name())
     })
-}
-
-pub fn merge_production_reduction_trace_for_test(
-    invocation: ReductionInvocation,
-    outcome: ReductionOutcome,
-    stats: ContextReductionStats,
-) -> crate::session::workflow::submit_prompt::PromptAssemblyTrace {
-    let messages = vec![ModelMessage::system("trace merge")];
-    let mut trace =
-        crate::session::workflow::submit_prompt::build_prompt_pressure_trace_for_messages(
-            &messages,
-            crate::session::workflow::submit_prompt::PromptPressureInput::default(),
-        );
-    let result = orchestrator::ReductionResult {
-        outcome,
-        messages,
-        apply_metadata: zen_agent_domain::ReductionApplyMetadata::no_apply(
-            estimate_message_units_for_apply_metadata(&[]),
-        ),
-        stats,
-        guard_state_update: None,
-        checkpoint_update: None,
-        stage: None,
-        applied_stages: Vec::new(),
-        skipped_stages: Vec::new(),
-        degraded_stages: Vec::new(),
-        final_estimated_input_units: 1,
-        remaining_reducible_stage_count: 0,
-        stage_remeasure_count: 0,
-        request_view_provisional: true,
-    };
-    apply_reduction_result_to_trace(&mut trace, invocation, &result);
-    trace
 }
 
 pub(crate) fn replay_baseline_ranges_from_trace(
@@ -1217,64 +967,6 @@ pub fn production_reduction_stage_order_for_test(
     ]
 }
 
-pub fn replay_sequence_guard_for_test(
-    replay_baseline_ranges: Vec<(i64, i64)>,
-    source_sequence_start: i64,
-    source_sequence_end: i64,
-) -> ReplaySequenceGuardTestOutcome {
-    let replay_baseline_ranges = replay_baseline_ranges
-        .into_iter()
-        .map(
-            |(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
-                source_first_sequence_no,
-                source_last_sequence_no,
-            },
-        )
-        .collect::<Vec<_>>();
-    let decision = pipeline::evaluate_replay_sequence_guard(
-        &replay_baseline_ranges,
-        source_sequence_start,
-        source_sequence_end,
-    );
-
-    ReplaySequenceGuardTestOutcome {
-        allowed: decision.allowed,
-        stage: decision.stage,
-        reason: decision.reason,
-    }
-}
-
-pub fn build_reduction_apply_plan_for_test(
-    messages: &[zen_agent_domain::ModelMessage],
-    source_sequence_start: i64,
-    source_sequence_end: i64,
-    tool_call_id: Option<String>,
-    replay_baseline_ranges: &[(i64, i64)],
-) -> Result<Option<ReductionApplyPlanTestOutcome>> {
-    let ranges = replay_baseline_ranges
-        .iter()
-        .map(
-            |(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
-                source_first_sequence_no: *source_first_sequence_no,
-                source_last_sequence_no: *source_last_sequence_no,
-            },
-        )
-        .collect::<Vec<_>>();
-    Ok(pipeline::build_reduction_apply_plan(
-        messages,
-        source_sequence_start,
-        source_sequence_end,
-        tool_call_id.as_deref(),
-        &ranges,
-    )
-    .map(|plan| ReductionApplyPlanTestOutcome {
-        apply_mode: plan.apply_mode,
-        applied_source_range: plan.applied_source_range,
-        apply_target: plan.apply_target,
-        degraded_reason: plan.degraded_reason,
-    }))
-}
-
 pub fn run_tool_projection_reload_stage_for_test(
     messages: Vec<zen_agent_domain::ModelMessage>,
     stub_projections: Vec<(String, String)>,
@@ -1317,69 +1009,6 @@ pub fn run_tool_projection_reload_stage_for_test(
         stage_remeasure_count: u32::from(applied),
         request_view_provisional: true,
     }
-}
-
-pub fn adapt_tool_projection_reload_stage_for_test(
-    messages: Vec<zen_agent_domain::ModelMessage>,
-    stub_projections: Vec<(String, String)>,
-) -> StageAdapterTestOutcome {
-    stage_adapter_test_outcome(
-        stages::tool_projection_reload::adapt_tool_projection_reload_stage(
-            messages,
-            stub_projections
-                .into_iter()
-                .map(|(tool_call_id, projected_content)| {
-                    stages::tool_projection_reload::ToolProjectionReloadProjection {
-                        tool_call_id,
-                        projected_content,
-                    }
-                })
-                .collect(),
-        ),
-    )
-}
-
-pub fn adapt_microcompact_stage_for_test(
-    messages: Vec<ModelMessage>,
-    session_id: SessionId,
-    events: Vec<RuntimeEventRecord>,
-    replay_baseline_ranges: Vec<(i64, i64)>,
-) -> Result<StageAdapterTestOutcome> {
-    let ranges = replay_baseline_ranges
-        .into_iter()
-        .map(
-            |(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
-                source_first_sequence_no,
-                source_last_sequence_no,
-            },
-        )
-        .collect::<Vec<_>>();
-    stages::microcompact::adapt_microcompact_stage(messages, Some(session_id), &events, &ranges)
-        .map(stage_adapter_test_outcome)
-}
-
-pub fn adapt_deterministic_autocompact_stage_for_test(
-    messages: Vec<ModelMessage>,
-    session_id: SessionId,
-    events: Vec<RuntimeEventRecord>,
-    replay_baseline_ranges: Vec<(i64, i64)>,
-) -> Result<StageAdapterTestOutcome> {
-    let ranges = replay_baseline_ranges
-        .into_iter()
-        .map(
-            |(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
-                source_first_sequence_no,
-                source_last_sequence_no,
-            },
-        )
-        .collect::<Vec<_>>();
-    stages::deterministic_autocompact::adapt_deterministic_autocompact_stage(
-        messages,
-        Some(session_id),
-        &events,
-        &ranges,
-    )
-    .map(stage_adapter_test_outcome)
 }
 
 pub fn adapt_transcript_stage_metadata_for_test(
@@ -1511,71 +1140,6 @@ where
     })
 }
 
-pub fn run_guard_linked_pipeline_fixture_for_test(
-    policy: ContextReductionPolicy,
-    utilization_pct: u8,
-    replay_baseline_ranges: Vec<(i64, i64)>,
-    events: Vec<(&str, String)>,
-) -> Result<GuardLinkedPipelineFixtureOutcome> {
-    let session_id = SessionId(uuid::Uuid::from_u128(0x106));
-    let replay_baseline_ranges = replay_baseline_ranges
-        .into_iter()
-        .map(
-            |(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
-                source_first_sequence_no,
-                source_last_sequence_no,
-            },
-        )
-        .collect::<Vec<_>>();
-    let events = events
-        .into_iter()
-        .enumerate()
-        .map(|(index, (event_kind, payload_json))| {
-            let event_kind = match event_kind {
-                "ToolCallCompleted" => RuntimeEventKind::ToolCallCompleted,
-                "UserPromptSubmitted" => RuntimeEventKind::UserPromptSubmitted,
-                "AssistantTurnCompleted" => RuntimeEventKind::AssistantTurnCompleted,
-                other => anyhow::bail!("unsupported fixture event kind: {other}"),
-            };
-            Ok(RuntimeEventRecord {
-                event_id: RuntimeEventId(uuid::Uuid::new_v4()),
-                session_id: session_id.clone(),
-                sequence_no: (index + 1) as i64,
-                event_kind,
-                payload_json,
-                recorded_at: OffsetDateTime::from_unix_timestamp(1_700_000_000)?,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let result =
-        pipeline::reduce_fixture_for_test(policy, utilization_pct, replay_baseline_ranges, events)?;
-
-    Ok(GuardLinkedPipelineFixtureOutcome {
-        outcome: result.outcome,
-        stage: result.stage,
-        bytes_freed: result.bytes_freed,
-        guard_last_utilization_pct: result.guard_last_utilization_pct,
-    })
-}
-
-pub fn guard_linked_pipeline_failure_fixture_for_test(
-    policy: ContextReductionPolicy,
-    utilizations: Vec<u8>,
-    failure_reason: &str,
-) -> Result<GuardLinkedPipelineFailureFixtureOutcome> {
-    let now = OffsetDateTime::from_unix_timestamp(1_700_000_000)?;
-    let mut state = ContextGuardState::new(SessionId(uuid::Uuid::from_u128(0x108)), now);
-    for utilization in utilizations {
-        state = state.record_compaction_failure(&policy, utilization, failure_reason, now);
-    }
-
-    Ok(GuardLinkedPipelineFailureFixtureOutcome {
-        compaction_disabled: state.compaction_disabled,
-        consecutive_compaction_failures: state.consecutive_compaction_failures,
-        last_failure_reason: state.last_failure_reason,
-    })
-}
-
 fn runtime_events_from_fixture_for_test(
     session_id: SessionId,
     events: Vec<(&str, String)>,
@@ -1683,4 +1247,626 @@ pub(crate) fn apply_reduction_trace_shadow(
     trace.reduction_stage = "shadow".to_owned();
     trace.reduction_bytes_freed = 0;
     trace.reduction_invocation = invocation.canonical_name().to_owned();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orchestrator::NoopContextReductionOrchestrator;
+    use uuid::Uuid;
+    use zen_agent_domain::{
+        AssistantTurnCompletedPayload, ReductionApplyMode, ReductionApplyTarget,
+        ToolCallCompletedPayload, UserPromptSubmittedPayload,
+    };
+
+    fn runtime_event(
+        session_id: &SessionId,
+        sequence_no: i64,
+        event_kind: RuntimeEventKind,
+        payload_json: String,
+    ) -> RuntimeEventRecord {
+        RuntimeEventRecord {
+            event_id: RuntimeEventId(Uuid::new_v4()),
+            session_id: session_id.clone(),
+            sequence_no,
+            event_kind,
+            payload_json,
+            recorded_at: OffsetDateTime::now_utc(),
+        }
+    }
+
+    fn tool_messages() -> Vec<ModelMessage> {
+        vec![
+            ModelMessage::system("system"),
+            ModelMessage::user("prior context"),
+            ModelMessage::tool(
+                "tool-2",
+                Some("native.echo".to_owned()),
+                "repeated_tool_noise ".repeat(120),
+            ),
+            ModelMessage::tool(
+                "tool-3",
+                Some("native.echo".to_owned()),
+                "repeated_tool_noise ".repeat(120),
+            ),
+            ModelMessage::user("current prompt"),
+        ]
+    }
+
+    fn repeated_tool_noise_events(session_id: &SessionId) -> Result<Vec<RuntimeEventRecord>> {
+        let mut events = Vec::new();
+        for sequence_no in 2..=7 {
+            events.push(runtime_event(
+                session_id,
+                sequence_no,
+                RuntimeEventKind::ToolCallCompleted,
+                serde_json::to_string(&ToolCallCompletedPayload {
+                    tool_call_id: format!("tool-{sequence_no}"),
+                    task_id: format!("task-{sequence_no}"),
+                    turn_id: String::new(),
+                    tool_name: "native.echo".to_owned(),
+                    outcome: "SUCCEEDED".to_owned(),
+                    output_json: serde_json::json!({
+                        "contract_kind": "tool_succeeded",
+                        "truncated": true,
+                        "stdout": "repeated_tool_noise repeated_tool_noise repeated_tool_noise repeated_tool_noise",
+                        "summary": "repeated_tool_noise"
+                    })
+                    .to_string(),
+                    output_projection_json: None,
+                })?,
+            ));
+        }
+        Ok(events)
+    }
+
+    fn task_fact_events(session_id: &SessionId) -> Result<Vec<RuntimeEventRecord>> {
+        Ok(vec![
+            runtime_event(
+                session_id,
+                2,
+                RuntimeEventKind::UserPromptSubmitted,
+                serde_json::to_string(&UserPromptSubmittedPayload {
+                    turn_id: String::new(),
+                    prompt_text: "current_task_goal: implement composable pipeline".to_owned(),
+                })?,
+            ),
+            runtime_event(
+                session_id,
+                3,
+                RuntimeEventKind::AssistantTurnCompleted,
+                serde_json::to_string(&AssistantTurnCompletedPayload {
+                    task_id: String::new(),
+                    turn_id: String::new(),
+                    assistant_text: "completed_steps: adapter contract frozen".to_owned(),
+                })?,
+            ),
+            runtime_event(
+                session_id,
+                4,
+                RuntimeEventKind::UserPromptSubmitted,
+                serde_json::to_string(&UserPromptSubmittedPayload {
+                    turn_id: String::new(),
+                    prompt_text: "decision: retain source-linked evidence".to_owned(),
+                })?,
+            ),
+            runtime_event(
+                session_id,
+                5,
+                RuntimeEventKind::AssistantTurnCompleted,
+                serde_json::to_string(&AssistantTurnCompletedPayload {
+                    task_id: String::new(),
+                    turn_id: String::new(),
+                    assistant_text: "completed_steps: checkpoint remains bounded".to_owned(),
+                })?,
+            ),
+        ])
+    }
+
+    #[test]
+    fn replay_baseline_prevents_double_microcompact() {
+        let ranges = vec![SourceSequenceRange {
+            source_first_sequence_no: 10,
+            source_last_sequence_no: 20,
+        }];
+        let outcome = pipeline::evaluate_replay_sequence_guard(&ranges, 12, 18);
+
+        assert_eq!(outcome.stage, "replay_sequence_guard");
+        assert_eq!(outcome.reason, "replay_baseline_respected");
+        assert!(!outcome.allowed);
+    }
+
+    #[test]
+    fn reduction_apply_plan_maps_source_range_to_prompt_target() {
+        let messages = vec![
+            ModelMessage::system("system"),
+            ModelMessage::user("before"),
+            ModelMessage::tool(
+                "tool-call-1",
+                Some("large_tool".to_owned()),
+                "large output body",
+            ),
+            ModelMessage::user("current prompt"),
+        ];
+
+        let plan =
+            pipeline::build_reduction_apply_plan(&messages, 10, 20, Some("tool-call-1"), &[])
+                .expect("tool target should map to apply target");
+
+        assert_eq!(plan.apply_mode, ReductionApplyMode::NoApply);
+        assert_eq!(plan.applied_source_range, Some((10, 20)));
+        assert_eq!(
+            plan.apply_target,
+            Some(ReductionApplyTarget::ToolCallId("tool-call-1".to_owned()))
+        );
+
+        let covered_ranges = [SourceSequenceRange {
+            source_first_sequence_no: 1,
+            source_last_sequence_no: 30,
+        }];
+        let replay_covered = pipeline::build_reduction_apply_plan(
+            &messages,
+            10,
+            20,
+            Some("tool-call-1"),
+            &covered_ranges,
+        );
+        assert!(replay_covered.is_none());
+    }
+
+    #[test]
+    fn production_pipeline_uses_pressure_percent_not_raw_used_units() -> Result<()> {
+        let mut policy = ContextReductionPolicy::default();
+        policy.new_reduction_stages_enabled = true;
+        policy.microcompact_enabled = true;
+        policy.deterministic_autocompact_enabled = true;
+        policy.compaction_trigger_percent = 60;
+
+        let outcome = reduce_messages_with_production_pressure_context_and_events_for_test(
+            vec![ModelMessage::user("30 percent should not compact")],
+            policy,
+            ReductionInvocation::SubmitPrompt,
+            None,
+            Vec::new(),
+            Some(300),
+            Some(1_000),
+            vec![
+                (
+                    "UserPromptSubmitted",
+                    serde_json::to_string(&UserPromptSubmittedPayload {
+                        turn_id: String::new(),
+                        prompt_text: "current_task_goal: stay below threshold".to_owned(),
+                    })?,
+                ),
+                (
+                    "AssistantTurnCompleted",
+                    serde_json::to_string(&AssistantTurnCompletedPayload {
+                        task_id: String::new(),
+                        turn_id: String::new(),
+                        assistant_text: "completed_steps: enough evidence exists".to_owned(),
+                    })?,
+                ),
+            ],
+        )?;
+
+        assert_eq!(outcome.outcome, ReductionOutcome::NoOp);
+        assert_eq!(outcome.stats.bytes_freed, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn soft_threshold_triggers_microcompact_before_autocompact() -> Result<()> {
+        let mut policy = ContextReductionPolicy::default();
+        policy.new_reduction_stages_enabled = true;
+        policy.microcompact_enabled = true;
+        policy.deterministic_autocompact_enabled = true;
+        policy.compaction_trigger_percent = 60;
+
+        let event_payloads = vec![
+            (
+                "ToolCallCompleted",
+                serde_json::to_string(&ToolCallCompletedPayload {
+                    tool_call_id: "tool-1".to_owned(),
+                    task_id: "task-1".to_owned(),
+                    turn_id: String::new(),
+                    tool_name: "shell".to_owned(),
+                    outcome: "SUCCEEDED".to_owned(),
+                    output_json: serde_json::json!({
+                        "stdout": "noise noise noise repeated_tool_noise"
+                    })
+                    .to_string(),
+                    output_projection_json: None,
+                })?,
+            ),
+            (
+                "ToolCallCompleted",
+                serde_json::to_string(&ToolCallCompletedPayload {
+                    tool_call_id: "tool-2".to_owned(),
+                    task_id: "task-2".to_owned(),
+                    turn_id: String::new(),
+                    tool_name: "shell".to_owned(),
+                    outcome: "SUCCEEDED".to_owned(),
+                    output_json: serde_json::json!({
+                        "stdout": "diagnostic diagnostic diagnostic repeated_tool_noise"
+                    })
+                    .to_string(),
+                    output_projection_json: None,
+                })?,
+            ),
+        ];
+        let events = runtime_events_from_fixture_for_test(
+            SessionId(Uuid::from_u128(0x106)),
+            event_payloads,
+        )?;
+        let outcome = pipeline::reduce_fixture_for_test(policy, 75, Vec::new(), events)
+            .expect("microcompact fixture should reduce");
+
+        assert_eq!(
+            outcome.outcome,
+            ReductionOutcome::MicrocompactProjectionUpdated {
+                envelopes_cleared: 2,
+                checkpoint_id: None,
+            }
+        );
+        assert_eq!(outcome.stage, "microcompact");
+        assert!(outcome.bytes_freed > 0);
+        assert_eq!(outcome.guard_last_utilization_pct, Some(75));
+        Ok(())
+    }
+
+    #[test]
+    fn deterministic_autocompact_runs_when_microcompact_has_no_eligible_tool_range() -> Result<()> {
+        let mut policy = ContextReductionPolicy::default();
+        policy.new_reduction_stages_enabled = true;
+        policy.microcompact_enabled = true;
+        policy.deterministic_autocompact_enabled = true;
+        policy.compaction_trigger_percent = 60;
+
+        let events = runtime_events_from_fixture_for_test(
+            SessionId(Uuid::from_u128(0x106)),
+            vec![
+                (
+                    "UserPromptSubmitted",
+                    serde_json::to_string(&UserPromptSubmittedPayload {
+                        turn_id: String::new(),
+                        prompt_text: "current_task_goal: finish m3".to_owned(),
+                    })?,
+                ),
+                (
+                    "AssistantTurnCompleted",
+                    serde_json::to_string(&AssistantTurnCompletedPayload {
+                        task_id: String::new(),
+                        turn_id: String::new(),
+                        assistant_text: "completed_steps: wired m2".to_owned(),
+                    })?,
+                ),
+            ],
+        )?;
+        let outcome = pipeline::reduce_fixture_for_test(policy, 85, Vec::new(), events)
+            .expect("autocompact fixture should reduce");
+
+        assert_eq!(
+            outcome.outcome.canonical_name(),
+            "deterministic_compaction_applied"
+        );
+        assert_eq!(outcome.stage, "deterministic_autocompact");
+        assert!(outcome.bytes_freed > 0);
+        Ok(())
+    }
+
+    #[test]
+    fn guard_linked_pipeline_failure_fixture_disables_compaction_after_three_failures() {
+        let mut policy = ContextReductionPolicy::default();
+        policy.new_reduction_stages_enabled = true;
+        policy.microcompact_enabled = true;
+        policy.max_consecutive_compaction_failures = 3;
+
+        let now = OffsetDateTime::from_unix_timestamp(1_700_000_000)
+            .expect("unix timestamp should be valid");
+        let mut state = ContextGuardState::new(SessionId(Uuid::from_u128(0x108)), now);
+        for utilization in [70_u8, 72, 75] {
+            state = state.record_compaction_failure(&policy, utilization, "stage_failed", now);
+        }
+
+        assert!(state.compaction_disabled);
+        assert_eq!(state.consecutive_compaction_failures, 3);
+        assert_eq!(state.last_failure_reason.as_deref(), Some("stage_failed"));
+    }
+
+    #[test]
+    fn reduction_orchestrator_noop_records_shadow_stats() {
+        let _orchestrator: &dyn ContextReductionOrchestrator = &NoopContextReductionOrchestrator;
+        let policy = ContextReductionPolicy::default();
+        let outcome = orchestrator::reduce_messages_noop(ReductionInput::legacy_noop_for_test(
+            vec![
+                ModelMessage::system("unchanged"),
+                ModelMessage::user("hello"),
+            ],
+            policy,
+            ReductionInvocation::SubmitPrompt,
+        ));
+
+        assert_eq!(outcome.outcome, ReductionOutcome::NoOp);
+        assert_eq!(outcome.messages.len(), 2);
+        assert_eq!(outcome.stats.invocation_count, 1);
+        assert_eq!(outcome.stats.noop_count, 1);
+        assert_eq!(outcome.stats.bytes_freed, 0);
+    }
+
+    #[test]
+    fn reduction_apply_metadata_defaults_on_noop() {
+        let _orchestrator: &dyn ContextReductionOrchestrator = &NoopContextReductionOrchestrator;
+        let messages = vec![
+            ModelMessage::system("unchanged"),
+            ModelMessage::user("hello"),
+        ];
+        let outcome = orchestrator::reduce_messages_noop(ReductionInput::legacy_noop_for_test(
+            messages.clone(),
+            ContextReductionPolicy::default(),
+            ReductionInvocation::SubmitPrompt,
+        ));
+
+        assert_eq!(outcome.messages, messages);
+        assert_eq!(
+            outcome.apply_metadata.apply_mode,
+            ReductionApplyMode::NoApply
+        );
+        assert_eq!(
+            outcome.apply_metadata.effective_units_before,
+            outcome.apply_metadata.effective_units_after
+        );
+        assert_eq!(
+            outcome.apply_metadata.effective_units_after,
+            final_pressure_recheck(&outcome.messages)
+        );
+        assert_eq!(outcome.apply_metadata.applied_source_range, None);
+        assert_eq!(outcome.apply_metadata.apply_target, None);
+        assert_eq!(outcome.apply_metadata.degraded_reason, None);
+    }
+
+    #[test]
+    fn production_reduction_input_carries_session_projection_and_guard_context() {
+        let session_id = SessionId(Uuid::from_u128(0x102));
+        let workspace_id = "workspace-m1".to_owned();
+        let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+        let guard_state =
+            ContextGuardState::new(session_id.clone(), now).record_observation(71, now);
+
+        let context = ProductionReductionContext {
+            session_id: session_id.clone(),
+            workspace_id: workspace_id.clone(),
+            invocation: ReductionInvocation::SubmitPrompt,
+            projection_through_sequence_no: Some(42),
+            replay_baseline_ranges: vec![
+                SourceSequenceRange {
+                    source_first_sequence_no: 10,
+                    source_last_sequence_no: 20,
+                },
+                SourceSequenceRange {
+                    source_first_sequence_no: 30,
+                    source_last_sequence_no: 35,
+                },
+            ],
+            guard_state: Some(guard_state),
+        };
+        let ranges: Vec<(i64, i64)> = context
+            .replay_baseline_ranges
+            .iter()
+            .map(|range| {
+                (
+                    range.source_first_sequence_no,
+                    range.source_last_sequence_no,
+                )
+            })
+            .collect();
+
+        assert_eq!(context.session_id, session_id);
+        assert_eq!(context.workspace_id, workspace_id);
+        assert_eq!(context.projection_through_sequence_no, Some(42));
+        assert_eq!(ranges, vec![(10, 20), (30, 35)]);
+        assert_eq!(
+            context
+                .guard_state
+                .as_ref()
+                .and_then(|state| state.last_utilization_pct),
+            Some(71)
+        );
+    }
+
+    #[test]
+    fn production_reduction_result_merges_into_prompt_trace() {
+        let messages = vec![ModelMessage::system("trace merge")];
+        let mut trace =
+            crate::session::workflow::submit_prompt::build_prompt_pressure_trace_for_messages(
+                &messages,
+                crate::session::workflow::submit_prompt::PromptPressureInput::default(),
+            );
+        let result = orchestrator::ReductionResult {
+            outcome: ReductionOutcome::LegacyDeterministicPreserved,
+            messages,
+            apply_metadata: zen_agent_domain::ReductionApplyMetadata::no_apply(
+                estimate_message_units_for_apply_metadata(&[]),
+            ),
+            stats: ContextReductionStats {
+                invocation_count: 1,
+                noop_count: 0,
+                bytes_freed: 0,
+            },
+            guard_state_update: None,
+            checkpoint_update: None,
+            stage: None,
+            applied_stages: Vec::new(),
+            skipped_stages: Vec::new(),
+            degraded_stages: Vec::new(),
+            final_estimated_input_units: 1,
+            remaining_reducible_stage_count: 0,
+            stage_remeasure_count: 0,
+            request_view_provisional: true,
+        };
+        apply_reduction_result_to_trace(&mut trace, ReductionInvocation::SubmitPrompt, &result);
+
+        assert_eq!(trace.reduction_outcome, "legacy_deterministic_preserved");
+        assert_eq!(trace.reduction_stage, "production");
+        assert_eq!(trace.reduction_bytes_freed, 0);
+        assert_eq!(trace.reduction_invocation, "submit_prompt");
+    }
+
+    #[test]
+    fn tool_projection_reload_adapter_reports_continue_changed() {
+        let messages = vec![
+            ModelMessage::system("system"),
+            ModelMessage::tool("tool-1", Some("shell".to_owned()), "raw output ".repeat(80)),
+            ModelMessage::user("current prompt"),
+        ];
+        let direct = stages::tool_projection_reload::run_tool_projection_reload_stage(
+            messages.clone(),
+            vec![
+                stages::tool_projection_reload::ToolProjectionReloadProjection {
+                    tool_call_id: "tool-1".to_owned(),
+                    projected_content: "bounded projection".to_owned(),
+                },
+            ],
+        );
+        let adapted = stage_adapter_test_outcome(
+            stages::tool_projection_reload::adapt_tool_projection_reload_stage(
+                messages,
+                vec![
+                    stages::tool_projection_reload::ToolProjectionReloadProjection {
+                        tool_call_id: "tool-1".to_owned(),
+                        projected_content: "bounded projection".to_owned(),
+                    },
+                ],
+            ),
+        );
+
+        assert_eq!(adapted.stage_id, "tool_projection_reload");
+        assert_eq!(adapted.control, "continue_changed");
+        assert_eq!(adapted.messages, direct.messages);
+        assert_eq!(adapted.apply_metadata, direct.apply_metadata);
+    }
+
+    #[test]
+    fn microcompact_adapter_distinguishes_changed_from_no_eligible_input() -> Result<()> {
+        let messages = tool_messages();
+        let skipped = stage_adapter_test_outcome(stages::microcompact::adapt_microcompact_stage(
+            messages.clone(),
+            Some(SessionId(Uuid::new_v4())),
+            &[],
+            &[],
+        )?);
+        assert_eq!(skipped.control, "skip");
+        assert_eq!(skipped.skip_reason.as_deref(), Some("no_eligible_input"));
+        assert_eq!(skipped.messages, messages);
+
+        let session_id = SessionId(Uuid::new_v4());
+        let events = repeated_tool_noise_events(&session_id)?;
+        let changed = stage_adapter_test_outcome(stages::microcompact::adapt_microcompact_stage(
+            tool_messages(),
+            Some(session_id),
+            &events,
+            &[],
+        )?);
+        assert_eq!(changed.control, "continue_changed");
+        assert_eq!(
+            changed.apply_metadata.apply_mode,
+            ReductionApplyMode::InPlaceMutate
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn deterministic_autocompact_adapter_preserves_checkpoint_and_source_range() -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let events = task_fact_events(&session_id)?;
+        let adapted = stage_adapter_test_outcome(
+            stages::deterministic_autocompact::adapt_deterministic_autocompact_stage(
+                vec![
+                    ModelMessage::system("system"),
+                    ModelMessage::user("prior context ".repeat(160)),
+                    ModelMessage::assistant("completed prior work"),
+                    ModelMessage::user("current prompt"),
+                ],
+                Some(session_id),
+                &events,
+                &[],
+            )?,
+        );
+
+        assert_eq!(adapted.stage_id, "deterministic_autocompact");
+        assert_eq!(adapted.control, "continue_changed");
+        assert!(adapted.checkpoint_updated);
+        assert_eq!(adapted.source_range, Some((2, 5)));
+        assert!(matches!(
+            adapted.apply_metadata.apply_mode,
+            ReductionApplyMode::InPlaceMutate
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn replay_covered_range_skips_only_the_affected_stage() {
+        let mut state = pipeline::ReductionPipelineState::new(
+            vec![ModelMessage::system("fixture")],
+            10,
+            Vec::new(),
+        );
+        let controls = [
+            (
+                zen_agent_domain::ReductionStageId::Microcompact,
+                stage::StageControl::Skip {
+                    reason: zen_agent_domain::ReductionSkipReason::ReplayRangeCovered,
+                },
+                Some(SourceSequenceRange {
+                    source_first_sequence_no: 2,
+                    source_last_sequence_no: 7,
+                }),
+            ),
+            (
+                zen_agent_domain::ReductionStageId::ToolProjectionReload,
+                stage::StageControl::Continue { changed: true },
+                None,
+            ),
+        ];
+        let total = controls.len();
+        for (index, (stage_id, stage_control, source_range)) in controls.into_iter().enumerate() {
+            let mut apply_metadata = zen_agent_domain::ReductionApplyMetadata::no_apply(
+                state.current_estimated_input_units,
+            );
+            if matches!(
+                stage_control,
+                stage::StageControl::Continue { changed: true }
+            ) {
+                apply_metadata.apply_mode = ReductionApplyMode::InPlaceMutate;
+                apply_metadata.effective_units_after =
+                    apply_metadata.effective_units_before.saturating_sub(1);
+            }
+            state.record(
+                stage::StageExecution {
+                    stage_id,
+                    control: stage_control,
+                    messages: state.messages.clone(),
+                    apply_metadata,
+                    checkpoint_update: None,
+                    outcome: ReductionOutcome::NoOp,
+                    source_range,
+                    degraded_reason: None,
+                },
+                total.saturating_sub(index + 1) as u32,
+            );
+        }
+        let skipped_stages: Vec<String> = state
+            .skipped_stages
+            .iter()
+            .map(|item| item.stage_id.canonical_name().to_owned())
+            .collect();
+        let applied_stages: Vec<String> = state
+            .applied_stages
+            .iter()
+            .map(|item| item.stage_id.canonical_name().to_owned())
+            .collect();
+
+        assert_eq!(skipped_stages, vec!["microcompact"]);
+        assert_eq!(applied_stages, vec!["tool_projection_reload"]);
+        assert_eq!(state.remaining_reducible_stage_count, 0);
+    }
 }

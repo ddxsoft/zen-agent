@@ -527,32 +527,6 @@ async fn deterministic_tool_projection_preserves_raw_tool_truth() -> Result<()> 
     Ok(())
 }
 
-#[test]
-fn guard_disables_compaction_after_three_failures() -> Result<()> {
-    let session_id = zen_agent_domain::SessionId(Uuid::from_u128(0x401));
-    let policy = zen_agent_domain::ContextReductionPolicy {
-        max_consecutive_compaction_failures: 3,
-        hard_limit_percent: 90,
-        ..zen_agent_domain::ContextReductionPolicy::default()
-    };
-
-    let outcome = zen_agent_app::apply_context_guard_failures_for_test(
-        session_id.clone(),
-        policy,
-        [72_u8, 81, 93],
-    )?;
-
-    assert!(outcome.compaction_disabled);
-    assert_eq!(outcome.consecutive_compaction_failures, 3);
-    assert_eq!(outcome.last_utilization_pct, Some(93));
-    assert_eq!(outcome.breaker_state, "open");
-    assert_eq!(
-        outcome.breaker_reason.as_deref(),
-        Some("consecutive_failures")
-    );
-    Ok(())
-}
-
 #[tokio::test]
 async fn runtime_exposes_persisted_context_guard_state_for_tests() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
@@ -1915,15 +1889,6 @@ fn accepted_tool_rule_candidate(workspace_id: &str, memory_id: &str) -> MemoryDe
 }
 
 #[test]
-fn replay_baseline_prevents_double_microcompact() {
-    let outcome = zen_agent_app::replay_sequence_guard_for_test(vec![(10, 20)], 12, 18);
-
-    assert_eq!(outcome.stage, "replay_sequence_guard");
-    assert_eq!(outcome.reason, "replay_baseline_respected");
-    assert!(!outcome.allowed);
-}
-
-#[test]
 fn tool_projection_reload_stage_order_is_after_replay_guard_before_microcompact() {
     let mut policy = zen_agent_domain::ContextReductionPolicy::default();
     policy.new_reduction_stages_enabled = true;
@@ -1950,52 +1915,6 @@ fn tool_projection_reload_stage_order_is_after_replay_guard_before_microcompact(
 
     assert!(replay < reload, "reload must run after replay guard");
     assert!(reload < microcompact, "reload must run before microcompact");
-}
-
-#[test]
-fn reduction_apply_plan_maps_source_range_to_prompt_target() {
-    let messages = vec![
-        ModelMessage::system("system"),
-        ModelMessage::user("before"),
-        ModelMessage::tool(
-            "tool-call-1",
-            Some("large_tool".to_owned()),
-            "large output body",
-        ),
-        ModelMessage::user("current prompt"),
-    ];
-
-    let plan = zen_agent_app::build_reduction_apply_plan_for_test(
-        &messages,
-        10,
-        20,
-        Some("tool-call-1".to_owned()),
-        &[],
-    )
-    .expect("apply plan should be eligible")
-    .expect("tool target should map to apply target");
-
-    assert_eq!(
-        plan.apply_mode,
-        zen_agent_domain::ReductionApplyMode::NoApply
-    );
-    assert_eq!(plan.applied_source_range, Some((10, 20)));
-    assert_eq!(
-        plan.apply_target,
-        Some(zen_agent_domain::ReductionApplyTarget::ToolCallId(
-            "tool-call-1".to_owned()
-        ))
-    );
-
-    let replay_covered = zen_agent_app::build_reduction_apply_plan_for_test(
-        &messages,
-        10,
-        20,
-        Some("tool-call-1".to_owned()),
-        &[(1, 30)],
-    )
-    .expect("covered range should not error");
-    assert!(replay_covered.is_none());
 }
 
 #[test]
@@ -2763,46 +2682,6 @@ fn production_pipeline_respects_replay_baseline_without_fallback_compaction() ->
 }
 
 #[test]
-fn production_pipeline_uses_pressure_percent_not_raw_used_units() -> Result<()> {
-    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
-    policy.new_reduction_stages_enabled = true;
-    policy.microcompact_enabled = true;
-    policy.deterministic_autocompact_enabled = true;
-    policy.compaction_trigger_percent = 60;
-
-    let outcome = zen_agent_app::reduce_messages_with_production_pressure_for_test(
-        vec![zen_agent_domain::ModelMessage::user(
-            "30 percent should not compact",
-        )],
-        policy,
-        zen_agent_domain::ReductionInvocation::SubmitPrompt,
-        300,
-        1_000,
-        vec![
-            (
-                "UserPromptSubmitted",
-                serde_json::to_string(&UserPromptSubmittedPayload {
-                    turn_id: String::new(),
-                    prompt_text: "current_task_goal: stay below threshold".to_owned(),
-                })?,
-            ),
-            (
-                "AssistantTurnCompleted",
-                serde_json::to_string(&AssistantTurnCompletedPayload {
-                    task_id: String::new(),
-                    turn_id: String::new(),
-                    assistant_text: "completed_steps: enough evidence exists".to_owned(),
-                })?,
-            ),
-        ],
-    )?;
-
-    assert_eq!(outcome.outcome, zen_agent_domain::ReductionOutcome::NoOp);
-    assert_eq!(outcome.stats.bytes_freed, 0);
-    Ok(())
-}
-
-#[test]
 fn production_context_hard_limit_with_disabled_compaction_returns_context_exhausted() {
     let mut policy = zen_agent_domain::ContextReductionPolicy::default();
     policy.new_reduction_stages_enabled = true;
@@ -2830,128 +2709,6 @@ fn production_context_hard_limit_with_disabled_compaction_returns_context_exhaus
         }
     );
     assert_eq!(outcome.stats.bytes_freed, 0);
-}
-
-#[test]
-fn soft_threshold_triggers_microcompact_before_autocompact() -> Result<()> {
-    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
-    policy.new_reduction_stages_enabled = true;
-    policy.microcompact_enabled = true;
-    policy.deterministic_autocompact_enabled = true;
-    policy.compaction_trigger_percent = 60;
-
-    let event_payloads = vec![
-        (
-            "ToolCallCompleted",
-            serde_json::to_string(&ToolCallCompletedPayload {
-                tool_call_id: "tool-1".to_owned(),
-                task_id: "task-1".to_owned(),
-                turn_id: String::new(),
-                tool_name: "shell".to_owned(),
-                outcome: "SUCCEEDED".to_owned(),
-                output_json: serde_json::json!({
-                    "stdout": "noise noise noise repeated_tool_noise"
-                })
-                .to_string(),
-                output_projection_json: None,
-            })?,
-        ),
-        (
-            "ToolCallCompleted",
-            serde_json::to_string(&ToolCallCompletedPayload {
-                tool_call_id: "tool-2".to_owned(),
-                task_id: "task-2".to_owned(),
-                turn_id: String::new(),
-                tool_name: "shell".to_owned(),
-                outcome: "SUCCEEDED".to_owned(),
-                output_json: serde_json::json!({
-                    "stdout": "diagnostic diagnostic diagnostic repeated_tool_noise"
-                })
-                .to_string(),
-                output_projection_json: None,
-            })?,
-        ),
-    ];
-
-    let outcome = zen_agent_app::run_guard_linked_pipeline_fixture_for_test(
-        policy,
-        75,
-        vec![],
-        event_payloads,
-    )
-    .expect("microcompact fixture should reduce");
-
-    assert_eq!(
-        outcome.outcome,
-        zen_agent_domain::ReductionOutcome::MicrocompactProjectionUpdated {
-            envelopes_cleared: 2,
-            checkpoint_id: None,
-        }
-    );
-    assert_eq!(outcome.stage, "microcompact");
-    assert!(outcome.bytes_freed > 0);
-    assert_eq!(outcome.guard_last_utilization_pct, Some(75));
-    Ok(())
-}
-
-#[test]
-fn deterministic_autocompact_runs_when_microcompact_has_no_eligible_tool_range() -> Result<()> {
-    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
-    policy.new_reduction_stages_enabled = true;
-    policy.microcompact_enabled = true;
-    policy.deterministic_autocompact_enabled = true;
-    policy.compaction_trigger_percent = 60;
-
-    let outcome = zen_agent_app::run_guard_linked_pipeline_fixture_for_test(
-        policy,
-        85,
-        vec![],
-        vec![
-            (
-                "UserPromptSubmitted",
-                serde_json::to_string(&UserPromptSubmittedPayload {
-                    turn_id: String::new(),
-                    prompt_text: "current_task_goal: finish m3".to_owned(),
-                })?,
-            ),
-            (
-                "AssistantTurnCompleted",
-                serde_json::to_string(&AssistantTurnCompletedPayload {
-                    task_id: String::new(),
-                    turn_id: String::new(),
-                    assistant_text: "completed_steps: wired m2".to_owned(),
-                })?,
-            ),
-        ],
-    )
-    .expect("autocompact fixture should reduce");
-
-    assert_eq!(
-        outcome.outcome.canonical_name(),
-        "deterministic_compaction_applied"
-    );
-    assert_eq!(outcome.stage, "deterministic_autocompact");
-    assert!(outcome.bytes_freed > 0);
-    Ok(())
-}
-
-#[test]
-fn guard_linked_pipeline_failure_fixture_disables_compaction_after_three_failures() {
-    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
-    policy.new_reduction_stages_enabled = true;
-    policy.microcompact_enabled = true;
-    policy.max_consecutive_compaction_failures = 3;
-
-    let outcome = zen_agent_app::guard_linked_pipeline_failure_fixture_for_test(
-        policy,
-        vec![70, 72, 75],
-        "stage_failed",
-    )
-    .expect("guard failure fixture should run");
-
-    assert!(outcome.compaction_disabled);
-    assert_eq!(outcome.consecutive_compaction_failures, 3);
-    assert_eq!(outcome.last_failure_reason.as_deref(), Some("stage_failed"));
 }
 
 #[test]

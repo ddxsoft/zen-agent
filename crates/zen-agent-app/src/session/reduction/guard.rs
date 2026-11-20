@@ -1,9 +1,8 @@
 use anyhow::Result;
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    ContextBudgetEnvelope, ContextGuardState, ContextReductionPolicy, FinalGuardReason,
-    FinalGuardState, LlmCompactionBreakerReason, LlmCompactionBreakerRecord,
-    LlmCompactionBreakerState, SessionId,
+    ContextBudgetEnvelope, ContextGuardState, FinalGuardReason, FinalGuardState,
+    LlmCompactionBreakerReason, LlmCompactionBreakerRecord, LlmCompactionBreakerState,
 };
 
 use crate::session::context_planning::estimator::ContextUnitEstimate;
@@ -91,16 +90,6 @@ pub fn evaluate_final_hard_limit_for_test(
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContextGuardBridgeOutcome {
-    pub compaction_disabled: bool,
-    pub consecutive_compaction_failures: u8,
-    pub last_utilization_pct: Option<u8>,
-    pub last_failure_reason: Option<String>,
-    pub breaker_state: String,
-    pub breaker_reason: Option<String>,
-}
-
 pub fn bridge_guard_state_to_llm_breaker(
     state: &ContextGuardState,
     now: OffsetDateTime,
@@ -115,27 +104,6 @@ pub fn bridge_guard_state_to_llm_breaker(
     }
     breaker.validate()?;
     Ok(breaker)
-}
-
-pub fn apply_context_guard_failures_for_test(
-    session_id: SessionId,
-    policy: ContextReductionPolicy,
-    utilizations: impl IntoIterator<Item = u8>,
-) -> Result<ContextGuardBridgeOutcome> {
-    let now = OffsetDateTime::from_unix_timestamp(1_700_000_000)?;
-    let mut state = ContextGuardState::new(session_id, now);
-    for utilization in utilizations {
-        state = state.record_compaction_failure(&policy, utilization, "consecutive_failures", now);
-    }
-    let breaker = bridge_guard_state_to_llm_breaker(&state, now)?;
-    Ok(ContextGuardBridgeOutcome {
-        compaction_disabled: state.compaction_disabled,
-        consecutive_compaction_failures: state.consecutive_compaction_failures,
-        last_utilization_pct: state.last_utilization_pct,
-        last_failure_reason: state.last_failure_reason,
-        breaker_state: breaker.state.as_str().to_owned(),
-        breaker_reason: breaker.reason.map(|reason| reason.as_str().to_owned()),
-    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,4 +166,38 @@ pub(crate) fn apply_context_exhausted_trace(
     trace.reduction_invocation = invocation.canonical_name().to_owned();
     trace.recovery_note =
         format!("guard_utilization_pct={utilization_pct} compaction_disabled=true reason={reason}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+    use zen_agent_domain::{ContextReductionPolicy, SessionId};
+
+    #[test]
+    fn guard_disables_compaction_after_three_failures() -> Result<()> {
+        let session_id = SessionId(Uuid::from_u128(0x401));
+        let policy = ContextReductionPolicy {
+            max_consecutive_compaction_failures: 3,
+            hard_limit_percent: 90,
+            ..ContextReductionPolicy::default()
+        };
+        let now = OffsetDateTime::from_unix_timestamp(1_700_000_000)?;
+        let mut state = ContextGuardState::new(session_id, now);
+        for utilization in [72_u8, 81, 93] {
+            state =
+                state.record_compaction_failure(&policy, utilization, "consecutive_failures", now);
+        }
+        let breaker = bridge_guard_state_to_llm_breaker(&state, now)?;
+
+        assert!(state.compaction_disabled);
+        assert_eq!(state.consecutive_compaction_failures, 3);
+        assert_eq!(state.last_utilization_pct, Some(93));
+        assert_eq!(breaker.state.as_str(), "open");
+        assert_eq!(
+            breaker.reason.map(|reason| reason.as_str()),
+            Some("consecutive_failures")
+        );
+        Ok(())
+    }
 }

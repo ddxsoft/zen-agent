@@ -1298,3 +1298,16 @@ fn pressure_decision_rank(decision: &str) -> u8 {
         _ => 0,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn llm_compaction_pressure_gate_uses_actual_pressure_state() {
+        assert!(!llm_compaction_pressure_gate_allows("OK", "WARN"));
+        assert!(llm_compaction_pressure_gate_allows("WARN", "WARN"));
+        assert!(!llm_compaction_pressure_gate_allows("WARN", "CRITICAL"));
+        assert!(llm_compaction_pressure_gate_allows("CRITICAL", "CRITICAL"));
+    }
+}

@@ -291,7 +291,6 @@ pub use app::constrained_process_descriptor::{
     ConstrainedProcessBuildContext as ConstrainedProcessBuildContextForTest,
     ConstrainedProcessDescriptor as ConstrainedProcessDescriptorForTest,
     ConstrainedProcessDescriptorRegistration as ConstrainedProcessDescriptorRegistrationForTest,
-    PreparedConstrainedProcess as PreparedConstrainedProcessForTest,
 };
 pub use app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
 #[doc(hidden)]
@@ -657,32 +656,21 @@ pub use session::diagnostics::{
     LatestCompactionCheckpointDiagnosticsSnapshot, LlmCompactionDiagnosticsSnapshot,
 };
 pub use session::reduction::{
-    accumulate_stage_controls_for_test, adapt_deterministic_autocompact_stage_for_test,
-    adapt_microcompact_stage_for_test, adapt_stage_error_for_test,
-    adapt_tool_projection_reload_stage_for_test, adapt_transcript_stage_metadata_for_test,
-    build_reduction_apply_plan_for_test, final_pressure_recheck_for_test,
-    final_pressure_recheck_trace_for_test, guard_linked_pipeline_failure_fixture_for_test,
-    inspect_production_reduction_context_for_test, merge_production_reduction_trace_for_test,
+    adapt_stage_error_for_test, adapt_transcript_stage_metadata_for_test,
+    final_pressure_recheck_for_test, final_pressure_recheck_trace_for_test,
     production_reduction_context_from_prompt_trace_for_test,
-    production_reduction_stage_order_for_test, reduce_messages_noop_for_test,
+    production_reduction_stage_order_for_test,
     reduce_messages_with_production_context_and_events_for_test,
     reduce_messages_with_production_context_for_test,
     reduce_messages_with_production_orchestrator_for_test,
-    reduce_messages_with_production_pressure_for_test,
     reduce_messages_with_transcript_llm_pipeline_for_test,
-    reduce_tool_loop_recheck_messages_for_test,
-    replay_sequence_guard_for_test, run_composable_reduction_pipeline_for_test,
+    reduce_tool_loop_recheck_messages_for_test, run_composable_reduction_pipeline_for_test,
     run_composable_reduction_pipeline_with_request_view_for_test,
-    run_guard_linked_pipeline_fixture_for_test, run_tool_projection_reload_stage_for_test,
-    run_transcript_llm_autocompact_stage_for_test,
+    run_tool_projection_reload_stage_for_test, run_transcript_llm_autocompact_stage_for_test,
     summarize_tool_output_with_optional_llm_for_test, OptionalLlmToolSummaryTestOutcome,
-    ProductionReductionTestOutcome, StageAccumulationTestOutcome, StageAdapterTestOutcome,
-    ToolLoopRecheckReductionTestOutcome,
+    ProductionReductionTestOutcome, StageAdapterTestOutcome, ToolLoopRecheckReductionTestOutcome,
 };
-pub use session::reduction::{
-    apply_context_guard_failures_for_test, evaluate_final_hard_limit_for_test,
-    FinalGuardTestOutcome,
-};
+pub use session::reduction::{evaluate_final_hard_limit_for_test, FinalGuardTestOutcome};
 pub use session::snapshot::{
     BudgetUsageAppSnapshot, ContextStatsSnapshot, RuntimeEventDeltaSnapshot,
     SessionDiagnosticsSnapshot, SessionListItemSnapshot, SessionListSnapshot,
@@ -696,15 +684,11 @@ pub use session::workflow::bounded_frontier::{
     select_frontier_messages as select_frontier_messages_for_test,
     BoundedFrontierRecomputeStep as BoundedFrontierRecomputeStepForTest,
     EphemeralFrontierValidation as EphemeralFrontierValidationForTest,
-    FrontierAttemptIdentity as FrontierAttemptIdentityForTest,
     FrontierCandidateRegistry as FrontierCandidateRegistryForTest,
     FrontierOwnedPlanInput as FrontierOwnedPlanInputForTest,
     FrontierRecomputePlanSource as FrontierRecomputePlanSourceForTest,
-    PreparedBoundedReplay as PreparedBoundedReplayForTest,
-    PreparedFrontierInvocation as PreparedFrontierInvocationForTest,
     QuarantinedProjectionRepairInput as QuarantinedProjectionRepairInputForTest,
     QuarantinedProjectionRepairResult as QuarantinedProjectionRepairResultForTest,
-    SelectedFrontierMessages as SelectedFrontierMessagesForTest,
     ValidatedFrontierCandidate as ValidatedFrontierCandidateForTest,
 };
 pub use session::workflow::compression::{
@@ -756,7 +740,6 @@ pub use session::workflow::submit_prompt::ensure_submit_current_user_once as ens
 pub use session::workflow::submit_prompt::{
     assemble_turn_messages_with_compression_context_for_test,
     build_prompt_pressure_trace_for_messages as build_prompt_pressure_trace_for_messages_for_test,
-    llm_compaction_pressure_gate_allows as llm_compaction_pressure_gate_allows_for_test,
     CompressionPromptContext, PromptPressureInput as PromptPressureInputForTest,
 };
 pub use zen_agent_domain::McpOperatorOAuthRegistrationSummary;

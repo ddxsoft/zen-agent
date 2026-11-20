@@ -726,6 +726,7 @@ fn event_sequence_range(events: &[RuntimeEventRecord]) -> Option<(i64, i64)> {
     Some((min, max))
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GuardLinkedPipelineFixtureResult {
     pub outcome: ReductionOutcome,
@@ -734,6 +735,7 @@ pub(crate) struct GuardLinkedPipelineFixtureResult {
     pub guard_last_utilization_pct: Option<u8>,
 }
 
+#[cfg(test)]
 pub(crate) fn reduce_fixture_for_test(
     policy: ContextReductionPolicy,
     utilization_percent: u8,

@@ -144,18 +144,6 @@ fn provider_usage_calibration_changes_next_pressure_source_when_fresh() {
 }
 
 #[test]
-fn llm_compaction_pressure_gate_uses_actual_pressure_state() {
-    assert!(!zen_agent_app::llm_compaction_pressure_gate_allows_for_test("OK", "WARN"));
-    assert!(zen_agent_app::llm_compaction_pressure_gate_allows_for_test(
-        "WARN", "WARN"
-    ));
-    assert!(!zen_agent_app::llm_compaction_pressure_gate_allows_for_test("WARN", "CRITICAL"));
-    assert!(zen_agent_app::llm_compaction_pressure_gate_allows_for_test(
-        "CRITICAL", "CRITICAL"
-    ));
-}
-
-#[test]
 fn stale_or_mismatched_provider_usage_falls_back_to_metadata_alias_compatible() {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::SystemTime::UNIX_EPOCH)
@@ -430,78 +418,6 @@ fn m2_does_not_enable_llm_compaction_or_vector_recall() {
 }
 
 #[test]
-fn reduction_orchestrator_noop_records_shadow_stats() {
-    let policy = zen_agent_domain::ContextReductionPolicy::default();
-    let outcome = zen_agent_app::reduce_messages_noop_for_test(
-        vec![
-            ModelMessage::system("unchanged"),
-            ModelMessage::user("hello"),
-        ],
-        policy,
-        zen_agent_domain::ReductionInvocation::SubmitPrompt,
-    );
-
-    assert_eq!(outcome.outcome, zen_agent_domain::ReductionOutcome::NoOp);
-    assert_eq!(outcome.messages_len, 2);
-    assert_eq!(outcome.stats.invocation_count, 1);
-    assert_eq!(outcome.stats.noop_count, 1);
-    assert_eq!(outcome.stats.bytes_freed, 0);
-}
-
-#[test]
-fn reduction_apply_metadata_defaults_on_noop() {
-    let messages = vec![
-        ModelMessage::system("unchanged"),
-        ModelMessage::user("hello"),
-    ];
-    let outcome = zen_agent_app::reduce_messages_noop_for_test(
-        messages.clone(),
-        zen_agent_domain::ContextReductionPolicy::default(),
-        zen_agent_domain::ReductionInvocation::SubmitPrompt,
-    );
-
-    assert_eq!(outcome.messages, messages);
-    assert_eq!(
-        outcome.apply_metadata.apply_mode,
-        zen_agent_domain::ReductionApplyMode::NoApply
-    );
-    assert_eq!(
-        outcome.apply_metadata.effective_units_before,
-        outcome.apply_metadata.effective_units_after
-    );
-    assert_eq!(
-        outcome.apply_metadata.effective_units_after,
-        zen_agent_app::final_pressure_recheck_for_test(&outcome.messages)
-    );
-    assert_eq!(outcome.apply_metadata.applied_source_range, None);
-    assert_eq!(outcome.apply_metadata.apply_target, None);
-    assert_eq!(outcome.apply_metadata.degraded_reason, None);
-}
-
-#[test]
-fn production_reduction_input_carries_session_projection_and_guard_context() {
-    let session_id = zen_agent_domain::SessionId(uuid::Uuid::from_u128(0x102));
-    let workspace_id = "workspace-m1".to_owned();
-    let now = time::OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
-    let guard_state = zen_agent_domain::ContextGuardState::new(session_id.clone(), now)
-        .record_observation(71, now);
-
-    let outcome = zen_agent_app::inspect_production_reduction_context_for_test(
-        session_id.clone(),
-        workspace_id.clone(),
-        Some(42),
-        vec![(10, 20), (30, 35)],
-        Some(guard_state),
-    );
-
-    assert_eq!(outcome.session_id, session_id);
-    assert_eq!(outcome.workspace_id, workspace_id);
-    assert_eq!(outcome.projection_through_sequence_no, Some(42));
-    assert_eq!(outcome.replay_baseline_ranges, vec![(10, 20), (30, 35)]);
-    assert_eq!(outcome.guard_last_utilization_pct, Some(71));
-}
-
-#[test]
 fn legacy_preserved_mode_matches_v0_10_1_default_prompt() {
     let messages = vec![
         ModelMessage::system("system context unchanged"),
@@ -522,24 +438,6 @@ fn legacy_preserved_mode_matches_v0_10_1_default_prompt() {
     assert_eq!(outcome.stats.invocation_count, 1);
     assert_eq!(outcome.stats.noop_count, 0);
     assert_eq!(outcome.stats.bytes_freed, 0);
-}
-
-#[test]
-fn production_reduction_result_merges_into_prompt_trace() {
-    let trace = zen_agent_app::merge_production_reduction_trace_for_test(
-        zen_agent_domain::ReductionInvocation::SubmitPrompt,
-        zen_agent_domain::ReductionOutcome::LegacyDeterministicPreserved,
-        zen_agent_domain::ContextReductionStats {
-            invocation_count: 1,
-            noop_count: 0,
-            bytes_freed: 0,
-        },
-    );
-
-    assert_eq!(trace.reduction_outcome, "legacy_deterministic_preserved");
-    assert_eq!(trace.reduction_stage, "production");
-    assert_eq!(trace.reduction_bytes_freed, 0);
-    assert_eq!(trace.reduction_invocation, "submit_prompt");
 }
 
 #[test]

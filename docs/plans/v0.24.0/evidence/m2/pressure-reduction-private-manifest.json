@@ -1,0 +1,93 @@
+{
+  "base_commit": "63359a15",
+  "sources": [
+    {
+      "path": "crates/zen-agent-app/src/lib.rs",
+      "sha256": "71b1704afcc2ff3cc9c03e061821b73272e6e6155e0d37ab0ded8050bf018a02"
+    },
+    {
+      "path": "crates/zen-agent-app/src/session/reduction/guard.rs",
+      "sha256": "96b497f986c1160aef75c945b221110797e249f020b3364728623b2ae9e5ac6b"
+    },
+    {
+      "path": "crates/zen-agent-app/src/session/reduction/mod.rs",
+      "sha256": "e4b0f3406d189ed733e2e5c6d1ab02085e85e357646fbe0adbb9939de05ab66e"
+    },
+    {
+      "path": "crates/zen-agent-app/src/session/reduction/pipeline.rs",
+      "sha256": "eff881af94c3fbb25c4378f381c5e9dd36073821ea45eba30cadd2fa9c972ef9"
+    },
+    {
+      "path": "crates/zen-agent-app/src/session/workflow/submit_prompt.rs",
+      "sha256": "fe5e0d1df8a1beda8226f3393449910d8f6dfb0265eb2f85233f1eaa3a8bf316"
+    },
+    {
+      "path": "crates/zen-agent-app/tests/compression_recovery_smoke.rs",
+      "sha256": "16ed159bd4f0aac48b2ff55f11fc3f53adad15ebffa2e90dad0e9fa017be5617"
+    },
+    {
+      "path": "crates/zen-agent-app/tests/submit_prompt_smoke.rs",
+      "sha256": "a16c270fbc58488148d9c875f63d6c63fdfe647fb37e94996ebc61d1a1a90717"
+    },
+    {
+      "path": "crates/zen-agent-app/tests/composable_reduction_pipeline_smoke.rs",
+      "sha256": "74260a27dd525ec83142b2d15b93c378c4d95879c3b3f74c5945bf32e55338be"
+    }
+  ],
+  "logs": [
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t13-pressure-reduction-private-red.log",
+      "sha256": "b5a8a70eb3562794f5aa6de77cd9849786d5b664d544e1eb02262a5eb69c0814"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t13-pressure-reduction-private-green.log",
+      "sha256": "9fd5e09880b28212cbae0cac3f1a56e26973f4e46545a1740e9116aa6b98d4fb"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t13-pressure-gate-private-green.log",
+      "sha256": "45a29efe6879d7986fa103a3d5c405e3d7664af3fe5c373a48e8317f525565de"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t13-pressure-reduction-recovery-core.log",
+      "sha256": "c66e6a292800359bcc535c79679e63993eea4698ac0978f4fd6e25eccf78cf03"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t13-pressure-reduction-submit-core.log",
+      "sha256": "03123a3fce532b54084a653fc67c128aa5ae1c9c670ca5793e3925599da725b6"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t13-pressure-reduction-pipeline-core.log",
+      "sha256": "80570147b2acafead53a61542cd12cbf699dcfa4c129c18f4e14e631cef805d8"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t13-pressure-reduction-import-compile.log",
+      "sha256": "223ef5b5a40c1c5b96004eae326ccd0fced3fa7222ce771e02f1b563a3ed8949"
+    }
+  ],
+  "consumers": {
+    "path": "docs/plans/v0.24.0/evidence/m2/pressure-reduction-private-consumers.json",
+    "sha256": "862d1f1d87dd0f6f2e45913b2547bb3b30c364d5f70044cd04c132aeea8c684a"
+  },
+  "original_scenarios": 16,
+  "assertions_preserved": 66,
+  "sole_data_fixtures_moved": 2,
+  "root_function_exports_removed": 14,
+  "root_type_exports_removed": 6,
+  "removed_alias_references": 0,
+  "mutation_assertion_failed": true,
+  "mutation_restored": true,
+  "final_core": {
+    "private_passed": 16,
+    "integration_passed": 3,
+    "total_passed": 19,
+    "failed": 0,
+    "ignored": 0,
+    "exit_code": 0
+  },
+  "final_import_cleanup_compile_only": true,
+  "full_regression": false,
+  "parent_m2_t1_complete": false,
+  "implementation_complete": false,
+  "release_ready": false,
+  "review": "author self-review;user forbids subagents"
+}

@@ -1,0 +1,59 @@
+{
+  "base_commit": "63359a15",
+  "original_scenarios": [
+    "guard_disables_compaction_after_three_failures",
+    "llm_compaction_pressure_gate_uses_actual_pressure_state",
+    "replay_baseline_prevents_double_microcompact",
+    "reduction_apply_plan_maps_source_range_to_prompt_target",
+    "production_pipeline_uses_pressure_percent_not_raw_used_units",
+    "soft_threshold_triggers_microcompact_before_autocompact",
+    "deterministic_autocompact_runs_when_microcompact_has_no_eligible_tool_range",
+    "guard_linked_pipeline_failure_fixture_disables_compaction_after_three_failures",
+    "reduction_orchestrator_noop_records_shadow_stats",
+    "reduction_apply_metadata_defaults_on_noop",
+    "production_reduction_input_carries_session_projection_and_guard_context",
+    "production_reduction_result_merges_into_prompt_trace",
+    "tool_projection_reload_adapter_reports_continue_changed",
+    "microcompact_adapter_distinguishes_changed_from_no_eligible_input",
+    "deterministic_autocompact_adapter_preserves_checkpoint_and_source_range",
+    "replay_covered_range_skips_only_the_affected_stage"
+  ],
+  "assertions_preserved": 66,
+  "moved_fixtures": [
+    "tool_messages",
+    "task_fact_events"
+  ],
+  "retired_root_exports": [
+    "apply_context_guard_failures_for_test",
+    "llm_compaction_pressure_gate_allows_for_test",
+    "replay_sequence_guard_for_test",
+    "build_reduction_apply_plan_for_test",
+    "reduce_messages_with_production_pressure_for_test",
+    "run_guard_linked_pipeline_fixture_for_test",
+    "guard_linked_pipeline_failure_fixture_for_test",
+    "reduce_messages_noop_for_test",
+    "inspect_production_reduction_context_for_test",
+    "merge_production_reduction_trace_for_test",
+    "adapt_tool_projection_reload_stage_for_test",
+    "adapt_microcompact_stage_for_test",
+    "adapt_deterministic_autocompact_stage_for_test",
+    "accumulate_stage_controls_for_test",
+    "StageAccumulationTestOutcome",
+    "FrontierAttemptIdentityForTest",
+    "PreparedBoundedReplayForTest",
+    "PreparedFrontierInvocationForTest",
+    "SelectedFrontierMessagesForTest",
+    "PreparedConstrainedProcessForTest"
+  ],
+  "cfg_test_gated_helpers": [
+    "session::reduction::pipeline::reduce_fixture_for_test",
+    "session::reduction::pipeline::GuardLinkedPipelineFixtureResult"
+  ],
+  "retained_integration": [
+    "hard_limit_with_disabled_compaction_returns_context_exhausted",
+    "submit_prompt_runs_guard_linked_pipeline_when_new_stages_enabled",
+    "pipeline_applies_projection_reload_then_microcompact_in_one_invocation"
+  ],
+  "removed_alias_references": 0,
+  "migrated_case_command_consumers": 0
+}
