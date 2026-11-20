@@ -235,4 +235,28 @@ mod tests {
             "zen-agent-cli doctor.rs must not import zen_agent_core directly"
         );
     }
+
+    #[test]
+    fn terminal_dev_service_dependencies_disable_default_embeddings_feature() {
+        let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for rel in [
+            "bins/zen-agent-cli/Cargo.toml",
+            "crates/zen-agent-tui-app/Cargo.toml",
+            "bins/zen-agent-acp/Cargo.toml",
+        ] {
+            let manifest = fs::read_to_string(workspace_root.join(rel))
+                .unwrap_or_else(|err| panic!("failed to read {rel}: {err}"));
+            let (_, dev_deps) = manifest
+                .split_once("[dev-dependencies]")
+                .unwrap_or_else(|| panic!("{rel} must separate [dev-dependencies]"));
+            let service_line = dev_deps
+                .lines()
+                .find(|line| line.trim_start().starts_with("zen-agent-service ="))
+                .unwrap_or_else(|| panic!("{rel} missing dev zen-agent-service line"));
+            assert!(
+                service_line.contains("default-features = false"),
+                "{rel} dev dependency on zen-agent-service must set default-features = false to prevent local-embeddings feature unification: {service_line}"
+            );
+        }
+    }
 }

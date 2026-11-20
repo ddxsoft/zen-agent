@@ -1,0 +1,426 @@
+   Compiling zen-agent-proto v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-proto)
+    Checking num v0.4.3
+    Checking primeorder v0.13.6
+    Checking rand_core v0.9.5
+    Checking hashlink v0.10.0
+    Checking futures-intrusive v0.5.0
+   Compiling ort-sys v2.0.0-rc.10
+    Checking crossbeam-queue v0.3.12
+   Compiling curve25519-dalek-derive v0.1.1
+   Compiling jsonschema-value v0.60.1
+    Checking utf8parse v0.2.2
+   Compiling esaxx-rs v0.1.10
+   Compiling hex v0.4.3
+    Checking anstyle v1.0.14
+   Compiling unicode-general-category v1.1.0
+    Checking rawpointer v0.2.1
+    Checking minimal-lexical v0.2.1
+    Checking borrow-or-share v0.2.4
+   Compiling dotenvy v0.15.7
+    Checking once_cell_polyfill v1.70.2
+    Checking anstyle-wincon v3.0.11
+   Compiling sqlx-macros-core v0.8.6
+    Checking fluent-uri v0.4.1
+    Checking nom v7.1.3
+    Checking matrixmultiply v0.3.11
+    Checking anstyle-parse v1.0.0
+    Checking curve25519-dalek v4.1.3
+    Checking sqlx-core v0.8.6
+    Checking rand_chacha v0.9.0
+    Checking fraction v0.17.0
+    Checking rayon v1.12.0
+    Checking onig_sys v69.9.3
+   Compiling darling v0.23.0
+    Checking cipher v0.4.4
+    Checking num-bigint-dig v0.8.6
+    Checking ed25519 v2.2.3
+    Checking libsqlite3-sys v0.30.1
+    Checking flume v0.11.1
+    Checking pkcs1 v0.7.5
+    Checking itertools v0.14.0
+    Checking zen-agent-sandbox-protocol v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-sandbox-protocol)
+    Checking atoi v2.0.0
+    Checking anstyle-query v1.1.5
+    Checking toml_datetime v0.6.11
+    Checking serde_spanned v0.6.9
+   Compiling monostate-impl v0.1.18
+    Checking winnow v0.7.15
+    Checking is_terminal_polyfill v1.70.2
+    Checking micromap v0.3.0
+    Checking toml_write v0.1.2
+    Checking bytecount v0.6.9
+    Checking vsimd v0.8.0
+   Compiling pastey v0.2.3
+    Checking num-cmp v0.1.0
+   Compiling macro_rules_attribute-proc_macro v0.2.3
+    Checking base64 v0.13.1
+    Checking colorchoice v1.0.5
+    Checking outref v0.5.2
+    Checking uuid-simd v0.8.0
+    Checking anstream v1.0.0
+    Checking spm_precompiled v0.1.4
+    Checking macro_rules_attribute v0.2.3
+    Checking toml_edit v0.22.27
+    Checking referencing v0.60.1
+    Checking monostate v0.1.18
+    Checking sqlx-sqlite v0.8.6
+    Checking zen-agent-sandbox-init v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-sandbox-init)
+    Checking rayon-cond v0.4.0
+    Checking rsa v0.9.10
+    Checking ed25519-dalek v2.2.0
+    Checking onig v6.5.3
+    Checking rand v0.9.4
+    Checking ndarray v0.16.1
+   Compiling sqlx-macros v0.8.6
+    Checking p384 v0.13.1
+    Checking p256 v0.13.2
+    Checking zen-agent-ports v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-ports)
+    Checking compact_str v0.9.1
+    Checking fancy-regex v0.19.2
+    Checking jsonschema-regex v0.60.1
+    Checking unicode-normalization-alignments v0.1.12
+    Checking dary_heap v0.3.9
+    Checking email_address v0.2.9
+    Checking libloading v0.8.9
+    Checking filetime v0.2.29
+    Checking data-encoding v2.11.1
+    Checking strsim v0.11.1
+    Checking unicode_categories v0.1.1
+    Checking unsafe-libyaml v0.2.11
+    Checking smallvec v2.0.0-alpha.10
+    Checking clap_lex v1.1.0
+    Checking clap_builder v4.6.0
+    Checking ort v2.0.0-rc.10
+    Checking serde_yaml v0.9.34+deprecated
+    Checking tokenizers v0.22.2
+    Checking jsonschema v0.60.0
+    Checking tar v0.4.46
+    Checking jsonwebtoken v11.1.0
+    Checking sqlx v0.8.6
+    Checking toml v0.8.23
+    Checking cbc v0.1.2
+    Checking aes v0.8.4
+    Checking zen-agent-core v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-core)
+   Compiling clap_derive v4.6.1
+   Compiling thiserror v1.0.69
+    Checking clap v4.6.1
+    Checking zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+    Checking zen-agent-client v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-client)
+   Compiling thiserror-impl v1.0.69
+   Compiling winapi v0.3.9
+    Checking taiyi-llm-core v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+    Checking futures-lite v2.6.1
+    Checking sharded-slab v0.1.7
+    Checking matchers v0.2.0
+    Checking tracing-log v0.2.0
+    Checking nu-ansi-term v0.50.3
+    Checking winapi-util v0.1.11
+    Checking thread_local v1.1.9
+   Compiling serde_derive_internals v0.29.1
+   Compiling rustix v1.1.4
+    Checking unicode-width v0.1.14
+   Compiling instability v0.3.12
+   Compiling unicode-segmentation v1.13.2
+   Compiling convert_case v0.10.0
+   Compiling schemars_derive v1.2.1
+    Checking tracing-subscriber v0.3.23
+    Checking same-file v1.0.6
+    Checking crossterm_winapi v0.9.1
+    Checking zen-agent-channel-composition v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-channel-composition)
+    Checking tempfile v3.27.0
+    Checking event-listener-strategy v0.5.4
+    Checking itertools v0.13.0
+   Compiling strum_macros v0.26.4
+   Compiling async-io v2.6.0
+    Checking errno v0.3.14
+    Checking quick-xml v0.41.0
+   Compiling pulldown-cmark v0.13.4
+   Compiling unicode-xid v0.2.6
+    Checking dyn-clone v1.0.20
+    Checking unicode-width v0.2.0
+    Checking linked-hash-map v0.5.6
+   Compiling indoc v2.0.7
+    Checking yaml-rust v0.4.5
+    Checking schemars v1.2.1
+   Compiling derive_more-impl v2.1.1
+    Checking plist v1.10.0
+    Checking strum v0.26.3
+    Checking unicode-truncate v1.1.0
+    Checking async-channel v2.5.0
+    Checking crossterm v0.28.1
+    Checking walkdir v2.5.0
+    Checking taiyi-llm-reliable v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+   Compiling serde_with_macros v3.21.0
+    Checking piper v0.2.5
+    Checking compact_str v0.8.2
+    Checking fancy-regex v0.16.2
+    Checking lru v0.12.5
+    Checking polling v3.11.0
+    Checking bincode v1.3.3
+    Checking async-task v4.7.1
+    Checking unicase v2.9.0
+    Checking cassowary v0.3.0
+    Checking ratatui v0.29.0
+    Checking blocking v1.6.2
+    Checking syntect v5.3.0
+    Checking serde_with v3.21.0
+    Checking derive_more v2.1.1
+    Checking zen-agent-presentation v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-presentation)
+    Checking windows-sys v0.59.0
+    Checking nibble_vec v0.1.0
+    Checking fixedbitset v0.5.7
+    Checking endian-type v0.1.2
+    Checking error-code v3.3.2
+    Checking clipboard-win v5.4.1
+    Checking radix_trie v0.2.1
+    Checking futures-concurrency v7.7.1
+    Checking fd-lock v4.0.4
+    Checking zen-agent-tui-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-tui-app)
+    Checking agent-client-protocol-schema v1.4.0
+    Checking async-process v2.5.0
+    Checking taiyi-llm-catalog v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+    Checking taiyi-llm-config v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+    Checking zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+warning: field `extension_reader` is never read
+  --> crates\zen-agent-app\src\app\services\diagnostics.rs:44:9
+   |
+37 | pub(crate) struct DiagnosticsServiceDeps {
+   |                   ---------------------- field in this struct
+...
+44 |     pub extension_reader: Arc<dyn ExtensionDiagnosticsReader>,
+   |         ^^^^^^^^^^^^^^^^
+   |
+   = note: `DiagnosticsServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `sandbox_process_bridge` is never read
+   --> crates\zen-agent-app\src\app\services\extensions.rs:300:9
+    |
+270 | pub(crate) struct ExtensionServiceDeps {
+    |                   -------------------- field in this struct
+...
+300 |     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
+    |         ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `ExtensionServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+   --> crates\zen-agent-app\src\app\services\model_loop_context.rs:132:14
+    |
+132 | pub async fn run_bounded_frontier(
+    |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `workspace_root` and `session_tool_budget_limit` are never read
+  --> crates\zen-agent-app\src\app\services\readiness.rs:41:9
+   |
+29 | pub(crate) struct ReadinessServiceDeps {
+   |                   -------------------- fields in this struct
+...
+41 |     pub workspace_root: PathBuf,
+   |         ^^^^^^^^^^^^^^
+42 |     pub session_tool_budget_limit: PersonalBudgetLimit,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `ReadinessServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `bridge_guard_state_to_llm_breaker` is never used
+  --> crates\zen-agent-app\src\session\reduction\guard.rs:93:8
+   |
+93 | pub fn bridge_guard_state_to_llm_breaker(
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `NoopContextReductionOrchestrator` is never constructed
+   --> crates\zen-agent-app\src\session\reduction\orchestrator.rs:121:19
+    |
+121 | pub(crate) struct NoopContextReductionOrchestrator;
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `skill_attachment_policy_source` is never read
+   --> crates\zen-agent-app\src\session\service.rs:182:5
+    |
+179 | pub struct SessionAppService<'a, C: ?Sized> {
+    |            ----------------- field in this struct
+...
+182 |     skill_attachment_policy_source: &'a SkillAttachmentPolicySource,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variants `Conflict` and `Rejected` are never constructed
+  --> crates\zen-agent-app\src\session\workflow\frontier_store_breaker.rs:11:5
+   |
+ 9 | pub enum FrontierStoreObservation {
+   |          ------------------------ variants in this enum
+10 |     Success,
+11 |     Conflict,
+   |     ^^^^^^^^
+12 |     Rejected,
+   |     ^^^^^^^^
+   |
+   = note: `FrontierStoreObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: method `as_str` is never used
+  --> crates\zen-agent-app\src\session\workflow\llm_compaction_breaker.rs:18:12
+   |
+17 | impl LlmCompactionAttemptDisposition {
+   | ------------------------------------ method in this implementation
+18 |     pub fn as_str(self) -> &'static str {
+   |            ^^^^^^
+
+warning: function `run_planned_llm_compaction_attempt` is never used
+   --> crates\zen-agent-app\src\session\workflow\llm_compaction_breaker.rs:147:8
+    |
+147 | pub fn run_planned_llm_compaction_attempt<T>(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ReplayAtomicGroupKey` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:10:12
+   |
+10 | pub struct ReplayAtomicGroupKey(pub String);
+   |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ReplayFrameSeed` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:13:12
+   |
+13 | pub struct ReplayFrameSeed {
+   |            ^^^^^^^^^^^^^^^
+
+warning: struct `ReplayFrameBuildResult` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:23:12
+   |
+23 | pub struct ReplayFrameBuildResult {
+   |            ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `WorkingFrame` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:52:8
+   |
+52 | struct WorkingFrame {
+   |        ^^^^^^^^^^^^
+
+warning: function `build_replay_frames` is never used
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:57:8
+   |
+57 | pub fn build_replay_frames(seeds: Vec<ReplayFrameSeed>) -> Result<ReplayFrameBuildResult> {
+   |        ^^^^^^^^^^^^^^^^^^^
+
+warning: function `validate_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:161:4
+    |
+161 | fn validate_seed(seed: &ReplayFrameSeed) -> Result<()> {
+    |    ^^^^^^^^^^^^^
+
+warning: function `frame_from_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:225:4
+    |
+225 | fn frame_from_seed(seed: ReplayFrameSeed) -> ReplayFrame {
+    |    ^^^^^^^^^^^^^^^
+
+warning: function `merge_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:236:4
+    |
+236 | fn merge_seed(working: &mut WorkingFrame, seed: ReplayFrameSeed) -> Result<()> {
+    |    ^^^^^^^^^^
+
+warning: function `merge_durable_ranges` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:271:4
+    |
+271 | fn merge_durable_ranges(
+    |    ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `merge_invocation_spans` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:290:4
+    |
+290 | fn merge_invocation_spans(
+    |    ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `protection_for` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:309:4
+    |
+309 | fn protection_for(kind: ReplayFrameKind, coverage: ReplayFrameCoverage) -> ReplayProtection {
+    |    ^^^^^^^^^^^^^^
+
+warning: variants `PolicyDenied`, `DuplicateCandidate`, and `StoreFault` are never constructed
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\breaker.rs:12:5
+   |
+ 9 | pub enum SemanticBreakerObservation {
+   |          -------------------------- variants in this enum
+...
+12 |     PolicyDenied,
+   |     ^^^^^^^^^^^^
+13 |     DuplicateCandidate,
+   |     ^^^^^^^^^^^^^^^^^^
+14 |     NoMeasurableBenefit,
+15 |     StoreFault,
+   |     ^^^^^^^^^^
+   |
+   = note: `SemanticBreakerObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: fields `route` and `estimated_input_units` are never read
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\preflight.rs:20:9
+   |
+18 | pub struct PreparedSemanticRequest {
+   |            ----------------------- fields in this struct
+19 |     pub request: ChatCompletionRequest,
+20 |     pub route: ModelRouteDescriptor,
+   |         ^^^^^
+...
+24 |     pub estimated_input_units: u32,
+   |         ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `PreparedSemanticRequest` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+  --> crates\zen-agent-app\src\session\workflow\submit_prompt.rs:59:14
+   |
+59 | pub async fn run_bounded_frontier(
+   |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `compute_next_due_after` is never used
+   --> crates\zen-agent-app\src\stewardship\workflow\schedules.rs:776:15
+    |
+776 | pub(crate) fn compute_next_due_after(
+    |               ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `zen-agent-app` (lib) generated 25 warnings
+    Checking taiyi-llm-adapters v0.4.6 (https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a441)
+    Checking home v0.5.12
+   Compiling agent-client-protocol-derive v1.2.0
+    Checking shell-words v1.1.1
+    Checking rustc-hash v2.1.2
+    Checking agent-client-protocol v1.2.0
+    Checking rustyline v14.0.0
+    Checking zen-agent-llm-bridge v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-llm-bridge)
+    Checking zen-agent-http v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-http)
+    Checking zen-agent-tui v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-tui)
+    Checking clap_complete v4.6.7
+    Checking zen-agent-cli v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-cli)
+    Checking zen-agent-service v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-service)
+    Checking zen-agent-acp v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-acp)
+    Checking zen-agent-channeld v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-channeld)
+    Checking zen-agent-document-worker v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\bins\zen-agent-document-worker)
+warning: function `prepare_repository_bundle_export` is never used
+   --> crates\zen-agent-adapters\src\bin\session_worker.rs:380:4
+    |
+380 | fn prepare_repository_bundle_export(repo: &Path, export: &Path, sha: &str) -> Result<()> {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `configure_repository_bundle_environment` is never used
+   --> crates\zen-agent-adapters\src\bin\session_worker.rs:393:4
+    |
+393 | fn configure_repository_bundle_environment(command: &mut tokio::process::Command) {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `repository_bundle_command` is never used
+   --> crates\zen-agent-adapters\src\bin\session_worker.rs:397:4
+    |
+397 | fn repository_bundle_command(export: &Path, temporary: &Path) -> tokio::process::Command {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `read_repository_bundle` is never used
+   --> crates\zen-agent-adapters\src\bin\session_worker.rs:407:4
+    |
+407 | fn read_repository_bundle(path: &Path) -> Result<Vec<u8>> {
+    |    ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `zen-agent-adapters` (bin "zen-agent-session-worker") generated 4 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 59s

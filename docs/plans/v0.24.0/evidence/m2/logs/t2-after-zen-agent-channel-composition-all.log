@@ -1,0 +1,1085 @@
+zen-agent-channel-composition v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-channel-composition)
+├── anyhow feature "default"
+│   ├── anyhow v1.0.102
+│   └── anyhow feature "std"
+│       └── anyhow v1.0.102
+├── async-trait feature "default"
+│   └── async-trait v0.1.89 (proc-macro)
+│       ├── proc-macro2 feature "default"
+│       │   ├── proc-macro2 v1.0.106
+│       │   │   └── unicode-ident feature "default"
+│       │   │       └── unicode-ident v1.0.24
+│       │   └── proc-macro2 feature "proc-macro"
+│       │       └── proc-macro2 v1.0.106 (*)
+│       ├── quote feature "default"
+│       │   ├── quote v1.0.45
+│       │   │   └── proc-macro2 v1.0.106 (*)
+│       │   └── quote feature "proc-macro"
+│       │       ├── quote v1.0.45 (*)
+│       │       └── proc-macro2 feature "proc-macro" (*)
+│       ├── syn feature "clone-impls"
+│       │   └── syn v2.0.117
+│       │       ├── proc-macro2 v1.0.106 (*)
+│       │       ├── quote v1.0.45 (*)
+│       │       └── unicode-ident feature "default" (*)
+│       ├── syn feature "full"
+│       │   └── syn v2.0.117 (*)
+│       ├── syn feature "parsing"
+│       │   └── syn v2.0.117 (*)
+│       ├── syn feature "printing"
+│       │   └── syn v2.0.117 (*)
+│       ├── syn feature "proc-macro"
+│       │   ├── syn v2.0.117 (*)
+│       │   ├── proc-macro2 feature "proc-macro" (*)
+│       │   └── quote feature "proc-macro" (*)
+│       └── syn feature "visit-mut"
+│           └── syn v2.0.117 (*)
+├── serde feature "default"
+│   ├── serde v1.0.228
+│   │   ├── serde_core feature "result"
+│   │   │   └── serde_core v1.0.228
+│   │   └── serde_derive feature "default"
+│   │       └── serde_derive v1.0.228 (proc-macro)
+│   │           ├── proc-macro2 feature "proc-macro" (*)
+│   │           ├── quote feature "proc-macro" (*)
+│   │           ├── syn feature "clone-impls" (*)
+│   │           ├── syn feature "derive"
+│   │           │   └── syn v2.0.117 (*)
+│   │           ├── syn feature "parsing" (*)
+│   │           ├── syn feature "printing" (*)
+│   │           └── syn feature "proc-macro" (*)
+│   └── serde feature "std"
+│       ├── serde v1.0.228 (*)
+│       └── serde_core feature "std"
+│           └── serde_core v1.0.228
+├── serde feature "derive"
+│   ├── serde v1.0.228 (*)
+│   └── serde feature "serde_derive"
+│       └── serde v1.0.228 (*)
+├── time feature "default"
+│   ├── time v0.3.47
+│   │   ├── powerfmt v0.2.0
+│   │   ├── serde_core v1.0.228
+│   │   ├── deranged feature "default"
+│   │   │   └── deranged v0.5.8
+│   │   │       ├── powerfmt v0.2.0
+│   │   │       └── serde_core v1.0.228
+│   │   ├── deranged feature "powerfmt"
+│   │   │   └── deranged v0.5.8 (*)
+│   │   ├── itoa feature "default"
+│   │   │   └── itoa v1.0.18
+│   │   ├── num-conv feature "default"
+│   │   │   └── num-conv v0.2.2
+│   │   ├── time-core feature "default"
+│   │   │   └── time-core v0.1.8
+│   │   └── time-macros feature "default"
+│   │       └── time-macros v0.2.27 (proc-macro)
+│   │           ├── num-conv feature "default" (*)
+│   │           └── time-core feature "default" (*)
+│   └── time feature "std"
+│       ├── time v0.3.47 (*)
+│       └── time feature "alloc"
+│           ├── time v0.3.47 (*)
+│           └── serde_core feature "alloc"
+│               └── serde_core v1.0.228
+├── time feature "formatting"
+│   ├── time v0.3.47 (*)
+│   ├── time feature "std" (*)
+│   └── time-macros feature "formatting"
+│       └── time-macros v0.2.27 (proc-macro) (*)
+├── time feature "macros"
+│   └── time v0.3.47 (*)
+├── time feature "parsing"
+│   ├── time v0.3.47 (*)
+│   └── time-macros feature "parsing"
+│       └── time-macros v0.2.27 (proc-macro) (*)
+├── time feature "serde"
+│   ├── time v0.3.47 (*)
+│   ├── deranged feature "serde"
+│   │   └── deranged v0.5.8 (*)
+│   └── time-macros feature "serde"
+│       └── time-macros v0.2.27 (proc-macro) (*)
+├── time feature "serde-well-known"
+│   ├── time v0.3.47 (*)
+│   ├── time feature "formatting" (*)
+│   ├── time feature "parsing" (*)
+│   └── time feature "serde" (*)
+├── zen-agent-adapters feature "channels"
+│   └── zen-agent-adapters v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-adapters)
+│       ├── anyhow feature "default" (*)
+│       ├── async-trait feature "default" (*)
+│       ├── time feature "default" (*)
+│       ├── time feature "formatting" (*)
+│       ├── time feature "macros" (*)
+│       ├── time feature "parsing" (*)
+│       ├── time feature "serde" (*)
+│       ├── time feature "serde-well-known" (*)
+│       ├── tokio feature "default"
+│       │   └── tokio v1.52.3
+│       │       ├── mio v1.2.1
+│       │       │   ├── windows-sys feature "Wdk_Foundation"
+│       │       │   │   ├── windows-sys v0.61.2
+│       │       │   │   │   └── windows-link v0.2.1
+│       │       │   │   └── windows-sys feature "Wdk"
+│       │       │   │       ├── windows-sys v0.61.2 (*)
+│       │       │   │       └── windows-sys feature "Win32_Foundation"
+│       │       │   │           ├── windows-sys v0.61.2 (*)
+│       │       │   │           └── windows-sys feature "Win32"
+│       │       │   │               ├── windows-sys v0.61.2 (*)
+│       │       │   │               └── windows-sys feature "Win32_Foundation" (*)
+│       │       │   ├── windows-sys feature "Wdk_Storage_FileSystem"
+│       │       │   │   ├── windows-sys v0.61.2 (*)
+│       │       │   │   └── windows-sys feature "Wdk_Storage"
+│       │       │   │       ├── windows-sys v0.61.2 (*)
+│       │       │   │       └── windows-sys feature "Wdk" (*)
+│       │       │   ├── windows-sys feature "Wdk_System_IO"
+│       │       │   │   ├── windows-sys v0.61.2 (*)
+│       │       │   │   └── windows-sys feature "Wdk_System"
+│       │       │   │       ├── windows-sys v0.61.2 (*)
+│       │       │   │       └── windows-sys feature "Wdk" (*)
+│       │       │   ├── windows-sys feature "Win32_Foundation" (*)
+│       │       │   ├── windows-sys feature "Win32_Networking_WinSock"
+│       │       │   │   ├── windows-sys v0.61.2 (*)
+│       │       │   │   └── windows-sys feature "Win32_Networking"
+│       │       │   │       ├── windows-sys v0.61.2 (*)
+│       │       │   │       └── windows-sys feature "Win32" (*)
+│       │       │   ├── windows-sys feature "Win32_Security"
+│       │       │   │   ├── windows-sys v0.61.2 (*)
+│       │       │   │   └── windows-sys feature "Win32" (*)
+│       │       │   ├── windows-sys feature "Win32_Storage_FileSystem"
+│       │       │   │   ├── windows-sys v0.61.2 (*)
+│       │       │   │   └── windows-sys feature "Win32_Storage"
+│       │       │   │       ├── windows-sys v0.61.2 (*)
+│       │       │   │       └── windows-sys feature "Win32" (*)
+│       │       │   ├── windows-sys feature "Win32_System_IO"
+│       │       │   │   ├── windows-sys v0.61.2 (*)
+│       │       │   │   └── windows-sys feature "Win32_System"
+│       │       │   │       ├── windows-sys v0.61.2 (*)
+│       │       │   │       └── windows-sys feature "Win32" (*)
+│       │       │   ├── windows-sys feature "Win32_System_WindowsProgramming"
+│       │       │   │   ├── windows-sys v0.61.2 (*)
+│       │       │   │   └── windows-sys feature "Win32_System" (*)
+│       │       │   └── windows-sys feature "default"
+│       │       │       └── windows-sys v0.61.2 (*)
+│       │       ├── bytes feature "default"
+│       │       │   ├── bytes v1.11.1
+│       │       │   └── bytes feature "std"
+│       │       │       └── bytes v1.11.1
+│       │       ├── windows-sys feature "default" (*)
+│       │       ├── pin-project-lite feature "default"
+│       │       │   └── pin-project-lite v0.2.17
+│       │       ├── socket2 feature "all"
+│       │       │   └── socket2 v0.6.4
+│       │       │       ├── windows-sys feature "Win32_Foundation" (*)
+│       │       │       ├── windows-sys feature "Win32_Networking_WinSock" (*)
+│       │       │       ├── windows-sys feature "Win32_System_IO" (*)
+│       │       │       ├── windows-sys feature "Win32_System_Threading"
+│       │       │       │   ├── windows-sys v0.61.2 (*)
+│       │       │       │   └── windows-sys feature "Win32_System" (*)
+│       │       │       ├── windows-sys feature "Win32_System_WindowsProgramming" (*)
+│       │       │       └── windows-sys feature "default" (*)
+│       │       ├── socket2 feature "default"
+│       │       │   └── socket2 v0.6.4 (*)
+│       │       └── tokio-macros feature "default"
+│       │           └── tokio-macros v2.7.0 (proc-macro)
+│       │               ├── proc-macro2 feature "default" (*)
+│       │               ├── quote feature "default" (*)
+│       │               ├── syn feature "default"
+│       │               │   ├── syn v2.0.117 (*)
+│       │               │   ├── syn feature "clone-impls" (*)
+│       │               │   ├── syn feature "derive" (*)
+│       │               │   ├── syn feature "parsing" (*)
+│       │               │   ├── syn feature "printing" (*)
+│       │               │   └── syn feature "proc-macro" (*)
+│       │               └── syn feature "full" (*)
+│       ├── tokio feature "macros"
+│       │   ├── tokio v1.52.3 (*)
+│       │   └── tokio feature "tokio-macros"
+│       │       └── tokio v1.52.3 (*)
+│       ├── tokio feature "net"
+│       │   ├── tokio v1.52.3 (*)
+│       │   ├── tokio feature "libc"
+│       │   │   └── tokio v1.52.3 (*)
+│       │   ├── tokio feature "mio"
+│       │   │   └── tokio v1.52.3 (*)
+│       │   ├── tokio feature "socket2"
+│       │   │   └── tokio v1.52.3 (*)
+│       │   ├── tokio feature "windows-sys"
+│       │   │   └── tokio v1.52.3 (*)
+│       │   ├── mio feature "net"
+│       │   │   └── mio v1.2.1 (*)
+│       │   ├── mio feature "os-ext"
+│       │   │   ├── mio v1.2.1 (*)
+│       │   │   ├── mio feature "os-poll"
+│       │   │   │   └── mio v1.2.1 (*)
+│       │   │   ├── windows-sys feature "Win32_Security" (*)
+│       │   │   └── windows-sys feature "Win32_System_Pipes"
+│       │   │       ├── windows-sys v0.61.2 (*)
+│       │   │       └── windows-sys feature "Win32_System" (*)
+│       │   ├── mio feature "os-poll" (*)
+│       │   ├── windows-sys feature "Win32_Foundation" (*)
+│       │   ├── windows-sys feature "Win32_Security" (*)
+│       │   ├── windows-sys feature "Win32_Storage_FileSystem" (*)
+│       │   ├── windows-sys feature "Win32_System_Pipes" (*)
+│       │   └── windows-sys feature "Win32_System_SystemServices"
+│       │       ├── windows-sys v0.61.2 (*)
+│       │       └── windows-sys feature "Win32_System" (*)
+│       ├── tokio feature "process"
+│       │   ├── tokio v1.52.3 (*)
+│       │   ├── tokio feature "bytes"
+│       │   │   └── tokio v1.52.3 (*)
+│       │   ├── tokio feature "libc" (*)
+│       │   ├── tokio feature "mio" (*)
+│       │   ├── tokio feature "signal-hook-registry"
+│       │   │   └── tokio v1.52.3 (*)
+│       │   ├── tokio feature "windows-sys" (*)
+│       │   ├── mio feature "net" (*)
+│       │   ├── mio feature "os-ext" (*)
+│       │   ├── mio feature "os-poll" (*)
+│       │   ├── windows-sys feature "Win32_Foundation" (*)
+│       │   ├── windows-sys feature "Win32_System_Threading" (*)
+│       │   └── windows-sys feature "Win32_System_WindowsProgramming" (*)
+│       ├── tokio feature "rt-multi-thread"
+│       │   ├── tokio v1.52.3 (*)
+│       │   └── tokio feature "rt"
+│       │       └── tokio v1.52.3 (*)
+│       ├── tokio feature "signal"
+│       │   ├── tokio v1.52.3 (*)
+│       │   ├── tokio feature "libc" (*)
+│       │   ├── tokio feature "mio" (*)
+│       │   ├── tokio feature "signal-hook-registry" (*)
+│       │   ├── tokio feature "windows-sys" (*)
+│       │   ├── mio feature "net" (*)
+│       │   ├── mio feature "os-ext" (*)
+│       │   ├── mio feature "os-poll" (*)
+│       │   ├── windows-sys feature "Win32_Foundation" (*)
+│       │   └── windows-sys feature "Win32_System_Console"
+│       │       ├── windows-sys v0.61.2 (*)
+│       │       └── windows-sys feature "Win32_System" (*)
+│       ├── tokio feature "test-util"
+│       │   ├── tokio v1.52.3 (*)
+│       │   ├── tokio feature "rt" (*)
+│       │   ├── tokio feature "sync"
+│       │   │   └── tokio v1.52.3 (*)
+│       │   └── tokio feature "time"
+│       │       └── tokio v1.52.3 (*)
+│       ├── tokio feature "time" (*)
+│       ├── uuid feature "default"
+│       │   ├── uuid v1.23.2
+│       │   │   ├── serde_core v1.0.228
+│       │   │   ├── sha1_smol v1.0.1
+│       │   │   └── getrandom feature "default"
+│       │   │       └── getrandom v0.4.2
+│       │   │           └── cfg-if feature "default"
+│       │   │               └── cfg-if v1.0.4
+│       │   └── uuid feature "std"
+│       │       └── uuid v1.23.2 (*)
+│       ├── uuid feature "serde"
+│       │   └── uuid v1.23.2 (*)
+│       ├── uuid feature "v4"
+│       │   ├── uuid v1.23.2 (*)
+│       │   └── uuid feature "rng"
+│       │       └── uuid v1.23.2 (*)
+│       ├── uuid feature "v5"
+│       │   ├── uuid v1.23.2 (*)
+│       │   └── uuid feature "sha1"
+│       │       └── uuid v1.23.2 (*)
+│       ├── aes feature "default"
+│       │   └── aes v0.8.4
+│       │       ├── cfg-if feature "default" (*)
+│       │       ├── cipher feature "default"
+│       │       │   └── cipher v0.4.4
+│       │       │       ├── crypto-common feature "default"
+│       │       │       │   └── crypto-common v0.1.7
+│       │       │       │       ├── generic-array feature "default"
+│       │       │       │       │   └── generic-array v0.14.7
+│       │       │       │       │       └── typenum feature "default"
+│       │       │       │       │           └── typenum v1.20.1
+│       │       │       │       │       [build-dependencies]
+│       │       │       │       │       └── version_check feature "default"
+│       │       │       │       │           └── version_check v0.9.5
+│       │       │       │       ├── generic-array feature "more_lengths"
+│       │       │       │       │   └── generic-array v0.14.7 (*)
+│       │       │       │       └── typenum feature "default" (*)
+│       │       │       └── inout feature "default"
+│       │       │           └── inout v0.1.4
+│       │       │               ├── generic-array feature "default" (*)
+│       │       │               └── block-padding feature "default"
+│       │       │                   └── block-padding v0.3.3
+│       │       │                       └── generic-array feature "default" (*)
+│       │       └── cpufeatures feature "default"
+│       │           └── cpufeatures v0.2.17
+│       ├── base64 feature "default"
+│       │   ├── base64 v0.22.1
+│       │   └── base64 feature "std"
+│       │       ├── base64 v0.22.1
+│       │       └── base64 feature "alloc"
+│       │           └── base64 v0.22.1
+│       ├── cbc feature "alloc"
+│       │   ├── cbc v0.1.2
+│       │   │   └── cipher feature "default" (*)
+│       │   └── cipher feature "alloc"
+│       │       └── cipher v0.4.4 (*)
+│       ├── cbc feature "block-padding"
+│       │   ├── cbc v0.1.2 (*)
+│       │   └── cipher feature "block-padding"
+│       │       ├── cipher v0.4.4 (*)
+│       │       └── inout feature "block-padding"
+│       │           └── inout v0.1.4 (*)
+│       ├── cbc feature "default"
+│       │   ├── cbc v0.1.2 (*)
+│       │   └── cbc feature "block-padding" (*)
+│       ├── reqwest feature "json"
+│       │   └── reqwest v0.12.28
+│       │       ├── futures-core v0.3.32
+│       │       ├── serde feature "default" (*)
+│       │       ├── tokio feature "net" (*)
+│       │       ├── tokio feature "time" (*)
+│       │       ├── bytes feature "default" (*)
+│       │       ├── pin-project-lite feature "default" (*)
+│       │       ├── base64 feature "default" (*)
+│       │       ├── http feature "default"
+│       │       │   ├── http v1.4.1
+│       │       │   │   ├── itoa feature "default" (*)
+│       │       │   │   └── bytes feature "default" (*)
+│       │       │   └── http feature "std"
+│       │       │       └── http v1.4.1 (*)
+│       │       ├── http-body feature "default"
+│       │       │   └── http-body v1.0.1
+│       │       │       ├── bytes feature "default" (*)
+│       │       │       └── http feature "default" (*)
+│       │       ├── http-body-util feature "default"
+│       │       │   └── http-body-util v0.1.3
+│       │       │       ├── futures-core v0.3.32
+│       │       │       ├── bytes feature "default" (*)
+│       │       │       ├── pin-project-lite feature "default" (*)
+│       │       │       ├── http feature "default" (*)
+│       │       │       └── http-body feature "default" (*)
+│       │       ├── hyper feature "client"
+│       │       │   └── hyper v1.10.1
+│       │       │       ├── itoa feature "default" (*)
+│       │       │       ├── tokio feature "default" (*)
+│       │       │       ├── tokio feature "sync" (*)
+│       │       │       ├── bytes feature "default" (*)
+│       │       │       ├── pin-project-lite feature "default" (*)
+│       │       │       ├── futures-core feature "default"
+│       │       │       │   ├── futures-core v0.3.32
+│       │       │       │   └── futures-core feature "std"
+│       │       │       │       ├── futures-core v0.3.32
+│       │       │       │       └── futures-core feature "alloc"
+│       │       │       │           └── futures-core v0.3.32
+│       │       │       ├── http feature "default" (*)
+│       │       │       ├── http-body feature "default" (*)
+│       │       │       ├── atomic-waker feature "default"
+│       │       │       │   └── atomic-waker v1.1.2
+│       │       │       ├── futures-channel feature "default"
+│       │       │       │   ├── futures-channel v0.3.32
+│       │       │       │   │   └── futures-core v0.3.32
+│       │       │       │   └── futures-channel feature "std"
+│       │       │       │       ├── futures-channel v0.3.32 (*)
+│       │       │       │       ├── futures-core feature "std" (*)
+│       │       │       │       └── futures-channel feature "alloc"
+│       │       │       │           ├── futures-channel v0.3.32 (*)
+│       │       │       │           └── futures-core feature "alloc" (*)
+│       │       │       ├── httparse feature "default"
+│       │       │       │   ├── httparse v1.10.1
+│       │       │       │   └── httparse feature "std"
+│       │       │       │       └── httparse v1.10.1
+│       │       │       ├── smallvec feature "const_generics"
+│       │       │       │   └── smallvec v1.15.1
+│       │       │       ├── smallvec feature "const_new"
+│       │       │       │   ├── smallvec v1.15.1
+│       │       │       │   └── smallvec feature "const_generics" (*)
+│       │       │       ├── smallvec feature "default"
+│       │       │       │   └── smallvec v1.15.1
+│       │       │       └── want feature "default"
+│       │       │           └── want v0.3.1
+│       │       │               └── try-lock feature "default"
+│       │       │                   └── try-lock v0.2.5
+│       │       ├── hyper feature "default"
+│       │       │   └── hyper v1.10.1 (*)
+│       │       ├── hyper feature "http1"
+│       │       │   └── hyper v1.10.1 (*)
+│       │       ├── hyper-rustls feature "http1"
+│       │       │   ├── hyper-rustls v0.27.9
+│       │       │   │   ├── hyper v1.10.1 (*)
+│       │       │   │   ├── rustls v0.23.40
+│       │       │   │   │   ├── subtle v2.6.1
+│       │       │   │   │   ├── once_cell feature "alloc"
+│       │       │   │   │   │   ├── once_cell v1.21.4
+│       │       │   │   │   │   └── once_cell feature "race"
+│       │       │   │   │   │       └── once_cell v1.21.4
+│       │       │   │   │   ├── once_cell feature "race" (*)
+│       │       │   │   │   ├── ring feature "default"
+│       │       │   │   │   │   ├── ring v0.17.14
+│       │       │   │   │   │   │   ├── cfg-if v1.0.4
+│       │       │   │   │   │   │   ├── getrandom feature "default"
+│       │       │   │   │   │   │   │   └── getrandom v0.2.17
+│       │       │   │   │   │   │   │       └── cfg-if feature "default" (*)
+│       │       │   │   │   │   │   └── untrusted feature "default"
+│       │       │   │   │   │   │       └── untrusted v0.9.0
+│       │       │   │   │   │   │   [build-dependencies]
+│       │       │   │   │   │   │   └── cc v1.2.63
+│       │       │   │   │   │   │       ├── find-msvc-tools feature "default"
+│       │       │   │   │   │   │       │   └── find-msvc-tools v0.1.9
+│       │       │   │   │   │   │       └── shlex feature "default"
+│       │       │   │   │   │   │           ├── shlex v2.0.1
+│       │       │   │   │   │   │           └── shlex feature "std"
+│       │       │   │   │   │   │               └── shlex v2.0.1
+│       │       │   │   │   │   ├── ring feature "alloc"
+│       │       │   │   │   │   │   └── ring v0.17.14 (*)
+│       │       │   │   │   │   └── ring feature "dev_urandom_fallback"
+│       │       │   │   │   │       └── ring v0.17.14 (*)
+│       │       │   │   │   ├── rustls-pki-types feature "alloc"
+│       │       │   │   │   │   └── rustls-pki-types v1.14.1
+│       │       │   │   │   │       └── zeroize feature "default"
+│       │       │   │   │   │           ├── zeroize v1.8.2
+│       │       │   │   │   │           └── zeroize feature "alloc"
+│       │       │   │   │   │               └── zeroize v1.8.2
+│       │       │   │   │   ├── rustls-pki-types feature "default"
+│       │       │   │   │   │   ├── rustls-pki-types v1.14.1 (*)
+│       │       │   │   │   │   └── rustls-pki-types feature "alloc" (*)
+│       │       │   │   │   ├── zeroize feature "default" (*)
+│       │       │   │   │   └── rustls-webpki feature "alloc"
+│       │       │   │   │       ├── rustls-webpki v0.103.13
+│       │       │   │   │       │   ├── ring v0.17.14 (*)
+│       │       │   │   │       │   ├── rustls-pki-types v1.14.1 (*)
+│       │       │   │   │       │   └── untrusted feature "default" (*)
+│       │       │   │   │       ├── ring feature "alloc" (*)
+│       │       │   │   │       └── rustls-pki-types feature "alloc" (*)
+│       │       │   │   ├── tokio-rustls v0.26.4
+│       │       │   │   │   ├── tokio feature "default" (*)
+│       │       │   │   │   └── rustls feature "std"
+│       │       │   │   │       ├── rustls v0.23.40 (*)
+│       │       │   │   │       ├── once_cell feature "std"
+│       │       │   │   │       │   ├── once_cell v1.21.4
+│       │       │   │   │       │   └── once_cell feature "alloc" (*)
+│       │       │   │   │       ├── rustls-pki-types feature "std"
+│       │       │   │   │       │   ├── rustls-pki-types v1.14.1 (*)
+│       │       │   │   │       │   └── rustls-pki-types feature "alloc" (*)
+│       │       │   │   │       └── rustls-webpki feature "std"
+│       │       │   │   │           ├── rustls-webpki v0.103.13 (*)
+│       │       │   │   │           ├── rustls-pki-types feature "std" (*)
+│       │       │   │   │           └── rustls-webpki feature "alloc" (*)
+│       │       │   │   ├── tokio feature "default" (*)
+│       │       │   │   ├── http feature "default" (*)
+│       │       │   │   ├── hyper-util feature "client-legacy"
+│       │       │   │   │   ├── hyper-util v0.1.20
+│       │       │   │   │   │   ├── futures-util v0.3.32
+│       │       │   │   │   │   │   ├── futures-core v0.3.32
+│       │       │   │   │   │   │   ├── futures-macro v0.3.32 (proc-macro)
+│       │       │   │   │   │   │   │   ├── proc-macro2 feature "default" (*)
+│       │       │   │   │   │   │   │   ├── quote feature "default" (*)
+│       │       │   │   │   │   │   │   ├── syn feature "default" (*)
+│       │       │   │   │   │   │   │   └── syn feature "full" (*)
+│       │       │   │   │   │   │   ├── futures-task v0.3.32
+│       │       │   │   │   │   │   ├── slab v0.4.12
+│       │       │   │   │   │   │   └── pin-project-lite feature "default" (*)
+│       │       │   │   │   │   ├── tokio v1.52.3 (*)
+│       │       │   │   │   │   ├── bytes feature "default" (*)
+│       │       │   │   │   │   ├── pin-project-lite feature "default" (*)
+│       │       │   │   │   │   ├── socket2 feature "all" (*)
+│       │       │   │   │   │   ├── socket2 feature "default" (*)
+│       │       │   │   │   │   ├── base64 feature "default" (*)
+│       │       │   │   │   │   ├── http feature "default" (*)
+│       │       │   │   │   │   ├── http-body feature "default" (*)
+│       │       │   │   │   │   ├── hyper feature "default" (*)
+│       │       │   │   │   │   ├── futures-channel feature "default" (*)
+│       │       │   │   │   │   ├── ipnet feature "default"
+│       │       │   │   │   │   │   ├── ipnet v2.12.0
+│       │       │   │   │   │   │   └── ipnet feature "std"
+│       │       │   │   │   │   │       └── ipnet v2.12.0
+│       │       │   │   │   │   ├── libc feature "default"
+│       │       │   │   │   │   │   ├── libc v0.2.186
+│       │       │   │   │   │   │   └── libc feature "std"
+│       │       │   │   │   │   │       └── libc v0.2.186
+│       │       │   │   │   │   ├── percent-encoding feature "default"
+│       │       │   │   │   │   │   ├── percent-encoding v2.3.2
+│       │       │   │   │   │   │   └── percent-encoding feature "std"
+│       │       │   │   │   │   │       ├── percent-encoding v2.3.2
+│       │       │   │   │   │   │       └── percent-encoding feature "alloc"
+│       │       │   │   │   │   │           └── percent-encoding v2.3.2
+│       │       │   │   │   │   ├── tower-service feature "default"
+│       │       │   │   │   │   │   └── tower-service v0.3.3
+│       │       │   │   │   │   └── tracing feature "std"
+│       │       │   │   │   │       ├── tracing v0.1.44
+│       │       │   │   │   │       │   ├── tracing-core v0.1.36
+│       │       │   │   │   │       │   │   └── once_cell feature "default"
+│       │       │   │   │   │       │   │       ├── once_cell v1.21.4
+│       │       │   │   │   │       │   │       └── once_cell feature "std" (*)
+│       │       │   │   │   │       │   └── pin-project-lite feature "default" (*)
+│       │       │   │   │   │       └── tracing-core feature "std"
+│       │       │   │   │   │           ├── tracing-core v0.1.36 (*)
+│       │       │   │   │   │           └── tracing-core feature "once_cell"
+│       │       │   │   │   │               └── tracing-core v0.1.36 (*)
+│       │       │   │   │   ├── tokio feature "sync" (*)
+│       │       │   │   │   ├── hyper-util feature "client"
+│       │       │   │   │   │   ├── hyper-util v0.1.20 (*)
+│       │       │   │   │   │   ├── tokio feature "net" (*)
+│       │       │   │   │   │   ├── hyper feature "client" (*)
+│       │       │   │   │   │   └── hyper-util feature "tokio"
+│       │       │   │   │   │       ├── hyper-util v0.1.20 (*)
+│       │       │   │   │   │       ├── tokio feature "rt" (*)
+│       │       │   │   │   │       ├── tokio feature "time" (*)
+│       │       │   │   │   │       └── hyper-util feature "tokio" (*)
+│       │       │   │   │   └── hyper-util feature "tokio" (*)
+│       │       │   │   ├── hyper-util feature "tokio" (*)
+│       │       │   │   ├── tower-service feature "default" (*)
+│       │       │   │   └── webpki-roots feature "default"
+│       │       │   │       └── webpki-roots v1.0.7
+│       │       │   │           └── rustls-pki-types v1.14.1 (*)
+│       │       │   └── hyper-util feature "http1"
+│       │       │       ├── hyper-util v0.1.20 (*)
+│       │       │       └── hyper feature "http1" (*)
+│       │       ├── hyper-rustls feature "tls12"
+│       │       │   ├── hyper-rustls v0.27.9 (*)
+│       │       │   ├── rustls feature "tls12"
+│       │       │   │   └── rustls v0.23.40 (*)
+│       │       │   └── tokio-rustls feature "tls12"
+│       │       │       ├── tokio-rustls v0.26.4 (*)
+│       │       │       └── rustls feature "tls12" (*)
+│       │       ├── hyper-util feature "client" (*)
+│       │       ├── hyper-util feature "client-legacy" (*)
+│       │       ├── hyper-util feature "client-proxy"
+│       │       │   ├── hyper-util v0.1.20 (*)
+│       │       │   └── hyper-util feature "client" (*)
+│       │       ├── hyper-util feature "default"
+│       │       │   └── hyper-util v0.1.20 (*)
+│       │       ├── hyper-util feature "http1" (*)
+│       │       ├── hyper-util feature "tokio" (*)
+│       │       ├── percent-encoding feature "default" (*)
+│       │       ├── tower-service feature "default" (*)
+│       │       ├── rustls feature "std" (*)
+│       │       ├── rustls feature "tls12" (*)
+│       │       ├── rustls-pki-types feature "default" (*)
+│       │       ├── rustls-pki-types feature "std" (*)
+│       │       ├── tokio-rustls feature "tls12" (*)
+│       │       ├── webpki-roots feature "default" (*)
+│       │       ├── log feature "default"
+│       │       │   └── log v0.4.30
+│       │       ├── serde_json feature "default"
+│       │       │   ├── serde_json v1.0.150
+│       │       │   │   ├── memchr v2.8.1
+│       │       │   │   ├── serde_core v1.0.228
+│       │       │   │   ├── itoa feature "default" (*)
+│       │       │   │   └── zmij feature "default"
+│       │       │   │       └── zmij v1.0.23
+│       │       │   └── serde_json feature "std"
+│       │       │       ├── serde_json v1.0.150 (*)
+│       │       │       ├── serde_core feature "std" (*)
+│       │       │       └── memchr feature "std"
+│       │       │           ├── memchr v2.8.1
+│       │       │           └── memchr feature "alloc"
+│       │       │               └── memchr v2.8.1
+│       │       ├── serde_urlencoded feature "default"
+│       │       │   └── serde_urlencoded v0.7.1
+│       │       │       ├── serde feature "default" (*)
+│       │       │       ├── itoa feature "default" (*)
+│       │       │       ├── form_urlencoded feature "default"
+│       │       │       │   ├── form_urlencoded v1.2.2
+│       │       │       │   │   └── percent-encoding v2.3.2
+│       │       │       │   └── form_urlencoded feature "std"
+│       │       │       │       ├── form_urlencoded v1.2.2 (*)
+│       │       │       │       ├── percent-encoding feature "std" (*)
+│       │       │       │       └── form_urlencoded feature "alloc"
+│       │       │       │           ├── form_urlencoded v1.2.2 (*)
+│       │       │       │           └── percent-encoding feature "alloc" (*)
+│       │       │       └── ryu feature "default"
+│       │       │           └── ryu v1.0.23
+│       │       ├── sync_wrapper feature "default"
+│       │       │   └── sync_wrapper v1.0.2
+│       │       │       └── futures-core v0.3.32
+│       │       ├── sync_wrapper feature "futures"
+│       │       │   ├── sync_wrapper v1.0.2 (*)
+│       │       │   └── sync_wrapper feature "futures-core"
+│       │       │       └── sync_wrapper v1.0.2 (*)
+│       │       ├── tower feature "retry"
+│       │       │   ├── tower v0.5.3
+│       │       │   │   ├── tokio feature "default" (*)
+│       │       │   │   ├── pin-project-lite feature "default" (*)
+│       │       │   │   ├── futures-core feature "default" (*)
+│       │       │   │   ├── futures-util feature "alloc"
+│       │       │   │   │   ├── futures-util v0.3.32 (*)
+│       │       │   │   │   ├── futures-core feature "alloc" (*)
+│       │       │   │   │   ├── futures-util feature "slab"
+│       │       │   │   │   │   └── futures-util v0.3.32 (*)
+│       │       │   │   │   └── futures-task feature "alloc"
+│       │       │   │   │       └── futures-task v0.3.32
+│       │       │   │   ├── tower-service feature "default" (*)
+│       │       │   │   ├── sync_wrapper feature "default" (*)
+│       │       │   │   └── tower-layer feature "default"
+│       │       │   │       └── tower-layer v0.3.3
+│       │       │   ├── tokio feature "time" (*)
+│       │       │   ├── tower feature "tokio"
+│       │       │   │   └── tower v0.5.3 (*)
+│       │       │   └── tower feature "util"
+│       │       │       ├── tower v0.5.3 (*)
+│       │       │       ├── tower feature "futures-core"
+│       │       │       │   └── tower v0.5.3 (*)
+│       │       │       ├── tower feature "futures-util"
+│       │       │       │   └── tower v0.5.3 (*)
+│       │       │       ├── tower feature "pin-project-lite"
+│       │       │       │   └── tower v0.5.3 (*)
+│       │       │       └── tower feature "sync_wrapper"
+│       │       │           └── tower v0.5.3 (*)
+│       │       ├── tower feature "timeout"
+│       │       │   ├── tower v0.5.3 (*)
+│       │       │   ├── tokio feature "time" (*)
+│       │       │   ├── tower feature "pin-project-lite" (*)
+│       │       │   └── tower feature "tokio" (*)
+│       │       ├── tower feature "util" (*)
+│       │       ├── tower-http feature "follow-redirect"
+│       │       │   ├── tower-http v0.6.11
+│       │       │   │   ├── futures-util v0.3.32 (*)
+│       │       │   │   ├── bytes feature "default" (*)
+│       │       │   │   ├── pin-project-lite feature "default" (*)
+│       │       │   │   ├── http feature "default" (*)
+│       │       │   │   ├── http-body feature "default" (*)
+│       │       │   │   ├── tower-service feature "default" (*)
+│       │       │   │   ├── tower feature "default"
+│       │       │   │   │   └── tower v0.5.3 (*)
+│       │       │   │   ├── tower-layer feature "default" (*)
+│       │       │   │   ├── bitflags feature "default"
+│       │       │   │   │   └── bitflags v2.11.1
+│       │       │   │   └── url feature "default"
+│       │       │   │       ├── url v2.5.8
+│       │       │   │       │   ├── percent-encoding feature "alloc" (*)
+│       │       │   │       │   ├── form_urlencoded feature "alloc" (*)
+│       │       │   │       │   ├── idna feature "alloc"
+│       │       │   │       │   │   └── idna v1.1.0
+│       │       │   │       │   │       ├── smallvec feature "const_generics" (*)
+│       │       │   │       │   │       ├── smallvec feature "default" (*)
+│       │       │   │       │   │       ├── idna_adapter feature "default"
+│       │       │   │       │   │       │   └── idna_adapter v1.2.2
+│       │       │   │       │   │       │       ├── icu_normalizer v2.2.0
+│       │       │   │       │   │       │       │   ├── icu_collections v2.2.0
+│       │       │   │       │   │       │       │   │   ├── displaydoc v0.2.6 (proc-macro)
+│       │       │   │       │   │       │       │   │   │   ├── proc-macro2 feature "default" (*)
+│       │       │   │       │   │       │       │   │   │   ├── quote feature "default" (*)
+│       │       │   │       │   │       │       │   │   │   └── syn feature "default" (*)
+│       │       │   │       │   │       │       │   │   ├── utf8_iter v1.0.4
+│       │       │   │       │   │       │       │   │   ├── potential_utf feature "zerovec"
+│       │       │   │       │   │       │       │   │   │   └── potential_utf v0.1.5
+│       │       │   │       │   │       │       │   │   │       └── zerovec v0.11.6
+│       │       │   │       │   │       │       │   │   │           ├── yoke v0.8.2
+│       │       │   │       │   │       │       │   │   │           │   ├── stable_deref_trait v1.2.1
+│       │       │   │       │   │       │       │   │   │           │   ├── yoke-derive v0.8.2 (proc-macro)
+│       │       │   │       │   │       │       │   │   │           │   │   ├── proc-macro2 feature "default" (*)
+│       │       │   │       │   │       │       │   │   │           │   │   ├── quote feature "default" (*)
+│       │       │   │       │   │       │       │   │   │           │   │   ├── syn feature "default" (*)
+│       │       │   │       │   │       │       │   │   │           │   │   ├── syn feature "fold"
+│       │       │   │       │   │       │       │   │   │           │   │   │   └── syn v2.0.117 (*)
+│       │       │   │       │   │       │       │   │   │           │   │   └── synstructure feature "default"
+│       │       │   │       │   │       │       │   │   │           │   │       ├── synstructure v0.13.2
+│       │       │   │       │   │       │       │   │   │           │   │       │   ├── proc-macro2 v1.0.106 (*)
+│       │       │   │       │   │       │       │   │   │           │   │       │   ├── quote v1.0.45 (*)
+│       │       │   │       │   │       │       │   │   │           │   │       │   ├── syn feature "clone-impls" (*)
+│       │       │   │       │   │       │       │   │   │           │   │       │   ├── syn feature "derive" (*)
+│       │       │   │       │   │       │       │   │   │           │   │       │   ├── syn feature "extra-traits"
+│       │       │   │       │   │       │       │   │   │           │   │       │   │   └── syn v2.0.117 (*)
+│       │       │   │       │   │       │       │   │   │           │   │       │   ├── syn feature "parsing" (*)
+│       │       │   │       │   │       │       │   │   │           │   │       │   ├── syn feature "printing" (*)
+│       │       │   │       │   │       │       │   │   │           │   │       │   └── syn feature "visit"
+│       │       │   │       │   │       │       │   │   │           │   │       │       └── syn v2.0.117 (*)
+│       │       │   │       │   │       │       │   │   │           │   │       └── synstructure feature "proc-macro"
+│       │       │   │       │   │       │       │   │   │           │   │           ├── synstructure v0.13.2 (*)
+│       │       │   │       │   │       │       │   │   │           │   │           ├── proc-macro2 feature "proc-macro" (*)
+│       │       │   │       │   │       │       │   │   │           │   │           ├── quote feature "proc-macro" (*)
+│       │       │   │       │   │       │       │   │   │           │   │           └── syn feature "proc-macro" (*)
+│       │       │   │       │   │       │       │   │   │           │   └── zerofrom v0.1.8
+│       │       │   │       │   │       │       │   │   │           │       └── zerofrom-derive v0.1.7 (proc-macro)
+│       │       │   │       │   │       │       │   │   │           │           ├── proc-macro2 feature "default" (*)
+│       │       │   │       │   │       │       │   │   │           │           ├── quote feature "default" (*)
+│       │       │   │       │   │       │       │   │   │           │           ├── syn feature "default" (*)
+│       │       │   │       │   │       │       │   │   │           │           ├── syn feature "fold" (*)
+│       │       │   │       │   │       │       │   │   │           │           └── synstructure feature "default" (*)
+│       │       │   │       │   │       │       │   │   │           ├── zerofrom v0.1.8 (*)
+│       │       │   │       │   │       │       │   │   │           └── zerovec-derive v0.11.3 (proc-macro)
+│       │       │   │       │   │       │       │   │   │               ├── proc-macro2 feature "default" (*)
+│       │       │   │       │   │       │       │   │   │               ├── quote feature "default" (*)
+│       │       │   │       │   │       │       │   │   │               ├── syn feature "default" (*)
+│       │       │   │       │   │       │       │   │   │               └── syn feature "extra-traits" (*)
+│       │       │   │       │   │       │       │   │   ├── zerovec feature "derive"
+│       │       │   │       │   │       │       │   │   │   └── zerovec v0.11.6 (*)
+│       │       │   │       │   │       │       │   │   ├── zerovec feature "yoke"
+│       │       │   │       │   │       │       │   │   │   └── zerovec v0.11.6 (*)
+│       │       │   │       │   │       │       │   │   ├── yoke feature "derive"
+│       │       │   │       │   │       │       │   │   │   ├── yoke v0.8.2 (*)
+│       │       │   │       │   │       │       │   │   │   ├── yoke feature "zerofrom"
+│       │       │   │       │   │       │       │   │   │   │   └── yoke v0.8.2 (*)
+│       │       │   │       │   │       │       │   │   │   └── zerofrom feature "derive"
+│       │       │   │       │   │       │       │   │   │       └── zerofrom v0.1.8 (*)
+│       │       │   │       │   │       │       │   │   └── zerofrom feature "derive" (*)
+│       │       │   │       │   │       │       │   ├── icu_normalizer_data v2.2.0
+│       │       │   │       │   │       │       │   ├── icu_provider v2.2.0
+│       │       │   │       │   │       │       │   │   ├── displaydoc v0.2.6 (proc-macro) (*)
+│       │       │   │       │   │       │       │   │   ├── icu_locale_core v2.2.0
+│       │       │   │       │   │       │       │   │   │   ├── displaydoc v0.2.6 (proc-macro) (*)
+│       │       │   │       │   │       │       │   │   │   ├── litemap v0.8.2
+│       │       │   │       │   │       │       │   │   │   ├── tinystr v0.8.3
+│       │       │   │       │   │       │       │   │   │   │   ├── displaydoc v0.2.6 (proc-macro) (*)
+│       │       │   │       │   │       │       │   │   │   │   └── zerovec v0.11.6 (*)
+│       │       │   │       │   │       │       │   │   │   ├── writeable v0.6.3
+│       │       │   │       │   │       │       │   │   │   └── zerovec v0.11.6 (*)
+│       │       │   │       │   │       │       │   │   ├── writeable v0.6.3
+│       │       │   │       │   │       │       │   │   ├── zerotrie v0.2.4
+│       │       │   │       │   │       │       │   │   │   ├── displaydoc v0.2.6 (proc-macro) (*)
+│       │       │   │       │   │       │       │   │   │   ├── zerofrom v0.1.8 (*)
+│       │       │   │       │   │       │       │   │   │   └── yoke feature "derive" (*)
+│       │       │   │       │   │       │       │   │   ├── zerovec feature "derive" (*)
+│       │       │   │       │   │       │       │   │   ├── yoke feature "derive" (*)
+│       │       │   │       │   │       │       │   │   └── zerofrom feature "derive" (*)
+│       │       │   │       │   │       │       │   ├── smallvec v1.15.1
+│       │       │   │       │   │       │       │   └── zerovec v0.11.6 (*)
+│       │       │   │       │   │       │       └── icu_properties v2.2.0
+│       │       │   │       │   │       │           ├── icu_collections v2.2.0 (*)
+│       │       │   │       │   │       │           ├── icu_properties_data v2.2.0
+│       │       │   │       │   │       │           ├── icu_provider v2.2.0 (*)
+│       │       │   │       │   │       │           ├── zerovec feature "derive" (*)
+│       │       │   │       │   │       │           ├── zerovec feature "yoke" (*)
+│       │       │   │       │   │       │           ├── icu_locale_core feature "zerovec"
+│       │       │   │       │   │       │           │   ├── icu_locale_core v2.2.0 (*)
+│       │       │   │       │   │       │           │   └── tinystr feature "zerovec"
+│       │       │   │       │   │       │           │       └── tinystr v0.8.3 (*)
+│       │       │   │       │   │       │           ├── zerotrie feature "yoke"
+│       │       │   │       │   │       │           │   └── zerotrie v0.2.4 (*)
+│       │       │   │       │   │       │           └── zerotrie feature "zerofrom"
+│       │       │   │       │   │       │               └── zerotrie v0.2.4 (*)
+│       │       │   │       │   │       └── utf8_iter feature "default"
+│       │       │   │       │   │           └── utf8_iter v1.0.4
+│       │       │   │       │   └── idna feature "compiled_data"
+│       │       │   │       │       ├── idna v1.1.0 (*)
+│       │       │   │       │       └── idna_adapter feature "compiled_data"
+│       │       │   │       │           ├── idna_adapter v1.2.2 (*)
+│       │       │   │       │           ├── icu_normalizer feature "compiled_data"
+│       │       │   │       │           │   ├── icu_normalizer v2.2.0 (*)
+│       │       │   │       │           │   └── icu_provider feature "baked"
+│       │       │   │       │           │       └── icu_provider v2.2.0 (*)
+│       │       │   │       │           └── icu_properties feature "compiled_data"
+│       │       │   │       │               ├── icu_properties v2.2.0 (*)
+│       │       │   │       │               └── icu_provider feature "baked" (*)
+│       │       │   │       └── url feature "std"
+│       │       │   │           ├── url v2.5.8 (*)
+│       │       │   │           ├── percent-encoding feature "std" (*)
+│       │       │   │           ├── form_urlencoded feature "std" (*)
+│       │       │   │           └── idna feature "std"
+│       │       │   │               ├── idna v1.1.0 (*)
+│       │       │   │               └── idna feature "alloc" (*)
+│       │       │   ├── tower feature "util" (*)
+│       │       │   ├── tower-http feature "futures-util"
+│       │       │   │   └── tower-http v0.6.11 (*)
+│       │       │   └── tower-http feature "tower"
+│       │       │       └── tower-http v0.6.11 (*)
+│       │       └── url feature "default" (*)
+│       ├── reqwest feature "rustls-tls"
+│       │   ├── reqwest v0.12.28 (*)
+│       │   └── reqwest feature "rustls-tls-webpki-roots"
+│       │       ├── reqwest v0.12.28 (*)
+│       │       ├── reqwest feature "__rustls-ring"
+│       │       │   ├── reqwest v0.12.28 (*)
+│       │       │   ├── hyper-rustls feature "ring"
+│       │       │   │   ├── hyper-rustls v0.27.9 (*)
+│       │       │   │   └── rustls feature "ring"
+│       │       │   │       ├── rustls v0.23.40 (*)
+│       │       │   │       └── rustls-webpki feature "ring"
+│       │       │   │           └── rustls-webpki v0.103.13 (*)
+│       │       │   ├── rustls feature "ring" (*)
+│       │       │   └── tokio-rustls feature "ring"
+│       │       │       ├── tokio-rustls v0.26.4 (*)
+│       │       │       └── rustls feature "ring" (*)
+│       │       └── reqwest feature "rustls-tls-webpki-roots-no-provider"
+│       │           ├── reqwest v0.12.28 (*)
+│       │           ├── reqwest feature "__rustls"
+│       │           │   ├── reqwest v0.12.28 (*)
+│       │           │   └── reqwest feature "__tls"
+│       │           │       ├── reqwest v0.12.28 (*)
+│       │           │       └── tokio feature "io-util"
+│       │           │           ├── tokio v1.52.3 (*)
+│       │           │           └── tokio feature "bytes" (*)
+│       │           └── hyper-rustls feature "webpki-tokio"
+│       │               ├── hyper-rustls v0.27.9 (*)
+│       │               └── hyper-rustls feature "webpki-roots"
+│       │                   └── hyper-rustls v0.27.9 (*)
+│       ├── serde_json feature "default" (*)
+│       ├── serde_json feature "float_roundtrip"
+│       │   └── serde_json v1.0.150 (*)
+│       ├── sha2 feature "default"
+│       │   ├── sha2 v0.10.9
+│       │   │   ├── cfg-if feature "default" (*)
+│       │   │   ├── cpufeatures feature "default" (*)
+│       │   │   └── digest feature "default"
+│       │   │       ├── digest v0.10.7
+│       │   │       │   ├── crypto-common feature "default" (*)
+│       │   │       │   └── block-buffer feature "default"
+│       │   │       │       └── block-buffer v0.10.4
+│       │   │       │           └── generic-array feature "default" (*)
+│       │   │       └── digest feature "core-api"
+│       │   │           ├── digest v0.10.7 (*)
+│       │   │           └── digest feature "block-buffer"
+│       │   │               └── digest v0.10.7 (*)
+│       │   └── sha2 feature "std"
+│       │       ├── sha2 v0.10.9 (*)
+│       │       └── digest feature "std"
+│       │           ├── digest v0.10.7 (*)
+│       │           ├── crypto-common feature "std"
+│       │           │   └── crypto-common v0.1.7 (*)
+│       │           └── digest feature "alloc"
+│       │               └── digest v0.10.7 (*)
+│       ├── zen-agent-domain feature "default"
+│       │   └── zen-agent-domain v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-domain)
+│       │       ├── anyhow feature "default" (*)
+│       │       ├── serde feature "default" (*)
+│       │       ├── serde feature "derive" (*)
+│       │       ├── time feature "default" (*)
+│       │       ├── time feature "formatting" (*)
+│       │       ├── time feature "macros" (*)
+│       │       ├── time feature "parsing" (*)
+│       │       ├── time feature "serde" (*)
+│       │       ├── time feature "serde-well-known" (*)
+│       │       ├── uuid feature "default" (*)
+│       │       ├── uuid feature "serde" (*)
+│       │       ├── uuid feature "v4" (*)
+│       │       ├── uuid feature "v5" (*)
+│       │       ├── serde_json feature "default" (*)
+│       │       ├── serde_json feature "float_roundtrip" (*)
+│       │       ├── sha2 feature "default" (*)
+│       │       ├── chrono-tz feature "default"
+│       │       │   ├── chrono-tz v0.10.4
+│       │       │   │   ├── chrono v0.4.45
+│       │       │   │   │   ├── num-traits v0.2.19
+│       │       │   │   │   │   [build-dependencies]
+│       │       │   │   │   │   └── autocfg feature "default"
+│       │       │   │   │   │       └── autocfg v1.5.1
+│       │       │   │   │   └── windows-link feature "default"
+│       │       │   │   │       └── windows-link v0.2.1
+│       │       │   │   └── phf v0.12.1
+│       │       │   │       └── phf_shared v0.12.1
+│       │       │   │           └── siphasher feature "default"
+│       │       │   │               ├── siphasher v1.0.3
+│       │       │   │               └── siphasher feature "std"
+│       │       │   │                   └── siphasher v1.0.3
+│       │       │   └── chrono-tz feature "std"
+│       │       │       └── chrono-tz v0.10.4 (*)
+│       │       ├── croner feature "default"
+│       │       │   └── croner v3.0.1
+│       │       │       ├── chrono feature "default"
+│       │       │       │   ├── chrono v0.4.45 (*)
+│       │       │       │   ├── chrono feature "clock"
+│       │       │       │   │   ├── chrono v0.4.45 (*)
+│       │       │       │   │   ├── chrono feature "iana-time-zone"
+│       │       │       │   │   │   └── chrono v0.4.45 (*)
+│       │       │       │   │   ├── chrono feature "now"
+│       │       │       │   │   │   ├── chrono v0.4.45 (*)
+│       │       │       │   │   │   └── chrono feature "std"
+│       │       │       │   │   │       ├── chrono v0.4.45 (*)
+│       │       │       │   │   │       └── chrono feature "alloc"
+│       │       │       │   │   │           └── chrono v0.4.45 (*)
+│       │       │       │   │   └── chrono feature "winapi"
+│       │       │       │   │       ├── chrono v0.4.45 (*)
+│       │       │       │   │       └── chrono feature "windows-link"
+│       │       │       │   │           └── chrono v0.4.45 (*)
+│       │       │       │   ├── chrono feature "oldtime"
+│       │       │       │   │   └── chrono v0.4.45 (*)
+│       │       │       │   ├── chrono feature "std" (*)
+│       │       │       │   └── chrono feature "wasmbind"
+│       │       │       │       ├── chrono v0.4.45 (*)
+│       │       │       │       ├── chrono feature "js-sys"
+│       │       │       │       │   └── chrono v0.4.45 (*)
+│       │       │       │       └── chrono feature "wasm-bindgen"
+│       │       │       │           └── chrono v0.4.45 (*)
+│       │       │       ├── derive_builder feature "default"
+│       │       │       │   ├── derive_builder v0.20.2
+│       │       │       │   │   └── derive_builder_macro feature "default"
+│       │       │       │   │       └── derive_builder_macro v0.20.2 (proc-macro)
+│       │       │       │   │           ├── syn feature "default" (*)
+│       │       │       │   │           ├── syn feature "extra-traits" (*)
+│       │       │       │   │           ├── syn feature "full" (*)
+│       │       │       │   │           └── derive_builder_core feature "default"
+│       │       │       │   │               └── derive_builder_core v0.20.2
+│       │       │       │   │                   ├── proc-macro2 feature "default" (*)
+│       │       │       │   │                   ├── quote feature "default" (*)
+│       │       │       │   │                   ├── syn feature "default" (*)
+│       │       │       │   │                   ├── syn feature "extra-traits" (*)
+│       │       │       │   │                   ├── syn feature "full" (*)
+│       │       │       │   │                   └── darling feature "default"
+│       │       │       │   │                       ├── darling v0.20.11
+│       │       │       │   │                       │   ├── darling_core feature "default"
+│       │       │       │   │                       │   │   └── darling_core v0.20.11
+│       │       │       │   │                       │   │       ├── proc-macro2 feature "default" (*)
+│       │       │       │   │                       │   │       ├── quote feature "default" (*)
+│       │       │       │   │                       │   │       ├── syn feature "default" (*)
+│       │       │       │   │                       │   │       ├── syn feature "extra-traits" (*)
+│       │       │       │   │                       │   │       ├── syn feature "full" (*)
+│       │       │       │   │                       │   │       ├── fnv feature "default"
+│       │       │       │   │                       │   │       │   ├── fnv v1.0.7
+│       │       │       │   │                       │   │       │   └── fnv feature "std"
+│       │       │       │   │                       │   │       │       └── fnv v1.0.7
+│       │       │       │   │                       │   │       ├── ident_case feature "default"
+│       │       │       │   │                       │   │       │   └── ident_case v1.0.1
+│       │       │       │   │                       │   │       └── strsim feature "default"
+│       │       │       │   │                       │   │           └── strsim v0.11.1
+│       │       │       │   │                       │   └── darling_macro feature "default"
+│       │       │       │   │                       │       └── darling_macro v0.20.11 (proc-macro)
+│       │       │       │   │                       │           ├── quote feature "default" (*)
+│       │       │       │   │                       │           ├── syn feature "default" (*)
+│       │       │       │   │                       │           └── darling_core feature "default" (*)
+│       │       │       │   │                       └── darling feature "suggestions"
+│       │       │       │   │                           ├── darling v0.20.11 (*)
+│       │       │       │   │                           └── darling_core feature "suggestions"
+│       │       │       │   │                               ├── darling_core v0.20.11 (*)
+│       │       │       │   │                               └── darling_core feature "strsim"
+│       │       │       │   │                                   └── darling_core v0.20.11 (*)
+│       │       │       │   └── derive_builder feature "std"
+│       │       │       │       ├── derive_builder v0.20.2 (*)
+│       │       │       │       └── derive_builder_macro feature "lib_has_std"
+│       │       │       │           ├── derive_builder_macro v0.20.2 (proc-macro) (*)
+│       │       │       │           └── derive_builder_core feature "lib_has_std"
+│       │       │       │               └── derive_builder_core v0.20.2 (*)
+│       │       │       ├── strum feature "default"
+│       │       │       │   ├── strum v0.27.2
+│       │       │       │   │   └── strum_macros feature "default"
+│       │       │       │   │       └── strum_macros v0.27.2 (proc-macro)
+│       │       │       │   │           ├── proc-macro2 feature "default" (*)
+│       │       │       │   │           ├── quote feature "default" (*)
+│       │       │       │   │           ├── syn feature "default" (*)
+│       │       │       │   │           ├── syn feature "parsing" (*)
+│       │       │       │   │           └── heck feature "default"
+│       │       │       │   │               └── heck v0.5.0
+│       │       │       │   └── strum feature "std"
+│       │       │       │       └── strum v0.27.2 (*)
+│       │       │       └── strum feature "derive"
+│       │       │           ├── strum v0.27.2 (*)
+│       │       │           └── strum feature "strum_macros"
+│       │       │               └── strum v0.27.2 (*)
+│       │       └── png feature "default"
+│       │           └── png v0.17.16
+│       │               ├── bitflags feature "default"
+│       │               │   └── bitflags v1.3.2
+│       │               ├── crc32fast feature "default"
+│       │               │   ├── crc32fast v1.5.0
+│       │               │   │   └── cfg-if feature "default" (*)
+│       │               │   └── crc32fast feature "std"
+│       │               │       └── crc32fast v1.5.0 (*)
+│       │               ├── fdeflate feature "default"
+│       │               │   └── fdeflate v0.3.7
+│       │               │       └── simd-adler32 feature "default"
+│       │               │           ├── simd-adler32 v0.3.10
+│       │               │           ├── simd-adler32 feature "const-generics"
+│       │               │           │   └── simd-adler32 v0.3.10
+│       │               │           └── simd-adler32 feature "std"
+│       │               │               └── simd-adler32 v0.3.10
+│       │               ├── flate2 feature "default"
+│       │               │   ├── flate2 v1.1.9
+│       │               │   │   ├── crc32fast feature "default" (*)
+│       │               │   │   ├── miniz_oxide feature "simd"
+│       │               │   │   │   ├── miniz_oxide v0.8.9
+│       │               │   │   │   │   ├── adler2 v2.0.1
+│       │               │   │   │   │   └── simd-adler32 v0.3.10
+│       │               │   │   │   └── miniz_oxide feature "simd-adler32"
+│       │               │   │   │       └── miniz_oxide v0.8.9 (*)
+│       │               │   │   └── miniz_oxide feature "with-alloc"
+│       │               │   │       └── miniz_oxide v0.8.9 (*)
+│       │               │   └── flate2 feature "rust_backend"
+│       │               │       ├── flate2 v1.1.9 (*)
+│       │               │       ├── flate2 feature "any_impl"
+│       │               │       │   └── flate2 v1.1.9 (*)
+│       │               │       └── flate2 feature "miniz_oxide"
+│       │               │           ├── flate2 v1.1.9 (*)
+│       │               │           └── flate2 feature "any_impl" (*)
+│       │               ├── miniz_oxide feature "default"
+│       │               │   ├── miniz_oxide v0.8.9 (*)
+│       │               │   └── miniz_oxide feature "with-alloc" (*)
+│       │               └── miniz_oxide feature "simd" (*)
+│       └── zen-agent-ports feature "default"
+│           └── zen-agent-ports v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-ports)
+│               ├── anyhow feature "default" (*)
+│               ├── async-trait feature "default" (*)
+│               ├── serde feature "default" (*)
+│               ├── serde feature "derive" (*)
+│               ├── time feature "default" (*)
+│               ├── time feature "formatting" (*)
+│               ├── time feature "macros" (*)
+│               ├── time feature "parsing" (*)
+│               ├── time feature "serde" (*)
+│               ├── time feature "serde-well-known" (*)
+│               ├── uuid feature "default" (*)
+│               ├── uuid feature "serde" (*)
+│               ├── uuid feature "v4" (*)
+│               ├── uuid feature "v5" (*)
+│               ├── serde_json feature "default" (*)
+│               ├── serde_json feature "float_roundtrip" (*)
+│               ├── sha2 feature "default" (*)
+│               ├── zen-agent-domain feature "default" (*)
+│               ├── tokio-stream feature "default"
+│               │   ├── tokio-stream v0.1.18
+│               │   │   ├── tokio feature "default" (*)
+│               │   │   ├── tokio feature "sync" (*)
+│               │   │   ├── pin-project-lite feature "default" (*)
+│               │   │   └── futures-core feature "default" (*)
+│               │   └── tokio-stream feature "time"
+│               │       ├── tokio-stream v0.1.18 (*)
+│               │       └── tokio feature "time" (*)
+│               ├── tokio-stream feature "net"
+│               │   ├── tokio-stream v0.1.18 (*)
+│               │   └── tokio feature "net" (*)
+│               ├── tokio-util feature "compat"
+│               │   ├── tokio-util v0.7.18
+│               │   │   ├── tokio feature "default" (*)
+│               │   │   ├── tokio feature "sync" (*)
+│               │   │   ├── bytes feature "default" (*)
+│               │   │   ├── pin-project-lite feature "default" (*)
+│               │   │   ├── futures-core feature "default" (*)
+│               │   │   ├── futures-util feature "default"
+│               │   │   │   ├── futures-util v0.3.32 (*)
+│               │   │   │   ├── futures-util feature "async-await"
+│               │   │   │   │   └── futures-util v0.3.32 (*)
+│               │   │   │   ├── futures-util feature "async-await-macro"
+│               │   │   │   │   ├── futures-util v0.3.32 (*)
+│               │   │   │   │   ├── futures-util feature "async-await" (*)
+│               │   │   │   │   └── futures-util feature "futures-macro"
+│               │   │   │   │       └── futures-util v0.3.32 (*)
+│               │   │   │   └── futures-util feature "std"
+│               │   │   │       ├── futures-util v0.3.32 (*)
+│               │   │   │       ├── futures-core feature "std" (*)
+│               │   │   │       ├── futures-util feature "alloc" (*)
+│               │   │   │       ├── futures-util feature "slab" (*)
+│               │   │   │       ├── futures-task feature "std"
+│               │   │   │       │   ├── futures-task v0.3.32
+│               │   │   │       │   └── futures-task feature "alloc" (*)
+│               │   │   │       └── slab feature "std"
+│               │   │   │           └── slab v0.4.12
+│               │   │   ├── futures-io feature "default"
+│               │   │   │   ├── futures-io v0.3.32
+│               │   │   │   └── futures-io feature "std"
+│               │   │   │       └── futures-io v0.3.32
+│               │   │   └── futures-sink feature "default"
+│               │   │       ├── futures-sink v0.3.32
+│               │   │       └── futures-sink feature "std"
+│               │   │           ├── futures-sink v0.3.32
+│               │   │           └── futures-sink feature "alloc"
+│               │   │               └── futures-sink v0.3.32
+│               │   └── tokio-util feature "futures-io"
+│               │       └── tokio-util v0.7.18 (*)
+│               ├── tokio-util feature "default"
+│               │   └── tokio-util v0.7.18 (*)
+│               └── tokio-util feature "rt"
+│                   ├── tokio-util v0.7.18 (*)
+│                   ├── tokio feature "rt" (*)
+│                   ├── tokio feature "sync" (*)
+│                   └── tokio-util feature "futures-util"
+│                       └── tokio-util v0.7.18 (*)
+├── zen-agent-domain feature "default" (*)
+└── zen-agent-ports feature "default" (*)
+[dev-dependencies]
+├── tokio feature "default" (*)
+├── tokio feature "macros" (*)
+├── tokio feature "net" (*)
+├── tokio feature "process" (*)
+├── tokio feature "rt-multi-thread" (*)
+├── tokio feature "signal" (*)
+├── tokio feature "test-util" (*)
+├── tokio feature "time" (*)
+├── uuid feature "default" (*)
+├── uuid feature "serde" (*)
+├── uuid feature "v4" (*)
+└── uuid feature "v5" (*)

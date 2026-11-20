@@ -1,0 +1,25 @@
+   Compiling zen-agent-client v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-client)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `\\?\E:\taiyi-soft\zen-agent\target\v024-m1\win10-x64-rust1991\default\debug\incremental\zen_agent_client-0kxnq254kvkis\s-hockm5r8el-1sdbgz9-working`
+
+warning: `zen-agent-client` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 7.13s
+     Running unittests src\lib.rs (target/v024-m1/win10-x64-rust1991/default\debug\deps\zen_agent_client-8b08e57eddcd22c0.exe)
+
+running 1 test
+test config::tests::terminal_dev_service_dependencies_disable_default_embeddings_feature ... FAILED
+
+failures:
+
+---- config::tests::terminal_dev_service_dependencies_disable_default_embeddings_feature stdout ----
+
+thread 'config::tests::terminal_dev_service_dependencies_disable_default_embeddings_feature' (22192) panicked at crates\zen-agent-client\src\config.rs:256:13:
+bins/zen-agent-cli/Cargo.toml dev dependency on zen-agent-service must set default-features = false to prevent local-embeddings feature unification: zen-agent-service = { path = "../zen-agent-service" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    config::tests::terminal_dev_service_dependencies_disable_default_embeddings_feature
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 49 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p zen-agent-client --lib`

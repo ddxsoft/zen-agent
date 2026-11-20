@@ -1,0 +1,140 @@
+{
+  "task": "M2-T2-Batch-C-Exit-Closeout",
+  "date": "2026-11-21",
+  "base_commit": "7387e644",
+  "m2_t2_start_commit": "6d232faf",
+  "files": [
+    {
+      "path": "bins/zen-agent-cli/Cargo.toml",
+      "sha256": "15e15e9474bdc09ccb588bfbec2053b61292cdb05c13da875fb54fecf9ccbcf0"
+    },
+    {
+      "path": "crates/zen-agent-client/src/config.rs",
+      "sha256": "ba3e4aef21d5eae2e345f0e71e4d5f6819210babfa61a8dfd2805af5d164d708"
+    },
+    {
+      "path": "docs/plans/v0.24.0/2026-11-19-v0.24.0-m2-implementation-plan.md",
+      "sha256": "5fceab16fb266fbf13a148f463de89eb02e37c1c34ee305bea0639d61ce5f9f2"
+    },
+    {
+      "path": "docs/plans/v0.24.0/2026-11-17-v0.24.0-architecture-convergence-implementation-plan.md",
+      "sha256": "5c343ae0eafe7d305a58d1e6af860acfec2cf179106b0ba0137b5593ec0fcc8e"
+    },
+    {
+      "path": "docs/plans/v0.24.0/README.md",
+      "sha256": "b5687f5d82714fb69e82222eda5891129917cc8cf9e65722b3fc0709b9775ab8"
+    },
+    {
+      "path": "docs/architecture/v0.24/v0.24.0/2026-11-17-zen-agent-v0.24.0-development-milestones.md",
+      "sha256": "16f81d64ab32baa9e47e653ca13c8266e5669feea4f2c1bf89a4c3c313fe9507"
+    },
+    {
+      "path": "docs/architecture/v0.24/v0.24.0/2026-11-17-zen-agent-v0.24.0-architecture-convergence-design.md",
+      "sha256": "e493ff166620f23165bc1bbeafd77ba9be9d8225ccc94fdf1b6c07ea48a8d762"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/34-t2-package-boundaries-and-exit-review.md",
+      "sha256": "47daeb5eca80132f2f0b8a834f7d7492bbd714c0e1fa46cfd40ff895962ad2b9"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-dev-feature-unification-red.log",
+      "sha256": "8b6f33f7e7cc41879e692a948e3cb19861b956278ecec021c0db31ed0fc09310"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-after-zen-agent-cli-normal.log",
+      "sha256": "fb92fda70749df878b98671fa855b1be12118454d59004a51586a64e1db06e6e"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-after-zen-agent-cli-all.log",
+      "sha256": "66b87cfc7cebc6989d8acac7164ec1414e63de9f39adb45a1c094667c616ba65"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-after-zen-agent-tui-app-normal.log",
+      "sha256": "647063a3f4cf5dc7a1167a14afbe694b9d8a03cb2c1953da110053b299308040"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-after-zen-agent-tui-app-all.log",
+      "sha256": "66cbd6f65ebf02677617001330d9b839629d83e36ba6bd9166a39d293ca217da"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-after-zen-agent-acp-normal.log",
+      "sha256": "6635eb19b7ef168e1324e89a5e5db9a72e279a4743f198c6ad05b71ce00b5730"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-after-zen-agent-acp-all.log",
+      "sha256": "02db57ff03761f31537cbc9247d4fe231aa43ef3520d0cf93c2b471a346ba4ca"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-after-zen-agent-tui-normal.log",
+      "sha256": "c6e5e5b098a187c9179f8af9a8b090418b7727f1cdee088a36fe67143fda05d8"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-after-zen-agent-tui-all.log",
+      "sha256": "de4cea05b2619a9157366677105e2f2f0956a4eb74f37c739cef49b4f843ac96"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-after-zen-agent-presentation-normal.log",
+      "sha256": "52569e7a147d57dd1922142aeb4143544c88a36d800727ab5f8556942d16294b"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-after-zen-agent-presentation-all.log",
+      "sha256": "e45001b9b7031a03ac800d0053a6284b534d860cc596c733271c1e9937011e7f"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-after-zen-agent-channel-composition-normal.log",
+      "sha256": "ea57df735b300a8c1deb5df78b228a73435196226bc8a1a46ae3bbc4f8461887"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-after-zen-agent-channel-composition-all.log",
+      "sha256": "62285e1c1d10cecd2d2f48564faf89e84602dfbf58fc89d7b155e46b732179be"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-exit-client-lib-green.log",
+      "sha256": "43a970989b5d1e86ab264d6cf754a5d1e71f422c0627555a1ae2c6cc0fe9ceb8"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-exit-presentation-boundary.log",
+      "sha256": "ffba904df58e774a3656bee644b8c3882df5382d631dac9fb78f25ac6e3a314b"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-exit-tui-app-boundary.log",
+      "sha256": "ea219c501ed6cd6d63d5df364c193cd8ddc5b2cab6f8e10707417c73c956141b"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-exit-tui-boundary.log",
+      "sha256": "fb509670cc7dff772c282201ea9d6263509b5d6d41d7ba3f5036f6e4a59ac9ba"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-exit-acp-boundary.log",
+      "sha256": "cd212ac382bbc783cb84cac6cedb177b2ba23d298a7be7b9facfecc908130485"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-exit-acp-local-client-config.log",
+      "sha256": "89c40294f1ed80f9c8068fae1f8afb27bfcf740d808f2fe5497f8593a92d1247"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-exit-cli-boundary.log",
+      "sha256": "66998f1800944b0727a790abdb1d6c1ef85c6b916c4e762f1f7ce3690d044261"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-exit-cli-config-smoke.log",
+      "sha256": "cbf005e22850ac889bd42cfaa991c02bf177cce69738d0a54f558cd61e410f83"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-exit-cli-smoke-compile.log",
+      "sha256": "829931ae1abf41c3adfd6fd3344c120ffc40797f2e25fbf30f9c625b67fa0a84"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-exit-cli-smoke-endpoint.log",
+      "sha256": "3b6fc290f4943e9ae23deb1ec0e7e1d4df93a547091a2c0e1141f59eafc0b45f"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-exit-service-team-auth.log",
+      "sha256": "c259ca7c6ccc5a9b09be536f81e7c4a9efd63361c8ec76fd49db1973c046c4b9"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t2-exit-workspace-check-lib-bins.log",
+      "sha256": "113248893bf1ff522572790f3000d7a8f6e6ab42d7dde3ce9c45b8b2a1a998f5"
+    }
+  ]
+}

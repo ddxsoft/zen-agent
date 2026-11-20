@@ -35,7 +35,7 @@ tonic.workspace = true
 tokio-stream.workspace = true
 zen-agent-core = { path = "../../crates/zen-agent-core" }
 zen-agent-proto = { path = "../../crates/zen-agent-proto" }
-zen-agent-service = { path = "../zen-agent-service" }
+zen-agent-service = { path = "../zen-agent-service", default-features = false }
 
 [features]
 test-helpers = []

@@ -1,0 +1,16 @@
+   Compiling axum v0.7.9
+   Compiling tokio-stream v0.1.18
+   Compiling tonic v0.12.3
+   Compiling zen-agent-proto v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-proto)
+   Compiling reqwest v0.12.28
+   Compiling zen-agent-client v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-client)
+   Compiling zen-agent-presentation v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-presentation)
+    Finished `test` profile [unoptimized] target(s) in 33.86s
+     Running tests\dependency_boundary_smoke.rs (target/v024-m1/win10-x64-rust1991/default\debug\deps\dependency_boundary_smoke-aad7ba4e15f65595.exe)
+
+running 2 tests
+test cargo_toml_allows_only_approved_direct_deps ... ok
+test source_tree_has_no_forbidden_imports_or_client_rpc_calls ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
