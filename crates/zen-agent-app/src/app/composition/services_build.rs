@@ -355,7 +355,6 @@ impl RuntimeServices {
     pub(crate) fn service_names(&self) -> Vec<&'static str> {
         let _ = (
             self.prompt_execution.dependency_count(),
-            self.extensions.dependency_count(),
             self.readiness.dependency_count(),
             self.diagnostics.dependency_count(),
         );
@@ -407,5 +406,23 @@ impl RuntimeServices {
             ),
             ("autonomy".to_owned(), self.autonomy.dependency_count()),
         ]
+    }
+}
+
+#[cfg(test)]
+mod metadata_tests {
+    #[tokio::test]
+    async fn service_metadata_does_not_read_extension_configuration() -> anyhow::Result<()> {
+        let app = crate::RuntimeTestBuilder::sqlite().build_app().await?;
+        let before = app.runtime_architecture_snapshot_for_test();
+        app.architecture().services.extensions.poison_mcp_catalog_for_metadata_test();
+        let after = app.runtime_architecture_snapshot_for_test();
+        assert_eq!(after.service_names, before.service_names);
+        assert!(after.service_names.iter().any(|name| name == "extensions"));
+        assert_eq!(after.service_count, before.service_count);
+        assert_eq!(after.dependency_counts, before.dependency_counts);
+        assert_eq!(after.dependency_identity, before.dependency_identity);
+        assert_eq!(after.topology_identity, before.topology_identity);
+        Ok(())
     }
 }

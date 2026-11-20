@@ -334,36 +334,6 @@ impl ExtensionService {
         "extensions"
     }
 
-    pub(crate) fn dependency_count(&self) -> usize {
-        let mcp_catalog = self.mcp_operator_config_catalog();
-        let optional_count = [
-            self.deps.mcp_client.is_some(),
-            self.deps.mcp_operator_store.is_some(),
-            self.deps.mcp_registry_store.is_some(),
-            !mcp_catalog.configs.is_empty() || !mcp_catalog.errors.is_empty(),
-            self.deps.external_source_trust_policy.is_some(),
-            self.deps.remote_registry_catalog.is_some(),
-            self.deps.remote_registry_evidence.is_some(),
-            self.deps.remote_registry_review.is_some(),
-            self.deps.executable_source_lifecycle.is_some(),
-            self.deps.sandbox_process_bridge.is_some(),
-        ]
-        .into_iter()
-        .filter(|configured| *configured)
-        .count();
-        let _ = (
-            &self.deps.catalog,
-            &self.deps.package_state,
-            &self.deps.skill_registry,
-            &self.deps.tools,
-            &self.deps.workspace_root,
-            &self.deps.sessions,
-            &self.deps.session_skill_state,
-            &self.deps.sandbox_process_bridge,
-        );
-        7 + optional_count
-    }
-
     pub(crate) async fn load_skill_index_entries(&self) -> Vec<SkillIndexEntry> {
         let Ok(tools) = self.skill_visible_tools().await else {
             return Vec::new();
@@ -4541,4 +4511,15 @@ fn status_from_managed_runtime_evidence(
 
 fn now_rfc3339() -> Result<String> {
     format_rfc3339(OffsetDateTime::now_utc())
+}
+
+#[cfg(test)]
+impl ExtensionService {
+    pub(crate) fn poison_mcp_catalog_for_metadata_test(&self) {
+        let catalog = self.deps.mcp_operator_config_catalog.clone();
+        assert!(std::thread::spawn(move || {
+            let _guard = catalog.write().unwrap();
+            panic!("injected MCP catalog writer failure");
+        }).join().is_err());
+    }
 }

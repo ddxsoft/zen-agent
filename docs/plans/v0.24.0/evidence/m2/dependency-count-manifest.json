@@ -1,0 +1,73 @@
+﻿{
+    "base_commit":  "4df4015957bba0d548d91d769658259b6cd117ec",
+    "collected_utc":  "2026-11-20T00:01:19.8750739Z",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-app/src/app/services/extensions.rs",
+                        "sha256":  "5e95d7311321974bd8b52623a76111e6a9f103b41ba5ae2ca9396b546860d851"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/app/composition/services_build.rs",
+                        "sha256":  "1071e79033c789cdb353905680cb7058b3454a731683895a2f28d5e2ee87f310"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/tool_turn_loop_smoke.rs",
+                        "sha256":  "aa92bb7b03ee33eb9ed52316a67c798cd3a645f7aaa74ab931715c8f6d8b6eed"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+                        "sha256":  "b330386bd0ecf01d2b2fe4c4a491e60e77022ba0ebde39c9e95903c4e89c82c2"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/runtime_wiring_smoke.rs",
+                        "sha256":  "3d978f4c629f62c4d84171ec06f4713028037d7dc3e25d4b37ef713f7392b1ec"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/session_skill_state_smoke.rs",
+                        "sha256":  "86bfcefdee1414e78e462ba4c975f8ed11515ec3236b08ff4e6db511ef61826e"
+                    },
+                    {
+                        "path":  "bins/zen-agent-service/tests/mobile_http_smoke.rs",
+                        "sha256":  "d071e27217216cd206b66c4b031fe70afc3503e020f7d187b1724a808ca3b4c3"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "t13-c01-counts.log",
+                     "sha256":  "5b871b68f06cedecde23d081bf948265be085319d8d0890a739b69d278f202d7"
+                 },
+                 {
+                     "path":  "t13-c01-identity.log",
+                     "sha256":  "01147a253d7e1ee5fe8dd8b5bb20cfc524d3524cc2113ab9df2b1ea94940349a"
+                 },
+                 {
+                     "path":  "t13-c01-metadata-green.log",
+                     "sha256":  "932186fcde7bb7ed5f83cf2a450cdec2b7c382133ea593cf6462e4f3736914bf"
+                 },
+                 {
+                     "path":  "t13-c01-metadata-red.log",
+                     "sha256":  "0f68acc22c0459dbcc7a41ea9cf71571ea10ede875216b94ac5619b4b77d3cf4"
+                 },
+                 {
+                     "path":  "t13-c01-session-skill.log",
+                     "sha256":  "a7a063f2d688cf59fb1565a67054f68f139da877bdf54713a1ad234bd5453899"
+                 },
+                 {
+                     "path":  "t13-c01-tool-flow.log",
+                     "sha256":  "faba6f47ece1d0b77411c31ddb203d6a91436e5664a16d92e2ad8dfc66292267"
+                 }
+             ],
+    "metadata_red":  {
+                         "exit_code":  101,
+                         "failed":  1
+                     },
+    "final_core":  {
+                       "passed":  5,
+                       "failed":  0,
+                       "exit_code":  0
+                   },
+    "http_grpc_target_run":  false,
+    "c07_repeated":  false,
+    "full_workspace_regression_run":  false,
+    "parent_m2_t1_complete":  false
+}
