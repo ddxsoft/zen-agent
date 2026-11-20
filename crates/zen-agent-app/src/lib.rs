@@ -708,11 +708,6 @@ pub use session::workflow::bounded_frontier::{
     ValidatedFrontierCandidate as ValidatedFrontierCandidateForTest,
 };
 pub use session::workflow::compression::{
-    build_microcompact_decision as build_microcompact_decision_for_test,
-    build_reactive_retry_compaction_decision as build_reactive_retry_compaction_decision_for_test,
-    build_session_memory_checkpoint_decision as build_session_memory_checkpoint_decision_for_test,
-    checkpoint_record_from_decision as checkpoint_record_from_decision_for_test,
-    deterministic_compaction_summary as deterministic_compaction_summary_for_test,
     stub_llm_compaction_summary as stub_llm_compaction_summary_for_test,
     CompactionSummarizerRequest, CompactionSummarizerResult, CompressionWorkflowDecision,
     ReactiveRetryCompactionDecision,

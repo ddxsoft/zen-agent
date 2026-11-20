@@ -1,0 +1,25 @@
+{
+    "base_commit":  "e23b77f2",
+    "migrated_scenarios":  8,
+    "assertions_preserved":  44,
+    "fixture_bodies_preserved":  5,
+    "sole_fixture_bodies_moved":  4,
+    "shared_data_fixture_cloned":  1,
+    "production_prefix_unchanged":  true,
+    "all_other_recovery_source_unchanged":  true,
+    "root_exports_removed":  [
+                                 "build_microcompact_decision_for_test",
+                                 "build_reactive_retry_compaction_decision_for_test",
+                                 "build_session_memory_checkpoint_decision_for_test",
+                                 "checkpoint_record_from_decision_for_test",
+                                 "deterministic_compaction_summary_for_test"
+                             ],
+    "removed_alias_references":  0,
+    "retained_stub_alias":  "stub_llm_compaction_summary_for_test",
+    "retained_stub_consumers":  [
+                                    "transcript_llm_autocompact_breaker_open_degrades_without_provider_call",
+                                    "llm_compaction_orchestrator_skips_summarizer_when_breaker_is_open"
+                                ],
+    "actual_compression_types_retained":  true,
+    "full_inventory_rerun":  false
+}

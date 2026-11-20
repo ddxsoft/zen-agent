@@ -1,0 +1,70 @@
+{
+    "base_commit":  "e23b77f2",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-app/src/lib.rs",
+                        "sha256":  "e5ef501320776d6988fac1524ea8744430aa40017b256e73d16251a236b65921"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/compression.rs",
+                        "sha256":  "d3af5cd75f9e9d98bd431517ee5a49ac120bbd3f2e2b5c9a0da4948b00ad4eb0"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/compression_recovery_smoke.rs",
+                        "sha256":  "8c95dab7b101b229e689c7d628a3f1682a21257b12dcdfa07aa39ee42cb0ef69"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/replay.rs",
+                        "sha256":  "02a11e3d0ce189a90b3fb36419bd4e69788f6fdffbebbae65ff239f09a951cde"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/llm_compaction_integration.rs",
+                        "sha256":  "3a35b25071ede736962eed9ab827f68fcdba2eb73cfc6f6b889b658206bb0883"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-compression-private-red.log",
+                     "sha256":  "409ef4ce05359787be806e1ca79321f2f826259d3246cc34ef2e28d342deac37"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-compression-private-green.log",
+                     "sha256":  "5b3638817c243ff28bf8c51a38f8bd1664a476bca665f42e932fc3fc25b37501"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-compression-persistence-core.log",
+                     "sha256":  "2a7a2e9ceaed6628907b8dd1f018850d8c203fcd2a8a4d6c2e0d62b0364a8e10"
+                 }
+             ],
+    "consumers":  {
+                      "path":  "docs/plans/v0.24.0/evidence/m2/compression-private-consumers.json",
+                      "sha256":  "8d0f39ed4489feb6338c028a055f720c00f0e8192f9ccd1ce2ab355089b5554e"
+                  },
+    "original_scenarios":  8,
+    "assertions_preserved":  44,
+    "fixtures_preserved":  5,
+    "sole_fixtures_moved":  4,
+    "shared_data_fixture_cloned":  1,
+    "root_aliases_removed":  5,
+    "removed_alias_references":  0,
+    "retained_stub_alias_has_actual_consumers":  true,
+    "production_algorithms_and_types_preserved":  true,
+    "other_integration_source_unchanged":  true,
+    "secret_guard_bypass_assertion_failed":  true,
+    "mutation_restored":  true,
+    "final_core":  {
+                       "private_passed":  8,
+                       "persistence_passed":  1,
+                       "total_passed":  9,
+                       "failed":  0,
+                       "ignored":  0,
+                       "exit_code":  0
+                   },
+    "extra_runtime_cases":  false,
+    "full_regression":  false,
+    "full_inventory_scan":  false,
+    "parent_m2_t1_complete":  false,
+    "implementation_complete":  false,
+    "release_ready":  false,
+    "review":  "author self-review;user forbids subagents"
+}

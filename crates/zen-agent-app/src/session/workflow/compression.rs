@@ -692,3 +692,357 @@ fn bounded_summary(summary: String) -> String {
     }
     summary[..end].to_owned()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zen_agent_domain::RuntimeEventId;
+
+    fn summarizer_request_for_test() -> CompactionSummarizerRequest {
+        CompactionSummarizerRequest {
+            layer: zen_agent_domain::CompressionLayer::Microcompact,
+            source_sequence_start: 2,
+            source_sequence_end: 8,
+            source_summaries: vec![
+                "tool native.echo produced repeated diagnostic noise".to_owned(),
+                "operator decision: keep bounded facts".to_owned(),
+            ],
+            retention_policy: "retain_tool_outcomes_and_compaction_evidence".to_owned(),
+            dropped_policy: "drop_repeated_tool_noise".to_owned(),
+            max_input_units: 4096,
+            max_output_units: 1024,
+            provider_label: Some("stub".to_owned()),
+            model_label: Some("stub-llm-compactor".to_owned()),
+        }
+    }
+
+    fn repeated_tool_noise_events_for_test() -> Result<Vec<RuntimeEventRecord>> {
+        let session_id = SessionId(Uuid::new_v4());
+        let mut events = vec![runtime_event(
+            &session_id,
+            1,
+            RuntimeEventKind::SessionStarted,
+            "{}".to_owned(),
+        )];
+
+        for sequence_no in 2..=7 {
+            events.push(runtime_event(
+                &session_id,
+                sequence_no,
+                RuntimeEventKind::ToolCallCompleted,
+                serde_json::to_string(&ToolCallCompletedPayload {
+                    tool_call_id: format!("tool-{sequence_no}"),
+                    task_id: format!("task-{sequence_no}"),
+                    turn_id: String::new(),
+                    tool_name: "native.echo".to_owned(),
+                    outcome: "SUCCEEDED".to_owned(),
+                    output_json: serde_json::json!({
+                        "contract_kind": "tool_succeeded",
+                        "truncated": true,
+                        "stdout": "repeated_tool_noise repeated_tool_noise repeated_tool_noise repeated_tool_noise",
+                        "summary": "repeated_tool_noise"
+                    })
+                    .to_string(),
+                    output_projection_json: None,
+                })?,
+            ));
+        }
+
+        Ok(events)
+    }
+
+    fn task_fact_events_for_test() -> Result<Vec<RuntimeEventRecord>> {
+        let session_id = SessionId(Uuid::new_v4());
+        Ok(vec![
+            runtime_event(
+                &session_id,
+                1,
+                RuntimeEventKind::SessionStarted,
+                "{}".to_owned(),
+            ),
+            runtime_event(
+                &session_id,
+                2,
+                RuntimeEventKind::UserPromptSubmitted,
+                serde_json::to_string(&UserPromptSubmittedPayload {
+                    turn_id: String::new(),
+                    prompt_text: "current_task_goal: implement M2 checkpoint workflow; constraint: do not write profile memory".to_owned(),
+                })?,
+            ),
+            runtime_event(
+                &session_id,
+                3,
+                RuntimeEventKind::AssistantTurnCompleted,
+                serde_json::to_string(&AssistantTurnCompletedPayload {
+                    task_id: String::new(),
+                    turn_id: String::new(),
+                    assistant_text:
+                        "completed_steps: wrote failing tests and kept checkpoint summaries bounded"
+                            .to_owned(),
+                })?,
+            ),
+            runtime_event(
+                &session_id,
+                4,
+                RuntimeEventKind::UserPromptSubmitted,
+                serde_json::to_string(&UserPromptSubmittedPayload {
+                    turn_id: String::new(),
+                    prompt_text:
+                        "decision: persist source-linked evidence only, no long-term memory/profile write"
+                            .to_owned(),
+                })?,
+            ),
+            runtime_event(
+                &session_id,
+                5,
+                RuntimeEventKind::AssistantTurnCompleted,
+                serde_json::to_string(&AssistantTurnCompletedPayload {
+                    task_id: String::new(),
+                    turn_id: String::new(),
+                    assistant_text:
+                        "completed_steps: implementation remains in session workflow compression module"
+                            .to_owned(),
+                })?,
+            ),
+        ])
+    }
+
+    fn runtime_event(
+        session_id: &SessionId,
+        sequence_no: i64,
+        event_kind: RuntimeEventKind,
+        payload_json: String,
+    ) -> RuntimeEventRecord {
+        RuntimeEventRecord {
+            event_id: RuntimeEventId(Uuid::new_v4()),
+            session_id: session_id.clone(),
+            sequence_no,
+            event_kind,
+            payload_json,
+            recorded_at: time::OffsetDateTime::now_utc(),
+        }
+    }
+
+    fn reactive_retry_source_decision_for_test() -> CompressionWorkflowDecision {
+        CompressionWorkflowDecision {
+            layer: zen_agent_domain::CompressionLayer::Microcompact,
+            trigger_reason: "truncated_tool_output".to_owned(),
+            source_sequence_start: 2,
+            source_sequence_end: 8,
+            input_bytes: 4096,
+            output_bytes: 1024,
+            input_units: 1000,
+            output_units: 250,
+            retained_fact_count: 2,
+            dropped_noise_count: 5,
+            retention_policy: "retain_tool_outcomes_and_compaction_evidence".to_owned(),
+            dropped_policy: "drop_repeated_tool_noise".to_owned(),
+            summary_text: "MICROCOMPACT CHECKPOINT\n- retained bounded facts".to_owned(),
+        }
+    }
+
+    #[test]
+    fn compaction_summarizer_request_validates_source_range_and_unit_budget() -> Result<()> {
+        let request = CompactionSummarizerRequest {
+            layer: zen_agent_domain::CompressionLayer::Microcompact,
+            source_sequence_start: 2,
+            source_sequence_end: 8,
+            source_summaries: vec!["tool output was truncated".to_owned()],
+            retention_policy: "retain_tool_outcomes_and_compaction_evidence".to_owned(),
+            dropped_policy: "drop_repeated_tool_noise".to_owned(),
+            max_input_units: 4096,
+            max_output_units: 1024,
+            provider_label: None,
+            model_label: None,
+        };
+        request.validate().expect("valid request");
+
+        let mut invalid_range = request.clone();
+        invalid_range.source_sequence_end = 1;
+        assert!(invalid_range
+            .validate()
+            .expect_err("range should fail")
+            .to_string()
+            .contains("source_sequence_end"));
+
+        let mut invalid_units = request;
+        invalid_units.max_output_units = invalid_units.max_input_units;
+        assert!(invalid_units
+            .validate()
+            .expect_err("unit budget should fail")
+            .to_string()
+            .contains("max_output_units"));
+        Ok(())
+    }
+
+    #[test]
+    fn compaction_summarizer_result_rejects_empty_oversize_secret_and_tool_call_outputs() {
+        let valid = CompactionSummarizerResult {
+            mode: zen_agent_domain::LlmCompactionMode::LlmAssisted,
+            attempt_state: zen_agent_domain::LlmCompactionAttemptState::Succeeded,
+            summary_text: "LLM COMPACTION CHECKPOINT\n- retained bounded facts".to_owned(),
+            retained_fact_count: 2,
+            dropped_noise_count: 3,
+            input_units: 1000,
+            output_units: 120,
+            provider_label: Some("stub".to_owned()),
+            model_label: Some("stub-model".to_owned()),
+            fallback_reason: None,
+            validation_failure: None,
+            requested_tool_call: false,
+        };
+        valid.validate(200).expect("valid result");
+
+        let mut empty = valid.clone();
+        empty.summary_text.clear();
+        assert_eq!(
+            empty.validate(200).expect_err("empty summary").as_str(),
+            "empty_summary"
+        );
+
+        let mut oversize = valid.clone();
+        oversize.output_units = 201;
+        assert_eq!(
+            oversize.validate(200).expect_err("oversize").as_str(),
+            "output_oversize"
+        );
+
+        let mut secret = valid.clone();
+        secret.summary_text = "api_key=secret-value".to_owned();
+        assert_eq!(
+            secret.validate(200).expect_err("secret").as_str(),
+            "unsafe_secret_like_output"
+        );
+
+        let mut tool = valid;
+        tool.requested_tool_call = true;
+        assert_eq!(
+            tool.validate(200).expect_err("tool call").as_str(),
+            "tool_call_requested"
+        );
+    }
+
+    #[test]
+    fn deterministic_compaction_summarizer_returns_bounded_fallback_result() -> Result<()> {
+        let request = summarizer_request_for_test();
+        let result = deterministic_compaction_summary(&request)?;
+
+        assert_eq!(result.mode.as_str(), "deterministic");
+        assert_eq!(result.attempt_state.as_str(), "succeeded");
+        assert!(result
+            .summary_text
+            .contains("DETERMINISTIC COMPACTION CHECKPOINT"));
+        assert!(result.summary_text.contains("retention_policy="));
+        assert!(result.output_units <= request.max_output_units);
+        assert_eq!(result.provider_label, None);
+        assert_eq!(result.model_label, None);
+        result
+            .validate(request.max_output_units)
+            .expect("deterministic summary should validate");
+        Ok(())
+    }
+
+    #[test]
+    fn stub_llm_compaction_summarizer_returns_provider_evidence_when_enabled() -> Result<()> {
+        let request = summarizer_request_for_test();
+        let result = stub_llm_compaction_summary(
+            &request,
+            "LLM COMPACTION CHECKPOINT\n- retained decision facts",
+        )?;
+
+        assert_eq!(result.mode.as_str(), "llm_assisted");
+        assert_eq!(result.attempt_state.as_str(), "succeeded");
+        assert_eq!(result.provider_label.as_deref(), Some("stub"));
+        assert_eq!(result.model_label.as_deref(), Some("stub-llm-compactor"));
+        assert!(result.summary_text.contains("LLM COMPACTION CHECKPOINT"));
+        result
+            .validate(request.max_output_units)
+            .expect("stub LLM summary should validate");
+        Ok(())
+    }
+
+    #[test]
+    fn stub_llm_compaction_summarizer_falls_back_to_deterministic_on_invalid_output() -> Result<()>
+    {
+        let request = summarizer_request_for_test();
+        let result = stub_llm_compaction_summary(&request, "secret=raw-secret-value")?;
+
+        assert_eq!(result.mode.as_str(), "fallback");
+        assert_eq!(result.attempt_state.as_str(), "fell_back");
+        assert_eq!(
+            result
+                .validation_failure
+                .expect("validation failure")
+                .as_str(),
+            "unsafe_secret_like_output"
+        );
+        assert_eq!(
+            result.fallback_reason.as_deref(),
+            Some("unsafe_secret_like_output")
+        );
+        assert!(result
+            .summary_text
+            .contains("DETERMINISTIC COMPACTION CHECKPOINT"));
+        Ok(())
+    }
+
+    #[test]
+    fn microcompact_workflow_summarizes_repeated_tool_noise_with_source_range() -> Result<()> {
+        let events = repeated_tool_noise_events_for_test()?;
+        let decision = build_microcompact_decision(&events)?.expect("microcompact decision");
+
+        assert_eq!(decision.layer.as_str(), "microcompact");
+        assert_eq!(decision.source_sequence_start, 2);
+        assert_eq!(decision.source_sequence_end, 7);
+        assert!(decision.summary_text.contains("MICROCOMPACT CHECKPOINT"));
+        assert!(decision.summary_text.contains("repeated_tool_noise"));
+        assert!(decision.input_bytes > decision.output_bytes);
+        assert!(decision.input_units > decision.output_units);
+        assert!(decision.retained_fact_count >= 1);
+        assert!(decision.dropped_noise_count >= 1);
+        Ok(())
+    }
+
+    #[test]
+    fn session_checkpoint_workflow_extracts_task_facts_without_profile_write() -> Result<()> {
+        let events = task_fact_events_for_test()?;
+        let decision = build_session_memory_checkpoint_decision(&events)?
+            .expect("session checkpoint decision");
+
+        assert_eq!(decision.layer.as_str(), "session_memory_checkpoint");
+        assert!(decision.summary_text.contains("SESSION MEMORY CHECKPOINT"));
+        assert!(decision.summary_text.contains("current_task_goal"));
+        assert!(decision.summary_text.contains("completed_steps"));
+        assert_eq!(
+            decision.retention_policy,
+            "retain_task_facts_constraints_decisions"
+        );
+        assert_eq!(decision.dropped_policy, "drop_repeated_low_fact_context");
+        Ok(())
+    }
+
+    #[test]
+    fn reactive_retry_decision_uses_latest_checkpoint_and_bounds_units() -> Result<()> {
+        let checkpoint = checkpoint_record_from_decision(
+            SessionId(Uuid::new_v4()),
+            &reactive_retry_source_decision_for_test(),
+            Some("projection-1".to_owned()),
+        )?;
+
+        let decision = build_reactive_retry_compaction_decision(
+            "task-1",
+            "maximum context length exceeded",
+            Some(&checkpoint),
+            9000,
+            4200,
+        )?;
+
+        assert_eq!(decision.layer.as_str(), "reactive_retry_compaction");
+        assert_eq!(decision.attempt_no, 1);
+        assert_eq!(decision.result_state, "prepared");
+        assert!(decision.input_units_before > decision.input_units_after);
+        assert!(decision.summary_text.contains("REACTIVE RETRY COMPACTION"));
+        assert!(!decision.summary_text.contains("raw transcript"));
+        Ok(())
+    }
+}
