@@ -82,7 +82,6 @@ pub use session::workflow::frontier_commit::{
 pub use crate::session::context_planning::candidate::{
     context_candidates_from_messages_for_test, context_candidates_from_sections_for_test,
     context_candidates_from_tools_for_test,
-    context_candidates_from_tools_with_active_names_for_test, context_source_render_rank_for_test,
     ContextCandidateSectionTestInput,
 };
 pub use crate::session::context_planning::estimator::ContextUnitEstimate;

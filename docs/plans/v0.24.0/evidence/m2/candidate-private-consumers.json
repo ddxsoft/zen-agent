@@ -1,0 +1,23 @@
+{
+    "base_commit":  "87d47b50",
+    "pure_cases_migrated":  5,
+    "pure_assertions_preserved":  41,
+    "composition_cases_retained":  1,
+    "composition_assertions_preserved":  4,
+    "root_exports_removed":  [
+                                 "context_candidates_from_tools_with_active_names_for_test",
+                                 "context_source_render_rank_for_test"
+                             ],
+    "rank_wrapper_references":  0,
+    "active_helper_external_references":  0,
+    "active_helper_private":  true,
+    "section_message_tool_exports_retained":  true,
+    "actual_other_consumers":  [
+                                   "model_reliability_runtime_smoke",
+                                   "v024_frontier_projection_budget_smoke"
+                               ],
+    "production_and_existing_tail_tests_match_formatted_original_except_named_cleanup":  true,
+    "migrated_module_matches_original_reference":  true,
+    "retained_composition_matches_original":  true,
+    "full_inventory_rerun":  false
+}

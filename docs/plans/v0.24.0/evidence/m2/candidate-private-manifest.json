@@ -1,0 +1,76 @@
+{
+    "base_commit":  "87d47b50",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-app/src/lib.rs",
+                        "sha256":  "fd62f0f56a58da0f00d22227188793ee4c561a2e47ae783f5c094d4d74d77d9e"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/context_planning/candidate.rs",
+                        "sha256":  "67e070fba80a8e21654f511b9ae5d1d258efa38987a105d5ff591556c8cedcdd"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/context_candidate_adapter_smoke.rs",
+                        "sha256":  "56cbca039b9c04d03a831f468005e70d43e0b0536779f2b74193a727fdf63e47"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/prompt_sections.rs",
+                        "sha256":  "25ab2e4458da3c887cda288628ff563c3a7e01a8156ac1b28b36a32279186257"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/model_reliability_runtime_smoke.rs",
+                        "sha256":  "fbbccd8a733bf92b4fb87e6cb8d09bc4e24e4994cc0629c3c26596351fa985a6"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/v024_frontier_projection_budget_smoke.rs",
+                        "sha256":  "b969b0be400cd50031500491c869e3f82a7f25552dd77eee531ef393ab76719c"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-candidate-private-red.log",
+                     "sha256":  "c6335d0dd499e12f49da4f3db907f210f7856736b22354db2399d4f8cfef29db"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-candidate-private-green.log",
+                     "sha256":  "2b16668a18f0b46df9a73eebcf8d15b7391d44502f1c4719681d2a265d499145"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-candidate-composition.log",
+                     "sha256":  "3c2f26a576fc647513dc9f82f60e6f31b970af28fb40af58248b4b7cb85b567e"
+                 }
+             ],
+    "consumers":  {
+                      "path":  "docs/plans/v0.24.0/evidence/m2/candidate-private-consumers.json",
+                      "sha256":  "b68991d936d1c870bd71a60546a969cfa5fbff82fabdac773c7d6a20f3d9b5b0"
+                  },
+    "migrated_cases":  5,
+    "migrated_assertion_sites":  41,
+    "retained_composition_cases":  1,
+    "retained_composition_assertions":  4,
+    "root_exports_removed":  2,
+    "active_helper_private":  true,
+    "unused_rank_wrapper_removed":  true,
+    "other_actual_consumer_exports_retained":  true,
+    "production_logic_restored":  true,
+    "mutation":  {
+                     "active_required_flag_loss_assertion_failed":  true,
+                     "exit_code":  101,
+                     "restored":  true
+                 },
+    "final_core":  {
+                       "private_passed":  5,
+                       "composition_passed":  1,
+                       "total_passed":  6,
+                       "failed":  0,
+                       "ignored":  0,
+                       "exit_code":  0
+                   },
+    "extra_runtime_cases":  false,
+    "full_regression":  false,
+    "full_inventory_scan":  false,
+    "parent_m2_t1_complete":  false,
+    "implementation_complete":  false,
+    "release_ready":  false,
+    "review":  "author self-review;user forbids subagents"
+}
