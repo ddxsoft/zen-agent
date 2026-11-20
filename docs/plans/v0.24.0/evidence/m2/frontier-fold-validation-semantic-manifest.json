@@ -1,0 +1,128 @@
+{
+    "base_commit":  "8e8e61b7",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-app/src/lib.rs",
+                        "sha256":  "659fb124f0db64f9afba7c4ef0d38b2e1c12d4d61d5af32fcc2ec06e0c0e0589"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/mod.rs",
+                        "sha256":  "c77bc67cf2be409b1e28a7518360faac0d9d1fa8df1b6c2b3c2e6bad93f629ae"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/fold.rs",
+                        "sha256":  "215bb09509504eebbc3997bbeb96f506a8e83513d8710c2ab721ea0dcbc16a2c"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/validation.rs",
+                        "sha256":  "0231012413a744cd16a3c4e371f5958e20f3832437f6165eecba7a41d5f2fed6"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/semantic_facts.rs",
+                        "sha256":  "e10c8bb71185306e5c94c32f9439d1934aced19ac879998607365fc18c9d4be7"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/v024_frontier_fact_retention_smoke.rs",
+                        "sha256":  "87c773e605e89b7aa398097976f7ab683657139f68007b29f5928cef6b8a3e82"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/planner.rs",
+                        "sha256":  "edfd2e913c8ea8fa1bc5f355bfcaace2e4b00f9a45ca8c518ccf8a83d443a2c9"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/semantic_fold/assemble.rs",
+                        "sha256":  "c3dda186eb6dde7c3eb65ef1381c668fa70854e603f209be8e9436a1a239f07a"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-frontier-fold-validation-semantic-red.log",
+                     "sha256":  "d72c776becf3290b1ef7240e9afd01bbc05fa0ceda9b773121dd1830ccb38acf"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-frontier-fold-validation-semantic-green.log",
+                     "sha256":  "f343869e59bbb087b1cd40b3c596335d36f13e25aaa7628b3d8793187b06ad97"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-frontier-fold-validation-semantic-workflow.log",
+                     "sha256":  "87638c9a2df96b4214e6ee65c0aa89ba6d1159fc6f72d920ff4cdff95cf5f668"
+                 }
+             ],
+    "scenario_comparison":  [
+                                {
+                                    "module":  "fold",
+                                    "scenarios":  [
+                                                      "deterministic_base_is_safety_scanned_before_merge",
+                                                      "fold_and_projection_budgets_accept_exact_measurements_and_reject_one_less",
+                                                      "fold_is_byte_stable_and_newest_fact_supersedes_older_values",
+                                                      "fold_normalizes_unicode_and_rejects_unsafe_sources_without_echoing_values",
+                                                      "legacy_projection_uses_only_trusted_present_coverage"
+                                                  ],
+                                    "before_assertion_sites":  26,
+                                    "after_assertion_sites":  26,
+                                    "production_prefix_unchanged":  true,
+                                    "original_fixture_and_assertions_preserved":  true
+                                },
+                                {
+                                    "module":  "validation",
+                                    "scenarios":  [
+                                                      "candidate_is_rerendered_and_remeasured_with_messages_tools_and_protocol_overhead",
+                                                      "estimator_mismatch_and_invalid_tool_catalog_fail_as_sanitized_terminal_decisions",
+                                                      "materially_smaller_full_request_is_accepted",
+                                                      "protected_tool_metadata_and_system_fragments_survive_full_rerender",
+                                                      "validator_rejects_no_benefit_hard_limit_and_missing_protected_message"
+                                                  ],
+                                    "before_assertion_sites":  14,
+                                    "after_assertion_sites":  14,
+                                    "production_prefix_unchanged":  true,
+                                    "original_fixture_and_assertions_preserved":  true
+                                },
+                                {
+                                    "module":  "semantic_facts",
+                                    "scenarios":  [
+                                                      "allowlisted_runtime_events_project_to_range_bound_typed_facts",
+                                                      "malformed_or_unknown_typed_values_are_non_shareable",
+                                                      "raw_and_out_of_range_events_never_project_content",
+                                                      "v024_t11_quotes_are_grounded_deduplicated_and_not_shareable_by_default",
+                                                      "v024_t11_sensitive_or_malformed_input_is_not_promoted",
+                                                      "v024_t11_unsafe_constraint_is_an_explicit_error"
+                                                  ],
+                                    "before_assertion_sites":  32,
+                                    "after_assertion_sites":  32,
+                                    "production_prefix_unchanged":  true,
+                                    "original_fixture_and_assertions_preserved":  true
+                                }
+                            ],
+    "removed_exports":  [
+                            "fold_frontier_summary_for_test",
+                            "FrontierFoldInputForTest",
+                            "FrontierFoldOutputForTest",
+                            "FrontierFoldErrorForTest",
+                            "validate_frontier_candidate_for_test",
+                            "FrontierCandidateValidationInputForTest",
+                            "FrontierCandidateValidationDecisionForTest",
+                            "project_semantic_fact_seeds_for_test",
+                            "SemanticFactProjectionError"
+                        ],
+    "remaining_external_consumers":  0,
+    "retained_public_workflow_tests":  4,
+    "public_workflow_bodies_unchanged":  true,
+    "retained_internal_validation_consumer":  "semantic_fold/assemble.rs and frontier/planner.rs",
+    "mutation":  {
+                     "passed":  13,
+                     "restored":  true,
+                     "failed":  3,
+                     "exit_code":  101
+                 },
+    "final_core":  {
+                       "public_workflow_passed":  1,
+                       "total_passed":  17,
+                       "private_units_passed":  16,
+                       "failed":  0,
+                       "exit_code":  0
+                   },
+    "full_regression_run":  false,
+    "live_model_rerun":  false,
+    "parent_m2_t1_complete":  false,
+    "review":  "author self-review; user forbids subagents"
+}

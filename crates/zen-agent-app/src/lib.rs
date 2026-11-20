@@ -738,20 +738,12 @@ pub use session::workflow::compression::{
     ReactiveRetryCompactionDecision,
 };
 #[doc(hidden)]
-pub use session::workflow::frontier::project_semantic_fact_seeds as project_semantic_fact_seeds_for_test;
-#[doc(hidden)]
 pub use session::workflow::frontier::{
-    fold_frontier_summary as fold_frontier_summary_for_test,
     plan_frontier as plan_frontier_for_test,
     plan_frontier_with_rebuild_context as plan_frontier_with_rebuild_context_for_test,
-    validate_frontier_candidate as validate_frontier_candidate_for_test,
-    FrontierCandidateValidationDecision as FrontierCandidateValidationDecisionForTest,
-    FrontierCandidateValidationInput as FrontierCandidateValidationInputForTest,
-    FrontierFoldError as FrontierFoldErrorForTest, FrontierFoldInput as FrontierFoldInputForTest,
-    FrontierFoldOutput as FrontierFoldOutputForTest, FrontierPlanInput as FrontierPlanInputForTest,
+    FrontierPlanInput as FrontierPlanInputForTest,
     FrontierPlanWithRebuildContext as FrontierPlanWithRebuildContextForTest,
     FrontierSemanticRebuildContext as FrontierSemanticRebuildContextForTest,
-    SemanticFactProjectionError,
 };
 pub use session::workflow::llm_compaction_breaker::{
     apply_llm_compaction_attempt as apply_llm_compaction_attempt_for_test,

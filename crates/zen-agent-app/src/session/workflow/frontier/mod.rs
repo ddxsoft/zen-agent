@@ -5,7 +5,7 @@ mod selection;
 mod semantic_facts;
 mod validation;
 
-pub use fold::{fold_frontier_summary, FrontierFoldError, FrontierFoldInput, FrontierFoldOutput};
+pub use fold::{fold_frontier_summary, FrontierFoldInput};
 pub use materialize::{materialize_frontier_candidate, MaterializedFrontierCandidate};
 pub(crate) use planner::{deterministic_draft_digest, replace_selected_prefix};
 pub use planner::{
@@ -15,7 +15,7 @@ pub use planner::{
 pub use selection::{
     select_frontier_prefix, FrontierSelectionDecision, FrontierSelectionInput,
 };
-pub use semantic_facts::{project_semantic_fact_seeds, SemanticFactProjectionError};
+pub use semantic_facts::project_semantic_fact_seeds;
 #[doc(hidden)]
 pub use validation::{
     validate_frontier_candidate, FrontierCandidateValidationDecision,
