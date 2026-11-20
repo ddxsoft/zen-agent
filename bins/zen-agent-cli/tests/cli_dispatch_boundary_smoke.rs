@@ -1,6 +1,6 @@
 //! M2 dispatch boundary smoke.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn read(path: &str) -> String {
     let full = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(path);
@@ -144,21 +144,30 @@ fn root_uses_canonical_dispatch_chain() {
     assert!(dispatch.contains("dispatch_typed(&context, canonical)"));
 }
 
-#[test]
-fn only_root_input_capture_may_probe_terminal_or_read_stdin() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+fn rust_source_paths(candidate: &Path) -> Vec<PathBuf> {
+    if candidate.is_file() {
+        return vec![candidate.to_owned()];
+    }
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir(candidate)
+        .unwrap_or_else(|err| panic!("read {}: {err}", candidate.display()))
+    {
+        let entry = entry.expect("directory entry");
+        let path = entry.path();
+        if entry.file_type().expect("source entry type").is_dir() {
+            paths.extend(rust_source_paths(&path));
+        } else if path.extension().and_then(|value| value.to_str()) == Some("rs") {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+fn input_capture_offenders(root: &Path) -> Vec<String> {
     let mut offenders = Vec::new();
     for relative in ["dispatch", "launch", "output", "args"] {
         let candidate = root.join(relative);
-        let paths = if candidate.is_file() {
-            vec![candidate]
-        } else {
-            std::fs::read_dir(&candidate)
-                .unwrap_or_else(|err| panic!("read {}: {err}", candidate.display()))
-                .map(|entry| entry.expect("directory entry").path())
-                .filter(|path| path.extension().and_then(|value| value.to_str()) == Some("rs"))
-                .collect()
-        };
+        let paths = rust_source_paths(&candidate);
         for path in paths {
             let source = std::fs::read_to_string(&path).expect("read Rust source");
             for needle in ["IsTerminal", "stdin()", "read_to_string"] {
@@ -168,9 +177,83 @@ fn only_root_input_capture_may_probe_terminal_or_read_stdin() {
             }
         }
     }
+    offenders.sort();
+    offenders
+}
+
+#[test]
+fn only_root_input_capture_may_probe_terminal_or_read_stdin() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let offenders = input_capture_offenders(&root);
     assert!(
         offenders.is_empty(),
         "only root input capture may probe terminal/stdin:\n{}",
         offenders.join("\n")
     );
+}
+
+fn input_capture_fixture() -> tempfile::TempDir {
+    let fixture = tempfile::tempdir().expect("boundary fixture");
+    for relative in ["dispatch", "launch", "output", "args"] {
+        std::fs::create_dir(fixture.path().join(relative)).expect("guarded source directory");
+    }
+    fixture
+}
+
+fn write_fixture(root: &Path, relative: &str, body: &str) {
+    let path = root.join(relative);
+    std::fs::create_dir_all(path.parent().expect("fixture parent")).expect("fixture directory");
+    std::fs::write(path, body).expect("fixture source");
+}
+
+#[test]
+fn input_capture_guard_rejects_nested_sources_in_every_guarded_subtree() {
+    let fixture = input_capture_fixture();
+    let cases = [
+        ("dispatch/deep/handler.rs", "std::io::stdin()", "stdin()"),
+        (
+            "output/json/deep.rs",
+            "use std::io::IsTerminal;",
+            "IsTerminal",
+        ),
+        (
+            "launch/terminal/deep.rs",
+            "input.read_to_string(&mut buffer)",
+            "read_to_string",
+        ),
+        ("args/deep/input.rs", "std::io::stdin()", "stdin()"),
+    ];
+    let mut expected = Vec::new();
+    for (relative, source, needle) in cases {
+        write_fixture(fixture.path(), relative, source);
+        let native_path = relative
+            .split('/')
+            .fold(fixture.path().to_owned(), |root, component| {
+                root.join(component)
+            });
+        expected.push(format!("{} contains {needle}", native_path.display()));
+    }
+    expected.sort();
+    assert_eq!(input_capture_offenders(fixture.path()), expected);
+}
+
+#[test]
+fn input_capture_guard_allows_root_capture_and_ignores_non_rust_files() {
+    let fixture = input_capture_fixture();
+    write_fixture(
+        fixture.path(),
+        "input_capture.rs",
+        "stdin() IsTerminal read_to_string",
+    );
+    write_fixture(
+        fixture.path(),
+        "dispatch/deep/allowed.rs",
+        "fn route() {}\n",
+    );
+    write_fixture(
+        fixture.path(),
+        "output/deep/notes.txt",
+        "stdin() IsTerminal read_to_string",
+    );
+    assert!(input_capture_offenders(fixture.path()).is_empty());
 }

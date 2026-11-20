@@ -1,0 +1,96 @@
+{
+    "base_commit":  "05c9d3e1",
+    "m2_baseline_commit":  "a55d9019",
+    "gates":  [
+                  {
+                      "path":  "crates/zen-agent-tui-app/tests/dependency_boundary_smoke.rs",
+                      "sha256":  "a897d75945d295d6570b64ba898358aa4744aaeaac2d3b349a138610931ef8f2"
+                  },
+                  {
+                      "path":  "bins/zen-agent-cli/tests/cli_dispatch_boundary_smoke.rs",
+                      "sha256":  "7746c03880fad3f4120e6526fc3502c0eabd36ad364d42b2748e8caa199883fa"
+                  },
+                  {
+                      "path":  "bins/zen-agent-cli/tests/cli_canonical_execution_source_contract.rs",
+                      "sha256":  "36ce5db7634d7756e2936d8a4196a86e04794c665241bfaf65e41d976c51d10b"
+                  },
+                  {
+                      "path":  "bins/zen-agent-cli/tests/m4_core_gate_validator_contract.rs",
+                      "sha256":  "23b2bc1a7fe166a4d55fcf2b1884fde3e832c0a34186a10698f9d51475989566"
+                  },
+                  {
+                      "path":  "bins/zen-agent-cli/tests/fixtures/boundary/v0.18.0-m2-cli-root-boundary.txt",
+                      "sha256":  "8d868a69958a03900c71d4b4bb4039f3da7f1838c5aa6165f8f0a3c430d7fac2"
+                  },
+                  {
+                      "path":  "bins/zen-agent-tui/tests/tui_next_crate_boundary_smoke.rs",
+                      "sha256":  "e45701e769d61cd85bd59337ad937a8f2f3a63ffbe56b536fc50289b65acda84"
+                  },
+                  {
+                      "path":  "bins/zen-agent-tui/tests/tui_v0_18_4_retirement_contract.rs",
+                      "sha256":  "ef767fca296e55a11625d9ef298881b345928f23a69b7f70026846c969110b30"
+                  },
+                  {
+                      "path":  "bins/zen-agent-service/tests/grpc_smoke.rs",
+                      "sha256":  "d3e868c3c744448255518bee4f727763179b7e00141e99e5e95a0ffa8c28a3ed"
+                  }
+              ],
+    "current_gate_changes":  [
+                                 "bins/zen-agent-cli/tests/cli_dispatch_boundary_smoke.rs"
+                             ],
+    "retained_gate_or_fixture_files_unchanged":  7,
+    "production_compared_paths":  [
+                                      "bins/zen-agent-cli/src",
+                                      "bins/zen-agent-cli/Cargo.toml",
+                                      "bins/zen-agent-tui/src",
+                                      "bins/zen-agent-tui/Cargo.toml",
+                                      "crates/zen-agent-tui-app/src",
+                                      "crates/zen-agent-tui-app/Cargo.toml",
+                                      "crates/zen-agent-presentation",
+                                      "bins/zen-agent-acp/src",
+                                      "bins/zen-agent-acp/Cargo.toml",
+                                      "bins/zen-agent-service/src/grpc.rs",
+                                      "bins/zen-agent-service/src/grpc",
+                                      "scripts/validate-v0.18.3-m4-core-gates.ps1"
+                                  ],
+    "production_changed_paths":  [
+
+                                 ],
+    "logs":  [
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-cross-package-c11-red.log",
+                     "sha256":  "1918894982a1c471dadab395d1665a7af68098f1adb15f14d96eebdaf5598934"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-cross-package-c11-green.log",
+                     "sha256":  "8ce121287dab9678b60a740e724002575ccdf31150547b085034d7a87363bdec"
+                 }
+             ],
+    "core":  {
+                 "red_exit_code":  101,
+                 "green_ignored":  0,
+                 "green_passed":  10,
+                 "green_failed":  0,
+                 "red_failed":  1,
+                 "target":  "zen-agent-cli/cli_dispatch_boundary_smoke",
+                 "green_exit_code":  0
+             },
+    "regressions":  [
+                        "nested dispatch stdin",
+                        "nested output IsTerminal",
+                        "nested launch read_to_string",
+                        "nested args stdin",
+                        "root capture allowed/non-Rust ignored"
+                    ],
+    "retired_layout_assertions":  0,
+    "removed_frontier_targets_active_references":  0,
+    "historical_grpc_failures":  {
+                                     "current_status":  "not reassessed",
+                                     "source":  "docs/plans/v0.24.0/evidence/m0/logs/t22-failures.json",
+                                     "count":  28,
+                                     "rerun_this_batch":  false
+                                 },
+    "full_cli_tui_grpc_regression":  false,
+    "parent_m2_t1_complete":  false,
+    "review":  "author self-review; user forbids subagents"
+}
