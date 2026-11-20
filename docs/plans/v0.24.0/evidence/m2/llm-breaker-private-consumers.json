@@ -1,0 +1,71 @@
+{
+    "base_commit":  "152255d4",
+    "original_scenarios":  [
+                               "llm_compaction_breaker_skips_disabled_and_open_attempts",
+                               "llm_compaction_breaker_opens_after_consecutive_transient_failures",
+                               "llm_compaction_breaker_half_open_probe_closes_on_success_and_reopens_on_failure",
+                               "llm_compaction_breaker_opens_immediately_for_unsafe_and_cost_failures"
+                           ],
+    "assertions_preserved":  18,
+    "moved_fixture":  "breaker_attempt",
+    "retired_root_exports":  [
+                                 "apply_llm_compaction_attempt_for_test",
+                                 "plan_llm_compaction_attempt_for_test",
+                                 "run_planned_llm_compaction_attempt_for_test",
+                                 "LlmCompactionAttemptDisposition",
+                                 "LlmCompactionAttemptPlan"
+                             ],
+    "production_callers":  [
+                               "llm_compaction_integration.rs:plan_llm_compaction_attempt",
+                               "llm_compaction_integration.rs:apply_llm_compaction_attempt",
+                               "llm_compaction_integration.rs:LlmCompactionAttemptDisposition"
+                           ],
+    "run_planned_helper":  "No production caller; original pure coverage retained, not runtime wiring evidence",
+    "retained_integration":  [
+                                 "llm_compaction_orchestrator_records_stub_success_attempt",
+                                 "llm_compaction_orchestrator_falls_back_and_updates_breaker_on_provider_error",
+                                 "llm_compaction_orchestrator_skips_summarizer_when_breaker_is_open"
+                             ],
+    "pre_migration_references":  [
+                                     "HEAD:crates/zen-agent-app/src/lib.rs:722:    apply_llm_compaction_attempt as apply_llm_compaction_attempt_for_test,",
+                                     "HEAD:crates/zen-agent-app/src/lib.rs:723:    plan_llm_compaction_attempt as plan_llm_compaction_attempt_for_test,",
+                                     "HEAD:crates/zen-agent-app/src/lib.rs:724:    run_planned_llm_compaction_attempt as run_planned_llm_compaction_attempt_for_test,",
+                                     "HEAD:crates/zen-agent-app/src/lib.rs:725:    LlmCompactionAttemptDisposition, LlmCompactionAttemptPlan,",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:10:pub enum LlmCompactionAttemptDisposition {",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:17:impl LlmCompactionAttemptDisposition {",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:29:pub struct LlmCompactionAttemptPlan {",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:30:    pub disposition: LlmCompactionAttemptDisposition,",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:41:) -\u003e Result\u003cLlmCompactionAttemptPlan\u003e {",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:45:        return Ok(LlmCompactionAttemptPlan {",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:46:            disposition: LlmCompactionAttemptDisposition::SkipDisabled,",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:56:        LlmCompactionBreakerState::Closed =\u003e Ok(LlmCompactionAttemptPlan {",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:57:            disposition: LlmCompactionAttemptDisposition::AttemptClosed,",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:63:            Ok(LlmCompactionAttemptPlan {",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:64:                disposition: LlmCompactionAttemptDisposition::SkipDisabled,",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:69:        LlmCompactionBreakerState::HalfOpen =\u003e Ok(LlmCompactionAttemptPlan {",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:70:            disposition: LlmCompactionAttemptDisposition::SkipOpen,",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:80:                return Ok(LlmCompactionAttemptPlan {",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:81:                    disposition: LlmCompactionAttemptDisposition::SkipOpen,",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:89:            Ok(LlmCompactionAttemptPlan {",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:90:                disposition: LlmCompactionAttemptDisposition::ProbeHalfOpen,",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:148:    plan: \u0026LlmCompactionAttemptPlan,",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:152:        LlmCompactionAttemptDisposition::AttemptClosed",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:153:        | LlmCompactionAttemptDisposition::ProbeHalfOpen =\u003e attempt().map(Some),",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:154:        LlmCompactionAttemptDisposition::SkipDisabled",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs:155:        | LlmCompactionAttemptDisposition::SkipOpen =\u003e Ok(None),",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_integration.rs:18:    apply_llm_compaction_attempt, plan_llm_compaction_attempt, LlmCompactionAttemptDisposition,",
+                                     "HEAD:crates/zen-agent-app/src/session/workflow/llm_compaction_integration.rs:237:        LlmCompactionAttemptDisposition::SkipDisabled | LlmCompactionAttemptDisposition::SkipOpen",
+                                     "HEAD:crates/zen-agent-app/tests/compression_recovery_smoke.rs:663:    let disabled = zen_agent_app::plan_llm_compaction_attempt_for_test(",
+                                     "HEAD:crates/zen-agent-app/tests/compression_recovery_smoke.rs:684:    let plan = zen_agent_app::plan_llm_compaction_attempt_for_test(",
+                                     "HEAD:crates/zen-agent-app/tests/compression_recovery_smoke.rs:693:    let result = zen_agent_app::run_planned_llm_compaction_attempt_for_test(\u0026plan, || {",
+                                     "HEAD:crates/zen-agent-app/tests/compression_recovery_smoke.rs:717:        zen_agent_app::apply_llm_compaction_attempt_for_test(\u0026policy, \u0026current, \u0026first, now)?;",
+                                     "HEAD:crates/zen-agent-app/tests/compression_recovery_smoke.rs:726:    let opened = zen_agent_app::apply_llm_compaction_attempt_for_test(",
+                                     "HEAD:crates/zen-agent-app/tests/compression_recovery_smoke.rs:755:    let probe = zen_agent_app::plan_llm_compaction_attempt_for_test(",
+                                     "HEAD:crates/zen-agent-app/tests/compression_recovery_smoke.rs:770:    let closed = zen_agent_app::apply_llm_compaction_attempt_for_test(",
+                                     "HEAD:crates/zen-agent-app/tests/compression_recovery_smoke.rs:784:    let reopened = zen_agent_app::apply_llm_compaction_attempt_for_test(",
+                                     "HEAD:crates/zen-agent-app/tests/compression_recovery_smoke.rs:815:        let opened = zen_agent_app::apply_llm_compaction_attempt_for_test("
+                                 ],
+    "removed_alias_references":  0,
+    "migrated_case_command_consumers":  0,
+    "other_integration_source_unchanged_except_removed_blocks_and_two_imports":  true
+}

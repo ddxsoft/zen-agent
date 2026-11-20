@@ -180,3 +180,205 @@ fn attempt_reason(
         })
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use uuid::Uuid;
+    use zen_agent_domain::{CompressionLayer, LlmCompactionMode};
+
+    #[test]
+    fn llm_compaction_breaker_skips_disabled_and_open_attempts() -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let now = OffsetDateTime::now_utc();
+        let disabled = plan_llm_compaction_attempt(
+            &LlmCompactionPolicy::default(),
+            &LlmCompactionBreakerPolicy::default(),
+            None,
+            session_id.clone(),
+            now,
+        )?;
+        assert_eq!(disabled.disposition.as_str(), "skip_disabled");
+        assert_eq!(
+            disabled.breaker.state,
+            LlmCompactionBreakerState::OperatorDisabled
+        );
+
+        let mut enabled_policy = LlmCompactionPolicy::default();
+        enabled_policy.enabled = true;
+        enabled_policy.mode = LlmCompactionMode::LlmAssisted;
+        let mut open = LlmCompactionBreakerRecord::new(session_id.clone(), true, now);
+        open.state = LlmCompactionBreakerState::Open;
+        open.reason = Some(LlmCompactionBreakerReason::ConsecutiveFailures);
+        open.opened_at = Some(now);
+        open.consecutive_failures = 3;
+        let plan = plan_llm_compaction_attempt(
+            &enabled_policy,
+            &LlmCompactionBreakerPolicy::default(),
+            Some(&open),
+            session_id,
+            now + Duration::seconds(30),
+        )?;
+        assert_eq!(plan.disposition.as_str(), "skip_open");
+        let calls = AtomicUsize::new(0);
+        let result = run_planned_llm_compaction_attempt(&plan, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok::<_, anyhow::Error>("unexpected")
+        })?;
+        assert_eq!(result, None);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn llm_compaction_breaker_opens_after_consecutive_transient_failures() -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let now = OffsetDateTime::now_utc();
+        let policy = LlmCompactionBreakerPolicy {
+            failure_threshold: 2,
+            ..LlmCompactionBreakerPolicy::default()
+        };
+        let current = LlmCompactionBreakerRecord::new(session_id.clone(), true, now);
+        let first = breaker_attempt(
+            session_id.clone(),
+            LlmCompactionAttemptState::FellBack,
+            Some(LlmCompactionBreakerReason::ProviderTimeout),
+        )?;
+        let after_first = apply_llm_compaction_attempt(&policy, &current, &first, now)?;
+        assert_eq!(after_first.state, LlmCompactionBreakerState::Closed);
+        assert_eq!(after_first.consecutive_failures, 1);
+
+        let second = breaker_attempt(
+            session_id,
+            LlmCompactionAttemptState::FellBack,
+            Some(LlmCompactionBreakerReason::ProviderUnavailable),
+        )?;
+        let opened = apply_llm_compaction_attempt(
+            &policy,
+            &after_first,
+            &second,
+            now + Duration::seconds(1),
+        )?;
+        assert_eq!(opened.state, LlmCompactionBreakerState::Open);
+        assert_eq!(
+            opened.reason,
+            Some(LlmCompactionBreakerReason::ConsecutiveFailures)
+        );
+        assert_eq!(opened.consecutive_failures, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn llm_compaction_breaker_half_open_probe_closes_on_success_and_reopens_on_failure(
+    ) -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let now = OffsetDateTime::now_utc();
+        let mut enabled_policy = LlmCompactionPolicy::default();
+        enabled_policy.enabled = true;
+        enabled_policy.mode = LlmCompactionMode::LlmAssisted;
+        let breaker_policy = LlmCompactionBreakerPolicy::default();
+        let mut open = LlmCompactionBreakerRecord::new(session_id.clone(), true, now);
+        open.state = LlmCompactionBreakerState::Open;
+        open.reason = Some(LlmCompactionBreakerReason::ProviderUnavailable);
+        open.opened_at = Some(now);
+        open.consecutive_failures = 3;
+
+        let probe = plan_llm_compaction_attempt(
+            &enabled_policy,
+            &breaker_policy,
+            Some(&open),
+            session_id.clone(),
+            now + Duration::seconds(61),
+        )?;
+        assert_eq!(probe.disposition.as_str(), "probe_half_open");
+        assert_eq!(probe.breaker.state, LlmCompactionBreakerState::HalfOpen);
+
+        let success = breaker_attempt(
+            session_id.clone(),
+            LlmCompactionAttemptState::Succeeded,
+            None,
+        )?;
+        let closed = apply_llm_compaction_attempt(
+            &breaker_policy,
+            &probe.breaker,
+            &success,
+            now + Duration::seconds(62),
+        )?;
+        assert_eq!(closed.state, LlmCompactionBreakerState::Closed);
+        assert_eq!(closed.consecutive_failures, 0);
+
+        let failure = breaker_attempt(
+            session_id,
+            LlmCompactionAttemptState::FellBack,
+            Some(LlmCompactionBreakerReason::ProviderTimeout),
+        )?;
+        let reopened = apply_llm_compaction_attempt(
+            &breaker_policy,
+            &probe.breaker,
+            &failure,
+            now + Duration::seconds(63),
+        )?;
+        assert_eq!(reopened.state, LlmCompactionBreakerState::Open);
+        assert_eq!(
+            reopened.reason,
+            Some(LlmCompactionBreakerReason::ProviderTimeout)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn llm_compaction_breaker_opens_immediately_for_unsafe_and_cost_failures() -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let now = OffsetDateTime::now_utc();
+        let current = LlmCompactionBreakerRecord::new(session_id.clone(), true, now);
+        for reason in [
+            LlmCompactionBreakerReason::ProviderAuthFailed,
+            LlmCompactionBreakerReason::ProviderPromptTooLong,
+            LlmCompactionBreakerReason::UnsafeOutput,
+            LlmCompactionBreakerReason::OutputOversize,
+            LlmCompactionBreakerReason::CostOverrun,
+        ] {
+            let attempt = breaker_attempt(
+                session_id.clone(),
+                LlmCompactionAttemptState::FellBack,
+                Some(reason),
+            )?;
+            let opened = apply_llm_compaction_attempt(
+                &LlmCompactionBreakerPolicy::default(),
+                &current,
+                &attempt,
+                now,
+            )?;
+            assert_eq!(opened.state, LlmCompactionBreakerState::Open);
+            assert_eq!(opened.reason, Some(reason));
+        }
+        Ok(())
+    }
+
+    fn breaker_attempt(
+        session_id: SessionId,
+        result_state: LlmCompactionAttemptState,
+        breaker_reason: Option<LlmCompactionBreakerReason>,
+    ) -> Result<LlmCompactionAttemptRecord> {
+        LlmCompactionAttemptRecord::new(
+            session_id,
+            CompressionLayer::Microcompact,
+            if result_state == LlmCompactionAttemptState::Succeeded {
+                LlmCompactionMode::LlmAssisted
+            } else {
+                LlmCompactionMode::Fallback
+            },
+            Some("stub".to_owned()),
+            Some("stub-model".to_owned()),
+            1000,
+            100,
+            result_state,
+            breaker_reason.map(|reason| reason.as_str().to_owned()),
+            None,
+            breaker_reason,
+            None,
+            None,
+        )
+    }
+}

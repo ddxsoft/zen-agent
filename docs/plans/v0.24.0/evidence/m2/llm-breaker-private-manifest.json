@@ -1,0 +1,70 @@
+{
+    "base_commit":  "152255d4",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-app/src/lib.rs",
+                        "sha256":  "9a5b4f24e9d03cab90cf0d758cc12423e6678e1d819976c3b64c555e1a766b3c"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/llm_compaction_breaker.rs",
+                        "sha256":  "2bb47a58d246ee6e50cf68efe11b5af0c24d81ad920aaabf9254ee2ceb8bdf66"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/compression_recovery_smoke.rs",
+                        "sha256":  "471ce6d3275bfde3b6b6962fee146e07f9c86a002d8ae0fe1007447bf4e7054f"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/llm_compaction_integration.rs",
+                        "sha256":  "3a35b25071ede736962eed9ab827f68fcdba2eb73cfc6f6b889b658206bb0883"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-llm-breaker-private-red.log",
+                     "sha256":  "58aa054d72db24a652296454dc2cce8ec179481834c5241eedb546abb28c53cd"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-llm-breaker-private-green.log",
+                     "sha256":  "05b0a82c0c9580eb69bde387ef2622e13571edc30721c9c3650043b7c277ca76"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-llm-breaker-orchestrator-core.log",
+                     "sha256":  "90bd14edc49264ac938dceb574a938f76e9bd88dc82b594e755c1f2121a8a5a2"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-llm-breaker-import-compile.log",
+                     "sha256":  "6203ae1a6f0cd028f1093867ea84090cc798bcfde6236f1dbc1c80599d6fbc9c"
+                 }
+             ],
+    "consumers":  {
+                      "path":  "docs/plans/v0.24.0/evidence/m2/llm-breaker-private-consumers.json",
+                      "sha256":  "3476588d43c9e29453601a7f05fe0e6625a6d94dadcb96007757877428b3c499"
+                  },
+    "original_scenarios":  4,
+    "assertions_preserved":  18,
+    "sole_data_fixture_moved":  1,
+    "root_function_aliases_removed":  3,
+    "root_type_exports_removed":  2,
+    "removed_alias_references":  0,
+    "original_production_prefix_preserved":  true,
+    "migrated_full_module_equals_reference":  true,
+    "other_integration_code_preserved":  true,
+    "threshold_mutation_assertion_failed":  true,
+    "mutation_restored":  true,
+    "run_planned_helper_has_production_caller":  false,
+    "final_core":  {
+                       "private_passed":  4,
+                       "orchestrator_passed":  3,
+                       "total_passed":  7,
+                       "failed":  0,
+                       "ignored":  0,
+                       "exit_code":  0
+                   },
+    "final_import_cleanup_compile_only":  true,
+    "full_regression":  false,
+    "full_inventory_scan":  false,
+    "parent_m2_t1_complete":  false,
+    "implementation_complete":  false,
+    "release_ready":  false,
+    "review":  "author self-review;user forbids subagents"
+}

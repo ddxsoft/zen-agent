@@ -718,12 +718,6 @@ pub use session::workflow::frontier::{
     FrontierPlanInput as FrontierPlanInputForTest,
     FrontierSemanticRebuildContext as FrontierSemanticRebuildContextForTest,
 };
-pub use session::workflow::llm_compaction_breaker::{
-    apply_llm_compaction_attempt as apply_llm_compaction_attempt_for_test,
-    plan_llm_compaction_attempt as plan_llm_compaction_attempt_for_test,
-    run_planned_llm_compaction_attempt as run_planned_llm_compaction_attempt_for_test,
-    LlmCompactionAttemptDisposition, LlmCompactionAttemptPlan,
-};
 pub use session::workflow::llm_compaction_integration::{
     apply_llm_compaction_summary as apply_llm_compaction_summary_for_test, ApplyLlmCompactionInput,
     ApplyLlmCompactionOutput, DeterministicCompactionSummarizer, LlmCompactionSummarizer,
