@@ -1,0 +1,446 @@
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `\\?\E:\taiyi-soft\zen-agent\target\v024-m1\win10-x64-rust1991\default\debug\incremental\zen_agent_app-1st4zy3me3lpd\s-hochp9k8g1-15vwm4l-working`
+
+warning: field `extension_reader` is never read
+  --> crates\zen-agent-app\src\app\services\diagnostics.rs:44:9
+   |
+37 | pub(crate) struct DiagnosticsServiceDeps {
+   |                   ---------------------- field in this struct
+...
+44 |     pub extension_reader: Arc<dyn ExtensionDiagnosticsReader>,
+   |         ^^^^^^^^^^^^^^^^
+   |
+   = note: `DiagnosticsServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `sandbox_process_bridge` is never read
+   --> crates\zen-agent-app\src\app\services\extensions.rs:300:9
+    |
+270 | pub(crate) struct ExtensionServiceDeps {
+    |                   -------------------- field in this struct
+...
+300 |     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
+    |         ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `ExtensionServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+   --> crates\zen-agent-app\src\app\services\model_loop_context.rs:132:14
+    |
+132 | pub async fn run_bounded_frontier(
+    |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `workspace_root` and `session_tool_budget_limit` are never read
+  --> crates\zen-agent-app\src\app\services\readiness.rs:41:9
+   |
+29 | pub(crate) struct ReadinessServiceDeps {
+   |                   -------------------- fields in this struct
+...
+41 |     pub workspace_root: PathBuf,
+   |         ^^^^^^^^^^^^^^
+42 |     pub session_tool_budget_limit: PersonalBudgetLimit,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `ReadinessServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `bridge_guard_state_to_llm_breaker` is never used
+  --> crates\zen-agent-app\src\session\reduction\guard.rs:93:8
+   |
+93 | pub fn bridge_guard_state_to_llm_breaker(
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `NoopContextReductionOrchestrator` is never constructed
+   --> crates\zen-agent-app\src\session\reduction\orchestrator.rs:121:19
+    |
+121 | pub(crate) struct NoopContextReductionOrchestrator;
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `skill_attachment_policy_source` is never read
+   --> crates\zen-agent-app\src\session\service.rs:182:5
+    |
+179 | pub struct SessionAppService<'a, C: ?Sized> {
+    |            ----------------- field in this struct
+...
+182 |     skill_attachment_policy_source: &'a SkillAttachmentPolicySource,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variants `Conflict` and `Rejected` are never constructed
+  --> crates\zen-agent-app\src\session\workflow\frontier_store_breaker.rs:11:5
+   |
+ 9 | pub enum FrontierStoreObservation {
+   |          ------------------------ variants in this enum
+10 |     Success,
+11 |     Conflict,
+   |     ^^^^^^^^
+12 |     Rejected,
+   |     ^^^^^^^^
+   |
+   = note: `FrontierStoreObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: method `as_str` is never used
+  --> crates\zen-agent-app\src\session\workflow\llm_compaction_breaker.rs:18:12
+   |
+17 | impl LlmCompactionAttemptDisposition {
+   | ------------------------------------ method in this implementation
+18 |     pub fn as_str(self) -> &'static str {
+   |            ^^^^^^
+
+warning: function `run_planned_llm_compaction_attempt` is never used
+   --> crates\zen-agent-app\src\session\workflow\llm_compaction_breaker.rs:147:8
+    |
+147 | pub fn run_planned_llm_compaction_attempt<T>(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ReplayAtomicGroupKey` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:10:12
+   |
+10 | pub struct ReplayAtomicGroupKey(pub String);
+   |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ReplayFrameSeed` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:13:12
+   |
+13 | pub struct ReplayFrameSeed {
+   |            ^^^^^^^^^^^^^^^
+
+warning: struct `ReplayFrameBuildResult` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:23:12
+   |
+23 | pub struct ReplayFrameBuildResult {
+   |            ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `WorkingFrame` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:52:8
+   |
+52 | struct WorkingFrame {
+   |        ^^^^^^^^^^^^
+
+warning: function `build_replay_frames` is never used
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:57:8
+   |
+57 | pub fn build_replay_frames(seeds: Vec<ReplayFrameSeed>) -> Result<ReplayFrameBuildResult> {
+   |        ^^^^^^^^^^^^^^^^^^^
+
+warning: function `validate_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:161:4
+    |
+161 | fn validate_seed(seed: &ReplayFrameSeed) -> Result<()> {
+    |    ^^^^^^^^^^^^^
+
+warning: function `frame_from_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:225:4
+    |
+225 | fn frame_from_seed(seed: ReplayFrameSeed) -> ReplayFrame {
+    |    ^^^^^^^^^^^^^^^
+
+warning: function `merge_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:236:4
+    |
+236 | fn merge_seed(working: &mut WorkingFrame, seed: ReplayFrameSeed) -> Result<()> {
+    |    ^^^^^^^^^^
+
+warning: function `merge_durable_ranges` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:271:4
+    |
+271 | fn merge_durable_ranges(
+    |    ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `merge_invocation_spans` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:290:4
+    |
+290 | fn merge_invocation_spans(
+    |    ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `protection_for` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:309:4
+    |
+309 | fn protection_for(kind: ReplayFrameKind, coverage: ReplayFrameCoverage) -> ReplayProtection {
+    |    ^^^^^^^^^^^^^^
+
+warning: variants `PolicyDenied`, `DuplicateCandidate`, and `StoreFault` are never constructed
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\breaker.rs:12:5
+   |
+ 9 | pub enum SemanticBreakerObservation {
+   |          -------------------------- variants in this enum
+...
+12 |     PolicyDenied,
+   |     ^^^^^^^^^^^^
+13 |     DuplicateCandidate,
+   |     ^^^^^^^^^^^^^^^^^^
+14 |     NoMeasurableBenefit,
+15 |     StoreFault,
+   |     ^^^^^^^^^^
+   |
+   = note: `SemanticBreakerObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: fields `route` and `estimated_input_units` are never read
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\preflight.rs:20:9
+   |
+18 | pub struct PreparedSemanticRequest {
+   |            ----------------------- fields in this struct
+19 |     pub request: ChatCompletionRequest,
+20 |     pub route: ModelRouteDescriptor,
+   |         ^^^^^
+...
+24 |     pub estimated_input_units: u32,
+   |         ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `PreparedSemanticRequest` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+  --> crates\zen-agent-app\src\session\workflow\submit_prompt.rs:59:14
+   |
+59 | pub async fn run_bounded_frontier(
+   |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `compute_next_due_after` is never used
+   --> crates\zen-agent-app\src\stewardship\workflow\schedules.rs:776:15
+    |
+776 | pub(crate) fn compute_next_due_after(
+    |               ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `zen-agent-app` (lib) generated 26 warnings
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+    Finished `test` profile [unoptimized] target(s) in 5.81s
+     Running tests\runtime_architecture_smoke.rs (target/v024-m1/win10-x64-rust1991/default\debug\deps\runtime_architecture_smoke-e8a7135758bdc64f.exe)
+
+running 237 tests
+test approval_prompt_helper_uses_narrow_command_name ... ok
+test approval_response_completion_without_tool_continuation_is_owned_by_task_service ... ok
+test approval_response_resolution_is_owned_by_task_service ... ok
+test approved_tool_continuation_bridge_uses_target_service_entrypoint ... ok
+test approved_tool_continuation_delegates_model_loop_replay_preparation_to_service ... ok
+test approved_tool_continuation_delegates_stub_tool_completion_to_assistant_service ... ok
+test approved_tool_continuation_is_owned_by_tool_runtime_contract ... ok
+test approved_tool_continuation_service_owns_remaining_model_loop_continuation ... ok
+test approved_tool_continuation_task_preparation_is_owned_by_task_service ... ok
+test autonomy_app_service_does_not_carry_facade_generics ... ok
+test background_prompt_registration_runtime_method_is_only_an_architecture_adapter ... ok
+test broad_task_runtime_contract_is_removed_after_m2 ... ok
+test channel_app_service_uses_runtime_architecture_boundary ... ok
+test channel_service_dependency_count_includes_transport_registry ... ok
+test channel_service_owns_submit_gateway_prompt ... ok
+test compatibility_facade_documents_no_new_business_logic ... ok
+test composition_does_not_inline_terminal_learning_projection ... ok
+test composition_root_does_not_own_long_runtime_workflows_after_m4 ... ok
+test context_planning_preparation_owns_shared_plan_render_and_shadow_assembly ... ok
+test coordinator_does_not_import_external_store_ports ... ok
+test coordinator_does_not_import_store_ports ... ok
+test coordinator_submit_flow_is_routed_through_prompt_execution_engine ... ok
+test core_runtime_contracts_are_declared_as_object_safe_trait_boundaries ... ok
+test core_runtime_dtos_do_not_reference_store_ports_or_runtime_container ... ok
+test core_services_do_not_reference_compatibility_runtime ... ok
+test diagnostics_reader_glue_does_not_live_on_session_facade ... ok
+test extension_service_owns_dependency_preparation_workflow ... ok
+test extension_service_owns_executable_source_lifecycle_reads ... ok
+test extension_service_owns_executable_source_lifecycle_transitions ... ok
+test extension_service_owns_local_executable_source_readiness_checks ... ok
+test extension_service_owns_managed_runtime_bootstrap_and_cache_workflows ... ok
+test extension_service_owns_managed_runtime_status_workflow ... ok
+test extension_service_owns_mcp_operator_workflow ... ok
+test extension_service_owns_mcp_resource_read_workflow ... ok
+test extension_service_owns_remote_registry_install_review_decisions ... ok
+test extension_service_owns_remote_registry_install_review_opening ... ok
+test extension_service_owns_remote_registry_refresh_and_catalog_reads ... ok
+test extension_service_owns_remote_registry_staged_proposal_listing ... ok
+test extension_service_owns_skill_index_loading ... ok
+test extension_service_owns_skill_package_explanation_and_readiness ... ok
+test extension_service_owns_skill_package_inspect_and_file_view ... ok
+test extension_service_owns_skill_package_listing ... ok
+test extension_service_owns_skill_package_state_transitions ... ok
+test extensions_app_service_uses_runtime_architecture_boundary ... ok
+test extensions_service_owns_catalog_backed_skill_recommendation_use_case ... ok
+test follow_up_resume_is_owned_by_stewardship_service ... ok
+test learning_app_service_does_not_carry_facade_generics ... ok
+test learning_service_owns_terminal_task_projection ... ok
+test legacy_chat_model_request_delegates_streaming_state_machine ... ok
+test legacy_core_runtime_method_bodies_are_removed_after_m2 ... ignored, enabled after M2 coordinator switch removes legacy core method bodies
+test legacy_domain_services_do_not_retain_full_runtime_after_m2 ... ok
+test legacy_domain_services_do_not_retain_full_runtime_after_m3 ... ok
+test legacy_extension_facade_delegates_executable_source_lifecycle_reads ... ok
+test legacy_extension_facade_delegates_executable_source_lifecycle_transitions ... ok
+test legacy_extension_facade_delegates_local_executable_source_readiness_checks ... ok
+test legacy_extension_facade_delegates_remote_registry_install_review_decisions ... ok
+test legacy_extension_facade_delegates_remote_registry_install_review_opening ... ok
+test legacy_extension_facade_delegates_remote_registry_refresh_and_catalog_reads ... ok
+test legacy_extension_facade_delegates_remote_registry_staged_proposal_listing ... ok
+test legacy_extension_facade_delegates_skill_package_explanation_and_readiness ... ok
+test legacy_extension_facade_delegates_skill_package_inspect_and_file_view ... ok
+test legacy_extension_facade_delegates_skill_package_listing ... ok
+test legacy_extension_facade_delegates_skill_package_state_transitions ... ok
+test legacy_model_turn_loop_delegates_completion_request_and_provider_recovery ... ok
+test legacy_model_turn_loop_delegates_final_assistant_completion_branch ... ok
+test legacy_model_turn_loop_delegates_loop_exhaustion_failure ... ok
+test legacy_model_turn_loop_delegates_repeated_context_signal ... ok
+test legacy_model_turn_loop_delegates_tool_calls_completion_branch ... ok
+test m3_app_services_own_domain_methods ... ok
+test m3_operator_services_use_reader_contracts ... ok
+test m4_compat_layer_contains_no_business_implementation_after_closure ... ok
+test m4_dependency_direction_does_not_point_back_to_facade ... ok
+test m4_has_no_session_runtime_staging_impl_files_after_closure ... ok
+test mcp_resource_read_compatibility_delegates_to_extension_service ... ok
+test memory_app_service_does_not_carry_facade_generics ... ok
+test migrated_core_runtime_method_bodies_are_removed_after_m2 ... ok
+test model_call_start_runtime_adapter_delegates_to_service ... ok
+test model_turn_loop_state_machine_is_owned_by_service ... ok
+test new_runtime_services_do_not_depend_on_legacy_runtime_or_full_container ... ok
+test prepared_approval_prompt_uses_task_event_loader ... ok
+test prompt_context_service_owns_read_only_profile_memory_sources ... ok
+test prompt_context_snapshot_uses_runtime_prompt_context_sources ... ok
+test prompt_execution_engine_is_wired_through_bounded_service_contracts ... ok
+test prompt_execution_engine_no_longer_delegates_branch_selection_to_runtime ... ok
+test prompt_execution_engine_owns_initial_model_completion_attempt_orchestration ... ok
+test prompt_execution_engine_owns_model_call_start_and_tool_visibility_gate ... ok
+test prompt_execution_engine_owns_model_prompt_orchestration ... ok
+test prompt_execution_engine_owns_model_turn_loop_entrypoint ... ok
+test prompt_execution_engine_owns_prepared_submit_branch_selection ... ok
+test prompt_execution_engine_owns_public_prepared_submit_orchestration ... ok
+test prompt_execution_engine_owns_recommended_tool_transition_application ... ok
+test prompt_execution_engine_owns_submit_session_preparation ... ok
+test prompt_execution_workflow_module_exists_and_runtime_delegates_to_it ... ok
+test prompt_submit_executor_is_send_safe_for_service_entrypoints ... ok
+test prompt_submit_executor_no_longer_exposes_approval_or_retired_tool_branch_bridges ... ok
+test prompt_submit_executor_no_longer_exposes_background_branch_bridge ... ok
+test prompt_submit_executor_no_longer_exposes_model_prompt_branch_bridge ... ok
+test prompt_submit_executor_no_longer_exposes_model_turn_loop_hook ... ok
+test prompt_submit_executor_no_longer_exposes_prepared_task_submit_bridge ... ok
+test prompt_submit_executor_no_longer_exposes_tool_branch_bridge ... ok
+test prompt_submit_executor_runtime_port_is_owned_by_runtime_architecture ... ok
+test readiness_dependency_preparation_delegates_to_extension_service ... ok
+test readiness_managed_runtime_status_delegates_to_extension_service ... ok
+test readiness_managed_runtime_workflows_delegate_to_extension_service ... ok
+test request_prompt_approval_uses_prepared_approval_request ... ok
+test retired_tool_alias_rejection_uses_task_transition_input ... ok
+test runtime_architecture_boundary_impls_live_in_boundary_modules_after_m4 ... ok
+test runtime_architecture_registers_all_v0825_services ... ok
+test runtime_architecture_routes_tool_execution_through_prompt_execution_engine ... ok
+test runtime_coordinator_registers_migrated_session_commands ... ok
+test runtime_service_dependency_counts_match_m1_design ... ok
+test runtime_services_store_shareable_arc_handles ... ok
+test runtime_services_wire_real_runtime_side_effects_into_core_workflow ... ok
+test runtime_side_effects_boundary_replaces_core_runtime_observers_in_core_services ... ok
+test runtime_side_effects_declares_required_phase_methods ... ok
+test rust_source_scan_finds_nested_matches_without_external_tools ... ok
+test scheduled_automation_approval_handoff_uses_runtime_architecture ... ok
+test scheduled_automation_uses_stewardship_service_and_narrow_handoff ... ok
+test scoped_scheduled_actions_handoff_uses_runtime_architecture ... ok
+test session_app_facade_uses_runtime_architecture_as_runtime_port ... ok
+test session_runtime_adapter_staging_no_longer_owns_capture_support ... ok
+test session_runtime_approved_tool_task_events_use_runtime_architecture ... ok
+test session_runtime_attempt_session_memory_write_delegates_to_memory_service ... ok
+test session_runtime_autonomy_methods_delegate_to_autonomy_service ... ok
+test session_runtime_channel_ingress_session_lookup_uses_runtime_architecture ... ok
+test session_runtime_contains_no_business_implementation_after_m4 ... ok
+test session_runtime_delegates_mcp_operator_workflow ... ok
+test session_runtime_delegates_mcp_resource_read_for_test ... ok
+test session_runtime_direct_core_store_access_is_limited_to_runtime_architecture_wiring ... ok
+test session_runtime_does_not_keep_dead_prepared_submit_helpers ... ok
+test session_runtime_does_not_keep_legacy_scheduled_automation_helpers ... ok
+test session_runtime_domain_impls_does_not_own_channel_prompt_submit ... ok
+test session_runtime_domain_impls_does_not_own_extension_catalog_reads ... ok
+test session_runtime_domain_impls_does_not_own_stewardship_store_reads ... ok
+test session_runtime_domain_impls_does_not_own_terminal_learning_projection ... ok
+test session_runtime_domain_impls_does_not_own_tool_replay_compaction_glue ... ok
+test session_runtime_domain_impls_does_not_own_watch_trigger_firing ... ok
+test session_runtime_domain_impls_staging_file_removed_after_slice_4_4f ... ok
+test session_runtime_follow_up_session_lookup_uses_runtime_architecture ... ok
+test session_runtime_gateway_prompt_session_lookup_uses_runtime_architecture ... ok
+test session_runtime_get_experience_record_delegates_to_learning_service ... ok
+test session_runtime_get_readiness_delegates_to_readiness_service ... ok
+test session_runtime_get_session_uses_runtime_architecture ... ok
+test session_runtime_goal_task_link_delegates_to_stewardship_service ... ok
+test session_runtime_ingest_memory_evidence_for_test_delegates_to_memory_service ... ok
+test session_runtime_inline_submit_adapter_is_not_legacy_named ... ok
+test session_runtime_inline_task_event_loader_uses_runtime_architecture ... ok
+test session_runtime_is_small_compatibility_facade_after_m4 ... ok
+test session_runtime_list_memory_evidence_for_session_delegates_to_memory_service ... ok
+test session_runtime_m3_domain_bodies_are_forwarders ... ok
+test session_runtime_model_call_start_adapter_is_not_legacy_named ... ok
+test session_runtime_model_tool_call_refreshes_task_events_through_runtime_architecture ... ok
+test session_runtime_no_longer_retains_legacy_model_turn_loop_helper ... ok
+test session_runtime_prepare_submit_session_uses_runtime_architecture ... ok
+test session_runtime_remember_session_memory_delegates_to_memory_service ... ok
+test session_runtime_route_learning_intent_delegates_to_learning_service ... ok
+test session_runtime_schedule_intent_writes_use_runtime_architecture ... ok
+test session_runtime_session_budget_usage_uses_runtime_architecture ... ok
+test session_runtime_tool_call_listing_uses_runtime_architecture ... ok
+test skill_recommendation_application_path_is_bounded_and_delegating ... ok
+test skill_recommendation_application_source_excludes_llm_tool_session_and_feedback_dependencies ... ok
+test skill_recommendation_m3_keeps_cli_tui_and_chat_surfaces_absent ... ok
+test skill_recommendation_m3_transport_is_mapping_only_and_ux_free ... ok
+test skill_recommendation_scorer_remains_pure_and_transport_free ... ok
+test sqlite_dependency_guard_checks_submodules_after_root_tests ... ok
+test stewardship_app_service_uses_runtime_architecture_boundary ... ok
+test stewardship_handoff_boundary_is_thin_after_m4 ... ok
+test stewardship_service_owns_list_scheduled_automation_runs_for_goal ... ok
+test submit_executor_no_longer_exposes_lifecycle_skill_side_effect_hook ... ok
+test submit_executor_no_longer_exposes_user_prompt_side_effect_hook ... ok
+test submit_prompt_for_session_delegates_gateway_channel_evidence_recording ... ok
+test submit_prompt_for_session_delegates_prompt_guard_orchestration ... ok
+test submit_prompt_for_session_delegates_prompt_task_planning ... ok
+test submit_prompt_for_session_delegates_skill_context_recording ... ok
+test submit_prompt_for_session_delegates_user_prompt_event_recording ... ok
+test submit_prompt_for_session_is_only_a_prepared_submit_adapter ... ok
+test task_app_service_carries_only_task_store_boundary ... ok
+test task_app_service_routes_migrated_methods_through_runtime_architecture ... ok
+test task_approval_bridge_only_exposes_with_options_execution ... ok
+test task_approval_with_options_is_orchestrated_before_continuation_bridge ... ok
+test task_diagnostics_are_routed_through_runtime_architecture ... ok
+test task_transition_runtime_method_delegates_state_change_to_architecture ... ok
+test tool_execution_outcomes_expose_task_transition_recommendations ... ok
+test tool_runtime_failures_use_typed_outcomes_not_transition_errors ... ok
+test tool_service_no_longer_depends_on_broad_task_runtime_contract ... ok
+test tool_service_owns_registry_conflict_listing ... ok
+test trigger_evaluation_is_owned_by_stewardship_service ... ok
+test turn_service_has_bounded_prompt_context_sources_dependency ... ok
+test unified_ingress_facade_only_validates_delegates_and_wraps ... ok
+test v0132_m1_authoring_contract_has_no_mutation_execution_or_transport_dependencies ... ok
+test v0132_m2_create_check_boundaries_remain_service_owned ... ok
+test v0132_m3_dry_run_has_no_execution_or_mutation_capability ... ok
+test v0133_m1_daily_plan_contract_is_pure_and_capability_free ... ok
+test v0133_m2_client_daily_plan_api_is_typed_and_mapping_only ... ok
+test v0133_m2_daily_plan_application_path_is_bounded_and_delegating ... ok
+test v0133_m2_service_owns_daily_plan_orchestration ... ok
+test v0133_m2_transport_daily_plan_rpc_is_mapping_only ... ok
+test v0134_m4_typed_feedback_transport_preserves_application_ownership ... ok
+test v0134_skill_effectiveness_application_boundary_is_narrow_and_privacy_safe ... ok
+test v0134_terminal_attribution_is_single_skill_and_automatic_hooks_are_best_effort ... ok
+test v0191_m2_frontier_planner_and_materializer_keep_pure_boundaries ... ok
+test v0191_m3_frontier_commit_keeps_bounded_deterministic_coordination ... ok
+test v0231_s1_app_services_and_workspace_do_not_depend_on_sqlite_runtime_state_store ... ok
+test v024_app_services_do_not_depend_on_facade_or_full_container ... ok
+test v024_dependency_guard_excludes_only_explicitly_declared_test_sidecar ... ok
+test v024_facade_dependency_guard_rejects_nested_aliases_and_allows_test_fixture ... ok
+test v024_sqlite_dependency_guard_rejects_deeply_nested_production_modules ... ok
+test v0_8_2_6_entry_convergence_baseline_is_exact ... ok
+test v0_8_2_6_m2_default_test_builders_route_through_runtime_test_builder ... ok
+test v0_8_2_6_m2_fault_injection_stores_live_in_test_support ... ok
+test v0_8_2_6_m2_legacy_facade_allowlist_is_explicit_and_sorted ... ok
+test v0_8_2_6_m2_legacy_facade_test_usage_matches_allowlist ... ok
+test v0_8_2_6_m2_memory_learning_profile_smokes_do_not_use_default_legacy_builders ... ok
+test v0_8_2_6_m2_memory_learning_profile_smokes_use_runtime_test_builder_fixtures ... ok
+test v0_8_2_6_m2_runtime_test_builder_exists_and_returns_test_context ... ok
+test v0_8_2_6_m3_facade_modules_do_not_inline_sql_business_logic ... ok
+test v0_8_2_6_m3_facade_public_surface_has_deprecation_context ... ok
+test v0_8_2_6_m3_notes_record_v0_8_3_deletion_preconditions ... ok
+test v0_8_2_6_m3_session_runtime_production_surface_is_deprecated ... ok
+test v0_8_2_6_m3_test_only_compat_helpers_are_doc_hidden ... ok
+test v0_8_2_6_production_code_does_not_default_to_session_runtime_facade ... ok
+test v0_8_2_6_runtime_builder_is_declared_as_entry_owner ... ok
+test v0_8_2_6_session_runtime_facade_line_counts_do_not_increase ... ok
+test v0_8_2_6_zen_agent_app_owns_runtime_architecture ... ok
+test v0_8_2_8_app_public_api_has_no_session_runtime_facade_exports ... ok
+test v0_8_2_8_grpc_missing_operations_have_bounded_owner_entry_points ... ok
+test v0_8_2_8_grpc_task_graph_commands_have_production_neutral_names ... ok
+test v0_8_2_8_grpc_watch_and_background_paths_have_owned_runners ... ok
+test v0_8_2_8_inventory_records_deletion_targets ... ok
+test v0_8_2_8_legacy_facade_allowlist_is_empty_or_absent ... ok
+test v0_8_2_8_production_sources_do_not_name_session_runtime_app_service ... ok
+test v0_8_2_8_runtime_construction_has_no_compatibility_facade_path ... ok
+test v0_8_2_8_service_grpc_has_no_session_runtime_compat_calls ... ok
+test v0_8_2_8_session_runtime_facade_modules_are_deleted ... ok
+test v0_8_2_8_tests_do_not_construct_legacy_facade ... ok
+test v0_8_2_8_zen_agent_app_has_no_legacy_facade_downcast ... ok
+test verified_feishu_text_hands_off_through_unified_ingress_once ... ok
+
+test result: ok. 236 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.56s
+

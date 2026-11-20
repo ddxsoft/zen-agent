@@ -48,4 +48,4 @@
 
 保留 M0 gRPC 历史28项 FAIL 的原名和前置错误：[原始失败清单](../m0/logs/t22-failures.json)。其中显式 auth fixture 6项、fenced path 18项、bridge 凭据1项、verified backend 1项、catalog 数字1项、health startup 1项。本批未重跑，也不宣称当前仍失败或已修复；后续触及对应领域时先复现，不能跳过初始化或关闭鉴权以取得通过。
 
-本批补齐 C01/C03/C07/C10–C35 的保留／替代处置审阅；M2-T1 尚需剩余测试消费者及完整出口核对，不在本批增加父任务完成计数。T4.4 继续延期，implementation_complete/release_ready 保持 false。
+本批补齐 C01/C03/C07/C10–C35 的保留／替代处置审阅；后续经 [证据30](30-retained-fixtures-and-handoff-ledger.md) 与 [证据31](31-t1-exit-closeout.md) 完成剩余测试消费者归口与完整出口核对，M2-T1 父任务完成（M2 1/7，全版 8/21）。T4.4 继续延期，implementation_complete/release_ready 保持 false。

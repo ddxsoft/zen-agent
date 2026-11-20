@@ -1,0 +1,124 @@
+{
+  "base_commit": "c4680fe5",
+  "m2_baseline_commit": "a55d9019",
+  "logs": [
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t13-exit-app-lib.log",
+      "sha256": "f72b152378c4b5a9fca9b9419a0b6edee5b94f19fd9688a4fa350df1156db0e3"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t13-exit-runtime-architecture.log",
+      "sha256": "431757e93502d49030d1b3f8db8258eb3be1dfb1078d8d34e252f4d967f2244a"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t13-exit-app-smoke.log",
+      "sha256": "3ec599b24c4010f6eed73d2109a2beca680aac8321502b517c021ab23c2941d7"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t13-c01-tool-flow.log",
+      "sha256": "faba6f47ece1d0b77411c31ddb203d6a91436e5664a16d92e2ad8dfc66292267"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t13-module-cfg-final03.log",
+      "sha256": "33cccfc533da48552b9a25b7be11005a939b675207592f6916a68f6586d803d4"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t13-cross-package-c11-green.log",
+      "sha256": "8ce121287dab9678b60a740e724002575ccdf31150547b085034d7a87363bdec"
+    }
+  ],
+  "zero_drift_cross_package_gates": [
+    {
+      "path": "crates/zen-agent-adapters/tests/v0200_m5_source_closure.rs",
+      "sha256": "c5c5f3f8408428208357e0d459570d0d7984e8c814a023aa5bea469beed5b545"
+    },
+    {
+      "path": "crates/zen-agent-adapters/tests/support/v0200_m5_source_scanner.rs",
+      "sha256": "df9f4f93f9cb647d9e798378dcfcf0faec99e1505187bd728ac209e649b49598"
+    },
+    {
+      "path": "scripts/fixtures/v0200-m5-process-allowlist.json",
+      "sha256": "a6a6867a493fe152c930d104e43359f2726c8659352398dcc987e04c8e06455b"
+    },
+    {
+      "path": "bins/zen-agent-cli/tests/cli_dispatch_boundary_smoke.rs",
+      "sha256": "a75cab0c561c3c4b39cfd51425b0fa7faab1b27a8ce2b9b9a63fb349acd0f40d"
+    },
+    {
+      "path": "crates/zen-agent-tui-app/tests/dependency_boundary_smoke.rs",
+      "sha256": "a3b73e87d86ae288a2ce56723a442506a1b8dbf64e536d525fd3fccb32f6bfc4"
+    },
+    {
+      "path": "bins/zen-agent-cli/tests/cli_canonical_execution_source_contract.rs",
+      "sha256": "2a947202535b604307aa0d5dd8900df1c1df95918ee22138ee3b0b08147e1ac0"
+    },
+    {
+      "path": "bins/zen-agent-cli/tests/m4_core_gate_validator_contract.rs",
+      "sha256": "6d78c020cb6a630dd9b22b1b6e1e07297d5a84e3816d8c5f0dbde6bac445aad5"
+    },
+    {
+      "path": "bins/zen-agent-cli/tests/fixtures/boundary/v0.18.0-m2-cli-root-boundary.txt",
+      "sha256": "0b0af7407d3bee3ccf65d4fa7ca86e6024455175830520ee918a3fe351ec9d8a"
+    },
+    {
+      "path": "bins/zen-agent-tui/tests/tui_next_crate_boundary_smoke.rs",
+      "sha256": "8f03c771901d32c4ff89b4ba33cee82f929d145104f148d65b1af0c9172137c4"
+    },
+    {
+      "path": "bins/zen-agent-tui/tests/tui_v0_18_4_retirement_contract.rs",
+      "sha256": "cdae368dbd062de1bb72c2b75ba956aa4937d434b7cedb74c18259ab737155e6"
+    }
+  ],
+  "m0_259_final_summary": {
+    "baseline_candidate_names": 259,
+    "absent": 74,
+    "with_test_paths": 169,
+    "source_or_cfg_review": 16
+  },
+  "exit_results": {
+    "app_lib_unit_tests": {
+      "passed": 393,
+      "pre_existing_env_failed": 4,
+      "ignored": 2,
+      "all_migrated_m2_t1_private_tests_passed": true
+    },
+    "runtime_architecture_smoke": {
+      "passed": 236,
+      "failed": 0,
+      "ignored": 1,
+      "exit_code": 0
+    },
+    "app_smoke": {
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "exit_code": 0
+    },
+    "v0200_m5_source_closure": {
+      "passed": 28,
+      "failed": 0,
+      "ignored": 0,
+      "zero_drift_since": "4df40159"
+    },
+    "cli_dispatch_boundary_smoke": {
+      "passed": 10,
+      "failed": 0,
+      "ignored": 0,
+      "zero_drift_since": "a535fcdb"
+    },
+    "untouched_m0_cross_package_gates_zero_drift_since_a55d9019": true
+  },
+  "parent_m2_t1_complete": true,
+  "m2_parent_progress": "1/7",
+  "full_version_progress": "8/21",
+  "unlocked_tasks": [
+    "M2-T2",
+    "M2-T3",
+    "M2-T6",
+    "M2-T7"
+  ],
+  "m1_t44_deferred": true,
+  "implementation_complete": false,
+  "release_ready": false,
+  "review": "author self-review;user forbids subagents"
+}
