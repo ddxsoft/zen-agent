@@ -1,0 +1,103 @@
+{
+    "base_commit":  "a535fcdb",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-app/src/lib.rs",
+                        "sha256":  "5ecc70f6895d845f04297361027a1e6a487acc71e6af4c3e55e329f793ab584a"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/mod.rs",
+                        "sha256":  "f63e0a3f12963d6b51f1bbc3abb1a72b121fc01d4d5d24315f8c17f285b3dc5e"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/planner.rs",
+                        "sha256":  "943db35b8d3d06d235b987409b0244186ca41fc5865e8d1f80e98c4b651680d1"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/bounded_frontier.rs",
+                        "sha256":  "158f1edd1da5f6a1abea1220ade4576146dc7640e50d96d98192f829e5edc476"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+                        "sha256":  "24a3cd8d1536a0d1c3d203e2436fe4e331557310b46abe6a778b4b125f0d9b03"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/v0192_m5_semantic_runtime_smoke.rs",
+                        "sha256":  "eb20bd806327266b3b8d18dfbabb32e123e062e0b2fa1771ac2987792209fa1b"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/v0192_m5_semantic_assembler_smoke.rs",
+                        "sha256":  "dc0dce473f22f3fad24806f54dd7430a7ab2b46cead2e7d37646b00fe30f8fbc"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/support/v0192_m5_semantic.rs",
+                        "sha256":  "32d3c2511f4357fdb1be722b8c7d61cd90965e50ce81fbab3be26579d3a16016"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-planner-private-red.log",
+                     "sha256":  "008284edf08184afa7e48a5b06a93dd419683879c2d9b88ae84868d39736111e"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-planner-private-green.log",
+                     "sha256":  "d8dc751f60d9a0687cc4d1492cd65d90341526d04561bc62a6924dc72f1845e7"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-planner-private-semantic.log",
+                     "sha256":  "24ff6a9a6ee9f6c76d0b0121c8897c3dcc26bea35a551cd539af5f3bfe4764cc"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-planner-private-purity.log",
+                     "sha256":  "b7d6f37026755e651df8616725c4f282be1a531e7a26fccb7fbbac1ea5c3093a"
+                 }
+             ],
+    "migrated_scenarios":  [
+                               "planner_returns_identical_candidate_for_identical_complete_input",
+                               "present_base_advances_exactly_and_keeps_cumulative_coverage",
+                               "facts_beyond_prefix_are_excluded_and_protected_messages_stay_exact",
+                               "canonical_fact_permutations_produce_identical_candidate",
+                               "invalid_message_alignment_and_out_of_bounds_spans_fail_closed"
+                           ],
+    "original_assertion_sites":  17,
+    "new_assertion_sites":  17,
+    "production_and_test_text_match_formatted_reference":  true,
+    "removed_exports":  [
+                            "plan_frontier_for_test",
+                            "FrontierPlanWithRebuildContextForTest"
+                        ],
+    "removed_target":  "frontier_planner_smoke",
+    "removed_alias_or_target_active_consumers":  0,
+    "retained_exports":  [
+                             "plan_frontier_with_rebuild_context_for_test",
+                             "FrontierPlanInputForTest",
+                             "FrontierSemanticRebuildContextForTest"
+                         ],
+    "retained_consumer_files":  [
+                                    "crates/zen-agent-app/tests/v0192_m5_semantic_runtime_smoke.rs",
+                                    "crates/zen-agent-app/tests/v0192_m5_semantic_assembler_smoke.rs",
+                                    "crates/zen-agent-app/tests/support/v0192_m5_semantic.rs"
+                                ],
+    "actual_planner_return_type_preserved":  true,
+    "mutation":  {
+                     "passed":  0,
+                     "exit_code":  101,
+                     "failed":  1,
+                     "actual_tail_messages":  4,
+                     "expected_tail_messages":  5,
+                     "missing":  "current-invocation",
+                     "restored":  true
+                 },
+    "final_core":  {
+                       "exit_code":  0,
+                       "failed":  0,
+                       "total_passed":  7,
+                       "semantic_component_passed":  1,
+                       "private_units_passed":  5,
+                       "purity_contract_passed":  1
+                   },
+    "full_regression":  false,
+    "live_model_rerun":  false,
+    "parent_m2_t1_complete":  false,
+    "review":  "author self-review; user forbids subagents"
+}

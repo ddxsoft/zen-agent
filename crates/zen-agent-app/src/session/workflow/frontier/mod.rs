@@ -10,7 +10,7 @@ pub use materialize::{materialize_frontier_candidate, MaterializedFrontierCandid
 pub(crate) use planner::{deterministic_draft_digest, replace_selected_prefix};
 pub use planner::{
     plan_frontier, plan_frontier_with_rebuild_context, FrontierPlanInput,
-    FrontierPlanWithRebuildContext, FrontierSemanticRebuildContext,
+    FrontierSemanticRebuildContext,
 };
 pub use selection::{
     select_frontier_prefix, FrontierSelectionDecision, FrontierSelectionInput,

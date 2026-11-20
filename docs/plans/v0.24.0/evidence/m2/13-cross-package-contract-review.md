@@ -35,7 +35,7 @@
 
 | M0 指定符号族 | 现消费者／实现位置 | 当前处置 |
 |---|---|---|
-| `plan_frontier_for_test` | `frontier_planner_smoke` 的5项纯规划测试；真正实现 `frontier/planner.rs` | 下一批迁回 planner 私有单测，再删除唯一函数 alias；`FrontierPlanInputForTest` 等类型仍供 semantic runtime/assembler/support 组合测试使用，保留到其消费者迁移 |
+| `plan_frontier_for_test` | `frontier_planner_smoke` 的5项纯规划测试；真正实现 `frontier/planner.rs` | 已按[证据14](14-frontier-planner-private-tests.md)迁回 planner 私有单测并删除函数 alias；`FrontierPlanInputForTest` 等实际使用类型仍供 semantic runtime/assembler/support 组合测试使用，保留到其消费者迁移 |
 | `prepare_semantic_request_for_test` | `v0192_m5_semantic_preflight_smoke`；真正实现 `semantic_fold/preflight.rs`，同文件还测试 extractor 与 dispatch binding | 按原模块职责迁移全部相关反例，保留真实入口隐私／预算／失败降级；不可只隐藏 preflight 导出导致其他组合测试失去输入类型 |
 | `build_memory_quality_snapshot_from_rows_for_test` | `diagnostics_runtime_smoke::memory_quality_metric_matrix_counts_rates_and_percentiles`；实现 `app/services/memory.rs` | 将纯统计矩阵和专属 fixture 内聚；保留同文件实际 memory quality 查询／rollup 故障及 metadata／脱敏行为 |
 | `reduce_tool_output_projection_for_test` | `compression_recovery_smoke`；app/reduction wrapper 实际调用 adapters 的 tool output compactor | 先分清纯投影和组合恢复场景，再在真实实现归属迁移；不为隐藏 wrapper 而丢掉 overflow／规则／恢复策略断言 |

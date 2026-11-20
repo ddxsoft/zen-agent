@@ -739,10 +739,8 @@ pub use session::workflow::compression::{
 };
 #[doc(hidden)]
 pub use session::workflow::frontier::{
-    plan_frontier as plan_frontier_for_test,
     plan_frontier_with_rebuild_context as plan_frontier_with_rebuild_context_for_test,
     FrontierPlanInput as FrontierPlanInputForTest,
-    FrontierPlanWithRebuildContext as FrontierPlanWithRebuildContextForTest,
     FrontierSemanticRebuildContext as FrontierSemanticRebuildContextForTest,
 };
 pub use session::workflow::llm_compaction_breaker::{
