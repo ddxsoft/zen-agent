@@ -1,0 +1,30 @@
+{
+  "base_commit": "b9b54eb2",
+  "probe": {
+    "path": "docs/plans/v0.24.0/evidence/m2/probes/audit-test-export-consumers.ps1",
+    "sha256": "568526faac2023897aca0768c3a29d59f96872225f8e9e1acf5ae24fa705f13f"
+  },
+  "inventory": {
+    "path": "docs/plans/v0.24.0/evidence/m2/retained-fixtures-handoff-inventory.json",
+    "sha256": "c5d80d116a89b5ce37e1c9df487818a6a558750cd20c502d82c1bf4b8cd4f9ff",
+    "summary": {
+      "baseline_candidate_names": 259,
+      "absent": 74,
+      "with_test_paths": 169,
+      "source_or_cfg_review": 16
+    }
+  },
+  "logs": [
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t13-retained-fixtures-audit.log",
+      "sha256": "9647db38f1f741a848f49b8286ac1980574421347763348e95cac7df7324d722"
+    }
+  ],
+  "retained_dependency_counts": 13,
+  "grpc_smoke_historical_failures_handed_off": 28,
+  "lib_dead_code_warnings_cataloged": 26,
+  "parent_m2_t1_complete": false,
+  "implementation_complete": false,
+  "release_ready": false,
+  "review": "author self-review;user forbids subagents"
+}
