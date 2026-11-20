@@ -1,0 +1,88 @@
+{
+    "base_commit":  "97ed6b43",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-app/src/lib.rs",
+                        "sha256":  "29ac9de74628d31351edc6c7212e55d2df70faae2e507d2658dfc25a1c946a64"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/context_planning/estimator.rs",
+                        "sha256":  "ffb85f5331d237a9c816d9424d312e3f032eccf339755876078c8424fb0362d0"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/context_planning/renderer.rs",
+                        "sha256":  "a36f343c373a70347e0c60795228d0e6327599cb683af7f63188a93ac706816d"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/context_planning/preparation.rs",
+                        "sha256":  "89976f0dca48a311db2ff14cac5a97f112740260a9738d59416fd68f9299150b"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/validation.rs",
+                        "sha256":  "0231012413a744cd16a3c4e371f5958e20f3832437f6165eecba7a41d5f2fed6"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/provider_attempt_preparation_smoke.rs",
+                        "sha256":  "6912c35e563594fdd236885176124ede37f050c13c27cd9ff5b5f022988835fe"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-context-estimator-private-red.log",
+                     "sha256":  "891ccb5b6e3d456a3bb8a41f1d7df610a69804466be02c8dd966f449483ee719"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-context-renderer-private-red.log",
+                     "sha256":  "dbfddaa419d40c3b5c9740cce02501ac977bb91b9752eaa588233209d39212d2"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-context-estimator-private-green.log",
+                     "sha256":  "c9c2dd4025b7d834519253d81b0ae634723ce40d41be3777838584642375dab0"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-context-renderer-private-green.log",
+                     "sha256":  "8848caa2413c01f17abd0e21440f395fbcbb045f539e57fc0b23c1ca985fe7bd"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-context-planned-component.log",
+                     "sha256":  "5bc94aab7ac316249d017c0865d539b28e4069d487c48ec4496462d7ffd3b5ac"
+                 }
+             ],
+    "consumers":  {
+                      "path":  "docs/plans/v0.24.0/evidence/m2/context-estimator-renderer-consumers.json",
+                      "sha256":  "42974ba3aa8cfd2172a525811f773bd518aae4c29c128b7e8bea9b7d230466c4"
+                  },
+    "original_cases":  8,
+    "assertion_sites_preserved":  36,
+    "renderer_fixtures_preserved":  5,
+    "removed_root_exports":  2,
+    "removed_items":  [
+                          "remeasure wrapper",
+                          "ContextPlanRemeasurementTestSnapshot"
+                      ],
+    "retained_estimate_helpers_have_actual_consumers":  true,
+    "production_algorithms_unchanged":  true,
+    "mutations":  {
+                      "duplicate_overhead_assertion_failed":  true,
+                      "toolcall_metadata_loss_assertion_failed":  true,
+                      "each_exit_code":  101,
+                      "restored":  true
+                  },
+    "final_core":  {
+                       "estimator_passed":  4,
+                       "renderer_passed":  4,
+                       "planned_component_passed":  1,
+                       "total_passed":  9,
+                       "failed":  0,
+                       "ignored":  0,
+                       "exit_code":  0
+                   },
+    "interrupted_initial_run_counted":  false,
+    "extra_runtime_cases":  false,
+    "full_regression":  false,
+    "full_inventory_rerun":  false,
+    "parent_m2_t1_complete":  false,
+    "release_ready":  false,
+    "implementation_complete":  false,
+    "review":  "author self-review;user forbids subagents"
+}

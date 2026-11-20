@@ -92,7 +92,7 @@ pub use crate::session::context_planning::estimator::{
 };
 pub use crate::session::context_planning::planner::plan_context;
 pub use crate::session::context_planning::renderer::{
-    remeasure_context_plan_for_test, render_context_plan, ContextPlanRemeasurementTestSnapshot,
+    render_context_plan,
 };
 
 #[doc(hidden)]

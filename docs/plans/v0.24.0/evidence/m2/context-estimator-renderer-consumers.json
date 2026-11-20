@@ -1,0 +1,46 @@
+{
+    "base_commit":  "97ed6b43",
+    "reviews":  [
+                    {
+                        "owner":  "context-estimator",
+                        "scenarios":  4,
+                        "assertions":  9,
+                        "corpus_matches_nested_reference":  true,
+                        "implementation_matches_original_except_removed_test_API":  true
+                    },
+                    {
+                        "owner":  "context-renderer",
+                        "scenarios":  4,
+                        "assertions":  27,
+                        "corpus_matches_nested_reference":  true,
+                        "implementation_matches_original_except_removed_test_API":  true
+                    }
+                ],
+    "root_exports_removed":  [
+                                 "remeasure_context_plan_for_test",
+                                 "ContextPlanRemeasurementTestSnapshot"
+                             ],
+    "removed_API_references":  0,
+    "old_command_references":  0,
+    "retained_estimate_exports":  [
+                                      "estimate_request_units_for_test",
+                                      "estimate_text_units_for_test",
+                                      "upper_bound_units_for_bytes_for_test"
+                                  ],
+    "retained_normal_render_export":  "render_context_plan",
+    "retained_consumers":  [
+                               "context_candidate_adapter_smoke",
+                               "composable_reduction_pipeline_smoke",
+                               "v0192_m3_calibrated_estimate_smoke",
+                               "bounded_replay_loader_smoke",
+                               "v024_frontier_fact_retention_smoke",
+                               "v024_frontier_live_qa"
+                           ],
+    "actual_callers_and_component_unchanged":  [
+                                                   "crates/zen-agent-app/src/session/context_planning/preparation.rs",
+                                                   "crates/zen-agent-app/src/session/workflow/frontier/validation.rs",
+                                                   "crates/zen-agent-app/tests/provider_attempt_preparation_smoke.rs"
+                                               ],
+    "remeasure_direct_call_default_estimator_preserved":  true,
+    "full_candidate_audit_repeated":  false
+}

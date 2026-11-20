@@ -160,3 +160,72 @@ where
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{CharFallbackContextUnitEstimator, ContextUnitEstimator};
+    use zen_agent_domain::{ChatCompletionRequest, ModelMessage, ToolInputSchema, ToolSpec};
+
+    #[test]
+    fn char_fallback_estimator_is_revisioned_stable_and_accounts_request_parts_once() {
+        let tool = ToolSpec::native(
+            "native.echo",
+            "Echo one value",
+            ToolInputSchema::object(vec![]),
+        );
+        let request = ChatCompletionRequest {
+            messages: vec![ModelMessage::system("abcd"), ModelMessage::user("efghijkl")],
+            tools: vec![tool],
+        };
+
+        let first = CharFallbackContextUnitEstimator.estimate_request(&request, 7);
+        let second = CharFallbackContextUnitEstimator.estimate_request(&request, 7);
+        assert_eq!(first, second);
+        assert_eq!(first.estimator_revision, 1);
+        assert!(first.message_units >= 3);
+        assert!(first.tool_schema_units > 0);
+        assert_eq!(first.protocol_overhead_units, 7);
+        assert_eq!(
+            first.total_input_units,
+            first
+                .message_units
+                .saturating_add(first.tool_schema_units)
+                .saturating_add(first.protocol_overhead_units)
+        );
+    }
+
+    #[test]
+    fn char_fallback_estimator_saturates_without_panicking() {
+        let request = ChatCompletionRequest {
+            messages: vec![ModelMessage::user("x".repeat(16_384))],
+            tools: vec![],
+        };
+        let estimate = CharFallbackContextUnitEstimator.estimate_request(&request, u32::MAX);
+        assert_eq!(estimate.total_input_units, u32::MAX);
+    }
+
+    #[test]
+    fn utf8_byte_upper_bound_never_underestimates_char_fallback() {
+        for text in [
+            "",
+            "ascii",
+            "太乙玄学",
+            "🙂🙂🙂",
+            "a太🙂z",
+            "e\u{301}",
+            "\0binary-like",
+        ] {
+            assert!(
+                CharFallbackContextUnitEstimator.upper_bound_for_bytes(text.len())
+                    >= CharFallbackContextUnitEstimator.estimate_text(text),
+                "upper bound underestimated {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn utf8_byte_upper_bound_saturates_without_panicking() {
+        let bound = CharFallbackContextUnitEstimator.upper_bound_for_bytes(usize::MAX);
+        assert_eq!(bound, u32::MAX.saturating_add(3) / 4);
+    }
+}
