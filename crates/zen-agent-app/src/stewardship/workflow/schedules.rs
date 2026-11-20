@@ -132,16 +132,6 @@ pub fn compute_next_due_after_for_test(
     compute_next_due_after(recurrence, after)
 }
 
-pub fn compute_next_due_after_in_timezone_for_test(
-    recurrence: &ScheduleIntentRecurrence,
-    timezone: &str,
-    after: OffsetDateTime,
-) -> Result<OffsetDateTime> {
-    Ok(RecurrenceCalculator
-        .next_after(recurrence, timezone, after)?
-        .scheduled_at)
-}
-
 pub fn build_schedule_run_preview_for_test(
     intent: &ScheduleIntent,
     trigger: Option<&WatchTrigger>,

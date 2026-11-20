@@ -21,16 +21,6 @@ impl SkillAttachmentPolicySource {
         }
     }
 
-    pub(crate) fn disable_for_test(&self, skill_name: impl Into<String>) {
-        let mut disabled = self
-            .disabled_skill_names
-            .lock()
-            .expect("disabled skill names");
-        let skill_name = skill_name.into();
-        if !disabled.iter().any(|existing| existing == &skill_name) {
-            disabled.push(skill_name);
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

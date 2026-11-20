@@ -352,10 +352,6 @@ impl<'a, C: ?Sized> SessionAppService<'a, C> {
         self.runtime.inspect_session_diagnostics(session_id).await
     }
 
-    pub fn disable_skill_package_for_test(&self, skill_name: impl Into<String>) {
-        self.skill_attachment_policy_source
-            .disable_for_test(skill_name);
-    }
 }
 
 impl<C: CapturedMessagesPort + ?Sized> SessionAppService<'_, C> {

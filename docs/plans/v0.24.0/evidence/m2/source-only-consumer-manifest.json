@@ -1,0 +1,148 @@
+{
+    "base_commit":  "84804b0a",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-app/src/app/runtime.rs",
+                        "sha256":  "154dd63f35f390853bebf35bcfa9564eeb9ca7e782d32a240252878ad7f245a8"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/app/runtime_builder.rs",
+                        "sha256":  "9f96e4c9a1e34ceab6f99622c059fd1eddb2d1b6c7eaef03d1ae7f284f98affc"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/app/test_support/mcp.rs",
+                        "sha256":  "5e945db4325b7855ce307aabf2174a25451b02e883b179d18dedb98f1f792050"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/lib.rs",
+                        "sha256":  "6077345eba5fab3c5f32c0052104455d546b8f1464d83b89e7ff192a4b2be5ba"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/service.rs",
+                        "sha256":  "4836d99e9cc1207144dcfbf7a1e41a060a4d98f748258e872c348d9580a46f40"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/skill_attachment.rs",
+                        "sha256":  "2dadd52eaad05fd8e41ea5ebeea16b4e3ef27d98189171aeb12447949f3dc1a1"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/stewardship/workflow/schedules.rs",
+                        "sha256":  "5f7b43ea6dc9a7530c557c247bc34928225875cd1d71620257f74239481773e7"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/task/service.rs",
+                        "sha256":  "e6f92ef83362e3703f8b61676fa89c3e37ceb9f20dd4dbd008a2e37d8d433ec6"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/app/test_support/runtime_test_builder.rs",
+                        "sha256":  "dd548a5caff6ddca1f69116055eaec16c506ae359127346d6878164d35385b3e"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/task/graph_service.rs",
+                        "sha256":  "924e4dbc077a4e3cbf572f83f0b99c75120f48eb5791c63b4d654450f53176d3"
+                    },
+                    {
+                        "path":  "crates/zen-agent-adapters/src/sqlite/approval_authority_store.rs",
+                        "sha256":  "2341b3f3afcb35796bb6124b72d5aeab9d42312deb513382d8ed21d3c132e4e7"
+                    },
+                    {
+                        "path":  "crates/zen-agent-adapters/src/sqlite/approval_migration.rs",
+                        "sha256":  "3b58c5867884affb2487609fc3df1a3375e35416549392cc649e66a7e2dfd96b"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/mcp_operator_workflow_smoke.rs",
+                        "sha256":  "e5ec9dbf6b856f7a79f1b44e3c675a7a231b88ba0e373459165c9ff272a831a5"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/tool_approval_runtime_smoke.rs",
+                        "sha256":  "34e7f061da348c85efd1144532f5f084a1f7b0a5bb9e9f03e37cd71d37995c05"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/v0210_skill_usage_smoke.rs",
+                        "sha256":  "fd994382edde67f4648dc773fc5225f75799f858dd62087f3e1d44f51dea9fd5"
+                    }
+                ],
+    "artifacts":  [
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/source-only-dispositions.json",
+                          "sha256":  "749cb74da7524bbf1f183c262837bc3d5a82623609a79e7da609c5e2bdb4c7d2"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/source-only-consumer-inventory.json",
+                          "sha256":  "38607cb8058ab6c84e9a8761fbe420c26daaa62d616b7cf60013bab5208e98a8"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/probes/audit-test-export-consumers.ps1",
+                          "sha256":  "d82088c240dedce638d9bd16c2e38ff0d122b523102d7e95d0c5435e4af1b4c3"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-source-only-mcp-baseline.log",
+                          "sha256":  "4cfa2b5107b47350622f58b45881ac58dd015dc776e1dcb7a889a82aedaf4b05"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-source-only-mcp-baseline-backtrace.log",
+                          "sha256":  "5af37ee0a985e6259fc156b41413f6bcf20b6b2718e615bccd15f534aace284a"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-source-only-mcp.log",
+                          "sha256":  "b5588cc3de7379b35359d3019d3b87419c5c830a953cac179a42786729715694"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-source-only-mcp-trusted.log",
+                          "sha256":  "83c997bd076d9af32fe49ccab22a927d701846bfc7effbe84c876531a6da1fd2"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-source-only-approval.log",
+                          "sha256":  "57f29f511245295c05bc630e583775465369ee11d3a743bf2c29a94dd7d0d431"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-source-only-skill.log",
+                          "sha256":  "0ac4ab92997f1daff7b3db0c19b6fde84efa09d79edce8acb961f5cd135a583a"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-source-only-review.log",
+                          "sha256":  "21a074a77e955549695cd3ff330b20d60bdecd4c4618305859dc783044a038f9"
+                      }
+                  ],
+    "source_only_names_reviewed":  18,
+    "functions_removed":  7,
+    "root_exports_removed":  4,
+    "names_retained":  11,
+    "production_cancel_child_task_callee_retained":  true,
+    "source_scope_comparison_passed":  true,
+    "tests_and_assertions_unchanged":  true,
+    "actual_approval_authority_and_fencing_implementation_unchanged":  true,
+    "http_fixture":  {
+                         "baseline_failure_exit_code":  101,
+                         "baseline_failure_count":  1,
+                         "diagnostic_reproduction_exit_code":  101,
+                         "cause":  "ordinary runtime store held open when builder attempted fenced initialization;Windows ensure_no_live_sidecars os32",
+                         "fixed":  "reuse preopened store;existing real shared in-memory scoped/policy authority",
+                         "new_lines":  3,
+                         "other_mcp_factories_unchanged":  true,
+                         "production_fencing_disabled":  false
+                     },
+    "current_inventory":  {
+                              "baseline_candidate_names":  259,
+                              "absent":  33,
+                              "with_test_paths":  215,
+                              "source_or_cfg_review":  11
+                          },
+    "final_core":  {
+                       "http_missing_trust_passed":  1,
+                       "http_allowed_trust_passed":  1,
+                       "denied_fs_edit_preserved_file_passed":  1,
+                       "skill_usage_stale_token_after_disable_passed":  1,
+                       "total_passed":  4,
+                       "failed":  0,
+                       "ignored":  0,
+                       "exit_code":  0
+                   },
+    "full_regression":  false,
+    "linux_team_or_live_qualification":  false,
+    "parent_m2_t1_complete":  false,
+    "implementation_complete":  false,
+    "release_ready":  false,
+    "review":  "author self-review;user forbids subagents",
+    "next":  "review test-path candidate ownership;retain already-qualified unchanged core evidence only within original scope"
+}

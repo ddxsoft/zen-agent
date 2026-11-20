@@ -90,6 +90,7 @@ pub async fn build_http_mcp_operator_service_for_test(
     }
     RuntimeBuilder::sqlite_defaults()
         .with_database_url(database_url)
+        .with_sqlite_runtime_state_store(store.clone())
         .with_workspace_root(workspace_root)
         .with_mcp_client(mcp_client)
         .with_mcp_operator_store(Arc::new(store.clone()))
@@ -130,6 +131,8 @@ pub async fn build_http_mcp_operator_service_for_test(
             }],
             errors: vec![],
         })
+        .with_in_memory_approved_handoffs_for_test()
+        .await?
         .build()
         .await
 }

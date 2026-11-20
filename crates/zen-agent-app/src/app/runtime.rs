@@ -508,17 +508,6 @@ impl ZenAgentApp {
             .await
     }
 
-    pub async fn get_workspace_reduction_metrics_rollup_for_test(
-        &self,
-        key: zen_agent_domain::ReductionMetricsComparabilityKey,
-        window: zen_agent_domain::ReductionMetricsWindow,
-    ) -> anyhow::Result<zen_agent_domain::ReductionMetricsRollup> {
-        self.architecture()
-            .reduction_metrics_store()
-            .get_reduction_metrics_rollup(key, window)
-            .await
-    }
-
     pub async fn get_readiness(
         &self,
         request: crate::ReadinessRequest,

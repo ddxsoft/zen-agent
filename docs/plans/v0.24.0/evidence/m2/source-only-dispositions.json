@@ -1,0 +1,519 @@
+{
+    "base_commit":  "84804b0a",
+    "input_count":  18,
+    "functions_removed":  7,
+    "names_retained":  11,
+    "root_exports_removed":  4,
+    "semantic_review_scope":  "18 source-only names,not all215test-path names",
+    "dispositions":  [
+                         {
+                             "name":  "assert_production_orchestrator_constructible_for_test",
+                             "decision":  "keep",
+                             "reason":  "RuntimeTestBuilder explicit orchestrator construction branches",
+                             "baseline_references":  [
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/test_support/runtime_test_builder.rs",
+                                                             "line":  267
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/test_support/runtime_test_builder.rs",
+                                                             "line":  372
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/session/reduction/mod.rs",
+                                                             "line":  854
+                                                         }
+                                                     ],
+                             "current_references":  [
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/app/test_support/runtime_test_builder.rs",
+                                                            "line":  267
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/app/test_support/runtime_test_builder.rs",
+                                                            "line":  372
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/session/reduction/mod.rs",
+                                                            "line":  854
+                                                        }
+                                                    ]
+                         },
+                         {
+                             "name":  "build_http_mcp_operator_service_for_test",
+                             "decision":  "keep_internal_remove_root_export",
+                             "reason":  "RuntimeTestBuilder.build_http_mcp_operator;HTTP fixture reused store and real in-memory authority",
+                             "baseline_references":  [
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/test_support/runtime_test_builder.rs",
+                                                             "line":  907
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/test_support/mod.rs",
+                                                             "line":  20
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/test_support/mcp.rs",
+                                                             "line":  80
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/lib.rs",
+                                                             "line":  333
+                                                         }
+                                                     ],
+                             "current_references":  [
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/app/test_support/runtime_test_builder.rs",
+                                                            "line":  907
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/app/test_support/mod.rs",
+                                                            "line":  20
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/app/test_support/mcp.rs",
+                                                            "line":  80
+                                                        }
+                                                    ]
+                         },
+                         {
+                             "name":  "build_runtime_mcp_operator_service_for_test",
+                             "decision":  "keep_internal_remove_root_export",
+                             "reason":  "RuntimeTestBuilder.build_runtime_mcp_operator;factory unchanged",
+                             "baseline_references":  [
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/test_support/runtime_test_builder.rs",
+                                                             "line":  926
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/test_support/mod.rs",
+                                                             "line":  20
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/test_support/mcp.rs",
+                                                             "line":  194
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/lib.rs",
+                                                             "line":  333
+                                                         }
+                                                     ],
+                             "current_references":  [
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/app/test_support/runtime_test_builder.rs",
+                                                            "line":  926
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/app/test_support/mod.rs",
+                                                            "line":  20
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/app/test_support/mcp.rs",
+                                                            "line":  197
+                                                        }
+                                                    ]
+                         },
+                         {
+                             "name":  "build_sse_mcp_operator_service_for_test",
+                             "decision":  "keep_internal_remove_root_export",
+                             "reason":  "RuntimeTestBuilder.build_sse_mcp_operator;factory unchanged",
+                             "baseline_references":  [
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/test_support/runtime_test_builder.rs",
+                                                             "line":  917
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/test_support/mod.rs",
+                                                             "line":  21
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/test_support/mcp.rs",
+                                                             "line":  137
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/lib.rs",
+                                                             "line":  334
+                                                         }
+                                                     ],
+                             "current_references":  [
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/app/test_support/runtime_test_builder.rs",
+                                                            "line":  917
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/app/test_support/mod.rs",
+                                                            "line":  21
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/app/test_support/mcp.rs",
+                                                            "line":  140
+                                                        }
+                                                    ]
+                         },
+                         {
+                             "name":  "build_static_task_graph_edge_for_test",
+                             "decision":  "keep",
+                             "reason":  "TaskGraphService static edge construction",
+                             "baseline_references":  [
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/task/workflow/graph.rs",
+                                                             "line":  311
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/task/graph_service.rs",
+                                                             "line":  17
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/task/graph_service.rs",
+                                                             "line":  314
+                                                         }
+                                                     ],
+                             "current_references":  [
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/task/workflow/graph.rs",
+                                                            "line":  311
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/task/graph_service.rs",
+                                                            "line":  17
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/task/graph_service.rs",
+                                                            "line":  314
+                                                        }
+                                                    ]
+                         },
+                         {
+                             "name":  "cancel_child_task_for_test",
+                             "decision":  "keep",
+                             "reason":  "TaskAppService.cancel_child_task -\u003e this method;real gRPC handler uses public API",
+                             "baseline_references":  [
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/task/service.rs",
+                                                             "line":  700
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/task/service.rs",
+                                                             "line":  721
+                                                         }
+                                                     ],
+                             "current_references":  [
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/task/service.rs",
+                                                            "line":  700
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/task/service.rs",
+                                                            "line":  721
+                                                        }
+                                                    ]
+                         },
+                         {
+                             "name":  "compute_next_due_after_in_timezone_for_test",
+                             "decision":  "remove",
+                             "reason":  "No calls;remove wrapper and root export;RecurrenceCalculator unchanged",
+                             "baseline_references":  [
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/stewardship/workflow/schedules.rs",
+                                                             "line":  135
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/lib.rs",
+                                                             "line":  813
+                                                         }
+                                                     ],
+                             "current_references":  [
+
+                                                    ]
+                         },
+                         {
+                             "name":  "connect_in_memory_for_test",
+                             "decision":  "keep",
+                             "reason":  "Real approval authority test store used by builders and task scenarios",
+                             "baseline_references":  [
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/test_support/runtime_test_builder.rs",
+                                                             "line":  719
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/services/task.rs",
+                                                             "line":  3808
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/runtime_builder.rs",
+                                                             "line":  398
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/runtime_builder.rs",
+                                                             "line":  418
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-adapters/src/sqlite/approval_authority_store.rs",
+                                                             "line":  83
+                                                         }
+                                                     ],
+                             "current_references":  [
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/app/test_support/runtime_test_builder.rs",
+                                                            "line":  719
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/app/runtime_builder.rs",
+                                                            "line":  378
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/app/runtime_builder.rs",
+                                                            "line":  398
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/app/services/task.rs",
+                                                            "line":  3808
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-adapters/src/sqlite/approval_authority_store.rs",
+                                                            "line":  83
+                                                        }
+                                                    ]
+                         },
+                         {
+                             "name":  "disable_for_test",
+                             "decision":  "remove",
+                             "reason":  "Only caller was unused SessionAppService.disable_skill_package_for_test",
+                             "baseline_references":  [
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/session/workflow/skill_attachment.rs",
+                                                             "line":  24
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/session/service.rs",
+                                                             "line":  357
+                                                         }
+                                                     ],
+                             "current_references":  [
+
+                                                    ]
+                         },
+                         {
+                             "name":  "disable_skill_package_for_test",
+                             "decision":  "remove",
+                             "reason":  "Unused SessionAppService wrapper;real extensions disable retained",
+                             "baseline_references":  [
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/session/service.rs",
+                                                             "line":  355
+                                                         }
+                                                     ],
+                             "current_references":  [
+
+                                                    ]
+                         },
+                         {
+                             "name":  "get_workspace_reduction_metrics_rollup_for_test",
+                             "decision":  "remove",
+                             "reason":  "Unused wrapper;actual metrics store/query retained",
+                             "baseline_references":  [
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/runtime.rs",
+                                                             "line":  511
+                                                         }
+                                                     ],
+                             "current_references":  [
+
+                                                    ]
+                         },
+                         {
+                             "name":  "legacy_noop_for_test",
+                             "decision":  "keep",
+                             "reason":  "Reduction fixture entry points construct this input",
+                             "baseline_references":  [
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/session/reduction/orchestrator.rs",
+                                                             "line":  66
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/session/reduction/mod.rs",
+                                                             "line":  410
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/session/reduction/mod.rs",
+                                                             "line":  433
+                                                         }
+                                                     ],
+                             "current_references":  [
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/session/reduction/orchestrator.rs",
+                                                            "line":  66
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/session/reduction/mod.rs",
+                                                            "line":  410
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/session/reduction/mod.rs",
+                                                            "line":  433
+                                                        }
+                                                    ]
+                         },
+                         {
+                             "name":  "prompt_section_kind_for_test",
+                             "decision":  "keep",
+                             "reason":  "Prompt sections and context candidate test adapter calls",
+                             "baseline_references":  [
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/session/workflow/prompt_sections.rs",
+                                                             "line":  634
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/session/workflow/prompt_sections.rs",
+                                                             "line":  637
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/session/workflow/prompt_sections.rs",
+                                                             "line":  654
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/session/workflow/prompt_sections.rs",
+                                                             "line":  762
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/session/context_planning/candidate.rs",
+                                                             "line":  13
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/session/context_planning/candidate.rs",
+                                                             "line":  527
+                                                         }
+                                                     ],
+                             "current_references":  [
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/session/workflow/prompt_sections.rs",
+                                                            "line":  634
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/session/workflow/prompt_sections.rs",
+                                                            "line":  637
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/session/workflow/prompt_sections.rs",
+                                                            "line":  654
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/session/workflow/prompt_sections.rs",
+                                                            "line":  762
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/session/context_planning/candidate.rs",
+                                                            "line":  13
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/session/context_planning/candidate.rs",
+                                                            "line":  527
+                                                        }
+                                                    ]
+                         },
+                         {
+                             "name":  "reduce_fixture_for_test",
+                             "decision":  "keep",
+                             "reason":  "Guard-linked reduction fixture calls pipeline helper",
+                             "baseline_references":  [
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/session/reduction/pipeline.rs",
+                                                             "line":  737
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/session/reduction/mod.rs",
+                                                             "line":  1551
+                                                         }
+                                                     ],
+                             "current_references":  [
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/session/reduction/pipeline.rs",
+                                                            "line":  737
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/session/reduction/mod.rs",
+                                                            "line":  1551
+                                                        }
+                                                    ]
+                         },
+                         {
+                             "name":  "with_in_memory_approved_handoffs_for_test",
+                             "decision":  "keep",
+                             "reason":  "Shared real scoped/policy approval authority in RuntimeTestBuilder and HTTP fixture",
+                             "baseline_references":  [
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/test_support/runtime_test_builder.rs",
+                                                             "line":  318
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/test_support/runtime_test_builder.rs",
+                                                             "line":  423
+                                                         },
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/runtime_builder.rs",
+                                                             "line":  413
+                                                         }
+                                                     ],
+                             "current_references":  [
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/app/test_support/runtime_test_builder.rs",
+                                                            "line":  318
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/app/test_support/runtime_test_builder.rs",
+                                                            "line":  423
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/app/test_support/mcp.rs",
+                                                            "line":  134
+                                                        },
+                                                        {
+                                                            "path":  "crates/zen-agent-app/src/app/runtime_builder.rs",
+                                                            "line":  393
+                                                        }
+                                                    ]
+                         },
+                         {
+                             "name":  "with_policy_tool_approval_handoff_for_test",
+                             "decision":  "remove",
+                             "reason":  "Unused setter;actual config/authority construction retained",
+                             "baseline_references":  [
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/runtime_builder.rs",
+                                                             "line":  382
+                                                         }
+                                                     ],
+                             "current_references":  [
+
+                                                    ]
+                         },
+                         {
+                             "name":  "with_sandbox_process_bridge_for_test",
+                             "decision":  "remove",
+                             "reason":  "Unused setter;config and production bridge retained",
+                             "baseline_references":  [
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/runtime_builder.rs",
+                                                             "line":  434
+                                                         }
+                                                     ],
+                             "current_references":  [
+
+                                                    ]
+                         },
+                         {
+                             "name":  "with_scoped_approval_handoff_for_test",
+                             "decision":  "remove",
+                             "reason":  "Unused setter;actual config/authority construction retained",
+                             "baseline_references":  [
+                                                         {
+                                                             "path":  "crates/zen-agent-app/src/app/runtime_builder.rs",
+                                                             "line":  372
+                                                         }
+                                                     ],
+                             "current_references":  [
+
+                                                    ]
+                         }
+                     ]
+}

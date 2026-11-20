@@ -367,26 +367,6 @@ impl RuntimeBuilder {
         self
     }
 
-    #[doc(hidden)]
-    #[allow(dead_code)]
-    pub(crate) fn with_scoped_approval_handoff_for_test(
-        mut self,
-        handoff: Arc<ScopedApprovalHandoff>,
-    ) -> Self {
-        self.config.scoped_approval_handoff_for_test = Some(handoff);
-        self
-    }
-
-    #[doc(hidden)]
-    #[allow(dead_code)]
-    pub(crate) fn with_policy_tool_approval_handoff_for_test(
-        mut self,
-        handoff: Arc<PolicyToolApprovalHandoff>,
-    ) -> Self {
-        self.config.policy_tool_approval_handoff_for_test = Some(handoff);
-        self
-    }
-
     /// Test-only: install an in-memory scoped approval authority so policy
     /// approvals work without a fenced database directory.
     #[doc(hidden)]
@@ -427,16 +407,6 @@ impl RuntimeBuilder {
             crate::app::scoped_approval_handoff::ScopedApprovalHandoff::new(authority, ttl),
         ));
         Ok(self)
-    }
-
-    #[doc(hidden)]
-    #[allow(dead_code)]
-    pub(crate) fn with_sandbox_process_bridge_for_test(
-        mut self,
-        bridge: Arc<crate::app::sandbox_process_bridge::SandboxProcessBridge>,
-    ) -> Self {
-        self.config.sandbox_process_bridge_for_test = Some(bridge);
-        self
     }
 
     /// Require a verified actor for team global mutations, including non-Feishu deployments.

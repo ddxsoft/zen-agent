@@ -330,8 +330,7 @@ pub use app::services::model_loop_context::{
     ensure_tool_loop_active_chain as ensure_tool_loop_active_chain_for_test,
 };
 pub use app::test_support::{
-    build_http_mcp_operator_service_for_test, build_runtime_mcp_operator_service_for_test,
-    build_skill_package_catalog_service_for_test, build_sse_mcp_operator_service_for_test,
+    build_skill_package_catalog_service_for_test,
     combined_system_message_content, http_mcp_trust_policy_for_test, sse_mcp_trust_policy_for_test,
     stdio_mcp_trust_policy_for_test, submit_prompt_and_wait_for_terminal,
     AutonomyAuditWriteFailingTestAppService, FaultInjectingAutonomyStore,
@@ -810,7 +809,7 @@ pub use stewardship::snapshot::{
 };
 pub use stewardship::workflow::schedules::{
     build_schedule_run_preview_for_test, compute_next_due_after_for_test,
-    compute_next_due_after_in_timezone_for_test, parse_schedule_intent_text_for_test,
+    parse_schedule_intent_text_for_test,
 };
 
 pub fn evaluate_missed_runs_for_test(
