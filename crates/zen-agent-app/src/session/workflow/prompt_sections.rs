@@ -668,97 +668,6 @@ pub fn compose_prompt_sections_contract_for_test(
     )
 }
 
-pub fn compose_prompt_source_sections_for_test(
-    workspace: &str,
-    memory: &str,
-    profile: &str,
-    skill: &str,
-    skill_index: &str,
-    channel_evidence: &str,
-    memory_evidence: &str,
-) -> String {
-    compose_prompt_sections(vec![
-        PromptSection {
-            kind: PromptSectionKind::Workspace,
-            evidence_class: PromptSectionEvidenceClass::Instruction,
-            content: workspace.to_owned(),
-            origin: section_origin(PromptSectionKind::Workspace),
-        },
-        source_record_section(PromptSectionKind::Memory, memory.to_owned()),
-        source_record_section(PromptSectionKind::Profile, profile.to_owned()),
-        source_record_section(PromptSectionKind::Skill, skill.to_owned()),
-        source_record_section(PromptSectionKind::SkillIndex, skill_index.to_owned()),
-        source_record_section(
-            PromptSectionKind::ChannelEvidence,
-            channel_evidence.to_owned(),
-        ),
-        source_record_section(
-            PromptSectionKind::MemoryEvidence,
-            memory_evidence.to_owned(),
-        ),
-    ])
-}
-
-pub fn compose_projection_sections_for_test(
-    compressed_context: &str,
-    checkpoint_block: &str,
-) -> String {
-    compose_prompt_sections(build_prompt_projection_sections(
-        CompressionPromptContext {
-            compressed_context: Some(compressed_context),
-            checkpoint_block: Some(checkpoint_block),
-            checkpoint_layer: Some("session_memory"),
-            checkpoint_source_range: Some((1, 4)),
-        },
-        &RecoveryPromptInputs {
-            projection_source: "persisted",
-            projection_through_sequence_no: Some(4),
-            source_first_sequence_no: Some(1),
-            source_last_sequence_no: Some(4),
-            compression_reason: Some("test"),
-            memory_count: 0,
-            skill_block_count: 0,
-            replay_event_count: 0,
-        },
-    ))
-}
-
-pub fn compose_prompt_section_metadata_for_test() -> Vec<PromptSectionSnapshot> {
-    let mut sections = vec![
-        PromptSection {
-            kind: PromptSectionKind::Workspace,
-            evidence_class: PromptSectionEvidenceClass::Instruction,
-            content: "workspace".to_owned(),
-            origin: section_origin(PromptSectionKind::Workspace),
-        },
-        PromptSection {
-            kind: PromptSectionKind::Memory,
-            evidence_class: PromptSectionEvidenceClass::SourceRecord,
-            content: "memory".to_owned(),
-            origin: section_origin(PromptSectionKind::Memory),
-        },
-    ];
-    sections.extend(build_prompt_projection_sections(
-        CompressionPromptContext {
-            compressed_context: Some("compression"),
-            checkpoint_block: Some("checkpoint"),
-            checkpoint_layer: None,
-            checkpoint_source_range: None,
-        },
-        &RecoveryPromptInputs {
-            projection_source: "persisted",
-            projection_through_sequence_no: None,
-            source_first_sequence_no: None,
-            source_last_sequence_no: None,
-            compression_reason: None,
-            memory_count: 0,
-            skill_block_count: 0,
-            replay_event_count: 0,
-        },
-    ));
-    compose_prompt_sections_with_metadata(sections).snapshots
-}
-
 pub(crate) fn prompt_section_kind_for_test(kind: &str) -> PromptSectionKind {
     match kind {
         "workspace" => PromptSectionKind::Workspace,
@@ -775,5 +684,225 @@ pub(crate) fn prompt_section_kind_for_test(kind: &str) -> PromptSectionKind {
         "self_improvement_policy" => PromptSectionKind::SelfImprovementPolicy,
         "recovery" => PromptSectionKind::Recovery,
         other => panic!("unknown prompt section kind `{other}`"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyhow::Result;
+
+    fn compose_prompt_source_sections_for_test(
+        workspace: &str,
+        memory: &str,
+        profile: &str,
+        skill: &str,
+        skill_index: &str,
+        channel_evidence: &str,
+        memory_evidence: &str,
+    ) -> String {
+        compose_prompt_sections(vec![
+            PromptSection {
+                kind: PromptSectionKind::Workspace,
+                evidence_class: PromptSectionEvidenceClass::Instruction,
+                content: workspace.to_owned(),
+                origin: section_origin(PromptSectionKind::Workspace),
+            },
+            source_record_section(PromptSectionKind::Memory, memory.to_owned()),
+            source_record_section(PromptSectionKind::Profile, profile.to_owned()),
+            source_record_section(PromptSectionKind::Skill, skill.to_owned()),
+            source_record_section(PromptSectionKind::SkillIndex, skill_index.to_owned()),
+            source_record_section(
+                PromptSectionKind::ChannelEvidence,
+                channel_evidence.to_owned(),
+            ),
+            source_record_section(
+                PromptSectionKind::MemoryEvidence,
+                memory_evidence.to_owned(),
+            ),
+        ])
+    }
+
+    fn compose_projection_sections_for_test(
+        compressed_context: &str,
+        checkpoint_block: &str,
+    ) -> String {
+        compose_prompt_sections(build_prompt_projection_sections(
+            CompressionPromptContext {
+                compressed_context: Some(compressed_context),
+                checkpoint_block: Some(checkpoint_block),
+                checkpoint_layer: Some("session_memory"),
+                checkpoint_source_range: Some((1, 4)),
+            },
+            &RecoveryPromptInputs {
+                projection_source: "persisted",
+                projection_through_sequence_no: Some(4),
+                source_first_sequence_no: Some(1),
+                source_last_sequence_no: Some(4),
+                compression_reason: Some("test"),
+                memory_count: 0,
+                skill_block_count: 0,
+                replay_event_count: 0,
+            },
+        ))
+    }
+
+    fn compose_prompt_section_metadata_for_test() -> Vec<PromptSectionSnapshot> {
+        let mut sections = vec![
+            PromptSection {
+                kind: PromptSectionKind::Workspace,
+                evidence_class: PromptSectionEvidenceClass::Instruction,
+                content: "workspace".to_owned(),
+                origin: section_origin(PromptSectionKind::Workspace),
+            },
+            PromptSection {
+                kind: PromptSectionKind::Memory,
+                evidence_class: PromptSectionEvidenceClass::SourceRecord,
+                content: "memory".to_owned(),
+                origin: section_origin(PromptSectionKind::Memory),
+            },
+        ];
+        sections.extend(build_prompt_projection_sections(
+            CompressionPromptContext {
+                compressed_context: Some("compression"),
+                checkpoint_block: Some("checkpoint"),
+                checkpoint_layer: None,
+                checkpoint_source_range: None,
+            },
+            &RecoveryPromptInputs {
+                projection_source: "persisted",
+                projection_through_sequence_no: None,
+                source_first_sequence_no: None,
+                source_last_sequence_no: None,
+                compression_reason: None,
+                memory_count: 0,
+                skill_block_count: 0,
+                replay_event_count: 0,
+            },
+        ));
+        compose_prompt_sections_with_metadata(sections).snapshots
+    }
+
+    #[test]
+    fn prompt_sections_render_in_stable_contract_order() {
+        let rendered = compose_prompt_sections_for_test(vec![
+            ("recovery", "RECOVERY INPUTS"),
+            ("memory", "Known memory blocks:"),
+            (
+                "workspace",
+                "You are zen-agent operating in workspace `workspace-1`.",
+            ),
+            ("profile", "ACTIVE PROFILE FACTS"),
+        ]);
+
+        let workspace = rendered.find("workspace `workspace-1`").expect("workspace");
+        let memory = rendered.find("Known memory blocks:").expect("memory");
+        let profile = rendered.find("ACTIVE PROFILE FACTS").expect("profile");
+        let recovery = rendered.find("RECOVERY INPUTS").expect("recovery");
+        assert!(workspace < memory && memory < profile && profile < recovery);
+    }
+
+    #[test]
+    fn prompt_source_sections_render_in_stable_contract_order() {
+        let rendered = compose_prompt_source_sections_for_test(
+            "You are zen-agent operating in workspace `workspace-1`.",
+            "\n\nKnown memory blocks:\n- USER MEMORY | preference: concise",
+            "\n\nACTIVE PROFILE FACTS\n- preference",
+            "\n\nLoaded skill blocks:\n- skill.safe-execution",
+            "\n\nAVAILABLE SKILL INDEX\n- skill.safe-execution",
+            "\n\nCHANNEL SOURCE EVIDENCE\n- adapter=email.default",
+            "\n\nMEMORY EVIDENCE SUMMARY\n- source=SESSION",
+        );
+
+        let expected = [
+            "workspace `workspace-1`",
+            "Known memory blocks:",
+            "ACTIVE PROFILE FACTS",
+            "Loaded skill blocks:",
+            "AVAILABLE SKILL INDEX",
+            "CHANNEL SOURCE EVIDENCE",
+            "MEMORY EVIDENCE SUMMARY",
+        ];
+        let positions = expected
+            .iter()
+            .map(|needle| {
+                rendered
+                    .find(needle)
+                    .unwrap_or_else(|| panic!("missing {needle}"))
+            })
+            .collect::<Vec<_>>();
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    #[test]
+    fn prompt_sections_project_budget_usage_from_assembly_plan() -> Result<()> {
+        let sections = compose_prompt_section_metadata_for_test();
+
+        assert!(!sections.is_empty());
+        for section in sections {
+            assert!(!section.kind.is_empty());
+            assert!(!section.evidence_class.is_empty());
+            assert!(section.rendered_bytes > 0);
+            assert!(!section.priority.is_empty());
+            assert!(!section.budget_source.is_empty());
+            assert_eq!(section.state, "selected");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn prompt_sections_keep_projection_and_recovery_evidence_order() {
+        let rendered = compose_projection_sections_for_test(
+            "COMPRESSED CONTEXT\nsummary",
+            "checkpoint summary",
+        );
+
+        let compression = rendered
+            .find("COMPRESSED CONTEXT")
+            .expect("compression section");
+        let checkpoint = rendered
+            .find("COMPRESSION CHECKPOINT CONTEXT")
+            .expect("checkpoint section");
+        let policy = rendered
+            .find("SELF-IMPROVEMENT POLICY")
+            .expect("policy section");
+        let recovery = rendered.find("RECOVERY INPUTS").expect("recovery section");
+        assert!(compression < checkpoint && checkpoint < policy && policy < recovery);
+    }
+
+    #[test]
+    fn prompt_section_metadata_classifies_truth_projection_and_evidence() {
+        let metadata = compose_prompt_section_metadata_for_test();
+        let class_of = |kind: &str| {
+            metadata
+                .iter()
+                .find(|item| item.kind == kind)
+                .map(|item| item.evidence_class.as_str())
+                .unwrap_or_else(|| panic!("missing section {kind}"))
+        };
+
+        assert_eq!(class_of("workspace"), "instruction");
+        assert_eq!(class_of("memory"), "source_record");
+        assert_eq!(class_of("compression"), "prompt_projection");
+        assert_eq!(class_of("checkpoint"), "audit_evidence");
+        assert_eq!(class_of("recovery"), "audit_evidence");
+    }
+
+    #[test]
+    fn projection_and_recovery_sections_redact_raw_secret_like_values() {
+        let rendered = compose_projection_sections_for_test(
+            "COMPRESSED CONTEXT sk-live-m3-secret token=m3-secret-value",
+            "checkpoint api_key=m3-secret-value secret=m3-secret-value",
+        );
+
+        for value in [
+            "sk-live-m3-secret",
+            "api_key=m3-secret-value",
+            "token=m3-secret-value",
+            "secret=m3-secret-value",
+        ] {
+            assert!(!rendered.contains(value));
+        }
+        assert!(rendered.contains("[REDACTED]"));
     }
 }

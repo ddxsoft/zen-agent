@@ -1,0 +1,71 @@
+{
+    "base_commit":  "2c62d9c4",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-app/src/lib.rs",
+                        "sha256":  "64fd959e5a9dac82b57b63a6fe210bc0d2531b745b530a37c5f0c775c89e9bb6"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/prompt_sections.rs",
+                        "sha256":  "79e690b98da86bafdfeef92ee4a64ff88663fea5e1746c64250d862382823f2c"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/submit_prompt_smoke.rs",
+                        "sha256":  "3692169bf9293f6907a074f5ddd6cb533a964a355c538785c1a26afdce28f44b"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/compression_recovery_smoke.rs",
+                        "sha256":  "1f319e54158b30dc406460f8b73891d20d5db90c538921a71bcef4fc90675c2c"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/context_candidate_adapter_smoke.rs",
+                        "sha256":  "56cbca039b9c04d03a831f468005e70d43e0b0536779f2b74193a727fdf63e47"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-sections-setup-error.log",
+                     "sha256":  "de8dda12282fd1125d3c589e65c80f053820e9667d0c937511e24e878fb25d4c"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-sections-private-red.log",
+                     "sha256":  "0938756e0dd28e459309755983286467fde9c22752bab0115785bab737fa4135"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-sections-private-green.log",
+                     "sha256":  "aa84bf30b76fdea023d17e6e9c2bf740c1489c95579b39867a93be4039f44aed"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-sections-submit-core.log",
+                     "sha256":  "405c8066c766a517f636361ed22ed073abe21348aee33f6375debc3aa60c27fc"
+                 }
+             ],
+    "consumers":  {
+                      "path":  "docs/plans/v0.24.0/evidence/m2/sections-private-consumers.json",
+                      "sha256":  "faf787023d543285b3764c25654d74432991fdd1a6ddfedb100cfe91e47a56a4"
+                  },
+    "original_scenarios":  6,
+    "preserved_assertion_sites":  17,
+    "fixture_bodies_moved_cfg_test":  3,
+    "root_exports_removed":  3,
+    "production_algorithms_unchanged":  true,
+    "other_submit_recovery_source_unchanged":  true,
+    "initial_setup_compile_error_not_counted_as_red":  true,
+    "actual_sanitizer_bypass_assertion_failed":  true,
+    "mutation_restored":  true,
+    "final_core":  {
+                       "private_passed":  6,
+                       "submit_passed":  1,
+                       "total_passed":  7,
+                       "failed":  0,
+                       "ignored":  0,
+                       "exit_code":  0
+                   },
+    "extra_runtime_cases":  false,
+    "full_regression":  false,
+    "full_inventory_scan":  false,
+    "parent_m2_t1_complete":  false,
+    "implementation_complete":  false,
+    "release_ready":  false,
+    "review":  "author self-review;user forbids subagents"
+}

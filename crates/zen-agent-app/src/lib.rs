@@ -735,9 +735,8 @@ pub use session::workflow::llm_compaction_integration::{
     OwnedChatModelLlmCompactionSummarizer, StubLlmCompactionSummarizer,
 };
 pub use session::workflow::prompt_sections::{
-    compose_projection_sections_for_test, compose_prompt_section_metadata_for_test,
     compose_prompt_sections_contract_for_test, compose_prompt_sections_for_test,
-    compose_prompt_source_sections_for_test, render_channel_prompt_evidence, PromptSectionSnapshot,
+    render_channel_prompt_evidence, PromptSectionSnapshot,
 };
 pub use session::workflow::replay::prepare_bounded_submit_frontier as prepare_bounded_submit_frontier_for_test;
 pub use session::workflow::replay::{

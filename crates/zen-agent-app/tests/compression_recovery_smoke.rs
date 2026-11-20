@@ -41,62 +41,6 @@ fn system_prompt(messages: &[ModelMessage]) -> String {
     zen_agent_app::combined_system_message_content(messages)
 }
 
-#[test]
-fn prompt_sections_keep_projection_and_recovery_evidence_order() {
-    let rendered = zen_agent_app::compose_projection_sections_for_test(
-        "COMPRESSED CONTEXT\nsummary",
-        "checkpoint summary",
-    );
-
-    let compression = rendered
-        .find("COMPRESSED CONTEXT")
-        .expect("compression section");
-    let checkpoint = rendered
-        .find("COMPRESSION CHECKPOINT CONTEXT")
-        .expect("checkpoint section");
-    let policy = rendered
-        .find("SELF-IMPROVEMENT POLICY")
-        .expect("policy section");
-    let recovery = rendered.find("RECOVERY INPUTS").expect("recovery section");
-    assert!(compression < checkpoint && checkpoint < policy && policy < recovery);
-}
-
-#[test]
-fn prompt_section_metadata_classifies_truth_projection_and_evidence() {
-    let metadata = zen_agent_app::compose_prompt_section_metadata_for_test();
-    let class_of = |kind: &str| {
-        metadata
-            .iter()
-            .find(|item| item.kind == kind)
-            .map(|item| item.evidence_class.as_str())
-            .unwrap_or_else(|| panic!("missing section {kind}"))
-    };
-
-    assert_eq!(class_of("workspace"), "instruction");
-    assert_eq!(class_of("memory"), "source_record");
-    assert_eq!(class_of("compression"), "prompt_projection");
-    assert_eq!(class_of("checkpoint"), "audit_evidence");
-    assert_eq!(class_of("recovery"), "audit_evidence");
-}
-
-#[test]
-fn projection_and_recovery_sections_redact_raw_secret_like_values() {
-    let rendered = zen_agent_app::compose_projection_sections_for_test(
-        "COMPRESSED CONTEXT sk-live-m3-secret token=m3-secret-value",
-        "checkpoint api_key=m3-secret-value secret=m3-secret-value",
-    );
-
-    for value in [
-        "sk-live-m3-secret",
-        "api_key=m3-secret-value",
-        "token=m3-secret-value",
-        "secret=m3-secret-value",
-    ] {
-        assert!(!rendered.contains(value));
-    }
-    assert!(rendered.contains("[REDACTED]"));
-}
-
 #[tokio::test]
 async fn app_service_can_be_built_with_enabled_llm_compaction_policy_for_tests() -> Result<()> {
     let mut policy = LlmCompactionPolicy::default();

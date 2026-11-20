@@ -1,0 +1,29 @@
+{
+    "base_commit":  "2c62d9c4",
+    "migrated_cases":  [
+                           "prompt_sections_render_in_stable_contract_order",
+                           "prompt_source_sections_render_in_stable_contract_order",
+                           "prompt_sections_project_budget_usage_from_assembly_plan",
+                           "prompt_sections_keep_projection_and_recovery_evidence_order",
+                           "prompt_section_metadata_classifies_truth_projection_and_evidence",
+                           "projection_and_recovery_sections_redact_raw_secret_like_values"
+                       ],
+    "original_assertions":  17,
+    "fixture_bodies_preserved":  3,
+    "root_exports_removed":  [
+                                 "compose_prompt_source_sections_for_test",
+                                 "compose_projection_sections_for_test",
+                                 "compose_prompt_section_metadata_for_test"
+                             ],
+    "external_fixture_references":  0,
+    "fixture_functions_cfg_test_private":  true,
+    "retained_compose_helpers":  [
+                                     "compose_prompt_sections_for_test",
+                                     "compose_prompt_sections_contract_for_test"
+                                 ],
+    "retained_consumer":  "context_candidate_adapter_smoke::shared_section_normalization_preserves_legacy_render_and_metadata_contracts",
+    "production_logic_unchanged":  true,
+    "all_other_submit_and_recovery_source_unchanged":  true,
+    "corpus_matches_nested_reference":  true,
+    "full_inventory_rerun":  false
+}
