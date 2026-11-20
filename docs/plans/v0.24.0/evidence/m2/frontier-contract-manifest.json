@@ -1,0 +1,134 @@
+{
+    "base_commit":  "966949d64d32035ff02892af098f87b925b61e3a",
+    "collected_utc":  "2026-11-20T00:36:16.6476444Z",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+                        "sha256":  "24a3cd8d1536a0d1c3d203e2436fe4e331557310b46abe6a778b4b125f0d9b03"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/frontier_planner_smoke.rs",
+                        "sha256":  "a0b9c124696ae7be8b1eec6fd8bd1c954b727ddd46d55bc434815b0c63c1de7a"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/frontier_commit_coordinator_smoke.rs",
+                        "sha256":  "d67f84627c9b6d7156a8e4724bc0e8ab798d81b58cebc8fc0571024c86d85575"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/bounded_frontier_workflow_smoke.rs",
+                        "sha256":  "deffdb51d5a1fcb33a1458f57b882e31fc422a5423bef8a0c69853ae28416869"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/fold.rs",
+                        "sha256":  "84544b5c34d55c51d0abe92a05bc8ab4e466e71ba71e1fc15e1578baad4d2946"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/materialize.rs",
+                        "sha256":  "f97972306a9aa58986bacb172504d64827ce404ee82780e4b1c2698a500ed288"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/mod.rs",
+                        "sha256":  "145f2c676f518429614f75de07d3cd69e5a32e78217b7778fca2d711096d3640"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/planner.rs",
+                        "sha256":  "edfd2e913c8ea8fa1bc5f355bfcaace2e4b00f9a45ca8c518ccf8a83d443a2c9"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/selection.rs",
+                        "sha256":  "531f7b40705b46deec4ab91616b20ddfdd9f7eba8325d88552489838beb9b794"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/semantic_facts.rs",
+                        "sha256":  "254be1437c2879756c19fbfed735b09a446514e39d71cade073393acfb14c23b"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/validation.rs",
+                        "sha256":  "3c9dfc4dc55a25109ef11c67bda7d023966649f32dbfa00c1737fe7d5e46173c"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier_commit.rs",
+                        "sha256":  "d91012eec5dab48411a9d0eca7184d62edb7bab4d81f23dc865e39c7acd089e2"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier_store_breaker.rs",
+                        "sha256":  "54aec7cca0549511f220f9f5bfcc23bfc84296d7e3a573209235a8449cbce932"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/bounded_frontier.rs",
+                        "sha256":  "158f1edd1da5f6a1abea1220ade4576146dc7640e50d96d98192f829e5edc476"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/submit_prompt.rs",
+                        "sha256":  "667f31199693eb07efcb297a573c703a97fbefdb0c032fa98a26b6482cc4074b"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/app/services/model_loop_context.rs",
+                        "sha256":  "564e744248fe6b4f8178b6426f1212e30919c45ed8a9b8c3572b74019560ee6e"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/context_planning/candidate.rs",
+                        "sha256":  "469c2b6a3da2c734f7249dd6f5fe9d93da2483558b44a1b6c85fd49266d605e1"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/context_pressure.rs",
+                        "sha256":  "e00252b3bd6313e52c19c26bf0bb2aa75a762ff98b3679b84f01414edc635c89"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/prompt_sections.rs",
+                        "sha256":  "25ab2e4458da3c887cda288628ff563c3a7e01a8156ac1b28b36a32279186257"
+                    },
+                    {
+                        "path":  "bins/zen-agent-service/tests/v024_frontier_live_qa.rs",
+                        "sha256":  "29d40f75b1b5a5c09e9aa0c28bb6a0f1aca91f9b38efde31c4db42518af0752a"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "t13-c03-commit-bounds.log",
+                     "sha256":  "4982c80a85ae68af93a7ff8153d5e121d00fd6012bb76d5c41682fc40c693609"
+                 },
+                 {
+                     "path":  "t13-c03-covered-winner.log",
+                     "sha256":  "cb62e9331dabc746dcc905c1f0c0d34b5863668de5a30acb2966d18f947e2647"
+                 },
+                 {
+                     "path":  "t13-c03-determinism.log",
+                     "sha256":  "ee131752d5dc802840d9c601ff2ff8e201b532e2adfed4709f69c57558358ba1"
+                 },
+                 {
+                     "path":  "t13-c03-pure-commit.log",
+                     "sha256":  "f6cd072a9438e76020d0c91459dbb87a4776e58984d1506c6d3f9709c623a951"
+                 },
+                 {
+                     "path":  "t13-c03-pure-planner.log",
+                     "sha256":  "53936c621b7fe03a0dcad9fc348d183c0d0a086d4e0340f86c187038a1261d91"
+                 }
+             ],
+    "final_core":  {
+                       "passed":  9,
+                       "failed":  0,
+                       "exit_code":  0
+                   },
+    "m1_reuse":  {
+                     "baseline_commit":  "ba602878",
+                     "changed_paths":  [
+
+                                       ],
+                     "compared_paths":  [
+                                            "crates/zen-agent-app/src/session/workflow/frontier",
+                                            "crates/zen-agent-app/src/session/workflow/frontier_commit.rs",
+                                            "crates/zen-agent-app/src/session/workflow/frontier_store_breaker.rs",
+                                            "crates/zen-agent-app/src/session/workflow/bounded_frontier.rs",
+                                            "crates/zen-agent-app/src/session/workflow/submit_prompt.rs",
+                                            "crates/zen-agent-app/src/app/services/model_loop_context.rs",
+                                            "crates/zen-agent-app/src/session/context_planning/candidate.rs",
+                                            "crates/zen-agent-app/src/session/workflow/context_pressure.rs",
+                                            "crates/zen-agent-app/src/session/workflow/prompt_sections.rs",
+                                            "bins/zen-agent-service/tests/v024_frontier_live_qa.rs"
+                                        ],
+                     "new_live_model_run":  false
+                 },
+    "production_source_changed":  false,
+    "parent_m2_t1_complete":  false
+}
