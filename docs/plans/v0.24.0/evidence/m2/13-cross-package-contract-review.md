@@ -37,7 +37,7 @@
 |---|---|---|
 | `plan_frontier_for_test` | `frontier_planner_smoke` 的5项纯规划测试；真正实现 `frontier/planner.rs` | 已按[证据14](14-frontier-planner-private-tests.md)迁回 planner 私有单测并删除函数 alias；`FrontierPlanInputForTest` 等实际使用类型仍供 semantic runtime/assembler/support 组合测试使用，保留到其消费者迁移 |
 | `prepare_semantic_request_for_test` | `v0192_m5_semantic_preflight_smoke`；真正实现 `semantic_fold/preflight.rs`，同文件还测试 extractor 与 dispatch binding | 已按[证据15](15-semantic-preflight-private-tests.md)迁回7项原场景，其中三组绑定输入改用真实renderer并断言模型零调用；提取接口的组合消费者仍保留，资格命令同步迁移，未隐藏实际使用能力 |
-| `build_memory_quality_snapshot_from_rows_for_test` | `diagnostics_runtime_smoke::memory_quality_metric_matrix_counts_rates_and_percentiles`；实现 `app/services/memory.rs` | 将纯统计矩阵和专属 fixture 内聚；保留同文件实际 memory quality 查询／rollup 故障及 metadata／脱敏行为 |
+| `build_memory_quality_snapshot_from_rows_for_test` | `diagnostics_runtime_smoke::memory_quality_metric_matrix_counts_rates_and_percentiles`；实现 `app/services/memory.rs` | 已按[证据16](16-memory-quality-private-tests.md)内聚纯矩阵／fixture，删除2项无外部消费者导出；实际查询／rollup故障／advisory核心3项继续通过，gRPC metadata-only保护保留未重跑 |
 | `reduce_tool_output_projection_for_test` | `compression_recovery_smoke`；app/reduction wrapper 实际调用 adapters 的 tool output compactor | 先分清纯投影和组合恢复场景，再在真实实现归属迁移；不为隐藏 wrapper 而丢掉 overflow／规则／恢复策略断言 |
 | `map_local_ecosystem_snapshot_for_test` | `grpc_smoke::grpc_maps_local_ecosystem_snapshot_without_client_side_truth`；实现 `grpc/ecosystem_event_mappers.rs`，由 grpc 根重导出 | mapper 纯测试可内聚，但在相关 RPC 映射／错误／未知值／权限集成保护落实前保留既有消费者；不把 M0 fixture 失败算成 RPC 覆盖 |
 | runtime snapshot／其余候选 | app 与 service HTTP/gRPC 的装配／身份／共享 gate 消费者，以及 M0 的逐符号清单 | 按归属域保留或逐项迁移；当前检索是定位资料，不将259个候选统一当作无生产职责导出 |

@@ -1161,7 +1161,11 @@ impl MemoryService {
                     session_id: session_id.clone(),
                     job_type: job_type.to_owned(),
                     payload_json: payload_json.clone(),
-                    due_at: if unsupported { now } else { now + time::Duration::minutes(5) },
+                    due_at: if unsupported {
+                        now
+                    } else {
+                        now + time::Duration::minutes(5)
+                    },
                     lifecycle_state: if unsupported {
                         BackgroundJobLifecycleState::Failed
                     } else {
@@ -1323,7 +1327,8 @@ impl MemoryService {
     }
 }
 
-const MEMORY_EVIDENCE_DERIVATION_JOB_SCHEMA_VERSION: &str = crate::maintenance::evidence_derivation::PAYLOAD_SCHEMA;
+const MEMORY_EVIDENCE_DERIVATION_JOB_SCHEMA_VERSION: &str =
+    crate::maintenance::evidence_derivation::PAYLOAD_SCHEMA;
 
 fn build_memory_deposition_hygiene_snapshot(
     policy: &MemoryDepositionPolicy,
@@ -1799,11 +1804,11 @@ fn build_memory_evidence_snapshot(chunk: MemoryEvidenceChunk) -> MemoryEvidenceS
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct MemoryQualityStoreCounts {
-    pub committed_memory_count: u32,
-    pub committed_importance_tag_count: u32,
-    pub deposition_proposed_count: u32,
-    pub deposition_accepted_write_count: u32,
+struct MemoryQualityStoreCounts {
+    committed_memory_count: u32,
+    committed_importance_tag_count: u32,
+    deposition_proposed_count: u32,
+    deposition_accepted_write_count: u32,
 }
 
 pub(crate) async fn fetch_workspace_memory_quality_snapshot(
@@ -1842,7 +1847,7 @@ pub(crate) async fn fetch_workspace_memory_quality_snapshot(
     )
 }
 
-pub fn build_memory_quality_snapshot_from_rows(
+fn build_memory_quality_snapshot_from_rows(
     workspace_id: &str,
     generated_at: OffsetDateTime,
     rows: Vec<MemoryQualityRecallEvent>,
@@ -1950,6 +1955,61 @@ impl LearningMemoryEvidenceRecorder for MemoryService {
             score,
         )
         .await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod quality_tests {
+    use super::{build_memory_quality_snapshot_from_rows, MemoryQualityStoreCounts};
+    use anyhow::Result;
+    use time::OffsetDateTime;
+    use zen_agent_ports::MemoryQualityRecallEvent;
+
+    fn recall_row(
+        recall_state: &str,
+        adapter_path: &str,
+        selected_count: u32,
+        zero_match_bucket: Option<&str>,
+    ) -> MemoryQualityRecallEvent {
+        MemoryQualityRecallEvent {
+            workspace_id: "default".to_owned(),
+            event_kind: "memory.recall_on_demand".to_owned(),
+            recall_state: recall_state.to_owned(),
+            adapter_path: Some(adapter_path.to_owned()),
+            selected_count,
+            zero_match_bucket: zero_match_bucket.map(str::to_owned),
+            degraded_reason: None,
+            recorded_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    #[test]
+    fn memory_quality_metric_matrix_counts_rates_and_percentiles() -> Result<()> {
+        let snapshot = build_memory_quality_snapshot_from_rows(
+            "default",
+            OffsetDateTime::UNIX_EPOCH,
+            vec![
+                recall_row("ok", "fts", 3, None),
+                recall_row("skipped", "keyword_fallback", 0, Some("no_terms")),
+                recall_row("skipped", "keyword_fallback", 0, Some("below_min_score")),
+                recall_row("degraded", "fts", 1, Some("budget_exhausted")),
+            ],
+            MemoryQualityStoreCounts {
+                committed_memory_count: 100,
+                committed_importance_tag_count: 10,
+                deposition_proposed_count: 5,
+                deposition_accepted_write_count: 2,
+            },
+        )?;
+
+        assert_eq!(snapshot.turn_sample_count, 4);
+        assert_eq!(snapshot.recall_state_rate.skipped, 0.5);
+        assert_eq!(snapshot.adapter_path_rate.keyword_fallback, 0.5);
+        assert_eq!(snapshot.zero_match_bucket_rate.no_terms, 0.25);
+        assert_eq!(snapshot.importance_coverage_rate, 0.10);
+        assert_eq!(snapshot.deposition_accept_rate, 0.40);
+        assert!(snapshot.paraphrase_miss_proxy_rate > 0.0);
         Ok(())
     }
 }

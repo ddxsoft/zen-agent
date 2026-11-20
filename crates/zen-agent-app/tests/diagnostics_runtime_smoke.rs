@@ -39,8 +39,8 @@ use zen_agent_ports::{
     FeishuCallbackVerificationRequest, FeishuCallbackVerificationResult,
     FeishuCallbackVerifierPort, HookAuditEventQuery, HookEligibilityRequest,
     HookLifecycleObservationRequest, HookLifecycleObservationSnapshot, HookLifecycleObserverPort,
-    HookRegistryPort, MemoryQualityRecallEvent, RuntimeResolveRequest, RuntimeResolverPort,
-    SessionStorePort, StewardshipStorePort,
+    HookRegistryPort, RuntimeResolveRequest, RuntimeResolverPort, SessionStorePort,
+    StewardshipStorePort,
 };
 
 #[tokio::test]
@@ -958,35 +958,6 @@ async fn memory_quality_rollup_failure_returns_degraded_snapshot() -> Result<()>
         .degraded_reason
         .as_deref()
         .is_some_and(|reason| reason.contains("memory_quality_rollup_failed")));
-    Ok(())
-}
-
-#[test]
-fn memory_quality_metric_matrix_counts_rates_and_percentiles() -> Result<()> {
-    let snapshot = zen_agent_app::build_memory_quality_snapshot_from_rows_for_test(
-        "default",
-        OffsetDateTime::UNIX_EPOCH,
-        vec![
-            recall_row("ok", "fts", 3, None),
-            recall_row("skipped", "keyword_fallback", 0, Some("no_terms")),
-            recall_row("skipped", "keyword_fallback", 0, Some("below_min_score")),
-            recall_row("degraded", "fts", 1, Some("budget_exhausted")),
-        ],
-        zen_agent_app::MemoryQualityStoreCounts {
-            committed_memory_count: 100,
-            committed_importance_tag_count: 10,
-            deposition_proposed_count: 5,
-            deposition_accepted_write_count: 2,
-        },
-    )?;
-
-    assert_eq!(snapshot.turn_sample_count, 4);
-    assert_eq!(snapshot.recall_state_rate.skipped, 0.5);
-    assert_eq!(snapshot.adapter_path_rate.keyword_fallback, 0.5);
-    assert_eq!(snapshot.zero_match_bucket_rate.no_terms, 0.25);
-    assert_eq!(snapshot.importance_coverage_rate, 0.10);
-    assert_eq!(snapshot.deposition_accept_rate, 0.40);
-    assert!(snapshot.paraphrase_miss_proxy_rate > 0.0);
     Ok(())
 }
 
@@ -7584,24 +7555,6 @@ fn feishu_readiness_input(
             message: Some("callback posture ready".to_owned()),
             observed_at: OffsetDateTime::now_utc(),
         }),
-    }
-}
-
-fn recall_row(
-    recall_state: &str,
-    adapter_path: &str,
-    selected_count: u32,
-    zero_match_bucket: Option<&str>,
-) -> MemoryQualityRecallEvent {
-    MemoryQualityRecallEvent {
-        workspace_id: "default".to_owned(),
-        event_kind: "memory.recall_on_demand".to_owned(),
-        recall_state: recall_state.to_owned(),
-        adapter_path: Some(adapter_path.to_owned()),
-        selected_count,
-        zero_match_bucket: zero_match_bucket.map(str::to_owned),
-        degraded_reason: None,
-        recorded_at: OffsetDateTime::UNIX_EPOCH,
     }
 }
 

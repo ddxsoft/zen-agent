@@ -325,7 +325,6 @@ pub use app::services::knowledge::{
 pub use app::services::memory::{
     build_hybrid_recall_gate_decision as build_hybrid_recall_gate_decision_for_test,
     HybridRecallGateDecision, HybridRecallGateInput, HybridRecallTriageEvidenceInput,
-    MemoryQualityStoreCounts,
 };
 pub use app::services::model_loop_context::{
     ensure_tool_loop_active_chain as ensure_tool_loop_active_chain_for_test,
@@ -804,7 +803,6 @@ pub use session::workflow::submit_prompt::{
 };
 pub use zen_agent_domain::McpOperatorOAuthRegistrationSummary;
 
-pub use app::services::memory::build_memory_quality_snapshot_from_rows as build_memory_quality_snapshot_from_rows_for_test;
 pub use scheduler::recurrence::{
     MissedRunAction, MissedRunEvaluation, RecurrenceOccurrence, ScheduleTimeAdjustment,
 };

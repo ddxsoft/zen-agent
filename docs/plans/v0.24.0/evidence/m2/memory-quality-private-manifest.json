@@ -1,0 +1,69 @@
+{
+    "base_commit":  "49e4eaca",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-app/src/app/services/memory.rs",
+                        "sha256":  "73a088a2304f34be820c1886f7a0cc13f3e0b3beb469b77193a2b56a76e7eca1"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/lib.rs",
+                        "sha256":  "b76f3fad23ffedea10e15eced85bb53c59bd8df18ee13025c9b25d0aa8c66474"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/diagnostics_runtime_smoke.rs",
+                        "sha256":  "8ee0091c24027d0430562ef079b9ce33e650ab5222d88952e2be124e2b5e4c68"
+                    },
+                    {
+                        "path":  "bins/zen-agent-service/tests/grpc_smoke.rs",
+                        "sha256":  "d3e868c3c744448255518bee4f727763179b7e00141e99e5e95a0ffa8c28a3ed"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-memory-quality-private-red.log",
+                     "sha256":  "c662122e00ec4cbac1447101378f75c97f9c4c469e016e294278014d5c026a69"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-memory-quality-private-green.log",
+                     "sha256":  "4a755b40103410e929eb3a0d6edd9b6f4c6214ace6f191581d0095f0530172f6"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-memory-quality-private-runtime.log",
+                     "sha256":  "f3da2f850107eb9ce4e17c979ccc44cc96266a84af79337849093d4ef6525309"
+                 }
+             ],
+    "migrated_scenario":  "memory_quality_metric_matrix_counts_rates_and_percentiles",
+    "migrated_fixture":  "recall_row",
+    "original_assertion_sites":  7,
+    "preserved_assertion_sites":  7,
+    "original_input_rows":  4,
+    "percentile_algorithm_asserted":  false,
+    "production_change":  "visibility only;aggregate behavior unchanged",
+    "full_source_reference_comparison":  true,
+    "other_diagnostics_tests_unchanged":  true,
+    "removed_exports":  [
+                            "build_memory_quality_snapshot_from_rows_for_test",
+                            "MemoryQualityStoreCounts"
+                        ],
+    "remaining_external_consumers":  0,
+    "memory_port_event_type_preserved":  true,
+    "mutation":  {
+                     "expected_keyword_fallback_rate":  0.5,
+                     "actual_rate":  0,
+                     "restored":  true,
+                     "failed":  1,
+                     "exit_code":  101
+                 },
+    "final_core":  {
+                       "total_passed":  4,
+                       "exit_code":  0,
+                       "retained_runtime_passed":  3,
+                       "failed":  0,
+                       "unit_passed":  1
+                   },
+    "grpc_source_changed":  false,
+    "grpc_rerun":  false,
+    "full_regression":  false,
+    "parent_m2_t1_complete":  false,
+    "review":  "author self-review;user forbids subagents"
+}
