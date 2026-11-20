@@ -1,0 +1,171 @@
+{
+    "base_commit":  "f79003ee",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-app/src/lib.rs",
+                        "sha256":  "e0784ffd3cc232045d1f09afe3bcca2d2ee6f00bbb20444bd197d3fbed9fc62f"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/replay_frames.rs",
+                        "sha256":  "b179ea3bfd9f5eff6138bec0f75ca32dc4f920416a1ee337a2c516a4c560d6cb"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/replay_projection.rs",
+                        "sha256":  "f63de0d51c7e13ac7d9cfeb541a6e4c31c268d959239116edee917aef0318ec9"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/v0191_m5_resilience.rs",
+                        "sha256":  "779de0aec50509ba57be543e4972d902bf3e922a604510545571dd151e2a0bd0"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/replay.rs",
+                        "sha256":  "02a11e3d0ce189a90b3fb36419bd4e69788f6fdffbebbae65ff239f09a951cde"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/selection.rs",
+                        "sha256":  "2fea245d8feaa29767c74fdb4239b821d5fd4a1715fe0e1d15c990d051e5f5bf"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/app/frontier_rollout.rs",
+                        "sha256":  "62efba6da414cd88c34035786dfdcffbc77c2ae20b0565aa8edffc06a76a3f62"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/v0191_m4_submit_prompt_e2e.rs",
+                        "sha256":  "8770a60c792197ff3de3534d0713834ac6ec48e31c6a63a48fe57d9111b92c85"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/frontier_bootstrap_smoke.rs",
+                        "sha256":  "59e1a78ee8cf600bf13e1cd1ee77cd8b4d9d22fd539d18abb2fe3d1045e9c248"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/bounded_frontier_workflow_smoke.rs",
+                        "sha256":  "deffdb51d5a1fcb33a1458f57b882e31fc422a5423bef8a0c69853ae28416869"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/v0191_m5_support/frontier_endurance.rs",
+                        "sha256":  "f2a250ec60f6fb17a4524627a18c3219e80a66c4e3085b3a9444419dd2d4d90c"
+                    }
+                ],
+    "artifacts":  [
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/replay-private-consumers.json",
+                          "sha256":  "e70e156a466cd2f1a69ec056c79606ee4a26a3df5bf60377ffdfa6bae3e44ab8"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/probes/audit-test-export-consumers.ps1",
+                          "sha256":  "d82088c240dedce638d9bd16c2e38ff0d122b523102d7e95d0c5435e4af1b4c3"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m0/logs/t22-test-exports.json",
+                          "sha256":  "db8775cea74b7278b6ff53cfcc2363e98efa5bc80bf2b546641a869450fbb631"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-replay-frames-private-red.log",
+                          "sha256":  "467a54c6ff4af7f3bb8e9cc400cbe50d8d80aefdf32be3760f1a22410e46aed6"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-replay-projection-private-red.log",
+                          "sha256":  "4b106985dbd7e81ee3f72a0034fc2806863fb1dfc9e55921ec392239e536f09d"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-replay-frames-private-green.log",
+                          "sha256":  "6959b64efc59ef3c2b47c7db020313e0aff833db3a62bd4fd7cda2e4b310c504"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-replay-projection-private-green.log",
+                          "sha256":  "5320eeaa617c8417e1ef33e9892928d5d2b8b2168008c4d5e7f9ce604be962cc"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-replay-submit-component.log",
+                          "sha256":  "8e3d6a1050de7207a9664251359bc68516efeb07555990b2d805670219870384"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-replay-resilience-build.log",
+                          "sha256":  "16a77fd0946e6d558fb36fbf896ad157de99f5df4f2264e9231c7f700367675d"
+                      }
+                  ],
+    "removed_targets":  [
+                            {
+                                "path":  "crates/zen-agent-app/tests/replay_frame_builder_smoke.rs",
+                                "baseline_git_blob":  "d505663ad8171774f326fc37754c4493be7551b9"
+                            },
+                            {
+                                "path":  "crates/zen-agent-app/tests/replay_projection_contract_smoke.rs",
+                                "baseline_git_blob":  "ec787faf9b311e1d9f3c8be01c504897e792cdf2"
+                            }
+                        ],
+    "original_scenarios":  11,
+    "original_assertion_sites":  26,
+    "preserved_assertion_sites":  26,
+    "original_main_fixture_functions":  5,
+    "shared_resilience_data_fixture_bodies_cloned":  3,
+    "source_review":  {
+                          "families":  [
+                                           {
+                                               "family":  "frames",
+                                               "original_scenarios":  6,
+                                               "original_assertions":  18,
+                                               "all_migrated_function_bodies_unchanged":  true,
+                                               "production_prefix_unchanged":  true
+                                           },
+                                           {
+                                               "family":  "projection",
+                                               "original_scenarios":  4,
+                                               "original_assertions":  7,
+                                               "all_migrated_function_bodies_unchanged":  true,
+                                               "production_prefix_unchanged":  true
+                                           }
+                                       ],
+                          "resilience_original_case_and_helper_preserved":  true,
+                          "resilience_shared_fixture_bodies_preserved":  true,
+                          "resilience_retained_integration_cases":  4,
+                          "other_resilience_source_unchanged_after_format":  true
+                      },
+    "removed_root_export_count":  7,
+    "removed_function_aliases":  [
+                                     "build_replay_frames_for_test",
+                                     "validate_frontier_prefix_for_test",
+                                     "decode_replay_projection_for_test"
+                                 ],
+    "retired_function_alias_references":  0,
+    "removed_frame_root_types_external_references":  0,
+    "retained_projection_root_types":  [
+                                           "ReplayProjectionDecodeStatus",
+                                           "ReplayProjectionPayload"
+                                       ],
+    "current_candidate_summary":  {
+                                      "baseline_candidate_names":  259,
+                                      "absent":  36,
+                                      "with_test_paths":  212,
+                                      "source_or_cfg_review":  11
+                                  },
+    "mutation":  {
+                     "prefix_eligibility_guard_bypass_failed":  1,
+                     "metadata_validation_bypass_failed":  1,
+                     "each_exit_code":  101,
+                     "restored":  true
+                 },
+    "final_core":  {
+                       "frame_units_passed":  6,
+                       "projection_units_passed":  5,
+                       "bounded_submit_component_passed":  1,
+                       "total_passed":  12,
+                       "failed":  0,
+                       "ignored":  0,
+                       "exit_code":  0
+                   },
+    "retained_resilience_target_build":  {
+                                             "exit_code":  0,
+                                             "retained_cases":  4,
+                                             "executed_cases":  0
+                                         },
+    "frame_builder_production_wiring_claim":  false,
+    "production_algorithms_unchanged":  true,
+    "full_regression":  false,
+    "live_model_linux_team_qualification":  false,
+    "parent_m2_t1_complete":  false,
+    "implementation_complete":  false,
+    "release_ready":  false,
+    "review":  "author self-review;user forbids subagents",
+    "next":  "Frontier store/semantic breaker pure consumer ownership,then remaining T1 exit"
+}

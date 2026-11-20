@@ -15,11 +15,6 @@ async fn interrupted_catch_up_defers_after_only_a_contiguous_safe_prefix() -> Re
     resilience_fixture::assert_interrupted_catch_up().await
 }
 
-#[test]
-fn malformed_projection_payload_is_quarantined_without_guessing() -> Result<()> {
-    resilience_fixture::assert_malformed_quarantine()
-}
-
 #[tokio::test]
 async fn stale_or_untrusted_frontier_attempt_does_not_mutate_runtime_truth() -> Result<()> {
     resilience_fixture::assert_failed_attempt_preserves_truth().await
@@ -30,10 +25,7 @@ mod resilience_fixture {
     use time::OffsetDateTime;
     use uuid::Uuid;
     use zen_agent_adapters::SqliteRuntimeStateStore;
-    use zen_agent_app::{
-        decode_replay_projection_for_test, ReplayProjectionDecodeStatus, ReplayWindowLoadRequest,
-        ReplayWindowLoader, StoreReplayWindowLoader,
-    };
+    use zen_agent_app::{ReplayWindowLoadRequest, ReplayWindowLoader, StoreReplayWindowLoader};
     use zen_agent_domain::{
         CompactionCheckpointEvidence, CompactionCheckpointId, CompactionCheckpointRecord,
         CompressionLayer, ReplayInvocationLoadContext, ReplayLoadBudget, ReplayLoadSnapshot,
@@ -43,8 +35,7 @@ mod resilience_fixture {
     };
     use zen_agent_ports::{
         ContextProjectionStorePort, ExpectedFrontier, FrontierCommitCommand, FrontierCommitOutcome,
-        RuntimeEventStorePort, SessionProjectionPayloadEncoding, SessionProjectionRowEnvelope,
-        SessionProjectionRowToken, SessionStorePort,
+        RuntimeEventStorePort, SessionStorePort,
     };
 
     pub async fn assert_concurrent_writers() -> Result<()> {
@@ -177,33 +168,6 @@ mod resilience_fixture {
             vec![1, 2]
         );
         assert_eq!(invocation.ledger().consumed_events(), 2);
-        Ok(())
-    }
-
-    pub fn assert_malformed_quarantine() -> Result<()> {
-        let decoded = decode_replay_projection_for_test(Some(SessionProjectionRowEnvelope {
-            token: SessionProjectionRowToken {
-                session_id: session_id(),
-                workspace_id: workspace_id(),
-                projection_id: SessionContextProjectionId(Uuid::from_u128(90)),
-                through_sequence_no: 4,
-            },
-            source_first_sequence_no: 1,
-            source_last_sequence_no: 4,
-            source_event_count: 4,
-            compression_reason: "deterministic_frontier_v1".to_owned(),
-            payload_encoding: SessionProjectionPayloadEncoding::DeterministicFrontierJsonV1,
-            encoded_payload: "{malformed".to_owned(),
-            created_at: fixed_time(4),
-            updated_at: fixed_time(4),
-        }))?;
-        assert!(matches!(
-            decoded,
-            ReplayProjectionDecodeStatus::Quarantined {
-                reason_code: "projection_payload_decode_failed",
-                ..
-            }
-        ));
         Ok(())
     }
 

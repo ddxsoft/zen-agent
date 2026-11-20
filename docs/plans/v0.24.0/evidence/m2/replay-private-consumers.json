@@ -1,0 +1,97 @@
+{
+    "base_commit":  "f79003ee",
+    "scope":  [
+                  "crates",
+                  "bins",
+                  "scripts",
+                  "packaging"
+              ],
+    "extensions":  [
+                       "rs",
+                       "ps1",
+                       "json",
+                       "toml",
+                       "txt"
+                   ],
+    "current_candidate_summary":  {
+                                      "baseline_candidate_names":  259,
+                                      "absent":  36,
+                                      "with_test_paths":  212,
+                                      "source_or_cfg_review":  11
+                                  },
+    "removed_aliases":  [
+                            {
+                                "name":  "build_replay_frames_for_test",
+                                "status":  "absent",
+                                "references":  [
+
+                                               ],
+                                "test_paths":  [
+
+                                               ]
+                            },
+                            {
+                                "name":  "decode_replay_projection_for_test",
+                                "status":  "absent",
+                                "references":  [
+
+                                               ],
+                                "test_paths":  [
+
+                                               ]
+                            },
+                            {
+                                "name":  "validate_frontier_prefix_for_test",
+                                "status":  "absent",
+                                "references":  [
+
+                                               ],
+                                "test_paths":  [
+
+                                               ]
+                            }
+                        ],
+    "removed_root_types":  [
+                               "ReplayAtomicGroupKey",
+                               "ReplayFrameBuildError",
+                               "ReplayFrameBuildResult",
+                               "ReplayFrameSeed"
+                           ],
+    "removed_root_types_external_references":  0,
+    "retained_root_types":  [
+                                "ReplayProjectionDecodeStatus",
+                                "ReplayProjectionPayload"
+                            ],
+    "retained_type_consumers":  [
+                                    "frontier_bootstrap_smoke",
+                                    "bounded_frontier_workflow_smoke",
+                                    "v0191_m4_submit_prompt_e2e",
+                                    "v0191_m5_support/frontier_endurance"
+                                ],
+    "production_prefix_validator_consumer":  "session/workflow/frontier/selection.rs",
+    "production_decoder_consumer":  "session/workflow/replay.rs",
+    "frame_builder_production_caller_identified":  false,
+    "moved_command_filter_consumers":  0,
+    "review":  {
+                   "families":  [
+                                    {
+                                        "family":  "frames",
+                                        "original_scenarios":  6,
+                                        "original_assertions":  18,
+                                        "all_migrated_function_bodies_unchanged":  true,
+                                        "production_prefix_unchanged":  true
+                                    },
+                                    {
+                                        "family":  "projection",
+                                        "original_scenarios":  4,
+                                        "original_assertions":  7,
+                                        "all_migrated_function_bodies_unchanged":  true,
+                                        "production_prefix_unchanged":  true
+                                    }
+                                ],
+                   "resilience_original_case_and_helper_preserved":  true,
+                   "resilience_shared_fixture_bodies_preserved":  true,
+                   "resilience_retained_integration_cases":  4,
+                   "other_resilience_source_unchanged_after_format":  true
+               }
+}

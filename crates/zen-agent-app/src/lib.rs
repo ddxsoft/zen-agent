@@ -751,18 +751,12 @@ pub use session::workflow::replay::{
     load_or_rebuild_session_prompt_context, project_assistant_terminal,
     AssistantTerminalProjection, SessionPromptContext,
 };
-pub use session::workflow::replay_frames::{
-    build_replay_frames as build_replay_frames_for_test,
-    validate_frontier_prefix as validate_frontier_prefix_for_test, ReplayAtomicGroupKey,
-    ReplayFrameBuildError, ReplayFrameBuildResult, ReplayFrameSeed,
-};
 pub use session::workflow::replay_loader_contract::{
     ReplayLoadStopReason, ReplaySequenceGap, ReplayWindowLoadOutput, ReplayWindowLoadRequest,
     ReplayWindowLoader,
 };
 pub use session::workflow::replay_projection::{
-    decode_replay_projection as decode_replay_projection_for_test, ReplayProjectionDecodeStatus,
-    ReplayProjectionPayload,
+    ReplayProjectionDecodeStatus, ReplayProjectionPayload,
 };
 pub use session::workflow::replay_window_loader::StoreReplayWindowLoader;
 #[doc(hidden)]
