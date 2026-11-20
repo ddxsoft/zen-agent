@@ -835,3 +835,149 @@ fn select_cargo_test_lines(stdout: &str) -> Vec<String> {
         .map(|line| line.to_owned())
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::reduce_tool_output_projection;
+    use anyhow::Result;
+    use zen_agent_domain::ContextReductionPolicy;
+
+    struct ProjectionObservation {
+        tier: String,
+        projected_output_json: String,
+        bytes_freed: usize,
+    }
+
+    fn project(
+        tool_name: &str,
+        original_output_json: &str,
+        policy: ContextReductionPolicy,
+    ) -> Result<ProjectionObservation> {
+        let (tier, _, projected_output_json, _) =
+            reduce_tool_output_projection(tool_name, original_output_json, &policy)?;
+        let bytes_freed = original_output_json
+            .len()
+            .saturating_sub(projected_output_json.len());
+        Ok(ProjectionObservation {
+            tier: tier.canonical_name().to_owned(),
+            projected_output_json,
+            bytes_freed,
+        })
+    }
+
+    #[test]
+    fn tool_result_tiers_budget_rules_markdown_and_truncate_are_deterministic() -> Result<()> {
+        let small = project(
+            "native.echo",
+            r#"{"text":"short"}"#,
+            zen_agent_domain::ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 1024,
+                ..zen_agent_domain::ContextReductionPolicy::default()
+            },
+        )?;
+        assert_eq!(small.tier, "inline_budget");
+        assert_eq!(small.bytes_freed, 0);
+        assert!(small.projected_output_json.contains("short"));
+
+        let rule = project(
+            "native.shell.run",
+            &serde_json::json!({
+                "exit_code": 0,
+                "stdout": "cargo test\nrunning 1 test\ntest result: ok. 1 passed; 0 failed",
+                "stderr": "",
+                "stdout_truncated": false,
+                "stderr_truncated": false
+            })
+            .to_string(),
+            zen_agent_domain::ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 16,
+                deterministic_tool_rules_enabled: true,
+                ..zen_agent_domain::ContextReductionPolicy::default()
+            },
+        )?;
+        assert_eq!(rule.tier, "rule_compaction");
+        assert!(rule.bytes_freed > 0);
+        assert!(rule.projected_output_json.contains("cargo_test"));
+
+        let markdown = project(
+            "native.echo",
+            r#"{"title":"Done","items":["alpha","beta"]}"#,
+            zen_agent_domain::ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 16,
+                prefer_markdown_tool_output: true,
+                ..zen_agent_domain::ContextReductionPolicy::default()
+            },
+        )?;
+        assert_eq!(markdown.tier, "markdown_projection");
+        assert!(markdown
+            .projected_output_json
+            .contains("markdown_projection"));
+        assert!(markdown.projected_output_json.contains("Done"));
+
+        let truncated = project(
+            "native.echo",
+            &serde_json::json!({ "text": "x".repeat(512) }).to_string(),
+            zen_agent_domain::ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 32,
+                ..zen_agent_domain::ContextReductionPolicy::default()
+            },
+        )?;
+        assert_eq!(truncated.tier, "hard_truncate");
+        assert!(truncated.bytes_freed > 0);
+        assert!(truncated
+            .projected_output_json
+            .contains("tool_result_hard_truncated"));
+        Ok(())
+    }
+
+    #[test]
+    fn tool_result_hard_truncate_projection_redacts_secret_like_prefix() -> Result<()> {
+        let outcome = project(
+            "native.echo",
+            &serde_json::json!({
+                "text": "api_key=raw-m2-secret token=raw-m2-token ".repeat(20)
+            })
+            .to_string(),
+            zen_agent_domain::ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 64,
+                ..zen_agent_domain::ContextReductionPolicy::default()
+            },
+        )?;
+
+        assert_eq!(outcome.tier, "hard_truncate");
+        assert!(!outcome.projected_output_json.contains("raw-m2-secret"));
+        assert!(!outcome.projected_output_json.contains("raw-m2-token"));
+        assert!(!outcome.projected_output_json.contains("api_key="));
+        assert!(!outcome.projected_output_json.contains("token="));
+        assert!(outcome.projected_output_json.contains("[REDACTED]"));
+        Ok(())
+    }
+
+    #[test]
+    fn llm_tool_summarizer_is_not_executable_in_m2() -> Result<()> {
+        let outcome = project(
+            "native.echo",
+            &serde_json::json!({ "text": "x".repeat(512) }).to_string(),
+            zen_agent_domain::ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 32,
+                tool_llm_summarizer_enabled: true,
+                tool_summarizer_model: Some("stub-llm".to_owned()),
+                ..zen_agent_domain::ContextReductionPolicy::default()
+            },
+        )?;
+
+        assert_ne!(outcome.tier, "llm_tool_summarizer");
+        assert!(matches!(
+            outcome.tier.as_str(),
+            "hard_truncate" | "rule_compaction" | "markdown_projection" | "inline_budget"
+        ));
+        assert!(!outcome.projected_output_json.contains("stub-llm"));
+        Ok(())
+    }
+}

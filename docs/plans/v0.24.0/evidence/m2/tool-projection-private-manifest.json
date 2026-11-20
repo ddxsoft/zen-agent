@@ -1,0 +1,86 @@
+{
+    "base_commit":  "6be81799",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-adapters/src/tools/output_compactor.rs",
+                        "sha256":  "9190a9dc9c8e8a93c70fa70dbfaaa15e0bb0a24ba2f45cbd7db3941afdf17ab0"
+                    },
+                    {
+                        "path":  "crates/zen-agent-adapters/src/lib.rs",
+                        "sha256":  "847e5da0b43d25a5d0d259ed07136d939eb1daa4791574175456c9f16c62503f"
+                    },
+                    {
+                        "path":  "crates/zen-agent-adapters/src/tools/mod.rs",
+                        "sha256":  "37de512a837adcbcfe4a5c8719ea5fb982011865b49a6108f55c58fad333d045"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/lib.rs",
+                        "sha256":  "06afb4e0872935bd1bb009f68828af88c76425de8be4ce8f718c85263f684fa1"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/reduction/mod.rs",
+                        "sha256":  "74fca2206b6ba7abaf3f790727bf02044478c1e662c04b27a992eca55d2c6dba"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/compression_recovery_smoke.rs",
+                        "sha256":  "80585ad9a584d6f7e7311660e50cfd18f3e1041321e59390a1b4ca6abc51779e"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-tool-projection-private-red.log",
+                     "sha256":  "358383a13b14a30f4544be7a303ec9f6c2bec525420cb12be9e20147d829c21c"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-tool-projection-private-green.log",
+                     "sha256":  "24294a5d48822ac8cf3c85b22ccdfe22f6325a9e2a6f6c6c05d07f9ac34754d7"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-tool-projection-private-port.log",
+                     "sha256":  "f23e96501f47b670dfd3ce113718004f4c49ea58a3a0f23233d4822a6893660d"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-tool-projection-private-truth.log",
+                     "sha256":  "f1f2be9c8cb6cf670e146bc84df0106d5cf648d5ff9729b940c0d0ce51791a52"
+                 }
+             ],
+    "migrated_scenarios":  [
+                               "tool_result_tiers_budget_rules_markdown_and_truncate_are_deterministic",
+                               "tool_result_hard_truncate_projection_redacts_secret_like_prefix",
+                               "llm_tool_summarizer_is_not_executable_in_m2"
+                           ],
+    "original_wrapper_calls":  6,
+    "original_assertion_sites":  21,
+    "preserved_assertion_sites":  21,
+    "private_observation_helper":  "real projection result and input/output byte measurement;no compaction/sanitization algorithm copied",
+    "removed_app_export":  "reduce_tool_output_projection_for_test",
+    "removed_items":  [
+                          "app projection wrapper",
+                          "ToolOutputReductionTestOutcome"
+                      ],
+    "retired_items_active_references":  0,
+    "moved_case_script_filters":  0,
+    "actual_adapters_public_api_preserved":  true,
+    "adapters_production_prefix_unchanged":  true,
+    "other_reduction_source_unchanged":  true,
+    "other_recovery_tests_unchanged":  true,
+    "global_optional_llm_disabled_claim":  false,
+    "mutation":  {
+                     "leaked_synthetic_value":  "raw-m2-secret",
+                     "restored":  true,
+                     "failed":  1,
+                     "exit_code":  101
+                 },
+    "final_core":  {
+                       "exit_code":  0,
+                       "failed":  0,
+                       "total_passed":  5,
+                       "submit_raw_truth_passed":  1,
+                       "compactor_port_passed":  1,
+                       "adapter_units_passed":  3
+                   },
+    "full_regression":  false,
+    "live_model_rerun":  false,
+    "parent_m2_t1_complete":  false,
+    "review":  "author self-review;user forbids subagents"
+}

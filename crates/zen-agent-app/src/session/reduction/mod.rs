@@ -69,13 +69,6 @@ pub struct ReductionNoopTestOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToolOutputReductionTestOutcome {
-    pub tier: String,
-    pub projected_output_json: String,
-    pub bytes_freed: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OptionalLlmToolSummaryTestOutcome {
     pub summary_text: String,
     pub mode: String,
@@ -405,28 +398,6 @@ pub async fn summarize_tool_output_with_optional_llm_for_test(
         public_diagnostics: format!(
             "llm_tool_summarizer state={state} reason={reason} attempt_id={attempt_id} redaction_status={redaction_status}"
         ),
-    })
-}
-
-pub fn reduce_tool_output_projection_for_test(
-    tool_name: &str,
-    original_output_json: &str,
-    policy: ContextReductionPolicy,
-) -> Result<ToolOutputReductionTestOutcome> {
-    let (tier, _rule, projected_output_json, _degraded_reason) =
-        zen_agent_adapters::reduce_tool_output_projection(
-            tool_name,
-            original_output_json,
-            &policy,
-        )?;
-    let bytes_freed = original_output_json
-        .len()
-        .saturating_sub(projected_output_json.len());
-
-    Ok(ToolOutputReductionTestOutcome {
-        tier: tier.canonical_name().to_owned(),
-        projected_output_json,
-        bytes_freed,
     })
 }
 
