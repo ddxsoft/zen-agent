@@ -1,0 +1,79 @@
+{
+    "base_commit":  "6b41ee59",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-app/src/lib.rs",
+                        "sha256":  "f300ac1aa1994151771324745b37f9f380125834dbb57cd4a36700f6c3af3472"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/mod.rs",
+                        "sha256":  "8fec2d3f0be5be3a6dd87f3e40a36744db5677cb8174eb127c56a5bb50939719"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/selection.rs",
+                        "sha256":  "2fea245d8feaa29767c74fdb4239b821d5fd4a1715fe0e1d15c990d051e5f5bf"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/materialize.rs",
+                        "sha256":  "ac2ae8bb5ae26f4f26cd2181655b3876cf15b156bb11c426d5e687952db5e76b"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/frontier/planner.rs",
+                        "sha256":  "edfd2e913c8ea8fa1bc5f355bfcaace2e4b00f9a45ca8c518ccf8a83d443a2c9"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/frontier_planner_smoke.rs",
+                        "sha256":  "a0b9c124696ae7be8b1eec6fd8bd1c954b727ddd46d55bc434815b0c63c1de7a"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-frontier-private-mutation-red.log",
+                     "sha256":  "63403586428ece803f4c9958daf40a49d6f89b4fe5c15075e3d038ca7ab48189"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-frontier-private-green.log",
+                     "sha256":  "5e2ddb093805a03fc803f451cd7b088011ad4a8e230048fc21ff0750a351598b"
+                 },
+                 {
+                     "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-frontier-private-planner.log",
+                     "sha256":  "52c2de75e56fc68de22a888a01b46c989fe361ffc7c35a7154f70cb3c64e4108"
+                 }
+             ],
+    "removed_exports":  [
+                            "select_frontier_prefix_for_test",
+                            "FrontierSelectionInputForTest",
+                            "FrontierSelectionDecisionForTest",
+                            "FrontierPrefixSelectionForTest",
+                            "materialize_frontier_candidate_for_test",
+                            "MaterializedFrontierCandidateForTest"
+                        ],
+    "removed_integration_targets":  [
+                                        "frontier_selection_smoke",
+                                        "frontier_materialization_smoke"
+                                    ],
+    "private_unit_tests":  9,
+    "retained_planner_integration_passed":  1,
+    "final_unique_core_passed":  10,
+    "mutation":  {
+                     "passed":  6,
+                     "changes":  [
+                                     "skip protected-frame eligibility guard",
+                                     "drop checkpoint source projection linkage"
+                                 ],
+                     "restored":  true,
+                     "failed":  3,
+                     "exit_code":  101
+                 },
+    "comparison":  {
+                       "rustfmt_check_exit_code":  0,
+                       "green_to_final_format_only":  true,
+                       "removed_alias_active_consumers":  0,
+                       "old_test_inputs_and_assertions_preserved":  true,
+                       "original_algorithm_restored":  true
+                   },
+    "full_regression_run":  false,
+    "live_model_rerun":  false,
+    "parent_m2_t1_complete":  false,
+    "review":  "author self-review; user forbids subagents"
+}

@@ -13,8 +13,7 @@ pub use planner::{
     FrontierPlanWithRebuildContext, FrontierSemanticRebuildContext,
 };
 pub use selection::{
-    select_frontier_prefix, FrontierPrefixSelection, FrontierSelectionDecision,
-    FrontierSelectionInput,
+    select_frontier_prefix, FrontierSelectionDecision, FrontierSelectionInput,
 };
 pub use semantic_facts::{project_semantic_fact_seeds, SemanticFactProjectionError};
 #[doc(hidden)]

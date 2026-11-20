@@ -742,21 +742,15 @@ pub use session::workflow::frontier::project_semantic_fact_seeds as project_sema
 #[doc(hidden)]
 pub use session::workflow::frontier::{
     fold_frontier_summary as fold_frontier_summary_for_test,
-    materialize_frontier_candidate as materialize_frontier_candidate_for_test,
     plan_frontier as plan_frontier_for_test,
     plan_frontier_with_rebuild_context as plan_frontier_with_rebuild_context_for_test,
-    select_frontier_prefix as select_frontier_prefix_for_test,
     validate_frontier_candidate as validate_frontier_candidate_for_test,
     FrontierCandidateValidationDecision as FrontierCandidateValidationDecisionForTest,
     FrontierCandidateValidationInput as FrontierCandidateValidationInputForTest,
     FrontierFoldError as FrontierFoldErrorForTest, FrontierFoldInput as FrontierFoldInputForTest,
     FrontierFoldOutput as FrontierFoldOutputForTest, FrontierPlanInput as FrontierPlanInputForTest,
     FrontierPlanWithRebuildContext as FrontierPlanWithRebuildContextForTest,
-    FrontierPrefixSelection as FrontierPrefixSelectionForTest,
-    FrontierSelectionDecision as FrontierSelectionDecisionForTest,
-    FrontierSelectionInput as FrontierSelectionInputForTest,
     FrontierSemanticRebuildContext as FrontierSemanticRebuildContextForTest,
-    MaterializedFrontierCandidate as MaterializedFrontierCandidateForTest,
     SemanticFactProjectionError,
 };
 pub use session::workflow::llm_compaction_breaker::{
