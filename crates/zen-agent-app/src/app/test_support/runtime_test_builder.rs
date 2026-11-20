@@ -712,6 +712,12 @@ Use this fixture only for runtime setup-needed smoke tests.
                 server_id: "docs".to_owned(),
             })
             .await?;
+        // Match the explicit test-authority setup used by build_with_chat_model;
+        // the supplied runtime store intentionally does not own authority tables.
+        let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        let authority = Arc::new(
+            zen_agent_adapters::SqliteApprovalAuthorityStore::connect_in_memory_for_test(ttl.clone()).await?,
+        );
         Self::build_with_tooling(
             store,
             workspace_root,
@@ -724,6 +730,12 @@ Use this fixture only for runtime setup-needed smoke tests.
             zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
             RuntimeOptions {
                 mcp_client: Some(mcp_client),
+                scoped_approval_handoff: Some(Arc::new(
+                    crate::app::scoped_approval_handoff::ScopedApprovalHandoff::new(authority.clone(), ttl.clone()),
+                )),
+                policy_tool_approval_handoff: Some(Arc::new(
+                    crate::app::policy_tool_approval_handoff::PolicyToolApprovalHandoff::new(authority, ttl),
+                )),
                 ..RuntimeOptions::default()
             },
         )

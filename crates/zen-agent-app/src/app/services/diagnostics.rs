@@ -61,22 +61,6 @@ impl DiagnosticsService {
         "diagnostics"
     }
 
-    pub(crate) fn dependency_count(&self) -> usize {
-        let _ = (
-            &self.deps.session_reader,
-            &self.deps.task_reader,
-            &self.deps.tool_reader,
-            &self.deps.memory_reader,
-            &self.deps.learning_reader,
-            &self.deps.channel_reader,
-            &self.deps.extension_reader,
-            &self.deps.prompt_context_reader,
-            &self.deps.stewardship_reader,
-            &self.deps.autonomy_reader,
-        );
-        10
-    }
-
     pub(crate) async fn inspect_tool_diagnostics(&self) -> anyhow::Result<ToolDiagnosticsSnapshot> {
         self.deps.tool_reader.inspect_tool_diagnostics().await
     }
@@ -1211,5 +1195,14 @@ fn build_learning_intent_diagnostics_from_session(
         latest_state: snapshot.latest_learning_intent_state.clone(),
         latest_route_target: snapshot.latest_learning_route_target.clone(),
         degraded_reason: snapshot.learning_degraded_reason.clone(),
+    }
+}
+
+#[cfg(test)]
+impl DiagnosticsService {
+    pub(crate) fn with_tool_reader_for_test(&self, reader: Arc<dyn ToolDiagnosticsReader>) -> Self {
+        let mut deps = self.deps.clone();
+        deps.tool_reader = reader;
+        Self::new(deps)
     }
 }

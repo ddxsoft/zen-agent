@@ -56,24 +56,6 @@ impl ReadinessService {
         "readiness"
     }
 
-    pub(crate) fn dependency_count(&self) -> usize {
-        let _ = (
-            &self.deps.session_reader,
-            &self.deps.provider_reader,
-            &self.deps.tool_reader,
-            &self.deps.extension_reader,
-            &self.deps.skill_reader,
-            &self.deps.learning_reader,
-            &self.deps.prompt_context_reader,
-            &self.deps.knowledge,
-            &self.deps.session_skill_operations,
-            &self.deps.options,
-            &self.deps.workspace_root,
-            &self.deps.session_tool_budget_limit,
-        );
-        8
-    }
-
     pub(crate) async fn get_readiness(
         &self,
         request: ReadinessRequest,
@@ -511,4 +493,13 @@ fn build_knowledge_readiness_check(
             _ => None,
         },
     })
+}
+
+#[cfg(test)]
+impl ReadinessService {
+    pub(crate) fn with_session_reader_for_test(&self, reader: Arc<dyn ReadinessSessionReader>) -> Self {
+        let mut deps = self.deps.clone();
+        deps.session_reader = reader;
+        Self::new(deps)
+    }
 }

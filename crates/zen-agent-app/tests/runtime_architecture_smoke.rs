@@ -7463,11 +7463,8 @@ fn m3_operator_services_use_reader_contracts() {
         !diagnostics.contains("reader: Arc<dyn DiagnosticsReader>"),
         "DiagnosticsServiceDeps must not depend on one generic diagnostics reader"
     );
-    assert!(
-        diagnostics.contains("pub(crate) fn dependency_count(&self) -> usize")
-            && !diagnostics.contains("1\n    }"),
-        "DiagnosticsService::dependency_count must count wired reader dependencies, not the pre-M3 skeleton"
-    );
+    // Reader invocation, payload and error semantics are covered by services_build::reader_tests.
+
     assert!(
         contracts.contains("async fn inspect_tool_diagnostics")
             && diagnostics.contains("pub(crate) async fn inspect_tool_diagnostics"),
@@ -8497,10 +8494,8 @@ fn m3_operator_services_use_reader_contracts() {
             && !runtime.contains("ReadinessReader for SessionRuntimeAppService"),
         "SessionRuntimeAppService must not directly implement ReadinessReader after the reader adapter is introduced"
     );
-    assert!(
-        !readiness.contains("        0\r\n") && !readiness.contains("        0\n"),
-        "ReadinessService::dependency_count must count real reader dependencies after M3"
-    );
+    // Reader invocation, payload and error semantics are covered by services_build::reader_tests.
+
 
     let diagnostics = app_source("app/services/diagnostics.rs");
     assert!(
@@ -8511,10 +8506,8 @@ fn m3_operator_services_use_reader_contracts() {
         !diagnostics.contains("pub(crate) struct DiagnosticsServiceDeps;"),
         "DiagnosticsServiceDeps must not remain a unit dependency after M3"
     );
-    assert!(
-        !diagnostics.contains("        0\r\n") && !diagnostics.contains("        0\n"),
-        "DiagnosticsService::dependency_count must count real reader dependencies after M3"
-    );
+    // Reader invocation, payload and error semantics are covered by services_build::reader_tests.
+
     let aggregated_diagnostics = diagnostics
         .split("async fn inspect_aggregated_goal_diagnostics(")
         .nth(1)

@@ -1,0 +1,78 @@
+﻿{
+    "base_commit":  "cd016ecf2c739b0250ac384263d61755dc104526",
+    "collected_utc":  "2026-11-20T00:17:39.2833455Z",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-app/src/app/services/readiness.rs",
+                        "sha256":  "23010520f49c839c0c4c6b98b9609781ec9251c4e5c99680ccb907c43e52fae5"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/app/services/diagnostics.rs",
+                        "sha256":  "5a8415cc161f6dd0d1694a1c0b5d7322a0235a4c5952ba17daedc9d4a672d0eb"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/app/composition/services_build.rs",
+                        "sha256":  "d1cd130a5712a9306ff64b16c424ef1535c362bdad41092695161d8419c5c05b"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/app/test_support/runtime_test_builder.rs",
+                        "sha256":  "dd548a5caff6ddca1f69116055eaec16c506ae359127346d6878164d35385b3e"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/runtime_architecture_smoke.rs",
+                        "sha256":  "586ef9b825378e08f0d2136084879a49910a98daf5751e6911181c3518a59265"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/tests/diagnostics_runtime_smoke.rs",
+                        "sha256":  "dc207bd2c2991f9242068be3d074902d62d7da4e1c07af2c5ceae5d6d8a2431d"
+                    }
+                ],
+    "logs":  [
+                 {
+                     "path":  "t13-c01-readers-red.log",
+                     "sha256":  "48197e878d199f282ede0215fdde848516dbf46cb70b002182785acff49cf743"
+                 },
+                 {
+                     "path":  "t13-c01-readers-green.log",
+                     "sha256":  "d373827997c0a40cd1b3569a9478336eedee8f99bc2c223411543ee2369f8bac"
+                 },
+                 {
+                     "path":  "t13-c01-readers-metadata.log",
+                     "sha256":  "363eeb9971c789496dd10ca88ba1121a08d501ba420859f418f8ade178a7e7c1"
+                 },
+                 {
+                     "path":  "t13-c01-readiness-dry-run.log",
+                     "sha256":  "2520d50bb4d56307780c5297564d88d74e8e7c994889bb2bb06fd25e89acaa03"
+                 },
+                 {
+                     "path":  "t13-c01-readiness-provider.log",
+                     "sha256":  "b9127ce3579f7fe9c56c90cb0ad7b35158941891bd5b65ab09ba42a8d4a0aa8f"
+                 },
+                 {
+                     "path":  "t13-c01-diagnostics-mcp.log",
+                     "sha256":  "4d0de5f935ffe9d71414c7861521966fbe7bc06e46a55b2aa919463473ffee43"
+                 },
+                 {
+                     "path":  "t13-c01-diagnostics-mcp-green.log",
+                     "sha256":  "9b2e6184c88972f356d32e527d8981d8fcfcd0eebbb289af7404f62191dc4ec4"
+                 }
+             ],
+    "reader_mutation_red":  {
+                                "exit_code":  101,
+                                "failed":  2
+                            },
+    "mcp_fixture_initial":  {
+                                "reached_diagnostics":  false,
+                                "failed":  1,
+                                "exit_code":  101
+                            },
+    "final_core":  {
+                       "passed":  6,
+                       "failed":  0,
+                       "exit_code":  0
+                   },
+    "full_workspace_regression_run":  false,
+    "c07_repeated":  false,
+    "production_authority_changed":  false,
+    "parent_m2_t1_complete":  false
+}

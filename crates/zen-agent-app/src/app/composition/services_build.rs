@@ -353,11 +353,6 @@ impl RuntimeServices {
     }
 
     pub(crate) fn service_names(&self) -> Vec<&'static str> {
-        let _ = (
-            self.prompt_execution.dependency_count(),
-            self.readiness.dependency_count(),
-            self.diagnostics.dependency_count(),
-        );
         vec![
             self.session.service_name(),
             self.session_skill_state.service_name(),
@@ -423,6 +418,68 @@ mod metadata_tests {
         assert_eq!(after.dependency_counts, before.dependency_counts);
         assert_eq!(after.dependency_identity, before.dependency_identity);
         assert_eq!(after.topology_identity, before.topology_identity);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod reader_tests {
+    use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
+    use crate::app::contracts::{ReadinessSessionReader, ReadinessSessionResolution, ToolDiagnosticsReader, SessionToolEcosystemDiagnosticsInput};
+    use crate::session::snapshot::BudgetUsageAppSnapshot;
+    use crate::mcp::diagnostics::McpRuntimeDiagnosticsInput;
+    use crate::task::snapshot::ToolDiagnosticsSnapshot;
+
+    #[derive(Default)]
+    struct SessionReader { calls: AtomicUsize, fail: AtomicBool }
+    #[async_trait::async_trait]
+    impl ReadinessSessionReader for SessionReader {
+        async fn resolve_readiness_session(&self, _: Option<&str>) -> anyhow::Result<ReadinessSessionResolution> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            anyhow::ensure!(!self.fail.load(Ordering::SeqCst), "fixture.session_reader_failed");
+            Ok(ReadinessSessionResolution { session: None, workspace_id: "default".into(), session_found: None })
+        }
+    }
+
+    struct ToolReader { calls: AtomicUsize, fail: AtomicBool, answer: ToolDiagnosticsSnapshot }
+    #[async_trait::async_trait]
+    impl ToolDiagnosticsReader for ToolReader {
+        async fn read_session_budget_usage(&self, _: &str) -> anyhow::Result<BudgetUsageAppSnapshot> { anyhow::bail!("unexpected budget reader") }
+        async fn inspect_tool_diagnostics(&self) -> anyhow::Result<ToolDiagnosticsSnapshot> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            anyhow::ensure!(!self.fail.load(Ordering::SeqCst), "fixture.tool_reader_failed");
+            Ok(self.answer.clone())
+        }
+        async fn inspect_tool_diagnostics_with_mcp_evidence(&self, _: McpRuntimeDiagnosticsInput) -> anyhow::Result<ToolDiagnosticsSnapshot> { anyhow::bail!("unexpected MCP reader") }
+        async fn inspect_session_tool_ecosystem_diagnostics(&self, _: McpRuntimeDiagnosticsInput) -> anyhow::Result<SessionToolEcosystemDiagnosticsInput> { anyhow::bail!("unexpected ecosystem reader") }
+    }
+
+    #[tokio::test]
+    async fn readiness_session_reader_delegates_once_and_preserves_errors() -> anyhow::Result<()> {
+        let app = crate::RuntimeTestBuilder::sqlite().build_app().await?;
+        let reader = Arc::new(SessionReader::default());
+        let service = app.architecture().services.readiness.with_session_reader_for_test(reader.clone());
+        let snapshot = service.get_readiness(crate::ReadinessRequest::default()).await?;
+        assert_eq!(reader.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(snapshot.side_effects, "none");
+        assert!(snapshot.checks.iter().any(|check| check.check_id == "provider.capabilities"));
+        reader.fail.store(true, Ordering::SeqCst);
+        assert_eq!(service.get_readiness(crate::ReadinessRequest::default()).await.unwrap_err().to_string(), "fixture.session_reader_failed");
+        assert_eq!(reader.calls.load(Ordering::SeqCst), 2);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn diagnostics_tool_reader_delegates_once_and_preserves_payload_and_errors() -> anyhow::Result<()> {
+        let app = crate::RuntimeTestBuilder::sqlite().build_app().await?;
+        let answer = app.diagnostics().inspect_tool_diagnostics().await?;
+        let reader = Arc::new(ToolReader { calls: AtomicUsize::new(0), fail: AtomicBool::new(false), answer: answer.clone() });
+        let service = app.architecture().services.diagnostics.with_tool_reader_for_test(reader.clone());
+        assert_eq!(service.inspect_tool_diagnostics().await?, answer);
+        assert_eq!(reader.calls.load(Ordering::SeqCst), 1);
+        reader.fail.store(true, Ordering::SeqCst);
+        assert_eq!(service.inspect_tool_diagnostics().await.unwrap_err().to_string(), "fixture.tool_reader_failed");
+        assert_eq!(reader.calls.load(Ordering::SeqCst), 2);
         Ok(())
     }
 }
