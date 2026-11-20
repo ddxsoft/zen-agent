@@ -1,0 +1,196 @@
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `\\?\E:\taiyi-soft\zen-agent\target\v024-m1\win10-x64-rust1991\default\debug\incremental\zen_agent_app-2lmp0sjpschco\s-hoc9a8pg5d-1i28l99-working`
+
+warning: field `extension_reader` is never read
+  --> crates\zen-agent-app\src\app\services\diagnostics.rs:44:9
+   |
+37 | pub(crate) struct DiagnosticsServiceDeps {
+   |                   ---------------------- field in this struct
+...
+44 |     pub extension_reader: Arc<dyn ExtensionDiagnosticsReader>,
+   |         ^^^^^^^^^^^^^^^^
+   |
+   = note: `DiagnosticsServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `sandbox_process_bridge` is never read
+   --> crates\zen-agent-app\src\app\services\extensions.rs:300:9
+    |
+270 | pub(crate) struct ExtensionServiceDeps {
+    |                   -------------------- field in this struct
+...
+300 |     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
+    |         ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `ExtensionServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+   --> crates\zen-agent-app\src\app\services\model_loop_context.rs:132:14
+    |
+132 | pub async fn run_bounded_frontier(
+    |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `workspace_root` and `session_tool_budget_limit` are never read
+  --> crates\zen-agent-app\src\app\services\readiness.rs:41:9
+   |
+29 | pub(crate) struct ReadinessServiceDeps {
+   |                   -------------------- fields in this struct
+...
+41 |     pub workspace_root: PathBuf,
+   |         ^^^^^^^^^^^^^^
+42 |     pub session_tool_budget_limit: PersonalBudgetLimit,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `ReadinessServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: field `skill_attachment_policy_source` is never read
+   --> crates\zen-agent-app\src\session\service.rs:182:5
+    |
+179 | pub struct SessionAppService<'a, C: ?Sized> {
+    |            ----------------- field in this struct
+...
+182 |     skill_attachment_policy_source: &'a SkillAttachmentPolicySource,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variant `StoreFault` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\breaker.rs:15:5
+   |
+ 9 | pub enum SemanticBreakerObservation {
+   |          -------------------------- variant in this enum
+...
+15 |     StoreFault,
+   |     ^^^^^^^^^^
+   |
+   = note: `SemanticBreakerObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: field `route` is never read
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\preflight.rs:20:9
+   |
+18 | pub struct PreparedSemanticRequest {
+   |            ----------------------- field in this struct
+19 |     pub request: ChatCompletionRequest,
+20 |     pub route: ModelRouteDescriptor,
+   |         ^^^^^
+   |
+   = note: `PreparedSemanticRequest` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+  --> crates\zen-agent-app\src\session\workflow\submit_prompt.rs:59:14
+   |
+59 | pub async fn run_bounded_frontier(
+   |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: `zen-agent-app` (lib test) generated 9 warnings
+    Finished `test` profile [unoptimized] target(s) in 2.11s
+     Running unittests src\lib.rs (target/v024-m1/win10-x64-rust1991/default\debug\deps\zen_agent_app-a9a14e6e35320818.exe)
+
+running 8 tests
+test stewardship::workflow::schedules::tests::parser_and_runtime_share_timezone_calculation ... ok
+test stewardship::workflow::schedules::tests::parser_extracts_daily_weekly_monthly_and_cron_baselines ... ok
+test stewardship::workflow::schedules::tests::parser_marks_ambiguous_schedule_for_clarification ... ok
+test stewardship::workflow::schedules::tests::parser_rejects_explicit_invalid_timezone_and_sixth_cron_field ... ok
+test stewardship::workflow::schedules::tests::recurrence_daily_next_due_is_strictly_after_now ... ok
+test stewardship::workflow::schedules::tests::recurrence_weekly_monthly_and_simple_cron_compute_next_due ... ok
+test stewardship::workflow::schedules::tests::schedule_preview_builder_projects_next_run_without_side_effects ... ok
+test stewardship::workflow::schedules::tests::schedule_preview_builder_reports_paused_gate_without_firing_trigger ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 391 filtered out; finished in 0.00s
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `\\?\E:\taiyi-soft\zen-agent\target\v024-m1\win10-x64-rust1991\default\debug\incremental\zen_agent_app-2lmp0sjpschco\s-hoc9a8pg5d-1i28l99-working`
+
+warning: field `extension_reader` is never read
+  --> crates\zen-agent-app\src\app\services\diagnostics.rs:44:9
+   |
+37 | pub(crate) struct DiagnosticsServiceDeps {
+   |                   ---------------------- field in this struct
+...
+44 |     pub extension_reader: Arc<dyn ExtensionDiagnosticsReader>,
+   |         ^^^^^^^^^^^^^^^^
+   |
+   = note: `DiagnosticsServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `sandbox_process_bridge` is never read
+   --> crates\zen-agent-app\src\app\services\extensions.rs:300:9
+    |
+270 | pub(crate) struct ExtensionServiceDeps {
+    |                   -------------------- field in this struct
+...
+300 |     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
+    |         ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `ExtensionServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+   --> crates\zen-agent-app\src\app\services\model_loop_context.rs:132:14
+    |
+132 | pub async fn run_bounded_frontier(
+    |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `workspace_root` and `session_tool_budget_limit` are never read
+  --> crates\zen-agent-app\src\app\services\readiness.rs:41:9
+   |
+29 | pub(crate) struct ReadinessServiceDeps {
+   |                   -------------------- fields in this struct
+...
+41 |     pub workspace_root: PathBuf,
+   |         ^^^^^^^^^^^^^^
+42 |     pub session_tool_budget_limit: PersonalBudgetLimit,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `ReadinessServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: field `skill_attachment_policy_source` is never read
+   --> crates\zen-agent-app\src\session\service.rs:182:5
+    |
+179 | pub struct SessionAppService<'a, C: ?Sized> {
+    |            ----------------- field in this struct
+...
+182 |     skill_attachment_policy_source: &'a SkillAttachmentPolicySource,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variant `StoreFault` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\breaker.rs:15:5
+   |
+ 9 | pub enum SemanticBreakerObservation {
+   |          -------------------------- variant in this enum
+...
+15 |     StoreFault,
+   |     ^^^^^^^^^^
+   |
+   = note: `SemanticBreakerObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: field `route` is never read
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\preflight.rs:20:9
+   |
+18 | pub struct PreparedSemanticRequest {
+   |            ----------------------- field in this struct
+19 |     pub request: ChatCompletionRequest,
+20 |     pub route: ModelRouteDescriptor,
+   |         ^^^^^
+   |
+   = note: `PreparedSemanticRequest` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+  --> crates\zen-agent-app\src\session\workflow\submit_prompt.rs:59:14
+   |
+59 | pub async fn run_bounded_frontier(
+   |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: `zen-agent-app` (lib test) generated 9 warnings
+    Finished `test` profile [unoptimized] target(s) in 2.16s
+     Running unittests src\lib.rs (target/v024-m1/win10-x64-rust1991/default\debug\deps\zen_agent_app-a9a14e6e35320818.exe)
+
+running 10 tests
+test scheduler::recurrence::tests::ambiguous_local_time_uses_earlier_utc_occurrence_once ... ok
+test scheduler::recurrence::tests::asia_shanghai_daily_uses_local_wall_clock ... ok
+test scheduler::recurrence::tests::cron_dst_candidates_use_the_common_local_time_resolver ... ok
+test scheduler::recurrence::tests::cron_lists_ranges_steps_and_names_compute_in_timezone ... ok
+test scheduler::recurrence::tests::cron_validation_rejects_non_five_field_and_extensions ... ok
+test scheduler::recurrence::tests::invalid_timezone_and_fixed_offset_are_deterministic ... ok
+test scheduler::recurrence::tests::missed_run_policies_share_one_bounded_scan ... ok
+test scheduler::recurrence::tests::monthly_missing_day_skips_month_instead_of_clamping ... ok
+test scheduler::recurrence::tests::nonexistent_local_time_moves_to_first_valid_instant ... ok
+test scheduler::recurrence::tests::weekly_uses_local_weekday_and_wall_clock ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 389 filtered out; finished in 0.46s
+

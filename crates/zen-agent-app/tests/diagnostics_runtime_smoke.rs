@@ -923,7 +923,7 @@ async fn memory_quality_rollup_from_synthetic_events_is_workspace_owned() -> Res
 
     let quality = service
         .memory()
-        .inspect_memory_quality_for_test(&started.workspace_id)
+        .inspect_memory_quality(&started.workspace_id)
         .await?;
 
     assert_eq!(quality.workspace_id, started.workspace_id);
@@ -949,7 +949,7 @@ async fn memory_quality_rollup_failure_returns_degraded_snapshot() -> Result<()>
 
     let quality = service
         .memory()
-        .inspect_memory_quality_for_test(&started.workspace_id)
+        .inspect_memory_quality(&started.workspace_id)
         .await?;
 
     assert_eq!(quality.workspace_id, started.workspace_id);
@@ -1017,184 +1017,6 @@ fn m3_diagnostics_sources_do_not_introduce_non_goal_recall_or_policy_tuning() {
     ] {
         assert!(!sources.contains(forbidden), "forbidden={forbidden}");
     }
-}
-
-#[test]
-fn hybrid_recall_gate_requires_policy_candidate_ready_and_triage() -> Result<()> {
-    let candidate_ready = zen_agent_app::memory_quality_snapshot_for_readiness_test(
-        60, 100, 0.20, 0.25, 0.20, 0.20, 1,
-    )?;
-    let insufficient = zen_agent_app::memory_quality_snapshot_for_readiness_test(
-        49, 100, 0.20, 0.25, 0.20, 0.20, 1,
-    )?;
-    let observe = zen_agent_app::memory_quality_snapshot_for_readiness_test(
-        60, 100, 0.20, 0.25, 0.05, 0.05, 1,
-    )?;
-    let triage = zen_agent_app::HybridRecallTriageEvidenceInput {
-        workspace_id: "default".to_owned(),
-        readiness_snapshot_ref: Some("memory-quality:default:epoch".to_owned()),
-        enabled_at_unix_secs: 1,
-        enabled_by: "operator:test".to_owned(),
-        rollback_contact: "ops@example.test".to_owned(),
-        note: Some("candidate checked".to_owned()),
-    };
-
-    let disabled = zen_agent_app::build_hybrid_recall_gate_decision_for_test(
-        zen_agent_app::HybridRecallGateInput {
-            policy: zen_agent_domain::ContextBudgetPolicy::legacy_default(),
-            memory_quality: candidate_ready.clone(),
-            triage_evidence: Some(triage.clone()),
-            privacy_allowed: true,
-            vector_index_available: true,
-        },
-    );
-    assert!(!disabled.allowed);
-    assert_eq!(disabled.readiness_state, "candidate_ready");
-    assert_eq!(disabled.policy_state, "disabled");
-    assert_eq!(
-        disabled.degraded_reason.expect("reason").as_str(),
-        "vector_policy_disabled"
-    );
-
-    let mut enabled_policy = zen_agent_domain::ContextBudgetPolicy::legacy_default();
-    enabled_policy.hybrid_recall_enabled = true;
-    let insufficient_decision = zen_agent_app::build_hybrid_recall_gate_decision_for_test(
-        zen_agent_app::HybridRecallGateInput {
-            policy: enabled_policy.clone(),
-            memory_quality: insufficient,
-            triage_evidence: Some(triage.clone()),
-            privacy_allowed: true,
-            vector_index_available: true,
-        },
-    );
-    assert!(!insufficient_decision.allowed);
-    assert_eq!(insufficient_decision.readiness_state, "insufficient");
-    assert_eq!(
-        insufficient_decision
-            .degraded_reason
-            .expect("reason")
-            .as_str(),
-        "vector_readiness_not_met"
-    );
-
-    let observe_decision = zen_agent_app::build_hybrid_recall_gate_decision_for_test(
-        zen_agent_app::HybridRecallGateInput {
-            policy: enabled_policy.clone(),
-            memory_quality: observe,
-            triage_evidence: Some(triage.clone()),
-            privacy_allowed: true,
-            vector_index_available: true,
-        },
-    );
-    assert!(!observe_decision.allowed);
-    assert_eq!(observe_decision.readiness_state, "observe");
-    assert_eq!(
-        observe_decision.degraded_reason.expect("reason").as_str(),
-        "vector_readiness_not_met"
-    );
-
-    let missing_triage = zen_agent_app::build_hybrid_recall_gate_decision_for_test(
-        zen_agent_app::HybridRecallGateInput {
-            policy: enabled_policy.clone(),
-            memory_quality: candidate_ready.clone(),
-            triage_evidence: None,
-            privacy_allowed: true,
-            vector_index_available: true,
-        },
-    );
-    assert!(!missing_triage.allowed);
-    assert_eq!(
-        missing_triage.degraded_reason.expect("reason").as_str(),
-        "vector_triage_missing"
-    );
-
-    let allowed = zen_agent_app::build_hybrid_recall_gate_decision_for_test(
-        zen_agent_app::HybridRecallGateInput {
-            policy: enabled_policy,
-            memory_quality: candidate_ready,
-            triage_evidence: Some(triage),
-            privacy_allowed: true,
-            vector_index_available: true,
-        },
-    );
-    assert!(allowed.allowed);
-    assert_eq!(allowed.policy_state, "enabled");
-    assert_eq!(allowed.readiness_state, "candidate_ready");
-    assert_eq!(
-        allowed.evidence_ref.as_deref(),
-        Some("memory-quality:default:epoch")
-    );
-    assert!(allowed.degraded_reason.is_none());
-
-    let rendered = serde_json::to_string(&allowed)?;
-    assert!(!rendered.contains("raw prompt"));
-    assert!(!rendered.contains("raw memory"));
-    assert!(!rendered.contains("sk-live-secret"));
-    Ok(())
-}
-
-#[test]
-fn embedding_privacy_boundary_denies_uncommitted_and_secret_remote_queries() -> Result<()> {
-    let committed = zen_agent_app::evaluate_memory_embedding_content_privacy_for_test(
-        zen_agent_app::MemoryEmbeddingContentPrivacyInput {
-            source_kind: zen_agent_app::MemoryEmbeddingContentSourceKind::CommittedMemory,
-            content: "committed sanitized memory".to_owned(),
-        },
-    );
-    assert!(committed.allowed);
-    assert_eq!(committed.diagnostics.source_state, "committed_memory");
-
-    for source_kind in [
-        zen_agent_app::MemoryEmbeddingContentSourceKind::RawPrompt,
-        zen_agent_app::MemoryEmbeddingContentSourceKind::SessionReplay,
-        zen_agent_app::MemoryEmbeddingContentSourceKind::ToolOutput,
-        zen_agent_app::MemoryEmbeddingContentSourceKind::DepositionCandidate,
-    ] {
-        let denied = zen_agent_app::evaluate_memory_embedding_content_privacy_for_test(
-            zen_agent_app::MemoryEmbeddingContentPrivacyInput {
-                source_kind,
-                content: "raw prompt token=raw-secret".to_owned(),
-            },
-        );
-        assert!(!denied.allowed);
-        assert_eq!(
-            denied.degraded_reason.expect("reason").as_str(),
-            "vector_privacy_denied"
-        );
-        assert!(!serde_json::to_string(&denied)?.contains("raw-secret"));
-    }
-
-    let policy = zen_agent_domain::ContextBudgetPolicy::legacy_default();
-    let remote_disabled = zen_agent_app::evaluate_embedding_query_privacy_for_test(
-        zen_agent_app::EmbeddingQueryPrivacyInput {
-            query_text: "explain release plan".to_owned(),
-            remote: true,
-            policy: policy.clone(),
-            provider_boundary_ref: Some("provider.embedding.local-test".to_owned()),
-        },
-    );
-    assert!(!remote_disabled.allowed);
-    assert_eq!(
-        remote_disabled.degraded_reason.expect("reason").as_str(),
-        "vector_privacy_denied"
-    );
-
-    let mut remote_policy = policy;
-    remote_policy.remote_embedding_enabled = true;
-    let secret = zen_agent_app::evaluate_embedding_query_privacy_for_test(
-        zen_agent_app::EmbeddingQueryPrivacyInput {
-            query_text: "use token=raw-secret in embedding".to_owned(),
-            remote: true,
-            policy: remote_policy,
-            provider_boundary_ref: Some("provider.embedding.remote-test".to_owned()),
-        },
-    );
-    assert!(!secret.allowed);
-    let rendered = serde_json::to_string(&secret)?;
-    assert!(!rendered.contains("raw-secret"));
-    assert!(!rendered.contains("token="));
-    assert!(rendered.contains("redacted"));
-    Ok(())
 }
 
 #[test]

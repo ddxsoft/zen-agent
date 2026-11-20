@@ -118,30 +118,6 @@ pub(crate) trait ScheduledAutomationHandoff:
 
 pub use crate::stewardship::snapshot::ParsedScheduleIntent;
 
-pub fn parse_schedule_intent_text_for_test(
-    source_text: &str,
-    now: OffsetDateTime,
-) -> Result<ParsedScheduleIntent> {
-    Ok(parse_schedule_intent_text(source_text, now))
-}
-
-pub fn compute_next_due_after_for_test(
-    recurrence: &ScheduleIntentRecurrence,
-    after: OffsetDateTime,
-) -> Result<OffsetDateTime> {
-    compute_next_due_after(recurrence, after)
-}
-
-pub fn build_schedule_run_preview_for_test(
-    intent: &ScheduleIntent,
-    trigger: Option<&WatchTrigger>,
-    now: OffsetDateTime,
-    missed_run_policy: ScheduleMissedRunPolicy,
-    retry_policy: ScheduleRetryPolicy,
-) -> Result<ScheduleRunPreview> {
-    build_schedule_run_preview(intent, trigger, now, missed_run_policy, retry_policy)
-}
-
 pub(crate) async fn preview_schedule_snapshot(
     store: &(impl StewardshipStorePort + ?Sized),
     request: PreviewScheduleRequest,
@@ -1059,5 +1035,219 @@ fn infer_action_summary(source_text: &str) -> String {
         "scheduled action".to_owned()
     } else {
         trimmed.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use time::macros::datetime;
+    use zen_agent_domain::{ScheduleIntentTargetAction, SchedulerGateReason, StewardshipGoalId};
+
+    #[test]
+    fn parser_extracts_daily_weekly_monthly_and_cron_baselines() -> Result<()> {
+        let now = datetime!(2026-05-17 00:00 UTC);
+
+        let daily =
+            parse_schedule_intent_text("daily at 09:00 Asia/Shanghai draft project report", now);
+        assert_eq!(daily.recurrence_summary, "DAILY 09:00");
+        assert_eq!(daily.timezone, "Asia/Shanghai");
+        assert_eq!(daily.state, "PENDING_REVIEW");
+
+        let weekly = parse_schedule_intent_text("weekly friday at 17:30 UTC audit repository", now);
+        assert_eq!(weekly.recurrence_summary, "WEEKLY 5 17:30");
+
+        let monthly =
+            parse_schedule_intent_text("monthly day 1 at 09:00 +08:00 summarize goals", now);
+        assert_eq!(monthly.recurrence_summary, "MONTHLY 1 09:00");
+
+        let cron = parse_schedule_intent_text("cron 0 9 * * 1 UTC draft weekly report", now);
+        assert_eq!(cron.recurrence_summary, "CRON 0 9 * * 1");
+        assert_eq!(cron.timezone, "UTC");
+        Ok(())
+    }
+
+    #[test]
+    fn parser_marks_ambiguous_schedule_for_clarification() {
+        let parsed = parse_schedule_intent_text(
+            "remind me tomorrow sometime",
+            datetime!(2026-05-17 00:00 UTC),
+        );
+
+        assert!(parsed.ambiguous_reason.contains("ambiguous"));
+        assert_eq!(parsed.state, "CLARIFICATION_NEEDED");
+    }
+
+    #[test]
+    fn recurrence_daily_next_due_is_strictly_after_now() -> Result<()> {
+        let now = datetime!(2026-05-17 09:00 UTC);
+        let next =
+            compute_next_due_after(&ScheduleIntentRecurrence::Daily { hour: 9, minute: 0 }, now)?;
+        assert_eq!(next, datetime!(2026-05-18 09:00 UTC));
+        Ok(())
+    }
+
+    #[test]
+    fn recurrence_weekly_monthly_and_simple_cron_compute_next_due() -> Result<()> {
+        let now = datetime!(2026-05-17 10:00 UTC);
+        let weekly = compute_next_due_after(
+            &ScheduleIntentRecurrence::Weekly {
+                weekday: 5,
+                hour: 17,
+                minute: 30,
+            },
+            now,
+        )?;
+        assert_eq!(weekly, datetime!(2026-05-22 17:30 UTC));
+
+        let monthly = compute_next_due_after(
+            &ScheduleIntentRecurrence::Monthly {
+                day_of_month: 1,
+                hour: 9,
+                minute: 0,
+            },
+            now,
+        )?;
+        assert_eq!(monthly, datetime!(2026-06-01 09:00 UTC));
+
+        let cron = compute_next_due_after(
+            &ScheduleIntentRecurrence::Cron {
+                expression: "0 9 * * 1".to_owned(),
+            },
+            now,
+        )?;
+        assert_eq!(cron, datetime!(2026-05-18 09:00 UTC));
+
+        let stepped = compute_next_due_after(
+            &ScheduleIntentRecurrence::Cron {
+                expression: "*/5 9 * * 1".to_owned(),
+            },
+            now,
+        )?;
+        assert_eq!(stepped, datetime!(2026-05-18 09:00 UTC));
+        Ok(())
+    }
+
+    #[test]
+    fn schedule_preview_builder_projects_next_run_without_side_effects() -> Result<()> {
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let intent = ScheduleIntent::new(
+            ScheduleIntentId(Uuid::from_u128(1)),
+            "workspace-1",
+            Some(StewardshipGoalId(Uuid::from_u128(2))),
+            "",
+            "daily status report",
+            ScheduleIntentRecurrence::Daily { hour: 9, minute: 0 },
+            "UTC",
+            now + Duration::hours(1),
+            ScheduleIntentTargetAction::DraftReport,
+            Some("channel.email.primary".to_owned()),
+            vec!["native.echo".to_owned()],
+            AutonomyLevel::DraftOnly,
+            "daily at 09:00 UTC status report",
+            "ALLOW",
+            now,
+        );
+
+        let preview = build_schedule_run_preview(
+            &intent,
+            None,
+            now,
+            ScheduleMissedRunPolicy::RunLatestOnly,
+            ScheduleRetryPolicy::DegradeAfterLimit,
+        )?;
+
+        assert_eq!(preview.workspace_id, "workspace-1");
+        assert_eq!(preview.reason_code, ScheduleRunReasonCode::PreviewReady);
+        assert_eq!(preview.side_effects, "none");
+        assert_eq!(
+            preview.missed_run_outcome,
+            "action=NONE scanned_count=0 truncated=false"
+        );
+        assert_eq!(preview.retry_posture, "no retry scheduled in preview");
+        assert!(preview.next_due_at > now);
+        assert_eq!(preview.upcoming_due_at.len(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn schedule_preview_builder_reports_paused_gate_without_firing_trigger() -> Result<()> {
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let goal_id = StewardshipGoalId(Uuid::from_u128(2));
+        let intent_id = ScheduleIntentId(Uuid::from_u128(1));
+        let intent = ScheduleIntent::new(
+            intent_id.clone(),
+            "workspace-1",
+            Some(goal_id.clone()),
+            "",
+            "daily status report",
+            ScheduleIntentRecurrence::Daily { hour: 9, minute: 0 },
+            "UTC",
+            now + Duration::hours(1),
+            ScheduleIntentTargetAction::DraftReport,
+            None,
+            vec![],
+            AutonomyLevel::DraftOnly,
+            "daily at 09:00 UTC status report",
+            "ALLOW",
+            now,
+        );
+        let mut trigger = WatchTrigger::recurring_time_due(
+            Uuid::from_u128(3),
+            goal_id,
+            zen_agent_domain::FollowUpTaskId(Uuid::from_u128(4)),
+            intent_id,
+            ScheduleIntentRecurrence::Daily { hour: 9, minute: 0 },
+            "UTC",
+            now + Duration::hours(1),
+            now,
+        );
+        trigger.mark_gate_delayed(
+            SchedulerGatePolicy::Paused,
+            SchedulerGateReason::UserDisabled,
+            "operator paused schedule",
+            now,
+        );
+
+        let preview = build_schedule_run_preview(
+            &intent,
+            Some(&trigger),
+            now,
+            ScheduleMissedRunPolicy::RequireOperatorReview,
+            ScheduleRetryPolicy::NoRetry,
+        )?;
+
+        assert_eq!(preview.scheduler_gate_policy, SchedulerGatePolicy::Paused);
+        assert_eq!(
+            preview.scheduler_gate_reason,
+            Some(SchedulerGateReason::UserDisabled)
+        );
+        assert_eq!(preview.blocked_reason, "operator paused schedule");
+        assert_eq!(preview.side_effects, "none");
+        assert_eq!(trigger.run_count, 0);
+        assert!(trigger.last_fired_at.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn parser_and_runtime_share_timezone_calculation() -> Result<()> {
+        let now = datetime!(2026-07-15 00:30 UTC);
+        let parsed = parse_schedule_intent_text("daily at 09:00 Asia/Shanghai draft report", now);
+        let runtime = RecurrenceCalculator.next_after(&parsed.recurrence, &parsed.timezone, now)?;
+        assert_eq!(parsed.next_due_at, runtime.scheduled_at);
+        Ok(())
+    }
+
+    #[test]
+    fn parser_rejects_explicit_invalid_timezone_and_sixth_cron_field() {
+        let now = datetime!(2026-07-15 00:00 UTC);
+        let invalid_timezone =
+            parse_schedule_intent_text("daily at 09:00 Mars/Olympus draft report", now);
+        assert_eq!(invalid_timezone.state, "CLARIFICATION_NEEDED");
+        assert!(invalid_timezone.review_note.contains("unsupported"));
+
+        let sixth_field = parse_schedule_intent_text("cron 0 0 9 * * MON", now);
+        assert_eq!(sixth_field.state, "CLARIFICATION_NEEDED");
+        assert!(sixth_field.review_note.contains("five fields"));
     }
 }

@@ -1,0 +1,104 @@
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `\\?\E:\taiyi-soft\zen-agent\target\v024-m1\win10-x64-rust1991\default\debug\incremental\zen_agent_app-2lmp0sjpschco\s-hoc949q5gj-1m01qfr-working`
+
+warning: field `extension_reader` is never read
+  --> crates\zen-agent-app\src\app\services\diagnostics.rs:44:9
+   |
+37 | pub(crate) struct DiagnosticsServiceDeps {
+   |                   ---------------------- field in this struct
+...
+44 |     pub extension_reader: Arc<dyn ExtensionDiagnosticsReader>,
+   |         ^^^^^^^^^^^^^^^^
+   |
+   = note: `DiagnosticsServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `sandbox_process_bridge` is never read
+   --> crates\zen-agent-app\src\app\services\extensions.rs:300:9
+    |
+270 | pub(crate) struct ExtensionServiceDeps {
+    |                   -------------------- field in this struct
+...
+300 |     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
+    |         ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `ExtensionServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+   --> crates\zen-agent-app\src\app\services\model_loop_context.rs:132:14
+    |
+132 | pub async fn run_bounded_frontier(
+    |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `workspace_root` and `session_tool_budget_limit` are never read
+  --> crates\zen-agent-app\src\app\services\readiness.rs:41:9
+   |
+29 | pub(crate) struct ReadinessServiceDeps {
+   |                   -------------------- fields in this struct
+...
+41 |     pub workspace_root: PathBuf,
+   |         ^^^^^^^^^^^^^^
+42 |     pub session_tool_budget_limit: PersonalBudgetLimit,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `ReadinessServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: field `skill_attachment_policy_source` is never read
+   --> crates\zen-agent-app\src\session\service.rs:182:5
+    |
+179 | pub struct SessionAppService<'a, C: ?Sized> {
+    |            ----------------- field in this struct
+...
+182 |     skill_attachment_policy_source: &'a SkillAttachmentPolicySource,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variant `StoreFault` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\breaker.rs:15:5
+   |
+ 9 | pub enum SemanticBreakerObservation {
+   |          -------------------------- variant in this enum
+...
+15 |     StoreFault,
+   |     ^^^^^^^^^^
+   |
+   = note: `SemanticBreakerObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: field `route` is never read
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\preflight.rs:20:9
+   |
+18 | pub struct PreparedSemanticRequest {
+   |            ----------------------- field in this struct
+19 |     pub request: ChatCompletionRequest,
+20 |     pub route: ModelRouteDescriptor,
+   |         ^^^^^
+   |
+   = note: `PreparedSemanticRequest` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+  --> crates\zen-agent-app\src\session\workflow\submit_prompt.rs:59:14
+   |
+59 | pub async fn run_bounded_frontier(
+   |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: `zen-agent-app` (lib test) generated 9 warnings
+    Finished `test` profile [unoptimized] target(s) in 22.19s
+     Running unittests src\lib.rs (target/v024-m1/win10-x64-rust1991/default\debug\deps\zen_agent_app-a9a14e6e35320818.exe)
+
+running 1 test
+test memory::privacy::tests::embedding_privacy_boundary_denies_uncommitted_and_secret_remote_queries ... FAILED
+
+failures:
+
+---- memory::privacy::tests::embedding_privacy_boundary_denies_uncommitted_and_secret_remote_queries stdout ----
+
+thread 'memory::privacy::tests::embedding_privacy_boundary_denies_uncommitted_and_secret_remote_queries' (15596) panicked at crates\zen-agent-app\src\memory\privacy.rs:184:13:
+assertion failed: !denied.allowed
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    memory::privacy::tests::embedding_privacy_boundary_denies_uncommitted_and_secret_remote_queries
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 398 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p zen-agent-app --lib`

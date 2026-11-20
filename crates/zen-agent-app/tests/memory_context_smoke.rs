@@ -436,7 +436,7 @@ async fn importance_proposal_skips_duplicate_pending_learning_intent() -> Result
     assert!(skipped.is_none());
     assert!(service
         .memory()
-        .list_latest_memory_importance_for_test(&started.workspace_id, 10)
+        .list_latest_memory_importance(&started.workspace_id, 10)
         .await?
         .is_empty());
     Ok(())
@@ -1058,7 +1058,7 @@ async fn on_demand_recall_uses_existing_store_and_returns_bounded_citations() ->
 
     let projection = service
         .memory()
-        .recall_memory_on_demand_for_test(on_demand_recall_input("concise plans"))
+        .recall_memory_on_demand(on_demand_recall_input("concise plans"))
         .await?;
     let serialized = serde_json::to_string(&projection)?;
 
@@ -1132,7 +1132,7 @@ async fn importance_boost_reranks_only_admitted_recall_results() -> Result<()> {
 
     let projection = service
         .memory()
-        .recall_memory_on_demand_for_test(MemoryOnDemandRecallInput {
+        .recall_memory_on_demand(MemoryOnDemandRecallInput {
             workspace_id: started.workspace_id,
             session_id: None,
             query_text: "alpha".to_owned(),
@@ -1385,7 +1385,7 @@ async fn on_demand_recall_zero_match_is_skipped_not_error() -> Result<()> {
 
     let projection = service
         .memory()
-        .recall_memory_on_demand_for_test(on_demand_recall_input("missing recall value"))
+        .recall_memory_on_demand(on_demand_recall_input("missing recall value"))
         .await?;
 
     assert_eq!(projection.state, "skipped");
@@ -1406,7 +1406,7 @@ async fn on_demand_recall_validation_failure_explains_contract_without_echoing_i
         input.scopes = vec![scope.to_owned()];
         let projection = service
             .memory()
-            .recall_memory_on_demand_for_test(input)
+            .recall_memory_on_demand(input)
             .await?;
         assert_eq!(projection.state, "degraded");
         assert_eq!(projection.reason, "validation_failed");
@@ -1444,7 +1444,7 @@ async fn on_demand_recall_store_failure_is_degraded_not_raw_error() -> Result<()
 
     let projection = service
         .memory()
-        .recall_memory_on_demand_for_test(on_demand_recall_input("concise plans"))
+        .recall_memory_on_demand(on_demand_recall_input("concise plans"))
         .await?;
     let serialized = serde_json::to_string(&projection)?;
 

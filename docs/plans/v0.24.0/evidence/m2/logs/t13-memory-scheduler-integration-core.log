@@ -1,0 +1,1259 @@
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `\\?\E:\taiyi-soft\zen-agent\target\v024-m1\win10-x64-rust1991\default\debug\incremental\zen_agent_app-1st4zy3me3lpd\s-hochp9k8g1-15vwm4l-working`
+
+warning: field `extension_reader` is never read
+  --> crates\zen-agent-app\src\app\services\diagnostics.rs:44:9
+   |
+37 | pub(crate) struct DiagnosticsServiceDeps {
+   |                   ---------------------- field in this struct
+...
+44 |     pub extension_reader: Arc<dyn ExtensionDiagnosticsReader>,
+   |         ^^^^^^^^^^^^^^^^
+   |
+   = note: `DiagnosticsServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `sandbox_process_bridge` is never read
+   --> crates\zen-agent-app\src\app\services\extensions.rs:300:9
+    |
+270 | pub(crate) struct ExtensionServiceDeps {
+    |                   -------------------- field in this struct
+...
+300 |     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
+    |         ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `ExtensionServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+   --> crates\zen-agent-app\src\app\services\model_loop_context.rs:132:14
+    |
+132 | pub async fn run_bounded_frontier(
+    |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `workspace_root` and `session_tool_budget_limit` are never read
+  --> crates\zen-agent-app\src\app\services\readiness.rs:41:9
+   |
+29 | pub(crate) struct ReadinessServiceDeps {
+   |                   -------------------- fields in this struct
+...
+41 |     pub workspace_root: PathBuf,
+   |         ^^^^^^^^^^^^^^
+42 |     pub session_tool_budget_limit: PersonalBudgetLimit,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `ReadinessServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `bridge_guard_state_to_llm_breaker` is never used
+  --> crates\zen-agent-app\src\session\reduction\guard.rs:93:8
+   |
+93 | pub fn bridge_guard_state_to_llm_breaker(
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `NoopContextReductionOrchestrator` is never constructed
+   --> crates\zen-agent-app\src\session\reduction\orchestrator.rs:121:19
+    |
+121 | pub(crate) struct NoopContextReductionOrchestrator;
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `skill_attachment_policy_source` is never read
+   --> crates\zen-agent-app\src\session\service.rs:182:5
+    |
+179 | pub struct SessionAppService<'a, C: ?Sized> {
+    |            ----------------- field in this struct
+...
+182 |     skill_attachment_policy_source: &'a SkillAttachmentPolicySource,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variants `Conflict` and `Rejected` are never constructed
+  --> crates\zen-agent-app\src\session\workflow\frontier_store_breaker.rs:11:5
+   |
+ 9 | pub enum FrontierStoreObservation {
+   |          ------------------------ variants in this enum
+10 |     Success,
+11 |     Conflict,
+   |     ^^^^^^^^
+12 |     Rejected,
+   |     ^^^^^^^^
+   |
+   = note: `FrontierStoreObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: method `as_str` is never used
+  --> crates\zen-agent-app\src\session\workflow\llm_compaction_breaker.rs:18:12
+   |
+17 | impl LlmCompactionAttemptDisposition {
+   | ------------------------------------ method in this implementation
+18 |     pub fn as_str(self) -> &'static str {
+   |            ^^^^^^
+
+warning: function `run_planned_llm_compaction_attempt` is never used
+   --> crates\zen-agent-app\src\session\workflow\llm_compaction_breaker.rs:147:8
+    |
+147 | pub fn run_planned_llm_compaction_attempt<T>(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ReplayAtomicGroupKey` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:10:12
+   |
+10 | pub struct ReplayAtomicGroupKey(pub String);
+   |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ReplayFrameSeed` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:13:12
+   |
+13 | pub struct ReplayFrameSeed {
+   |            ^^^^^^^^^^^^^^^
+
+warning: struct `ReplayFrameBuildResult` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:23:12
+   |
+23 | pub struct ReplayFrameBuildResult {
+   |            ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `WorkingFrame` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:52:8
+   |
+52 | struct WorkingFrame {
+   |        ^^^^^^^^^^^^
+
+warning: function `build_replay_frames` is never used
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:57:8
+   |
+57 | pub fn build_replay_frames(seeds: Vec<ReplayFrameSeed>) -> Result<ReplayFrameBuildResult> {
+   |        ^^^^^^^^^^^^^^^^^^^
+
+warning: function `validate_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:161:4
+    |
+161 | fn validate_seed(seed: &ReplayFrameSeed) -> Result<()> {
+    |    ^^^^^^^^^^^^^
+
+warning: function `frame_from_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:225:4
+    |
+225 | fn frame_from_seed(seed: ReplayFrameSeed) -> ReplayFrame {
+    |    ^^^^^^^^^^^^^^^
+
+warning: function `merge_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:236:4
+    |
+236 | fn merge_seed(working: &mut WorkingFrame, seed: ReplayFrameSeed) -> Result<()> {
+    |    ^^^^^^^^^^
+
+warning: function `merge_durable_ranges` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:271:4
+    |
+271 | fn merge_durable_ranges(
+    |    ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `merge_invocation_spans` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:290:4
+    |
+290 | fn merge_invocation_spans(
+    |    ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `protection_for` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:309:4
+    |
+309 | fn protection_for(kind: ReplayFrameKind, coverage: ReplayFrameCoverage) -> ReplayProtection {
+    |    ^^^^^^^^^^^^^^
+
+warning: variants `PolicyDenied`, `DuplicateCandidate`, and `StoreFault` are never constructed
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\breaker.rs:12:5
+   |
+ 9 | pub enum SemanticBreakerObservation {
+   |          -------------------------- variants in this enum
+...
+12 |     PolicyDenied,
+   |     ^^^^^^^^^^^^
+13 |     DuplicateCandidate,
+   |     ^^^^^^^^^^^^^^^^^^
+14 |     NoMeasurableBenefit,
+15 |     StoreFault,
+   |     ^^^^^^^^^^
+   |
+   = note: `SemanticBreakerObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: fields `route` and `estimated_input_units` are never read
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\preflight.rs:20:9
+   |
+18 | pub struct PreparedSemanticRequest {
+   |            ----------------------- fields in this struct
+19 |     pub request: ChatCompletionRequest,
+20 |     pub route: ModelRouteDescriptor,
+   |         ^^^^^
+...
+24 |     pub estimated_input_units: u32,
+   |         ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `PreparedSemanticRequest` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+  --> crates\zen-agent-app\src\session\workflow\submit_prompt.rs:59:14
+   |
+59 | pub async fn run_bounded_frontier(
+   |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `compute_next_due_after` is never used
+   --> crates\zen-agent-app\src\stewardship\workflow\schedules.rs:776:15
+    |
+776 | pub(crate) fn compute_next_due_after(
+    |               ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `zen-agent-app` (lib) generated 26 warnings
+    Finished `test` profile [unoptimized] target(s) in 50.94s
+     Running tests\memory_context_smoke.rs (target/v024-m1/win10-x64-rust1991/default\debug\deps\memory_context_smoke-f42b3d159bf4666d.exe)
+
+running 1 test
+test on_demand_recall_uses_existing_store_and_returns_bounded_citations ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out; finished in 0.60s
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `\\?\E:\taiyi-soft\zen-agent\target\v024-m1\win10-x64-rust1991\default\debug\incremental\zen_agent_app-1st4zy3me3lpd\s-hochp9k8g1-15vwm4l-working`
+
+warning: field `extension_reader` is never read
+  --> crates\zen-agent-app\src\app\services\diagnostics.rs:44:9
+   |
+37 | pub(crate) struct DiagnosticsServiceDeps {
+   |                   ---------------------- field in this struct
+...
+44 |     pub extension_reader: Arc<dyn ExtensionDiagnosticsReader>,
+   |         ^^^^^^^^^^^^^^^^
+   |
+   = note: `DiagnosticsServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `sandbox_process_bridge` is never read
+   --> crates\zen-agent-app\src\app\services\extensions.rs:300:9
+    |
+270 | pub(crate) struct ExtensionServiceDeps {
+    |                   -------------------- field in this struct
+...
+300 |     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
+    |         ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `ExtensionServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+   --> crates\zen-agent-app\src\app\services\model_loop_context.rs:132:14
+    |
+132 | pub async fn run_bounded_frontier(
+    |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `workspace_root` and `session_tool_budget_limit` are never read
+  --> crates\zen-agent-app\src\app\services\readiness.rs:41:9
+   |
+29 | pub(crate) struct ReadinessServiceDeps {
+   |                   -------------------- fields in this struct
+...
+41 |     pub workspace_root: PathBuf,
+   |         ^^^^^^^^^^^^^^
+42 |     pub session_tool_budget_limit: PersonalBudgetLimit,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `ReadinessServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `bridge_guard_state_to_llm_breaker` is never used
+  --> crates\zen-agent-app\src\session\reduction\guard.rs:93:8
+   |
+93 | pub fn bridge_guard_state_to_llm_breaker(
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `NoopContextReductionOrchestrator` is never constructed
+   --> crates\zen-agent-app\src\session\reduction\orchestrator.rs:121:19
+    |
+121 | pub(crate) struct NoopContextReductionOrchestrator;
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `skill_attachment_policy_source` is never read
+   --> crates\zen-agent-app\src\session\service.rs:182:5
+    |
+179 | pub struct SessionAppService<'a, C: ?Sized> {
+    |            ----------------- field in this struct
+...
+182 |     skill_attachment_policy_source: &'a SkillAttachmentPolicySource,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variants `Conflict` and `Rejected` are never constructed
+  --> crates\zen-agent-app\src\session\workflow\frontier_store_breaker.rs:11:5
+   |
+ 9 | pub enum FrontierStoreObservation {
+   |          ------------------------ variants in this enum
+10 |     Success,
+11 |     Conflict,
+   |     ^^^^^^^^
+12 |     Rejected,
+   |     ^^^^^^^^
+   |
+   = note: `FrontierStoreObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: method `as_str` is never used
+  --> crates\zen-agent-app\src\session\workflow\llm_compaction_breaker.rs:18:12
+   |
+17 | impl LlmCompactionAttemptDisposition {
+   | ------------------------------------ method in this implementation
+18 |     pub fn as_str(self) -> &'static str {
+   |            ^^^^^^
+
+warning: function `run_planned_llm_compaction_attempt` is never used
+   --> crates\zen-agent-app\src\session\workflow\llm_compaction_breaker.rs:147:8
+    |
+147 | pub fn run_planned_llm_compaction_attempt<T>(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ReplayAtomicGroupKey` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:10:12
+   |
+10 | pub struct ReplayAtomicGroupKey(pub String);
+   |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ReplayFrameSeed` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:13:12
+   |
+13 | pub struct ReplayFrameSeed {
+   |            ^^^^^^^^^^^^^^^
+
+warning: struct `ReplayFrameBuildResult` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:23:12
+   |
+23 | pub struct ReplayFrameBuildResult {
+   |            ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `WorkingFrame` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:52:8
+   |
+52 | struct WorkingFrame {
+   |        ^^^^^^^^^^^^
+
+warning: function `build_replay_frames` is never used
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:57:8
+   |
+57 | pub fn build_replay_frames(seeds: Vec<ReplayFrameSeed>) -> Result<ReplayFrameBuildResult> {
+   |        ^^^^^^^^^^^^^^^^^^^
+
+warning: function `validate_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:161:4
+    |
+161 | fn validate_seed(seed: &ReplayFrameSeed) -> Result<()> {
+    |    ^^^^^^^^^^^^^
+
+warning: function `frame_from_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:225:4
+    |
+225 | fn frame_from_seed(seed: ReplayFrameSeed) -> ReplayFrame {
+    |    ^^^^^^^^^^^^^^^
+
+warning: function `merge_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:236:4
+    |
+236 | fn merge_seed(working: &mut WorkingFrame, seed: ReplayFrameSeed) -> Result<()> {
+    |    ^^^^^^^^^^
+
+warning: function `merge_durable_ranges` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:271:4
+    |
+271 | fn merge_durable_ranges(
+    |    ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `merge_invocation_spans` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:290:4
+    |
+290 | fn merge_invocation_spans(
+    |    ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `protection_for` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:309:4
+    |
+309 | fn protection_for(kind: ReplayFrameKind, coverage: ReplayFrameCoverage) -> ReplayProtection {
+    |    ^^^^^^^^^^^^^^
+
+warning: variants `PolicyDenied`, `DuplicateCandidate`, and `StoreFault` are never constructed
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\breaker.rs:12:5
+   |
+ 9 | pub enum SemanticBreakerObservation {
+   |          -------------------------- variants in this enum
+...
+12 |     PolicyDenied,
+   |     ^^^^^^^^^^^^
+13 |     DuplicateCandidate,
+   |     ^^^^^^^^^^^^^^^^^^
+14 |     NoMeasurableBenefit,
+15 |     StoreFault,
+   |     ^^^^^^^^^^
+   |
+   = note: `SemanticBreakerObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: fields `route` and `estimated_input_units` are never read
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\preflight.rs:20:9
+   |
+18 | pub struct PreparedSemanticRequest {
+   |            ----------------------- fields in this struct
+19 |     pub request: ChatCompletionRequest,
+20 |     pub route: ModelRouteDescriptor,
+   |         ^^^^^
+...
+24 |     pub estimated_input_units: u32,
+   |         ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `PreparedSemanticRequest` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+  --> crates\zen-agent-app\src\session\workflow\submit_prompt.rs:59:14
+   |
+59 | pub async fn run_bounded_frontier(
+   |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `compute_next_due_after` is never used
+   --> crates\zen-agent-app\src\stewardship\workflow\schedules.rs:776:15
+    |
+776 | pub(crate) fn compute_next_due_after(
+    |               ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `zen-agent-app` (lib) generated 26 warnings
+    Finished `test` profile [unoptimized] target(s) in 2.52s
+     Running tests\memory_context_smoke.rs (target/v024-m1/win10-x64-rust1991/default\debug\deps\memory_context_smoke-f42b3d159bf4666d.exe)
+
+running 1 test
+test importance_proposal_skips_duplicate_pending_learning_intent ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out; finished in 0.63s
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `\\?\E:\taiyi-soft\zen-agent\target\v024-m1\win10-x64-rust1991\default\debug\incremental\zen_agent_app-1st4zy3me3lpd\s-hochp9k8g1-15vwm4l-working`
+
+warning: field `extension_reader` is never read
+  --> crates\zen-agent-app\src\app\services\diagnostics.rs:44:9
+   |
+37 | pub(crate) struct DiagnosticsServiceDeps {
+   |                   ---------------------- field in this struct
+...
+44 |     pub extension_reader: Arc<dyn ExtensionDiagnosticsReader>,
+   |         ^^^^^^^^^^^^^^^^
+   |
+   = note: `DiagnosticsServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `sandbox_process_bridge` is never read
+   --> crates\zen-agent-app\src\app\services\extensions.rs:300:9
+    |
+270 | pub(crate) struct ExtensionServiceDeps {
+    |                   -------------------- field in this struct
+...
+300 |     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
+    |         ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `ExtensionServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+   --> crates\zen-agent-app\src\app\services\model_loop_context.rs:132:14
+    |
+132 | pub async fn run_bounded_frontier(
+    |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `workspace_root` and `session_tool_budget_limit` are never read
+  --> crates\zen-agent-app\src\app\services\readiness.rs:41:9
+   |
+29 | pub(crate) struct ReadinessServiceDeps {
+   |                   -------------------- fields in this struct
+...
+41 |     pub workspace_root: PathBuf,
+   |         ^^^^^^^^^^^^^^
+42 |     pub session_tool_budget_limit: PersonalBudgetLimit,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `ReadinessServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `bridge_guard_state_to_llm_breaker` is never used
+  --> crates\zen-agent-app\src\session\reduction\guard.rs:93:8
+   |
+93 | pub fn bridge_guard_state_to_llm_breaker(
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `NoopContextReductionOrchestrator` is never constructed
+   --> crates\zen-agent-app\src\session\reduction\orchestrator.rs:121:19
+    |
+121 | pub(crate) struct NoopContextReductionOrchestrator;
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `skill_attachment_policy_source` is never read
+   --> crates\zen-agent-app\src\session\service.rs:182:5
+    |
+179 | pub struct SessionAppService<'a, C: ?Sized> {
+    |            ----------------- field in this struct
+...
+182 |     skill_attachment_policy_source: &'a SkillAttachmentPolicySource,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variants `Conflict` and `Rejected` are never constructed
+  --> crates\zen-agent-app\src\session\workflow\frontier_store_breaker.rs:11:5
+   |
+ 9 | pub enum FrontierStoreObservation {
+   |          ------------------------ variants in this enum
+10 |     Success,
+11 |     Conflict,
+   |     ^^^^^^^^
+12 |     Rejected,
+   |     ^^^^^^^^
+   |
+   = note: `FrontierStoreObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: method `as_str` is never used
+  --> crates\zen-agent-app\src\session\workflow\llm_compaction_breaker.rs:18:12
+   |
+17 | impl LlmCompactionAttemptDisposition {
+   | ------------------------------------ method in this implementation
+18 |     pub fn as_str(self) -> &'static str {
+   |            ^^^^^^
+
+warning: function `run_planned_llm_compaction_attempt` is never used
+   --> crates\zen-agent-app\src\session\workflow\llm_compaction_breaker.rs:147:8
+    |
+147 | pub fn run_planned_llm_compaction_attempt<T>(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ReplayAtomicGroupKey` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:10:12
+   |
+10 | pub struct ReplayAtomicGroupKey(pub String);
+   |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ReplayFrameSeed` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:13:12
+   |
+13 | pub struct ReplayFrameSeed {
+   |            ^^^^^^^^^^^^^^^
+
+warning: struct `ReplayFrameBuildResult` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:23:12
+   |
+23 | pub struct ReplayFrameBuildResult {
+   |            ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `WorkingFrame` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:52:8
+   |
+52 | struct WorkingFrame {
+   |        ^^^^^^^^^^^^
+
+warning: function `build_replay_frames` is never used
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:57:8
+   |
+57 | pub fn build_replay_frames(seeds: Vec<ReplayFrameSeed>) -> Result<ReplayFrameBuildResult> {
+   |        ^^^^^^^^^^^^^^^^^^^
+
+warning: function `validate_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:161:4
+    |
+161 | fn validate_seed(seed: &ReplayFrameSeed) -> Result<()> {
+    |    ^^^^^^^^^^^^^
+
+warning: function `frame_from_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:225:4
+    |
+225 | fn frame_from_seed(seed: ReplayFrameSeed) -> ReplayFrame {
+    |    ^^^^^^^^^^^^^^^
+
+warning: function `merge_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:236:4
+    |
+236 | fn merge_seed(working: &mut WorkingFrame, seed: ReplayFrameSeed) -> Result<()> {
+    |    ^^^^^^^^^^
+
+warning: function `merge_durable_ranges` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:271:4
+    |
+271 | fn merge_durable_ranges(
+    |    ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `merge_invocation_spans` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:290:4
+    |
+290 | fn merge_invocation_spans(
+    |    ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `protection_for` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:309:4
+    |
+309 | fn protection_for(kind: ReplayFrameKind, coverage: ReplayFrameCoverage) -> ReplayProtection {
+    |    ^^^^^^^^^^^^^^
+
+warning: variants `PolicyDenied`, `DuplicateCandidate`, and `StoreFault` are never constructed
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\breaker.rs:12:5
+   |
+ 9 | pub enum SemanticBreakerObservation {
+   |          -------------------------- variants in this enum
+...
+12 |     PolicyDenied,
+   |     ^^^^^^^^^^^^
+13 |     DuplicateCandidate,
+   |     ^^^^^^^^^^^^^^^^^^
+14 |     NoMeasurableBenefit,
+15 |     StoreFault,
+   |     ^^^^^^^^^^
+   |
+   = note: `SemanticBreakerObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: fields `route` and `estimated_input_units` are never read
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\preflight.rs:20:9
+   |
+18 | pub struct PreparedSemanticRequest {
+   |            ----------------------- fields in this struct
+19 |     pub request: ChatCompletionRequest,
+20 |     pub route: ModelRouteDescriptor,
+   |         ^^^^^
+...
+24 |     pub estimated_input_units: u32,
+   |         ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `PreparedSemanticRequest` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+  --> crates\zen-agent-app\src\session\workflow\submit_prompt.rs:59:14
+   |
+59 | pub async fn run_bounded_frontier(
+   |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `compute_next_due_after` is never used
+   --> crates\zen-agent-app\src\stewardship\workflow\schedules.rs:776:15
+    |
+776 | pub(crate) fn compute_next_due_after(
+    |               ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `zen-agent-app` (lib) generated 26 warnings
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+    Finished `test` profile [unoptimized] target(s) in 6.11s
+     Running tests\tool_registry_runtime_smoke.rs (target/v024-m1/win10-x64-rust1991/default\debug\deps\tool_registry_runtime_smoke-24b1a5b185eb9bd6.exe)
+
+running 1 test
+test on_demand_recall_uses_service_owned_importance_breakdown ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 35 filtered out; finished in 0.61s
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `\\?\E:\taiyi-soft\zen-agent\target\v024-m1\win10-x64-rust1991\default\debug\incremental\zen_agent_app-1st4zy3me3lpd\s-hochp9k8g1-15vwm4l-working`
+
+warning: field `extension_reader` is never read
+  --> crates\zen-agent-app\src\app\services\diagnostics.rs:44:9
+   |
+37 | pub(crate) struct DiagnosticsServiceDeps {
+   |                   ---------------------- field in this struct
+...
+44 |     pub extension_reader: Arc<dyn ExtensionDiagnosticsReader>,
+   |         ^^^^^^^^^^^^^^^^
+   |
+   = note: `DiagnosticsServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `sandbox_process_bridge` is never read
+   --> crates\zen-agent-app\src\app\services\extensions.rs:300:9
+    |
+270 | pub(crate) struct ExtensionServiceDeps {
+    |                   -------------------- field in this struct
+...
+300 |     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
+    |         ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `ExtensionServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+   --> crates\zen-agent-app\src\app\services\model_loop_context.rs:132:14
+    |
+132 | pub async fn run_bounded_frontier(
+    |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `workspace_root` and `session_tool_budget_limit` are never read
+  --> crates\zen-agent-app\src\app\services\readiness.rs:41:9
+   |
+29 | pub(crate) struct ReadinessServiceDeps {
+   |                   -------------------- fields in this struct
+...
+41 |     pub workspace_root: PathBuf,
+   |         ^^^^^^^^^^^^^^
+42 |     pub session_tool_budget_limit: PersonalBudgetLimit,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `ReadinessServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `bridge_guard_state_to_llm_breaker` is never used
+  --> crates\zen-agent-app\src\session\reduction\guard.rs:93:8
+   |
+93 | pub fn bridge_guard_state_to_llm_breaker(
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `NoopContextReductionOrchestrator` is never constructed
+   --> crates\zen-agent-app\src\session\reduction\orchestrator.rs:121:19
+    |
+121 | pub(crate) struct NoopContextReductionOrchestrator;
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `skill_attachment_policy_source` is never read
+   --> crates\zen-agent-app\src\session\service.rs:182:5
+    |
+179 | pub struct SessionAppService<'a, C: ?Sized> {
+    |            ----------------- field in this struct
+...
+182 |     skill_attachment_policy_source: &'a SkillAttachmentPolicySource,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variants `Conflict` and `Rejected` are never constructed
+  --> crates\zen-agent-app\src\session\workflow\frontier_store_breaker.rs:11:5
+   |
+ 9 | pub enum FrontierStoreObservation {
+   |          ------------------------ variants in this enum
+10 |     Success,
+11 |     Conflict,
+   |     ^^^^^^^^
+12 |     Rejected,
+   |     ^^^^^^^^
+   |
+   = note: `FrontierStoreObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: method `as_str` is never used
+  --> crates\zen-agent-app\src\session\workflow\llm_compaction_breaker.rs:18:12
+   |
+17 | impl LlmCompactionAttemptDisposition {
+   | ------------------------------------ method in this implementation
+18 |     pub fn as_str(self) -> &'static str {
+   |            ^^^^^^
+
+warning: function `run_planned_llm_compaction_attempt` is never used
+   --> crates\zen-agent-app\src\session\workflow\llm_compaction_breaker.rs:147:8
+    |
+147 | pub fn run_planned_llm_compaction_attempt<T>(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ReplayAtomicGroupKey` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:10:12
+   |
+10 | pub struct ReplayAtomicGroupKey(pub String);
+   |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ReplayFrameSeed` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:13:12
+   |
+13 | pub struct ReplayFrameSeed {
+   |            ^^^^^^^^^^^^^^^
+
+warning: struct `ReplayFrameBuildResult` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:23:12
+   |
+23 | pub struct ReplayFrameBuildResult {
+   |            ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `WorkingFrame` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:52:8
+   |
+52 | struct WorkingFrame {
+   |        ^^^^^^^^^^^^
+
+warning: function `build_replay_frames` is never used
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:57:8
+   |
+57 | pub fn build_replay_frames(seeds: Vec<ReplayFrameSeed>) -> Result<ReplayFrameBuildResult> {
+   |        ^^^^^^^^^^^^^^^^^^^
+
+warning: function `validate_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:161:4
+    |
+161 | fn validate_seed(seed: &ReplayFrameSeed) -> Result<()> {
+    |    ^^^^^^^^^^^^^
+
+warning: function `frame_from_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:225:4
+    |
+225 | fn frame_from_seed(seed: ReplayFrameSeed) -> ReplayFrame {
+    |    ^^^^^^^^^^^^^^^
+
+warning: function `merge_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:236:4
+    |
+236 | fn merge_seed(working: &mut WorkingFrame, seed: ReplayFrameSeed) -> Result<()> {
+    |    ^^^^^^^^^^
+
+warning: function `merge_durable_ranges` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:271:4
+    |
+271 | fn merge_durable_ranges(
+    |    ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `merge_invocation_spans` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:290:4
+    |
+290 | fn merge_invocation_spans(
+    |    ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `protection_for` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:309:4
+    |
+309 | fn protection_for(kind: ReplayFrameKind, coverage: ReplayFrameCoverage) -> ReplayProtection {
+    |    ^^^^^^^^^^^^^^
+
+warning: variants `PolicyDenied`, `DuplicateCandidate`, and `StoreFault` are never constructed
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\breaker.rs:12:5
+   |
+ 9 | pub enum SemanticBreakerObservation {
+   |          -------------------------- variants in this enum
+...
+12 |     PolicyDenied,
+   |     ^^^^^^^^^^^^
+13 |     DuplicateCandidate,
+   |     ^^^^^^^^^^^^^^^^^^
+14 |     NoMeasurableBenefit,
+15 |     StoreFault,
+   |     ^^^^^^^^^^
+   |
+   = note: `SemanticBreakerObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: fields `route` and `estimated_input_units` are never read
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\preflight.rs:20:9
+   |
+18 | pub struct PreparedSemanticRequest {
+   |            ----------------------- fields in this struct
+19 |     pub request: ChatCompletionRequest,
+20 |     pub route: ModelRouteDescriptor,
+   |         ^^^^^
+...
+24 |     pub estimated_input_units: u32,
+   |         ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `PreparedSemanticRequest` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+  --> crates\zen-agent-app\src\session\workflow\submit_prompt.rs:59:14
+   |
+59 | pub async fn run_bounded_frontier(
+   |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `compute_next_due_after` is never used
+   --> crates\zen-agent-app\src\stewardship\workflow\schedules.rs:776:15
+    |
+776 | pub(crate) fn compute_next_due_after(
+    |               ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `zen-agent-app` (lib) generated 26 warnings
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+    Finished `test` profile [unoptimized] target(s) in 5.93s
+     Running tests\v0223_semantic_memory.rs (target/v024-m1/win10-x64-rust1991/default\debug\deps\v0223_semantic_memory-6eacbba515214304.exe)
+
+running 1 test
+test product_on_demand_preserves_caller_limit_with_semantic_backend ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 1.55s
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `\\?\E:\taiyi-soft\zen-agent\target\v024-m1\win10-x64-rust1991\default\debug\incremental\zen_agent_app-1st4zy3me3lpd\s-hochp9k8g1-15vwm4l-working`
+
+warning: field `extension_reader` is never read
+  --> crates\zen-agent-app\src\app\services\diagnostics.rs:44:9
+   |
+37 | pub(crate) struct DiagnosticsServiceDeps {
+   |                   ---------------------- field in this struct
+...
+44 |     pub extension_reader: Arc<dyn ExtensionDiagnosticsReader>,
+   |         ^^^^^^^^^^^^^^^^
+   |
+   = note: `DiagnosticsServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `sandbox_process_bridge` is never read
+   --> crates\zen-agent-app\src\app\services\extensions.rs:300:9
+    |
+270 | pub(crate) struct ExtensionServiceDeps {
+    |                   -------------------- field in this struct
+...
+300 |     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
+    |         ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `ExtensionServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+   --> crates\zen-agent-app\src\app\services\model_loop_context.rs:132:14
+    |
+132 | pub async fn run_bounded_frontier(
+    |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `workspace_root` and `session_tool_budget_limit` are never read
+  --> crates\zen-agent-app\src\app\services\readiness.rs:41:9
+   |
+29 | pub(crate) struct ReadinessServiceDeps {
+   |                   -------------------- fields in this struct
+...
+41 |     pub workspace_root: PathBuf,
+   |         ^^^^^^^^^^^^^^
+42 |     pub session_tool_budget_limit: PersonalBudgetLimit,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `ReadinessServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `bridge_guard_state_to_llm_breaker` is never used
+  --> crates\zen-agent-app\src\session\reduction\guard.rs:93:8
+   |
+93 | pub fn bridge_guard_state_to_llm_breaker(
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `NoopContextReductionOrchestrator` is never constructed
+   --> crates\zen-agent-app\src\session\reduction\orchestrator.rs:121:19
+    |
+121 | pub(crate) struct NoopContextReductionOrchestrator;
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `skill_attachment_policy_source` is never read
+   --> crates\zen-agent-app\src\session\service.rs:182:5
+    |
+179 | pub struct SessionAppService<'a, C: ?Sized> {
+    |            ----------------- field in this struct
+...
+182 |     skill_attachment_policy_source: &'a SkillAttachmentPolicySource,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variants `Conflict` and `Rejected` are never constructed
+  --> crates\zen-agent-app\src\session\workflow\frontier_store_breaker.rs:11:5
+   |
+ 9 | pub enum FrontierStoreObservation {
+   |          ------------------------ variants in this enum
+10 |     Success,
+11 |     Conflict,
+   |     ^^^^^^^^
+12 |     Rejected,
+   |     ^^^^^^^^
+   |
+   = note: `FrontierStoreObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: method `as_str` is never used
+  --> crates\zen-agent-app\src\session\workflow\llm_compaction_breaker.rs:18:12
+   |
+17 | impl LlmCompactionAttemptDisposition {
+   | ------------------------------------ method in this implementation
+18 |     pub fn as_str(self) -> &'static str {
+   |            ^^^^^^
+
+warning: function `run_planned_llm_compaction_attempt` is never used
+   --> crates\zen-agent-app\src\session\workflow\llm_compaction_breaker.rs:147:8
+    |
+147 | pub fn run_planned_llm_compaction_attempt<T>(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ReplayAtomicGroupKey` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:10:12
+   |
+10 | pub struct ReplayAtomicGroupKey(pub String);
+   |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ReplayFrameSeed` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:13:12
+   |
+13 | pub struct ReplayFrameSeed {
+   |            ^^^^^^^^^^^^^^^
+
+warning: struct `ReplayFrameBuildResult` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:23:12
+   |
+23 | pub struct ReplayFrameBuildResult {
+   |            ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `WorkingFrame` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:52:8
+   |
+52 | struct WorkingFrame {
+   |        ^^^^^^^^^^^^
+
+warning: function `build_replay_frames` is never used
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:57:8
+   |
+57 | pub fn build_replay_frames(seeds: Vec<ReplayFrameSeed>) -> Result<ReplayFrameBuildResult> {
+   |        ^^^^^^^^^^^^^^^^^^^
+
+warning: function `validate_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:161:4
+    |
+161 | fn validate_seed(seed: &ReplayFrameSeed) -> Result<()> {
+    |    ^^^^^^^^^^^^^
+
+warning: function `frame_from_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:225:4
+    |
+225 | fn frame_from_seed(seed: ReplayFrameSeed) -> ReplayFrame {
+    |    ^^^^^^^^^^^^^^^
+
+warning: function `merge_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:236:4
+    |
+236 | fn merge_seed(working: &mut WorkingFrame, seed: ReplayFrameSeed) -> Result<()> {
+    |    ^^^^^^^^^^
+
+warning: function `merge_durable_ranges` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:271:4
+    |
+271 | fn merge_durable_ranges(
+    |    ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `merge_invocation_spans` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:290:4
+    |
+290 | fn merge_invocation_spans(
+    |    ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `protection_for` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:309:4
+    |
+309 | fn protection_for(kind: ReplayFrameKind, coverage: ReplayFrameCoverage) -> ReplayProtection {
+    |    ^^^^^^^^^^^^^^
+
+warning: variants `PolicyDenied`, `DuplicateCandidate`, and `StoreFault` are never constructed
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\breaker.rs:12:5
+   |
+ 9 | pub enum SemanticBreakerObservation {
+   |          -------------------------- variants in this enum
+...
+12 |     PolicyDenied,
+   |     ^^^^^^^^^^^^
+13 |     DuplicateCandidate,
+   |     ^^^^^^^^^^^^^^^^^^
+14 |     NoMeasurableBenefit,
+15 |     StoreFault,
+   |     ^^^^^^^^^^
+   |
+   = note: `SemanticBreakerObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: fields `route` and `estimated_input_units` are never read
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\preflight.rs:20:9
+   |
+18 | pub struct PreparedSemanticRequest {
+   |            ----------------------- fields in this struct
+19 |     pub request: ChatCompletionRequest,
+20 |     pub route: ModelRouteDescriptor,
+   |         ^^^^^
+...
+24 |     pub estimated_input_units: u32,
+   |         ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `PreparedSemanticRequest` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+  --> crates\zen-agent-app\src\session\workflow\submit_prompt.rs:59:14
+   |
+59 | pub async fn run_bounded_frontier(
+   |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `compute_next_due_after` is never used
+   --> crates\zen-agent-app\src\stewardship\workflow\schedules.rs:776:15
+    |
+776 | pub(crate) fn compute_next_due_after(
+    |               ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `zen-agent-app` (lib) generated 26 warnings
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+    Finished `test` profile [unoptimized] target(s) in 9.64s
+     Running tests\diagnostics_runtime_smoke.rs (target/v024-m1/win10-x64-rust1991/default\debug\deps\diagnostics_runtime_smoke-747308c5f5984a54.exe)
+
+running 1 test
+test hybrid_recall_planner_preserves_fts_when_gate_denied_and_combines_when_allowed ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 151 filtered out; finished in 0.00s
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `\\?\E:\taiyi-soft\zen-agent\target\v024-m1\win10-x64-rust1991\default\debug\incremental\zen_agent_app-1st4zy3me3lpd\s-hochp9k8g1-15vwm4l-working`
+
+warning: field `extension_reader` is never read
+  --> crates\zen-agent-app\src\app\services\diagnostics.rs:44:9
+   |
+37 | pub(crate) struct DiagnosticsServiceDeps {
+   |                   ---------------------- field in this struct
+...
+44 |     pub extension_reader: Arc<dyn ExtensionDiagnosticsReader>,
+   |         ^^^^^^^^^^^^^^^^
+   |
+   = note: `DiagnosticsServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `sandbox_process_bridge` is never read
+   --> crates\zen-agent-app\src\app\services\extensions.rs:300:9
+    |
+270 | pub(crate) struct ExtensionServiceDeps {
+    |                   -------------------- field in this struct
+...
+300 |     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
+    |         ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `ExtensionServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+   --> crates\zen-agent-app\src\app\services\model_loop_context.rs:132:14
+    |
+132 | pub async fn run_bounded_frontier(
+    |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `workspace_root` and `session_tool_budget_limit` are never read
+  --> crates\zen-agent-app\src\app\services\readiness.rs:41:9
+   |
+29 | pub(crate) struct ReadinessServiceDeps {
+   |                   -------------------- fields in this struct
+...
+41 |     pub workspace_root: PathBuf,
+   |         ^^^^^^^^^^^^^^
+42 |     pub session_tool_budget_limit: PersonalBudgetLimit,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `ReadinessServiceDeps` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `bridge_guard_state_to_llm_breaker` is never used
+  --> crates\zen-agent-app\src\session\reduction\guard.rs:93:8
+   |
+93 | pub fn bridge_guard_state_to_llm_breaker(
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `NoopContextReductionOrchestrator` is never constructed
+   --> crates\zen-agent-app\src\session\reduction\orchestrator.rs:121:19
+    |
+121 | pub(crate) struct NoopContextReductionOrchestrator;
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `skill_attachment_policy_source` is never read
+   --> crates\zen-agent-app\src\session\service.rs:182:5
+    |
+179 | pub struct SessionAppService<'a, C: ?Sized> {
+    |            ----------------- field in this struct
+...
+182 |     skill_attachment_policy_source: &'a SkillAttachmentPolicySource,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variants `Conflict` and `Rejected` are never constructed
+  --> crates\zen-agent-app\src\session\workflow\frontier_store_breaker.rs:11:5
+   |
+ 9 | pub enum FrontierStoreObservation {
+   |          ------------------------ variants in this enum
+10 |     Success,
+11 |     Conflict,
+   |     ^^^^^^^^
+12 |     Rejected,
+   |     ^^^^^^^^
+   |
+   = note: `FrontierStoreObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: method `as_str` is never used
+  --> crates\zen-agent-app\src\session\workflow\llm_compaction_breaker.rs:18:12
+   |
+17 | impl LlmCompactionAttemptDisposition {
+   | ------------------------------------ method in this implementation
+18 |     pub fn as_str(self) -> &'static str {
+   |            ^^^^^^
+
+warning: function `run_planned_llm_compaction_attempt` is never used
+   --> crates\zen-agent-app\src\session\workflow\llm_compaction_breaker.rs:147:8
+    |
+147 | pub fn run_planned_llm_compaction_attempt<T>(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ReplayAtomicGroupKey` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:10:12
+   |
+10 | pub struct ReplayAtomicGroupKey(pub String);
+   |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ReplayFrameSeed` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:13:12
+   |
+13 | pub struct ReplayFrameSeed {
+   |            ^^^^^^^^^^^^^^^
+
+warning: struct `ReplayFrameBuildResult` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:23:12
+   |
+23 | pub struct ReplayFrameBuildResult {
+   |            ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `WorkingFrame` is never constructed
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:52:8
+   |
+52 | struct WorkingFrame {
+   |        ^^^^^^^^^^^^
+
+warning: function `build_replay_frames` is never used
+  --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:57:8
+   |
+57 | pub fn build_replay_frames(seeds: Vec<ReplayFrameSeed>) -> Result<ReplayFrameBuildResult> {
+   |        ^^^^^^^^^^^^^^^^^^^
+
+warning: function `validate_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:161:4
+    |
+161 | fn validate_seed(seed: &ReplayFrameSeed) -> Result<()> {
+    |    ^^^^^^^^^^^^^
+
+warning: function `frame_from_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:225:4
+    |
+225 | fn frame_from_seed(seed: ReplayFrameSeed) -> ReplayFrame {
+    |    ^^^^^^^^^^^^^^^
+
+warning: function `merge_seed` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:236:4
+    |
+236 | fn merge_seed(working: &mut WorkingFrame, seed: ReplayFrameSeed) -> Result<()> {
+    |    ^^^^^^^^^^
+
+warning: function `merge_durable_ranges` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:271:4
+    |
+271 | fn merge_durable_ranges(
+    |    ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `merge_invocation_spans` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:290:4
+    |
+290 | fn merge_invocation_spans(
+    |    ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `protection_for` is never used
+   --> crates\zen-agent-app\src\session\workflow\replay_frames.rs:309:4
+    |
+309 | fn protection_for(kind: ReplayFrameKind, coverage: ReplayFrameCoverage) -> ReplayProtection {
+    |    ^^^^^^^^^^^^^^
+
+warning: variants `PolicyDenied`, `DuplicateCandidate`, and `StoreFault` are never constructed
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\breaker.rs:12:5
+   |
+ 9 | pub enum SemanticBreakerObservation {
+   |          -------------------------- variants in this enum
+...
+12 |     PolicyDenied,
+   |     ^^^^^^^^^^^^
+13 |     DuplicateCandidate,
+   |     ^^^^^^^^^^^^^^^^^^
+14 |     NoMeasurableBenefit,
+15 |     StoreFault,
+   |     ^^^^^^^^^^
+   |
+   = note: `SemanticBreakerObservation` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: fields `route` and `estimated_input_units` are never read
+  --> crates\zen-agent-app\src\session\workflow\semantic_fold\preflight.rs:20:9
+   |
+18 | pub struct PreparedSemanticRequest {
+   |            ----------------------- fields in this struct
+19 |     pub request: ChatCompletionRequest,
+20 |     pub route: ModelRouteDescriptor,
+   |         ^^^^^
+...
+24 |     pub estimated_input_units: u32,
+   |         ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `PreparedSemanticRequest` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: function `run_bounded_frontier` is never used
+  --> crates\zen-agent-app\src\session\workflow\submit_prompt.rs:59:14
+   |
+59 | pub async fn run_bounded_frontier(
+   |              ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `compute_next_due_after` is never used
+   --> crates\zen-agent-app\src\stewardship\workflow\schedules.rs:776:15
+    |
+776 | pub(crate) fn compute_next_due_after(
+    |               ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `zen-agent-app` (lib) generated 26 warnings
+   Compiling zen-agent-app v0.20.0-alpha.1 (E:\taiyi-soft\zen-agent\crates\zen-agent-app)
+    Finished `test` profile [unoptimized] target(s) in 5.48s
+     Running tests\follow_up_scheduler_smoke.rs (target/v024-m1/win10-x64-rust1991/default\debug\deps\follow_up_scheduler_smoke-38f03f27496be953.exe)
+
+running 1 test
+test activation_recalculates_a_stale_due_with_the_shared_calculator ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 32 filtered out; finished in 0.70s
+

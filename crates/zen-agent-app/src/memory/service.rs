@@ -116,25 +116,11 @@ impl<'a> MemoryAppService<'a> {
         self.service.recall_memory_on_demand(input).await
     }
 
-    pub async fn recall_memory_on_demand_for_test(
-        &self,
-        input: MemoryOnDemandRecallInput,
-    ) -> Result<MemoryOnDemandRecallProjection> {
-        self.recall_memory_on_demand(input).await
-    }
-
     pub async fn inspect_memory_quality(
         &self,
         workspace_id: &str,
     ) -> Result<MemoryQualitySnapshot> {
         self.service.inspect_memory_quality(workspace_id).await
-    }
-
-    pub async fn inspect_memory_quality_for_test(
-        &self,
-        workspace_id: &str,
-    ) -> Result<MemoryQualitySnapshot> {
-        self.inspect_memory_quality(workspace_id).await
     }
 
     pub fn memory_deposition_policy_for_test(&self) -> MemoryDepositionPolicy {
@@ -233,15 +219,6 @@ impl<'a> MemoryAppService<'a> {
     ) -> Result<Vec<MemoryDepositionCandidate>> {
         self.service
             .list_latest_memory_deposition_candidates_for_test(workspace_id, limit)
-            .await
-    }
-
-    pub async fn list_latest_memory_importance_for_test(
-        &self,
-        workspace_id: &str,
-        limit: u32,
-    ) -> Result<Vec<MemoryImportanceRecord>> {
-        self.list_latest_memory_importance(workspace_id, limit)
             .await
     }
 

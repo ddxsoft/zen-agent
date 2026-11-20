@@ -1961,9 +1961,13 @@ impl LearningMemoryEvidenceRecorder for MemoryService {
 
 #[cfg(test)]
 mod quality_tests {
-    use super::{build_memory_quality_snapshot_from_rows, MemoryQualityStoreCounts};
+    use super::{
+        build_hybrid_recall_gate_decision, build_memory_quality_snapshot_from_rows,
+        HybridRecallGateInput, HybridRecallTriageEvidenceInput, MemoryQualityStoreCounts,
+    };
     use anyhow::Result;
     use time::OffsetDateTime;
+    use zen_agent_domain::ContextBudgetPolicy;
     use zen_agent_ports::MemoryQualityRecallEvent;
 
     fn recall_row(
@@ -2010,6 +2014,110 @@ mod quality_tests {
         assert_eq!(snapshot.importance_coverage_rate, 0.10);
         assert_eq!(snapshot.deposition_accept_rate, 0.40);
         assert!(snapshot.paraphrase_miss_proxy_rate > 0.0);
+        Ok(())
+    }
+
+    #[test]
+    fn hybrid_recall_gate_requires_policy_candidate_ready_and_triage() -> Result<()> {
+        let candidate_ready = crate::memory_quality_snapshot_for_readiness_test(
+            60, 100, 0.20, 0.25, 0.20, 0.20, 1,
+        )?;
+        let insufficient = crate::memory_quality_snapshot_for_readiness_test(
+            49, 100, 0.20, 0.25, 0.20, 0.20, 1,
+        )?;
+        let observe = crate::memory_quality_snapshot_for_readiness_test(
+            60, 100, 0.20, 0.25, 0.05, 0.05, 1,
+        )?;
+        let triage = HybridRecallTriageEvidenceInput {
+            workspace_id: "default".to_owned(),
+            readiness_snapshot_ref: Some("memory-quality:default:epoch".to_owned()),
+            enabled_at_unix_secs: 1,
+            enabled_by: "operator:test".to_owned(),
+            rollback_contact: "ops@example.test".to_owned(),
+            note: Some("candidate checked".to_owned()),
+        };
+
+        let disabled = build_hybrid_recall_gate_decision(HybridRecallGateInput {
+            policy: ContextBudgetPolicy::legacy_default(),
+            memory_quality: candidate_ready.clone(),
+            triage_evidence: Some(triage.clone()),
+            privacy_allowed: true,
+            vector_index_available: true,
+        });
+        assert!(!disabled.allowed);
+        assert_eq!(disabled.readiness_state, "candidate_ready");
+        assert_eq!(disabled.policy_state, "disabled");
+        assert_eq!(
+            disabled.degraded_reason.expect("reason").as_str(),
+            "vector_policy_disabled"
+        );
+
+        let mut enabled_policy = ContextBudgetPolicy::legacy_default();
+        enabled_policy.hybrid_recall_enabled = true;
+        let insufficient_decision = build_hybrid_recall_gate_decision(HybridRecallGateInput {
+            policy: enabled_policy.clone(),
+            memory_quality: insufficient,
+            triage_evidence: Some(triage.clone()),
+            privacy_allowed: true,
+            vector_index_available: true,
+        });
+        assert!(!insufficient_decision.allowed);
+        assert_eq!(insufficient_decision.readiness_state, "insufficient");
+        assert_eq!(
+            insufficient_decision
+                .degraded_reason
+                .expect("reason")
+                .as_str(),
+            "vector_readiness_not_met"
+        );
+
+        let observe_decision = build_hybrid_recall_gate_decision(HybridRecallGateInput {
+            policy: enabled_policy.clone(),
+            memory_quality: observe,
+            triage_evidence: Some(triage.clone()),
+            privacy_allowed: true,
+            vector_index_available: true,
+        });
+        assert!(!observe_decision.allowed);
+        assert_eq!(observe_decision.readiness_state, "observe");
+        assert_eq!(
+            observe_decision.degraded_reason.expect("reason").as_str(),
+            "vector_readiness_not_met"
+        );
+
+        let missing_triage = build_hybrid_recall_gate_decision(HybridRecallGateInput {
+            policy: enabled_policy.clone(),
+            memory_quality: candidate_ready.clone(),
+            triage_evidence: None,
+            privacy_allowed: true,
+            vector_index_available: true,
+        });
+        assert!(!missing_triage.allowed);
+        assert_eq!(
+            missing_triage.degraded_reason.expect("reason").as_str(),
+            "vector_triage_missing"
+        );
+
+        let allowed = build_hybrid_recall_gate_decision(HybridRecallGateInput {
+            policy: enabled_policy,
+            memory_quality: candidate_ready,
+            triage_evidence: Some(triage),
+            privacy_allowed: true,
+            vector_index_available: true,
+        });
+        assert!(allowed.allowed);
+        assert_eq!(allowed.policy_state, "enabled");
+        assert_eq!(allowed.readiness_state, "candidate_ready");
+        assert_eq!(
+            allowed.evidence_ref.as_deref(),
+            Some("memory-quality:default:epoch")
+        );
+        assert!(allowed.degraded_reason.is_none());
+
+        let rendered = serde_json::to_string(&allowed)?;
+        assert!(!rendered.contains("raw prompt"));
+        assert!(!rendered.contains("raw memory"));
+        assert!(!rendered.contains("sk-live-secret"));
         Ok(())
     }
 }

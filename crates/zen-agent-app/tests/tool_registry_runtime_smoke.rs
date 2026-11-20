@@ -264,7 +264,7 @@ async fn on_demand_recall_uses_service_owned_importance_breakdown() -> Result<()
 
     let projection = service
         .memory()
-        .recall_memory_on_demand_for_test(MemoryOnDemandRecallInput {
+        .recall_memory_on_demand(MemoryOnDemandRecallInput {
             workspace_id: started.workspace_id,
             session_id: None,
             query_text: "beta".to_owned(),

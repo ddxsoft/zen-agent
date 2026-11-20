@@ -805,7 +805,7 @@ async fn product_on_demand_preserves_caller_limit_with_semantic_backend() -> Res
         .await?;
     let result = app
         .memory()
-        .recall_memory_on_demand_for_test(zen_agent_app::MemoryOnDemandRecallInput {
+        .recall_memory_on_demand(zen_agent_app::MemoryOnDemandRecallInput {
             workspace_id: "default".into(),
             session_id: None,
             query_text: "target".into(),

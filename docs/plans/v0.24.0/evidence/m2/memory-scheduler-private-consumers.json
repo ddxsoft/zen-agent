@@ -1,0 +1,60 @@
+{
+  "base_commit": "423d184c",
+  "original_scenarios": [
+    "embedding_privacy_boundary_denies_uncommitted_and_secret_remote_queries",
+    "hybrid_recall_gate_requires_policy_candidate_ready_and_triage",
+    "parser_extracts_daily_weekly_monthly_and_cron_baselines",
+    "parser_marks_ambiguous_schedule_for_clarification",
+    "recurrence_daily_next_due_is_strictly_after_now",
+    "recurrence_weekly_monthly_and_simple_cron_compute_next_due",
+    "schedule_preview_builder_projects_next_run_without_side_effects",
+    "schedule_preview_builder_reports_paused_gate_without_firing_trigger",
+    "parser_and_runtime_share_timezone_calculation",
+    "parser_rejects_explicit_invalid_timezone_and_sixth_cron_field",
+    "asia_shanghai_daily_uses_local_wall_clock",
+    "nonexistent_local_time_moves_to_first_valid_instant",
+    "ambiguous_local_time_uses_earlier_utc_occurrence_once",
+    "invalid_timezone_and_fixed_offset_are_deterministic",
+    "monthly_missing_day_skips_month_instead_of_clamping",
+    "cron_lists_ranges_steps_and_names_compute_in_timezone",
+    "cron_dst_candidates_use_the_common_local_time_resolver",
+    "cron_validation_rejects_non_five_field_and_extensions",
+    "weekly_uses_local_weekday_and_wall_clock",
+    "missed_run_policies_share_one_bounded_scan"
+  ],
+  "assertions_preserved": 84,
+  "retired_test_binary": "crates/zen-agent-app/tests/scheduler_time_semantics_smoke.rs",
+  "retired_memory_app_service_wrappers": [
+    "recall_memory_on_demand_for_test",
+    "inspect_memory_quality_for_test",
+    "list_latest_memory_importance_for_test"
+  ],
+  "retired_root_exports": [
+    "evaluate_embedding_query_privacy_for_test",
+    "evaluate_memory_embedding_content_privacy_for_test",
+    "EmbeddingQueryPrivacyDecision",
+    "EmbeddingQueryPrivacyInput",
+    "MemoryEmbeddingContentPrivacyInput",
+    "MemoryEmbeddingContentSourceKind",
+    "MemoryEmbeddingPrivacyDecision",
+    "build_hybrid_recall_gate_decision_for_test",
+    "HybridRecallGateInput",
+    "build_schedule_run_preview_for_test",
+    "compute_next_due_after_for_test",
+    "parse_schedule_intent_text_for_test",
+    "evaluate_missed_runs_for_test",
+    "recurrence_upcoming_for_test",
+    "MissedRunEvaluation",
+    "ScheduleTimeAdjustment"
+  ],
+  "retained_integration": [
+    "on_demand_recall_uses_existing_store_and_returns_bounded_citations",
+    "importance_proposal_skips_duplicate_pending_learning_intent",
+    "on_demand_recall_uses_service_owned_importance_breakdown",
+    "product_on_demand_preserves_caller_limit_with_semantic_backend",
+    "hybrid_recall_planner_preserves_fts_when_gate_denied_and_combines_when_allowed",
+    "activation_recalculates_a_stale_due_with_the_shared_calculator"
+  ],
+  "removed_alias_references": 0,
+  "migrated_case_command_consumers": 0
+}

@@ -314,10 +314,7 @@ pub use app::services::knowledge::{
     KnowledgeListSnapshot, KnowledgeOperatorSearchRequest, KnowledgeReadinessSnapshot,
     KnowledgeSearchResponse, KnowledgeServiceError, KnowledgeServiceErrorKind,
 };
-pub use app::services::memory::{
-    build_hybrid_recall_gate_decision as build_hybrid_recall_gate_decision_for_test,
-    HybridRecallGateDecision, HybridRecallGateInput, HybridRecallTriageEvidenceInput,
-};
+pub use app::services::memory::{HybridRecallGateDecision, HybridRecallTriageEvidenceInput};
 pub use app::services::model_loop_context::{
     ensure_tool_loop_active_chain as ensure_tool_loop_active_chain_for_test,
 };
@@ -552,12 +549,6 @@ pub use mcp::snapshot::{
 pub use memory::diagnostics::{
     MemoryDepositionDiagnosticsSnapshot, MemoryRecallToolDiagnosticsSnapshot,
 };
-pub use memory::privacy::{
-    evaluate_embedding_query_privacy as evaluate_embedding_query_privacy_for_test,
-    evaluate_memory_embedding_content_privacy as evaluate_memory_embedding_content_privacy_for_test,
-    EmbeddingQueryPrivacyDecision, EmbeddingQueryPrivacyInput, MemoryEmbeddingContentPrivacyInput,
-    MemoryEmbeddingContentSourceKind, MemoryEmbeddingPrivacyDecision,
-};
 pub use memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
 pub use memory::workflow::deposition::MemoryDepositionProposalInput;
 pub use memory::workflow::importance::build_recall_candidate_boosts;
@@ -744,9 +735,7 @@ pub use session::workflow::submit_prompt::{
 };
 pub use zen_agent_domain::McpOperatorOAuthRegistrationSummary;
 
-pub use scheduler::recurrence::{
-    MissedRunAction, MissedRunEvaluation, RecurrenceOccurrence, ScheduleTimeAdjustment,
-};
+pub use scheduler::recurrence::{MissedRunAction, RecurrenceOccurrence};
 pub use stewardship::api::{
     ActivateScheduleIntentRequest, ActivateScheduleIntentResult, AggregatedDiagnosticsRequest,
     CancelRecurringTriggerRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,
@@ -762,21 +751,6 @@ pub use stewardship::snapshot::{
     ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult,
     StewardshipGoalSnapshot, WatchTriggerSnapshot,
 };
-pub use stewardship::workflow::schedules::{
-    build_schedule_run_preview_for_test, compute_next_due_after_for_test,
-    parse_schedule_intent_text_for_test,
-};
-
-pub fn evaluate_missed_runs_for_test(
-    recurrence: &zen_agent_domain::ScheduleIntentRecurrence,
-    timezone: &str,
-    due_at: time::OffsetDateTime,
-    now: time::OffsetDateTime,
-    policy: zen_agent_domain::ScheduleMissedRunPolicy,
-) -> anyhow::Result<MissedRunEvaluation> {
-    scheduler::recurrence::RecurrenceCalculator
-        .evaluate_missed_runs(recurrence, timezone, due_at, now, policy)
-}
 
 pub fn recurrence_next_after_for_test(
     recurrence: &zen_agent_domain::ScheduleIntentRecurrence,
@@ -784,15 +758,6 @@ pub fn recurrence_next_after_for_test(
     after: time::OffsetDateTime,
 ) -> anyhow::Result<RecurrenceOccurrence> {
     scheduler::recurrence::RecurrenceCalculator.next_after(recurrence, timezone, after)
-}
-
-pub fn recurrence_upcoming_for_test(
-    recurrence: &zen_agent_domain::ScheduleIntentRecurrence,
-    timezone: &str,
-    after: time::OffsetDateTime,
-    limit: usize,
-) -> anyhow::Result<Vec<RecurrenceOccurrence>> {
-    scheduler::recurrence::RecurrenceCalculator.upcoming(recurrence, timezone, after, limit)
 }
 pub use task::api::{
     ApprovalDecisionSummary, ApprovalExpirySweepResult, ApprovalResponseResult, ExpirePendingApprovalsInput,

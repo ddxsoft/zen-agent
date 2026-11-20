@@ -1,0 +1,93 @@
+{
+  "base_commit": "423d184c",
+  "sources": [
+    {
+      "path": "crates/zen-agent-app/src/lib.rs",
+      "sha256": "80e0dd2014d57d74a1f657efaab0c719b8023efd0bec36cc8b13ce7461ff8228"
+    },
+    {
+      "path": "crates/zen-agent-app/src/app/services/memory.rs",
+      "sha256": "d695d476ff996201c8da650cece44f1266993fc80edbe6cb5651c6de73ecc21b"
+    },
+    {
+      "path": "crates/zen-agent-app/src/memory/privacy.rs",
+      "sha256": "72206db0e2e84c2f5611faaf9d4518772c35a614b0be8e652e15bac19ac55ea3"
+    },
+    {
+      "path": "crates/zen-agent-app/src/memory/service.rs",
+      "sha256": "bd02a5f1e6820f87c755c6dbf2f34fb54e9c63bac719035da6c606776d7fef1c"
+    },
+    {
+      "path": "crates/zen-agent-app/src/scheduler/recurrence.rs",
+      "sha256": "66fe00dc39d07bd3e1caec9f588032f4db79d642eacf8ec16f62e6ac00317d88"
+    },
+    {
+      "path": "crates/zen-agent-app/src/stewardship/workflow/schedules.rs",
+      "sha256": "c28f600fa99bf37754e7689d40eb40d8b04bb33b2db1626efe586dc0a74c63eb"
+    },
+    {
+      "path": "crates/zen-agent-app/tests/diagnostics_runtime_smoke.rs",
+      "sha256": "c4791f4f7c4c9abeca9e71d09230acdecc685a6d4d359ca372efc4d7a84615e1"
+    },
+    {
+      "path": "crates/zen-agent-app/tests/follow_up_scheduler_smoke.rs",
+      "sha256": "8c7501adcaf3c91a658bd7d07d91c3637425fd6d2d9b04e2de6bf7b786a9668d"
+    },
+    {
+      "path": "crates/zen-agent-app/tests/memory_context_smoke.rs",
+      "sha256": "8aa0ce0ff8ea0574a2baa63b632a0507c1354a321c8520a634248977b39955c9"
+    },
+    {
+      "path": "crates/zen-agent-app/tests/tool_registry_runtime_smoke.rs",
+      "sha256": "7906028a4aed6fa3339773c3c0d1efc022c29bd2c42977bc2e7d4a65526ec5b5"
+    },
+    {
+      "path": "crates/zen-agent-app/tests/v0223_semantic_memory.rs",
+      "sha256": "4a97a894fc1de307a4b0ea6c23ae1f2e78d769c2c3f326b2410ba8667a6470a3"
+    }
+  ],
+  "logs": [
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t13-memory-scheduler-private-red.log",
+      "sha256": "ebe3d3050f663c6e73537e1af900eca9370928c426f567bef89d2b0c3c3aaab1"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t13-memory-privacy-gate-private-green.log",
+      "sha256": "a1761d8d4fae4bcb532949df05b7353b81062d846ae79c4ec0c4144b58eaf7aa"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t13-scheduler-private-green.log",
+      "sha256": "3f76c43441a6ece529263e4ba71145da7cfbac6e9f84bef30ff209ccd3209ad1"
+    },
+    {
+      "path": "docs/plans/v0.24.0/evidence/m2/logs/t13-memory-scheduler-integration-core.log",
+      "sha256": "e9280986eea889a9a7cf4227ca845910a00d2fa8f756cdc9795acfe802846629"
+    }
+  ],
+  "consumers": {
+    "path": "docs/plans/v0.24.0/evidence/m2/memory-scheduler-private-consumers.json",
+    "sha256": "a9f79fd8143e5a24e5eb773bfa40ac687a731a723a3d81bdf74b88e1f068e5ca"
+  },
+  "original_scenarios": 20,
+  "assertions_preserved": 84,
+  "retired_test_binaries": 1,
+  "memory_app_service_wrappers_removed": 3,
+  "root_exports_removed": 16,
+  "removed_alias_references": 0,
+  "mutation_assertion_failed": true,
+  "mutation_restored": true,
+  "final_core": {
+    "migrated_private_passed": 20,
+    "existing_on_demand_private_passed": 2,
+    "integration_passed": 6,
+    "total_passed": 28,
+    "failed": 0,
+    "ignored": 0,
+    "exit_code": 0
+  },
+  "full_regression": false,
+  "parent_m2_t1_complete": false,
+  "implementation_complete": false,
+  "release_ready": false,
+  "review": "author self-review;user forbids subagents"
+}

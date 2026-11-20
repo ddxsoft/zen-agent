@@ -152,3 +152,67 @@ fn stable_hash(value: &str) -> String {
     let digest = Sha256::digest(value.as_bytes());
     format!("sha256:{:x}", digest)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyhow::Result;
+
+    #[test]
+    fn embedding_privacy_boundary_denies_uncommitted_and_secret_remote_queries() -> Result<()> {
+        let committed =
+            evaluate_memory_embedding_content_privacy(MemoryEmbeddingContentPrivacyInput {
+                source_kind: MemoryEmbeddingContentSourceKind::CommittedMemory,
+                content: "committed sanitized memory".to_owned(),
+            });
+        assert!(committed.allowed);
+        assert_eq!(committed.diagnostics.source_state, "committed_memory");
+
+        for source_kind in [
+            MemoryEmbeddingContentSourceKind::RawPrompt,
+            MemoryEmbeddingContentSourceKind::SessionReplay,
+            MemoryEmbeddingContentSourceKind::ToolOutput,
+            MemoryEmbeddingContentSourceKind::DepositionCandidate,
+        ] {
+            let denied =
+                evaluate_memory_embedding_content_privacy(MemoryEmbeddingContentPrivacyInput {
+                    source_kind,
+                    content: "raw prompt token=raw-secret".to_owned(),
+                });
+            assert!(!denied.allowed);
+            assert_eq!(
+                denied.degraded_reason.expect("reason").as_str(),
+                "vector_privacy_denied"
+            );
+            assert!(!serde_json::to_string(&denied)?.contains("raw-secret"));
+        }
+
+        let policy = ContextBudgetPolicy::legacy_default();
+        let remote_disabled = evaluate_embedding_query_privacy(EmbeddingQueryPrivacyInput {
+            query_text: "explain release plan".to_owned(),
+            remote: true,
+            policy: policy.clone(),
+            provider_boundary_ref: Some("provider.embedding.local-test".to_owned()),
+        });
+        assert!(!remote_disabled.allowed);
+        assert_eq!(
+            remote_disabled.degraded_reason.expect("reason").as_str(),
+            "vector_privacy_denied"
+        );
+
+        let mut remote_policy = policy;
+        remote_policy.remote_embedding_enabled = true;
+        let secret = evaluate_embedding_query_privacy(EmbeddingQueryPrivacyInput {
+            query_text: "use token=raw-secret in embedding".to_owned(),
+            remote: true,
+            policy: remote_policy,
+            provider_boundary_ref: Some("provider.embedding.remote-test".to_owned()),
+        });
+        assert!(!secret.allowed);
+        let rendered = serde_json::to_string(&secret)?;
+        assert!(!rendered.contains("raw-secret"));
+        assert!(!rendered.contains("token="));
+        assert!(rendered.contains("redacted"));
+        Ok(())
+    }
+}
