@@ -39,7 +39,7 @@
 | `prepare_semantic_request_for_test` | `v0192_m5_semantic_preflight_smoke`；真正实现 `semantic_fold/preflight.rs`，同文件还测试 extractor 与 dispatch binding | 已按[证据15](15-semantic-preflight-private-tests.md)迁回7项原场景，其中三组绑定输入改用真实renderer并断言模型零调用；提取接口的组合消费者仍保留，资格命令同步迁移，未隐藏实际使用能力 |
 | `build_memory_quality_snapshot_from_rows_for_test` | `diagnostics_runtime_smoke::memory_quality_metric_matrix_counts_rates_and_percentiles`；实现 `app/services/memory.rs` | 已按[证据16](16-memory-quality-private-tests.md)内聚纯矩阵／fixture，删除2项无外部消费者导出；实际查询／rollup故障／advisory核心3项继续通过，gRPC metadata-only保护保留未重跑 |
 | `reduce_tool_output_projection_for_test` | `compression_recovery_smoke`；app/reduction wrapper 实际调用 adapters 的 tool output compactor | 已按[证据17](17-tool-projection-private-tests.md)迁回3项纯投影场景至adapters；原规则／截断／脱敏断言、Port降级和真实提交raw truth保护保持，app无职责转发器／结果类型已删除 |
-| `map_local_ecosystem_snapshot_for_test` | `grpc_smoke::grpc_maps_local_ecosystem_snapshot_without_client_side_truth`；实现 `grpc/ecosystem_event_mappers.rs`，由 grpc 根重导出 | mapper 纯测试可内聚，但在相关 RPC 映射／错误／未知值／权限集成保护落实前保留既有消费者；不把 M0 fixture 失败算成 RPC 覆盖 |
+| `map_local_ecosystem_snapshot_for_test` | `grpc_smoke::grpc_maps_local_ecosystem_snapshot_without_client_side_truth`；实现 `grpc/ecosystem_event_mappers.rs`，由 grpc 根重导出 | 已按[证据18](18-ecosystem-mapper-private-tests.md)内聚原场景、补12处未知／空值／权限元数据断言与10处真实RPC断言，删除唯一测试转发器／根重导出；2单测+1RPC通过。handler／鉴权不变，本地RPC只证明权限投影一致性，不代替Team认证／跨租户证明 |
 | runtime snapshot／其余候选 | app 与 service HTTP/gRPC 的装配／身份／共享 gate 消费者，以及 M0 的逐符号清单 | 按归属域保留或逐项迁移；当前检索是定位资料，不将259个候选统一当作无生产职责导出 |
 
 ## C11 核心验证与边界

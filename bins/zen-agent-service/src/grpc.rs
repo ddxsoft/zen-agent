@@ -344,8 +344,6 @@ pub use diagnostics_ecosystem_mappers::map_context_control_evidence_v2;
 #[allow(unused_imports)]
 use ecosystem_event_mappers::*;
 #[allow(unused_imports)]
-pub use ecosystem_event_mappers::map_local_ecosystem_snapshot_for_test;
-#[allow(unused_imports)]
 use ingress_skill_mappers::*;
 #[allow(unused_imports)]
 use task_knowledge_diagnostics_control::*;

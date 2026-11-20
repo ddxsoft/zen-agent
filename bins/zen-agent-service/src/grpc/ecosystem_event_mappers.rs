@@ -438,7 +438,11 @@ pub(super) fn map_mcp_authorization_revoke(
     }
 }
 
-pub(super) fn mcp_authorization_next_action(server_id: &str, state: &str, grant_type: &str) -> String {
+pub(super) fn mcp_authorization_next_action(
+    server_id: &str,
+    state: &str,
+    grant_type: &str,
+) -> String {
     match state {
         "authorized" => format!("mcp check {server_id}"),
         "device_pending" => format!("mcp authorization-status {server_id}"),
@@ -571,13 +575,6 @@ pub(super) fn map_local_ecosystem_snapshot(
             .collect(),
     }
 }
-
-pub fn map_local_ecosystem_snapshot_for_test(
-    snapshot: zen_agent_domain::LocalEcosystemSnapshot,
-) -> LocalEcosystemSnapshot {
-    map_local_ecosystem_snapshot(snapshot)
-}
-
 
 pub(super) fn credential_pool_from_config(
     config: &ResolvedServiceConfig,
@@ -1094,7 +1091,9 @@ mod model_reliability_projection_tests {
     }
 }
 
-pub(super) fn map_task_event_snapshot(event: zen_agent_app::TaskEventDeltaSnapshot) -> TaskEventSnapshot {
+pub(super) fn map_task_event_snapshot(
+    event: zen_agent_app::TaskEventDeltaSnapshot,
+) -> TaskEventSnapshot {
     TaskEventSnapshot {
         sequence_no: event.sequence_no as u64,
         event_type: event.event_kind,
@@ -1256,5 +1255,77 @@ pub(super) fn team_resource_error(error: anyhow::Error) -> tonic::Status {
             tonic::Status::permission_denied("resource not permitted")
         }
         _ => tonic::Status::internal("resource unavailable"),
+    }
+}
+
+#[cfg(test)]
+mod ecosystem_tests {
+    use super::map_local_ecosystem_snapshot;
+
+    #[test]
+    fn ecosystem_mapping_preserves_unknown_metadata_and_optional_absence() {
+        let snapshot = zen_agent_domain::LocalEcosystemSnapshot {
+            sources: vec![zen_agent_domain::EcosystemSourceSnapshot {
+                source_id: "future-source".into(),
+                display_name: "Future source".into(),
+                source_kind: "future.transport".into(),
+                state: "future_state".into(),
+                reason_code: "future_reason".into(),
+                original_reason_code: None,
+                trust_state: Some("future_trust".into()),
+                credential_refs: vec!["credential.reference.only".into()],
+                lifecycle_state: None,
+                recoverable: true,
+                rollback_posture: "evidence_only".into(),
+                latest_evidence: None,
+                next_actions: vec!["inspect".into()],
+            }],
+            tools: vec![zen_agent_domain::EcosystemToolSnapshot {
+                tool_name: "future.tool".into(),
+                source_id: "future-source".into(),
+                visibility: "future_visibility".into(),
+                reason_code: "future_tool_reason".into(),
+                original_reason_code: Some("upstream.future".into()),
+                requires_approval: true,
+                required_sandbox_capabilities: vec![
+                    "workspace.fs.read".into(),
+                    "network.none".into(),
+                ],
+                next_actions: vec!["inspect".into()],
+            }],
+            ..zen_agent_domain::LocalEcosystemSnapshot::default()
+        };
+        let proto = map_local_ecosystem_snapshot(snapshot);
+        let source = &proto.sources[0];
+        assert_eq!(source.source_kind, "future.transport");
+        assert_eq!(source.state, "future_state");
+        assert_eq!(source.reason_code, "future_reason");
+        assert_eq!(source.original_reason_code, "");
+        assert_eq!(source.trust_state, "future_trust");
+        assert_eq!(source.lifecycle_state, "");
+        assert_eq!(source.latest_evidence, "");
+        assert_eq!(source.credential_refs, ["credential.reference.only"]);
+        let tool = &proto.tools[0];
+        assert_eq!(tool.visibility, "future_visibility");
+        assert_eq!(tool.original_reason_code, "upstream.future");
+        assert!(tool.requires_approval);
+        assert_eq!(
+            tool.required_sandbox_capabilities,
+            ["workspace.fs.read", "network.none"]
+        );
+    }
+
+    #[test]
+    fn grpc_maps_local_ecosystem_snapshot_without_client_side_truth() {
+        let app_snapshot = zen_agent_domain::LocalEcosystemSnapshot {
+            side_effects: "none".to_owned(),
+            source_count: 1,
+            ..zen_agent_domain::LocalEcosystemSnapshot::default()
+        };
+
+        let proto = map_local_ecosystem_snapshot(app_snapshot);
+
+        assert_eq!(proto.side_effects, "none");
+        assert_eq!(proto.source_count, 1);
     }
 }

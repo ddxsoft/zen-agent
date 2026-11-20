@@ -499,18 +499,77 @@ fn accepted_candidate(
     candidate
 }
 
-#[test]
-fn grpc_maps_local_ecosystem_snapshot_without_client_side_truth() {
-    let app_snapshot = zen_agent_domain::LocalEcosystemSnapshot {
-        side_effects: "none".to_owned(),
-        source_count: 1,
-        ..zen_agent_domain::LocalEcosystemSnapshot::default()
-    };
-
-    let proto = zen_agent_service::grpc::map_local_ecosystem_snapshot_for_test(app_snapshot);
-
-    assert_eq!(proto.side_effects, "none");
-    assert_eq!(proto.source_count, 1);
+#[tokio::test]
+async fn grpc_ecosystem_snapshot_preserves_server_truth_and_redacted_catalog() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let result = async {
+        let session_id = start_session(endpoint.clone()).await?;
+        const PRIVATE_BODY: &str = "PRIVATE_ECOSYSTEM_BODY_024_DO_NOT_PROJECT";
+        submit_prompt(endpoint.clone(), session_id.clone(), PRIVATE_BODY).await?;
+        let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+        let reply = diagnostics
+            .get_session_diagnostics(GetSessionDiagnosticsRequest {
+                session_id,
+                after_sequence_no: 0,
+                limit: 32,
+            })
+            .await?
+            .into_inner();
+        let ecosystem = reply
+            .local_ecosystem
+            .expect("authoritative ecosystem metadata");
+        let catalog = reply.tool_diagnostics.expect("authoritative tool catalog");
+        assert_eq!(ecosystem.side_effects, "none");
+        assert_eq!(ecosystem.source_count as usize, ecosystem.sources.len());
+        assert_eq!(
+            ecosystem.visible_tool_count as usize,
+            ecosystem
+                .tools
+                .iter()
+                .filter(|tool| tool.visibility == "visible")
+                .count()
+        );
+        assert_eq!(
+            ecosystem.hidden_tool_count as usize,
+            ecosystem
+                .tools
+                .iter()
+                .filter(|tool| tool.visibility != "visible")
+                .count()
+        );
+        let read = ecosystem
+            .tools
+            .iter()
+            .find(|tool| tool.tool_name == "native.fs.read")
+            .expect("filesystem catalog entry");
+        let authority = catalog
+            .tools
+            .iter()
+            .find(|tool| tool.name == "native.fs.read")
+            .expect("authoritative read entry");
+        assert_eq!(read.source_id, authority.source);
+        assert_eq!(read.requires_approval, authority.requires_approval_hint);
+        assert_eq!(
+            read.required_sandbox_capabilities,
+            authority.required_sandbox_capabilities
+        );
+        assert_eq!(read.visibility == "visible", authority.model_visible);
+        assert!(!format!("{ecosystem:?}").contains(PRIVATE_BODY));
+        let missing = diagnostics
+            .get_session_diagnostics(GetSessionDiagnosticsRequest {
+                session_id: Uuid::new_v4().to_string(),
+                after_sequence_no: 0,
+                limit: 1,
+            })
+            .await
+            .expect_err("missing session must not fabricate a snapshot");
+        assert_eq!(missing.code(), tonic::Code::NotFound);
+        Ok::<(), anyhow::Error>(())
+    }
+    .await;
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    result
 }
 
 #[tokio::test]
