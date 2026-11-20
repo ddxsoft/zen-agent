@@ -1,0 +1,8 @@
+BASE=a17e90d4
+RESULT=PASS
+REMOVED_ALIAS_NAMES=13
+REMOVED_ALIAS_ACTIVE_REFERENCES=0
+SOURCE_CHANGE=exactly13rootdeclarationlinesdeleted;othertextidentical
+INVENTORY=259candidate_names;26absent;215withtestpaths;18sourceorcfg
+SEMANTIC_OR_CFG_RESOLUTION=false
+RUNTIME_TEST_EXECUTIONS=0;no-runbuildonly

@@ -328,7 +328,6 @@ pub use app::services::memory::{
 };
 pub use app::services::model_loop_context::{
     ensure_tool_loop_active_chain as ensure_tool_loop_active_chain_for_test,
-    run_bounded_frontier as run_tool_loop_bounded_frontier_for_test,
 };
 pub use app::test_support::{
     build_http_mcp_operator_service_for_test, build_runtime_mcp_operator_service_for_test,
@@ -622,27 +621,19 @@ pub use readiness::workflow::{
     build_external_source_trust_readiness_check as build_external_source_trust_readiness_check_for_test,
     build_feishu_channel_readiness_check as build_feishu_channel_readiness_check_for_test,
     build_hook_lifecycle_readiness_check as build_hook_lifecycle_readiness_check_for_test,
-    build_invalid_mcp_server_static_readiness_input as build_invalid_mcp_server_static_readiness_input_for_test,
     build_llm_compaction_readiness_check as build_llm_compaction_readiness_check_for_test,
     build_local_executable_sources_readiness_check as build_local_executable_sources_readiness_check_for_test,
     build_local_plugin_executable_readiness_check as build_local_plugin_executable_readiness_check_for_test,
     build_managed_runtime_readiness_check as build_managed_runtime_readiness_check_for_test,
     build_mcp_credential_readiness_check as build_mcp_credential_readiness_check_for_test,
-    build_mcp_server_static_readiness_input as build_mcp_server_static_readiness_input_for_test,
     build_mcp_static_readiness_check as build_mcp_static_readiness_check_for_test,
-    build_path_readiness_check as build_path_readiness_check_for_test,
     build_policy_sandbox_budget_readiness_check as build_policy_sandbox_budget_readiness_check_for_test,
-    build_prompt_context_readiness_check as build_prompt_context_readiness_check_for_test,
     build_provider_profile_readiness_check as build_provider_profile_readiness_check_for_test,
     build_readiness_snapshot as build_readiness_snapshot_for_test,
     build_registry_static_readiness_check,
     build_sandbox_readiness_check as build_sandbox_readiness_check_for_test,
     build_session_skill_readiness_check,
-    build_shell_readiness_check as build_shell_readiness_check_for_test,
     build_skill_executable_readiness_check as build_skill_executable_readiness_check_for_test,
-    build_skill_lifecycle_readiness_check as build_skill_lifecycle_readiness_check_for_test,
-    build_skill_package_catalog_readiness_check as build_skill_package_catalog_readiness_check_for_test,
-    build_skill_readiness_check as build_skill_readiness_check_for_test,
     build_tool_readiness_check as build_tool_readiness_check_for_test,
     readiness_check as readiness_check_for_test, BasicReadinessInput,
     CoderToolPlaceholderReadinessInput, CoderToolReadinessInput, CredentialReadinessInput,
@@ -710,7 +701,6 @@ pub use session::workflow::bounded_frontier::{
     load_frontier_catch_up as load_frontier_catch_up_for_test,
     product_error_for_noneligible as product_error_for_noneligible_for_test,
     repair_quarantined_projection as repair_quarantined_projection_for_test,
-    run_bounded_frontier as run_bounded_frontier_for_test,
     select_frontier_messages as select_frontier_messages_for_test,
     BoundedFrontierRecomputeStep as BoundedFrontierRecomputeStepForTest,
     EphemeralFrontierValidation as EphemeralFrontierValidationForTest,
@@ -730,7 +720,6 @@ pub use session::workflow::compression::{
     build_reactive_retry_compaction_decision as build_reactive_retry_compaction_decision_for_test,
     build_session_memory_checkpoint_decision as build_session_memory_checkpoint_decision_for_test,
     checkpoint_record_from_decision as checkpoint_record_from_decision_for_test,
-    checkpoint_record_from_reactive_retry_decision as checkpoint_record_from_reactive_retry_decision_for_test,
     deterministic_compaction_summary as deterministic_compaction_summary_for_test,
     stub_llm_compaction_summary as stub_llm_compaction_summary_for_test,
     CompactionSummarizerRequest, CompactionSummarizerResult, CompressionWorkflowDecision,
@@ -793,12 +782,10 @@ pub use session::workflow::semantic_fold::{
     SemanticCandidateAssembly as SemanticCandidateAssemblyForTest, SemanticFoldExecutionResult,
 };
 pub use session::workflow::submit_prompt::ensure_submit_current_user_once as ensure_submit_current_user_once_for_test;
-pub use session::workflow::submit_prompt::run_bounded_frontier as run_submit_bounded_frontier_for_test;
 pub use session::workflow::submit_prompt::{
     assemble_turn_messages_with_compression_context_for_test,
     build_prompt_pressure_trace_for_messages as build_prompt_pressure_trace_for_messages_for_test,
     llm_compaction_pressure_gate_allows as llm_compaction_pressure_gate_allows_for_test,
-    resolve_llm_compaction_pressure_state as resolve_llm_compaction_pressure_state_for_test,
     CompressionPromptContext, PromptPressureInput as PromptPressureInputForTest,
 };
 pub use zen_agent_domain::McpOperatorOAuthRegistrationSummary;

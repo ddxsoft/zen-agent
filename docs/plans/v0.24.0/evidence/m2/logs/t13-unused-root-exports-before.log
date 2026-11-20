@@ -1,0 +1,17 @@
+AUDIT_SCOPE=crates,bins,scripts,packaging;Rust,PowerShell,JSON,TOML,TXT
+BASE=a17e90d4
+RESULT=UNUSED_ROOT_ALIASES_FOUND
+COUNT=13
+crates/zen-agent-app/src/lib.rs:625:build_invalid_mcp_server_static_readiness_input_for_test
+crates/zen-agent-app/src/lib.rs:631:build_mcp_server_static_readiness_input_for_test
+crates/zen-agent-app/src/lib.rs:633:build_path_readiness_check_for_test
+crates/zen-agent-app/src/lib.rs:635:build_prompt_context_readiness_check_for_test
+crates/zen-agent-app/src/lib.rs:641:build_shell_readiness_check_for_test
+crates/zen-agent-app/src/lib.rs:643:build_skill_lifecycle_readiness_check_for_test
+crates/zen-agent-app/src/lib.rs:644:build_skill_package_catalog_readiness_check_for_test
+crates/zen-agent-app/src/lib.rs:645:build_skill_readiness_check_for_test
+crates/zen-agent-app/src/lib.rs:733:checkpoint_record_from_reactive_retry_decision_for_test
+crates/zen-agent-app/src/lib.rs:801:resolve_llm_compaction_pressure_state_for_test
+crates/zen-agent-app/src/lib.rs:713:run_bounded_frontier_for_test
+crates/zen-agent-app/src/lib.rs:796:run_submit_bounded_frontier_for_test
+crates/zen-agent-app/src/lib.rs:331:run_tool_loop_bounded_frontier_for_test

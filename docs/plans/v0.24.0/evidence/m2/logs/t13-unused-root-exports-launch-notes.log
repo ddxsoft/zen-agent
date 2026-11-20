@@ -1,0 +1,5 @@
+Launch diagnostics (transcribed from tool outputs;not audit/test results):
+1. Direct script invocation: exit1;PSSecurityException UnauthorizedAccess;system execution policy prevented loading;script did not execute.
+2. Escalated host invocation via PSHOME/powershell.exe: exit1;host PSHOME was PowerShell7 WindowsApps path with no powershell.exe;script did not execute.
+3. Explicit SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -ExecutionPolicy Bypass -File <probe> -OutputPath <inventory>:exit0;summary259 names,26absent,215withtestpaths,18sourceorcfg.
+Execution policy set for child process only;system configuration unchanged.

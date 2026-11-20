@@ -1,0 +1,122 @@
+{
+    "base_commit":  "a17e90d4",
+    "sources":  [
+                    {
+                        "path":  "crates/zen-agent-app/src/lib.rs",
+                        "sha256":  "fe35915aef180b301b2d320758c71ce67a5e4888e01c6008a0ed77110c78836c"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/readiness/workflow.rs",
+                        "sha256":  "ef16c846cbe9d864ea07a48f29b5eca6ce7a74e054324de6170a027aa18d6456"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/app/services/model_loop_context.rs",
+                        "sha256":  "564e744248fe6b4f8178b6426f1212e30919c45ed8a9b8c3572b74019560ee6e"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/bounded_frontier.rs",
+                        "sha256":  "158f1edd1da5f6a1abea1220ade4576146dc7640e50d96d98192f829e5edc476"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/submit_prompt.rs",
+                        "sha256":  "667f31199693eb07efcb297a573c703a97fbefdb0c032fa98a26b6482cc4074b"
+                    },
+                    {
+                        "path":  "crates/zen-agent-app/src/session/workflow/compression.rs",
+                        "sha256":  "d4d556f682c6fc72f2121a177c5eeb257c6e80e68526e0ee20703c64f28acceb"
+                    }
+                ],
+    "artifacts":  [
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m0/logs/t22-test-exports.json",
+                          "sha256":  "db8775cea74b7278b6ff53cfcc2363e98efa5bc80bf2b546641a869450fbb631"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/probes/audit-test-export-consumers.ps1",
+                          "sha256":  "d82088c240dedce638d9bd16c2e38ff0d122b523102d7e95d0c5435e4af1b4c3"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/test-export-consumer-inventory.json",
+                          "sha256":  "4839c8edc05512bfd1ae0e118f70c2002e1dbb4c3da69af54d9e7467e5abc534"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-unused-root-exports-before.log",
+                          "sha256":  "3aae17050208ef1f9615ad438f0a6f220b25e75210b823fe338a9496f19320d4"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-unused-root-exports-after.log",
+                          "sha256":  "5bddd8fdb3214ce43fd13e6cd65936934dc47b113187d1832b6a888c7820b894"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-unused-root-exports-build.log",
+                          "sha256":  "6515180238c10697e520686d5ee01913d3332b4700236a9f2bab2789fb1083d2"
+                      },
+                      {
+                          "path":  "docs/plans/v0.24.0/evidence/m2/logs/t13-unused-root-exports-launch-notes.log",
+                          "sha256":  "45a368395ea9325a748f908d6a6cd4910b723a52d229c59eead518799815ed45"
+                      }
+                  ],
+    "removed_root_aliases":  [
+                                 "build_invalid_mcp_server_static_readiness_input_for_test",
+                                 "build_mcp_server_static_readiness_input_for_test",
+                                 "build_path_readiness_check_for_test",
+                                 "build_prompt_context_readiness_check_for_test",
+                                 "build_shell_readiness_check_for_test",
+                                 "build_skill_lifecycle_readiness_check_for_test",
+                                 "build_skill_package_catalog_readiness_check_for_test",
+                                 "build_skill_readiness_check_for_test",
+                                 "checkpoint_record_from_reactive_retry_decision_for_test",
+                                 "resolve_llm_compaction_pressure_state_for_test",
+                                 "run_bounded_frontier_for_test",
+                                 "run_submit_bounded_frontier_for_test",
+                                 "run_tool_loop_bounded_frontier_for_test"
+                             ],
+    "removed_root_alias_count":  13,
+    "removed_alias_active_references":  0,
+    "root_source_only_13_declaration_lines_removed":  true,
+    "other_implementation_and_tests_unchanged":  true,
+    "previously_absent_names":  [
+                                    "build_memory_quality_snapshot_from_rows_for_test",
+                                    "classify_semantic_seed_for_test",
+                                    "fold_frontier_summary_for_test",
+                                    "map_local_ecosystem_snapshot_for_test",
+                                    "materialize_frontier_candidate_for_test",
+                                    "plan_frontier_for_test",
+                                    "prepare_semantic_request_for_test",
+                                    "project_semantic_fact_seeds_for_test",
+                                    "reduce_tool_output_projection_for_test",
+                                    "sanitize_context_diagnostic_note_for_test",
+                                    "select_frontier_prefix_for_test",
+                                    "validate_frontier_candidate_for_test",
+                                    "validate_semantic_dispatch_binding_for_test"
+                                ],
+    "current_inventory_summary":  {
+                                      "baseline_candidate_names":  259,
+                                      "absent":  26,
+                                      "with_test_paths":  215,
+                                      "source_or_cfg_review":  18
+                                  },
+    "rust_cfg_or_name_resolution":  false,
+    "new_candidate_discovery":  false,
+    "validation":  {
+                       "audit_probe_exit_code":  0,
+                       "audit_probe_parse_errors":  0,
+                       "build_exit_code":  0,
+                       "build_targets":  [
+                                             "zen-agent-app lib unit-test executable",
+                                             "diagnostics_runtime_smoke integration executable"
+                                         ],
+                       "runtime_test_executions":  0,
+                       "previous_unchanged_runtime_tests_repeated":  false
+                   },
+    "launch_errors":  {
+                          "direct_script_execution_policy":  1,
+                          "wrong_powershell_host_path":  1,
+                          "resolved_by":  "explicit Windows PowerShell executable;child-process execution policy only"
+                      },
+    "full_regression":  false,
+    "parent_m2_t1_complete":  false,
+    "implementation_complete":  false,
+    "release_ready":  false,
+    "review":  "author self-review;user forbids subagents"
+}
