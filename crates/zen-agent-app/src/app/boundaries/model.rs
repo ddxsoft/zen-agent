@@ -969,7 +969,10 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
                 .await?
                 .ok_or_else(|| anyhow!("prompt.continuation.task_not_found"))?;
             let previous_state = task.lifecycle_state.as_str().to_owned();
-            let mut task_events = self.list_task_event_records(&task.task_id).await?;
+            let mut task_events = self
+                .task_service()
+                .list_task_event_records(&task.task_id)
+                .await?;
             let failed_task = if task.lifecycle_state == TaskLifecycleState::Failed {
                 task
             } else {
@@ -1124,8 +1127,15 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         reserved_task_id: Option<TaskId>,
         turn_id: String,
     ) -> anyhow::Result<TaskRecord> {
-        self.create_prompt_task(session, prompt_text, reserved_task_id, turn_id)
-            .await
+        Ok(crate::app::contracts::TaskCommands::create_prompt_task(
+            self.task_service(),
+            session,
+            prompt_text,
+            reserved_task_id,
+            turn_id,
+        )
+        .await?
+        .task)
     }
 
     async fn evaluate_prepared_submit_guard(
@@ -1139,7 +1149,10 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             mut next_sequence_no,
             source_kind,
         } = input;
-        let mut task_events = self.list_task_event_records(&planned_task.task_id).await?;
+        let mut task_events = self
+            .task_service()
+            .list_task_event_records(&planned_task.task_id)
+            .await?;
         let guard_verdict = self
             .evaluate_prompt_guard_for_task(
                 &session,
@@ -1263,15 +1276,15 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         &self,
         input: PreparedBackgroundPromptSubmit,
     ) -> anyhow::Result<SubmitPromptResult> {
-        RuntimeArchitecture::register_background_prompt(
-            self,
-            input.session,
-            input.planned_task,
-            input.job_type,
-            input.payload_json,
-            input.next_sequence_no,
-        )
-        .await
+        self.task_service()
+            .register_background_prompt(
+                input.session,
+                input.planned_task,
+                input.job_type,
+                input.payload_json,
+                input.next_sequence_no,
+            )
+            .await
     }
 
     async fn execute_tool_prompt(
@@ -1280,6 +1293,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         tool_prompt: ParsedToolPrompt,
     ) -> anyhow::Result<SubmitPromptResult> {
         let task_events = self
+            .task_service()
             .list_task_event_records(&input.executing_task.task_id)
             .await?;
         RuntimeArchitecture::execute_tool_prompt(
@@ -1316,6 +1330,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         requested_action: String,
     ) -> anyhow::Result<SubmitPromptResult> {
         let task_events = self
+            .task_service()
             .list_task_event_records(&input.executing_task.task_id)
             .await?;
         self.create_prompt_approval_request(
@@ -1647,6 +1662,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         input: PreparedModelCompletionAttempt,
     ) -> anyhow::Result<PreparedModelCompletionAttemptResult> {
         let mut task_events = self
+            .task_service()
             .list_task_event_records(&input.executing_task.task_id)
             .await?;
         let mut next_sequence_no = input.next_sequence_no;
@@ -1679,6 +1695,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         input: PreparedModelCompletionContinuation,
     ) -> anyhow::Result<SubmitPromptResult> {
         let mut task_events = self
+            .task_service()
             .list_task_event_records(&input.executing_task.task_id)
             .await?;
         ModelTurnLoopService::execute_model_turn_loop(

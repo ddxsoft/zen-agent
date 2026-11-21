@@ -5476,10 +5476,17 @@ fn legacy_core_runtime_method_bodies_are_removed_after_m2() {
 #[test]
 fn background_prompt_registration_runtime_method_is_only_an_architecture_adapter() {
     let composition = app_source("app/composition.rs");
-    let body = method_body(&composition, "register_background_prompt");
+    let boundary = app_source("app/boundaries/model.rs");
+    let body = method_body(&boundary, "register_background_prompt");
     assert!(
-        body.contains(".register_background_prompt(") && body.contains(".await"),
-        "background prompt registration should be routed through RuntimeArchitecture/TaskService"
+        body.contains("self.task_service()")
+            && body.contains(".register_background_prompt(")
+            && body.contains(".await"),
+        "background prompt registration should be routed directly through TaskService"
+    );
+    assert!(
+        !composition.contains("async fn register_background_prompt("),
+        "RuntimeArchitecture must not retain pass-through register_background_prompt wrapper"
     );
     for forbidden in [
         "background_job_store",

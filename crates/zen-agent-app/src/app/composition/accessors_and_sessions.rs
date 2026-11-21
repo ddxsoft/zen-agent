@@ -204,6 +204,10 @@ impl RuntimeArchitecture {
         self.services.task.as_ref()
     }
 
+    pub(crate) fn tool_service(&self) -> &ToolService {
+        self.services.tool.as_ref()
+    }
+
     pub(crate) fn background_scheduler_runner(
         &self,
     ) -> crate::task::service::BackgroundSchedulerRunner {

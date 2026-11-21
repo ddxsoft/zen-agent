@@ -263,3 +263,37 @@ fn tool_service_modules_stay_under_line_budget() {
         assert!(lines < 1500, "{} has {lines} lines", file.display());
     }
 }
+
+#[test]
+fn tool_domain_eliminates_runtime_architecture_pass_throughs_and_direct_wires_runtime() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let composition = std::fs::read_to_string(
+        manifest_dir.join("src/app/composition/extensions_memory_task_tool.rs"),
+    )
+    .expect("read extensions_memory_task_tool.rs");
+    for removed in [
+        "async fn list_registered_tools(",
+        "async fn list_visible_tools_for_model(",
+        "async fn resolve_visible_tools_for_prompt_mode(",
+        "async fn list_tool_registry_conflicts(",
+        "async fn list_task_tool_calls(",
+    ] {
+        assert!(
+            !composition.contains(removed),
+            "tool pure pass-through must be removed from RuntimeArchitecture: {removed}"
+        );
+    }
+
+    let runtime = std::fs::read_to_string(manifest_dir.join("src/app/runtime.rs"))
+        .expect("read app/runtime.rs");
+    for expected in [
+        ".tool_service().list_registered_tools(",
+        ".tool_service().list_visible_tools_for_model()",
+        ".tool_service().list_registry_conflicts()",
+    ] {
+        assert!(
+            runtime.contains(expected),
+            "app/runtime.rs must wire tool queries directly to tool_service(): {expected}"
+        );
+    }
+}

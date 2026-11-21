@@ -95,13 +95,8 @@ use crate::{
         ScheduleRunPreviewSnapshot, StewardshipGoalSnapshot, WatchTriggerSnapshot,
     },
     stewardship::workflow::schedules::build_scheduled_automation_run,
-    task::api::SchedulerTickResult,
     task::diagnostics::build_task_diagnostics_snapshot,
-    task::snapshot::{
-        ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
-        TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
-        ToolDiagnosticsSnapshot,
-    },
+    task::snapshot::{TaskDiagnosticsSnapshot, ToolDiagnosticsSnapshot},
     task::workflow::tool_calls::ParsedToolPrompt,
 };
 use anyhow::anyhow;
@@ -150,7 +145,7 @@ use zen_agent_ports::{
     SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
     TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
     ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest, ToolOutputCompactorPort,
-    ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery, WorkspaceFrontierRuntimePolicyStorePort,
+    ToolRegistryPort, WorkspaceFrontierRuntimePolicyStorePort,
     WorkspaceReductionPolicyStorePort,
 };
 
@@ -702,7 +697,10 @@ mod team_risk_catalog_tests {
         let started = app.session().start_session().await?;
         let session = handles.sessions.get_session(&zen_agent_domain::SessionId(Uuid::parse_str(&started.session_id)?)).await?.unwrap();
         for tools in [
-            services.tool.list_registered_tools(ToolSpecQuery::all()).await?,
+            services
+                .tool
+                .list_registered_tools(zen_agent_ports::ToolSpecQuery::all())
+                .await?,
             services.tool.registered_tools_for_session(&session, None).await?,
         ] {
             let projected = tools.iter().find(|tool| tool.name == "mcp.docs.search").unwrap();

@@ -343,38 +343,6 @@ impl RuntimeArchitecture {
             .await
     }
 
-    pub(crate) async fn list_session_tasks(
-        &self,
-        session_id: String,
-    ) -> anyhow::Result<Vec<TaskRuntimeSnapshot>> {
-        self.services.task.list_session_tasks(session_id).await
-    }
-
-    pub(crate) async fn list_task_events(
-        &self,
-        task_id: String,
-    ) -> anyhow::Result<Vec<TaskEventDeltaSnapshot>> {
-        self.services.task.list_task_events(task_id).await
-    }
-
-    pub(crate) async fn list_task_event_records(
-        &self,
-        task_id: &TaskId,
-    ) -> anyhow::Result<Vec<TaskEventRecord>> {
-        self.services.task.list_task_event_records(task_id).await
-    }
-
-    pub(crate) async fn list_task_events_after(
-        &self,
-        task_id: String,
-        after_sequence_no: i64,
-    ) -> anyhow::Result<Vec<TaskEventDeltaSnapshot>> {
-        self.services
-            .task
-            .list_task_events_after(task_id, after_sequence_no)
-            .await
-    }
-
     pub(crate) async fn inspect_task(
         &self,
         task_id: String,
@@ -382,17 +350,29 @@ impl RuntimeArchitecture {
         limit: usize,
     ) -> anyhow::Result<TaskDiagnosticsSnapshot> {
         let task = self
+            .task_service()
             .get_task(task_id.clone())
             .await?
             .ok_or_else(|| anyhow!("task not found"))?;
         let session_id = SessionId(Uuid::parse_str(&task.session_id)?);
         let latest_approval = match task.latest_approval_request_id.clone() {
-            Some(approval_id) => self.get_approval_request(approval_id).await?,
+            Some(approval_id) => {
+                self.task_service()
+                    .get_approval_request(approval_id)
+                    .await?
+            }
             None => None,
         };
-        let background_jobs = self.list_task_background_jobs(task_id.clone()).await?;
-        let tool_calls = self.list_task_tool_calls(task_id.clone()).await?;
+        let background_jobs = self
+            .task_service()
+            .list_task_background_jobs(task_id.clone())
+            .await?;
+        let tool_calls = self
+            .tool_service()
+            .list_task_tool_calls(task_id.clone())
+            .await?;
         let task_events = self
+            .task_service()
             .list_task_events_after(task_id, after_sequence_no)
             .await?
             .into_iter()
@@ -494,34 +474,6 @@ impl RuntimeArchitecture {
         Ok(TaskExecutionState { task })
     }
 
-    pub(crate) async fn create_prompt_task(
-        &self,
-        session: &SessionRecord,
-        prompt_text: String,
-        reserved_task_id: Option<TaskId>,
-        turn_id: String,
-    ) -> anyhow::Result<TaskRecord> {
-        Ok(crate::app::contracts::TaskCommands::create_prompt_task(
-            &*self.services.task,
-            session,
-            prompt_text,
-            reserved_task_id,
-            turn_id,
-        )
-        .await?
-        .task)
-    }
-
-    pub(crate) async fn get_approval_request(
-        &self,
-        approval_request_id: String,
-    ) -> anyhow::Result<Option<ApprovalRequestSnapshot>> {
-        self.services
-            .task
-            .get_approval_request(approval_request_id)
-            .await
-    }
-
     pub(crate) async fn remember_approval_decision_for_test(
         &self,
         pattern_key: String,
@@ -545,76 +497,6 @@ impl RuntimeArchitecture {
         )
         .await?;
         Ok(())
-    }
-
-    pub(crate) async fn list_remembered_approvals(
-        &self,
-    ) -> anyhow::Result<Vec<RememberedApprovalDecisionSnapshot>> {
-        self.services.task.list_remembered_approvals().await
-    }
-
-    pub(crate) async fn revoke_remembered_approval(
-        &self,
-        remembered_approval_id: String,
-    ) -> anyhow::Result<bool> {
-        self.services
-            .task
-            .revoke_remembered_approval(remembered_approval_id)
-            .await
-    }
-
-    pub(crate) async fn get_background_job(
-        &self,
-        background_job_id: String,
-    ) -> anyhow::Result<Option<BackgroundJobSnapshot>> {
-        self.services
-            .task
-            .get_background_job(background_job_id)
-            .await
-    }
-
-    pub(crate) async fn list_task_background_jobs(
-        &self,
-        task_id: String,
-    ) -> anyhow::Result<Vec<BackgroundJobSnapshot>> {
-        self.services.task.list_task_background_jobs(task_id).await
-    }
-
-    pub(crate) async fn run_due_background_jobs_once(
-        &self,
-        now: time::OffsetDateTime,
-    ) -> anyhow::Result<SchedulerTickResult> {
-        self.services.task.run_due_background_jobs_once(now).await
-    }
-
-    pub(crate) async fn enqueue_memory_archivist_for_test(
-        &self,
-        session_id: String,
-        workspace_id: String,
-    ) -> anyhow::Result<BackgroundJobSnapshot> {
-        self.services
-            .task
-            .enqueue_memory_archivist_for_test(session_id, workspace_id)
-            .await
-    }
-
-    pub(crate) async fn cancel_task_for_owner(
-        &self,
-        owner: zen_agent_domain::UserId,
-        task_id: String,
-        note: String,
-    ) -> anyhow::Result<TaskRuntimeSnapshot> {
-        self.services
-            .task
-            .cancel_task_for_owner(owner, task_id, note)
-            .await
-    }
-    pub(crate) async fn cancel_task(
-        &self,
-        task_id: String,
-        note: String,
-    ) -> anyhow::Result<TaskRuntimeSnapshot> {
-        self.services.task.cancel_task(task_id, note).await
     }
 
     pub(crate) async fn resolve_approval_response(
@@ -658,95 +540,12 @@ impl RuntimeArchitecture {
         result
     }
 
-    pub(crate) async fn complete_resolved_approval_without_tool_continuation(
-        &self,
-        resolution: crate::app::core_types::ApprovalResponseResolution,
-    ) -> anyhow::Result<TaskRecord> {
-        self.services
-            .task
-            .complete_resolved_approval_without_tool_continuation(resolution)
-            .await
-    }
-
-    pub(crate) async fn expire_pending_approvals(
-        &self,
-        input: crate::task::api::ExpirePendingApprovalsInput,
-    ) -> anyhow::Result<crate::task::api::ApprovalExpirySweepResult> {
-        self.services.task.expire_pending_approvals(input).await
-    }
-
-    pub(crate) async fn reconcile_fail_closed_approvals(
-        &self,
-        input: crate::task::api::ExpirePendingApprovalsInput,
-    ) -> anyhow::Result<crate::task::api::ApprovalExpirySweepResult> {
-        self.services
-            .task
-            .reconcile_fail_closed_approvals(input)
-            .await
-    }
-
-    pub(crate) async fn prepare_approved_tool_continuation(
-        &self,
-        resolution: crate::app::core_types::ApprovalResponseResolution,
-    ) -> anyhow::Result<crate::app::core_types::ApprovedToolContinuationPreparation> {
-        self.services
-            .task
-            .prepare_approved_tool_continuation(resolution)
-            .await
-    }
-
-    pub(crate) async fn register_background_prompt(
-        &self,
-        session: SessionRecord,
-        planned_task: TaskRecord,
-        job_type: String,
-        payload_json: String,
-        sequence_start: i64,
-    ) -> anyhow::Result<SubmitPromptResult> {
-        self.services
-            .task
-            .register_background_prompt(
-                session,
-                planned_task,
-                job_type,
-                payload_json,
-                sequence_start,
-            )
-            .await
-    }
-
-    pub(crate) async fn list_registered_tools(
-        &self,
-        query: ToolSpecQuery,
-    ) -> anyhow::Result<Vec<zen_agent_domain::ToolSpec>> {
-        self.services.tool.list_registered_tools(query).await
-    }
-
-    pub(crate) async fn list_visible_tools_for_model(
-        &self,
-    ) -> anyhow::Result<Vec<zen_agent_domain::ToolSpec>> {
-        self.services.tool.list_visible_tools_for_model().await
-    }
-
-    pub(crate) async fn resolve_visible_tools_for_prompt_mode(
-        &self,
-        prompt_mode: crate::app::core_types::PromptExecutionMode,
-    ) -> anyhow::Result<crate::task::workflow::visible_tools::VisibleToolResolution> {
-        self.services.tool.resolve_visible_tools(prompt_mode).await
-    }
-
     #[allow(dead_code)]
     pub(crate) async fn load_prompt_context(
         &self,
         input: PromptContextSourceRequest,
     ) -> anyhow::Result<PromptContextSourceData> {
         self.services.turn.load_prompt_context(input).await
-    }
-
-    pub(crate) async fn list_tool_registry_conflicts(
-        &self,
-    ) -> anyhow::Result<Vec<ToolRegistryConflict>> {
-        self.services.tool.list_registry_conflicts().await
     }
 
     pub(crate) async fn inspect_tool_diagnostics(&self) -> anyhow::Result<ToolDiagnosticsSnapshot> {
@@ -761,13 +560,6 @@ impl RuntimeArchitecture {
             .diagnostics
             .inspect_tool_diagnostics_with_mcp_evidence(mcp_evidence)
             .await
-    }
-
-    pub(crate) async fn list_task_tool_calls(
-        &self,
-        task_id: String,
-    ) -> anyhow::Result<Vec<ToolCallSnapshot>> {
-        self.services.tool.list_task_tool_calls(task_id).await
     }
 
     pub(crate) async fn execute_tool_runtime_call(

@@ -539,19 +539,19 @@ impl ZenAgentApp {
         &self,
         query: zen_agent_ports::ToolSpecQuery,
     ) -> anyhow::Result<Vec<zen_agent_domain::ToolSpec>> {
-        self.architecture().list_registered_tools(query).await
+        self.architecture().tool_service().list_registered_tools(query).await
     }
 
     pub async fn list_visible_tools_for_model(
         &self,
     ) -> anyhow::Result<Vec<zen_agent_domain::ToolSpec>> {
-        self.architecture().list_visible_tools_for_model().await
+        self.architecture().tool_service().list_visible_tools_for_model().await
     }
 
     pub async fn list_tool_registry_conflicts(
         &self,
     ) -> anyhow::Result<Vec<zen_agent_ports::ToolRegistryConflict>> {
-        self.architecture().list_tool_registry_conflicts().await
+        self.architecture().tool_service().list_registry_conflicts().await
     }
 
     pub async fn list_tool_output_projections_for_test(

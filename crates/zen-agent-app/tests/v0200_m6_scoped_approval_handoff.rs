@@ -1,7 +1,33 @@
 use std::{fs, path::PathBuf};
 
 fn app_source(relative: &str) -> String {
-    fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(relative)).unwrap()
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut source = fs::read_to_string(manifest_dir.join(relative)).unwrap();
+    if let Some(stem) = relative
+        .strip_prefix("src/app/services/")
+        .and_then(|name| name.strip_suffix(".rs"))
+    {
+        let dir = manifest_dir.join("src/app/services").join(stem);
+        if dir.is_dir() {
+            let mut entries: Vec<_> = fs::read_dir(&dir)
+                .unwrap()
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .filter(|path| {
+                    path.extension().and_then(|ext| ext.to_str()) == Some("rs")
+                        && !path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .is_some_and(|name| name == "tests.rs" || name.ends_with("_tests.rs"))
+                })
+                .collect();
+            entries.sort();
+            for path in entries {
+                source.push('\n');
+                source.push_str(&fs::read_to_string(path).unwrap());
+            }
+        }
+    }
+    source
 }
 
 #[test]

@@ -1413,6 +1413,7 @@ impl RuntimeArchitecture {
                     )
                     .await?;
                 let tool_call_id = self
+                    .tool_service()
                     .list_task_tool_calls(result.task_id.clone())
                     .await?
                     .first()

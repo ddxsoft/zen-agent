@@ -46,11 +46,11 @@ use super::RuntimeArchitecture;
 #[async_trait]
 impl TaskAppRuntimePort for RuntimeArchitecture {
     async fn get_task(&self, task_id: String) -> anyhow::Result<Option<TaskRuntimeSnapshot>> {
-        RuntimeArchitecture::get_task(self, task_id).await
+        self.task_service().get_task(task_id).await
     }
 
     async fn list_tasks(&self) -> anyhow::Result<Vec<TaskRuntimeSnapshot>> {
-        RuntimeArchitecture::list_tasks(self).await
+        self.task_service().list_tasks().await
     }
 
     async fn create_delegated_task_plan_for_test(
@@ -116,14 +116,14 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
         &self,
         session_id: String,
     ) -> anyhow::Result<Vec<TaskRuntimeSnapshot>> {
-        RuntimeArchitecture::list_session_tasks(self, session_id).await
+        self.task_service().list_session_tasks(session_id).await
     }
 
     async fn list_task_events(
         &self,
         task_id: String,
     ) -> anyhow::Result<Vec<TaskEventDeltaSnapshot>> {
-        RuntimeArchitecture::list_task_events(self, task_id).await
+        self.task_service().list_task_events(task_id).await
     }
 
     async fn list_task_events_after(
@@ -131,7 +131,9 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
         task_id: String,
         after_sequence_no: i64,
     ) -> anyhow::Result<Vec<TaskEventDeltaSnapshot>> {
-        RuntimeArchitecture::list_task_events_after(self, task_id, after_sequence_no).await
+        self.task_service()
+            .list_task_events_after(task_id, after_sequence_no)
+            .await
     }
 
     async fn inspect_task(
@@ -144,7 +146,7 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
     }
 
     async fn list_task_tool_calls(&self, task_id: String) -> anyhow::Result<Vec<ToolCallSnapshot>> {
-        RuntimeArchitecture::list_task_tool_calls(self, task_id).await
+        self.tool_service().list_task_tool_calls(task_id).await
     }
 
     async fn get_tool_output_projection(
@@ -158,21 +160,21 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
         &self,
         background_job_id: String,
     ) -> anyhow::Result<Option<BackgroundJobSnapshot>> {
-        RuntimeArchitecture::get_background_job(self, background_job_id).await
+        self.task_service().get_background_job(background_job_id).await
     }
 
     async fn list_task_background_jobs(
         &self,
         task_id: String,
     ) -> anyhow::Result<Vec<BackgroundJobSnapshot>> {
-        RuntimeArchitecture::list_task_background_jobs(self, task_id).await
+        self.task_service().list_task_background_jobs(task_id).await
     }
 
     async fn run_due_background_jobs_once(
         &self,
         now: time::OffsetDateTime,
     ) -> anyhow::Result<SchedulerTickResult> {
-        RuntimeArchitecture::run_due_background_jobs_once(self, now).await
+        self.task_service().run_due_background_jobs_once(now).await
     }
 
     async fn enqueue_memory_archivist_for_test(
@@ -180,14 +182,18 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
         session_id: String,
         workspace_id: String,
     ) -> anyhow::Result<BackgroundJobSnapshot> {
-        RuntimeArchitecture::enqueue_memory_archivist_for_test(self, session_id, workspace_id).await
+        self.task_service()
+            .enqueue_memory_archivist_for_test(session_id, workspace_id)
+            .await
     }
 
     async fn get_approval_request(
         &self,
         approval_request_id: String,
     ) -> anyhow::Result<Option<ApprovalRequestSnapshot>> {
-        RuntimeArchitecture::get_approval_request(self, approval_request_id).await
+        self.task_service()
+            .get_approval_request(approval_request_id)
+            .await
     }
 
     async fn get_approval_decision_summary(
@@ -195,7 +201,9 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
         approval_request_id: String,
         actor: zen_agent_domain::ActorContext,
     ) -> anyhow::Result<crate::ApprovalDecisionSummary> {
-        self.services.task.get_approval_decision_summary(approval_request_id, actor).await
+        self.task_service()
+            .get_approval_decision_summary(approval_request_id, actor)
+            .await
     }
 
     async fn remember_approval_decision_for_test(
@@ -209,14 +217,16 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
     async fn list_remembered_approvals(
         &self,
     ) -> anyhow::Result<Vec<RememberedApprovalDecisionSnapshot>> {
-        RuntimeArchitecture::list_remembered_approvals(self).await
+        self.task_service().list_remembered_approvals().await
     }
 
     async fn revoke_remembered_approval(
         &self,
         remembered_approval_id: String,
     ) -> anyhow::Result<bool> {
-        RuntimeArchitecture::revoke_remembered_approval(self, remembered_approval_id).await
+        self.task_service()
+            .revoke_remembered_approval(remembered_approval_id)
+            .await
     }
 
     async fn cancel_task_for_owner(
@@ -225,14 +235,16 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
         task_id: String,
         note: String,
     ) -> anyhow::Result<TaskRuntimeSnapshot> {
-        RuntimeArchitecture::cancel_task_for_owner(self, owner, task_id, note).await
+        self.task_service()
+            .cancel_task_for_owner(owner, task_id, note)
+            .await
     }
     async fn cancel_task(
         &self,
         task_id: String,
         note: String,
     ) -> anyhow::Result<TaskRuntimeSnapshot> {
-        RuntimeArchitecture::cancel_task(self, task_id, note).await
+        self.task_service().cancel_task(task_id, note).await
     }
 
     async fn resolve_approval_response(
@@ -246,7 +258,8 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
         &self,
         resolution: ApprovalResponseResolution,
     ) -> anyhow::Result<TaskRecord> {
-        RuntimeArchitecture::complete_resolved_approval_without_tool_continuation(self, resolution)
+        self.task_service()
+            .complete_resolved_approval_without_tool_continuation(resolution)
             .await
     }
 
@@ -254,14 +267,16 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
         &self,
         input: crate::task::api::ExpirePendingApprovalsInput,
     ) -> anyhow::Result<crate::task::api::ApprovalExpirySweepResult> {
-        RuntimeArchitecture::expire_pending_approvals(self, input).await
+        self.task_service().expire_pending_approvals(input).await
     }
 
     async fn reconcile_fail_closed_approvals(
         &self,
         input: crate::task::api::ExpirePendingApprovalsInput,
     ) -> anyhow::Result<crate::task::api::ApprovalExpirySweepResult> {
-        RuntimeArchitecture::reconcile_fail_closed_approvals(self, input).await
+        self.task_service()
+            .reconcile_fail_closed_approvals(input)
+            .await
     }
 }
 
@@ -271,7 +286,9 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
         &self,
         resolution: ApprovalResponseResolution,
     ) -> anyhow::Result<crate::app::core_types::ApprovedToolContinuationPreparation> {
-        self.prepare_approved_tool_continuation(resolution).await
+        self.task_service()
+            .prepare_approved_tool_continuation(resolution)
+            .await
     }
 
     async fn load_approved_tool_session(
@@ -333,7 +350,9 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
         &self,
         task: &TaskRecord,
     ) -> anyhow::Result<Vec<TaskEventRecord>> {
-        self.list_task_event_records(&task.task_id).await
+        self.task_service()
+            .list_task_event_records(&task.task_id)
+            .await
     }
 
     async fn continue_approved_tool_model_loop(
@@ -380,7 +399,8 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
             Uuid::parse_str(&continued.task_id)
                 .map_err(|error| anyhow!("invalid continued task id: {error}"))?,
         );
-        self.get_task_record(&continued_task_id)
+        self.task_service()
+            .get_task_record(&continued_task_id)
             .await?
             .ok_or_else(|| anyhow!("continued task not found"))
     }

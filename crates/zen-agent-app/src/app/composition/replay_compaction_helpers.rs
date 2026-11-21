@@ -554,7 +554,7 @@ impl RuntimeArchitecture {
                 policy.disabled_skill_names.push(disabled);
             }
         }
-        let visible_tools = self.list_visible_tools_for_model().await?;
+        let visible_tools = self.tool_service().list_visible_tools_for_model().await?;
         let env =
             build_skill_runtime_environment_from_tools(visible_tools, &*self.handles.extensions)
                 .await?;

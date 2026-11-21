@@ -532,7 +532,10 @@ impl RuntimeArchitecture {
         }
         match &outcome {
             RegisteredToolCallAppOutcome::Executed(executed) => {
-                task_events = self.list_task_event_records(&executed.task.task_id).await?;
+                task_events = self
+                    .task_service()
+                    .list_task_event_records(&executed.task.task_id)
+                    .await?;
             }
             RegisteredToolCallAppOutcome::WaitingApproval(_) => {}
         }

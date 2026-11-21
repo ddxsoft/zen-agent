@@ -168,22 +168,4 @@ impl RuntimeArchitecture {
             .list_runtime_events_after_bounded(session_id, after_sequence_no, limit)
             .await
     }
-
-    pub(crate) async fn get_task(
-        &self,
-        task_id: String,
-    ) -> anyhow::Result<Option<TaskRuntimeSnapshot>> {
-        self.services.task.get_task(task_id).await
-    }
-
-    pub(crate) async fn get_task_record(
-        &self,
-        task_id: &TaskId,
-    ) -> anyhow::Result<Option<TaskRecord>> {
-        self.services.task.get_task_record(task_id).await
-    }
-
-    pub(crate) async fn list_tasks(&self) -> anyhow::Result<Vec<TaskRuntimeSnapshot>> {
-        self.services.task.list_tasks().await
-    }
 }
