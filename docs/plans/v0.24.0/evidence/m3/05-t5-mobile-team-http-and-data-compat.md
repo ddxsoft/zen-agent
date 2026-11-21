@@ -47,6 +47,34 @@
 
 ---
 
-## 2. M3-T5.2：`SqliteAccessStore` 与 `SqliteRuntimeStateStore` 数据兼容、重启恢复及 Team Web 回归（待执行）
+## 2. M3-T5.2：`SqliteAccessStore` 与 `SqliteRuntimeStateStore` 数据兼容、重启恢复及 Team Web 前端回归
 
-（将在 `M3-T5.2` 完成后补齐。）
+### 2.1 双库边界与分库保留 vs 合并裁定（RD09）
+
+| 存储 | 职责边界 | Schema / 版本机制 | 归属与隔离保障 |
+|---|---|---|---|
+| `SqliteAccessStore` (`access.sqlite3`) | 远程幂等 receipt、admission CAS、artifacts、outputs、document exports、readonly MCP 绑定/授权 | 独立增量迁移 `0001_access.sql` → `0002_outputs.sql` → `0003_document_exports.sql` → `0004_team_ownership.sql`（`PRAGMA user_version = 4`），WAL 模式 + 有界 busy timeout | 单用户模式按 `OwnerKey` 过滤；Team 模式经 `0004_team_ownership.sql` 为 `artifacts`/`outputs`/`document_exports` 增补 `user_id` 列及索引，遗留 `NULL` 行默认不可访问 |
+| `SqliteRuntimeStateStore` (`runtime-v0200.sqlite3`) | 会话、任务、事件日志、审批权威与 M2-T6 continuation、`team_users`/`team_api_tokens`/`team_login_requests`/`team_projects`/审计 | Fenced v0.20.0 权威表集与 schema digest 锁定（`connect_v0200_fenced`） | `tasks_execution_immutable` / `background_execution_immutable` 触发器 + `owner_id`/`project_id` 强约束 |
+
+- **RD09 三项明确裁定**：
+  1. **共享 Router**：仅共享无损 HTTP 头部/Origin/Authority 基础校验（`zen_agent_http::validate_request_headers` 已由两套入口复用）；`/api/v1/me` 与 `/api/v1/sessions*` 语义冲突，不强行合并 handler。
+  2. **数据分库保留**：保留 `SqliteAccessStore` 与 `SqliteRuntimeStateStore` 独立分库并由 `TeamIngress::with_resources(Arc<SqliteRuntimeStateStore>, Arc<SqliteAccessStore>)` 显式组合。既隔离了高频远程输出/PDF 导出/幂等回执对核心 fenced `runtime-v0200.sqlite3` schema digest 与锁竞争的冲击，又通过 `0004_team_ownership.sql` 复用同一存储实现并保持重启 epoch fencing（`restart_fences_old_epoch_and_does_not_replay_work`）与输出启动恢复（`startup_recovery_preserves_ready_and_completed_facts_without_generation`）。
+  3. **模式互斥**：`LocalDevSingleUser` 与 `TeamEnforced` 在启动期（`team_auth::team_mode`）与装配期（`PreparedMobile::load`、`ServiceComposition::prepare_access_store`）严格互斥，拒绝非法组合与跨模式凭据混用。
+
+### 2.2 发现与修复
+
+- 运行 `mobile_access_sqlite` 发现既有测试 `failed_write_rolls_back_and_busy_is_bounded` 仍断言旧版 `PRAGMA user_version == 3`，而 `0004_team_ownership.sql` 已将 schema 升级至 `user_version == 4`；同步修正该测试断言为 `4` 后全部 11 项通过。
+
+### 2.3 M3-T5.2 验证记录
+
+- **适配器 Mobile SQLite / 身份 / 绑定回归**：
+  - `cargo test --locked --offline -j1 -p zen-agent-adapters --target-dir target/v024-m1/win10-x64-rust1991/default --test mobile_access_sqlite -- --nocapture --test-threads=1` → **`11 passed; 0 failed`**（含 `restart_fences_old_epoch_and_does_not_replay_work`、`failed_write_rolls_back_and_busy_is_bounded`、`receipt_same_key_same_body_replays_and_different_body_conflicts`、`owner_filter_applies_to_get_list_cursor_and_context`）
+  - `cargo test --locked --offline -j1 -p zen-agent-adapters --target-dir target/v024-m1/win10-x64-rust1991/default --test mobile_bindings -- --nocapture --test-threads=1` → **`4 passed; 0 failed`**
+  - `cargo test --locked --offline -j1 -p zen-agent-adapters --target-dir target/v024-m1/win10-x64-rust1991/default --test mobile_identity -- --nocapture --test-threads=1`（因本地 HTTPS JWKS 环回监听被 Windows 沙箱阻止，单条命令在沙箱外执行）→ **`5 passed; 0 failed`**
+- **服务端重启恢复回归**：
+  - `cargo test --locked --offline -j1 -p zen-agent-service --target-dir target/v024-m1/win10-x64-rust1991/default --test mobile_restart_smoke --test mobile_output_restart -- --nocapture --test-threads=1`：
+    - `mobile_output_restart`: **`1 passed; 0 failed`**（`startup_recovery_preserves_ready_and_completed_facts_without_generation`）
+    - `mobile_restart_smoke`: **`0 passed; 0 failed`**（该文件头部标注 `#![cfg(unix)]`，依赖 Unix `SIGKILL`/`SIGTERM` 进程信号，在 Windows 下编译 0 项；作为 Linux/Unix 平台实机验证缺口如实保留，epoch fencing 与重启恢复核心不变量已在 Windows 上由 `mobile_access_sqlite` 与 `mobile_output_restart` 覆盖）
+- **Team Web 前端静态语法检查与行为测试**：
+  - `node --check bins/zen-agent-service/assets/team/app.js` → **exit 0**
+  - `node --test bins/zen-agent-service/tests/team_web_behavior.test.cjs` → **`10 passed; 0 failed`**
