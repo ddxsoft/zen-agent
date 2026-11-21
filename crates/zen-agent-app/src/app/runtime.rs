@@ -220,7 +220,8 @@ impl ZenAgentApp {
         &self,
     ) -> Result<crate::KnowledgeListSnapshot, crate::KnowledgeServiceError> {
         self.architecture()
-            .list_knowledge_backends_for_operator()
+            .knowledge_service()
+            .list_for_operator()
             .await
     }
 
@@ -229,7 +230,8 @@ impl ZenAgentApp {
         backend_id: impl Into<String>,
     ) -> Result<crate::KnowledgeBackendOperatorSnapshot, crate::KnowledgeServiceError> {
         self.architecture()
-            .inspect_knowledge_backend_for_operator(backend_id.into())
+            .knowledge_service()
+            .inspect_for_operator(backend_id.into())
             .await
     }
 
@@ -238,7 +240,8 @@ impl ZenAgentApp {
         backend_id: impl Into<String>,
     ) -> Result<crate::KnowledgeCheckSnapshot, crate::KnowledgeServiceError> {
         self.architecture()
-            .check_knowledge_backend_for_operator(backend_id.into())
+            .knowledge_service()
+            .check_for_operator(backend_id.into())
             .await
     }
 
@@ -247,7 +250,8 @@ impl ZenAgentApp {
         request: crate::KnowledgeOperatorSearchRequest,
     ) -> Result<crate::KnowledgeSearchResponse, crate::KnowledgeServiceError> {
         self.architecture()
-            .search_knowledge_for_operator(request)
+            .knowledge_service()
+            .search_for_operator(request)
             .await
     }
 
@@ -256,7 +260,8 @@ impl ZenAgentApp {
         now: time::OffsetDateTime,
     ) -> Result<crate::KnowledgeReadinessSnapshot, crate::KnowledgeServiceError> {
         self.architecture()
-            .knowledge_readiness_for_operator(now)
+            .knowledge_service()
+            .readiness_for_operator(now)
             .await
     }
 

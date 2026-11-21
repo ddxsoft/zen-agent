@@ -214,3 +214,204 @@ fn failure(code: MaintenanceFailureCode, message: &str) -> MaintenanceFailure {
         message: message.into(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    use zen_agent_domain::{
+        MaintenanceJobId, MaintenanceRecoverySummary, MemoryFtsBackfillStatus,
+    };
+
+    #[derive(Default)]
+    struct StubMaintenanceStore {
+        recover_calls: AtomicUsize,
+        claim_calls: AtomicUsize,
+        finish_calls: AtomicUsize,
+        queued_claims: Mutex<Vec<MaintenanceClaim>>,
+        finished_results: Mutex<Vec<std::result::Result<MaintenanceSuccess, MaintenanceFailure>>>,
+    }
+
+    #[async_trait]
+    impl MaintenanceJobStorePort for StubMaintenanceStore {
+        async fn create_maintenance_job(
+            &self,
+            job: MaintenanceJobRecord,
+        ) -> Result<MaintenanceJobRecord> {
+            Ok(job)
+        }
+        async fn get_maintenance_job(
+            &self,
+            _maintenance_job_id: &MaintenanceJobId,
+        ) -> Result<Option<MaintenanceJobRecord>> {
+            Ok(None)
+        }
+        async fn claim_due_maintenance_jobs(
+            &self,
+            _now: OffsetDateTime,
+            _holder_id: &str,
+            _lease_ttl: time::Duration,
+            _limit: usize,
+        ) -> Result<Vec<MaintenanceClaim>> {
+            self.claim_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(std::mem::take(&mut *self.queued_claims.lock().unwrap()))
+        }
+        async fn renew_maintenance_claim(
+            &self,
+            _claim: &MaintenanceClaim,
+            _now: OffsetDateTime,
+            _renewed_until: OffsetDateTime,
+        ) -> Result<SchedulerMutationOutcome> {
+            Ok(SchedulerMutationOutcome::Applied)
+        }
+        async fn finish_maintenance_claim(
+            &self,
+            _claim: &MaintenanceClaim,
+            result: std::result::Result<MaintenanceSuccess, MaintenanceFailure>,
+            _now: OffsetDateTime,
+        ) -> Result<SchedulerMutationOutcome> {
+            self.finish_calls.fetch_add(1, Ordering::SeqCst);
+            self.finished_results.lock().unwrap().push(result);
+            Ok(SchedulerMutationOutcome::Applied)
+        }
+        async fn recover_expired_maintenance_jobs(
+            &self,
+            _now: OffsetDateTime,
+            _limit: usize,
+        ) -> Result<MaintenanceRecoverySummary> {
+            self.recover_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(MaintenanceRecoverySummary::default())
+        }
+        async fn list_runnable_maintenance_jobs(
+            &self,
+            _now: OffsetDateTime,
+            _limit: usize,
+        ) -> Result<Vec<MaintenanceJobRecord>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[derive(Default)]
+    struct StubFtsPort {
+        backfill_calls: AtomicUsize,
+        fail: bool,
+    }
+
+    #[async_trait]
+    impl MemoryFtsMaintenancePort for StubFtsPort {
+        async fn backfill_memory_fts(&self, limit: usize) -> Result<MemoryFtsBackfillStatus> {
+            self.backfill_calls.fetch_add(1, Ordering::SeqCst);
+            if self.fail {
+                anyhow::bail!("fts backend down");
+            }
+            Ok(MemoryFtsBackfillStatus {
+                inserted_count: limit as u32,
+                covered_memory_count: limit as u32,
+                total_memory_count: limit as u32,
+                ready: true,
+            })
+        }
+    }
+
+    fn make_claim(job_type: &str, payload_json: &str) -> MaintenanceClaim {
+        let now = OffsetDateTime::now_utc();
+        MaintenanceClaim {
+            job: MaintenanceJobRecord::pending(job_type.to_owned(), payload_json.to_owned(), now),
+            holder_id: "worker-1".to_owned(),
+            fencing_token: 1,
+            lease_expires_at: now + time::Duration::seconds(30),
+        }
+    }
+
+    #[tokio::test]
+    async fn maintenance_disabled_config_skips_without_touching_store_or_fts() -> Result<()> {
+        let store = Arc::new(StubMaintenanceStore::default());
+        let fts = Arc::new(StubFtsPort::default());
+        let service = MaintenanceService::new(RuntimeMaintenanceDeps {
+            store: store.clone(),
+            fts: fts.clone(),
+        });
+        let mut config = SchedulerRuntimeConfig::manual_background_defaults();
+        config.enabled = true;
+        config.maintenance.enabled = false;
+
+        let summary = service
+            .run_once(&config, OffsetDateTime::now_utc(), None)
+            .await?;
+
+        assert_eq!(summary, SchedulerTickSummary::default());
+        assert_eq!(store.recover_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(store.claim_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(fts.backfill_calls.load(Ordering::SeqCst), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn maintenance_backfill_executes_once_and_maps_fts_failure_to_retryable() -> Result<()> {
+        let store = Arc::new(StubMaintenanceStore {
+            queued_claims: Mutex::new(vec![make_claim(
+                "memory_fts.backfill",
+                r#"{"batch_size": 10}"#,
+            )]),
+            ..Default::default()
+        });
+        let fts = Arc::new(StubFtsPort {
+            fail: true,
+            ..Default::default()
+        });
+        let service = MaintenanceService::new(RuntimeMaintenanceDeps {
+            store: store.clone(),
+            fts: fts.clone(),
+        });
+        let mut config = SchedulerRuntimeConfig::manual_background_defaults();
+        config.enabled = true;
+        config.maintenance.enabled = true;
+
+        let summary = service
+            .run_once(&config, OffsetDateTime::now_utc(), None)
+            .await?;
+
+        assert_eq!(summary.claimed_count, 1);
+        assert_eq!(summary.retry_scheduled_count, 1);
+        assert_eq!(fts.backfill_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(store.finish_calls.load(Ordering::SeqCst), 1);
+        let finished = store.finished_results.lock().unwrap();
+        let err = finished[0]
+            .as_ref()
+            .expect_err("fts failure must record error");
+        assert_eq!(err.code, MaintenanceFailureCode::RetryableDependency);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn maintenance_unsupported_job_type_fails_without_calling_fts() -> Result<()> {
+        let store = Arc::new(StubMaintenanceStore {
+            queued_claims: Mutex::new(vec![make_claim("unknown.job", "{}")]),
+            ..Default::default()
+        });
+        let fts = Arc::new(StubFtsPort::default());
+        let service = MaintenanceService::new(RuntimeMaintenanceDeps {
+            store: store.clone(),
+            fts: fts.clone(),
+        });
+        let mut config = SchedulerRuntimeConfig::manual_background_defaults();
+        config.enabled = true;
+        config.maintenance.enabled = true;
+
+        let summary = service
+            .run_once(&config, OffsetDateTime::now_utc(), None)
+            .await?;
+
+        assert_eq!(summary.claimed_count, 1);
+        assert_eq!(summary.failed_count, 1);
+        assert_eq!(fts.backfill_calls.load(Ordering::SeqCst), 0);
+        let finished = store.finished_results.lock().unwrap();
+        let err = finished[0]
+            .as_ref()
+            .expect_err("unsupported job must record failure");
+        assert_eq!(err.code, MaintenanceFailureCode::Unsupported);
+        Ok(())
+    }
+}
