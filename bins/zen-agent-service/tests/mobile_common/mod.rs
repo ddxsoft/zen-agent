@@ -339,9 +339,17 @@ read_only = true
         Ok(())
     }
     pub async fn stop(child: &mut tokio::process::Child) -> Result<()> {
-        Self::signal(child, "TERM").await?;
-        let status = tokio::time::timeout(Duration::from_secs(6), child.wait()).await??;
-        assert!(status.success(), "{status}");
+        #[cfg(unix)]
+        {
+            Self::signal(child, "TERM").await?;
+            let status = tokio::time::timeout(Duration::from_secs(6), child.wait()).await??;
+            assert!(status.success(), "{status}");
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = child.kill().await;
+            let _ = tokio::time::timeout(Duration::from_secs(6), child.wait()).await??;
+        }
         Ok(())
     }
     pub async fn admission(

@@ -1228,3 +1228,80 @@ async fn retained_http_requires_team_identity_even_for_valid_legacy_oidc() -> Re
     access_pool.close().await;
     Ok(())
 }
+
+
+#[test]
+fn m3_t51_startup_mode_matrix_rejects_unsupported_combinations() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(dir.path())?;
+    let base = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+
+    // 1. Missing auth.mode must fail closed.
+    let mut missing_auth = base.clone();
+    missing_auth.auth = None;
+    let err = zen_agent_service::team_auth::team_mode(&missing_auth)
+        .expect_err("missing auth.mode must be rejected");
+    assert!(
+        err.to_string()
+            .contains("auth.mode must be explicitly configured"),
+        "unexpected error: {err}"
+    );
+
+    // 2. Non-loopback bind address must fail closed.
+    let mut non_loopback = base.clone();
+    non_loopback.bind_address = "0.0.0.0:50051".parse()?;
+    let err = zen_agent_service::team_auth::team_mode(&non_loopback)
+        .expect_err("non-loopback bind address must be rejected");
+    assert!(
+        err.to_string()
+            .contains("service requires protected loopback transport"),
+        "unexpected error: {err}"
+    );
+
+    // 3. LocalDevSingleUser + Feishu must fail closed.
+    let mut single_user_feishu = base.clone();
+    single_user_feishu.auth = Some(zen_agent_core::AuthProfileConfig {
+        mode: zen_agent_core::AuthMode::LocalDevSingleUser,
+        channel_bridge_secret_ref: String::new(),
+        listen_address: "127.0.0.1:8787".to_owned(),
+    });
+    single_user_feishu.feishu = Some(zen_agent_core::FeishuProfileConfig {
+        app_id: "cli_test".to_owned(),
+        tenant_key: "tenant_test".to_owned(),
+        app_secret_ref: "feishu:secret".to_owned(),
+        verification_token_ref: "feishu:verify".to_owned(),
+        encrypt_key_ref: None,
+        callback_public_url: "https://team.example/auth/feishu/callback".to_owned(),
+        webhook_listen_addr: "127.0.0.1:8788".to_owned(),
+        login: None,
+    });
+    let err = zen_agent_service::team_auth::team_mode(&single_user_feishu)
+        .expect_err("LocalDevSingleUser + Feishu must be rejected");
+    assert!(
+        err.to_string().contains("Feishu requires team_enforced"),
+        "unexpected error: {err}"
+    );
+
+    // 4. LocalDevSingleUser without Feishu returns Ok(false); TeamEnforced returns Ok(true).
+    let mut single_user = base.clone();
+    single_user.auth = Some(zen_agent_core::AuthProfileConfig {
+        mode: zen_agent_core::AuthMode::LocalDevSingleUser,
+        channel_bridge_secret_ref: String::new(),
+        listen_address: "127.0.0.1:8787".to_owned(),
+    });
+    single_user.feishu = None;
+    assert!(!zen_agent_service::team_auth::team_mode(&single_user)?);
+
+    let mut team_enforced = base;
+    team_enforced.auth = Some(zen_agent_core::AuthProfileConfig {
+        mode: zen_agent_core::AuthMode::TeamEnforced,
+        channel_bridge_secret_ref: String::new(),
+        listen_address: "127.0.0.1:8787".to_owned(),
+    });
+    assert!(zen_agent_service::team_auth::team_mode(&team_enforced)?);
+    Ok(())
+}
