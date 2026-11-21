@@ -377,3 +377,177 @@ fn scheduler_snapshot_mapping_tolerates_missing_optional_proto_fields() {
         SchedulerHealth::Unknown("MISSING".to_owned())
     );
 }
+
+
+#[test]
+fn m3_t41_optional_empty_and_zero_helpers_keep_semantic_distinction() {
+    assert_eq!(zen_agent_client::non_empty(String::new()), None);
+    assert_eq!(
+        zen_agent_client::non_empty(" ".to_owned()),
+        Some(" ".to_owned())
+    );
+    assert_eq!(
+        zen_agent_client::non_empty("ws-1".to_owned()),
+        Some("ws-1".to_owned())
+    );
+
+    assert_eq!(zen_agent_client::non_zero(0), None);
+    assert_eq!(zen_agent_client::non_zero(1), Some(1));
+    assert_eq!(zen_agent_client::non_zero_i64(0), None);
+    assert_eq!(zen_agent_client::non_zero_i64(-1), Some(-1));
+    assert_eq!(zen_agent_client::non_zero_i64(42), Some(42));
+}
+
+#[test]
+fn m3_t41_unknown_and_unspecified_scheduler_enums_never_collapse_to_success_defaults() {
+    use zen_agent_client::scheduler::{
+        map_execution_state, map_health, map_lease_state, SchedulerExecutionState, SchedulerHealth,
+        SchedulerLeaseState,
+    };
+
+    // Proto unspecified enum tag 0 must stay Unspecified, never collapsing to Succeeded/Healthy/Active.
+    assert_eq!(map_execution_state(0, ""), SchedulerExecutionState::Unspecified);
+    assert_ne!(map_execution_state(0, ""), SchedulerExecutionState::Succeeded);
+    assert_eq!(
+        map_execution_state(999, ""),
+        SchedulerExecutionState::Unknown("UNKNOWN_999".to_owned())
+    );
+    assert_eq!(
+        map_execution_state(999, "FUTURE_EXEC"),
+        SchedulerExecutionState::Unknown("FUTURE_EXEC".to_owned())
+    );
+
+    assert_eq!(map_health(0, ""), SchedulerHealth::Unspecified);
+    assert_ne!(map_health(0, ""), SchedulerHealth::Healthy);
+
+    assert_eq!(map_lease_state(0, ""), SchedulerLeaseState::Unspecified);
+    assert_ne!(map_lease_state(0, ""), SchedulerLeaseState::Active);
+}
+
+#[derive(Default)]
+struct ProfileBoundaryServer;
+
+#[tonic::async_trait]
+impl zen_agent_proto::control::profile_control_server::ProfileControl for ProfileBoundaryServer {
+    async fn list_profile_facts(
+        &self,
+        _request: tonic::Request<zen_agent_proto::control::ListProfileFactsRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::ListProfileFactsReply>, tonic::Status>
+    {
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::ListProfileFactsReply {
+                facts: vec![
+                    zen_agent_proto::control::ProfileFactSnapshot {
+                        profile_fact_id: "fact-empty".to_owned(),
+                        profile_key: "pref.tone".to_owned(),
+                        workspace_id: String::new(),
+                        kind: "preference".to_owned(),
+                        scope: "USER".to_owned(),
+                        state: "ACTIVE".to_owned(),
+                        value: String::new(),
+                        explanation: String::new(),
+                        confidence: 90,
+                        stable_evidence_count: 2,
+                        source_experience_ids: vec!["exp-1".to_owned()],
+                        disabled_reason: String::new(),
+                    },
+                    zen_agent_proto::control::ProfileFactSnapshot {
+                        profile_fact_id: "fact-populated".to_owned(),
+                        profile_key: "pref.format".to_owned(),
+                        workspace_id: "ws-alpha".to_owned(),
+                        kind: "preference".to_owned(),
+                        scope: "WORKSPACE".to_owned(),
+                        state: "DISABLED".to_owned(),
+                        value: "concise".to_owned(),
+                        explanation: "observed twice".to_owned(),
+                        confidence: 75,
+                        stable_evidence_count: 3,
+                        source_experience_ids: vec!["exp-2".to_owned()],
+                        disabled_reason: "operator_disabled".to_owned(),
+                    },
+                ],
+            },
+        ))
+    }
+
+    async fn get_profile_fact(
+        &self,
+        _request: tonic::Request<zen_agent_proto::control::GetProfileFactRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::GetProfileFactReply>, tonic::Status> {
+        Err(tonic::Status::unimplemented("get_profile_fact"))
+    }
+
+    async fn explain_profile_fact(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::ExplainProfileFactRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::ExplainProfileFactReply>, tonic::Status>
+    {
+        let id = request.into_inner().profile_fact_id;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::ExplainProfileFactReply {
+                profile_fact_id: id,
+                explanation: "lossless explanation".to_owned(),
+                source_experience_ids: vec!["exp-1".to_owned(), "exp-2".to_owned()],
+            },
+        ))
+    }
+
+    async fn disable_profile_fact(
+        &self,
+        _request: tonic::Request<zen_agent_proto::control::DisableProfileFactRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::DisableProfileFactReply>, tonic::Status>
+    {
+        Err(tonic::Status::unimplemented("disable_profile_fact"))
+    }
+
+    async fn reset_profile_facts(
+        &self,
+        _request: tonic::Request<zen_agent_proto::control::ResetProfileFactsRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::ResetProfileFactsReply>, tonic::Status>
+    {
+        Err(tonic::Status::unimplemented("reset_profile_facts"))
+    }
+}
+
+#[tokio::test]
+async fn m3_t41_profile_fact_mapping_preserves_empty_string_vs_none_semantics() {
+    use zen_agent_proto::control::profile_control_server::ProfileControlServer;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        tonic::transport::Server::builder()
+            .add_service(ProfileControlServer::new(ProfileBoundaryServer))
+            .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
+            .await
+            .unwrap();
+    });
+    let endpoint = format!("http://{address}");
+
+    let facts = zen_agent_client::list_profile_facts(endpoint.clone(), None, 10)
+        .await
+        .unwrap();
+    assert_eq!(facts.len(), 2);
+    assert_eq!(facts[0].profile_fact_id, "fact-empty");
+    assert_eq!(facts[0].workspace_id, None);
+    assert_eq!(facts[0].disabled_reason, None);
+    assert_eq!(facts[0].value, "");
+    assert_eq!(facts[0].explanation, "");
+
+    assert_eq!(facts[1].profile_fact_id, "fact-populated");
+    assert_eq!(facts[1].workspace_id.as_deref(), Some("ws-alpha"));
+    assert_eq!(
+        facts[1].disabled_reason.as_deref(),
+        Some("operator_disabled")
+    );
+    assert_eq!(facts[1].value, "concise");
+
+    let explained = zen_agent_client::explain_profile_fact(endpoint, "fact-empty".to_owned())
+        .await
+        .unwrap();
+    assert_eq!(explained.profile_fact_id, "fact-empty");
+    assert_eq!(explained.explanation, "lossless explanation");
+    assert_eq!(explained.source_experience_ids, vec!["exp-1", "exp-2"]);
+
+    server.abort();
+}

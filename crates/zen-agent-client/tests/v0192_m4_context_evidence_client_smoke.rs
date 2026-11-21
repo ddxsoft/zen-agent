@@ -59,6 +59,9 @@ impl DiagnosticsControl for EvidenceDiagnosticsServer {
         request: tonic::Request<GetSessionDiagnosticsRequest>,
     ) -> Result<tonic::Response<GetSessionDiagnosticsReply>, tonic::Status> {
         let session_id = request.into_inner().session_id;
+        if session_id == "missing-session" {
+            return Ok(tonic::Response::new(GetSessionDiagnosticsReply::default()));
+        }
         let mut reply = GetSessionDiagnosticsReply {
             session: Some(GetSessionReply {
                 session_id: session_id.clone(),
@@ -68,15 +71,27 @@ impl DiagnosticsControl for EvidenceDiagnosticsServer {
                 session_id: session_id.clone(),
                 ..Default::default()
             }),
-            latest_context_pressure_state: "ok".to_owned(),
-            latest_context_used_units: 810,
-            latest_context_max_units: 6278,
-            active_provider: "provider-a".to_owned(),
-            active_model: "model-a".to_owned(),
+            latest_context_pressure_state: if session_id == "zero-legacy" {
+                String::new()
+            } else {
+                "ok".to_owned()
+            },
+            latest_context_used_units: if session_id == "zero-legacy" { 0 } else { 810 },
+            latest_context_max_units: if session_id == "zero-legacy" { 0 } else { 6278 },
+            active_provider: if session_id == "zero-legacy" {
+                String::new()
+            } else {
+                "provider-a".to_owned()
+            },
+            active_model: if session_id == "zero-legacy" {
+                String::new()
+            } else {
+                "model-a".to_owned()
+            },
             ..Default::default()
         };
 
-        if session_id != "legacy" {
+        if session_id != "legacy" && session_id != "zero-legacy" {
             let unknown = session_id == "unknown";
             let unsafe_inputs = if session_id == "unsafe" {
                 serde_json::from_str::<serde_json::Value>(include_str!(
@@ -443,15 +458,51 @@ async fn real_client_maps_full_partial_unknown_future_and_legacy_replies() {
         3
     );
 
-    let legacy = zen_agent_client::get_session_diagnostics(endpoint, "legacy".to_owned(), 0, 16)
-        .await
-        .unwrap();
+    let legacy = zen_agent_client::get_session_diagnostics(
+        endpoint.clone(),
+        "legacy".to_owned(),
+        0,
+        16,
+    )
+    .await
+    .unwrap();
     assert!(legacy.context_control_evidence_v2.is_none());
     assert_eq!(legacy.latest_context_pressure_state.as_deref(), Some("ok"));
     assert_eq!(legacy.latest_context_used_units, Some(810));
     assert_eq!(legacy.latest_context_max_units, Some(6278));
     assert_eq!(legacy.active_provider.as_deref(), Some("provider-a"));
     assert_eq!(legacy.active_model.as_deref(), Some("model-a"));
+
+    let zero_legacy = zen_agent_client::get_session_diagnostics(
+        endpoint.clone(),
+        "zero-legacy".to_owned(),
+        0,
+        16,
+    )
+    .await
+    .unwrap();
+    assert!(zero_legacy.context_control_evidence_v2.is_none());
+    assert_eq!(zero_legacy.latest_context_pressure_state, None);
+    assert_eq!(zero_legacy.latest_context_used_units, None);
+    assert_eq!(zero_legacy.latest_context_max_units, None);
+    assert_eq!(zero_legacy.active_provider, None);
+    assert_eq!(zero_legacy.active_model, None);
+    assert_eq!(zero_legacy.context_evidence_conflict_count, 0);
+
+    let missing_err = zen_agent_client::get_session_diagnostics(
+        endpoint,
+        "missing-session".to_owned(),
+        0,
+        16,
+    )
+    .await
+    .expect_err("missing required session sub-message must fail closed");
+    match missing_err {
+        zen_agent_client::ClientError::RpcFailed { code, .. } => {
+            assert_eq!(code, "MISSING_FIELD");
+        }
+        other => panic!("expected RpcFailed(MISSING_FIELD), got {other:?}"),
+    }
 
     server.abort();
 }
