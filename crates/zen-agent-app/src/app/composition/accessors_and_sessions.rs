@@ -166,6 +166,10 @@ impl RuntimeArchitecture {
         self.services.learning.as_ref()
     }
 
+    pub(crate) fn extensions_service(&self) -> &ExtensionService {
+        self.services.extensions.as_ref()
+    }
+
     pub(crate) fn autonomy_service(&self) -> &AutonomyService {
         self.services.autonomy.as_ref()
     }

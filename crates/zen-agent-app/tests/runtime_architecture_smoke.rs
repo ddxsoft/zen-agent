@@ -9409,6 +9409,35 @@ fn app_source(relative: &str) -> String {
         }
         return parts.join("\n");
     }
+    if relative.starts_with("app/services/") && relative.ends_with(".rs") {
+        let mut parts = vec![fs::read_to_string(&path)
+            .expect("app source should be readable")
+            .replace("\r\n", "\n")];
+        let subdir = path.with_extension("");
+        if subdir.is_dir() {
+            let mut subfiles: Vec<_> = fs::read_dir(&subdir)
+                .expect("service submodule dir should be readable")
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .filter(|entry| {
+                    entry.extension().and_then(|e| e.to_str()) == Some("rs")
+                        && entry
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .is_some_and(|name| name != "tests.rs" && !name.ends_with("_tests.rs"))
+                })
+                .collect();
+            subfiles.sort();
+            for subfile in subfiles {
+                parts.push(
+                    fs::read_to_string(subfile)
+                        .expect("service submodule should be readable")
+                        .replace("\r\n", "\n"),
+                );
+            }
+        }
+        return parts.join("\n");
+    }
     if !path.exists() {
         match relative {
             "session_runtime.rs"
@@ -9896,13 +9925,15 @@ fn skill_recommendation_application_path_is_bounded_and_delegating() {
 
     let facade_body = method_body(&facade, "recommend_skills");
     let boundary_body = method_body(&boundary, "recommend_skills");
-    let composition_body = method_body(&composition, "recommend_skills");
 
     assert!(facade_body.contains("self.runtime.recommend_skills(request).await"));
-    assert!(boundary_body.contains("RuntimeArchitecture::recommend_skills(self, request).await"));
-    assert!(composition_body.contains("self.services.extensions.recommend_skills(request).await"));
+    assert!(boundary_body.contains("self.extensions_service().recommend_skills(request).await"));
+    assert!(
+        !composition.contains("async fn recommend_skills("),
+        "RuntimeArchitecture must not retain pass-through recommend_skills wrapper"
+    );
 
-    for body in [&facade_body, &boundary_body, &composition_body] {
+    for body in [&facade_body, &boundary_body] {
         for forbidden in [
             "validate_recommend_skills_request",
             "evaluate_skill_recommendations",
@@ -10130,24 +10161,19 @@ fn v0133_m2_daily_plan_application_path_is_bounded_and_delegating() {
 
     let facade_body = method_body(&facade, "preview_skill_daily_plan");
     let boundary_body = method_body(&boundary, "preview_skill_daily_plan");
-    let composition_body = method_body(&composition, "preview_skill_daily_plan");
 
     assert!(facade_body.contains("self.runtime.preview_skill_daily_plan(request).await"));
-    assert!(boundary_body
-        .contains("RuntimeArchitecture::preview_skill_daily_plan(self, request).await"));
-    for required in [
-        "self.services",
-        ".extensions",
-        ".preview_skill_daily_plan(request)",
-        ".await",
-    ] {
-        assert!(
-            composition_body.contains(required),
-            "composition daily plan delegate missing {required}"
-        );
-    }
+    assert!(
+        boundary_body.contains("self.extensions_service()")
+            && boundary_body.contains(".preview_skill_daily_plan(request)")
+            && boundary_body.contains(".await")
+    );
+    assert!(
+        !composition.contains("async fn preview_skill_daily_plan("),
+        "RuntimeArchitecture must not retain pass-through preview_skill_daily_plan wrapper"
+    );
 
-    for body in [&facade_body, &boundary_body, &composition_body] {
+    for body in [&facade_body, &boundary_body] {
         for forbidden in [
             "validate_preview_skill_daily_plan_request",
             "focused_plan_from_catalog",

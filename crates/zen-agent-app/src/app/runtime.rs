@@ -369,7 +369,10 @@ impl ZenAgentApp {
         &self,
         request: crate::GetSessionSkillUsageRequest,
     ) -> Result<crate::SessionSkillUsageSnapshot, crate::SkillUsageError> {
-        self.architecture().get_session_skill_usage(request).await
+        self.architecture()
+            .extensions_service()
+            .get_session_skill_usage(request)
+            .await
     }
     pub async fn prepare_skill_use_for_test(
         &self,
@@ -422,7 +425,10 @@ impl ZenAgentApp {
         &self,
         request: crate::GetSessionSkillStateRequest,
     ) -> Result<crate::SessionSkillStateSnapshot, crate::SessionSkillAttachmentServiceError> {
-        self.architecture().get_session_skill_state(request).await
+        self.architecture()
+            .extensions_service()
+            .get_session_skill_state(request)
+            .await
     }
 
     pub async fn recommend_skills_for_session_for_test(

@@ -1,0 +1,1097 @@
+use super::*;
+
+impl ExtensionService {
+    pub(crate) async fn list_mcp_servers_for_operator(
+        &self,
+    ) -> Result<Vec<McpServerOperatorSnapshot>> {
+        let catalog = self.mcp_operator_config_catalog();
+        let mut snapshots = Vec::new();
+        for config in &catalog.configs {
+            snapshots.push(self.snapshot_for_mcp_config(config).await?);
+        }
+        for error in &catalog.errors {
+            snapshots.push(snapshot_for_invalid_mcp_config(error));
+        }
+        snapshots.sort_by(|left, right| left.server_id.cmp(&right.server_id));
+        Ok(snapshots)
+    }
+
+    pub(crate) async fn inspect_mcp_server_for_operator(
+        &self,
+        server_id: impl AsRef<str>,
+    ) -> Result<McpServerOperatorSnapshot> {
+        let server_id = server_id.as_ref();
+        if let Some(config) = self.mcp_operator_config(server_id) {
+            return self.snapshot_for_mcp_config(&config).await;
+        }
+        if let Some(error) = self
+            .mcp_operator_config_catalog()
+            .errors
+            .iter()
+            .find(|error| error.file_name == server_id)
+        {
+            return Ok(snapshot_for_invalid_mcp_config(error));
+        }
+        Err(anyhow!("unknown MCP server: {server_id}"))
+    }
+
+    pub(crate) async fn enable_mcp_server_for_operator(
+        &self,
+        server_id: impl AsRef<str>,
+    ) -> Result<McpServerOperatorSnapshot> {
+        self.set_mcp_server_enabled_override(server_id.as_ref(), true, None)
+            .await
+    }
+
+    pub(crate) async fn disable_mcp_server_for_operator(
+        &self,
+        server_id: impl AsRef<str>,
+        disabled_reason: Option<String>,
+    ) -> Result<McpServerOperatorSnapshot> {
+        self.set_mcp_server_enabled_override(server_id.as_ref(), false, disabled_reason)
+            .await
+    }
+
+    pub(crate) async fn check_mcp_server_for_operator(
+        &self,
+        server_id: impl AsRef<str>,
+    ) -> Result<McpServerCheckEvidence> {
+        let server_id = server_id.as_ref();
+        let config = self
+            .mcp_operator_config(server_id)
+            .ok_or_else(|| anyhow!("unknown MCP server: {server_id}"))?;
+        let store = self.mcp_operator_store()?;
+        let workspace_id = build_bootstrap_workspace();
+        let override_record = store
+            .get_mcp_server_enabled_override(&workspace_id, server_id)
+            .await?;
+        let effective_enabled = override_record
+            .as_ref()
+            .map(|record| record.enabled)
+            .unwrap_or(config.enabled);
+        if !effective_enabled {
+            let evidence = self
+                .build_mcp_check_evidence(
+                    &config,
+                    McpOperatorServerRuntimeState::Disabled,
+                    McpOperatorReasonCode::ConfigDisabled.as_str().to_owned(),
+                    "MCP server is disabled by configuration or operator override".to_owned(),
+                    "skipped".to_owned(),
+                    0,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                )
+                .await?;
+            store
+                .record_mcp_server_check_evidence(evidence.clone())
+                .await?;
+            return Ok(evidence);
+        }
+
+        if is_remote_mcp_transport(&config.transport) {
+            if let Some(reason_code) = self.mcp_check_trust_block_reason(&config).await? {
+                let evidence = self
+                    .build_mcp_check_evidence(
+                        &config,
+                        McpOperatorServerRuntimeState::Blocked,
+                        reason_code,
+                        "MCP remote check is blocked by trust policy".to_owned(),
+                        "trust_blocked".to_owned(),
+                        config.timeout_secs.saturating_mul(1000),
+                        None,
+                        0,
+                        0,
+                        0,
+                        0,
+                    )
+                    .await?;
+                store
+                    .record_mcp_server_check_evidence(evidence.clone())
+                    .await?;
+                return Ok(evidence);
+            }
+        }
+
+        if config.transport == "stdio" && config.runtime_kind.is_some() {
+            let runtime_resolution = config.runtime_resolution.clone();
+            if !runtime_resolution
+                .as_ref()
+                .is_some_and(|evidence| evidence.state == RuntimeResolutionState::Ready)
+            {
+                let evidence = self
+                    .build_mcp_check_evidence(
+                        &config,
+                        McpOperatorServerRuntimeState::Blocked,
+                        McpOperatorReasonCode::RuntimeSetupNeeded
+                            .as_str()
+                            .to_owned(),
+                        "MCP stdio runtime is not ready".to_owned(),
+                        "runtime_setup_needed".to_owned(),
+                        config.timeout_secs.saturating_mul(1000),
+                        None,
+                        0,
+                        0,
+                        0,
+                        0,
+                    )
+                    .await?;
+                store
+                    .record_mcp_server_check_evidence(evidence.clone())
+                    .await?;
+                return Ok(evidence);
+            }
+        }
+
+        if config.transport == "stdio" {
+            let evidence = self
+                .build_mcp_check_evidence(
+                    &config,
+                    McpOperatorServerRuntimeState::Blocked,
+                    MCP_STDIO_SESSION_CONTEXT_REQUIRED.to_owned(),
+                    "MCP stdio requires a contextful approved process session".to_owned(),
+                    "session_context_required".to_owned(),
+                    config.timeout_secs.saturating_mul(1000),
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                )
+                .await?;
+            store
+                .record_mcp_server_check_evidence(evidence.clone())
+                .await?;
+            return Ok(evidence);
+        }
+
+        let mcp_client = self
+            .deps
+            .mcp_client
+            .clone()
+            .ok_or_else(|| anyhow!("MCP client is not configured"))?;
+        let timeout_ms = config.timeout_secs.saturating_mul(1000);
+        let init_result = mcp_client
+            .initialize(McpInitializeRequest {
+                server_id: server_id.to_owned(),
+            })
+            .await;
+        let (
+            runtime_state,
+            reason_code,
+            message,
+            startup_result,
+            transport_error_category,
+            tool_count,
+            resource_count,
+            degraded_tool_count,
+            degraded_resource_count,
+            catalog_tools,
+            catalog_resources,
+        ) = match init_result {
+            Ok(status) => {
+                let tools = mcp_client
+                    .list_tools(McpListToolsRequest {
+                        server_id: server_id.to_owned(),
+                    })
+                    .await;
+                let resources = mcp_client
+                    .list_resources(McpListResourcesRequest {
+                        server_id: server_id.to_owned(),
+                    })
+                    .await;
+                match (tools, resources) {
+                    (Ok(tools), Ok(resources)) => {
+                        let sanitized = sanitize_mcp_catalog_for_snapshot(tools, resources);
+                        (
+                            McpOperatorServerRuntimeState::Ready,
+                            McpOperatorReasonCode::CheckSucceeded.as_str().to_owned(),
+                            status.message,
+                            "initialized".to_owned(),
+                            None,
+                            sanitized.tools.len() as u32,
+                            sanitized.resources.len() as u32,
+                            sanitized.degraded_tool_count,
+                            sanitized.degraded_resource_count,
+                            Some(sanitized.tools),
+                            Some(sanitized.resources),
+                        )
+                    }
+                    (tools, resources) => (
+                        McpOperatorServerRuntimeState::Degraded,
+                        McpOperatorReasonCode::CatalogDegraded.as_str().to_owned(),
+                        format!(
+                            "MCP catalog check failed after initialize: tools={} resources={}",
+                            error_message(tools.err()),
+                            error_message(resources.err())
+                        ),
+                        "initialized_catalog_degraded".to_owned(),
+                        None,
+                        0,
+                        0,
+                        0,
+                        0,
+                        None,
+                        None,
+                    ),
+                }
+            }
+            Err(error) => {
+                let (reason_code, transport_error_category) =
+                    classify_mcp_operator_transport_error(&error);
+                (
+                    McpOperatorServerRuntimeState::Degraded,
+                    reason_code.as_str().to_owned(),
+                    format!("MCP initialize failed: {error}"),
+                    "failed".to_owned(),
+                    Some(transport_error_category),
+                    0,
+                    0,
+                    0,
+                    0,
+                    None,
+                    None,
+                )
+            }
+        };
+
+        let evidence = self
+            .build_mcp_check_evidence(
+                &config,
+                runtime_state,
+                reason_code.clone(),
+                message,
+                startup_result,
+                timeout_ms,
+                transport_error_category,
+                tool_count,
+                resource_count,
+                degraded_resource_count,
+                degraded_tool_count,
+            )
+            .await?;
+        store
+            .record_mcp_server_check_evidence(evidence.clone())
+            .await?;
+
+        if runtime_state == McpOperatorServerRuntimeState::Ready
+            && reason_code == McpOperatorReasonCode::CheckSucceeded.as_str()
+        {
+            if let (Some(tools), Some(resources)) = (catalog_tools, catalog_resources) {
+                let trust_policy = self.mcp_trust_policy_for_config(&config).await?;
+                let snapshot = McpCatalogSnapshot {
+                    workspace_id: workspace_id.0.clone(),
+                    server_id: config.server_id.clone(),
+                    config_digest: digest_mcp_config(&config),
+                    policy_revision: catalog_snapshot_query_for_config(
+                        &config,
+                        &workspace_id.0,
+                        trust_policy.as_ref(),
+                    )
+                    .policy_revision,
+                    tools,
+                    resources,
+                    tool_count,
+                    resource_count,
+                    degraded_tool_count,
+                    degraded_resource_count,
+                    captured_at: evidence.checked_at.clone(),
+                };
+                store.replace_catalog_snapshot(snapshot).await?;
+            }
+        }
+
+        Ok(evidence)
+    }
+
+    pub(crate) async fn current_mcp_catalog_snapshot_for_operator(
+        &self,
+        server_id: &str,
+    ) -> Result<Option<McpCatalogSnapshot>> {
+        let config = self
+            .mcp_operator_config(server_id)
+            .ok_or_else(|| anyhow!("unknown MCP server: {server_id}"))?;
+        if config.transport == "stdio" {
+            return Err(anyhow!(MCP_STDIO_SESSION_CONTEXT_REQUIRED));
+        }
+        let store = self.mcp_operator_store()?;
+        let workspace_id = build_bootstrap_workspace();
+        let trust_policy = self.mcp_trust_policy_for_config(&config).await?;
+        let query =
+            catalog_snapshot_query_for_config(&config, &workspace_id.0, trust_policy.as_ref());
+        store.current_catalog_snapshot(query).await
+    }
+
+    pub(crate) async fn project_current_mcp_registry_tools(
+        &self,
+    ) -> Result<McpSnapshotRegistryProjection> {
+        let Some(store) = self.deps.mcp_operator_store.as_ref() else {
+            return Ok(McpSnapshotRegistryProjection {
+                tools: Vec::new(),
+                conflicts: Vec::new(),
+            });
+        };
+        let workspace_id = build_bootstrap_workspace();
+        let mut tools = Vec::new();
+        let mut owners_by_tool = BTreeMap::<String, Vec<String>>::new();
+
+        for config in &self.mcp_operator_config_catalog().configs {
+            if config.transport == "stdio" {
+                continue;
+            }
+            if !self
+                .mcp_server_effective_enabled(&workspace_id, config)
+                .await?
+            {
+                continue;
+            }
+            if self.mcp_check_trust_block_reason(config).await?.is_some() {
+                continue;
+            }
+            let trust_policy = self.mcp_trust_policy_for_config(config).await?;
+            let query =
+                catalog_snapshot_query_for_config(config, &workspace_id.0, trust_policy.as_ref());
+            let Some(snapshot) = store.current_catalog_snapshot(query).await? else {
+                continue;
+            };
+            let trust_state = trust_policy
+                .as_ref()
+                .map(|policy| policy.readiness_state.as_str())
+                .or(config.trust_state.as_deref());
+            let server_tools =
+                project_snapshot_tools_for_config(config, &snapshot.tools, trust_state)?;
+            for tool in server_tools {
+                owners_by_tool
+                    .entry(tool.name.clone())
+                    .or_default()
+                    .push(config.server_id.clone());
+                tools.push(tool);
+            }
+        }
+
+        Ok(resolve_snapshot_projection_conflicts(tools, owners_by_tool))
+    }
+
+    pub(super) async fn mcp_server_effective_enabled(
+        &self,
+        workspace_id: &WorkspaceId,
+        config: &McpOperatorConfigInput,
+    ) -> Result<bool> {
+        let store = self.mcp_operator_store()?;
+        let override_record = store
+            .get_mcp_server_enabled_override(workspace_id, &config.server_id)
+            .await?;
+        Ok(override_record
+            .as_ref()
+            .map(|record| record.enabled)
+            .unwrap_or(config.enabled))
+    }
+
+    pub(super) async fn mcp_trust_policy_for_config(
+        &self,
+        config: &McpOperatorConfigInput,
+    ) -> Result<Option<zen_agent_domain::ExternalSourceTrustPolicy>> {
+        let Some(store) = self.deps.external_source_trust_policy.as_deref() else {
+            return Ok(None);
+        };
+        let source_id = ExternalSourceId::new(format!("mcp.{}", config.server_id))?;
+        store
+            .get_trust_policy_for_source(ExternalSourceKind::Mcp, &source_id)
+            .await
+    }
+
+    pub(super) fn mcp_operator_config_catalog(&self) -> McpOperatorConfigCatalogInput {
+        self.deps
+            .mcp_operator_config_catalog
+            .read()
+            .expect("mcp operator config catalog lock")
+            .clone()
+    }
+
+    pub(super) fn reload_mcp_operator_config(&self, config: McpOperatorConfigInput) {
+        let mut catalog = self
+            .deps
+            .mcp_operator_config_catalog
+            .write()
+            .expect("mcp operator config catalog lock");
+        catalog
+            .configs
+            .retain(|existing| existing.server_id != config.server_id);
+        catalog.configs.push(config);
+    }
+
+    fn mcp_operator_config(&self, server_id: &str) -> Option<McpOperatorConfigInput> {
+        self.deps
+            .mcp_operator_config_catalog
+            .read()
+            .expect("mcp operator config catalog lock")
+            .configs
+            .iter()
+            .find(|config| config.server_id == server_id)
+            .cloned()
+    }
+
+    fn mcp_operator_store(&self) -> Result<&dyn McpOperatorStorePort> {
+        self.deps
+            .mcp_operator_store
+            .as_deref()
+            .ok_or_else(|| anyhow!("MCP operator store is not configured"))
+    }
+
+    pub(super) fn mcp_registry_store(&self) -> Result<&dyn McpRegistryStorePort> {
+        self.deps
+            .mcp_registry_store
+            .as_deref()
+            .ok_or_else(|| anyhow!("MCP registry store is not configured"))
+    }
+
+    pub(super) fn mcp_config_store(&self) -> Result<&dyn McpConfigStorePort> {
+        self.deps
+            .mcp_config_store
+            .as_deref()
+            .ok_or_else(|| anyhow!("MCP config store is not configured"))
+    }
+
+    pub(super) async fn mcp_check_trust_block_reason(
+        &self,
+        config: &McpOperatorConfigInput,
+    ) -> Result<Option<String>> {
+        let Some(store) = self.deps.external_source_trust_policy.as_deref() else {
+            return Ok(Some("mcp.trust.missing_policy".to_owned()));
+        };
+        let source_id = ExternalSourceId::new(format!("mcp.{}", config.server_id))?;
+        let Some(policy) = store
+            .get_trust_policy_for_source(ExternalSourceKind::Mcp, &source_id)
+            .await?
+        else {
+            return Ok(Some("mcp.trust.missing_policy".to_owned()));
+        };
+        Ok(remote_trust_block_reason(&policy, &config.transport))
+    }
+
+    async fn set_mcp_server_enabled_override(
+        &self,
+        server_id: &str,
+        enabled: bool,
+        disabled_reason: Option<String>,
+    ) -> Result<McpServerOperatorSnapshot> {
+        self.mcp_operator_config(server_id)
+            .ok_or_else(|| anyhow!("unknown MCP server: {server_id}"))?;
+        let store = self.mcp_operator_store()?;
+        let workspace_id = build_bootstrap_workspace();
+        store
+            .set_mcp_server_enabled_override(McpServerEnabledOverride {
+                workspace_id: workspace_id.0,
+                server_id: server_id.to_owned(),
+                enabled,
+                disabled_reason: if enabled { None } else { disabled_reason },
+                updated_at: now_rfc3339()?,
+            })
+            .await?;
+        self.inspect_mcp_server_for_operator(server_id).await
+    }
+
+    async fn snapshot_for_mcp_config(
+        &self,
+        config: &McpOperatorConfigInput,
+    ) -> Result<McpServerOperatorSnapshot> {
+        let store = self.mcp_operator_store()?;
+        let workspace_id = build_bootstrap_workspace();
+        let override_record = store
+            .get_mcp_server_enabled_override(&workspace_id, &config.server_id)
+            .await?;
+        let latest_check = store
+            .latest_mcp_server_check_evidence(&workspace_id, &config.server_id)
+            .await?;
+        let enabled = override_record
+            .as_ref()
+            .map(|record| record.enabled)
+            .unwrap_or(config.enabled);
+        let runtime_state = if !enabled {
+            McpOperatorServerRuntimeState::Disabled.as_str().to_owned()
+        } else {
+            latest_check
+                .as_ref()
+                .map(|check| check.runtime_state.clone())
+                .unwrap_or_else(|| McpOperatorServerRuntimeState::Enabled.as_str().to_owned())
+        };
+        let reason_code = if !enabled {
+            McpOperatorReasonCode::ConfigDisabled.as_str().to_owned()
+        } else {
+            latest_check
+                .as_ref()
+                .map(|check| check.reason_code.clone())
+                .unwrap_or_else(|| McpOperatorReasonCode::ConfigReady.as_str().to_owned())
+        };
+        let authorization = self.mcp_authorization_lifecycle_for_config(config).await?;
+        let next_action = authorization
+            .as_ref()
+            .and_then(|authorization| authorization.next_action.clone())
+            .unwrap_or_else(|| mcp_operator_next_action(config, enabled, &reason_code));
+        let catalog = self
+            .current_mcp_catalog_snapshot_for_operator(&config.server_id)
+            .await
+            .ok()
+            .flatten();
+        let read_only_source = catalog
+            .as_ref()
+            .map(|snapshot| {
+                crate::mcp::catalog_projection::read_only_source_label(config, &snapshot.tools)
+            })
+            .unwrap_or_else(|| {
+                if config.operator_attest_read_only {
+                    "operator_attested".to_owned()
+                } else {
+                    "none".to_owned()
+                }
+            });
+        Ok(McpServerOperatorSnapshot {
+            server_id: config.server_id.clone(),
+            display_name: config.display_name.clone(),
+            enabled,
+            transport: config.transport.clone(),
+            endpoint_summary: endpoint_summary(config.endpoint_url.as_deref()),
+            network_egress_posture: network_egress_posture(
+                config,
+                runtime_state_for_network(&runtime_state),
+            ),
+            tls_policy: tls_policy(config.endpoint_url.as_deref()),
+            runtime_state,
+            reason_code,
+            config_digest: digest_mcp_config(config),
+            startup_policy: config.startup_policy.clone(),
+            read_only: config.read_only,
+            operator_attest_read_only: config.operator_attest_read_only,
+            read_only_source: Some(read_only_source),
+            credential_refs: if config.transport == "stdio" {
+                config.env_keys.clone()
+            } else {
+                mcp_credential_refs(config)
+            },
+            trust_state: config.trust_state.clone(),
+            allowed_tool_name_prefixes: config.allowed_tool_name_prefixes.clone(),
+            allowed_resource_uri_prefixes: config.allowed_resource_uri_prefixes.clone(),
+            latest_check: latest_check.clone(),
+            next_action: Some(next_action),
+            authorization_state: authorization
+                .as_ref()
+                .map(|authorization| authorization.state.as_str().to_owned()),
+            authorization_reason_code: authorization
+                .as_ref()
+                .and_then(|authorization| authorization.reason_code.clone()),
+            authorization_expiry: authorization
+                .as_ref()
+                .map(|authorization| authorization.expiry.as_str().to_owned()),
+            authorization_redaction_marker: authorization
+                .as_ref()
+                .map(|authorization| authorization.redaction_marker.clone()),
+            runtime_resolution: latest_check
+                .as_ref()
+                .and_then(|check| check.runtime_resolution.clone())
+                .or_else(|| config.runtime_resolution.clone()),
+            oauth_registration: config.oauth_registration.clone(),
+        })
+    }
+
+    async fn mcp_authorization_lifecycle_for_config(
+        &self,
+        config: &McpOperatorConfigInput,
+    ) -> Result<Option<McpAuthorizationLifecycleSnapshot>> {
+        if !matches!(config.transport.as_str(), "http" | "sse")
+            || config.oauth_registration.is_none()
+        {
+            return Ok(None);
+        }
+        let (Some(device_store), Some(authorization_store)) = (
+            self.deps.mcp_oauth_device_authorization_store.as_deref(),
+            self.deps.mcp_authorization_store.as_deref(),
+        ) else {
+            return Ok(None);
+        };
+        let workspace_id = build_bootstrap_workspace();
+        let server_id = McpServerId::new(config.server_id.clone())?;
+        let Some(metadata_record) = device_store
+            .current_oauth_metadata_for_server(
+                &workspace_id,
+                &server_id,
+                &config_digest_without_prefix(config),
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let binding = metadata_record.registration.to_token_binding(
+            workspace_id.clone(),
+            server_id.clone(),
+            metadata_record.config_digest.clone(),
+        )?;
+        if let Some(record) = authorization_store.current_authorization(&binding).await? {
+            return Ok(Some(McpAuthorizationLifecycleSnapshot::from_record(
+                &record,
+                OffsetDateTime::now_utc(),
+            )));
+        }
+        Ok(device_store
+            .current_device_authorization_job(&workspace_id, &server_id)
+            .await?
+            .as_ref()
+            .map(McpAuthorizationLifecycleSnapshot::from_device_authorization_job))
+    }
+
+    pub(super) async fn mcp_authorization_lifecycle_for_loaded_config(
+        &self,
+        config: &zen_agent_adapters::McpServerConfig,
+    ) -> Result<Option<McpAuthorizationLifecycleSnapshot>> {
+        let oauth_registration =
+            config
+                .oauth_registration
+                .as_ref()
+                .map(|oauth| McpOperatorOAuthRegistrationSummary {
+                    issuer: oauth.issuer.clone(),
+                    client_id: oauth.client_id.clone(),
+                    scopes: oauth.scopes.clone(),
+                    audience: oauth.audience.clone(),
+                    resource: oauth.resource.clone(),
+                    grant_policy: oauth.grant_policy.clone(),
+                });
+        let operator_config = McpOperatorConfigInput {
+            server_id: config.server_id.clone(),
+            display_name: config.display_name.clone(),
+            enabled: config.enabled,
+            transport: config.transport.clone(),
+            command: config.command.clone(),
+            runtime_kind: config.runtime_kind.clone(),
+            script_entrypoint: config.script_entrypoint.clone(),
+            runtime_resolution: None,
+            endpoint_url: config.endpoint_url.clone(),
+            args: config.args.clone(),
+            working_dir: config.working_dir.clone(),
+            env_keys: config.env_keys.clone(),
+            credential_ref: None,
+            header_ref_names: config
+                .header_bindings
+                .iter()
+                .map(|binding| binding.name.clone())
+                .collect(),
+            credential_env_keys: config
+                .credential_definitions
+                .iter()
+                .map(|definition| definition.env_key.clone())
+                .collect(),
+            timeout_secs: config.timeout_secs,
+            connect_timeout_secs: config.connect_timeout_secs,
+            request_timeout_secs: config.request_timeout_secs,
+            tool_execution_timeout_secs: config.tool_execution_timeout_secs,
+            max_response_bytes: config.max_response_bytes,
+            allow_localhost: config.allow_localhost,
+            startup_policy: config.startup_policy.clone(),
+            allowed_tool_name_prefixes: config.allowed_tool_name_prefixes.clone(),
+            allowed_tool_names: config.allowed_tool_names.clone(),
+            allowed_resource_uri_prefixes: config.allowed_resource_uri_prefixes.clone(),
+            read_only: config.read_only,
+            operator_attest_read_only: config.operator_attest_read_only,
+            trust_state: None,
+            oauth_registration,
+        };
+        self.mcp_authorization_lifecycle_for_config(&operator_config)
+            .await
+    }
+
+    pub(crate) async fn record_mcp_authorization_blocked_check(
+        &self,
+        server_id: &str,
+        reason_code: impl Into<String>,
+    ) -> Result<McpServerCheckEvidence> {
+        let config = self
+            .mcp_operator_config(server_id)
+            .ok_or_else(|| anyhow!("unknown MCP server: {server_id}"))?;
+        let evidence = self
+            .build_mcp_check_evidence(
+                &config,
+                McpOperatorServerRuntimeState::Blocked,
+                reason_code.into(),
+                "MCP OAuth authorization refresh failed before check".to_owned(),
+                "authorization_blocked".to_owned(),
+                config.timeout_secs.saturating_mul(1000),
+                Some("authorization".to_owned()),
+                0,
+                0,
+                0,
+                0,
+            )
+            .await?;
+        self.mcp_operator_store()?
+            .record_mcp_server_check_evidence(evidence.clone())
+            .await?;
+        Ok(evidence)
+    }
+
+    async fn build_mcp_check_evidence(
+        &self,
+        config: &McpOperatorConfigInput,
+        runtime_state: McpOperatorServerRuntimeState,
+        reason_code: impl Into<String>,
+        message: String,
+        startup_result: String,
+        timeout_ms: u64,
+        transport_error_category: Option<String>,
+        tool_count: u32,
+        resource_count: u32,
+        degraded_resource_count: u32,
+        degraded_tool_count: u32,
+    ) -> Result<McpServerCheckEvidence> {
+        Ok(McpServerCheckEvidence {
+            evidence_id: Uuid::new_v4().to_string(),
+            workspace_id: build_bootstrap_workspace().0,
+            server_id: config.server_id.clone(),
+            config_digest: digest_mcp_config(config),
+            runtime_state: runtime_state.as_str().to_owned(),
+            reason_code: reason_code.into(),
+            message,
+            credential_refs: mcp_credential_refs(config),
+            trust_state: config.trust_state.clone(),
+            startup_result,
+            timeout_ms,
+            tool_count,
+            resource_count,
+            degraded_resource_count,
+            degraded_tool_count,
+            transport: config.transport.clone(),
+            endpoint_summary: endpoint_summary(config.endpoint_url.as_deref()),
+            network_egress_posture: network_egress_posture(config, runtime_state),
+            tls_policy: tls_policy(config.endpoint_url.as_deref()),
+            response_byte_bound: config.max_response_bytes,
+            transport_error_category,
+            redaction_marker: "credential_refs_only".to_owned(),
+            checked_at: now_rfc3339()?,
+            runtime_resolution: config.runtime_resolution.clone(),
+        })
+    }
+
+    pub(crate) fn inspect_dependency_preparation(
+        workspace_root: &Path,
+        declaration: DependencyPreparationDeclaration,
+    ) -> Result<DependencyPreparationSnapshot> {
+        LocalDependencyPreparationInspector::new().inspect(workspace_root, declaration)
+    }
+
+    pub(crate) fn create_dependency_preparation_proposal(
+        workspace_root: &Path,
+        declaration: DependencyPreparationDeclaration,
+    ) -> Result<DependencyPreparationProposal> {
+        let inspector = LocalDependencyPreparationInspector::new();
+        let snapshot = inspector.inspect(workspace_root, declaration)?;
+        inspector.build_prepare_proposal(&snapshot)
+    }
+
+    pub(crate) fn review_dependency_preparation_proposal(
+        mut proposal: DependencyPreparationProposal,
+        decision: DependencyPreparationReviewDecision,
+    ) -> DependencyPreparationProposal {
+        proposal.review_decision = Some(decision);
+        proposal.reason_code = match decision {
+            DependencyPreparationReviewDecision::Approved => {
+                DependencyPreparationReasonCode::Approved
+            }
+            DependencyPreparationReviewDecision::Rejected => {
+                DependencyPreparationReasonCode::Rejected
+            }
+        };
+        proposal
+    }
+
+    pub(crate) fn run_dependency_preparation_proposal(
+        proposal: &DependencyPreparationProposal,
+    ) -> DependencyPreparationRunEvidence {
+        DependencyPreparationRunEvidence {
+            proposal_id: proposal.proposal_id.clone(),
+            state: DependencyReadinessState::PolicyBlocked.as_str().to_owned(),
+            reason_code: DependencyPreparationReasonCode::RunDisabled
+                .as_str()
+                .to_owned(),
+            message: "Dependency preparation run is disabled in v0.7.9-M2.".to_owned(),
+        }
+    }
+
+    pub(crate) async fn run_managed_runtime_bootstrap_workflow(
+        bootstrapper: &dyn RuntimeBootstrapPort,
+        resolver: &dyn RuntimeResolverPort,
+        input: ManagedRuntimeBootstrapWorkflowInput,
+    ) -> Result<ManagedRuntimeBootstrapWorkflowOutput> {
+        let bootstrap = bootstrapper
+            .bootstrap_runtime(RuntimeBootstrapRequest {
+                kind: input.kind,
+                config: input.config.clone(),
+                source_policy: input.source_policy,
+            })
+            .await?;
+
+        let resolved = if bootstrap.state == RuntimeResolutionState::Ready {
+            Some(
+                resolver
+                    .resolve_runtime(RuntimeResolveRequest {
+                        kind: input.kind,
+                        config: input.config,
+                    })
+                    .await?,
+            )
+        } else {
+            None
+        };
+
+        Ok(ManagedRuntimeBootstrapWorkflowOutput {
+            bootstrap,
+            resolved,
+        })
+    }
+
+    pub(crate) async fn list_managed_runtime_cache_entries(
+        lifecycle: &dyn RuntimeCacheLifecyclePort,
+        input: ManagedRuntimeCacheLifecycleInput,
+    ) -> Result<Vec<RuntimeCacheEntrySnapshot>> {
+        lifecycle
+            .list_cache_entries(RuntimeCacheLifecycleListRequest {
+                config: input.config,
+            })
+            .await
+    }
+
+    pub(crate) async fn inspect_managed_runtime_cache_entry(
+        lifecycle: &dyn RuntimeCacheLifecyclePort,
+        input: ManagedRuntimeCacheEntryInput,
+    ) -> Result<RuntimeCacheEntrySnapshot> {
+        lifecycle
+            .inspect_cache_entry(RuntimeCacheLifecycleInspectRequest {
+                config: input.config,
+                cache_key: input.cache_key,
+            })
+            .await
+    }
+
+    pub(crate) async fn verify_managed_runtime_cache_entry(
+        lifecycle: &dyn RuntimeCacheLifecyclePort,
+        input: ManagedRuntimeCacheEntryInput,
+    ) -> Result<RuntimeCacheEntrySnapshot> {
+        lifecycle
+            .verify_cache_entry(RuntimeCacheLifecycleVerifyRequest {
+                config: input.config,
+                cache_key: input.cache_key,
+            })
+            .await
+    }
+
+    pub(crate) async fn create_managed_runtime_cache_prune_proposal(
+        lifecycle: &dyn RuntimeCacheLifecyclePort,
+        input: ManagedRuntimeCacheLifecycleInput,
+    ) -> Result<RuntimeCachePruneProposal> {
+        lifecycle
+            .create_prune_proposal(RuntimeCachePruneProposalRequest {
+                config: input.config,
+            })
+            .await
+    }
+
+    pub(crate) async fn apply_managed_runtime_cache_cleanup(
+        lifecycle: &dyn RuntimeCacheLifecyclePort,
+        input: ManagedRuntimeCacheCleanupInput,
+    ) -> Result<RuntimeCacheCleanupEvidence> {
+        if !input.apply {
+            return Ok(RuntimeCacheCleanupEvidence {
+                proposal_id: input.proposal.proposal_id,
+                applied: false,
+                deleted_cache_keys: Vec::new(),
+                skipped_cache_keys: input
+                    .proposal
+                    .entries
+                    .into_iter()
+                    .map(|entry| entry.cache_key)
+                    .collect(),
+                reason_code: RuntimeCacheLifecycleReasonCode::CleanupNoop,
+                operator_hint: Some("Cleanup requires explicit operator intent.".to_owned()),
+            });
+        }
+
+        lifecycle
+            .apply_cleanup(RuntimeCacheCleanupApplyRequest {
+                config: input.config,
+                proposal: input.proposal,
+            })
+            .await
+    }
+
+    pub(crate) async fn list_managed_runtime_statuses(
+        resolver: &dyn RuntimeResolverPort,
+        input: ManagedRuntimeStatusInput,
+    ) -> Result<Vec<ManagedRuntimeStatusSnapshot>> {
+        let latest_bootstrap = input.latest_bootstrap;
+        let mut statuses = Vec::new();
+        for kind in [ManagedRuntimeKind::Node, ManagedRuntimeKind::Python] {
+            let evidence = resolver
+                .resolve_runtime(RuntimeResolveRequest {
+                    kind,
+                    config: input.config.clone(),
+                })
+                .await?;
+            let enabled = match kind {
+                ManagedRuntimeKind::Node => input.config.node.enabled,
+                ManagedRuntimeKind::Python => input.config.python.enabled,
+            };
+            statuses.push(status_from_managed_runtime_evidence(
+                evidence,
+                enabled,
+                latest_bootstrap
+                    .iter()
+                    .find(|bootstrap| bootstrap.runtime_kind == kind),
+            ));
+        }
+        Ok(statuses)
+    }
+
+    pub(crate) async fn read_mcp_resource(
+        &self,
+        request: ReadMcpResourceRequest,
+    ) -> Result<McpResourceReadSnapshot> {
+        if self
+            .mcp_operator_config(&request.server_id)
+            .is_some_and(|config| config.transport == "stdio")
+        {
+            return Err(anyhow!(MCP_STDIO_SESSION_CONTEXT_REQUIRED));
+        }
+        let mcp_client = self
+            .deps
+            .mcp_client
+            .clone()
+            .ok_or_else(|| anyhow!("MCP client is not configured"))?;
+        Self::read_mcp_resource_with_client(mcp_client, request).await
+    }
+
+    pub(crate) async fn read_mcp_resource_with_client(
+        mcp_client: Arc<dyn McpClientPort>,
+        request: ReadMcpResourceRequest,
+    ) -> Result<McpResourceReadSnapshot> {
+        let (normalized_resource_uri, raw_resource_uri) =
+            Self::normalize_mcp_resource_uri(&request.server_id, &request.resource_uri)?;
+        if !request
+            .allowed_uri_prefixes
+            .iter()
+            .any(|prefix| normalized_resource_uri.starts_with(prefix))
+        {
+            return Err(anyhow!(
+                "{}: MCP resource URI is outside allowed prefixes",
+                McpReadinessReasonCode::ResourcePrefixBlocked.as_str()
+            ));
+        }
+
+        let status = mcp_client.connection_status(&request.server_id).await?;
+        if status.state != McpConnectionState::Ready.as_str() {
+            return Err(anyhow!(
+                "MCP server {} is not ready: {}",
+                request.server_id,
+                status.message
+            ));
+        }
+
+        let result = mcp_client
+            .read_resource(McpReadResourceRequest {
+                server_id: request.server_id.clone(),
+                resource_uri: raw_resource_uri,
+                max_result_bytes: request.max_result_bytes,
+            })
+            .await?;
+        let reason_code = "mcp.resource.read_succeeded";
+        let truncation_reason_code = result
+            .truncated
+            .then(|| McpReadinessReasonCode::OutputTruncated.as_str().to_owned());
+        let audit_json = serde_json::json!({
+            "contract_kind": "mcp_resource_read",
+            "server_id": request.server_id,
+            "normalized_resource_uri": normalized_resource_uri,
+            "raw_resource_uri": result.resource_uri,
+            "outcome": "SUCCEEDED",
+            "original_bytes": result.original_bytes,
+            "returned_bytes": result.returned_bytes,
+            "truncated": result.truncated,
+            "reason_code": reason_code,
+            "truncation_reason_code": truncation_reason_code,
+        })
+        .to_string();
+
+        Ok(McpResourceReadSnapshot {
+            server_id: result.server_id,
+            normalized_resource_uri,
+            outcome: "SUCCEEDED".to_owned(),
+            original_bytes: result.original_bytes as u32,
+            returned_bytes: result.returned_bytes as u32,
+            truncated: result.truncated,
+            reason_code: reason_code.to_owned(),
+            truncation_reason_code,
+            reason: "MCP resource read succeeded".to_owned(),
+            audit_json,
+        })
+    }
+
+    pub(crate) fn normalize_mcp_resource_uri(
+        server_id: &str,
+        resource_uri: &str,
+    ) -> Result<(String, String)> {
+        let mcp_prefix = "mcp://";
+        if let Some(rest) = resource_uri.strip_prefix(mcp_prefix) {
+            let (uri_server_id, raw_resource_uri) = rest
+                .split_once('/')
+                .ok_or_else(|| anyhow!("invalid MCP resource URI"))?;
+            if uri_server_id != server_id {
+                return Err(anyhow!("MCP resource URI server does not match request"));
+            }
+            if raw_resource_uri.is_empty() {
+                return Err(anyhow!("invalid MCP resource URI"));
+            }
+            return Ok((resource_uri.to_owned(), raw_resource_uri.to_owned()));
+        }
+
+        Ok((
+            format!("mcp://{server_id}/{resource_uri}"),
+            resource_uri.to_owned(),
+        ))
+    }
+}
+
+fn config_digest_without_prefix(config: &McpOperatorConfigInput) -> String {
+    let digest = digest_mcp_config(config);
+    digest
+        .strip_prefix("sha256:")
+        .unwrap_or(digest.as_str())
+        .to_owned()
+}
+
+fn status_from_managed_runtime_evidence(
+    evidence: RuntimeResolutionEvidence,
+    enabled: bool,
+    latest_bootstrap: Option<&RuntimeBootstrapEvidence>,
+) -> ManagedRuntimeStatusSnapshot {
+    ManagedRuntimeStatusSnapshot {
+        runtime_kind: evidence.runtime_kind.as_str().to_owned(),
+        enabled,
+        required_version: evidence.required_version,
+        resolution_state: evidence.state.as_str().to_owned(),
+        resolution_source: evidence.source.as_str().to_owned(),
+        reason_code: evidence.reason_code.as_str().to_owned(),
+        resolved_version: evidence.resolved_version,
+        path_label: evidence.path_label,
+        cache_key: evidence.cache_key,
+        checksum_state: evidence.checksum_state,
+        download_source_label: evidence.download_source_label,
+        operator_hint: evidence.operator_hint,
+        side_effects: evidence.side_effects.as_str().to_owned(),
+        latest_bootstrap: latest_bootstrap.map(|bootstrap| ManagedRuntimeLatestBootstrapSummary {
+            state: bootstrap.state.as_str().to_owned(),
+            reason_code: bootstrap.reason_code.as_str().to_owned(),
+            source: bootstrap.source.as_str().to_owned(),
+            cache_key: bootstrap.cache_key.clone(),
+            checksum_state: bootstrap.checksum_state.clone(),
+            download_source_label: bootstrap.download_source_label.clone(),
+            path_label: bootstrap.path_label.clone(),
+        }),
+    }
+}
