@@ -473,7 +473,22 @@ pub fn try_project_context_evidence(
     value
         .validate()
         .map_err(|_| ContextEvidenceProjectionError::from(InvalidRange))?;
-    let guard = |guard: crate::FinalGuardEvaluation| match guard {
+    let wire = ContextControlEvidenceWireV2 {
+        schema_revision: value.schema_revision,
+        budget: Some(project_budget_wire(&value.budget)),
+        assembly: Some(project_assembly_wire(&value.assembly)),
+        reduction: Some(project_reduction_wire(&value.reduction)),
+        frontier: Some(project_frontier_wire(&value.frontier)),
+        recall: Some(project_recall_wire(&value.recall)),
+        calibration: Some(project_calibration_wire(&value.calibration)),
+    };
+    sanitize_and_validate_wire_v2(wire)
+}
+
+fn project_final_guard_wire(
+    guard: FinalGuardEvaluation,
+) -> (Option<String>, Option<String>, Option<String>, Option<bool>) {
+    match guard {
         FinalGuardEvaluation::NotEvaluated => (Some("not_evaluated".to_owned()), None, None, None),
         FinalGuardEvaluation::Evaluated {
             state,
@@ -485,70 +500,97 @@ pub fn try_project_context_evidence(
             Some(reason.canonical_name().to_owned()),
             Some(provider_call_allowed),
         ),
-    };
-    let (budget_eval, budget_state, budget_reason, budget_allowed) =
-        guard(value.budget.final_guard);
-    let (reduction_eval, reduction_state, reduction_reason, reduction_allowed) =
-        guard(value.reduction.final_guard);
-    let calibration = match &value.calibration.evaluation {
-        CalibrationEvaluation::NotEvaluated => CalibrationEvidenceWire {
-            section_schema_revision: Some(value.calibration.section_schema_revision),
-            evaluation: Some("not_evaluated".to_owned()),
-            estimator_revision: Some(value.calibration.estimator_revision),
-            policy_revision: Some(value.calibration.policy_revision),
-            configured_mode: Some(
-                value
-                    .calibration
-                    .configured_mode
-                    .canonical_name()
-                    .to_owned(),
-            ),
-            ..Default::default()
-        },
-        CalibrationEvaluation::Evaluated {
-            state,
-            provider_id,
-            model_id,
-            production_path,
-            runtime_reason,
-            estimate_reason,
-            invalid_reason,
-            raw_estimated_input_units,
-            effective_estimated_input_units,
-            effective_ratio_millis,
-            canary_bucket,
-        } => CalibrationEvidenceWire {
-            section_schema_revision: Some(value.calibration.section_schema_revision),
-            evaluation: Some("evaluated".to_owned()),
-            state: Some(state.canonical_name().to_owned()),
-            provider_id: Some(provider_id.clone()),
-            model_id: Some(model_id.clone()),
-            estimator_revision: Some(value.calibration.estimator_revision),
-            policy_revision: Some(value.calibration.policy_revision),
-            configured_mode: Some(
-                value
-                    .calibration
-                    .configured_mode
-                    .canonical_name()
-                    .to_owned(),
-            ),
-            production_path: Some(
-                match production_path {
-                    crate::CalibrationProductionPath::Cold => "cold",
-                    crate::CalibrationProductionPath::Calibrated => "calibrated",
-                }
-                .to_owned(),
-            ),
-            runtime_reason: Some(runtime_reason.canonical_name().to_owned()),
-            estimate_reason: estimate_reason.map(|reason| reason.canonical_name().to_owned()),
-            invalid_reason: invalid_reason.map(|reason| reason.canonical_name().to_owned()),
-            raw_estimated_input_units: Some(*raw_estimated_input_units),
-            effective_estimated_input_units: Some(*effective_estimated_input_units),
-            effective_ratio_millis: *effective_ratio_millis,
-            canary_bucket: *canary_bucket,
-        },
-    };
-    let semantic_fold = match &value.frontier.semantic_fold {
+    }
+}
+
+fn project_budget_wire(budget: &crate::BudgetEvidence) -> BudgetEvidenceWire {
+    let (final_guard_evaluation, final_guard_state, final_guard_reason, provider_call_allowed) =
+        project_final_guard_wire(budget.final_guard);
+    BudgetEvidenceWire {
+        section_schema_revision: Some(budget.section_schema_revision),
+        estimator_revision: Some(budget.estimator_revision),
+        provider_window_units: Some(budget.provider_window_units),
+        output_reserve_units: Some(budget.output_reserve_units),
+        protocol_overhead_units: Some(budget.protocol_overhead_units),
+        hard_input_limit_units: Some(budget.hard_input_limit_units),
+        raw_estimated_input_units: Some(budget.raw_estimated_input_units),
+        effective_estimated_input_units: Some(budget.effective_estimated_input_units),
+        pressure_state: Some(budget.pressure_state.canonical_name().to_owned()),
+        degraded_reason: budget
+            .degraded_reason
+            .map(|reason| reason.canonical_name().to_owned()),
+        final_guard_evaluation,
+        final_guard_state,
+        final_guard_reason,
+        provider_call_allowed,
+    }
+}
+
+fn project_assembly_wire(assembly: &crate::AssemblyEvidence) -> AssemblyEvidenceWire {
+    AssemblyEvidenceWire {
+        section_schema_revision: Some(assembly.section_schema_revision),
+        request_source: Some(assembly.request_source.canonical_name().to_owned()),
+        policy_source: Some(assembly.policy_source.canonical_name().to_owned()),
+        normalization_reason: assembly
+            .normalization_reason
+            .map(|reason| reason.canonical_name().to_owned()),
+        candidate_count: Some(assembly.candidate_count),
+        decision_count: Some(assembly.decision_count),
+        selected_candidate_count: Some(assembly.selected_candidate_count),
+        dropped_candidate_count: Some(assembly.dropped_candidate_count),
+        decision_reason_counts: assembly
+            .decision_reason_counts
+            .iter()
+            .map(|entry| ContextDecisionReasonCountWire {
+                reason: Some(entry.reason.canonical_name().to_owned()),
+                count: Some(entry.count),
+            })
+            .collect(),
+        estimated_input_units: Some(assembly.estimated_input_units),
+        rendered_input_units: Some(assembly.rendered_input_units),
+        estimate_drift_units: Some(assembly.estimate_drift_units),
+        requires_reduction: Some(assembly.requires_reduction),
+        planning_latency_micros: Some(assembly.planning_latency_micros),
+    }
+}
+
+fn project_reduction_wire(reduction: &crate::ReductionEvidence) -> ReductionEvidenceWire {
+    let (final_guard_evaluation, final_guard_state, final_guard_reason, provider_call_allowed) =
+        project_final_guard_wire(reduction.final_guard);
+    ReductionEvidenceWire {
+        section_schema_revision: Some(reduction.section_schema_revision),
+        invocation: Some(reduction.invocation.as_str().to_owned()),
+        apply_mode: Some(reduction.apply_mode.canonical_name().to_owned()),
+        effective_units_before: Some(reduction.effective_units_before),
+        effective_units_after: Some(reduction.effective_units_after),
+        applied_stages: reduction
+            .applied_stages
+            .iter()
+            .map(|item| item.canonical_name().to_owned())
+            .collect(),
+        skipped_reasons: reduction
+            .skipped_reasons
+            .iter()
+            .map(|item| item.canonical_name().to_owned())
+            .collect(),
+        degraded_reasons: reduction
+            .degraded_reasons
+            .iter()
+            .map(|item| item.canonical_name().to_owned())
+            .collect(),
+        stage_remeasure_count: Some(reduction.stage_remeasure_count),
+        final_estimated_input_units: Some(reduction.final_estimated_input_units),
+        final_guard_evaluation,
+        final_guard_state,
+        final_guard_reason,
+        provider_call_allowed,
+    }
+}
+
+fn project_semantic_fold_wire(
+    semantic_fold: &SemanticFoldEvaluation,
+) -> Option<SemanticFoldEvidenceWire> {
+    match semantic_fold {
         SemanticFoldEvaluation::NotEvaluated => None,
         SemanticFoldEvaluation::Evaluated {
             mode,
@@ -594,162 +636,132 @@ pub fn try_project_context_evidence(
             cost_state: Some(cost_state.as_str().to_owned()),
             latency_micros: *latency_micros,
         }),
-    };
-    let wire = ContextControlEvidenceWireV2 {
-        schema_revision: value.schema_revision,
-        budget: Some(BudgetEvidenceWire {
-            section_schema_revision: Some(value.budget.section_schema_revision),
-            estimator_revision: Some(value.budget.estimator_revision),
-            provider_window_units: Some(value.budget.provider_window_units),
-            output_reserve_units: Some(value.budget.output_reserve_units),
-            protocol_overhead_units: Some(value.budget.protocol_overhead_units),
-            hard_input_limit_units: Some(value.budget.hard_input_limit_units),
-            raw_estimated_input_units: Some(value.budget.raw_estimated_input_units),
-            effective_estimated_input_units: Some(value.budget.effective_estimated_input_units),
-            pressure_state: Some(value.budget.pressure_state.canonical_name().to_owned()),
-            degraded_reason: value
-                .budget
-                .degraded_reason
-                .map(|reason| reason.canonical_name().to_owned()),
-            final_guard_evaluation: budget_eval,
-            final_guard_state: budget_state,
-            final_guard_reason: budget_reason,
-            provider_call_allowed: budget_allowed,
-        }),
-        assembly: Some(AssemblyEvidenceWire {
-            section_schema_revision: Some(value.assembly.section_schema_revision),
-            request_source: Some(value.assembly.request_source.canonical_name().to_owned()),
-            policy_source: Some(value.assembly.policy_source.canonical_name().to_owned()),
-            normalization_reason: value
-                .assembly
-                .normalization_reason
-                .map(|reason| reason.canonical_name().to_owned()),
-            candidate_count: Some(value.assembly.candidate_count),
-            decision_count: Some(value.assembly.decision_count),
-            selected_candidate_count: Some(value.assembly.selected_candidate_count),
-            dropped_candidate_count: Some(value.assembly.dropped_candidate_count),
-            decision_reason_counts: value
-                .assembly
-                .decision_reason_counts
-                .iter()
-                .map(|entry| ContextDecisionReasonCountWire {
-                    reason: Some(entry.reason.canonical_name().to_owned()),
-                    count: Some(entry.count),
-                })
-                .collect(),
-            estimated_input_units: Some(value.assembly.estimated_input_units),
-            rendered_input_units: Some(value.assembly.rendered_input_units),
-            estimate_drift_units: Some(value.assembly.estimate_drift_units),
-            requires_reduction: Some(value.assembly.requires_reduction),
-            planning_latency_micros: Some(value.assembly.planning_latency_micros),
-        }),
-        reduction: Some(ReductionEvidenceWire {
-            section_schema_revision: Some(value.reduction.section_schema_revision),
-            invocation: Some(value.reduction.invocation.as_str().to_owned()),
-            apply_mode: Some(value.reduction.apply_mode.canonical_name().to_owned()),
-            effective_units_before: Some(value.reduction.effective_units_before),
-            effective_units_after: Some(value.reduction.effective_units_after),
-            applied_stages: value
-                .reduction
-                .applied_stages
-                .iter()
-                .map(|item| item.canonical_name().to_owned())
-                .collect(),
-            skipped_reasons: value
-                .reduction
-                .skipped_reasons
-                .iter()
-                .map(|item| item.canonical_name().to_owned())
-                .collect(),
-            degraded_reasons: value
-                .reduction
-                .degraded_reasons
-                .iter()
-                .map(|item| item.canonical_name().to_owned())
-                .collect(),
-            stage_remeasure_count: Some(value.reduction.stage_remeasure_count),
-            final_estimated_input_units: Some(value.reduction.final_estimated_input_units),
-            final_guard_evaluation: reduction_eval,
-            final_guard_state: reduction_state,
-            final_guard_reason: reduction_reason,
-            provider_call_allowed: reduction_allowed,
-        }),
-        frontier: Some(FrontierEvidenceWire {
-            section_schema_revision: Some(value.frontier.section_schema_revision),
-            configured_mode: Some(value.frontier.configured_mode.as_str().to_owned()),
-            effective_mode: Some(value.frontier.effective_mode.as_str().to_owned()),
-            policy_source: Some(value.frontier.policy_source.as_str().to_owned()),
-            resolution_reason: Some(value.frontier.resolution_reason.as_str().to_owned()),
-            selection: Some(value.frontier.selection.as_str().to_owned()),
-            skip_reason: value
-                .frontier
-                .skip_reason
-                .map(|reason| reason.as_str().to_owned()),
-            terminal_reason: value
-                .frontier
-                .terminal_reason
-                .map(|reason| reason.as_str().to_owned()),
-            source_sequence_start: value.frontier.source_sequence_start,
-            source_sequence_end: value.frontier.source_sequence_end,
-            checkpoint_id: value.frontier.checkpoint_id.clone(),
-            projection_through_sequence_no: value.frontier.projection_through_sequence_no,
-            cas_count: Some(value.frontier.cas_count),
-            cas_outcome: Some(value.frontier.cas_outcome.canonical_name().to_owned()),
-            final_guard_required: Some(value.frontier.final_guard_required),
-            semantic_fold,
-        }),
-        recall: Some(RecallEvidenceWire {
-            origin: Some(
-                match value.recall.origin {
-                    crate::RecallEvidenceOrigin::ActualExecution => "actual_execution",
-                    crate::RecallEvidenceOrigin::LegacyProjectionUnknown => {
-                        "legacy_projection_unknown"
-                    }
+    }
+}
+
+fn project_frontier_wire(frontier: &crate::FrontierEvidence) -> FrontierEvidenceWire {
+    FrontierEvidenceWire {
+        section_schema_revision: Some(frontier.section_schema_revision),
+        configured_mode: Some(frontier.configured_mode.as_str().to_owned()),
+        effective_mode: Some(frontier.effective_mode.as_str().to_owned()),
+        policy_source: Some(frontier.policy_source.as_str().to_owned()),
+        resolution_reason: Some(frontier.resolution_reason.as_str().to_owned()),
+        selection: Some(frontier.selection.as_str().to_owned()),
+        skip_reason: frontier
+            .skip_reason
+            .map(|reason| reason.as_str().to_owned()),
+        terminal_reason: frontier
+            .terminal_reason
+            .map(|reason| reason.as_str().to_owned()),
+        source_sequence_start: frontier.source_sequence_start,
+        source_sequence_end: frontier.source_sequence_end,
+        checkpoint_id: frontier.checkpoint_id.clone(),
+        projection_through_sequence_no: frontier.projection_through_sequence_no,
+        cas_count: Some(frontier.cas_count),
+        cas_outcome: Some(frontier.cas_outcome.canonical_name().to_owned()),
+        final_guard_required: Some(frontier.final_guard_required),
+        semantic_fold: project_semantic_fold_wire(&frontier.semantic_fold),
+    }
+}
+
+fn project_recall_wire(recall: &crate::RecallEvidence) -> RecallEvidenceWire {
+    RecallEvidenceWire {
+        origin: Some(
+            match recall.origin {
+                crate::RecallEvidenceOrigin::ActualExecution => "actual_execution",
+                crate::RecallEvidenceOrigin::LegacyProjectionUnknown => {
+                    "legacy_projection_unknown"
                 }
-                .into(),
-            ),
-            fusion_counts_observed: Some(value.recall.fusion_counts_observed),
-            active_channels: value
-                .recall
-                .active_channels
-                .iter()
-                .map(|c| c.as_str().to_owned())
-                .collect(),
-            execution_status: value.recall.execution_status.map(|s| {
-                serde_json::to_value(s)
-                    .expect("status")
-                    .as_str()
-                    .expect("status name")
-                    .to_owned()
-            }),
-            vector_gate: value.recall.vector_gate.clone(),
-            degraded_reason: value.recall.degraded_reason.clone(),
-            shadow: value.recall.shadow.clone(),
-            section_schema_revision: Some(value.recall.section_schema_revision),
-            score_revision: Some(value.recall.score_revision),
-            configured_mode: Some(recall_mode(value.recall.configured_mode)),
-            production_path: Some(value.recall.production_path.canonical_name().to_owned()),
-            runtime_reason: Some(value.recall.runtime_reason.canonical_name().to_owned()),
-            channel_count: Some(value.recall.channel_count),
-            raw_hit_count: Some(value.recall.raw_hit_count),
-            unique_identity_count: Some(value.recall.unique_identity_count),
-            merged_candidate_count: Some(value.recall.merged_candidate_count),
-            scored_count: Some(value.recall.scored_count),
-            post_gate_count: Some(value.recall.post_gate_count),
-            selected_count: Some(value.recall.selected_count),
-            reason_counts: value
-                .recall
-                .reason_counts
-                .iter()
-                .map(|entry| RecallFusionReasonCountWire {
-                    reason: Some(entry.reason.as_str().to_owned()),
-                    count: Some(entry.count),
-                })
-                .collect(),
+            }
+            .into(),
+        ),
+        fusion_counts_observed: Some(recall.fusion_counts_observed),
+        active_channels: recall
+            .active_channels
+            .iter()
+            .map(|c| c.as_str().to_owned())
+            .collect(),
+        execution_status: recall.execution_status.map(|s| {
+            serde_json::to_value(s)
+                .expect("status")
+                .as_str()
+                .expect("status name")
+                .to_owned()
         }),
-        calibration: Some(calibration),
-    };
-    sanitize_and_validate_wire_v2(wire)
+        vector_gate: recall.vector_gate.clone(),
+        degraded_reason: recall.degraded_reason.clone(),
+        shadow: recall.shadow.clone(),
+        section_schema_revision: Some(recall.section_schema_revision),
+        score_revision: Some(recall.score_revision),
+        configured_mode: Some(recall_mode(recall.configured_mode)),
+        production_path: Some(recall.production_path.canonical_name().to_owned()),
+        runtime_reason: Some(recall.runtime_reason.canonical_name().to_owned()),
+        channel_count: Some(recall.channel_count),
+        raw_hit_count: Some(recall.raw_hit_count),
+        unique_identity_count: Some(recall.unique_identity_count),
+        merged_candidate_count: Some(recall.merged_candidate_count),
+        scored_count: Some(recall.scored_count),
+        post_gate_count: Some(recall.post_gate_count),
+        selected_count: Some(recall.selected_count),
+        reason_counts: recall
+            .reason_counts
+            .iter()
+            .map(|entry| RecallFusionReasonCountWire {
+                reason: Some(entry.reason.as_str().to_owned()),
+                count: Some(entry.count),
+            })
+            .collect(),
+    }
+}
+
+fn project_calibration_wire(calibration: &crate::CalibrationEvidence) -> CalibrationEvidenceWire {
+    let base_configured_mode = Some(calibration.configured_mode.canonical_name().to_owned());
+    match &calibration.evaluation {
+        CalibrationEvaluation::NotEvaluated => CalibrationEvidenceWire {
+            section_schema_revision: Some(calibration.section_schema_revision),
+            evaluation: Some("not_evaluated".to_owned()),
+            estimator_revision: Some(calibration.estimator_revision),
+            policy_revision: Some(calibration.policy_revision),
+            configured_mode: base_configured_mode,
+            ..Default::default()
+        },
+        CalibrationEvaluation::Evaluated {
+            state,
+            provider_id,
+            model_id,
+            production_path,
+            runtime_reason,
+            estimate_reason,
+            invalid_reason,
+            raw_estimated_input_units,
+            effective_estimated_input_units,
+            effective_ratio_millis,
+            canary_bucket,
+        } => CalibrationEvidenceWire {
+            section_schema_revision: Some(calibration.section_schema_revision),
+            evaluation: Some("evaluated".to_owned()),
+            state: Some(state.canonical_name().to_owned()),
+            provider_id: Some(provider_id.clone()),
+            model_id: Some(model_id.clone()),
+            estimator_revision: Some(calibration.estimator_revision),
+            policy_revision: Some(calibration.policy_revision),
+            configured_mode: base_configured_mode,
+            production_path: Some(
+                match production_path {
+                    crate::CalibrationProductionPath::Cold => "cold",
+                    crate::CalibrationProductionPath::Calibrated => "calibrated",
+                }
+                .to_owned(),
+            ),
+            runtime_reason: Some(runtime_reason.canonical_name().to_owned()),
+            estimate_reason: estimate_reason.map(|reason| reason.canonical_name().to_owned()),
+            invalid_reason: invalid_reason.map(|reason| reason.canonical_name().to_owned()),
+            raw_estimated_input_units: Some(*raw_estimated_input_units),
+            effective_estimated_input_units: Some(*effective_estimated_input_units),
+            effective_ratio_millis: *effective_ratio_millis,
+            canary_bucket: *canary_bucket,
+        },
+    }
 }
 
 fn recall_mode(value: crate::RecallRolloutMode) -> String {
@@ -930,41 +942,29 @@ pub fn sanitize_and_validate_wire_v2(
 }
 
 fn sanitize_semantic_fold_wire(value: &mut SemanticFoldEvidenceWire) {
-    let known = |candidate: &mut Option<String>, values: &[&str]| {
-        if candidate
-            .as_deref()
-            .is_some_and(|value| !values.contains(&value))
-        {
+    fn bound_known(candidate: &mut Option<String>, is_known: impl Fn(&str) -> bool) {
+        if candidate.as_deref().is_some_and(|raw| !is_known(raw)) {
             *candidate = Some("unknown".to_owned());
         }
-    };
-    known(&mut value.evaluation, &["evaluated", "not_evaluated"]);
-    known(&mut value.mode, &["disabled", "canary"]);
-    known(
-        &mut value.attempt_state,
-        &[
-            "not_evaluated",
-            "preflight_denied",
-            "succeeded",
-            "fell_back",
-        ],
-    );
-    let fallback_names = crate::SemanticFoldFallbackReason::ALL
-        .into_iter()
-        .map(crate::SemanticFoldFallbackReason::as_str)
-        .collect::<Vec<_>>();
-    known(&mut value.fallback_reason, &fallback_names);
-    known(
-        &mut value.cost_state,
-        &[
-            "estimated",
-            "missing_usage",
-            "unknown_rate",
-            "unsupported_currency",
-            "overflow",
-        ],
-    );
-    known(&mut value.outbound_policy_decision, &["allow", "deny"]);
+    }
+    bound_known(&mut value.evaluation, |raw| {
+        matches!(raw, "evaluated" | "not_evaluated")
+    });
+    bound_known(&mut value.mode, |raw| {
+        crate::SemanticFoldRuntimeMode::parse_canonical(raw).is_some()
+    });
+    bound_known(&mut value.attempt_state, |raw| {
+        crate::SemanticFoldAttemptState::parse_canonical(raw).is_some()
+    });
+    bound_known(&mut value.fallback_reason, |raw| {
+        crate::SemanticFoldFallbackReason::parse_canonical(raw).is_some()
+    });
+    bound_known(&mut value.cost_state, |raw| {
+        crate::SemanticCostState::parse_canonical(raw).is_some()
+    });
+    bound_known(&mut value.outbound_policy_decision, |raw| {
+        crate::SemanticPolicyDecision::parse_canonical(raw).is_some()
+    });
     for class in &mut value.outbound_data_classes {
         if crate::SemanticDataClass::parse_canonical(class).is_none() {
             *class = "unknown".to_owned();

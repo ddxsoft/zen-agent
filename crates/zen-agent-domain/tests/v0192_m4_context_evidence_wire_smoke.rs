@@ -400,3 +400,175 @@ fn v0201_recall_channel_names_share_the_wire_sanitizer() {
     );
     assert!(!error.to_string().contains("sk-m5-channel-secret"));
 }
+
+#[test]
+fn root_byte_budget_rejects_combined_sections_over_8192_bytes_fail_closed() {
+    let reason_40 = "a".repeat(40);
+    // Keep EVERY individual section <= CONTEXT_EVIDENCE_SECTION_MAX_BYTES (2048),
+    // while pushing the combined root payload over CONTEXT_EVIDENCE_ROOT_MAX_BYTES (8192).
+    let wire = ContextControlEvidenceWireV2 {
+        schema_revision: 2,
+        budget: Some(BudgetEvidenceWire {
+            section_schema_revision: Some(1),
+            estimator_revision: Some(1),
+            provider_window_units: Some(8000),
+            output_reserve_units: Some(1000),
+            protocol_overhead_units: Some(256),
+            hard_input_limit_units: Some(6278),
+            raw_estimated_input_units: Some(640),
+            effective_estimated_input_units: Some(640),
+            pressure_state: Some("ok".to_owned()),
+            degraded_reason: Some(reason_40.clone()),
+            final_guard_evaluation: Some("evaluated".to_owned()),
+            final_guard_state: Some("safe".to_owned()),
+            final_guard_reason: Some("within_hard_limit".to_owned()),
+            provider_call_allowed: Some(true),
+        }),
+        assembly: Some(AssemblyEvidenceWire {
+            section_schema_revision: Some(1),
+            request_source: Some("planned".to_owned()),
+            policy_source: Some("release_default".to_owned()),
+            decision_reason_counts: vec![
+                zen_agent_domain::ContextDecisionReasonCountWire {
+                    reason: Some(reason_40.clone()),
+                    count: Some(1),
+                };
+                24
+            ],
+            ..Default::default()
+        }),
+        reduction: Some(ReductionEvidenceWire {
+            section_schema_revision: Some(1),
+            applied_stages: vec![reason_40.clone(); 38],
+            ..Default::default()
+        }),
+        frontier: Some(FrontierEvidenceWire {
+            section_schema_revision: Some(1),
+            checkpoint_id: Some("c".repeat(120)),
+            semantic_fold: Some(SemanticFoldEvidenceWire {
+                evaluation: Some("evaluated".to_owned()),
+                mode: Some("canary".to_owned()),
+                attempt_state: Some("succeeded".to_owned()),
+                outbound_data_classes: vec!["shareable_fact".to_owned(); 65],
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        recall: Some(zen_agent_domain::RecallEvidenceWire {
+            section_schema_revision: Some(2),
+            reason_counts: vec![
+                zen_agent_domain::RecallFusionReasonCountWire {
+                    reason: Some(reason_40.clone()),
+                    count: Some(1),
+                };
+                24
+            ],
+            ..Default::default()
+        }),
+        calibration: Some(CalibrationEvidenceWire {
+            section_schema_revision: Some(1),
+            evaluation: Some("evaluated".to_owned()),
+            state: Some("calibrated".to_owned()),
+            provider_id: Some("p".repeat(120)),
+            model_id: Some("m".repeat(120)),
+            configured_mode: Some("release_default".to_owned()),
+            production_path: Some("calibrated".to_owned()),
+            runtime_reason: Some(reason_40.clone()),
+            estimate_reason: Some(reason_40.clone()),
+            invalid_reason: Some(reason_40),
+            raw_estimated_input_units: Some(640),
+            effective_estimated_input_units: Some(640),
+            effective_ratio_millis: Some(1000),
+            canary_bucket: Some(12),
+            estimator_revision: Some(1),
+            policy_revision: Some(1),
+        }),
+    };
+    for section_len in [
+        serde_json::to_vec(&wire.budget).unwrap().len(),
+        serde_json::to_vec(&wire.assembly).unwrap().len(),
+        serde_json::to_vec(&wire.reduction).unwrap().len(),
+        serde_json::to_vec(&wire.frontier).unwrap().len(),
+        serde_json::to_vec(&wire.recall).unwrap().len(),
+        serde_json::to_vec(&wire.calibration).unwrap().len(),
+    ] {
+        assert!(
+            section_len <= zen_agent_domain::CONTEXT_EVIDENCE_SECTION_MAX_BYTES,
+            "every section must stay within section cap (actual {section_len})"
+        );
+    }
+    let encoded_root = serde_json::to_vec(&wire).expect("encode oversized root fixture");
+    assert!(
+        encoded_root.len() > zen_agent_domain::CONTEXT_EVIDENCE_ROOT_MAX_BYTES,
+        "fixture must exceed root budget (actual {})",
+        encoded_root.len()
+    );
+    let error = sanitize_and_validate_wire_v2(wire).expect_err("root budget must fail closed");
+    assert_eq!(error.kind, ContextEvidenceProjectionErrorKind::RootTooLarge);
+}
+
+#[test]
+fn domain_projection_never_bypasses_wire_identifier_and_secret_redaction() {
+    for (bad_identifier, expected_kind) in [
+        (
+            "bearer top-secret-token".to_owned(),
+            ContextEvidenceProjectionErrorKind::InvalidIdentifier,
+        ),
+        (
+            "api_key=sk-domain-leak".to_owned(),
+            ContextEvidenceProjectionErrorKind::InvalidIdentifier,
+        ),
+        (
+            "provider\nid".to_owned(),
+            ContextEvidenceProjectionErrorKind::InvalidIdentifier,
+        ),
+        (
+            "x".repeat(zen_agent_domain::CONTEXT_EVIDENCE_IDENTIFIER_MAX_BYTES + 1),
+            ContextEvidenceProjectionErrorKind::InvalidRange,
+        ),
+    ] {
+        let mut evidence = domain_evidence();
+        evidence.calibration.evaluation = zen_agent_domain::CalibrationEvaluation::Evaluated {
+            state: zen_agent_domain::CalibrationAttemptState::Calibrated,
+            provider_id: bad_identifier,
+            model_id: "safe-model".to_owned(),
+            production_path: zen_agent_domain::CalibrationProductionPath::Calibrated,
+            runtime_reason: zen_agent_domain::CalibrationRuntimeDecisionReason::ReleaseDefault,
+            estimate_reason: Some(zen_agent_domain::CalibrationEstimateDecisionReason::Active),
+            invalid_reason: None,
+            raw_estimated_input_units: 640,
+            effective_estimated_input_units: 640,
+            effective_ratio_millis: Some(1_000),
+            canary_bucket: None,
+        };
+        let error = try_project_context_evidence(&evidence)
+            .expect_err("domain projection must enforce wire identifier sanitization");
+        assert_eq!(error.kind, expected_kind);
+        assert!(!error.to_string().contains("top-secret-token"));
+        assert!(!error.to_string().contains("sk-domain-leak"));
+
+        let outcome = project_context_evidence_outcome(&evidence);
+        assert!(outcome.evidence.is_none());
+        assert_eq!(
+            outcome.degraded_reason,
+            Some(EvidenceProjectionDegradedReason::ProjectionFailed)
+        );
+    }
+}
+
+#[test]
+fn wire_projection_is_modularized_and_uses_canonical_domain_parsers() {
+    let source = include_str!("../src/context_evidence_wire.rs").replace("\r\n", "\n");
+    assert!(
+        source.contains("fn project_budget_wire(")
+            && source.contains("fn project_frontier_wire(")
+            && source.contains("fn project_calibration_wire("),
+        "try_project_context_evidence must delegate pure section mapping to dedicated helpers"
+    );
+    assert!(
+        source.contains("SemanticFoldAttemptState::parse_canonical")
+            && source.contains("SemanticFoldFallbackReason::parse_canonical")
+            && source.contains("SemanticCostState::parse_canonical"),
+        "sanitize_semantic_fold_wire must reuse canonical domain parsers instead of handwritten allowlist arrays"
+    );
+}

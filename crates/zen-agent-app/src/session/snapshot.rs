@@ -243,6 +243,17 @@ pub(crate) fn parse_context_evidence_event(
     })
 }
 
+fn normalize_reason_vec(
+    values: &mut [String],
+    category: zen_agent_domain::ContextEvidenceReasonCategory,
+) {
+    for reason in values {
+        *reason = zen_agent_domain::WireReason::parse(category, reason)
+            .canonical_name()
+            .to_owned();
+    }
+}
+
 fn normalize_unknown_reasons(wire: &mut zen_agent_domain::ContextControlEvidenceWireV2) {
     use zen_agent_domain::{ContextEvidenceReasonCategory as Category, WireReason};
     let normalize = |value: &mut Option<String>, category| {
@@ -267,21 +278,9 @@ fn normalize_unknown_reasons(wire: &mut zen_agent_domain::ContextControlEvidence
         }
     }
     if let Some(section) = &mut wire.reduction {
-        for reason in &mut section.applied_stages {
-            *reason = WireReason::parse(Category::ReductionStage, reason)
-                .canonical_name()
-                .to_owned();
-        }
-        for reason in &mut section.skipped_reasons {
-            *reason = WireReason::parse(Category::ReductionSkip, reason)
-                .canonical_name()
-                .to_owned();
-        }
-        for reason in &mut section.degraded_reasons {
-            *reason = WireReason::parse(Category::ReductionDegraded, reason)
-                .canonical_name()
-                .to_owned();
-        }
+        normalize_reason_vec(&mut section.applied_stages, Category::ReductionStage);
+        normalize_reason_vec(&mut section.skipped_reasons, Category::ReductionSkip);
+        normalize_reason_vec(&mut section.degraded_reasons, Category::ReductionDegraded);
         normalize(&mut section.final_guard_reason, Category::FinalGuard);
     }
     if let Some(section) = &mut wire.frontier {
@@ -746,3 +745,134 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_channel_delivery_state: Option<String>,
 }
 use std::path::PathBuf;
+
+#[cfg(test)]
+mod t5_wire_snapshot_tests {
+    use serde_json::json;
+    use time::OffsetDateTime;
+    use uuid::Uuid;
+    use zen_agent_domain::{
+        EvidenceAuthoritySource, EvidenceProjectionDegradedReason, RuntimeEventId,
+        RuntimeEventKind, RuntimeEventRecord, SessionId,
+    };
+
+    use super::resolve_latest_context_control_evidence;
+
+    fn make_event(kind: RuntimeEventKind, payload: serde_json::Value) -> RuntimeEventRecord {
+        RuntimeEventRecord {
+            event_id: RuntimeEventId(Uuid::new_v4()),
+            session_id: SessionId(Uuid::new_v4()),
+            sequence_no: 1,
+            event_kind: kind,
+            payload_json: payload.to_string(),
+            recorded_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    #[test]
+    fn persisted_semantic_fold_and_unknown_reasons_reconcile_without_panicking() {
+        let valid_with_semantic = make_event(
+            RuntimeEventKind::ContextSignalEmitted,
+            json!({
+                "pressure_state": "OK",
+                "current_estimated_input_units": 320,
+                "estimator_revision": 1,
+                "max_context_units": 8000,
+                "context_policy_source": "release_default",
+                "context_control_evidence_v2": {
+                    "schema_revision": 2,
+                    "budget": {
+                        "section_schema_revision": 1,
+                        "pressure_state": "ok",
+                        "final_guard_evaluation": "not_evaluated"
+                    },
+                    "reduction": {
+                        "section_schema_revision": 1,
+                        "applied_stages": ["microcompact", "future_stage_v9"],
+                        "skipped_reasons": ["below_soft_trigger", "future_skip_v9"],
+                        "degraded_reasons": ["future_degraded_v9"],
+                        "final_guard_evaluation": "not_evaluated"
+                    },
+                    "frontier": {
+                        "section_schema_revision": 1,
+                        "selection": "committed",
+                        "semantic_fold": {
+                            "evaluation": "evaluated",
+                            "mode": "canary",
+                            "attempt_state": "future_attempt_v9",
+                            "fallback_reason": "future_fallback_v9",
+                            "cost_state": "estimated"
+                        }
+                    }
+                }
+            }),
+        );
+        let resolved =
+            resolve_latest_context_control_evidence(&[valid_with_semantic]).expect("resolved");
+        assert_eq!(resolved.source, EvidenceAuthoritySource::MixedSectionFallback);
+        assert_eq!(resolved.degraded_reason, None);
+        let reduction = resolved.evidence.reduction.expect("reduction");
+        assert_eq!(reduction.applied_stages, vec!["microcompact", "unknown"]);
+        assert_eq!(
+            reduction.skipped_reasons,
+            vec!["below_soft_trigger", "unknown"]
+        );
+        assert_eq!(reduction.degraded_reasons, vec!["unknown"]);
+        let semantic = resolved
+            .evidence
+            .frontier
+            .expect("frontier")
+            .semantic_fold
+            .expect("semantic fold");
+        assert_eq!(semantic.attempt_state.as_deref(), Some("unknown"));
+        assert_eq!(semantic.fallback_reason.as_deref(), Some("unknown"));
+        assert_eq!(semantic.cost_state.as_deref(), Some("estimated"));
+
+        // Malformed persisted V2 must degrade cleanly to legacy flat fields.
+        let malformed_v2 = make_event(
+            RuntimeEventKind::ContextSignalEmitted,
+            json!({
+                "pressure_state": "WARNING",
+                "current_estimated_input_units": 6400,
+                "estimator_revision": 1,
+                "max_context_units": 8000,
+                "context_control_evidence_v2": {
+                    "schema_revision": 99
+                }
+            }),
+        );
+        let fallback =
+            resolve_latest_context_control_evidence(&[malformed_v2]).expect("legacy fallback");
+        assert_eq!(fallback.source, EvidenceAuthoritySource::LegacyFlatFallback);
+        assert_eq!(
+            fallback.degraded_reason,
+            Some(EvidenceProjectionDegradedReason::ProjectionFailed)
+        );
+        assert_eq!(
+            fallback
+                .evidence
+                .budget
+                .and_then(|budget| budget.pressure_state)
+                .as_deref(),
+            Some("warning")
+        );
+    }
+
+    #[test]
+    fn snapshot_and_context_evidence_share_clean_wire_mapping_helpers() {
+        let snapshot_src = include_str!("snapshot.rs").replace("\r\n", "\n");
+        let snapshot_prod = snapshot_src
+            .split("#[cfg(test)]\nmod t5_wire_snapshot_tests")
+            .next()
+            .expect("snapshot production source");
+        assert!(
+            snapshot_prod.contains("fn normalize_reason_vec("),
+            "snapshot.rs must share normalize_reason_vec across reduction reason lists"
+        );
+        let evidence_src = include_str!("context_evidence.rs").replace("\r\n", "\n");
+        assert!(
+            evidence_src.contains("zen_agent_domain::try_project_context_evidence("),
+            "context_evidence.rs must project domain evidence through the Wire sanitizer boundary"
+        );
+    }
+}
