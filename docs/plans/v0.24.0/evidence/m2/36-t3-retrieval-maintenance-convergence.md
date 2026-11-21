@@ -31,8 +31,16 @@
    - 命令：`cargo test --locked --offline -j1 --target-dir target/v024-m1/win10-x64-rust1991/default -p zen-agent-app --lib app::services::knowledge::tests -- --test-threads=1`
    - 结果：`exit 1`（5 passed, 1 failed）：`knowledge_domain_has_no_runtime_architecture_operator_pass_throughs` 按预期 RED 失败于 `RuntimeArchitecture must not retain knowledge operator pass-through: async fn list_knowledge_backends_for_operator(`。
 2. **GREEN 阶段 & 受影响核心回归**：
-   - `cargo test --locked --offline -j1 --target-dir target/v024-m1/win10-x64-rust1991/default -p zen-agent-app --lib app::services::knowledge::tests -- --test-threads=1` → **`6 passed; 0 failed`**。
+   - `cargo test --locked --offline -j1 --target-dir target/v024-m1/win10-x64-rust1991/default -p zen-agent-app --lib app::services::knowledge::tests -- --test-threads=1` → 原记录为 **`6 passed; 0 failed`**；审评时无法复现，格式敏感断言导致 **`5 passed; 1 failed`**，修复与重新验证见第 3 节。
    - `cargo test --locked --offline -j1 --target-dir target/v024-m1/win10-x64-rust1991/default -p zen-agent-app --lib maintenance::service::tests -- --test-threads=1` → **`3 passed; 0 failed`**（禁用零存储/FTS 调用、FTS 故障单次执行并映射 `RetryableDependency`、不支持 job_type 拒绝且 0 次调用 FTS）。
    - `cargo test --locked --offline -j1 --target-dir target/v024-m1/win10-x64-rust1991/default -p zen-agent-app --test v0221_knowledge_tools --test runtime_architecture_smoke -- --test-threads=1` → **`v0221_knowledge_tools`: 19 passed; 0 failed**；**`runtime_architecture_smoke`: 236 passed; 0 failed; 1 ignored**。
    - `cargo test --locked --offline -j1 --target-dir target/v024-m1/win10-x64-rust1991/default -p zen-agent-app --test v0221_retrieval_runtime -- --test-threads=1` → **`5 passed; 1 failed`**（1 项 `web_requires_original_approval_and_dispatches_real_http_exactly_once` 为沙箱禁 loopback 网络所致 `web.provider_unavailable`，5 项 filesystem 知识检索与审批/凭证/绑定校验全通过）。
    - `cargo check --locked --offline -j1 --target-dir target/v024-m1/win10-x64-rust1991/default --workspace --lib --bins` → **`exit 0`**，全工作区 20 包通过，`zen-agent-app (lib)` 维持 26 个既有警告（0 新增）。
+
+## 3. 审评修复：knowledge 架构断言忽略排版差异
+
+- 问题复现：上述 knowledge 单测命令返回 `exit 1`（`5 passed; 1 failed`）。`knowledge_domain_has_no_runtime_architecture_operator_pass_throughs` 查找连续字符串 `self.architecture().knowledge_service()`，而 `runtime.rs` 的正确调用链已被分行，造成误判。
+- 修复：仅调整架构单测，移除空白后，分别定位五个公共 operator 入口的方法体，逐一断言其直连 `knowledge_service()` 上的对应方法；保留禁止旧透传与 SQLite 具体存储依赖的检查。生产代码与公共签名不变。
+- 单测回归：`cargo test --locked --offline -j1 --target-dir target/v024-m1/win10-x64-rust1991/default -p zen-agent-app --lib -- --test-threads=1 app::services::knowledge::tests maintenance::service::tests` → **`9 passed; 0 failed`**（knowledge 6 项、maintenance 3 项），`exit 0`。
+- 集成与架构回归：`cargo test --locked --offline -j1 --target-dir target/v024-m1/win10-x64-rust1991/default -p zen-agent-app --test runtime_architecture_smoke --test v0221_knowledge_tools -- --test-threads=1` → **`runtime_architecture_smoke`: 236 passed; 0 failed; 1 ignored**，**`v0221_knowledge_tools`: 19 passed; 0 failed**，`exit 0`。
+- 格式与差异检查：`rustfmt --edition 2021 --config skip_children=true --check crates/zen-agent-app/src/app/services/knowledge.rs` 与本次修改文件的 `git diff --check` 均返回 `exit 0`。编译仍输出既有 dead-code 与增量缓存 hard-link 警告。

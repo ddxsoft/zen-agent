@@ -30,7 +30,7 @@
 2. **`crates/zen-agent-app/src/session/reduction/pipeline.rs` & `stages/transcript_llm_autocompact.rs`**：
    - 公开 `pub(crate) fn event_sequence_range` 并让 `transcript_llm_autocompact.rs` 直接复用，消除重复序列区间计算函数。
    - 抽取 `is_range_covered_by_replay_baseline` 统一 replay guard 与 `DeterministicAutocompact` 的基线覆盖判定，同时保留 `utilization_percent(state.current_estimated_input_units, max_units)` 字面契约、4 阶段顺序与 `remaining` 计数（`3 → 2 → 1 → 0`）。
-   - 新增 `t5_context_orchestration_tests`（2 项）与 `t5_fault_isolation_and_pipeline_tests`（2 项，含同 SQLite 实例下四故障域并发/交替故障注入与独立恢复验证）。
+   - 原新增 `t5_context_orchestration_tests`（2 项）与 `t5_fault_isolation_and_pipeline_tests`（2 项）；后者的四域测试直接计算状态转换并手工写表，只覆盖状态机与存储隔离，不构成生产编排故障注入。审评后已由第 5 节的真实调用链测试替换；本轮为顺序场景，不作并发隔离已覆盖的声明。
 
 ### 2.2 Batch B：Wire 回归保护与纯映射精简
 
@@ -75,7 +75,31 @@
 
 ## 4. 出口判定
 
-- 容量守卫、LLM Compaction、Frontier Store 与 Semantic Fold 四个故障域的作用域键（含 `provider`/`model`/`workspace`/`route`/`policy`）、触发阈值、冷却恢复与回退矩阵已完整验证且互不扩散。
+- 容量守卫、LLM Compaction、Frontier Store 与 Semantic Fold 四个故障域的状态矩阵已登记；容量硬限的会话阻断与持久化、LLM/Frontier/Semantic 的真实失败及冷却恢复、其他故障域与 Semantic 六元组身份键不变的验证范围见第 5 节。
 - `prepare_provider_attempt` 与 `reduce_with_guard_linked_pipeline` 共享公共编排，保留 `Legacy`/`Shadow`/`Planned` 模式选择、M1 事实保留与最终硬限，仅退役零消费者的 `compute_context_planning_shadow` 重复路径。
 - Wire 脱敏、标识符校验、单段 2048B / 总包 8192B 字节预算、未知值降级与旧持久化载荷兼容回归完备，分节纯映射模块化且未直接序列化领域对象绕过边界。
 - **M2-T5 父任务出口审查通过（M2 5/7，全版 12/21）**。
+
+## 5. 审评修复：生产调用链故障注入与恢复持久化（2026-11-21）
+
+原四域测试没有经过生产编排，且最后只检查内存中的 Semantic 恢复记录。本次将该测试替换为 `session/reduction/t5_fault_isolation_tests.rs` 中的四个真实入口场景，并保留共享辅助函数保护和 `StoreFault` 中性观测单测。`pipeline.rs` 仅将 `cfg(test)` 模块移至独立测试文件；生产代码未改动。
+
+每个场景使用独立的真实 fenced SQLite 数据库，为 Guard、LLM、Frontier 和 Semantic 预置非零历史计数。通过 fenced 连接 API 建立独立连接回读提交后的完整记录，既检查无关失败不累计，也检查历史状态不被意外清零。
+
+| 故障域 | 生产入口与实际注入 | 降级、恢复与持久化断言 |
+|---|---|---|
+| 容量 / Guard | `app.session().submit_prompt`；有效的 8000 单位窗口、超过硬限的当前输入和已禁用压缩的 Guard | 返回失败任务，持久化 `compaction_disabled_hard_limit` 诊断与更新后的 Guard；无 `ModelCallStarted`，其余三域完整记录不变 |
+| LLM Compaction | `apply_llm_compaction_summary`；通过 summarizer 端口注入 provider 错误 | 返回原确定性摘要，失败计数达到阈值后 Open；冷却内零额外调用；通过入口传入冷却后的时间并恢复 provider，实际探针成功后独立连接回读 Closed 与计数归零，并检查 Succeeded 尝试记录；其余三域不变 |
+| Frontier Store | `commit_frontier_with_recompute`；真实 SQLite `AfterCheckpointInsert` 故障开关 | 事务失败后投影和 checkpoint 均未提交，消息选择回退 `PreFrontier`；达到阈值后阻断提交；关闭故障并通过入口传入冷却后的时间，实际事务成功后独立连接回读投影、checkpoint 和 Closed breaker；其余三域不变 |
+| Semantic Fold | `execute_semantic_fold`；renderer 返回 provider 错误 | 精确返回确定性草案，失败累计后 Open，冷却内不再调用 renderer；仅将存储的冷却时间回拨，成功探针通过生产协调器写入恢复状态，独立连接回读 Closed、计数归零；其他故障域和逐一改变六元组每个维度的 6 条对照记录均不变 |
+
+上述场景覆盖指定入口的顺序失败、隔离与恢复。Guard 场景验证容量硬限阻断；冷却恢复场景适用于 LLM、Frontier 与 Semantic 三类 breaker。Semantic 的时间回拨只让 Open 记录的冷却到期，不手工构造或写入 Closed 状态。
+
+验证记录（本次修复）：
+
+- 反向验证：临时关闭 Guard 禁用标记/失败计数、summarizer/renderer 故障与 SQLite 事务故障开关，运行 `cargo test --locked --offline -j1 --target-dir target/v024-m1/win10-x64-rust1991/default -p zen-agent-app --lib t5_fault_isolation_and_pipeline_tests -- --test-threads=1`，四个真实调用链场景均在预期的故障/降级断言处失败，辅助测试 2 项通过（`exit 101`）。Guard 明确失败于持久化诊断断言，而非无效 envelope。随后恢复所有注入，6 项全部通过。
+- `cargo test --locked --offline -j1 --target-dir target/v024-m1/win10-x64-rust1991/default -p zen-agent-app --lib -- t5_context_orchestration_tests t5_fault_isolation_and_pipeline_tests t5_wire_snapshot_tests frontier_store_breaker llm_compaction_breaker semantic_fold::breaker --test-threads=1` → **19 passed; 0 failed**。
+- `cargo test --locked --offline -j1 --target-dir target/v024-m1/win10-x64-rust1991/default -p zen-agent-app --test composable_reduction_pipeline_smoke --test compression_recovery_smoke --test bounded_frontier_workflow_smoke --test v0192_m5_semantic_fault_safety_smoke --test v0192_m5_semantic_runtime_smoke --test runtime_architecture_smoke -- --test-threads=1` → **305 passed; 0 failed; 1 ignored**（6 + 11 + 43 + 236 + 4 + 5；忽略项沿用既有架构测试）。
+- `rustfmt --check --edition 2021 crates/zen-agent-app/src/session/reduction/t5_fault_isolation_tests.rs` 与 `git diff --check` → **exit 0**；逐字核对 `pipeline.rs` 的原生产部分与原有其他测试夹具均未变化。
+
+本次相关回归合计 **324 passed; 0 failed; 1 ignored**，未将反向验证的预期失败计入正常回归。第 3 节保留原始全量结果及旧迁移 fixture 限制，本次未重跑该全量矩阵；不改变里程碑计数或发布标志。

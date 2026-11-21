@@ -122,8 +122,40 @@ fn explicit_endpoint_remains_usable_when_client_config_is_invalid() -> anyhow::R
     Ok(())
 }
 
+fn run_in_endpoint_test_process(test_name: &str, endpoint: Option<&str>) -> bool {
+    const CHILD_TEST: &str = "ZEN_AGENT_ENDPOINT_TEST_CHILD";
+    if std::env::var(CHILD_TEST).as_deref() == Ok(test_name) {
+        return false;
+    }
+
+    // Configure only the child: other tests may read the process environment concurrently.
+    let mut command = std::process::Command::new(std::env::current_exe().expect("test executable"));
+    command
+        .args(["--exact", test_name, "--test-threads=1", "--nocapture"])
+        .env(CHILD_TEST, test_name);
+    match endpoint {
+        Some(endpoint) => command.env("ZEN_AGENT_ENDPOINT", endpoint),
+        None => command.env_remove("ZEN_AGENT_ENDPOINT"),
+    };
+    let output = command.output().expect("run isolated endpoint test");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("test result: ok. 1 passed;"),
+        "isolated test {test_name} failed or was not discovered: {}\n{stdout}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr),
+    );
+    true
+}
+
 #[test]
 fn doctor_local_checks_accept_whitespace_and_configured_client_json() -> anyhow::Result<()> {
+    if run_in_endpoint_test_process(
+        "doctor_local_checks_accept_whitespace_and_configured_client_json",
+        None,
+    ) {
+        return Ok(());
+    }
     let temp = tempfile::tempdir()?;
     let layout = LocalProfileLayout::from_profile_dir(temp.path().join("profile"));
     fs::create_dir_all(&layout.profile_dir)?;
@@ -150,6 +182,44 @@ fn doctor_local_checks_accept_whitespace_and_configured_client_json() -> anyhow:
     );
     Ok(())
 }
+
+#[test]
+fn doctor_endpoint_prefers_explicit_then_environment_over_client_config() -> anyhow::Result<()> {
+    const ENV_ENDPOINT: &str = "http://127.0.0.1:61334";
+    if run_in_endpoint_test_process(
+        "doctor_endpoint_prefers_explicit_then_environment_over_client_config",
+        Some(ENV_ENDPOINT),
+    ) {
+        return Ok(());
+    }
+    let temp = tempfile::tempdir()?;
+    let layout = LocalProfileLayout::from_profile_dir(temp.path());
+    fs::write(
+        &layout.client_config_path,
+        r#"{"service_endpoint":"http://127.0.0.1:61333"}"#,
+    )?;
+    assert_eq!(
+        zen_agent_cli::doctor::resolve_doctor_endpoint_for_test(None, layout.profile_dir.clone())
+            .as_deref(),
+        Some(ENV_ENDPOINT),
+    );
+    fs::write(&layout.client_config_path, "{invalid json")?;
+    assert_eq!(
+        zen_agent_cli::doctor::resolve_doctor_endpoint_for_test(None, layout.profile_dir.clone())
+            .as_deref(),
+        Some(ENV_ENDPOINT),
+    );
+    assert_eq!(
+        zen_agent_cli::doctor::resolve_doctor_endpoint_for_test(
+            Some("http://127.0.0.1:61335".to_owned()),
+            layout.profile_dir,
+        )
+        .as_deref(),
+        Some("http://127.0.0.1:61335"),
+    );
+    Ok(())
+}
+
 #[derive(Clone)]
 struct ScriptedDoctorBackend {
     probe: Result<(), ClientError>,
@@ -557,6 +627,7 @@ fn doctor_classifies_passive_knowledge_state_without_active_checks() {
 fn run_zen(args: &[&str]) -> std::process::Output {
     std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
         .args(args)
+        .env_remove("ZEN_AGENT_ENDPOINT")
         .output()
         .expect("run zen")
 }

@@ -113,8 +113,40 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
+    fn run_in_endpoint_test_process(test_name: &str, endpoint: Option<&str>) -> bool {
+        const CHILD_TEST: &str = "ZEN_AGENT_ENDPOINT_TEST_CHILD";
+        if env::var(CHILD_TEST).as_deref() == Ok(test_name) {
+            return false;
+        }
+
+        // Configure only the child: other tests may read the process environment concurrently.
+        let mut command = std::process::Command::new(env::current_exe().expect("test executable"));
+        command
+            .args(["--exact", test_name, "--test-threads=1", "--nocapture"])
+            .env(CHILD_TEST, test_name);
+        match endpoint {
+            Some(endpoint) => command.env("ZEN_AGENT_ENDPOINT", endpoint),
+            None => command.env_remove("ZEN_AGENT_ENDPOINT"),
+        };
+        let output = command.output().expect("run isolated endpoint test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("test result: ok. 1 passed;"),
+            "isolated test {test_name} failed or was not discovered: {}\n{stdout}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr),
+        );
+        true
+    }
+
     #[test]
     fn resolve_service_endpoint_handles_missing_whitespace_valid_and_invalid_client_config() {
+        if run_in_endpoint_test_process(
+            "config::tests::resolve_service_endpoint_handles_missing_whitespace_valid_and_invalid_client_config",
+            None,
+        ) {
+            return;
+        }
         let temp = tempfile::tempdir().expect("tempdir");
         let profile_dir = temp.path().join(".zen-agent");
         fs::create_dir_all(&profile_dir).expect("create profile dir");
@@ -155,6 +187,41 @@ mod tests {
             missing_field_err,
             ClientError::InvalidEndpoint { .. }
         ));
+    }
+
+    #[test]
+    fn resolve_service_endpoint_prefers_explicit_then_environment_over_client_config() {
+        const ENV_ENDPOINT: &str = "http://127.0.0.1:61235";
+        if run_in_endpoint_test_process(
+            "config::tests::resolve_service_endpoint_prefers_explicit_then_environment_over_client_config",
+            Some(ENV_ENDPOINT),
+        ) {
+            return;
+        }
+        let temp = tempfile::tempdir().expect("tempdir");
+        let layout = LocalProfileLayout::from_profile_dir(temp.path());
+        fs::write(
+            &layout.client_config_path,
+            r#"{"service_endpoint":"http://127.0.0.1:61234"}"#,
+        )
+        .expect("write client config");
+        assert_eq!(
+            resolve_service_endpoint(None, Some(layout.profile_dir.clone())).expect("environment"),
+            ENV_ENDPOINT,
+        );
+        fs::write(&layout.client_config_path, "{invalid json").expect("write invalid config");
+        assert_eq!(
+            resolve_service_endpoint(None, Some(layout.profile_dir.clone())).expect("environment"),
+            ENV_ENDPOINT,
+        );
+        assert_eq!(
+            resolve_service_endpoint(
+                Some("http://127.0.0.1:61236".to_owned()),
+                Some(layout.profile_dir),
+            )
+            .expect("explicit endpoint"),
+            "http://127.0.0.1:61236",
+        );
     }
 
     #[test]
@@ -216,9 +283,8 @@ mod tests {
             "zen-agent-client Cargo.toml must not depend on zen-agent-core"
         );
 
-        let cli_manifest =
-            fs::read_to_string(workspace_root.join("bins/zen-agent-cli/Cargo.toml"))
-                .expect("read cli Cargo.toml");
+        let cli_manifest = fs::read_to_string(workspace_root.join("bins/zen-agent-cli/Cargo.toml"))
+            .expect("read cli Cargo.toml");
         let (cli_normal_deps, _) = cli_manifest
             .split_once("[dev-dependencies]")
             .expect("cli Cargo.toml must separate dev-dependencies");

@@ -1997,13 +1997,14 @@ mod m6_fixture_registry_tests {
 #[cfg(test)]
 mod t4_dependency_composition_tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Instant;
     use tokio_util::sync::CancellationToken;
 
     struct MinimalEmbeddingPort {
         identity: zen_agent_domain::EmbeddingIdentity,
         healthy: AtomicBool,
+        calls: AtomicUsize,
     }
 
     impl MinimalEmbeddingPort {
@@ -2021,6 +2022,7 @@ mod t4_dependency_composition_tests {
                     runtime_revision: "fixture-1".into(),
                 },
                 healthy: AtomicBool::new(healthy),
+                calls: AtomicUsize::new(0),
             }
         }
     }
@@ -2035,7 +2037,10 @@ mod t4_dependency_composition_tests {
             self.healthy.load(Ordering::SeqCst)
         }
 
-        fn chunk_passage(&self, text: &str) -> anyhow::Result<Vec<zen_agent_domain::EmbeddingChunk>> {
+        fn chunk_passage(
+            &self,
+            text: &str,
+        ) -> anyhow::Result<Vec<zen_agent_domain::EmbeddingChunk>> {
             Ok(vec![zen_agent_domain::EmbeddingChunk {
                 text: text.to_owned(),
                 start_byte: 0,
@@ -2049,15 +2054,17 @@ mod t4_dependency_composition_tests {
             _deadline: Instant,
             _cancel: CancellationToken,
         ) -> anyhow::Result<zen_agent_domain::EmbeddingBatch> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
             anyhow::ensure!(self.is_available(), "semantic.unhealthy");
             Ok(zen_agent_domain::EmbeddingBatch {
                 identity: self.identity.clone(),
                 vectors: request
                     .texts
                     .iter()
-                    .map(|_| {
+                    .map(|text| {
                         let mut v = vec![0.0; 384];
-                        v[0] = 1.0;
+                        v[usize::from(!text.contains("target") && !text.contains("deployment"))] =
+                            1.0;
                         v
                     })
                     .collect(),
@@ -2085,6 +2092,15 @@ mod t4_dependency_composition_tests {
     #[tokio::test]
     async fn semantic_memory_enabled_and_unhealthy_degrades_without_touching_sqlite_storage(
     ) -> anyhow::Result<()> {
+        use time::OffsetDateTime;
+        use uuid::Uuid;
+        use zen_agent_domain::{
+            MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionSource,
+            MemoryDepositionState, MemoryId, MemoryImportanceSignal, MemoryImportanceTag,
+            MemoryScope, MemoryVectorIndexScope, MemoryVectorIndexState, RuntimeEventId,
+            RuntimeEventKind, RuntimeEventRecord, SessionId, UserId, VectorCandidateReadiness,
+        };
+
         let dir = tempfile::tempdir()?;
         let db_path = dir.path().join("t4-semantic.sqlite3");
         let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
@@ -2104,26 +2120,169 @@ mod t4_dependency_composition_tests {
                 calibration,
             },
         )?);
+        let mut semantic = crate::RuntimeSemanticMemoryDeps::new(index.clone(), store.clone(), 1)
+            .with_query_boundary(false, Some("t4-local-fixture".into()));
+        semantic
+            .admissions
+            .push(crate::HybridRecallTriageEvidenceInput {
+                workspace_id: "default".into(),
+                readiness_snapshot_ref: Some("t4-quality-fixture".into()),
+                enabled_at_unix_secs: OffsetDateTime::now_utc().unix_timestamp(),
+                enabled_by: "t4-test-operator".into(),
+                rollback_contact: "t4-test-operator".into(),
+                note: None,
+            });
         let app = RuntimeBuilder::sqlite_defaults()
             .with_workspace_root(dir.path().join("ws"))
             .with_sqlite_runtime_state_store(store.as_ref().clone())
-            .with_semantic_memory_deps(crate::RuntimeSemanticMemoryDeps::new(
-                index.clone(),
-                store.clone(),
-                1,
-            ))
+            .with_semantic_memory_deps(semantic)
             .build()
             .await?;
 
         assert!(app.architecture().options().semantic_memory.is_some());
         assert!(index.is_available());
         let session = app.session().start_session().await?;
+        assert_eq!(session.workspace_id, "default");
+
+        // Seed real historical data sufficient for the production quality gate:
+        // 50 memories, 5 committed tags, 100 miss samples and one accepted deposition.
+        let mut memories = Vec::new();
+        for n in 0..50 {
+            let content = match n {
+                0 => "target checklist".to_owned(),
+                1 => "deployment procedure".to_owned(),
+                _ => format!("archive entry {n}"),
+            };
+            let memory = app
+                .memory()
+                .remember_workspace_memory(
+                    session.workspace_id.clone(),
+                    format!("entry {n}"),
+                    content,
+                )
+                .await?;
+            if n < 5 {
+                app.memory()
+                    .override_memory_importance(
+                        session.workspace_id.clone(),
+                        memory.memory_id.clone(),
+                        MemoryImportanceTag::High,
+                        MemoryImportanceSignal::StableWorkspaceDecision,
+                        "historical operator review".into(),
+                    )
+                    .await?;
+            }
+            memories.push(memory);
+        }
+        let session_id = SessionId(Uuid::parse_str(&session.session_id)?);
+        for _ in 0..100 {
+            store
+                .append_event(RuntimeEventRecord {
+                    event_id: RuntimeEventId(Uuid::new_v4()),
+                    session_id: session_id.clone(),
+                    sequence_no: 0,
+                    event_kind: RuntimeEventKind::ToolCallCompleted,
+                    payload_json: serde_json::json!({
+                        "tool_name": "memory.recall_on_demand",
+                        "output_json": serde_json::json!({
+                            "state": "skipped", "adapter_path": "keyword_fallback",
+                            "selected_count": 0, "zero_match_bucket": "below_min_score",
+                        }).to_string(),
+                    })
+                    .to_string(),
+                    recorded_at: OffsetDateTime::now_utc(),
+                })
+                .await?;
+        }
+        let mut candidate = MemoryDepositionCandidate::new(
+            session.workspace_id.clone(),
+            MemoryScope::Workspace,
+            MemoryDepositionKind::Decision,
+            MemoryDepositionSource::ToolOutcome,
+            String::new(),
+            "target checklist".into(),
+            "target checklist".into(),
+            "high".into(),
+            OffsetDateTime::now_utc(),
+        )?;
+        candidate.state = MemoryDepositionState::Accepted;
+        candidate.accepted_memory_id = Some(MemoryId(Uuid::parse_str(&memories[0].memory_id)?));
+        store.persist_memory_deposition_candidate(candidate).await?;
+        assert_eq!(
+            app.memory()
+                .inspect_memory_quality(&session.workspace_id)
+                .await?
+                .vector_candidate_readiness,
+            VectorCandidateReadiness::CandidateReady,
+        );
+        let scope = MemoryVectorIndexScope::new(
+            UserId::local_single_user(),
+            session.workspace_id.clone(),
+            vec![MemoryScope::Workspace],
+        )?;
+        assert_eq!(index.rebuild_committed_memory_vectors(&scope).await?, 50);
+        assert_eq!(
+            index.inspect_memory_vector_index(&scope).await?,
+            MemoryVectorIndexState::Ready
+        );
+        let input = crate::MemoryOnDemandRecallInput {
+            workspace_id: session.workspace_id.clone(),
+            session_id: Some(session.session_id.clone()),
+            query_text: "target".into(),
+            scopes: vec!["WORKSPACE".into()],
+            limit: 5,
+            min_score: Some(1),
+            char_budget: 8192,
+        };
+        let before_query = embedding.calls.load(Ordering::SeqCst);
+        let healthy = app.memory().recall_memory_on_demand(input.clone()).await?;
+        assert_eq!(healthy.adapter_path, "hybrid_vector_fts");
+        assert_eq!(healthy.degraded_reason, None);
+        assert_eq!(embedding.calls.load(Ordering::SeqCst), before_query + 1);
+        assert!(
+            healthy
+                .citations
+                .iter()
+                .any(|c| c.memory_id == memories[1].memory_id),
+            "healthy runtime must return the semantic-only deployment memory"
+        );
 
         embedding.healthy.store(false, Ordering::SeqCst);
-        assert!(!index.is_available());
+        let degraded = app.memory().recall_memory_on_demand(input).await?;
+        assert_eq!(degraded.state, "ok");
+        assert_eq!(degraded.adapter_path, "fts");
+        assert_eq!(
+            degraded.degraded_reason.as_deref(),
+            Some("vector_index_unavailable")
+        );
+        assert_eq!(degraded.selected_count, 1);
+        assert_eq!(degraded.citations[0].memory_id, memories[0].memory_id);
+        assert_eq!(
+            embedding.calls.load(Ordering::SeqCst),
+            before_query + 1,
+            "unavailable embedding must be rejected before inference"
+        );
         assert!(app
             .session()
             .get_session(session.session_id)
+            .await?
+            .is_some());
+        let later_session = app.session().start_session().await?;
+        assert!(app
+            .session()
+            .get_session(later_session.session_id)
+            .await?
+            .is_some());
+        let written = app
+            .memory()
+            .remember_workspace_memory(
+                session.workspace_id,
+                "after failure".into(),
+                "SQLite writes remain available".into(),
+            )
+            .await?;
+        assert!(store
+            .get_memory(&MemoryId(Uuid::parse_str(&written.memory_id)?))
             .await?
             .is_some());
         Ok(())

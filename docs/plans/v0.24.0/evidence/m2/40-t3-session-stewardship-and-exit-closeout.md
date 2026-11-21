@@ -53,3 +53,4 @@
 2. 全程保留 `boundaries/`、`contracts.rs`、`composition/` 目录、全部公共 `*AppService` / `ZenAgentApp` 签名、owner/scope、事务、取消、shutdown、审批权威与 fencing，以及 T4.4 延期渠道边界；每域均独立本地提交，可单独回退。
 3. 架构回归 `runtime_architecture_smoke`（236 passed, 0 failed, 1 ignored）与全工作区编译 `cargo check --workspace --lib --bins`（exit 0，`zen-agent-app (lib)` 维持 26 个既有警告，0 新增）均通过。
 4. **M2-T3 父任务完成（M2 3/7、全版 10/21），正式解锁 M2-T4 与 M2-T5**；M1 仍计 `4/5`、`15/16`（T4.4 延期），Cargo `0.20.0-alpha.1`，`implementation_complete=false`、`release_ready=false`。
+5. **审评修复补记**：批 A-2 原记录的 knowledge 单测全绿在审评时无法复现（`5 passed; 1 failed`），原因是正确接线分行后不再满足连续字符串断言。现已改为忽略空白、逐一检查五个 operator 入口的方法体，未修改生产代码。重新验证 knowledge / maintenance 单测 **`9 passed; 0 failed`**、架构回归 **`236 passed; 0 failed; 1 ignored`**、knowledge 工具回归 **`19 passed; 0 failed`**，详见[证据 36 第 3 节](36-t3-retrieval-maintenance-convergence.md#3-审评修复knowledge-架构断言忽略排版差异)。

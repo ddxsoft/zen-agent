@@ -81,6 +81,25 @@
 ## 4. M2-T4 出口裁定
 
 1. 显式依赖组（`CoreRuntimeRepos`、`MemoryAndContextRepos`、`LearningAndSkillRepos`、`ChannelAndStewardshipRepos`、`StorageRepos`、`RuntimeAdapters`、`RuntimeBootstrapContext`）已替代 24 泛型 / 33 位置参数装配，消除生产与测试故障注入装配重复，并解除 `FaultInjectingAutonomyStore` 的 237 行跨 Port 强制实现。
-2. `SemanticMemoryIndex` 与 `MemoryVectorIndexPort` 保持独立注入；SQLite 单独运行、语义开启、语义不健康降级与单 Port 最小替身均已通过运行时测试验证；`zen-agent-adapters` / `zen-agent-ports` 均保持零 `zen-agent-app` 依赖边。
+2. `SemanticMemoryIndex` 与 `MemoryVectorIndexPort` 保持独立注入；SQLite 单独运行、语义开启与单 Port 最小替身已通过运行时测试验证；语义不健康时公共召回的词法降级及 SQLite 读写隔离由第 5 节补充验证；`zen-agent-adapters` / `zen-agent-ports` 均保持零 `zen-agent-app` 依赖边。
 3. 事务原子性、窄服务端口与 `TeamWorkspaceStoreBundle` 保持不变，不按 trait 数量硬合并。
 4. **M2-T4 父任务完成（M2 4/7、全版 11/21）**；M1 仍计 `4/5`、`15/16`（T4.4 延期），Cargo `0.20.0-alpha.1`，`implementation_complete=false`、`release_ready=false`。
+
+## 5. 审评修复：公共召回降级回归保护（2026-11-21）
+
+审评发现：原 `semantic_memory_enabled_and_unhealthy_degrades_without_touching_sqlite_storage` 仅在关闭 embedding 后检查索引不可用及已有会话可读取，没有调用公共召回入口，不能单独证明语义不可用时仍能返回词法结果。本次只增强 `runtime_builder.rs` 的测试夹具与该测试，生产装配逻辑未改动。
+
+补充的验证链路：
+
+1. 通过真实 SQLite 运行时写入 50 条记忆、5 条人工重要性标注，并准备 100 条历史召回未命中事件与 1 条已接受沉淀候选；显式配置准入与查询边界，断言生产质量门禁为 `CandidateReady`，重建后语义分区为 `Ready`。
+2. 健康时调用 `app.memory().recall_memory_on_demand`，断言路径为 `hybrid_vector_fts`、无降级原因，且返回仅向量可命中的 `deployment procedure`，证明公共装配确实消费注入的索引。
+3. 关闭同一 embedding 后，经同一公共入口召回 `target`，断言 `state=ok`、`adapter_path=fts`、`degraded_reason=vector_index_unavailable`，只返回词法目标记忆；embedding 调用计数（包含失败尝试）不再增加，确认不可用后未进入推理。
+4. 故障后读取原会话、新建并读取会话、写入并从底层 SQLite 读取新记忆，验证存储读写仍可用。
+
+验证命令与结果（均使用 `--locked --offline -j1 --target-dir target/v024-m1/win10-x64-rust1991/default`）：
+
+- 反向验证：临时将故障切换从 `healthy=false` 改为 `true`，运行单项测试，按预期在公共路径断言失败：实际 `hybrid_vector_fts`、期望 `fts`（`exit 101`）；随后恢复故障注入。
+- `cargo test --locked --offline -j1 --target-dir target/v024-m1/win10-x64-rust1991/default -p zen-agent-app --lib t4_dependency_composition_tests -- --test-threads=1` → **5 passed; 0 failed**。
+- `cargo test --locked --offline -j1 --target-dir target/v024-m1/win10-x64-rust1991/default -p zen-agent-app --test v0223_semantic_memory -- --test-threads=1` → **19 passed; 0 failed**。
+
+本次相关回归合计 **24 passed; 0 failed**，未重跑第 3 节中的全量历史检查。保留既有 dead-code 与增量缓存 hardlink 警告；不改变里程碑计数或发布状态。

@@ -967,7 +967,10 @@ mod tests {
             .expect_err("missing operator must deny");
 
         assert_eq!(error.kind, KnowledgeServiceErrorKind::RegistryUnavailable);
-        assert_eq!(error.reason_code, KnowledgeReasonCode::BackendNoneConfigured);
+        assert_eq!(
+            error.reason_code,
+            KnowledgeReasonCode::BackendNoneConfigured
+        );
         assert!(
             registry.scopes.lock().expect("scope lock").is_empty(),
             "denied operator search must not touch registry"
@@ -996,10 +999,45 @@ mod tests {
 
         let runtime_src =
             std::fs::read_to_string(manifest_dir.join("src/app/runtime.rs")).expect("read runtime");
-        assert!(
-            runtime_src.contains("self.architecture().knowledge_service()"),
-            "ZenAgentApp must connect directly to knowledge_service()"
-        );
+        // Ignore rustfmt's line wrapping, but check every operator adapter's own body.
+        let runtime_src: String = runtime_src
+            .chars()
+            .filter(|ch| !ch.is_whitespace())
+            .collect();
+        for (method, service_call) in [
+            (
+                "list_knowledge_backends_for_operator",
+                "list_for_operator()",
+            ),
+            (
+                "inspect_knowledge_backend_for_operator",
+                "inspect_for_operator(backend_id.into())",
+            ),
+            (
+                "check_knowledge_backend_for_operator",
+                "check_for_operator(backend_id.into())",
+            ),
+            (
+                "search_knowledge_for_operator",
+                "search_for_operator(request)",
+            ),
+            (
+                "knowledge_readiness_for_operator",
+                "readiness_for_operator(now)",
+            ),
+        ] {
+            let marker = format!("pubasyncfn{method}(");
+            let (_, method_src) = runtime_src
+                .split_once(&marker)
+                .unwrap_or_else(|| panic!("missing ZenAgentApp::{method}"));
+            let (_, body_src) = method_src.split_once('{').expect("adapter body start");
+            let (body, _) = body_src.split_once('}').expect("adapter body end");
+            assert_eq!(
+                body,
+                format!("self.architecture().knowledge_service().{service_call}.await"),
+                "ZenAgentApp::{method} must connect directly to knowledge_service()"
+            );
+        }
 
         for submodule in [
             "src/app/services/knowledge/tool.rs",

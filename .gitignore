@@ -1,5 +1,6 @@
 /target/
 /.dsh-target/
+/.dsh-tmp/
 bins/zen-agent-tui/m2.txt
 .zen-agent/
 .worktrees/
