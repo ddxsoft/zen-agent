@@ -13,20 +13,21 @@ use zen_agent_ports::{ChatModelPort, TaskStorePort, ToolCallStorePort};
 
 #[test]
 fn skill_discovery_routing_precedes_external_tool_executor_dispatch() {
-    let source = include_str!("../src/app/services/tool.rs");
-    let recommend = source
+    let dispatcher = include_str!("../src/app/services/tool/container_dispatcher/mod.rs");
+    let special = include_str!("../src/app/services/tool/container_dispatcher/special_tools.rs");
+    let recommend = dispatcher
         .find("tool_call.tool_name == \"skill.recommend\"")
         .expect("recommend route");
-    let preview = source
+    let preview = dispatcher
         .find("tool_call.tool_name == \"skill.preview\"")
         .expect("preview route");
-    let executor = source[recommend..]
+    let executor = dispatcher[recommend..]
         .find("self.deps.executor.execute_tool(request)")
         .map(|offset| recommend + offset)
         .expect("external executor fallback");
     assert!(recommend < executor);
     assert!(preview < executor);
-    assert!(source.contains("#[serde(deny_unknown_fields)]"));
+    assert!(special.contains("#[serde(deny_unknown_fields)]"));
 }
 
 #[test]

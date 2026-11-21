@@ -288,8 +288,6 @@ pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
 #[doc(hidden)]
 pub use app::constrained_process_descriptor::{
     constrained_process_tool_spec_for_test,
-    ConstrainedProcessBuildContext as ConstrainedProcessBuildContextForTest,
-    ConstrainedProcessDescriptor as ConstrainedProcessDescriptorForTest,
     ConstrainedProcessDescriptorRegistration as ConstrainedProcessDescriptorRegistrationForTest,
 };
 pub use app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
