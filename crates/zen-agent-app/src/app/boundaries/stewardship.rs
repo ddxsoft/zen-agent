@@ -246,7 +246,8 @@ impl StewardshipRuntimeBoundary for RuntimeArchitecture {
         task_id: &str,
         source_description: String,
     ) -> anyhow::Result<GoalMemoryLinkSnapshot> {
-        RuntimeArchitecture::link_task_to_goal_memory(self, goal_id, task_id, source_description)
+        self.stewardship_service()
+            .link_task_to_goal_memory(goal_id, task_id, source_description)
             .await
     }
 
@@ -256,13 +257,9 @@ impl StewardshipRuntimeBoundary for RuntimeArchitecture {
         experience_id: &str,
         source_description: String,
     ) -> anyhow::Result<GoalMemoryLinkSnapshot> {
-        RuntimeArchitecture::link_experience_to_goal_memory(
-            self,
-            goal_id,
-            experience_id,
-            source_description,
-        )
-        .await
+        self.stewardship_service()
+            .link_experience_to_goal_memory(goal_id, experience_id, source_description)
+            .await
     }
 
     async fn link_memory_evidence_chunk_to_goal_memory(
@@ -281,13 +278,9 @@ impl StewardshipRuntimeBoundary for RuntimeArchitecture {
         profile_fact_id: &str,
         source_description: String,
     ) -> anyhow::Result<GoalMemoryLinkSnapshot> {
-        RuntimeArchitecture::link_profile_fact_to_goal_memory(
-            self,
-            goal_id,
-            profile_fact_id,
-            source_description,
-        )
-        .await
+        self.stewardship_service()
+            .link_profile_fact_to_goal_memory(goal_id, profile_fact_id, source_description)
+            .await
     }
 
     async fn link_skill_version_to_goal_memory(
@@ -296,13 +289,9 @@ impl StewardshipRuntimeBoundary for RuntimeArchitecture {
         skill_version_id: &str,
         source_description: String,
     ) -> anyhow::Result<GoalMemoryLinkSnapshot> {
-        RuntimeArchitecture::link_skill_version_to_goal_memory(
-            self,
-            goal_id,
-            skill_version_id,
-            source_description,
-        )
-        .await
+        self.stewardship_service()
+            .link_skill_version_to_goal_memory(goal_id, skill_version_id, source_description)
+            .await
     }
 
     async fn list_goal_memory_links(

@@ -4619,9 +4619,7 @@ fn legacy_model_turn_loop_delegates_final_assistant_completion_branch() {
         );
     }
     assert!(
-        app_source("app/runtime_architecture_learning_delegates.rs")
-            .contains("async fn project_terminal_experience_for_task")
-            || composition.contains(".project_terminal_experience_for_task("),
+        composition.contains(".project_terminal_experience_for_task("),
         "RuntimeArchitecture must preserve terminal experience projection for assistant completion"
     );
     assert!(

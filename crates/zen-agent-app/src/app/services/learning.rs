@@ -1,18 +1,18 @@
 use std::sync::Arc;
 
+mod diagnostics;
+mod intents;
+
 use anyhow::{anyhow, Result};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    ExperienceRecord, ExperienceRecordId, GoalMemoryLinkKind, LearningIntent, LearningIntentId,
-    LearningIntentKind, LearningIntentReviewState, LearningIntentRiskLabel,
-    LearningIntentRouteResult, LearningIntentRouteTarget, LearningIntentSourceKind,
-    MemoryEvidenceSourceKind, ProfileFact, ProfileFactId, RuntimeEventKind, RuntimeEventRecord,
-    SessionId, SkillCandidate, SkillCandidateContentBlock, SkillCandidateId,
-    SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState,
-    SkillContextAttachedPayload, SkillContextBlock, SkillPackageScanVerdict, SkillRegistryEntry,
-    SkillRegistryEntryId, SkillRegistryEntryState, SkillTerminalOutcome, SkillVersion,
-    SkillVersionId, SkillVersionRolloutState, TaskId, TaskLifecycleState, TaskRecord,
+    ExperienceRecord, GoalMemoryLinkKind, LearningIntentId, LearningIntentKind,
+    LearningIntentReviewState, LearningIntentRouteResult, LearningIntentRouteTarget,
+    MemoryEvidenceSourceKind, RuntimeEventKind, RuntimeEventRecord, SessionId, SkillCandidateId,
+    SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock, SkillPackageScanVerdict,
+    SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState, SkillTerminalOutcome,
+    SkillVersion, SkillVersionId, SkillVersionRolloutState, TaskId, TaskLifecycleState, TaskRecord,
 };
 use zen_agent_ports::{
     ExperienceRecordStorePort, ExtensionCatalogPort, LearningIntentStorePort, ProfileFactStorePort,
@@ -29,12 +29,9 @@ use crate::{
     build_bootstrap_workspace,
     extensions::catalog_projection::SkillCatalogProjectionCache,
     learning::{
-        diagnostics::collect_active_skill_filesystem_diagnostics,
         snapshot::{
-            ExperienceRecordSnapshot, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
-            LearningIntentSourceSnapshot, ProfileFactSnapshot, SkillCandidateSnapshot,
-            SkillLifecycleReadinessSnapshot, SkillPackageExportSnapshot,
-            SkillRegistryEntrySnapshot,
+            ExperienceRecordSnapshot, LearningIntentSnapshot, ProfileFactSnapshot,
+            SkillCandidateSnapshot, SkillPackageExportSnapshot, SkillRegistryEntrySnapshot,
         },
         workflow::{
             experience::{
@@ -47,29 +44,25 @@ use crate::{
                 derive_skill_candidate_update,
             },
             skill_registry::{
-                build_imported_skill_version,
-                build_skill_lifecycle_readiness_snapshot_from_snapshots,
-                build_skill_registry_entry_snapshot, content_hash_for_filesystem_package,
-                derive_skill_registry_stable_name, derive_skill_version_content_hash,
-                render_exported_skill_md, skill_md_body_from_package_file,
-                stable_name_for_filesystem_package,
+                build_imported_skill_version, build_skill_registry_entry_snapshot,
+                content_hash_for_filesystem_package, derive_skill_registry_stable_name,
+                derive_skill_version_content_hash, render_exported_skill_md,
+                skill_md_body_from_package_file, stable_name_for_filesystem_package,
             },
             skill_rollout::ensure_skill_entry_can_activate,
             terminal_projection::{latest_assistant_text, latest_provider_error_payload},
         },
     },
-    memory::workflow::write::sanitize_memory_write_text,
-    readiness::{
-        snapshot::ReadinessCheckSnapshot,
-        workflow::{build_skill_lifecycle_readiness_check, SkillLifecycleReadinessCheckInput},
-    },
-    session::diagnostics::client_safe_relative_path,
+    readiness::snapshot::ReadinessCheckSnapshot,
     shared::parsing::{
         parse_learning_intent_review_state_value, parse_profile_fact_state_value,
         parse_skill_candidate_state_value, parse_skill_registry_entry_state_value,
     },
     task::workflow::tool_calls::latest_tool_outcome_projection,
 };
+
+use diagnostics::build_experience_snapshot;
+use intents::{build_learning_intent_snapshot, build_profile_fact_snapshot, derive_profile_key};
 
 #[async_trait::async_trait]
 impl ReadinessLearningReader for LearningService {
@@ -342,169 +335,6 @@ impl LearningService {
         Ok(routed.map(build_learning_intent_snapshot))
     }
 
-    async fn route_profile_learning_intent(
-        &self,
-        intent: &LearningIntent,
-    ) -> Result<LearningIntentRouteResult> {
-        let Some(source_task_id) = intent.source_task_id.as_ref() else {
-            return Ok(degraded_learning_route(
-                LearningIntentRouteTarget::ProfileFact,
-                "profile intent missing source task",
-            ));
-        };
-        let Some(task) = self.deps.tasks.get_learning_task(source_task_id).await? else {
-            return Ok(degraded_learning_route(
-                LearningIntentRouteTarget::ProfileFact,
-                "profile intent source task not found",
-            ));
-        };
-        let Some(experience_id) = first_experience_source_id(intent) else {
-            return Ok(degraded_learning_route(
-                LearningIntentRouteTarget::ProfileFact,
-                "profile intent missing experience source",
-            ));
-        };
-        let Some(experience) = self
-            .deps
-            .experiences
-            .get_experience_record(&experience_id)
-            .await?
-        else {
-            return Ok(degraded_learning_route(
-                LearningIntentRouteTarget::ProfileFact,
-                "profile intent experience source not found",
-            ));
-        };
-        let Some(profile_key) = derive_profile_key(&experience, &task.input_text) else {
-            return Ok(degraded_learning_route(
-                LearningIntentRouteTarget::ProfileFact,
-                "profile intent profile key could not be derived",
-            ));
-        };
-        let existing = self
-            .deps
-            .profiles
-            .get_profile_fact_by_key(&profile_key)
-            .await?;
-        let Some(mut fact) = derive_profile_fact_update(
-            &task.workspace_id,
-            existing,
-            &experience,
-            &task.input_text,
-            OffsetDateTime::now_utc(),
-        ) else {
-            return Ok(degraded_learning_route(
-                LearningIntentRouteTarget::ProfileFact,
-                "profile intent did not satisfy stable update rules",
-            ));
-        };
-        fact.value = sanitize_memory_write_text(&fact.value);
-        fact.explanation = sanitize_memory_write_text(&fact.explanation);
-        if let Some(disabled_reason) = fact.disabled_reason.as_mut() {
-            *disabled_reason = sanitize_memory_write_text(disabled_reason);
-        }
-        let fact = self.deps.profiles.upsert_profile_fact(fact).await?;
-        Ok(LearningIntentRouteResult {
-            target: LearningIntentRouteTarget::ProfileFact,
-            target_id: Some(fact.profile_fact_id.0.to_string()),
-            status: "ROUTED".to_owned(),
-            degraded_reason: None,
-        })
-    }
-
-    async fn route_skill_candidate_learning_intent(
-        &self,
-        intent: &LearningIntent,
-        operator_id: &str,
-        route_note: &str,
-    ) -> Result<LearningIntentRouteResult> {
-        let dedupe_key = intent.dedupe_key.clone();
-        let existing = self
-            .deps
-            .skill_candidates
-            .get_skill_candidate_by_dedupe_key(&dedupe_key)
-            .await?;
-        let source_links = intent
-            .source_links
-            .iter()
-            .filter(|source| source.source_kind == LearningIntentSourceKind::ExperienceRecord)
-            .filter_map(|source| Uuid::parse_str(&source.source_id).ok())
-            .map(|source_id| SkillCandidateSourceLink::experience(ExperienceRecordId(source_id)))
-            .collect::<Vec<_>>();
-        let risk_label = match intent.risk_label {
-            LearningIntentRiskLabel::Low => SkillCandidateRiskLabel::Low,
-            LearningIntentRiskLabel::Medium => SkillCandidateRiskLabel::Medium,
-            LearningIntentRiskLabel::High => SkillCandidateRiskLabel::High,
-        };
-        let sanitized_route_note = sanitize_memory_write_text(route_note);
-        let sanitized_proposed_content = sanitize_memory_write_text(&intent.proposed_content);
-        let now = OffsetDateTime::now_utc();
-        let candidate = match existing {
-            Some(candidate)
-                if matches!(
-                    candidate.state,
-                    SkillCandidateState::Accepted
-                        | SkillCandidateState::Rejected
-                        | SkillCandidateState::Archived
-                ) =>
-            {
-                return Ok(degraded_learning_route(
-                    LearningIntentRouteTarget::SkillCandidate,
-                    "skill candidate already terminal",
-                ));
-            }
-            Some(mut candidate) => {
-                for source in source_links {
-                    if !candidate.source_links.iter().any(|item| item == &source) {
-                        candidate.source_links.push(source);
-                    }
-                }
-                candidate.state = SkillCandidateState::NeedsReview;
-                candidate.risk_label = risk_label;
-                candidate.confidence = candidate.confidence.max(intent.confidence).min(95);
-                candidate.rationale = sanitize_memory_write_text(&format!(
-                    "Learning intent routed by {operator_id}: {sanitized_route_note}"
-                ));
-                for block in &mut candidate.proposed_blocks {
-                    block.title = sanitize_memory_write_text(&block.title);
-                    block.content = sanitize_memory_write_text(&block.content);
-                }
-                candidate.updated_at = now;
-                candidate
-            }
-            None => SkillCandidate {
-                skill_candidate_id: SkillCandidateId(Uuid::new_v4()),
-                dedupe_key,
-                title: "Learning intent skill candidate".to_owned(),
-                rationale: sanitize_memory_write_text(&format!(
-                    "Learning intent routed by {operator_id}: {sanitized_route_note}"
-                )),
-                proposed_blocks: vec![SkillCandidateContentBlock {
-                    title: sanitize_memory_write_text("Learning intent proposal"),
-                    content: sanitized_proposed_content,
-                }],
-                source_links,
-                risk_label,
-                state: SkillCandidateState::NeedsReview,
-                confidence: intent.confidence,
-                review_decision: None,
-                created_at: now,
-                updated_at: now,
-            },
-        };
-        let candidate = self
-            .deps
-            .skill_candidates
-            .upsert_skill_candidate(candidate)
-            .await?;
-        Ok(LearningIntentRouteResult {
-            target: LearningIntentRouteTarget::SkillCandidate,
-            target_id: Some(candidate.skill_candidate_id.0.to_string()),
-            status: "ROUTED".to_owned(),
-            degraded_reason: None,
-        })
-    }
-
     pub(crate) async fn list_profile_facts(
         &self,
         state: Option<String>,
@@ -524,47 +354,6 @@ impl LearningService {
             .into_iter()
             .map(build_profile_fact_snapshot)
             .collect())
-    }
-
-    pub(crate) async fn get_profile_fact(
-        &self,
-        profile_fact_id: String,
-    ) -> Result<Option<ProfileFactSnapshot>> {
-        let profile_fact_id = ProfileFactId(Uuid::parse_str(&profile_fact_id)?);
-        Ok(self
-            .deps
-            .profiles
-            .get_profile_fact(&profile_fact_id)
-            .await?
-            .map(build_profile_fact_snapshot))
-    }
-
-    pub(crate) async fn explain_profile_fact(
-        &self,
-        profile_fact_id: String,
-    ) -> Result<Option<String>> {
-        Ok(self
-            .get_profile_fact(profile_fact_id)
-            .await?
-            .map(|fact| fact.explanation))
-    }
-
-    pub(crate) async fn disable_profile_fact(
-        &self,
-        profile_fact_id: String,
-        reason: String,
-    ) -> Result<Option<ProfileFactSnapshot>> {
-        let profile_fact_id = ProfileFactId(Uuid::parse_str(&profile_fact_id)?);
-        Ok(self
-            .deps
-            .profiles
-            .disable_profile_fact(&profile_fact_id, reason)
-            .await?
-            .map(build_profile_fact_snapshot))
-    }
-
-    pub(crate) async fn reset_profile_facts(&self) -> Result<u64> {
-        self.deps.profiles.reset_profile_facts().await
     }
 
     pub(crate) async fn list_skill_candidates(
@@ -1038,36 +827,6 @@ impl LearningService {
         }))
     }
 
-    pub(crate) async fn inspect_skill_lifecycle_readiness(
-        &self,
-    ) -> Result<SkillLifecycleReadinessSnapshot> {
-        let candidates = self.list_skill_candidates(None, 500).await?;
-        let entries = self.list_skill_registry_entries(None, 500).await?;
-        Ok(build_skill_lifecycle_readiness_snapshot_from_snapshots(
-            candidates, entries,
-        ))
-    }
-
-    pub(crate) async fn inspect_learning_readiness_checks(
-        &self,
-    ) -> Result<Vec<ReadinessCheckSnapshot>> {
-        let readiness = self.inspect_skill_lifecycle_readiness().await?;
-        Ok(vec![build_skill_lifecycle_readiness_check(
-            SkillLifecycleReadinessCheckInput {
-                active_version_count: readiness.active_version_count,
-                rollback_capable_entry_count: readiness.rollback_capable_entry_count,
-                candidate_needs_review_count: readiness.candidate_needs_review_count,
-                reason_codes: readiness.reason_codes,
-                evidence_json: readiness.evidence_json,
-            },
-        )])
-    }
-
-    #[allow(dead_code)] // convenience wrapper around project_terminal_experience_for_task
-    pub(crate) async fn observe_terminal_task(&self, task: &TaskRecord) -> Result<()> {
-        self.project_terminal_experience_for_task(task).await
-    }
-
     pub(crate) async fn project_terminal_experience_for_task(
         &self,
         task: &TaskRecord,
@@ -1383,12 +1142,8 @@ impl LearningDiagnosticsReader for LearningService {
         workspace_id: &str,
         limit: usize,
     ) -> Result<LearningIntentDiagnostics> {
-        let intents = self
-            .deps
-            .learning_intents
-            .list_learning_intents(workspace_id, None, limit)
-            .await?;
-        Ok(build_learning_intent_diagnostics(intents))
+        self.inspect_learning_intent_diagnostics_impl(workspace_id, limit)
+            .await
     }
 
     async fn inspect_session_learning_diagnostics(
@@ -1397,93 +1152,14 @@ impl LearningDiagnosticsReader for LearningService {
         workspace_id: &str,
         limit: usize,
     ) -> Result<SessionLearningDiagnosticsInput> {
-        let latest_experience = self
-            .deps
-            .experiences
-            .list_experience_records_for_session(session_id, 1)
+        self.inspect_session_learning_diagnostics_impl(session_id, workspace_id, limit)
             .await
-            .ok()
-            .and_then(|mut records| records.pop());
-        let latest_skill_candidate = self
-            .deps
-            .skill_candidates
-            .list_skill_candidates(None, 1)
-            .await
-            .ok()
-            .and_then(|mut candidates| candidates.pop());
-        let learning_intents = self
-            .deps
-            .learning_intents
-            .list_learning_intents(workspace_id, None, limit)
-            .await
-            .unwrap_or_default();
-        let learning_intent_diagnostics = build_learning_intent_diagnostics(learning_intents);
-
-        Ok(SessionLearningDiagnosticsInput {
-            latest_experience_id: latest_experience
-                .as_ref()
-                .map(|record| record.experience_id.0.to_string()),
-            latest_experience_outcome: latest_experience
-                .as_ref()
-                .map(|record| record.outcome.as_str().to_owned()),
-            latest_experience_extraction_status: latest_experience
-                .as_ref()
-                .map(|record| record.extraction_status.as_str().to_owned()),
-            latest_experience_summary: latest_experience
-                .as_ref()
-                .map(|record| record.summary.clone()),
-            latest_skill_candidate_id: latest_skill_candidate
-                .as_ref()
-                .map(|candidate| candidate.skill_candidate_id.0.to_string()),
-            latest_skill_candidate_state: latest_skill_candidate
-                .as_ref()
-                .map(|candidate| candidate.state.as_str().to_owned()),
-            latest_skill_candidate_risk_label: latest_skill_candidate
-                .as_ref()
-                .map(|candidate| candidate.risk_label.as_str().to_owned()),
-            latest_skill_candidate_summary: latest_skill_candidate
-                .as_ref()
-                .map(|candidate| candidate.title.clone()),
-            learning_intent_count: learning_intent_diagnostics.count,
-            pending_learning_intent_count: learning_intent_diagnostics.pending_count,
-            latest_learning_intent_kind: learning_intent_diagnostics.latest_kind,
-            latest_learning_intent_state: learning_intent_diagnostics.latest_state,
-            latest_learning_route_target: learning_intent_diagnostics.latest_route_target,
-            learning_degraded_reason: learning_intent_diagnostics.degraded_reason,
-        })
     }
 
     async fn inspect_session_active_skill_diagnostics(
         &self,
     ) -> Result<SessionActiveSkillDiagnosticsInput> {
-        let active_skill_versions = self
-            .deps
-            .skill_registry
-            .list_active_skill_versions()
-            .await
-            .unwrap_or_default();
-        let filesystem_diagnostics = collect_active_skill_filesystem_diagnostics(
-            &active_skill_versions,
-            self.deps.skill_registry.as_ref(),
-            self.deps.extension_catalog.as_ref(),
-        )
-        .await
-        .unwrap_or_default();
-
-        Ok(SessionActiveSkillDiagnosticsInput {
-            active_skill_version_count: active_skill_versions.len() as u32,
-            latest_active_skill_content_hash: filesystem_diagnostics.content_hash,
-            latest_active_skill_filesystem_provenance_kind: filesystem_diagnostics
-                .filesystem_provenance_kind,
-            latest_active_skill_filesystem_package_name: filesystem_diagnostics
-                .filesystem_package_name,
-            latest_active_skill_filesystem_package_path: client_safe_relative_path(
-                filesystem_diagnostics.filesystem_package_path,
-            ),
-            latest_exported_skill_package_path: client_safe_relative_path(
-                filesystem_diagnostics.exported_package_path,
-            ),
-        })
+        self.inspect_session_active_skill_diagnostics_impl().await
     }
 
     fn inspect_session_skill_context_event_diagnostics(
@@ -1491,175 +1167,290 @@ impl LearningDiagnosticsReader for LearningService {
         events: &[RuntimeEventRecord],
         active_skill_version_count: u32,
     ) -> SessionSkillContextEventDiagnosticsInput {
-        let latest_active_skill_version_ids = events
-            .iter()
-            .rev()
-            .filter(|event| event.event_kind == RuntimeEventKind::SkillContextAttached)
-            .filter_map(|event| {
-                serde_json::from_str::<SkillContextAttachedPayload>(&event.payload_json).ok()
-            })
-            .filter(|payload| payload.source.as_deref() == Some("lifecycle"))
-            .filter_map(|payload| payload.skill_version_id)
-            .fold(Vec::<String>::new(), |mut acc, version_id| {
-                if !acc.iter().any(|existing| existing == &version_id) {
-                    acc.push(version_id);
-                }
-                acc
-            });
-        let has_recent_skill_attachment = events
-            .iter()
-            .rev()
-            .any(|event| event.event_kind == RuntimeEventKind::SkillContextAttached);
-        let has_recent_skill_skip = events
-            .iter()
-            .rev()
-            .any(|event| event.event_kind == RuntimeEventKind::SkillContextSkipped);
-        let skill_context_state = has_recent_skill_attachment
-            .then(|| "OK".to_owned())
-            .or_else(|| has_recent_skill_skip.then(|| "SKIPPED".to_owned()))
-            .or_else(|| {
-                (active_skill_version_count > 0).then(|| "ACTIVE_WITHOUT_RECENT_ATTACH".to_owned())
-            });
+        self.inspect_session_skill_context_event_diagnostics_impl(events, active_skill_version_count)
+    }
+}
 
-        SessionSkillContextEventDiagnosticsInput {
-            latest_active_skill_version_ids,
-            skill_context_state,
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use zen_agent_domain::{
+        LearningIntent, LearningIntentId, LearningIntentKind, LearningIntentRiskLabel, ProfileFact,
+        ProfileFactId, ProfileFactState,
+    };
+
+    #[derive(Default)]
+    struct CountingProfileStore {
+        reset_calls: AtomicUsize,
+        upsert_calls: AtomicUsize,
+        fail_reset: bool,
+    }
+
+    #[async_trait]
+    impl ProfileFactStorePort for CountingProfileStore {
+        async fn upsert_profile_fact(&self, fact: ProfileFact) -> Result<ProfileFact> {
+            self.upsert_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(fact)
+        }
+        async fn get_profile_fact(
+            &self,
+            _profile_fact_id: &ProfileFactId,
+        ) -> Result<Option<ProfileFact>> {
+            Ok(None)
+        }
+        async fn get_profile_fact_by_key(&self, _profile_key: &str) -> Result<Option<ProfileFact>> {
+            Ok(None)
+        }
+        async fn list_profile_facts(
+            &self,
+            _state: Option<ProfileFactState>,
+            _limit: usize,
+        ) -> Result<Vec<ProfileFact>> {
+            Ok(Vec::new())
+        }
+        async fn list_active_profile_facts_for_context(
+            &self,
+            _workspace_id: &str,
+            _limit: usize,
+        ) -> Result<Vec<ProfileFact>> {
+            Ok(Vec::new())
+        }
+        async fn disable_profile_fact(
+            &self,
+            _profile_fact_id: &ProfileFactId,
+            _reason: String,
+        ) -> Result<Option<ProfileFact>> {
+            Ok(None)
+        }
+        async fn reset_profile_facts(&self) -> Result<u64> {
+            self.reset_calls.fetch_add(1, Ordering::SeqCst);
+            if self.fail_reset {
+                anyhow::bail!("learning.profile.injected_reset_failure");
+            }
+            Ok(3)
         }
     }
-}
 
-fn build_learning_intent_diagnostics(intents: Vec<LearningIntent>) -> LearningIntentDiagnostics {
-    let latest = intents.last();
-    let pending_count = intents
-        .iter()
-        .filter(|intent| intent.review_state == LearningIntentReviewState::PendingReview)
-        .count() as u32;
-    LearningIntentDiagnostics {
-        count: intents.len() as u32,
-        pending_count,
-        latest_kind: latest.map(|intent| intent.kind.as_str().to_owned()),
-        latest_state: latest.map(|intent| intent.review_state.as_str().to_owned()),
-        latest_route_target: latest
-            .and_then(|intent| intent.route_result.as_ref())
-            .map(|route| route.target.as_str().to_owned()),
-        degraded_reason: latest.and_then(|intent| {
-            intent
-                .route_result
-                .as_ref()
-                .and_then(|route| route.degraded_reason.clone())
-        }),
+    struct StubLearningIntentStore {
+        intent: LearningIntent,
+        review_updates: AtomicUsize,
+        route_updates: AtomicUsize,
     }
-}
 
-fn build_experience_snapshot(record: ExperienceRecord) -> ExperienceRecordSnapshot {
-    ExperienceRecordSnapshot {
-        experience_id: record.experience_id.0.to_string(),
-        session_id: record.session_id.0.to_string(),
-        task_id: record.task_id.0.to_string(),
-        outcome: record.outcome.as_str().to_owned(),
-        extraction_status: record.extraction_status.as_str().to_owned(),
-        source_first_sequence_no: record.source_first_sequence_no,
-        source_last_sequence_no: record.source_last_sequence_no,
-        summary: record.summary,
-        signals: record
-            .signals
-            .into_iter()
-            .map(|signal| signal.kind.as_str().to_owned())
-            .collect(),
-        confidence: record.confidence,
+    #[async_trait]
+    impl LearningIntentStorePort for StubLearningIntentStore {
+        async fn upsert_learning_intent(&self, intent: LearningIntent) -> Result<LearningIntent> {
+            Ok(intent)
+        }
+        async fn get_learning_intent(
+            &self,
+            id: &LearningIntentId,
+        ) -> Result<Option<LearningIntent>> {
+            Ok((id == &self.intent.learning_intent_id).then(|| self.intent.clone()))
+        }
+        async fn get_learning_intent_by_dedupe_key(
+            &self,
+            _workspace_id: &str,
+            _dedupe_key: &str,
+        ) -> Result<Option<LearningIntent>> {
+            Ok(None)
+        }
+        async fn list_learning_intents(
+            &self,
+            _workspace_id: &str,
+            _state: Option<LearningIntentReviewState>,
+            _limit: usize,
+        ) -> Result<Vec<LearningIntent>> {
+            Ok(vec![self.intent.clone()])
+        }
+        async fn update_learning_intent_review_state(
+            &self,
+            _id: &LearningIntentId,
+            _state: LearningIntentReviewState,
+            _reviewed_by: &str,
+            _review_note: &str,
+        ) -> Result<Option<LearningIntent>> {
+            self.review_updates.fetch_add(1, Ordering::SeqCst);
+            Ok(Some(self.intent.clone()))
+        }
+        async fn update_learning_intent_route_result(
+            &self,
+            _id: &LearningIntentId,
+            _route_result: LearningIntentRouteResult,
+        ) -> Result<Option<LearningIntent>> {
+            self.route_updates.fetch_add(1, Ordering::SeqCst);
+            Ok(Some(self.intent.clone()))
+        }
     }
-}
 
-fn build_learning_intent_snapshot(intent: LearningIntent) -> LearningIntentSnapshot {
-    LearningIntentSnapshot {
-        learning_intent_id: intent.learning_intent_id.0.to_string(),
-        workspace_id: intent.workspace_id,
-        kind: intent.kind.as_str().to_owned(),
-        proposed_content: intent.proposed_content,
-        confidence: intent.confidence,
-        risk_label: intent.risk_label.as_str().to_owned(),
-        dedupe_key: intent.dedupe_key,
-        review_state: intent.review_state.as_str().to_owned(),
-        source_session_id: intent.source_session_id.map(|id| id.0.to_string()),
-        source_task_id: intent.source_task_id.map(|id| id.0.to_string()),
-        source_goal_id: intent.source_goal_id,
-        source_links: intent
-            .source_links
-            .into_iter()
-            .map(|source| LearningIntentSourceSnapshot {
-                source_kind: source.source_kind.as_str().to_owned(),
-                source_id: source.source_id,
-            })
-            .collect(),
-        route_result: intent
-            .route_result
-            .map(|route| LearningIntentRouteResultSnapshot {
-                target: route.target.as_str().to_owned(),
-                target_id: route.target_id,
-                status: route.status,
-                degraded_reason: route.degraded_reason,
-            }),
+    fn sample_pending_intent() -> LearningIntent {
+        let now = OffsetDateTime::now_utc();
+        LearningIntent {
+            learning_intent_id: LearningIntentId(Uuid::new_v4()),
+            workspace_id: "default".to_owned(),
+            kind: LearningIntentKind::ProfileFactUpdate,
+            proposed_content: "Prefer concise plans".to_owned(),
+            confidence: 80,
+            risk_label: LearningIntentRiskLabel::Low,
+            dedupe_key: "dedupe-1".to_owned(),
+            review_state: LearningIntentReviewState::PendingReview,
+            source_session_id: None,
+            source_task_id: None,
+            source_goal_id: None,
+            source_links: Vec::new(),
+            route_result: None,
+            created_at: now,
+            updated_at: now,
+        }
     }
-}
 
-fn build_profile_fact_snapshot(fact: ProfileFact) -> ProfileFactSnapshot {
-    ProfileFactSnapshot {
-        profile_fact_id: fact.profile_fact_id.0.to_string(),
-        profile_key: fact.profile_key,
-        workspace_id: fact.workspace_id,
-        kind: fact.kind.as_str().to_owned(),
-        scope: fact.scope.as_str().to_owned(),
-        state: fact.state.as_str().to_owned(),
-        value: fact.value,
-        explanation: fact.explanation,
-        confidence: fact.confidence,
-        stable_evidence_count: fact.stable_evidence_count,
-        source_experience_ids: fact
-            .source_experience_ids
-            .into_iter()
-            .map(|id| id.0.to_string())
-            .collect(),
-        disabled_reason: fact.disabled_reason,
+    #[test]
+    fn learning_reset_profile_facts_invokes_store_once_and_propagates_error() -> Result<()> {
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| -> Result<()> {
+                tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .thread_stack_size(16 * 1024 * 1024)
+                    .build()?
+                    .block_on(Box::pin(async {
+                        let app = crate::build_sqlite_zen_agent_app().await?;
+                        let mut service = app.architecture().learning_service().clone();
+
+                        let ok_store = Arc::new(CountingProfileStore::default());
+                        service.deps.profiles = ok_store.clone();
+                        let facade = crate::learning::service::LearningAppService::new(&service);
+                        assert_eq!(facade.reset_profile_facts().await?, 3);
+                        assert_eq!(ok_store.reset_calls.load(Ordering::SeqCst), 1);
+
+                        let failing_store = Arc::new(CountingProfileStore {
+                            fail_reset: true,
+                            ..Default::default()
+                        });
+                        service.deps.profiles = failing_store.clone();
+                        let facade = crate::learning::service::LearningAppService::new(&service);
+                        let err = facade
+                            .reset_profile_facts()
+                            .await
+                            .expect_err("profile reset error must propagate");
+                        assert!(err
+                            .to_string()
+                            .contains("learning.profile.injected_reset_failure"));
+                        assert_eq!(failing_store.reset_calls.load(Ordering::SeqCst), 1);
+                        Ok(())
+                    }))
+            })?
+            .join()
+            .expect("learning profile reset test panicked")
     }
-}
 
-fn derive_profile_key(experience: &ExperienceRecord, task_input_text: &str) -> Option<String> {
-    let lower = task_input_text.to_ascii_lowercase();
-    if lower.contains("concise") && lower.contains("plan") {
-        Some("preference.output.concise_plans".to_owned())
-    } else if experience
-        .signals
-        .iter()
-        .any(|signal| signal.kind.as_str() == "approval_denied")
-    {
-        Some("risk.approval.denied_actions".to_owned())
-    } else if lower.contains("cargo test")
-        || lower.contains("pytest")
-        || lower.contains("workspace")
-    {
-        Some("workspace.default.validation_commands".to_owned())
-    } else {
-        None
+    #[test]
+    fn learning_review_and_route_deny_invalid_transitions_without_side_effects() -> Result<()> {
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| -> Result<()> {
+                tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .thread_stack_size(16 * 1024 * 1024)
+                    .build()?
+                    .block_on(Box::pin(async {
+                        let app = crate::build_sqlite_zen_agent_app().await?;
+                        let mut service = app.architecture().learning_service().clone();
+                        let intent = sample_pending_intent();
+                        let intent_id = intent.learning_intent_id.0.to_string();
+                        let intent_store = Arc::new(StubLearningIntentStore {
+                            intent,
+                            review_updates: AtomicUsize::new(0),
+                            route_updates: AtomicUsize::new(0),
+                        });
+                        let profile_store = Arc::new(CountingProfileStore::default());
+                        service.deps.learning_intents = intent_store.clone();
+                        service.deps.profiles = profile_store.clone();
+
+                        let err = service
+                            .review_learning_intent(
+                                intent_id.clone(),
+                                "UNKNOWN_DECISION".into(),
+                                "op".into(),
+                                "note".into(),
+                            )
+                            .await
+                            .expect_err("invalid review decision must fail");
+                        assert!(err
+                            .to_string()
+                            .contains("unsupported learning intent review decision"));
+                        assert_eq!(intent_store.review_updates.load(Ordering::SeqCst), 0);
+
+                        let err = service
+                            .route_learning_intent(intent_id, "op".into(), "note".into())
+                            .await
+                            .expect_err("unapproved intent must not route");
+                        assert!(err
+                            .to_string()
+                            .contains("only approved learning intents can route"));
+                        assert_eq!(intent_store.route_updates.load(Ordering::SeqCst), 0);
+                        assert_eq!(profile_store.upsert_calls.load(Ordering::SeqCst), 0);
+                        Ok(())
+                    }))
+            })?
+            .join()
+            .expect("learning intent denial test panicked")
     }
-}
 
-fn first_experience_source_id(intent: &LearningIntent) -> Option<ExperienceRecordId> {
-    intent
-        .source_links
-        .iter()
-        .find(|source| source.source_kind == LearningIntentSourceKind::ExperienceRecord)
-        .and_then(|source| Uuid::parse_str(&source.source_id).ok())
-        .map(ExperienceRecordId)
-}
+    #[test]
+    fn learning_domain_has_no_runtime_architecture_delegate_pass_throughs() -> Result<()> {
+        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(
+            !manifest_dir
+                .join("src/app/runtime_architecture_learning_delegates.rs")
+                .exists(),
+            "retired learning delegates pass-through file must be removed"
+        );
+        let composition = std::fs::read_to_string(manifest_dir.join("src/app/composition.rs"))?;
+        assert!(
+            !composition.contains("runtime_architecture_learning_delegates.rs"),
+            "composition.rs must not include retired learning delegates"
+        );
 
-fn degraded_learning_route(
-    target: LearningIntentRouteTarget,
-    reason: impl Into<String>,
-) -> LearningIntentRouteResult {
-    LearningIntentRouteResult {
-        target,
-        target_id: None,
-        status: "DEGRADED".to_owned(),
-        degraded_reason: Some(reason.into()),
+        let stewardship_boundary =
+            std::fs::read_to_string(manifest_dir.join("src/app/boundaries/stewardship.rs"))?;
+        for forbidden in [
+            "RuntimeArchitecture::link_task_to_goal_memory",
+            "RuntimeArchitecture::link_experience_to_goal_memory",
+            "RuntimeArchitecture::link_profile_fact_to_goal_memory",
+            "RuntimeArchitecture::link_skill_version_to_goal_memory",
+        ] {
+            assert!(
+                !stewardship_boundary.contains(forbidden),
+                "stewardship boundary must call stewardship_service() directly: {forbidden}"
+            );
+        }
+
+        let learning_root =
+            std::fs::read_to_string(manifest_dir.join("src/app/services/learning.rs"))?;
+        let learning_prod = learning_root
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap_or(&learning_root);
+        assert!(
+            !learning_prod.contains("async fn observe_terminal_task("),
+            "LearningService must not retain unused observe_terminal_task forwarder"
+        );
+
+        for submodule in [
+            "src/app/services/learning/intents.rs",
+            "src/app/services/learning/diagnostics.rs",
+        ] {
+            let path = manifest_dir.join(submodule);
+            let src = std::fs::read_to_string(&path)
+                .unwrap_or_else(|err| panic!("expected split submodule {}: {err}", path.display()));
+            assert!(
+                !src.contains("SqliteRuntimeStateStore"),
+                "{submodule} must not depend on concrete SQLite store"
+            );
+        }
+        Ok(())
     }
 }

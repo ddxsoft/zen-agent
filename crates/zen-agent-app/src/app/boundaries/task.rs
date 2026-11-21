@@ -546,7 +546,10 @@ impl TaskTerminalObserver for RuntimeArchitecture {
                 time::OffsetDateTime::now_utc(),
             )
             .await?;
-            let _ = self.project_terminal_experience_for_task(&task).await;
+            let _ = self
+                .learning_service()
+                .project_terminal_experience_for_task(&task)
+                .await;
         }
         Ok(())
     }

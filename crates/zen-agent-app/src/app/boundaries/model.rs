@@ -1619,7 +1619,9 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
     }
 
     async fn observe_terminal_task(&self, task: &TaskRecord) -> anyhow::Result<()> {
-        self.project_terminal_experience_for_task(task).await
+        self.learning_service()
+            .project_terminal_experience_for_task(task)
+            .await
     }
 
     async fn apply_recommended_tool_transition(
