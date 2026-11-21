@@ -564,3 +564,280 @@ fn sqlite_url_from_path(path: PathBuf) -> String {
     let normalized = path.to_string_lossy().replace('\\', "/");
     format!("sqlite://{normalized}")
 }
+
+#[tokio::test]
+async fn m3_t33_cross_store_interruption_recovery_and_operational_view_drill() -> Result<()> {
+    use sqlx::Row;
+    use zen_agent_domain::{MaintenanceJobLifecycleState, MaintenanceJobRecord};
+    use zen_agent_ports::{
+        BackgroundJobRecoveryRequest, MaintenanceJobStorePort, ScheduledAutomationRecoveryRequest,
+    };
+
+    let db_url = temp_sqlite_database_url("m3-t33-cross-store-drill");
+    let now = datetime!(2026-07-16 09:00:00 UTC);
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+
+    // 1. Seed background_jobs: CLAIMED (expired), EXECUTING (expired), and legacy pseudo-task READY.
+    let claimed_job = seed_job(&store, now, "claimed-before-crash").await?;
+    let executing_job = seed_job(&store, now + Duration::seconds(1), "executing-before-crash").await?;
+    let claimed_batch = store
+        .claim_due_background_jobs(BackgroundJobClaimRequest {
+            limit: 2,
+            lease_ttl: Duration::seconds(1),
+            ..claim_request("crashed-bg-worker", now + Duration::seconds(1))
+        })
+        .await?;
+    assert_eq!(claimed_batch.len(), 2);
+    let exec_claim = claimed_batch
+        .iter()
+        .find(|item| item.job.background_job_id == executing_job.background_job_id)
+        .expect("executing job claim");
+    store
+        .begin_background_job_execution(exec_claim.claim.clone(), now + Duration::seconds(1))
+        .await?;
+
+    // Seed a legacy persisted pseudo-task row (memory archivist threshold evaluation).
+    let legacy_session = store
+        .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
+            session_id: SessionId(Uuid::new_v4()),
+            workspace_id: "default".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let legacy_task = store
+        .create_task(TaskRecord {
+            task_id: TaskId(Uuid::new_v4()),
+            session_id: legacy_session.session_id.clone(),
+            turn_id: String::new(),
+            workspace_id: "default".to_owned(),
+            input_text: "memory archivist threshold evaluation".to_owned(),
+            lifecycle_state: TaskLifecycleState::Planned,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let legacy_job = store
+        .create_background_job(BackgroundJobRecord {
+            background_job_id: BackgroundJobId(Uuid::new_v4()),
+            task_id: legacy_task.task_id.clone(),
+            session_id: legacy_session.session_id.clone(),
+            job_type: "memory_deposition.threshold_check".to_owned(),
+            payload_json: serde_json::json!({
+                "schema_version": "v0.8.5-m3-threshold-check-v1",
+                "workspace_id": "default",
+                "session_id": legacy_session.session_id.0.to_string(),
+            })
+            .to_string(),
+            due_at: now,
+            lifecycle_state: BackgroundJobLifecycleState::Pending,
+            output_json: None,
+            last_error: None,
+            created_at: now,
+            updated_at: now,
+            started_at: None,
+            finished_at: None,
+        })
+        .await?;
+
+    // 2. Seed scheduled_automation_runs: EXECUTING (expired).
+    let automation_run = seed_reserved_run(&store, now, "crashed-automation").await?;
+    let auto_claim = store
+        .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
+            workspace_id: Some("default".to_owned()),
+            holder_id: "crashed-auto-worker".to_owned(),
+            now,
+            limit: 1,
+            max_attempts: 3,
+            lease_ttl: Duration::seconds(1),
+            execution_timeout: Duration::minutes(1),
+        })
+        .await?
+        .pop()
+        .expect("automation claim");
+    store
+        .begin_scheduled_automation_action(auto_claim.claim, now)
+        .await?;
+
+    // 3. Seed maintenance_jobs: RUNNING idempotent backfill (expired) + RUNNING unknown effect (expired).
+    let backfill_job = store
+        .create_maintenance_job(MaintenanceJobRecord::pending(
+            "memory_fts.backfill".to_owned(),
+            "{}".to_owned(),
+            now,
+        ))
+        .await?;
+    let unknown_maint_job = store
+        .create_maintenance_job(MaintenanceJobRecord::pending(
+            "fixture.unknown_effect".to_owned(),
+            "{}".to_owned(),
+            now + Duration::seconds(1),
+        ))
+        .await?;
+    let maint_claims = store
+        .claim_due_maintenance_jobs(
+            now + Duration::seconds(1),
+            "crashed-maint-worker",
+            Duration::seconds(1),
+            10,
+        )
+        .await?;
+    assert_eq!(maint_claims.len(), 2);
+
+    // Simulate process interruption by dropping the store and reopening from disk.
+    drop(store);
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let after_crash = now + Duration::seconds(10);
+
+    // 4. Verify FK graphs on all 3 tables (evidence against naive single-table merge).
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let fk_tables = |table: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let rows = sqlx::query(&format!("PRAGMA foreign_key_list({table})"))
+                .fetch_all(&pool)
+                .await?;
+            let mut targets = rows
+                .into_iter()
+                .map(|r| r.get::<String, _>("table"))
+                .collect::<Vec<_>>();
+            targets.sort();
+            targets.dedup();
+            Ok::<Vec<String>, anyhow::Error>(targets)
+        }
+    };
+    let bg_fks = fk_tables("background_jobs").await?;
+    let auto_fks = fk_tables("scheduled_automation_runs").await?;
+    let maint_fks = fk_tables("maintenance_jobs").await?;
+    assert_eq!(bg_fks, vec!["sessions".to_owned(), "tasks".to_owned()]);
+    assert_eq!(
+        auto_fks,
+        vec![
+            "follow_up_tasks".to_owned(),
+            "stewardship_goals".to_owned(),
+            "watch_triggers".to_owned(),
+        ]
+    );
+    assert!(maint_fks.is_empty());
+
+    // 5. Measure OPERATIONAL_SELECT queue metrics & inspect EXPLAIN QUERY PLAN.
+    let started = std::time::Instant::now();
+    let metrics = reopened.scheduler_queue_metrics(after_crash).await?;
+    let metrics_elapsed_us = started.elapsed().as_micros();
+    assert_eq!(metrics.due_count, 1); // legacy_job READY
+    assert_eq!(metrics.running_count, 3); // claimed_job + executing_job + automation_run
+    assert_eq!(metrics.expired_lease_count, 3);
+
+    let queue = reopened
+        .list_scheduler_queue(SchedulerQueueQuery {
+            kind: None,
+            execution_state: None,
+            now: after_crash,
+            limit: 20,
+        })
+        .await?;
+    // Operational view covers background_jobs + scheduled_automation_runs (4 rows);
+    // maintenance_jobs stays verified via native MaintenanceJobStorePort.
+    assert_eq!(queue.len(), 4);
+
+    let plan_rows = sqlx::query(
+        "EXPLAIN QUERY PLAN SELECT work_kind, work_id FROM ( \
+            SELECT 'BACKGROUND_JOB' AS work_kind, background_job_id AS work_id, execution_state FROM background_jobs \
+            UNION ALL \
+            SELECT 'SCHEDULED_AUTOMATION' AS work_kind, scheduled_automation_run_id AS work_id, execution_state FROM scheduled_automation_runs \
+         ) WHERE execution_state IN ('CLAIMED','EXECUTING')",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let plan_lines = plan_rows
+        .into_iter()
+        .map(|row| row.get::<String, _>("detail"))
+        .collect::<Vec<_>>();
+    println!(
+        "M3-T3.3 DRILL metrics_elapsed_us={} bg_fks={:?} auto_fks={:?} maint_fks={:?} query_plan={:?}",
+        metrics_elapsed_us, bg_fks, auto_fks, maint_fks, plan_lines
+    );
+    pool.close().await;
+
+    // 6. Execute consistent recovery across all 3 stores after reopen.
+    let bg_recovery = reopened
+        .recover_expired_background_jobs(BackgroundJobRecoveryRequest {
+            now: after_crash,
+            limit: 10,
+        })
+        .await?;
+    assert_eq!(bg_recovery.retry_scheduled_count, 1);
+    assert_eq!(bg_recovery.recovery_required_count, 1);
+    assert_eq!(
+        reopened
+            .get_background_job_execution(&claimed_job.background_job_id)
+            .await?
+            .expect("claimed job execution")
+            .execution_state,
+        SchedulerExecutionState::RetryScheduled
+    );
+    assert_eq!(
+        reopened
+            .get_background_job_execution(&executing_job.background_job_id)
+            .await?
+            .expect("executing job execution")
+            .execution_state,
+        SchedulerExecutionState::RecoveryRequired
+    );
+    assert_eq!(
+        reopened
+            .get_background_job_execution(&legacy_job.background_job_id)
+            .await?
+            .expect("legacy job execution")
+            .execution_state,
+        SchedulerExecutionState::Ready
+    );
+
+    let auto_recovery = reopened
+        .recover_expired_scheduled_automation_runs(ScheduledAutomationRecoveryRequest {
+            now: after_crash,
+            limit: 10,
+        })
+        .await?;
+    assert_eq!(auto_recovery.recovery_required_count, 1);
+    assert_eq!(
+        reopened
+            .get_scheduled_automation_execution(&automation_run.scheduled_automation_run_id)
+            .await?
+            .expect("automation execution")
+            .execution_state,
+        SchedulerExecutionState::RecoveryRequired
+    );
+
+    let maint_recovery = reopened
+        .recover_expired_maintenance_jobs(after_crash, 10)
+        .await?;
+    assert_eq!(maint_recovery.requeued_count, 1);
+    assert_eq!(maint_recovery.recovery_required_count, 1);
+    assert_eq!(
+        reopened
+            .get_maintenance_job(&backfill_job.maintenance_job_id)
+            .await?
+            .expect("backfill job")
+            .lifecycle_state,
+        MaintenanceJobLifecycleState::Pending
+    );
+    assert_eq!(
+        reopened
+            .get_maintenance_job(&unknown_maint_job.maintenance_job_id)
+            .await?
+            .expect("unknown maint job")
+            .lifecycle_state,
+        MaintenanceJobLifecycleState::RecoveryRequired
+    );
+    Ok(())
+}

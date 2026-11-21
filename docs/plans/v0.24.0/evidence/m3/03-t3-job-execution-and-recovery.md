@@ -75,6 +75,35 @@
 
 ---
 
-## 3. M3-T3.3：作业表结构评估与中断恢复演练（待执行）
+## 3. M3-T3.3：作业表结构（多表保留 vs 单表合并）证据化评估与中断恢复演练
 
-（将在 `M3-T3.3` 完成后补齐。）
+### 3.1 三张权威作业表的 FK 图、索引与业务列对比（实测 `PRAGMA foreign_key_list` + `EXPLAIN QUERY PLAN`）
+
+| 权威表 | 外键目标表（实测 `PRAGMA foreign_key_list`） | 专属业务列与不变量 | 调度索引与 `OPERATIONAL_SELECT` 执行计划 |
+|---|---|---|---|
+| `background_jobs` | `["sessions", "tasks"]` | `task_id` / `session_id` + Team `owner_id`/`project_id` 不可变触发器；支持用户任务与 sidecar 两类执行身份 | `SEARCH background_jobs USING COVERING INDEX idx_background_jobs_scheduler_lease (execution_state=?)` |
+| `scheduled_automation_runs` | `["follow_up_tasks", "stewardship_goals", "watch_triggers"]` | 关联 `origin_schedule_intent_id`、`dedupe_key UNIQUE`、`autonomy_level`、`scheduler_gate_*`、`prompt_guard_verdict`、`approval_request_id`/`delivery_attempt_id`/`tool_call_id`/`draft_task_id`、`action_state` | `SEARCH scheduled_automation_runs USING COVERING INDEX idx_scheduled_automation_expired_lease (execution_state=?)` |
+| `maintenance_jobs` | `[]`（独立于会话与 stewardship 外键） | 原生单列 `lifecycle_state` (`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`/`RECOVERY_REQUIRED`)；服务启动阶段无会话即可执行与恢复 | `idx_maintenance_jobs_due`、`idx_maintenance_jobs_type_state`；独立通过 `MaintenanceJobStorePort` 原生查询核验（不纳入 `OPERATIONAL_SELECT` 视图，亦不以视图未返回推断其不存在） |
+
+### 3.2 多表保留 vs 单表合并裁定（RD09）
+
+- **裁定结论：保留三张独立权威业务表，共享领域调度判据与 `OPERATIONAL_SELECT` 运维视图，不实施三表强行合一。**
+- **依据**：
+  1. **外键完整性冲突**：`background_jobs` 依赖 `sessions`/`tasks`，`scheduled_automation_runs` 依赖 `stewardship_goals`/`follow_up_tasks`/`watch_triggers` 与唯一 `dedupe_key`，`maintenance_jobs` 零外键独立于会话；强行合并为单表将迫使绝大多数业务外键降级为可空列，破坏 SQLite 表级外键约束与 `tasks_execution_immutable`/`background_execution_immutable` 触发器保护。
+  2. **Fenced Schema 锁定**：M2-T1.3 已通过 `schema_is_separate_fenced_and_uses_exact_tables_and_pragmas` 锁定当前权威表集合与 schema digest，合并表会无收益地破坏现存库的 schema fencing 契约。
+  3. **运维查询实测开销极低且全走覆盖索引**：`m3_t33_cross_store_interruption_recovery_and_operational_view_drill` 实测 `scheduler_queue_metrics` 耗时 `297 us`（约 `0.30 ms`），`EXPLAIN QUERY PLAN` 证明 `OPERATIONAL_SELECT` 的两个 `UNION ALL` 分支均直接命中覆盖索引（`idx_background_jobs_scheduler_lease` 与 `idx_scheduled_automation_expired_lease`），无全表扫描瓶颈。
+  4. **判据已完全收敛**：`scheduler_operations_store.rs::recovery_policy` 已一并路由至 `zen_agent_domain::evaluate_expired_lease_recovery`，四处调度存储（`background_job_store.rs`、`stewardship_store.rs`、`maintenance_job_store.rs`、`scheduler_operations_store.rs`）全部复用同一组领域恢复/fencing 判据。
+
+### 3.3 中断重启演练与 M3-T3 出口回归验证
+
+- **跨三表中断重开演练**（`sqlite_scheduler_operations_smoke::m3_t33_cross_store_interruption_recovery_and_operational_view_drill`）：
+  - 写入 `background_jobs`（过期 `CLAIMED`、过期 `EXECUTING`、既有 `"memory archivist threshold evaluation"` 伪任务 `READY`）、`scheduled_automation_runs`（过期 `EXECUTING`）、`maintenance_jobs`（过期 `RUNNING` `memory_fts.backfill` 与过期 `RUNNING` `fixture.unknown_effect`），关闭连接并重新打开数据库后验证：
+    - `OPERATIONAL_SELECT` 准确聚合 4 行（`due_count=1`, `running_count=3`, `expired_lease_count=3`）；
+    - `recover_expired_background_jobs`：`CLAIMED -> RETRY_SCHEDULED`，`EXECUTING -> RECOVERY_REQUIRED`，历史伪任务保持 `READY`；
+    - `recover_expired_scheduled_automation_runs`：`EXECUTING -> RECOVERY_REQUIRED`；
+    - `recover_expired_maintenance_jobs`：幂等 `memory_fts.backfill -> PENDING`，未知 `fixture.unknown_effect -> RECOVERY_REQUIRED`。
+- **完整回归命令结果**：
+  - `cargo test --locked --offline -j1 -p zen-agent-adapters --target-dir target/v024-m1/win10-x64-rust1991/default --test sqlite_background_job_runtime_smoke --test sqlite_scheduler_operations_smoke -- --nocapture --test-threads=1` → **`sqlite_background_job_runtime_smoke`: `2 passed; 0 failed`**，**`sqlite_scheduler_operations_smoke`: `8 passed; 0 failed`**
+  - `cargo test --locked --offline -j1 -p zen-agent-adapters --target-dir target/v024-m1/win10-x64-rust1991/default --test sqlite_scheduler_claim_smoke -- --nocapture --test-threads=1` → **`8 passed; 1 failed`**（既有基线失败：`legacy_running_without_lease_is_migrated_to_recovery_required` 报 `Error: team.migration_required`）
+  - `cargo test --locked --offline -j1 -p zen-agent-app --target-dir target/v024-m1/win10-x64-rust1991/default --test background_job_runtime_smoke --test background_job_recovery_smoke --test follow_up_scheduler_smoke -- --nocapture --test-threads=1` → **`background_job_recovery_smoke`: `6 passed; 0 failed`**，**`background_job_runtime_smoke`: `18 passed; 0 failed`**，**`follow_up_scheduler_smoke`: `33 passed; 0 failed`**
+  - `v024_maintenance_store_smoke`（`6/6`）、`v024_maintenance_runtime_smoke`（`5/5`）、`v024_maintenance_process_smoke`（`4/4`）已在 `M3-T3.1` 实测通过且 maintenance 代码未再变更。

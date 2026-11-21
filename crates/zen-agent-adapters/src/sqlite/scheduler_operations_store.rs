@@ -5,9 +5,10 @@ use sqlx::{Row, Sqlite, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    SchedulerExecutionState, SchedulerFailureClass, SchedulerOperationResultCode,
-    SchedulerOperatorAction, SchedulerRecoveryReasonCode, SchedulerRetryDisposition,
-    SchedulerWorkKind, SchedulerWorkRef,
+    evaluate_expired_lease_recovery, ExpiredLeaseRecoveryDecision, ExpiredLeaseRecoveryInput,
+    SchedulerEffectIdempotency, SchedulerExecutionState, SchedulerFailureClass,
+    SchedulerOperationResultCode, SchedulerOperatorAction, SchedulerRecoveryReasonCode,
+    SchedulerRetryDisposition, SchedulerWorkKind, SchedulerWorkRef,
 };
 use zen_agent_ports::{
     validate_scheduler_operator_reason, validate_scheduler_queue_limit, SchedulerMutationRequest,
@@ -512,26 +513,35 @@ async fn apply_recovery_update(
 fn recovery_policy(
     row: &SchedulerOperationalRecord,
 ) -> (SchedulerRecoveryReasonCode, SchedulerRetryDisposition) {
-    if row.execution_state == SchedulerExecutionState::Claimed
-        && row
+    let effective_state = if row.execution_state == SchedulerExecutionState::Claimed
+        && !row
             .action_state_code
             .as_deref()
             .is_none_or(|value| value == "RESERVED")
     {
-        let disposition = if row.attempt_count < row.max_attempts {
-            SchedulerRetryDisposition::RetryScheduled
-        } else {
-            SchedulerRetryDisposition::DeadLettered
-        };
-        (
-            SchedulerRecoveryReasonCode::LeaseExpiredBeforeEffect,
-            disposition,
-        )
+        SchedulerExecutionState::Executing
     } else {
-        (
+        row.execution_state
+    };
+    match evaluate_expired_lease_recovery(ExpiredLeaseRecoveryInput {
+        execution_state: effective_state,
+        attempt_count: row.attempt_count,
+        max_attempts: row.max_attempts,
+        effect_idempotency: SchedulerEffectIdempotency::UnknownOrNonIdempotent,
+    }) {
+        ExpiredLeaseRecoveryDecision::RetryScheduled { reason } => {
+            (reason, SchedulerRetryDisposition::RetryScheduled)
+        }
+        ExpiredLeaseRecoveryDecision::DeadLettered { reason } => {
+            (reason, SchedulerRetryDisposition::DeadLettered)
+        }
+        ExpiredLeaseRecoveryDecision::RecoveryRequired { reason } => {
+            (reason, SchedulerRetryDisposition::RecoveryRequired)
+        }
+        ExpiredLeaseRecoveryDecision::NotRecoverable => (
             SchedulerRecoveryReasonCode::NonIdempotentOutcomeUnknown,
             SchedulerRetryDisposition::RecoveryRequired,
-        )
+        ),
     }
 }
 
