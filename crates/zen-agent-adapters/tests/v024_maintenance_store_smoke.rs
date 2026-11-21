@@ -297,7 +297,9 @@ async fn v024_t51_running_backfill_recovers_but_unknown_effect_does_not() -> Res
             now,
         ))
         .await?;
-    sqlx::query("DELETE FROM memory_fts").execute(&pool).await?;
+    sqlx::query("DELETE FROM memory_fts_v2")
+        .execute(&pool)
+        .await?;
     // Fixture rows model the current baseline RUNNING format without a lease.
     sqlx::query("UPDATE maintenance_jobs SET lifecycle_state='RUNNING', started_at=due_at")
         .execute(&pool)
@@ -383,7 +385,7 @@ async fn v024_t51_malformed_payload_is_terminal_and_batch_continues() -> Result<
         .create_maintenance_job(job("memory_fts.backfill", "{}", now))
         .await?;
     let pool = SqlitePool::connect(&url).await?;
-    sqlx::query("DROP TABLE memory_fts_metadata")
+    sqlx::query("DROP TABLE memory_fts_v2_metadata")
         .execute(&pool)
         .await?;
     assert!(

@@ -2150,16 +2150,11 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     sqlx::query("CREATE INDEX IF NOT EXISTS idx_maintenance_jobs_due ON maintenance_jobs(lifecycle_state, due_at, maintenance_job_id)").execute(pool).await?;
     sqlx::query("CREATE INDEX IF NOT EXISTS idx_maintenance_jobs_type_state ON maintenance_jobs(job_type, lifecycle_state)").execute(pool).await?;
 
-    sqlx::query(
-        r#"
-        CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts
-        USING fts5(memory_id UNINDEXED, title, content, tokenize='unicode61');
-        "#,
-    )
-    .execute(pool)
-    .await?;
-
     super::memory_fts_v2::install(pool).await?;
+    // Retire the derived index left by pre-release builds.
+    sqlx::raw_sql("DROP TABLE IF EXISTS memory_fts; DROP TABLE IF EXISTS memory_fts_metadata;")
+        .execute(pool)
+        .await?;
     ensure_column(
         pool,
         "memories",
@@ -2171,33 +2166,6 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     // legacy upgrade applies the team schema before this install runs.
     sqlx::query("CREATE INDEX IF NOT EXISTS memories_owner_scope ON memories(owner_id,scope,workspace_id,memory_id)").execute(pool).await?;
     super::semantic_memory_schema::install(pool).await?;
-
-    sqlx::query(
-        r#"
-        CREATE TABLE IF NOT EXISTS memory_fts_metadata (
-            singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
-            schema_version INTEGER NOT NULL,
-            covered_memory_count INTEGER NOT NULL,
-            updated_at TEXT NOT NULL
-        );
-        "#,
-    )
-    .execute(pool)
-    .await?;
-
-    sqlx::query(
-        r#"
-        INSERT OR IGNORE INTO memory_fts_metadata (
-            singleton,
-            schema_version,
-            covered_memory_count,
-            updated_at
-        )
-        VALUES (1, 1, 0, '1970-01-01T00:00:00Z')
-        "#,
-    )
-    .execute(pool)
-    .await?;
 
     sqlx::query(
         r#"

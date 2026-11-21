@@ -369,24 +369,64 @@ async fn raw_recall_exclusive_lock_is_bounded_by_adapter_timeout() -> Result<()>
 }
 
 #[tokio::test]
-async fn sqlite_memory_fts_schema_is_created() -> Result<()> {
+async fn sqlite_memory_fts_schema_installs_only_v2() -> Result<()> {
     let db_url = temp_sqlite_database_url("memory-fts-schema");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     drop(store);
 
     let pool = sqlx::SqlitePool::connect(&db_url).await?;
-    let fts_sql = sqlx::query("SELECT sql FROM sqlite_master WHERE name = 'memory_fts'")
+    let fts_sql = sqlx::query("SELECT sql FROM sqlite_master WHERE name = 'memory_fts_v2'")
         .fetch_one(&pool)
         .await?
         .get::<String, _>("sql");
-    let metadata_count = sqlx::query("SELECT COUNT(*) AS count FROM memory_fts_metadata")
-        .fetch_one(&pool)
-        .await?
-        .get::<i64, _>("count");
+    let revision: i64 = sqlx::query_scalar(
+        "SELECT lexical_revision FROM memory_fts_v2_metadata WHERE singleton = 1",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let legacy_objects: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('memory_fts', 'memory_fts_metadata')",
+    )
+    .fetch_one(&pool)
+    .await?;
 
-    assert!(fts_sql.contains("VIRTUAL TABLE memory_fts"));
+    assert!(fts_sql.contains("VIRTUAL TABLE memory_fts_v2"));
     assert!(fts_sql.contains("fts5"));
-    assert_eq!(metadata_count, 1);
+    assert_eq!(revision, 2);
+    assert_eq!(legacy_objects, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_reopen_removes_obsolete_fts_objects_and_keeps_memory() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let url = format!("sqlite://{}", temp.path().join("state.sqlite").display());
+    let store = SqliteRuntimeStateStore::connect(&url).await?;
+    let memory = store
+        .create_memory(make_workspace_memory("default", "signal", "content"))
+        .await?;
+    let pool = sqlx::SqlitePool::connect(&url).await?;
+    sqlx::raw_sql(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(memory_id UNINDEXED, title, content);
+         CREATE TABLE IF NOT EXISTS memory_fts_metadata (singleton INTEGER PRIMARY KEY);",
+    )
+    .execute(&pool)
+    .await?;
+    drop(store);
+
+    let reopened = SqliteRuntimeStateStore::connect(&url).await?;
+    let legacy_objects: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('memory_fts', 'memory_fts_metadata')",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(legacy_objects, 0);
+    assert_eq!(reopened.get_memory(&memory.memory_id).await?, Some(memory));
+    let batch = reopened
+        .load_fts_recall_channel(RecallChannelRequest::for_query(raw_recall_query(8, 1)))
+        .await?;
+    assert_eq!(batch.hits.len(), 1);
+    pool.close().await;
     Ok(())
 }
 
@@ -679,7 +719,7 @@ async fn sqlite_memory_fts_backfill_requires_full_coverage() -> Result<()> {
     store
         .create_memory(make_workspace_memory("default", "second", "second content"))
         .await?;
-    sqlx::query("DELETE FROM memory_fts")
+    sqlx::query("DELETE FROM memory_fts_v2")
         .execute(&sqlx::SqlitePool::connect(&db_url).await?)
         .await?;
 
@@ -700,7 +740,7 @@ async fn sqlite_maintenance_scheduler_runs_fts_backfill_without_task_state() -> 
     store
         .create_memory(make_workspace_memory("default", "title", "content"))
         .await?;
-    sqlx::query("DELETE FROM memory_fts")
+    sqlx::query("DELETE FROM memory_fts_v2")
         .execute(&sqlx::SqlitePool::connect(&db_url).await?)
         .await?;
     let job = store
@@ -736,7 +776,7 @@ async fn sqlite_maintenance_scheduler_requeues_incomplete_fts_backfill() -> Resu
     store
         .create_memory(make_workspace_memory("default", "second", "content"))
         .await?;
-    sqlx::query("DELETE FROM memory_fts")
+    sqlx::query("DELETE FROM memory_fts_v2")
         .execute(&sqlx::SqlitePool::connect(&db_url).await?)
         .await?;
     let job = store
@@ -771,8 +811,7 @@ async fn sqlite_connect_queues_fts_backfill_when_coverage_is_incomplete() -> Res
         .create_memory(make_workspace_memory("default", "title", "content"))
         .await?;
     let pool = sqlx::SqlitePool::connect(&db_url).await?;
-    sqlx::query("DELETE FROM memory_fts").execute(&pool).await?;
-    sqlx::query("UPDATE memory_fts_metadata SET covered_memory_count = 0 WHERE singleton = 1")
+    sqlx::query("DELETE FROM memory_fts_v2")
         .execute(&pool)
         .await?;
     drop(store);
@@ -967,9 +1006,6 @@ async fn sqlite_memory_recall_falls_back_when_fts_query_fails() -> Result<()> {
     sqlx::query("DROP TABLE memory_fts_v2")
         .execute(&sqlx::SqlitePool::connect(&db_url).await?)
         .await?;
-    sqlx::query("DROP TABLE memory_fts")
-        .execute(&sqlx::SqlitePool::connect(&db_url).await?)
-        .await?;
 
     let results = store
         .recall_memories_for_context(MemoryRecallQuery {
@@ -1045,12 +1081,12 @@ async fn sqlite_memory_write_syncs_fts_transactionally() -> Result<()> {
     store.create_memory(memory.clone()).await?;
 
     let pool = sqlx::SqlitePool::connect(&db_url).await?;
-    let row = sqlx::query("SELECT title, content FROM memory_fts WHERE memory_id = ?1")
+    let row = sqlx::query("SELECT title, content FROM memory_fts_v2 WHERE memory_id = ?1")
         .bind(memory.memory_id.0.to_string())
         .fetch_one(&pool)
         .await?;
-    assert_eq!(row.get::<String, _>("title"), "FTS title");
-    assert_eq!(row.get::<String, _>("content"), "FTS content");
+    assert_eq!(row.get::<String, _>("title"), "fts title");
+    assert_eq!(row.get::<String, _>("content"), "content fts");
     Ok(())
 }
 
@@ -1067,13 +1103,13 @@ async fn sqlite_memory_update_replaces_fts_row() -> Result<()> {
     store.update_memory(memory.clone()).await?;
 
     let pool = sqlx::SqlitePool::connect(&db_url).await?;
-    let rows = sqlx::query("SELECT title, content FROM memory_fts WHERE memory_id = ?1")
+    let rows = sqlx::query("SELECT title, content FROM memory_fts_v2 WHERE memory_id = ?1")
         .bind(memory.memory_id.0.to_string())
         .fetch_all(&pool)
         .await?;
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].get::<String, _>("title"), "New title");
-    assert_eq!(rows[0].get::<String, _>("content"), "New content");
+    assert_eq!(rows[0].get::<String, _>("title"), "new title");
+    assert_eq!(rows[0].get::<String, _>("content"), "content new");
     Ok(())
 }
 
@@ -1082,7 +1118,9 @@ async fn sqlite_memory_fts_failure_rolls_back_base_write() -> Result<()> {
     let db_url = temp_sqlite_database_url("memory-fts-write-rollback");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     let pool = sqlx::SqlitePool::connect(&db_url).await?;
-    sqlx::query("DROP TABLE memory_fts").execute(&pool).await?;
+    sqlx::query("DROP TABLE memory_fts_v2")
+        .execute(&pool)
+        .await?;
     let memory = make_workspace_memory("default", "FTS title", "FTS content");
 
     let error = store
@@ -1090,7 +1128,7 @@ async fn sqlite_memory_fts_failure_rolls_back_base_write() -> Result<()> {
         .await
         .expect_err("missing FTS table should fail the memory write");
 
-    assert!(error.to_string().contains("memory_fts"));
+    assert!(error.to_string().contains("memory_fts_v2"));
     assert!(store.get_memory(&memory.memory_id).await?.is_none());
     Ok(())
 }
@@ -2126,7 +2164,6 @@ async fn v0201_partial_fts_coverage_keeps_keyword_and_does_not_backfill() -> Res
         .create_memory(make_workspace_memory("default", "signal", "signal"))
         .await?;
     let pool = sqlx::SqlitePool::connect(&url).await?;
-    sqlx::query("DELETE FROM memory_fts").execute(&pool).await?;
     sqlx::query("DELETE FROM memory_fts_v2")
         .execute(&pool)
         .await?;
@@ -2144,7 +2181,7 @@ async fn v0201_partial_fts_coverage_keeps_keyword_and_does_not_backfill() -> Res
         .hits
         .is_empty());
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM memory_fts")
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM memory_fts_v2")
             .fetch_one(&pool)
             .await?,
         0

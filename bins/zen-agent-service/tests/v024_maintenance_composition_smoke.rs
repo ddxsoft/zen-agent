@@ -56,7 +56,9 @@ async fn v024_t52_actual_service_starts_and_maps_maintenance() -> Result<()> {
     )
     .replace('\\', "/");
     let pool = sqlx::SqlitePool::connect(&url).await?;
-    sqlx::query("DELETE FROM memory_fts").execute(&pool).await?;
+    sqlx::query("DELETE FROM memory_fts_v2")
+        .execute(&pool)
+        .await?;
     store
         .create_maintenance_job(MaintenanceJobRecord::pending(
             "memory_fts.backfill".into(),
@@ -111,7 +113,7 @@ async fn v024_t52_actual_service_starts_and_maps_maintenance() -> Result<()> {
     assert_eq!(status.process.as_ref().unwrap().executed_count, 1);
     assert_eq!(status.process.as_ref().unwrap().continued_count, 2);
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM memory_fts")
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM memory_fts_v2")
             .fetch_one(&pool)
             .await?,
         3

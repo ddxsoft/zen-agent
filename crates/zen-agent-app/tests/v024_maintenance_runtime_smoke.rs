@@ -60,7 +60,9 @@ async fn v024_t52_production_composition_runs_backfill_without_manual_tick() -> 
             ))
             .await?;
     }
-    sqlx::query("DELETE FROM memory_fts").execute(&pool).await?;
+    sqlx::query("DELETE FROM memory_fts_v2")
+        .execute(&pool)
+        .await?;
     store
         .create_maintenance_job(MaintenanceJobRecord::pending(
             "memory_fts.backfill".into(),
@@ -70,31 +72,37 @@ async fn v024_t52_production_composition_runs_backfill_without_manual_tick() -> 
         .await?;
     let handle = SchedulerSupervisor::start(app, runtime())?;
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
-    let repaired = loop {
-        if sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM memory_fts")
-            .fetch_one(&pool)
-            .await?
-            == 3
+    // The last projection commit is visible before the worker publishes completion.
+    let snapshot = loop {
+        let snapshot = handle.snapshot();
+        if snapshot
+            .workers
+            .iter()
+            .any(|worker| worker.kind.as_str() == "maintenance" && worker.executed_count > 0)
+            || tokio::time::Instant::now() >= deadline
         {
-            break true;
-        }
-        if tokio::time::Instant::now() >= deadline {
-            break false;
+            break snapshot;
         }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     };
-    let snapshot = handle.snapshot();
     handle.shutdown().await?;
-    assert!(repaired, "real production composition must repair FTS through its scheduler without a manual helper tick");
     let worker = snapshot
         .workers
         .iter()
         .find(|w| w.kind.as_str() == "maintenance")
         .expect("maintenance worker snapshot");
     assert!(worker.completed_tick_count >= 2);
-    assert!(worker.executed_count >= 1);
-    assert_eq!(worker.executed_count, 1);
+    assert_eq!(
+        worker.executed_count, 1,
+        "maintenance must complete the backfill without a manual tick"
+    );
     assert_eq!(worker.continued_count, 2);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM memory_fts_v2")
+            .fetch_one(&pool)
+            .await?,
+        3
+    );
     assert_eq!(
         sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM maintenance_jobs WHERE lifecycle_state='CONTINUED'"

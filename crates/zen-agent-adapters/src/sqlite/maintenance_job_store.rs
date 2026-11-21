@@ -327,9 +327,7 @@ fn backfill_limit(payload: &str) -> std::result::Result<usize, MaintenanceFailur
 }
 
 pub(super) async fn ensure_backfill_scheduled(store: &SqliteRuntimeStateStore) -> Result<()> {
-    if !store.fts_recall_enabled
-        || (store.memory_fts_is_ready().await? && store.memory_lexical_revision().await? == 2)
-    {
+    if !store.fts_recall_enabled || store.memory_fts_is_ready().await? {
         return Ok(());
     }
     store

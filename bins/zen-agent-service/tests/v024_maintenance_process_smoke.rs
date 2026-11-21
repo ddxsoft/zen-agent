@@ -216,7 +216,9 @@ async fn v024_t54_service_startup_executes_and_recovers_maintenance() -> Result<
                 ))
                 .await?;
         }
-        sqlx::query("DELETE FROM memory_fts").execute(&db).await?;
+        sqlx::query("DELETE FROM memory_fts_v2")
+            .execute(&db)
+            .await?;
         let past = OffsetDateTime::now_utc() - time::Duration::seconds(30);
         let unknown = store
             .create_maintenance_job(MaintenanceJobRecord::pending(
@@ -239,8 +241,14 @@ async fn v024_t54_service_startup_executes_and_recovers_maintenance() -> Result<
             .await?;
         sqlx::query("CREATE TRIGGER t54_before_finish BEFORE UPDATE OF lifecycle_state ON maintenance_jobs WHEN OLD.lifecycle_state='RUNNING' BEGIN SELECT RAISE(ABORT,'T54_TERMINAL_TRANSACTION_BARRIER'); END").execute(&db).await?;
         if phase == "claim-before-backfill-commit" {
-            // A normal SQLite metadata table, not a trigger on a virtual FTS table.
-            sqlx::query("CREATE TRIGGER t54_backfill_rollback BEFORE UPDATE ON memory_fts_metadata BEGIN SELECT RAISE(ABORT,'T54_BACKFILL_TRANSACTION_BARRIER'); END").execute(&db).await?;
+            // Abort the second content write so recovery must roll back the first as well.
+            sqlx::query(
+                "CREATE TRIGGER t54_backfill_rollback AFTER INSERT ON memory_fts_v2_content
+                 WHEN (SELECT COUNT(*) FROM memory_fts_v2_content) = 2
+                 BEGIN SELECT RAISE(ABORT,'T54_BACKFILL_TRANSACTION_BARRIER'); END",
+            )
+            .execute(&db)
+            .await?;
         }
         // Recovery must be able to quarantine this expired unknown claim. The
         // terminal barrier applies only to our real backfill job, not recovery.
@@ -260,7 +268,7 @@ async fn v024_t54_service_startup_executes_and_recovers_maintenance() -> Result<
         let old_claim = loop {
             ensure!(first.running()?, "service failed: {}", first.diagnostics());
             let row=sqlx::query("SELECT claimed_by,fencing_token,lease_expires_at FROM maintenance_jobs WHERE maintenance_job_id=? AND lifecycle_state='RUNNING'").bind(backfill.maintenance_job_id.0.to_string()).fetch_optional(&db).await?;
-            let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM memory_fts")
+            let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM memory_fts_v2")
                 .fetch_one(&db)
                 .await?;
             if let Some(row) = row {
@@ -349,7 +357,7 @@ async fn v024_t54_service_startup_executes_and_recovers_maintenance() -> Result<
             serde_json::from_str::<Value>(result.output_json.as_deref().unwrap())?["ready"] == true
         );
         ensure!(
-            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM memory_fts")
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM memory_fts_v2")
                 .fetch_one(&db)
                 .await?
                 == 4

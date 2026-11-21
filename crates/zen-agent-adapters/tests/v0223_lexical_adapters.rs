@@ -60,7 +60,7 @@ async fn cjk_fts_matches_inside_sentences_and_rejects_spaced_phrase() -> Result<
 }
 
 #[tokio::test]
-async fn old_database_v2_backfill_is_paged_restart_safe_and_optional() -> Result<()> {
+async fn v2_backfill_is_paged_restart_safe_with_keyword_fallback() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let url = format!("sqlite://{}", temp.path().join("state.sqlite").display());
     let store = SqliteRuntimeStateStore::connect(&url).await?;
@@ -78,53 +78,64 @@ async fn old_database_v2_backfill_is_paged_restart_safe_and_optional() -> Result
     sqlx::query("DELETE FROM memory_fts_v2")
         .execute(&pool)
         .await?;
-    assert_eq!(store.memory_lexical_revision().await?, 1);
+    assert!(!store.memory_fts_is_ready().await?);
+    let batch = store.load_fts_recall_channel(request("signal")).await?;
+    assert!(batch.hits.is_empty());
     assert_eq!(
-        store
-            .load_fts_recall_channel(request("signal"))
-            .await?
-            .hits
-            .len(),
-        3
+        batch.degraded_reason,
+        Some(RecallChannelDegradedReason::FtsIndexNotReady)
     );
+    let fallback = store
+        .recall_memories_for_context_with_diagnostics(request("signal").query)
+        .await?;
+    assert_eq!(
+        fallback.diagnostics.adapter_path,
+        MemoryRecallAdapterPath::KeywordFallback
+    );
+    assert_eq!(
+        fallback.diagnostics.degraded_reason,
+        Some(MemoryRecallDegradedReason::FtsUnavailable)
+    );
+    assert_eq!(fallback.results.len(), 3);
     let first = store.backfill_memory_fts(1).await?;
     assert_eq!(first.inserted_count, 1);
     assert!(!first.ready);
     let reopened = SqliteRuntimeStateStore::connect(&url).await?;
-    assert_eq!(reopened.memory_lexical_revision().await?, 1);
+    assert!(!reopened.memory_fts_is_ready().await?);
     assert!(!reopened.backfill_memory_fts(1).await?.ready);
     assert!(reopened.backfill_memory_fts(1).await?.ready);
-    assert_eq!(reopened.memory_lexical_revision().await?, 2);
+    assert!(reopened.memory_fts_is_ready().await?);
     assert_eq!(reopened.backfill_memory_fts(1).await?.inserted_count, 0);
+    assert_eq!(
+        reopened
+            .load_fts_recall_channel(request("知识库"))
+            .await?
+            .hits
+            .len(),
+        3
+    );
     sqlx::query("DELETE FROM memory_fts_v2_metadata")
         .execute(&pool)
         .await?;
-    assert_eq!(reopened.memory_lexical_revision().await?, 1);
-    assert_eq!(
-        reopened
-            .load_fts_recall_channel(request("signal"))
-            .await?
-            .hits
-            .len(),
-        3
+    assert!(!reopened.memory_fts_is_ready().await?);
+    drop(reopened);
+    let reopened = SqliteRuntimeStateStore::connect(&url).await?;
+    assert!(
+        !reopened.memory_fts_is_ready().await?,
+        "reopen cannot certify indexed rows whose revision is missing"
     );
+    let recovered = reopened.backfill_memory_fts(128).await?;
+    assert!(recovered.ready);
+    assert_eq!(recovered.inserted_count, 3);
     sqlx::query("DROP TABLE memory_fts_v2")
         .execute(&pool)
         .await?;
-    // A failed optional projection must leave the original FTS path available.
+    let batch = reopened.load_fts_recall_channel(request("signal")).await?;
+    assert!(batch.hits.is_empty());
     assert_eq!(
-        reopened
-            .load_fts_recall_channel(request("signal"))
-            .await?
-            .hits
-            .len(),
-        3
+        batch.degraded_reason,
+        Some(RecallChannelDegradedReason::FtsIndexNotReady)
     );
-    sqlx::query("DROP TABLE memory_fts").execute(&pool).await?;
-    assert!(reopened
-        .load_fts_recall_channel(request("signal"))
-        .await
-        .is_err());
     assert_eq!(
         reopened
             .load_keyword_recall_channel(request("signal"))
@@ -248,7 +259,7 @@ async fn v2_projection_tracks_edits_invalidates_raw_updates_and_hides_other_work
         .bind(good.memory_id.0.to_string())
         .execute(&pool)
         .await?;
-    assert_eq!(store.memory_lexical_revision().await?, 1);
+    assert!(!store.memory_fts_is_ready().await?);
     assert!(store.backfill_memory_fts(128).await?.ready);
     assert_eq!(
         store
@@ -411,7 +422,7 @@ async fn external_fts_corruption_with_unchanged_metadata_triggers_invalidation_a
     store.create_memory(m2.clone()).await?;
 
     // Warm trusted generation on v2.
-    assert_eq!(store.memory_lexical_revision().await?, 2);
+    assert!(store.memory_fts_is_ready().await?);
     assert_eq!(
         store
             .load_fts_recall_channel(request("alpha_unique_token"))
@@ -428,28 +439,27 @@ async fn external_fts_corruption_with_unchanged_metadata_triggers_invalidation_a
         .bind(m1.memory_id.0.to_string())
         .execute(&ext)
         .await?;
-    assert_eq!(store.memory_lexical_revision().await?, 1);
+    assert!(!store.memory_fts_is_ready().await?);
     let batch_a = store
         .load_fts_recall_channel(request("alpha_unique_token"))
         .await?;
     assert_eq!(
-        batch_a.hits.len(),
-        1,
-        "must fall back to v1 and still recall alpha_unique_token"
+        batch_a.degraded_reason,
+        Some(RecallChannelDegradedReason::FtsIndexNotReady)
     );
-    assert_eq!(batch_a.hits[0].identity.0, m1.memory_id);
+    assert!(batch_a.hits.is_empty());
 
     // Repair via backfill.
     assert!(store.backfill_memory_fts(128).await?.ready);
-    assert_eq!(store.memory_lexical_revision().await?, 2);
+    assert!(store.memory_fts_is_ready().await?);
 
     // Case B: External connection inserts an orphan row into memory_fts_v2 (metadata untouched).
     sqlx::query("INSERT INTO memory_fts_v2(memory_id,title,content) VALUES('orphan-id','o','o')")
         .execute(&ext)
         .await?;
-    assert_eq!(store.memory_lexical_revision().await?, 1);
+    assert!(!store.memory_fts_is_ready().await?);
     assert!(store.backfill_memory_fts(128).await?.ready);
-    assert_eq!(store.memory_lexical_revision().await?, 2);
+    assert!(store.memory_fts_is_ready().await?);
 
     // Case C: External connection deletes m1 AND duplicates m2 in memory_fts_v2
     //         so COUNT(*) == total (2 == 2) AND metadata untouched!
@@ -463,29 +473,13 @@ async fn external_fts_corruption_with_unchanged_metadata_triggers_invalidation_a
     .bind(m2.memory_id.0.to_string())
     .execute(&ext)
     .await?;
-    assert_eq!(store.memory_lexical_revision().await?, 1);
+    assert!(!store.memory_fts_is_ready().await?);
     let batch_c = store
         .load_fts_recall_channel(request("alpha_unique_token"))
         .await?;
-    assert_eq!(batch_c.hits.len(), 1);
-    assert_eq!(batch_c.hits[0].identity.0, m1.memory_id);
-
-    // Case D: Same equal-count duplicate+delete corruption on v1 memory_fts (metadata untouched).
-    sqlx::query("DELETE FROM memory_fts WHERE memory_id = ?1")
-        .bind(m1.memory_id.0.to_string())
-        .execute(&ext)
-        .await?;
-    sqlx::query(
-        "INSERT INTO memory_fts(memory_id,title,content) VALUES(?1,'beta_doc','beta_unique_token')",
-    )
-    .bind(m2.memory_id.0.to_string())
-    .execute(&ext)
-    .await?;
-    let batch_d = store
-        .load_fts_recall_channel(request("alpha_unique_token"))
-        .await?;
+    assert!(batch_c.hits.is_empty());
     assert_eq!(
-        batch_d.degraded_reason,
+        batch_c.degraded_reason,
         Some(RecallChannelDegradedReason::FtsIndexNotReady)
     );
     let fallback_results = store
@@ -494,9 +488,9 @@ async fn external_fts_corruption_with_unchanged_metadata_triggers_invalidation_a
     assert_eq!(fallback_results.len(), 1);
     assert_eq!(fallback_results[0].record.memory_id, m1.memory_id);
 
-    // Case E: Reopening store on corrupted DB starts unverified and still detects corruption.
+    // Reopening store on corrupted DB starts unverified and still detects corruption.
     let reopened = SqliteRuntimeStateStore::connect(&url).await?;
-    assert_eq!(reopened.memory_lexical_revision().await?, 1);
+    assert!(!reopened.memory_fts_is_ready().await?);
     let batch_reopened = reopened
         .load_fts_recall_channel(request("alpha_unique_token"))
         .await?;
@@ -507,12 +501,103 @@ async fn external_fts_corruption_with_unchanged_metadata_triggers_invalidation_a
 
     // Repair via backfill restores v2 ready.
     assert!(reopened.backfill_memory_fts(128).await?.ready);
-    assert_eq!(reopened.memory_lexical_revision().await?, 2);
+    assert!(reopened.memory_fts_is_ready().await?);
     let repaired = reopened
         .load_fts_recall_channel(request("alpha_unique_token"))
         .await?;
     assert_eq!(repaired.hits.len(), 1);
     assert_eq!(repaired.hits[0].identity.0, m1.memory_id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn controlled_update_restores_lexical_v2_after_a_cached_negative() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let url = format!("sqlite://{}", temp.path().join("repair.sqlite").display());
+    let store = SqliteRuntimeStateStore::connect(&url).await?;
+    let memory = store
+        .create_memory(MemoryRecord::new_workspace(
+            "eval".into(),
+            "本地知识库".into(),
+            "支持检索".into(),
+            OffsetDateTime::UNIX_EPOCH,
+        ))
+        .await?;
+    assert!(store.memory_fts_is_ready().await?);
+
+    let external = sqlx::SqlitePool::connect(&url).await?;
+    sqlx::query("DELETE FROM memory_fts_v2 WHERE memory_id = ?1")
+        .bind(memory.memory_id.0.to_string())
+        .execute(&external)
+        .await?;
+    assert!(!store.memory_fts_is_ready().await?);
+
+    let mut updated = memory.clone();
+    updated.content = "支持全文检索".into();
+    store.update_memory(updated).await?;
+    let batch = store.load_fts_recall_channel(request("知识库")).await?;
+    assert_eq!(
+        batch.hits.len(),
+        1,
+        "the same connection must see the repair"
+    );
+    assert_eq!(batch.hits[0].identity.0, memory.memory_id);
+    assert!(store.memory_fts_is_ready().await?);
+    external.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn backfill_rebuilds_an_unsupported_v2_revision_before_reporting_ready() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let url = format!("sqlite://{}", temp.path().join("schema.sqlite").display());
+    let store = SqliteRuntimeStateStore::connect(&url).await?;
+    store
+        .create_memory(MemoryRecord::new_workspace(
+            "eval".into(),
+            "needle".into(),
+            "body".into(),
+            OffsetDateTime::UNIX_EPOCH,
+        ))
+        .await?;
+    store
+        .create_memory(MemoryRecord::new_workspace(
+            "eval".into(),
+            "another needle".into(),
+            "body".into(),
+            OffsetDateTime::UNIX_EPOCH,
+        ))
+        .await?;
+    let external = sqlx::SqlitePool::connect(&url).await?;
+    sqlx::raw_sql(
+        "UPDATE memory_fts_v2_metadata SET lexical_revision = 99;
+         UPDATE memory_fts_v2 SET title = 'obsolete';",
+    )
+    .execute(&external)
+    .await?;
+    let batch = store.load_fts_recall_channel(request("needle")).await?;
+    assert_eq!(
+        batch.degraded_reason,
+        Some(RecallChannelDegradedReason::FtsIndexNotReady)
+    );
+    assert!(batch.hits.is_empty());
+    let first = store.backfill_memory_fts(1).await?;
+    assert_eq!(first.total_memory_count, 2);
+    assert_eq!(first.covered_memory_count, 1);
+    assert_eq!(first.inserted_count, 1);
+    assert!(!first.ready);
+    let second = store.backfill_memory_fts(1).await?;
+    assert_eq!(second.inserted_count, 1);
+    assert!(second.ready);
+    assert_eq!(
+        store
+            .load_fts_recall_channel(request("needle"))
+            .await?
+            .hits
+            .len(),
+        2
+    );
+    external.close().await;
     Ok(())
 }
 
@@ -549,12 +634,6 @@ async fn seed_memories_bulk(url: &str, count: usize) -> Result<()> {
         .bind(&owner)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("INSERT INTO memory_fts(memory_id,title,content) VALUES(?1,?2,?3)")
-            .bind(&id)
-            .bind(&title)
-            .bind(&content)
-            .execute(&mut *tx)
-            .await?;
         sqlx::query("INSERT INTO memory_fts_v2(memory_id,title,content) VALUES(?1,?2,?3)")
             .bind(&id)
             .bind(retrieval_terms(&title).join(" "))
@@ -562,10 +641,6 @@ async fn seed_memories_bulk(url: &str, count: usize) -> Result<()> {
             .execute(&mut *tx)
             .await?;
     }
-    sqlx::query("UPDATE memory_fts_metadata SET covered_memory_count = ?1 WHERE singleton = 1")
-        .bind(count as i64)
-        .execute(&mut *tx)
-        .await?;
     tx.commit().await?;
     pool.close().await;
     Ok(())
@@ -639,24 +714,25 @@ async fn trusted_generation_recall_eliminates_per_recall_full_table_scans_on_1k_
             .await?;
         let external_ms = started.elapsed().as_secs_f64() * 1000.0;
         let ext_counters = store.fts_readiness_counters();
-        assert_eq!(degraded.hits.len(), 1, "must safely fall back to v1");
+        assert!(degraded.hits.is_empty());
+        assert_eq!(
+            degraded.degraded_reason,
+            Some(RecallChannelDegradedReason::FtsIndexNotReady)
+        );
         ext.close().await;
 
         eprintln!(
-            "[M3-T2.1 BENCH n={count}] stable20: full_v2={} fast_v2={} p50={:.3}ms p95={:.3}ms | controlled5: full_v2={} fast_v2={} sync_count={} sync_delta={} p50={:.3}ms p95={:.3}ms | ext_inval: inval={} full_v2={} full_v1={} latency={:.3}ms",
+            "[M3-T2.1 BENCH n={count}] stable20: full_v2={} fast_v2={} p50={:.3}ms p95={:.3}ms | controlled5: full_v2={} fast_v2={} p50={:.3}ms p95={:.3}ms | ext_inval: inval={} full_v2={} latency={:.3}ms",
             stable_counters.full_v2_scans,
             stable_counters.fast_v2_hits,
             stable_p50,
             stable_p95,
             controlled_counters.full_v2_scans,
             controlled_counters.fast_v2_hits,
-            controlled_counters.sync_count_scans,
-            controlled_counters.sync_delta_updates,
             write_read_p50,
             write_read_p95,
             ext_counters.external_invalidations,
             ext_counters.full_v2_scans,
-            ext_counters.full_v1_scans,
             external_ms
         );
 
@@ -673,10 +749,6 @@ async fn trusted_generation_recall_eliminates_per_recall_full_table_scans_on_1k_
         assert_eq!(
             controlled_counters.full_v2_scans, 0,
             "controlled writes inside verified generation must not trigger full v2 readiness scans (n={count})"
-        );
-        assert_eq!(
-            controlled_counters.sync_count_scans, 0,
-            "controlled writes inside verified generation must use O(1) delta instead of SELECT COUNT(*) FROM memory_fts (n={count})"
         );
         assert!(
             ext_counters.external_invalidations >= 1 && ext_counters.full_v2_scans >= 1,

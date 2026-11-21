@@ -432,10 +432,6 @@ async fn review_fts_count_parity_does_not_hide_missing_and_orphaned_identity() -
         .run_due_maintenance_jobs_once(OffsetDateTime::now_utc())
         .await?;
     let raw = sqlx::SqlitePool::connect(&url).await?;
-    sqlx::query("UPDATE memory_fts SET memory_id = 'orphan'")
-        .execute(&raw)
-        .await?;
-    // A healthy v2 index remains usable when only the legacy index is damaged.
     let healthy_v2 = store
         .load_fts_recall_channel(RecallChannelRequest::for_query(review_query("signal")))
         .await?;
@@ -463,11 +459,6 @@ async fn review_fts_count_parity_does_not_hide_missing_and_orphaned_identity() -
         .await?;
     assert_eq!(batch.degraded_reason, None);
     assert_eq!(batch.hits[0].identity.0, m.memory_id);
-    let orphan_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM memory_fts WHERE memory_id = 'orphan'")
-            .fetch_one(&raw)
-            .await?;
-    assert_eq!(orphan_count, 0);
     let v2_orphans: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM memory_fts_v2 WHERE memory_id = 'orphan'")
             .fetch_one(&raw)
@@ -651,7 +642,7 @@ async fn atomic_acceptance_rolls_back_and_concurrent_duplicates_have_one_memory(
         .list_latest_memory_deposition_candidates("a", 10)
         .await?
         .is_empty());
-    let indexed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memory_fts")
+    let indexed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memory_fts_v2")
         .fetch_one(&raw)
         .await?;
     assert_eq!(indexed, 0);

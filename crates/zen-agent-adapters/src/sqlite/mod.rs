@@ -232,14 +232,4 @@ impl SqliteRuntimeStateStore {
     async fn ensure_memory_fts_backfill_scheduled(&self) -> Result<()> {
         maintenance_job_store::ensure_backfill_scheduled(self).await
     }
-
-    pub(crate) async fn memory_fts_is_ready(&self) -> Result<bool> {
-        let mut tx = self.pool.begin().await?;
-        let (conn_stamp, data_version) = memory_fts_v2::probe_tx_generation(&mut tx).await?;
-        let ready = self
-            .resolve_v1_ready_in_tx(&mut tx, conn_stamp, data_version)
-            .await?;
-        tx.commit().await?;
-        Ok(ready)
-    }
 }
