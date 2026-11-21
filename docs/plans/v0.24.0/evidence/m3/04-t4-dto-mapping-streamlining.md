@@ -54,6 +54,36 @@
 
 ---
 
-## 2. M3-T4.2：A 类同名无损映射精简与跨端回归（待执行）
+## 2. M3-T4.2：A 类同名无损映射精简与跨端回归
 
-（将在 `M3-T4.2` 完成后补齐。）
+### 2.1 精简结果与文件行数前后对照
+
+仅对已审计的 A 类纯同名无损映射引入局部声明式宏 `lossless_struct_mapper!`（编译期穷举字段校验，展开为完全等价的结构体字面量），全部 B 类语义转换、枚举解析、必填子消息校验、脱敏与 8192B Wire 预算逻辑维持显式手写；`ingress_skill_mappers.rs` 仅含 1 处 11 行 A 类映射（`map_gateway_submit_reply`），不为其额外引入宏定义以避免净增样板。
+
+| 文件 | 精简前行数 | 精简后行数 | 净变化 | 转换的 A 类映射数 | B 类改动数 |
+|---|---:|---:|---:|---:|---:|
+| `crates/zen-agent-client/src/mapping.rs` | 4,087 | 3,386 | **-701** | 70（64 纯直拷 + 6 含子映射递归） | 0 |
+| `bins/zen-agent-service/src/grpc/diagnostics_ecosystem_mappers.rs` | 1,858 | 1,638 | **-220** | 21（纯直拷） | 0 |
+| **合计** | **5,945** | **5,024** | **-921** | **91** | **0** |
+
+`bins/zen-agent-service/src/grpc/` 全部 9 个模块维持原结构且均远低于 2,200 行上限（最高 `task_knowledge_diagnostics_control.rs` 1,758 行、`diagnostics_ecosystem_mappers.rs` 降至 1,638 行）。
+
+### 2.2 M3-T4.2 跨端全量验证记录
+
+- **Client**：
+  - `cargo test --locked --offline -j1 -p zen-agent-client --target-dir target/v024-m1/win10-x64-rust1991/default --test client_mapping_smoke --test tui_compat_smoke --test v0192_m4_context_evidence_client_smoke -- --nocapture --test-threads=1`（先沙箱 `--no-run` 编译 0 新增警告，后因 tonic `127.0.0.1:0` 环回限制单条命令沙箱外运行）→
+    - `client_mapping_smoke`: **`25 passed; 0 failed`**
+    - `tui_compat_smoke`: **`3 passed; 0 failed`**
+    - `v0192_m4_context_evidence_client_smoke`: **`3 passed; 0 failed`**
+- **Service**：
+  - `cargo test --locked --offline -j1 -p zen-agent-service --target-dir target/v024-m1/win10-x64-rust1991/default --test v0200_m6_approval_protocol_smoke -- --nocapture --test-threads=1` → **`3 passed; 0 failed`**
+  - `cargo test --locked --offline -j1 -p zen-agent-service --target-dir target/v024-m1/win10-x64-rust1991/default --test grpc_smoke v0231_s1_grpc_modules_stay_under_line_ceiling -- --exact --nocapture --test-threads=1` → **`1 passed; 0 failed`**（非零发现通过）
+  - `cargo test --locked --offline -j1 -p zen-agent-service --target-dir target/v024-m1/win10-x64-rust1991/default --test v0192_m4_context_evidence_grpc_smoke -- --nocapture --test-threads=1` → **`2 passed; 1 failed`**（两项纯映射/脱敏预算测试全通过；live server 用例维持既有基线差异）
+- **TUI**：
+  - `cargo test --locked --offline -j1 -p zen-agent-tui-app --target-dir target/v024-m1/win10-x64-rust1991/default --test preview_bootstrap_smoke -- --nocapture --test-threads=1` → **`5 passed; 0 failed`**
+- **CLI**：
+  - `cargo test --locked --offline -j1 -p zen-agent-cli --target-dir target/v024-m1/win10-x64-rust1991/default --test cli_dispatch_boundary_smoke --test cli_canonical_execution_source_contract -- --nocapture --test-threads=1` →
+    - `cli_canonical_execution_source_contract`: **`3 passed; 0 failed`**
+    - `cli_dispatch_boundary_smoke`: **`11 passed; 0 failed`**
+  - （注：历史 `cli_smoke` 另有 44 项 pre-v0.20 fixture 未配置 `auth.mode` 的既有基线差异，按 M0/M2 基线沿用不掩盖。）
+- **告警基线**：`zen-agent-client (lib)` 与 `zen-agent-service (lib)` 均 0 代码告警；`zen-agent-app (lib)` 保持基线 26（0 新增）。

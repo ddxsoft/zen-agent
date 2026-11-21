@@ -174,21 +174,45 @@ use zen_agent_proto::control::{
     VerifyRuntimeCacheEntryRequest,
 };
 
-pub(crate) fn map_task_snapshot(task: zen_agent_proto::control::TaskSnapshot) -> TaskSnapshot {
-    TaskSnapshot {
-        task_id: task.task_id,
-        session_id: task.session_id,
-        lifecycle_state: task.lifecycle_state,
-        workspace_id: task.workspace_id,
-        input_text: task.input_text,
-        task_event_count: task.task_event_count,
-        last_event_type: task.last_event_type,
-        latest_approval_request_id: task.latest_approval_request_id,
-        latest_approval_request_state: task.latest_approval_request_state,
-        latest_background_job_id: task.latest_background_job_id,
-        latest_background_job_state: task.latest_background_job_state,
-    }
+/// Declarative mapper for Class A lossless DTO structs whose fields copy
+/// identically (plus optional direct Vec/Option/fn sub-mappers) without
+/// semantic filtering, enum parsing, redaction, or size budgeting.
+macro_rules! lossless_struct_mapper {
+    (
+        $vis:vis fn $name:ident($param:ident: $src:ty) -> $dst:path {
+            $($field:ident),+ $(,)?
+        }
+    ) => {
+        $vis fn $name($param: $src) -> $dst {
+            $dst {
+                $($field: $param.$field,)+
+            }
+        }
+    };
+    (
+        $vis:vis fn $name:ident($param:ident: $src:ty) -> $dst:path {
+            copy: [$($field:ident),* $(,)?],
+            $(vec $vfield:ident => $vmap:expr,)*
+            $(opt $ofield:ident => $omap:expr,)*
+            $(map $mfield:ident => $mmap:expr,)*
+        }
+    ) => {
+        $vis fn $name($param: $src) -> $dst {
+            $dst {
+                $($field: $param.$field,)*
+                $($vfield: $param.$vfield.into_iter().map($vmap).collect(),)*
+                $($ofield: $param.$ofield.map($omap),)*
+                $($mfield: $mmap($param.$mfield),)*
+            }
+        }
+    };
 }
+
+lossless_struct_mapper!(pub(crate) fn map_task_snapshot(task: zen_agent_proto::control::TaskSnapshot) -> TaskSnapshot {
+    task_id, session_id, lifecycle_state, workspace_id, input_text, task_event_count,
+    last_event_type, latest_approval_request_id, latest_approval_request_state,
+    latest_background_job_id, latest_background_job_state,
+});
 
 pub(crate) fn map_session_snapshot(
     session: zen_agent_proto::control::GetSessionReply,
@@ -220,13 +244,9 @@ pub(crate) fn map_session_list_item(
     }
 }
 
-pub(crate) fn map_budget_usage_snapshot(budget: ProtoBudgetUsageSnapshot) -> BudgetUsageSnapshot {
-    BudgetUsageSnapshot {
-        session_id: budget.session_id,
-        consumed_tool_units: budget.consumed_tool_units,
-        max_tool_units: budget.max_tool_units,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_budget_usage_snapshot(budget: ProtoBudgetUsageSnapshot) -> BudgetUsageSnapshot {
+    session_id, consumed_tool_units, max_tool_units,
+});
 
 pub(crate) fn map_approval_snapshot(
     approval: ProtoApprovalRequestSnapshot,
@@ -337,18 +357,9 @@ fn map_typed_approval_summary(
     }
 }
 
-pub(crate) fn map_background_job_snapshot(
-    job: ProtoBackgroundJobSnapshot,
-) -> BackgroundJobSnapshot {
-    BackgroundJobSnapshot {
-        background_job_id: job.background_job_id,
-        task_id: job.task_id,
-        lifecycle_state: job.lifecycle_state,
-        job_type: job.job_type,
-        due_at: job.due_at,
-        output_json: job.output_json,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_background_job_snapshot(job: ProtoBackgroundJobSnapshot) -> BackgroundJobSnapshot {
+    background_job_id, task_id, lifecycle_state, job_type, due_at, output_json,
+});
 
 pub(crate) fn map_runtime_event_delta_snapshot(
     event: ProtoRuntimeEventSnapshot,
@@ -486,21 +497,11 @@ pub(crate) fn map_external_source_trust_policy_snapshot(
     }
 }
 
-pub(crate) fn map_model_descriptor_snapshot(
-    model: ProtoModelDescriptor,
-) -> ModelDescriptorSnapshot {
-    ModelDescriptorSnapshot {
-        model: model.model,
-        display_name: model.display_name,
-        max_context_units: model.max_context_units,
-        supports_tools: model.supports_tools,
-        supports_streaming: model.supports_streaming,
-        streaming_state: model.streaming_state,
-        streaming_unsupported_reason: model.streaming_unsupported_reason,
-        tool_calls_state: model.tool_calls_state,
-        tool_calls_unsupported_reason: model.tool_calls_unsupported_reason,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_model_descriptor_snapshot(model: ProtoModelDescriptor) -> ModelDescriptorSnapshot {
+    model, display_name, max_context_units, supports_tools, supports_streaming,
+    streaming_state, streaming_unsupported_reason, tool_calls_state,
+    tool_calls_unsupported_reason,
+});
 
 pub(crate) fn map_task_event_delta_snapshot(event: ProtoTaskEventSnapshot) -> TaskEventSnapshot {
     TaskEventSnapshot {
@@ -512,321 +513,104 @@ pub(crate) fn map_task_event_delta_snapshot(event: ProtoTaskEventSnapshot) -> Ta
     }
 }
 
-pub(crate) fn map_tool_call_snapshot(call: ProtoToolCallSnapshot) -> ToolCallSnapshot {
-    ToolCallSnapshot {
-        tool_call_id: call.tool_call_id,
-        task_id: call.task_id,
-        tool_name: call.tool_name,
-        lifecycle_state: call.lifecycle_state,
-        output_json: call.output_json,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_tool_call_snapshot(call: ProtoToolCallSnapshot) -> ToolCallSnapshot {
+    tool_call_id, task_id, tool_name, lifecycle_state, output_json,
+});
 
-pub(crate) fn map_compatibility_entry_snapshot(
-    entry: ProtoCompatibilityEntry,
-) -> CompatibilityEntrySnapshot {
-    CompatibilityEntrySnapshot {
-        entry_id: entry.entry_id,
-        legacy_surface: entry.legacy_surface,
-        replacement_surface: entry.replacement_surface,
-        status: entry.status,
-        operator_action: entry.operator_action,
-        evidence_ref: entry.evidence_ref,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_compatibility_entry_snapshot(entry: ProtoCompatibilityEntry) -> CompatibilityEntrySnapshot {
+    entry_id, legacy_surface, replacement_surface, status, operator_action, evidence_ref,
+});
 
-pub(crate) fn map_channel_snapshot(channel: ProtoChannelSnapshot) -> ChannelSnapshot {
-    ChannelSnapshot {
-        adapter_id: channel.adapter_id,
-        kind: channel.kind,
-        state: channel.state,
-        risk_class: channel.risk_class,
-        capabilities: channel.capabilities,
-        channel_trace_id: channel.channel_trace_id,
-        governance_decision: channel.governance_decision,
-        governance_reason_code: channel.governance_reason_code,
-        next_eligible_at: channel.next_eligible_at,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_channel_snapshot(channel: ProtoChannelSnapshot) -> ChannelSnapshot {
+    adapter_id, kind, state, risk_class, capabilities, channel_trace_id, governance_decision,
+    governance_reason_code, next_eligible_at,
+});
 
-pub(crate) fn map_channel_identity_binding_snapshot(
-    binding: ProtoChannelIdentityBindingSnapshot,
-) -> ChannelIdentityBindingSnapshot {
-    ChannelIdentityBindingSnapshot {
-        identity_binding_id: binding.identity_binding_id,
-        adapter_id: binding.adapter_id,
-        external_user_id: binding.external_user_id,
-        workspace_id: binding.workspace_id,
-        state: binding.state,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_channel_identity_binding_snapshot(binding: ProtoChannelIdentityBindingSnapshot) -> ChannelIdentityBindingSnapshot {
+    identity_binding_id, adapter_id, external_user_id, workspace_id, state,
+});
 
-pub(crate) fn map_channel_thread_binding_snapshot(
-    binding: ProtoChannelThreadBindingSnapshot,
-) -> ChannelThreadBindingSnapshot {
-    ChannelThreadBindingSnapshot {
-        thread_binding_id: binding.thread_binding_id,
-        adapter_id: binding.adapter_id,
-        external_thread_id: binding.external_thread_id,
-        session_id: binding.session_id,
-        state: binding.state,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_channel_thread_binding_snapshot(binding: ProtoChannelThreadBindingSnapshot) -> ChannelThreadBindingSnapshot {
+    thread_binding_id, adapter_id, external_thread_id, session_id, state,
+});
 
-pub(crate) fn map_channel_binding_decision_snapshot(
-    decision: ProtoChannelBindingDecisionSnapshot,
-) -> ChannelBindingDecisionSnapshot {
-    ChannelBindingDecisionSnapshot {
-        binding_decision_id: decision.binding_decision_id,
-        adapter_id: decision.adapter_id,
-        external_user_id: decision.external_user_id,
-        external_thread_id: decision.external_thread_id,
-        decision_kind: decision.decision_kind,
-        reason: decision.reason,
-        operator_id: decision.operator_id,
-        created_at: decision.created_at,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_channel_binding_decision_snapshot(decision: ProtoChannelBindingDecisionSnapshot) -> ChannelBindingDecisionSnapshot {
+    binding_decision_id, adapter_id, external_user_id, external_thread_id, decision_kind,
+    reason, operator_id, created_at,
+});
 
-pub(crate) fn map_channel_ingress_diagnostic_snapshot(
-    diagnostic: ProtoChannelIngressDiagnosticSnapshot,
-) -> ChannelIngressDiagnosticSnapshot {
-    ChannelIngressDiagnosticSnapshot {
-        ingress_diagnostic_id: diagnostic.ingress_diagnostic_id,
-        adapter_id: diagnostic.adapter_id,
-        external_message_id: diagnostic.external_message_id,
-        external_thread_id: diagnostic.external_thread_id,
-        external_user_id: diagnostic.external_user_id,
-        binding_state: diagnostic.binding_state,
-        duplicate_reason: diagnostic.duplicate_reason,
-        out_of_order_reason: diagnostic.out_of_order_reason,
-        attachment_skipped_reason: diagnostic.attachment_skipped_reason,
-        payload_hash: diagnostic.payload_hash,
-        cursor: diagnostic.cursor,
-        received_at: diagnostic.received_at,
-        normalized_at: diagnostic.normalized_at,
-        binding_decision_id: diagnostic.binding_decision_id,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_channel_ingress_diagnostic_snapshot(diagnostic: ProtoChannelIngressDiagnosticSnapshot) -> ChannelIngressDiagnosticSnapshot {
+    ingress_diagnostic_id, adapter_id, external_message_id, external_thread_id,
+    external_user_id, binding_state, duplicate_reason, out_of_order_reason,
+    attachment_skipped_reason, payload_hash, cursor, received_at, normalized_at,
+    binding_decision_id,
+});
 
-pub(crate) fn map_channel_delivery_attempt_snapshot(
-    attempt: ProtoDeliveryAttemptSnapshot,
-) -> ChannelDeliveryAttemptSnapshot {
-    ChannelDeliveryAttemptSnapshot {
-        delivery_attempt_id: attempt.delivery_attempt_id,
-        egress_event_id: attempt.egress_event_id,
-        state: attempt.state,
-        details: attempt.details,
-        retry_count: attempt.retry_count,
-        max_attempts: attempt.max_attempts,
-        next_attempt_at: attempt.next_attempt_at,
-        last_error: attempt.last_error,
-        terminal_reason: attempt.terminal_reason,
-        adapter_payload_hash: attempt.adapter_payload_hash,
-        channel_trace_id: attempt.channel_trace_id,
-        governance_decision: attempt.governance_decision,
-        governance_reason_code: attempt.governance_reason_code,
-        next_eligible_at: attempt.next_eligible_at,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_channel_delivery_attempt_snapshot(attempt: ProtoDeliveryAttemptSnapshot) -> ChannelDeliveryAttemptSnapshot {
+    delivery_attempt_id, egress_event_id, state, details, retry_count, max_attempts,
+    next_attempt_at, last_error, terminal_reason, adapter_payload_hash, channel_trace_id,
+    governance_decision, governance_reason_code, next_eligible_at,
+});
 
-pub(crate) fn map_channel_pairing_challenge_snapshot(
-    snapshot: ProtoChannelPairingChallengeSnapshot,
-) -> ChannelPairingChallengeSnapshot {
-    ChannelPairingChallengeSnapshot {
-        pairing_challenge_id: snapshot.pairing_challenge_id,
-        channel_trace_id: snapshot.channel_trace_id,
-        adapter_id: snapshot.adapter_id,
-        external_user_summary: snapshot.external_user_summary,
-        external_thread_summary: snapshot.external_thread_summary,
-        state: snapshot.state,
-        attempt_count: snapshot.attempt_count,
-        max_attempts: snapshot.max_attempts,
-        expires_at: snapshot.expires_at,
-        disposition: snapshot.disposition,
-        reason_code: snapshot.reason_code,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_channel_pairing_challenge_snapshot(snapshot: ProtoChannelPairingChallengeSnapshot) -> ChannelPairingChallengeSnapshot {
+    pairing_challenge_id, channel_trace_id, adapter_id, external_user_summary,
+    external_thread_summary, state, attempt_count, max_attempts, expires_at, disposition,
+    reason_code,
+});
 
-pub(crate) fn map_channel_trace_snapshot(
-    snapshot: ProtoChannelTraceSnapshot,
-) -> ChannelTraceSnapshot {
-    ChannelTraceSnapshot {
-        trace_state: snapshot.trace_state,
-        channel_trace_id: snapshot.channel_trace_id,
-        adapter_id: snapshot.adapter_id,
-        ingress_disposition: snapshot.ingress_disposition,
-        delivery_state: snapshot.delivery_state,
-        governance_reason_code: snapshot.governance_reason_code,
-        provider_message_id_summary: snapshot.provider_message_id_summary,
-        adapter_payload_hash: snapshot.adapter_payload_hash,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_channel_trace_snapshot(snapshot: ProtoChannelTraceSnapshot) -> ChannelTraceSnapshot {
+    trace_state, channel_trace_id, adapter_id, ingress_disposition, delivery_state,
+    governance_reason_code, provider_message_id_summary, adapter_payload_hash,
+});
 
-pub(crate) fn map_channel_trace_list_item_snapshot(
-    snapshot: ProtoChannelTraceListItemSnapshot,
-) -> ChannelTraceListItemSnapshot {
-    ChannelTraceListItemSnapshot {
-        channel_trace_id: snapshot.channel_trace_id,
-        adapter_id: snapshot.adapter_id,
-        channel_kind: snapshot.channel_kind,
-        ingress_disposition: snapshot.ingress_disposition,
-        delivery_state: snapshot.delivery_state,
-        created_at: snapshot.created_at,
-        updated_at: snapshot.updated_at,
-    }
-}
-pub(crate) fn map_channel_delivery_tick_snapshot(
-    reply: TickChannelDeliveryReply,
-) -> ChannelDeliveryTickSnapshot {
-    ChannelDeliveryTickSnapshot {
-        processed_attempts: reply.processed_attempts,
-        sent: reply.sent,
-        retry_scheduled: reply.retry_scheduled,
-        degraded: reply.degraded,
-        failed: reply.failed,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_channel_trace_list_item_snapshot(snapshot: ProtoChannelTraceListItemSnapshot) -> ChannelTraceListItemSnapshot {
+    channel_trace_id, adapter_id, channel_kind, ingress_disposition, delivery_state,
+    created_at, updated_at,
+});
+lossless_struct_mapper!(pub(crate) fn map_channel_delivery_tick_snapshot(reply: TickChannelDeliveryReply) -> ChannelDeliveryTickSnapshot {
+    processed_attempts, sent, retry_scheduled, degraded, failed,
+});
 
-pub(crate) fn map_channel_delivery_worker_status_snapshot(
-    status: ProtoChannelDeliveryWorkerStatusSnapshot,
-) -> ChannelDeliveryWorkerStatusSnapshot {
-    ChannelDeliveryWorkerStatusSnapshot {
-        enabled: status.enabled,
-        lease_name: status.lease_name,
-        lease_acquired: status.lease_acquired,
-        holder_summary: status.holder_summary,
-        held_by_current_process: status.held_by_current_process,
-        heartbeat_at: status.heartbeat_at,
-        expires_at: status.expires_at,
-        last_tick_started_at: status.last_tick_started_at,
-        last_tick_finished_at: status.last_tick_finished_at,
-        last_tick_result_summary: status.last_tick_result_summary,
-        contention_state: status.contention_state,
-        backoff_reason: status.backoff_reason,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_channel_delivery_worker_status_snapshot(status: ProtoChannelDeliveryWorkerStatusSnapshot) -> ChannelDeliveryWorkerStatusSnapshot {
+    enabled, lease_name, lease_acquired, holder_summary, held_by_current_process, heartbeat_at,
+    expires_at, last_tick_started_at, last_tick_finished_at, last_tick_result_summary,
+    contention_state, backoff_reason,
+});
 
-pub(crate) fn map_channel_transport_test_snapshot(
-    reply: TestChannelTransportReply,
-) -> ChannelTransportTestResultSnapshot {
-    ChannelTransportTestResultSnapshot {
-        adapter_id: reply.adapter_id,
-        status: reply.status,
-        details: reply.details,
-        checked_at: reply.checked_at,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_channel_transport_test_snapshot(reply: TestChannelTransportReply) -> ChannelTransportTestResultSnapshot {
+    adapter_id, status, details, checked_at,
+});
 
-pub(crate) fn map_channel_transport_poll_snapshot(
-    reply: PollChannelTransportReply,
-) -> ChannelTransportPollSnapshot {
-    ChannelTransportPollSnapshot {
-        adapter_id: reply.adapter_id,
-        cursor: reply.cursor,
-        next_cursor: reply.next_cursor,
-        polled_messages: reply.polled_messages,
-        accepted_messages: reply.accepted_messages,
-        review_needed: reply.review_needed,
-        duplicate_messages: reply.duplicate_messages,
-        degraded_reason: reply.degraded_reason,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_channel_transport_poll_snapshot(reply: PollChannelTransportReply) -> ChannelTransportPollSnapshot {
+    adapter_id, cursor, next_cursor, polled_messages, accepted_messages, review_needed,
+    duplicate_messages, degraded_reason,
+});
 
-pub(crate) fn map_channel_transport_delivery_tick_snapshot(
-    reply: TickChannelTransportDeliveryReply,
-) -> ChannelDeliveryTickSnapshot {
-    ChannelDeliveryTickSnapshot {
-        processed_attempts: reply.processed_attempts,
-        sent: reply.sent,
-        retry_scheduled: reply.retry_scheduled,
-        degraded: reply.degraded,
-        failed: reply.failed,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_channel_transport_delivery_tick_snapshot(reply: TickChannelTransportDeliveryReply) -> ChannelDeliveryTickSnapshot {
+    processed_attempts, sent, retry_scheduled, degraded, failed,
+});
 
-pub(crate) fn map_stewardship_goal_snapshot(
-    goal: ProtoStewardshipGoalSnapshot,
-) -> StewardshipGoalSnapshot {
-    StewardshipGoalSnapshot {
-        goal_id: goal.goal_id,
-        title: goal.title,
-        state: goal.state,
-        success_criteria: goal.success_criteria,
-        stewardship_scope: goal.stewardship_scope,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_stewardship_goal_snapshot(goal: ProtoStewardshipGoalSnapshot) -> StewardshipGoalSnapshot {
+    goal_id, title, state, success_criteria, stewardship_scope,
+});
 
-pub(crate) fn map_follow_up_snapshot(follow_up: ProtoFollowUpTaskSnapshot) -> FollowUpTaskSnapshot {
-    FollowUpTaskSnapshot {
-        follow_up_task_id: follow_up.follow_up_task_id,
-        goal_id: follow_up.goal_id,
-        session_id: follow_up.session_id,
-        action_summary: follow_up.action_summary,
-        state: follow_up.state,
-        ready_reason: follow_up.ready_reason,
-        cancel_reason: follow_up.cancel_reason,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_follow_up_snapshot(follow_up: ProtoFollowUpTaskSnapshot) -> FollowUpTaskSnapshot {
+    follow_up_task_id, goal_id, session_id, action_summary, state, ready_reason, cancel_reason,
+});
 
-pub(crate) fn map_watch_trigger_snapshot(
-    trigger: ProtoWatchTriggerSnapshot,
-) -> WatchTriggerSnapshot {
-    WatchTriggerSnapshot {
-        watch_trigger_id: trigger.watch_trigger_id,
-        goal_id: trigger.goal_id,
-        follow_up_task_id: trigger.follow_up_task_id,
-        kind: trigger.kind,
-        state: trigger.state,
-        due_at: trigger.due_at,
-        channel_adapter_id: trigger.channel_adapter_id,
-        external_thread_id: trigger.external_thread_id,
-        task_id: trigger.task_id,
-        fire_reason: trigger.fire_reason,
-        cancel_reason: trigger.cancel_reason,
-        origin_schedule_intent_id: trigger.origin_schedule_intent_id,
-        recurrence_summary: trigger.recurrence_summary,
-        timezone: trigger.timezone,
-        next_due_at: trigger.next_due_at,
-        last_fired_at: trigger.last_fired_at,
-        run_count: trigger.run_count,
-        failure_count: trigger.failure_count,
-        scheduler_gate_policy: trigger.scheduler_gate_policy,
-        scheduler_gate_reason: trigger.scheduler_gate_reason,
-        pause_reason: trigger.pause_reason,
-        degraded_reason: trigger.degraded_reason,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_watch_trigger_snapshot(trigger: ProtoWatchTriggerSnapshot) -> WatchTriggerSnapshot {
+    watch_trigger_id, goal_id, follow_up_task_id, kind, state, due_at, channel_adapter_id,
+    external_thread_id, task_id, fire_reason, cancel_reason, origin_schedule_intent_id,
+    recurrence_summary, timezone, next_due_at, last_fired_at, run_count, failure_count,
+    scheduler_gate_policy, scheduler_gate_reason, pause_reason, degraded_reason,
+});
 
-pub(crate) fn map_schedule_intent_snapshot(
-    intent: ProtoScheduleIntentSnapshot,
-) -> ScheduleIntentSnapshot {
-    ScheduleIntentSnapshot {
-        schedule_intent_id: intent.schedule_intent_id,
-        workspace_id: intent.workspace_id,
-        goal_id: intent.goal_id,
-        goal_proposal: intent.goal_proposal,
-        action_summary: intent.action_summary,
-        recurrence_kind: intent.recurrence_kind,
-        recurrence_summary: intent.recurrence_summary,
-        timezone: intent.timezone,
-        next_due_at: intent.next_due_at,
-        target_action: intent.target_action,
-        target_channel_id: intent.target_channel_id,
-        allowed_tools: intent.allowed_tools,
-        required_autonomy_level: intent.required_autonomy_level,
-        source_text: intent.source_text,
-        prompt_guard_verdict: intent.prompt_guard_verdict,
-        state: intent.state,
-        review_state: intent.review_state,
-        review_note: intent.review_note,
-        blocked_reason: intent.blocked_reason,
-        cancel_reason: intent.cancel_reason,
-        watch_trigger_created: intent.watch_trigger_created,
-        created_at: intent.created_at,
-        updated_at: intent.updated_at,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_schedule_intent_snapshot(intent: ProtoScheduleIntentSnapshot) -> ScheduleIntentSnapshot {
+    schedule_intent_id, workspace_id, goal_id, goal_proposal, action_summary, recurrence_kind,
+    recurrence_summary, timezone, next_due_at, target_action, target_channel_id, allowed_tools,
+    required_autonomy_level, source_text, prompt_guard_verdict, state, review_state,
+    review_note, blocked_reason, cancel_reason, watch_trigger_created, created_at, updated_at,
+});
 
 pub(crate) fn map_schedule_run_preview_snapshot(
     preview: ProtoScheduleRunPreviewSnapshot,
@@ -855,17 +639,9 @@ pub(crate) fn map_schedule_run_preview_snapshot(
     }
 }
 
-pub(crate) fn map_goal_memory_link_snapshot(
-    link: ProtoGoalMemoryLinkSnapshot,
-) -> GoalMemoryLinkSnapshot {
-    GoalMemoryLinkSnapshot {
-        goal_memory_link_id: link.goal_memory_link_id,
-        goal_id: link.goal_id,
-        kind: link.kind,
-        source_id: link.source_id,
-        source_description: link.source_description,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_goal_memory_link_snapshot(link: ProtoGoalMemoryLinkSnapshot) -> GoalMemoryLinkSnapshot {
+    goal_memory_link_id, goal_id, kind, source_id, source_description,
+});
 
 pub(crate) fn map_memory_evidence_snapshot(
     chunk: ProtoMemoryEvidenceChunkSnapshot,
@@ -950,67 +726,24 @@ pub(crate) fn map_local_ecosystem_snapshot(
     }
 }
 
-pub(crate) fn map_ecosystem_source_snapshot(
-    source: ProtoEcosystemSourceSnapshot,
-) -> EcosystemSourceSnapshot {
-    EcosystemSourceSnapshot {
-        source_id: source.source_id,
-        display_name: source.display_name,
-        source_kind: source.source_kind,
-        state: source.state,
-        reason_code: source.reason_code,
-        original_reason_code: source.original_reason_code,
-        trust_state: source.trust_state,
-        credential_refs: source.credential_refs,
-        lifecycle_state: source.lifecycle_state,
-        rollback_posture: source.rollback_posture,
-        latest_evidence: source.latest_evidence,
-        next_actions: source.next_actions,
-        recoverable: source.recoverable,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_ecosystem_source_snapshot(source: ProtoEcosystemSourceSnapshot) -> EcosystemSourceSnapshot {
+    source_id, display_name, source_kind, state, reason_code, original_reason_code,
+    trust_state, credential_refs, lifecycle_state, rollback_posture, latest_evidence,
+    next_actions, recoverable,
+});
 
-pub(crate) fn map_ecosystem_tool_snapshot(
-    tool: ProtoEcosystemToolSnapshot,
-) -> EcosystemToolSnapshot {
-    EcosystemToolSnapshot {
-        tool_name: tool.tool_name,
-        source_id: tool.source_id,
-        visibility: tool.visibility,
-        reason_code: tool.reason_code,
-        original_reason_code: tool.original_reason_code,
-        requires_approval: tool.requires_approval,
-        required_sandbox_capabilities: tool.required_sandbox_capabilities,
-        next_actions: tool.next_actions,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_ecosystem_tool_snapshot(tool: ProtoEcosystemToolSnapshot) -> EcosystemToolSnapshot {
+    tool_name, source_id, visibility, reason_code, original_reason_code, requires_approval,
+    required_sandbox_capabilities, next_actions,
+});
 
-pub(crate) fn map_managed_runtime_status_snapshot(
-    snapshot: ProtoManagedRuntimeStatusSnapshot,
-) -> ManagedRuntimeStatusSnapshot {
-    ManagedRuntimeStatusSnapshot {
-        runtime_kind: snapshot.runtime_kind,
-        enabled: snapshot.enabled,
-        required_version: snapshot.required_version,
-        resolution_state: snapshot.resolution_state,
-        resolution_source: snapshot.resolution_source,
-        reason_code: snapshot.reason_code,
-        resolved_version: snapshot.resolved_version,
-        path_label: snapshot.path_label,
-        cache_key: snapshot.cache_key,
-        checksum_state: snapshot.checksum_state,
-        download_source_label: snapshot.download_source_label,
-        operator_hint: snapshot.operator_hint,
-        side_effects: snapshot.side_effects,
-        latest_bootstrap_state: snapshot.latest_bootstrap_state,
-        latest_bootstrap_reason_code: snapshot.latest_bootstrap_reason_code,
-        latest_bootstrap_source: snapshot.latest_bootstrap_source,
-        latest_bootstrap_cache_key: snapshot.latest_bootstrap_cache_key,
-        latest_bootstrap_checksum_state: snapshot.latest_bootstrap_checksum_state,
-        latest_bootstrap_download_source_label: snapshot.latest_bootstrap_download_source_label,
-        latest_bootstrap_path_label: snapshot.latest_bootstrap_path_label,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_managed_runtime_status_snapshot(snapshot: ProtoManagedRuntimeStatusSnapshot) -> ManagedRuntimeStatusSnapshot {
+    runtime_kind, enabled, required_version, resolution_state, resolution_source, reason_code,
+    resolved_version, path_label, cache_key, checksum_state, download_source_label,
+    operator_hint, side_effects, latest_bootstrap_state, latest_bootstrap_reason_code,
+    latest_bootstrap_source, latest_bootstrap_cache_key, latest_bootstrap_checksum_state,
+    latest_bootstrap_download_source_label, latest_bootstrap_path_label,
+});
 
 pub(crate) fn map_runtime_source_policy_snapshot(
     snapshot: ProtoRuntimeSourcePolicySnapshot,
@@ -1032,19 +765,10 @@ pub(crate) fn map_runtime_source_policy_snapshot(
     }
 }
 
-pub(crate) fn map_dependency_preparation_snapshot(
-    snapshot: ProtoDependencyPreparationSnapshot,
-) -> DependencyPreparationSnapshot {
-    DependencyPreparationSnapshot {
-        manager: snapshot.manager,
-        state: snapshot.state,
-        reason_code: snapshot.reason_code,
-        manifest_path_label: snapshot.manifest_path_label,
-        lockfile_path_label: snapshot.lockfile_path_label,
-        dependency_root_label: snapshot.dependency_root_label,
-        operator_hint: snapshot.operator_hint,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_dependency_preparation_snapshot(snapshot: ProtoDependencyPreparationSnapshot) -> DependencyPreparationSnapshot {
+    manager, state, reason_code, manifest_path_label, lockfile_path_label,
+    dependency_root_label, operator_hint,
+});
 
 pub(crate) fn map_dependency_preparation_proposal(
     proposal: ProtoDependencyPreparationProposalSnapshot,
@@ -1069,23 +793,10 @@ pub(crate) fn map_dependency_preparation_proposal(
     }
 }
 
-pub(crate) fn map_runtime_cache_entry(
-    entry: ProtoRuntimeCacheEntrySnapshot,
-) -> RuntimeCacheEntrySnapshot {
-    RuntimeCacheEntrySnapshot {
-        runtime_kind: entry.runtime_kind,
-        cache_key: entry.cache_key,
-        required_version: entry.required_version,
-        resolved_version: entry.resolved_version,
-        manifest_status: entry.manifest_status,
-        verification_state: entry.verification_state,
-        checksum_state: entry.checksum_state,
-        source_label: entry.source_label,
-        path_label: entry.path_label,
-        reason_code: entry.reason_code,
-        operator_hint: entry.operator_hint,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_runtime_cache_entry(entry: ProtoRuntimeCacheEntrySnapshot) -> RuntimeCacheEntrySnapshot {
+    runtime_kind, cache_key, required_version, resolved_version, manifest_status,
+    verification_state, checksum_state, source_label, path_label, reason_code, operator_hint,
+});
 
 pub(crate) fn map_runtime_cache_prune_proposal(
     proposal: ProtoRuntimeCachePruneProposalSnapshot,
@@ -1103,18 +814,9 @@ pub(crate) fn map_runtime_cache_prune_proposal(
     }
 }
 
-pub(crate) fn map_runtime_cache_cleanup_evidence(
-    evidence: ProtoRuntimeCacheCleanupEvidenceSnapshot,
-) -> RuntimeCacheCleanupEvidenceSnapshot {
-    RuntimeCacheCleanupEvidenceSnapshot {
-        proposal_id: evidence.proposal_id,
-        applied: evidence.applied,
-        deleted_cache_keys: evidence.deleted_cache_keys,
-        skipped_cache_keys: evidence.skipped_cache_keys,
-        reason_code: evidence.reason_code,
-        operator_hint: evidence.operator_hint,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_runtime_cache_cleanup_evidence(evidence: ProtoRuntimeCacheCleanupEvidenceSnapshot) -> RuntimeCacheCleanupEvidenceSnapshot {
+    proposal_id, applied, deleted_cache_keys, skipped_cache_keys, reason_code, operator_hint,
+});
 
 pub(crate) fn proto_runtime_cache_prune_proposal(
     proposal: RuntimeCachePruneProposalSnapshot,
@@ -1132,56 +834,20 @@ pub(crate) fn proto_runtime_cache_prune_proposal(
     }
 }
 
-fn proto_runtime_cache_entry(entry: RuntimeCacheEntrySnapshot) -> ProtoRuntimeCacheEntrySnapshot {
-    ProtoRuntimeCacheEntrySnapshot {
-        runtime_kind: entry.runtime_kind,
-        cache_key: entry.cache_key,
-        required_version: entry.required_version,
-        resolved_version: entry.resolved_version,
-        manifest_status: entry.manifest_status,
-        verification_state: entry.verification_state,
-        checksum_state: entry.checksum_state,
-        source_label: entry.source_label,
-        path_label: entry.path_label,
-        reason_code: entry.reason_code,
-        operator_hint: entry.operator_hint,
-    }
-}
+lossless_struct_mapper!(fn proto_runtime_cache_entry(entry: RuntimeCacheEntrySnapshot) -> ProtoRuntimeCacheEntrySnapshot {
+    runtime_kind, cache_key, required_version, resolved_version, manifest_status,
+    verification_state, checksum_state, source_label, path_label, reason_code, operator_hint,
+});
 
-pub(crate) fn map_executable_source_diagnostics_snapshot(
-    source: zen_agent_proto::control::ExecutableSourceDiagnosticsSnapshot,
-) -> ExecutableSourceDiagnosticsSnapshot {
-    ExecutableSourceDiagnosticsSnapshot {
-        source_kind: source.source_kind,
-        source_id: source.source_id,
-        source_version: source.source_version,
-        display_name: source.display_name,
-        enabled: source.enabled,
-        state: source.state,
-        reason_code: source.reason_code,
-        trust_policy_ref: source.trust_policy_ref,
-        required_sandbox_capabilities: source.required_sandbox_capabilities,
-        requires_approval_count: source.requires_approval_count,
-        tool_count: source.tool_count,
-        normalized_tool_names: source.normalized_tool_names,
-        required_env_names: source.required_env_names,
-        required_config_keys: source.required_config_keys,
-        conflict_tool_names: source.conflict_tool_names,
-        conflict_source_names: source.conflict_source_names,
-        next_action: source.next_action,
-        lifecycle_state: source.lifecycle_state,
-        latest_lifecycle_reason_code: source.latest_lifecycle_reason_code,
-        latest_lifecycle_reason: source.latest_lifecycle_reason,
-        recoverable: source.recoverable,
-        rollback_posture: source.rollback_posture,
-        latest_runtime_kind: source.latest_runtime_kind,
-        latest_runtime_source: source.latest_runtime_source,
-        latest_runtime_state: source.latest_runtime_state,
-        latest_runtime_version: source.latest_runtime_version,
-        latest_runtime_path_label: source.latest_runtime_path_label,
-        latest_runtime_reason_code: source.latest_runtime_reason_code,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_executable_source_diagnostics_snapshot(source: zen_agent_proto::control::ExecutableSourceDiagnosticsSnapshot) -> ExecutableSourceDiagnosticsSnapshot {
+    source_kind, source_id, source_version, display_name, enabled, state, reason_code,
+    trust_policy_ref, required_sandbox_capabilities, requires_approval_count, tool_count,
+    normalized_tool_names, required_env_names, required_config_keys, conflict_tool_names,
+    conflict_source_names, next_action, lifecycle_state, latest_lifecycle_reason_code,
+    latest_lifecycle_reason, recoverable, rollback_posture, latest_runtime_kind,
+    latest_runtime_source, latest_runtime_state, latest_runtime_version,
+    latest_runtime_path_label, latest_runtime_reason_code,
+});
 
 pub(crate) fn map_mcp_runtime_diagnostics_snapshot(
     snapshot: ProtoMcpRuntimeDiagnosticsSnapshot,
@@ -1205,38 +871,15 @@ pub(crate) fn map_mcp_runtime_diagnostics_snapshot(
     }
 }
 
-pub(crate) fn map_mcp_server_diagnostics_snapshot(
-    snapshot: ProtoMcpServerDiagnosticsSnapshot,
-) -> McpServerDiagnosticsSnapshot {
-    McpServerDiagnosticsSnapshot {
-        server_id: snapshot.server_id,
-        transport: snapshot.transport,
-        endpoint_summary: snapshot.endpoint_summary,
-        network_egress_posture: snapshot.network_egress_posture,
-        tls_policy: snapshot.tls_policy,
-        connection_state: snapshot.connection_state,
-        catalog_state: snapshot.catalog_state,
-        trust_state: snapshot.trust_state,
-        read_only: snapshot.read_only,
-        tool_count: snapshot.tool_count,
-        resource_count: snapshot.resource_count,
-        conflict_owners: snapshot.conflict_owners,
-        reason_code: snapshot.reason_code,
-        degraded_reason: snapshot.degraded_reason,
-        latest_check_reason_code: snapshot.latest_check_reason_code,
-        latest_check_message: snapshot.latest_check_message,
-        latest_check_checked_at: snapshot.latest_check_checked_at,
-        latest_check_transport: snapshot.latest_check_transport,
-        latest_check_network_egress_posture: snapshot.latest_check_network_egress_posture,
-        latest_check_tls_policy: snapshot.latest_check_tls_policy,
-        latest_runtime_kind: snapshot.latest_runtime_kind,
-        latest_runtime_source: snapshot.latest_runtime_source,
-        latest_runtime_state: snapshot.latest_runtime_state,
-        latest_runtime_version: snapshot.latest_runtime_version,
-        latest_runtime_path_label: snapshot.latest_runtime_path_label,
-        latest_runtime_reason_code: snapshot.latest_runtime_reason_code,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_mcp_server_diagnostics_snapshot(snapshot: ProtoMcpServerDiagnosticsSnapshot) -> McpServerDiagnosticsSnapshot {
+    server_id, transport, endpoint_summary, network_egress_posture, tls_policy,
+    connection_state, catalog_state, trust_state, read_only, tool_count, resource_count,
+    conflict_owners, reason_code, degraded_reason, latest_check_reason_code,
+    latest_check_message, latest_check_checked_at, latest_check_transport,
+    latest_check_network_egress_posture, latest_check_tls_policy, latest_runtime_kind,
+    latest_runtime_source, latest_runtime_state, latest_runtime_version,
+    latest_runtime_path_label, latest_runtime_reason_code,
+});
 
 pub(crate) fn map_mcp_server_check_evidence(
     evidence: ProtoMcpServerCheckEvidence,
@@ -1466,30 +1109,11 @@ pub(crate) fn map_remote_registry_staged_proposal_snapshot(
     }
 }
 
-pub(crate) fn map_executable_source_lifecycle_evidence(
-    evidence: ProtoExecutableSourceLifecycleEvidence,
-) -> ExecutableSourceLifecycleEvidenceSnapshot {
-    ExecutableSourceLifecycleEvidenceSnapshot {
-        evidence_id: evidence.evidence_id,
-        workspace_id: evidence.workspace_id,
-        source_kind: evidence.source_kind,
-        source_id: evidence.source_id,
-        tool_names: evidence.tool_names,
-        action: evidence.action,
-        previous_state: evidence.previous_state,
-        next_state: evidence.next_state,
-        reason_code: evidence.reason_code,
-        reason: evidence.reason,
-        operator_intent_id: evidence.operator_intent_id,
-        trust_state: evidence.trust_state,
-        credential_refs: evidence.credential_refs,
-        manifest_digest: evidence.manifest_digest,
-        tool_metadata_digest: evidence.tool_metadata_digest,
-        rollback_posture: evidence.rollback_posture,
-        next_action: evidence.next_action,
-        recorded_at: evidence.recorded_at,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_executable_source_lifecycle_evidence(evidence: ProtoExecutableSourceLifecycleEvidence) -> ExecutableSourceLifecycleEvidenceSnapshot {
+    evidence_id, workspace_id, source_kind, source_id, tool_names, action, previous_state,
+    next_state, reason_code, reason, operator_intent_id, trust_state, credential_refs,
+    manifest_digest, tool_metadata_digest, rollback_posture, next_action, recorded_at,
+});
 
 pub(crate) fn map_executable_source_lifecycle_snapshot(
     snapshot: ProtoExecutableSourceLifecycleSnapshot,
@@ -1507,38 +1131,15 @@ pub(crate) fn map_executable_source_lifecycle_snapshot(
     }
 }
 
-pub(crate) fn map_mcp_resource_read_outcome_snapshot(
-    snapshot: ProtoMcpResourceReadOutcomeSnapshot,
-) -> McpResourceReadOutcomeSnapshot {
-    McpResourceReadOutcomeSnapshot {
-        server_id: snapshot.server_id,
-        transport: snapshot.transport,
-        normalized_resource_uri: snapshot.normalized_resource_uri,
-        outcome: snapshot.outcome,
-        original_bytes: snapshot.original_bytes,
-        returned_bytes: snapshot.returned_bytes,
-        truncated: snapshot.truncated,
-        reason_code: snapshot.reason_code,
-        truncation_reason_code: snapshot.truncation_reason_code,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_mcp_resource_read_outcome_snapshot(snapshot: ProtoMcpResourceReadOutcomeSnapshot) -> McpResourceReadOutcomeSnapshot {
+    server_id, transport, normalized_resource_uri, outcome, original_bytes, returned_bytes,
+    truncated, reason_code, truncation_reason_code,
+});
 
-pub(crate) fn map_mcp_tool_invoke_outcome_snapshot(
-    snapshot: ProtoMcpToolInvokeOutcomeSnapshot,
-) -> McpToolInvokeOutcomeSnapshot {
-    McpToolInvokeOutcomeSnapshot {
-        server_id: snapshot.server_id,
-        transport: snapshot.transport,
-        normalized_tool_name: snapshot.normalized_tool_name,
-        raw_tool_name: snapshot.raw_tool_name,
-        outcome: snapshot.outcome,
-        original_bytes: snapshot.original_bytes,
-        returned_bytes: snapshot.returned_bytes,
-        truncated: snapshot.truncated,
-        reason_code: snapshot.reason_code,
-        truncation_reason_code: snapshot.truncation_reason_code,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_mcp_tool_invoke_outcome_snapshot(snapshot: ProtoMcpToolInvokeOutcomeSnapshot) -> McpToolInvokeOutcomeSnapshot {
+    server_id, transport, normalized_tool_name, raw_tool_name, outcome, original_bytes,
+    returned_bytes, truncated, reason_code, truncation_reason_code,
+});
 
 pub(crate) fn map_tool_diagnostics_entry_snapshot(
     tool: ProtoToolDiagnosticsEntrySnapshot,
@@ -1564,42 +1165,17 @@ pub(crate) fn map_tool_diagnostics_entry_snapshot(
     }
 }
 
-pub(crate) fn map_tool_registry_conflict_snapshot(
-    conflict: ProtoToolRegistryConflictSnapshot,
-) -> ToolRegistryConflictSnapshot {
-    ToolRegistryConflictSnapshot {
-        tool_name: conflict.tool_name,
-        source_names: conflict.source_names,
-        reason: conflict.reason,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_tool_registry_conflict_snapshot(conflict: ProtoToolRegistryConflictSnapshot) -> ToolRegistryConflictSnapshot {
+    tool_name, source_names, reason,
+});
 
-pub(crate) fn map_memory_evidence_provenance_snapshot(
-    provenance: ProtoMemoryEvidenceProvenanceSnapshot,
-) -> MemoryEvidenceProvenanceSnapshot {
-    MemoryEvidenceProvenanceSnapshot {
-        source_kind: provenance.source_kind,
-        source_identity: provenance.source_identity,
-        source_session_id: provenance.source_session_id,
-        source_task_id: provenance.source_task_id,
-        source_goal_id: provenance.source_goal_id,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_memory_evidence_provenance_snapshot(provenance: ProtoMemoryEvidenceProvenanceSnapshot) -> MemoryEvidenceProvenanceSnapshot {
+    source_kind, source_identity, source_session_id, source_task_id, source_goal_id,
+});
 
-pub(crate) fn map_memory_recall_citation_snapshot(
-    citation: ProtoMemoryRecallCitationSnapshot,
-) -> MemoryRecallCitationSnapshot {
-    MemoryRecallCitationSnapshot {
-        memory_id: citation.memory_id,
-        scope: citation.scope,
-        score: citation.score,
-        reason: citation.reason,
-        matched_terms: citation.matched_terms,
-        title: citation.title,
-        updated_at: citation.updated_at,
-        degraded_reason: citation.degraded_reason,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_memory_recall_citation_snapshot(citation: ProtoMemoryRecallCitationSnapshot) -> MemoryRecallCitationSnapshot {
+    memory_id, scope, score, reason, matched_terms, title, updated_at, degraded_reason,
+});
 
 pub(crate) fn map_memory_importance_snapshot(
     record: ProtoMemoryImportanceSnapshot,
@@ -1655,79 +1231,23 @@ fn memory_quality_basis_points(
     rate.map(|rate| rate.basis_points).unwrap_or_default()
 }
 
-pub(crate) fn map_memory_deposition_diagnostics_snapshot(
-    snapshot: ProtoMemoryDepositionDiagnosticsSnapshot,
-) -> MemoryDepositionDiagnosticsSnapshot {
-    MemoryDepositionDiagnosticsSnapshot {
-        policy_enabled: snapshot.policy_enabled,
-        archivist_mode: snapshot.archivist_mode,
-        archivist_trigger: snapshot.archivist_trigger,
-        archivist_preset: snapshot.archivist_preset,
-        threshold_opt_in_effective: snapshot.threshold_opt_in_effective,
-        threshold_turn_count: snapshot.threshold_turn_count,
-        threshold_tool_call_count: snapshot.threshold_tool_call_count,
-        threshold_context_pressure_basis_points: snapshot.threshold_context_pressure_basis_points,
-        latest_threshold_outcome: snapshot.latest_threshold_outcome,
-        latest_run_trigger: snapshot.latest_run_trigger,
-        latest_run_source_sequence_start: snapshot.latest_run_source_sequence_start,
-        latest_run_source_sequence_end: snapshot.latest_run_source_sequence_end,
-        proposed_count: snapshot.proposed_count,
-        skipped_count: snapshot.skipped_count,
-        accepted_count: snapshot.accepted_count,
-        degraded_count: snapshot.degraded_count,
-        duplicate_count: snapshot.duplicate_count,
-        latest_candidate_kind: snapshot.latest_candidate_kind,
-        latest_candidate_state: snapshot.latest_candidate_state,
-        latest_skip_reason: snapshot.latest_skip_reason,
-        latest_degraded_reason: snapshot.latest_degraded_reason,
-        latest_confidence_label: snapshot.latest_confidence_label,
-        accepted_write_count: snapshot.accepted_write_count,
-        accepted_write_sanitization_posture: snapshot.accepted_write_sanitization_posture,
-        confidence_vs_recall_score_note: snapshot.confidence_vs_recall_score_note,
-        diagnostics_degraded_reason: snapshot.diagnostics_degraded_reason,
-        hygiene: snapshot.hygiene.map(map_memory_deposition_hygiene_snapshot),
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_memory_deposition_diagnostics_snapshot(snapshot: ProtoMemoryDepositionDiagnosticsSnapshot) -> MemoryDepositionDiagnosticsSnapshot {
+    copy: [policy_enabled, archivist_mode, archivist_trigger, archivist_preset, threshold_opt_in_effective, threshold_turn_count, threshold_tool_call_count, threshold_context_pressure_basis_points, latest_threshold_outcome, latest_run_trigger, latest_run_source_sequence_start, latest_run_source_sequence_end, proposed_count, skipped_count, accepted_count, degraded_count, duplicate_count, latest_candidate_kind, latest_candidate_state, latest_skip_reason, latest_degraded_reason, latest_confidence_label, accepted_write_count, accepted_write_sanitization_posture, confidence_vs_recall_score_note, diagnostics_degraded_reason],
+    opt hygiene => map_memory_deposition_hygiene_snapshot,
+});
 
-pub(crate) fn map_memory_deposition_hygiene_snapshot(
-    snapshot: zen_agent_proto::control::MemoryDepositionHygieneSnapshot,
-) -> MemoryDepositionHygieneSnapshot {
-    MemoryDepositionHygieneSnapshot {
-        run_retention_limit: snapshot.run_retention_limit,
-        candidate_retention_limit: snapshot.candidate_retention_limit,
-        duplicate_window: snapshot.duplicate_window,
-        observed_run_count: snapshot.observed_run_count,
-        observed_candidate_count: snapshot.observed_candidate_count,
-        duplicate_count: snapshot.duplicate_count,
-        latest_duplicate_reason: snapshot.latest_duplicate_reason,
-        accepted_count: snapshot.accepted_count,
-        accepted_sanitized_count: snapshot.accepted_sanitized_count,
-        zero_accepted_run_streak: snapshot.zero_accepted_run_streak,
-        misconfiguration_hints: snapshot.misconfiguration_hints,
-        degraded_reason: snapshot.degraded_reason,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_memory_deposition_hygiene_snapshot(snapshot: zen_agent_proto::control::MemoryDepositionHygieneSnapshot) -> MemoryDepositionHygieneSnapshot {
+    run_retention_limit, candidate_retention_limit, duplicate_window, observed_run_count,
+    observed_candidate_count, duplicate_count, latest_duplicate_reason, accepted_count,
+    accepted_sanitized_count, zero_accepted_run_streak, misconfiguration_hints,
+    degraded_reason,
+});
 
-pub(crate) fn map_memory_recall_tool_diagnostics_snapshot(
-    snapshot: ProtoMemoryRecallToolDiagnosticsSnapshot,
-) -> MemoryRecallToolDiagnosticsSnapshot {
-    MemoryRecallToolDiagnosticsSnapshot {
-        state: snapshot.state,
-        reason: snapshot.reason,
-        citation_count: snapshot.citation_count,
-        summary: snapshot.summary,
-        rendered_chars: snapshot.rendered_chars,
-        diagnostics_degraded_reason: snapshot.diagnostics_degraded_reason,
-        adapter_path: snapshot.adapter_path,
-        candidate_count: snapshot.candidate_count,
-        scored_count: snapshot.scored_count,
-        post_min_score_count: snapshot.post_min_score_count,
-        selected_count: snapshot.selected_count,
-        zero_match_bucket: snapshot.zero_match_bucket,
-        degraded_reason: snapshot.degraded_reason,
-        top_result_breakdown: snapshot.top_result_breakdown,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_memory_recall_tool_diagnostics_snapshot(snapshot: ProtoMemoryRecallToolDiagnosticsSnapshot) -> MemoryRecallToolDiagnosticsSnapshot {
+    state, reason, citation_count, summary, rendered_chars, diagnostics_degraded_reason,
+    adapter_path, candidate_count, scored_count, post_min_score_count, selected_count,
+    zero_match_bucket, degraded_reason, top_result_breakdown,
+});
 
 pub(crate) fn map_aggregated_diagnostics_snapshot(
     snapshot: ProtoAggregatedDiagnosticsSnapshot,
@@ -1854,20 +1374,10 @@ pub(crate) fn map_reduction_metrics_rollup_snapshot(
     }
 }
 
-pub(crate) fn map_reduction_metrics_rollup_key(
-    key: ReductionMetricsRollupKeySnapshot,
-) -> ReductionMetricsRollupKey {
-    ReductionMetricsRollupKey {
-        workspace_id: key.workspace_id,
-        policy_digest: key.policy_digest,
-        policy_source: key.policy_source,
-        provider: key.provider,
-        model: key.model,
-        effective_max_context_units: key.effective_max_context_units,
-        invocation_kind: key.invocation_kind,
-        sample_schema_revision: key.sample_schema_revision,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_reduction_metrics_rollup_key(key: ReductionMetricsRollupKeySnapshot) -> ReductionMetricsRollupKey {
+    workspace_id, policy_digest, policy_source, provider, model, effective_max_context_units,
+    invocation_kind, sample_schema_revision,
+});
 
 pub(crate) fn map_canary_promotion_record_snapshot(
     snapshot: ProtoCanaryPromotionRecordSnapshot,
@@ -1939,22 +1449,10 @@ pub(crate) fn map_readiness_snapshot(snapshot: ProtoReadinessSnapshot) -> Readin
     }
 }
 
-pub(crate) fn map_knowledge_source_snapshot(
-    source: zen_agent_proto::control::KnowledgeConfigSourceSnapshot,
-) -> crate::snapshots::KnowledgeSourceSnapshot {
-    crate::snapshots::KnowledgeSourceSnapshot {
-        backend_id: source.backend_id,
-        source_scope: source.source_scope,
-        source_label: source.source_label,
-        state: source.state,
-        final_source: source.final_source,
-        shadowed_sources: source.shadowed_sources,
-        enabled: source.enabled,
-        required: source.required,
-        prompt_retrieval: source.prompt_retrieval,
-        reason_code: source.reason_code,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_knowledge_source_snapshot(source: zen_agent_proto::control::KnowledgeConfigSourceSnapshot) -> crate::snapshots::KnowledgeSourceSnapshot {
+    backend_id, source_scope, source_label, state, final_source, shadowed_sources, enabled,
+    required, prompt_retrieval, reason_code,
+});
 
 pub(crate) fn map_knowledge_check_snapshot(
     check: zen_agent_proto::control::KnowledgeCheckEvidenceSnapshot,
@@ -2155,126 +1653,44 @@ fn invalid_knowledge_response(message: &str) -> crate::ClientError {
     }
 }
 
-pub(crate) fn map_readiness_check_snapshot(
-    check: ProtoReadinessCheckSnapshot,
-) -> ReadinessCheckSnapshot {
-    ReadinessCheckSnapshot {
-        check_id: check.check_id,
-        category: check.category,
-        state: check.state,
-        reason_code: check.reason_code,
-        message: check.message,
-        evidence_json: check.evidence_json,
-        next_action: check.next_action,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_readiness_check_snapshot(check: ProtoReadinessCheckSnapshot) -> ReadinessCheckSnapshot {
+    check_id, category, state, reason_code, message, evidence_json, next_action,
+});
 
-pub(crate) fn map_readiness_summary_snapshot(
-    summary: ProtoReadinessSummarySnapshot,
-) -> ReadinessSummarySnapshot {
-    ReadinessSummarySnapshot {
-        ready_count: summary.ready_count,
-        warning_count: summary.warning_count,
-        blocked_count: summary.blocked_count,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_readiness_summary_snapshot(summary: ProtoReadinessSummarySnapshot) -> ReadinessSummarySnapshot {
+    ready_count, warning_count, blocked_count,
+});
 
-pub(crate) fn map_scheduled_automation_run_snapshot(
-    run: ProtoScheduledAutomationRunSnapshot,
-) -> ScheduledAutomationRunSnapshot {
-    ScheduledAutomationRunSnapshot {
-        scheduled_automation_run_id: run.scheduled_automation_run_id,
-        workspace_id: run.workspace_id,
-        goal_id: run.goal_id,
-        follow_up_task_id: run.follow_up_task_id,
-        watch_trigger_id: run.watch_trigger_id,
-        origin_schedule_intent_id: run.origin_schedule_intent_id,
-        trigger_run_count: run.trigger_run_count,
-        kind: run.kind,
-        state: run.state,
-        dedupe_key: run.dedupe_key,
-        action_summary: run.action_summary,
-        autonomy_level: run.autonomy_level,
-        autonomy_decision_kind: run.autonomy_decision_kind,
-        scheduler_gate_policy: run.scheduler_gate_policy,
-        scheduler_gate_reason: run.scheduler_gate_reason,
-        prompt_guard_verdict: run.prompt_guard_verdict,
-        approval_request_id: run.approval_request_id,
-        delivery_attempt_id: run.delivery_attempt_id,
-        tool_call_id: run.tool_call_id,
-        draft_task_id: run.draft_task_id,
-        audit_event_id: run.audit_event_id,
-        blocked_reason: run.blocked_reason,
-        degraded_reason: run.degraded_reason,
-        graph_evidence_pointer: run.graph_evidence_pointer,
-        created_at: run.created_at,
-        updated_at: run.updated_at,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_scheduled_automation_run_snapshot(run: ProtoScheduledAutomationRunSnapshot) -> ScheduledAutomationRunSnapshot {
+    scheduled_automation_run_id, workspace_id, goal_id, follow_up_task_id, watch_trigger_id,
+    origin_schedule_intent_id, trigger_run_count, kind, state, dedupe_key, action_summary,
+    autonomy_level, autonomy_decision_kind, scheduler_gate_policy, scheduler_gate_reason,
+    prompt_guard_verdict, approval_request_id, delivery_attempt_id, tool_call_id,
+    draft_task_id, audit_event_id, blocked_reason, degraded_reason, graph_evidence_pointer,
+    created_at, updated_at,
+});
 
-pub(crate) fn map_autonomy_level_snapshot(
-    level: ProtoAutonomyLevelSnapshot,
-) -> AutonomyLevelSnapshot {
-    AutonomyLevelSnapshot {
-        workspace_id: level.workspace_id,
-        level: level.level,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_autonomy_level_snapshot(level: ProtoAutonomyLevelSnapshot) -> AutonomyLevelSnapshot {
+    workspace_id, level,
+});
 
-pub(crate) fn map_delegation_scope_snapshot(
-    scope: ProtoDelegationScopeSnapshot,
-) -> DelegationScopeSnapshot {
-    DelegationScopeSnapshot {
-        delegation_scope_id: scope.delegation_scope_id,
-        workspace_id: scope.workspace_id,
-        goal_id: scope.goal_id,
-        autonomy_level: scope.autonomy_level,
-        allowed_actions: scope.allowed_actions,
-        allowed_tools: scope.allowed_tools,
-        allowed_channels: scope.allowed_channels,
-        state: scope.state,
-        grant_reason: scope.grant_reason,
-        revoke_reason: scope.revoke_reason,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_delegation_scope_snapshot(scope: ProtoDelegationScopeSnapshot) -> DelegationScopeSnapshot {
+    delegation_scope_id, workspace_id, goal_id, autonomy_level, allowed_actions, allowed_tools,
+    allowed_channels, state, grant_reason, revoke_reason,
+});
 
-pub(crate) fn map_autonomy_decision_snapshot(
-    decision: ProtoAutonomyDecisionSnapshot,
-) -> AutonomyDecisionSnapshot {
-    AutonomyDecisionSnapshot {
-        decision_kind: decision.decision_kind,
-        action_kind: decision.action_kind,
-        reason: decision.reason,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_autonomy_decision_snapshot(decision: ProtoAutonomyDecisionSnapshot) -> AutonomyDecisionSnapshot {
+    decision_kind, action_kind, reason,
+});
 
-pub(crate) fn map_autonomy_audit_event_snapshot(
-    event: ProtoAutonomyAuditEventSnapshot,
-) -> AutonomyAuditEventSnapshot {
-    AutonomyAuditEventSnapshot {
-        autonomy_audit_event_id: event.autonomy_audit_event_id,
-        workspace_id: event.workspace_id,
-        event_kind: event.event_kind,
-        delegation_scope_id: event.delegation_scope_id,
-        decision_kind: event.decision_kind,
-        action_kind: event.action_kind,
-        reason: event.reason,
-        evidence: event.evidence,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_autonomy_audit_event_snapshot(event: ProtoAutonomyAuditEventSnapshot) -> AutonomyAuditEventSnapshot {
+    autonomy_audit_event_id, workspace_id, event_kind, delegation_scope_id, decision_kind,
+    action_kind, reason, evidence,
+});
 
-pub(crate) fn map_remembered_approval_snapshot(
-    decision: ProtoRememberedApprovalDecisionSnapshot,
-) -> RememberedApprovalDecisionSnapshot {
-    RememberedApprovalDecisionSnapshot {
-        remembered_approval_id: decision.remembered_approval_id,
-        profile_id: decision.profile_id,
-        pattern_key: decision.pattern_key,
-        decision: decision.decision,
-        note: decision.note,
-        created_at: decision.created_at,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_remembered_approval_snapshot(decision: ProtoRememberedApprovalDecisionSnapshot) -> RememberedApprovalDecisionSnapshot {
+    remembered_approval_id, profile_id, pattern_key, decision, note, created_at,
+});
 
 pub(crate) fn map_profile_fact_snapshot(fact: ProtoProfileFactSnapshot) -> ProfileFactSnapshot {
     ProfileFactSnapshot {
@@ -2350,14 +1766,9 @@ pub(crate) fn map_learning_intent_snapshot(
     }
 }
 
-pub(crate) fn map_learning_intent_source_snapshot(
-    source: ProtoLearningIntentSourceSnapshot,
-) -> LearningIntentSourceSnapshot {
-    LearningIntentSourceSnapshot {
-        source_kind: source.source_kind,
-        source_id: source.source_id,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_learning_intent_source_snapshot(source: ProtoLearningIntentSourceSnapshot) -> LearningIntentSourceSnapshot {
+    source_kind, source_id,
+});
 
 pub(crate) fn map_learning_intent_route_result_snapshot(
     route: ProtoLearningIntentRouteResultSnapshot,
@@ -2445,29 +1856,13 @@ pub(crate) fn map_skill_package_summary_snapshot(
     }
 }
 
-pub(crate) fn map_skill_package_linked_file_snapshot(
-    file: ProtoSkillPackageLinkedFile,
-) -> SkillPackageLinkedFileSnapshot {
-    SkillPackageLinkedFileSnapshot {
-        relative_path: file.relative_path,
-        kind: file.kind,
-        size_bytes: file.size_bytes,
-        scan_state: file.scan_state,
-        reasons: file.reasons,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_skill_package_linked_file_snapshot(file: ProtoSkillPackageLinkedFile) -> SkillPackageLinkedFileSnapshot {
+    relative_path, kind, size_bytes, scan_state, reasons,
+});
 
-pub(crate) fn map_skill_authoring_diagnostic_issue_snapshot(
-    issue: ProtoSkillAuthoringDiagnosticIssue,
-) -> SkillAuthoringDiagnosticIssueSnapshot {
-    SkillAuthoringDiagnosticIssueSnapshot {
-        severity: issue.severity,
-        reason_code: issue.reason_code,
-        source: issue.source,
-        message: issue.message,
-        next_action: issue.next_action,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_skill_authoring_diagnostic_issue_snapshot(issue: ProtoSkillAuthoringDiagnosticIssue) -> SkillAuthoringDiagnosticIssueSnapshot {
+    severity, reason_code, source, message, next_action,
+});
 
 pub(crate) fn map_skill_authoring_diagnostics_snapshot(
     diagnostics: ProtoSkillAuthoringDiagnostics,
@@ -2522,67 +1917,27 @@ pub(crate) fn map_skill_package_inspect_snapshot(
     }
 }
 
-pub(crate) fn map_skill_package_file_view_snapshot(
-    view: ProtoViewSkillPackageFileReply,
-) -> SkillPackageFileViewSnapshot {
-    SkillPackageFileViewSnapshot {
-        skill_name: view.skill_name,
-        relative_path: view.relative_path,
-        content: view.content,
-        size_bytes: view.size_bytes,
-        truncated: view.truncated,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_skill_package_file_view_snapshot(view: ProtoViewSkillPackageFileReply) -> SkillPackageFileViewSnapshot {
+    skill_name, relative_path, content, size_bytes, truncated,
+});
 
-pub(crate) fn map_skill_package_state_snapshot(
-    state: ProtoSetSkillPackageStateReply,
-) -> SkillPackageStateSnapshot {
-    SkillPackageStateSnapshot {
-        skill_name: state.skill_name,
-        runtime_state: state.runtime_state,
-        disabled_reason: state.disabled_reason,
-        updated_at: state.updated_at,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_skill_package_state_snapshot(state: ProtoSetSkillPackageStateReply) -> SkillPackageStateSnapshot {
+    skill_name, runtime_state, disabled_reason, updated_at,
+});
 
-pub(crate) fn map_skill_package_explanation_snapshot(
-    explanation: ProtoExplainSkillPackageReply,
-) -> SkillPackageExplanationSnapshot {
-    SkillPackageExplanationSnapshot {
-        skill_name: explanation.skill_name,
-        runtime_state: explanation.runtime_state,
-        attach_decision: explanation.attach_decision,
-        reason_code: explanation.reason_code,
-        reason: explanation.reason,
-        scan_verdict: explanation.scan_verdict,
-        disabled_reason: explanation.disabled_reason,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_skill_package_explanation_snapshot(explanation: ProtoExplainSkillPackageReply) -> SkillPackageExplanationSnapshot {
+    skill_name, runtime_state, attach_decision, reason_code, reason, scan_verdict,
+    disabled_reason,
+});
 
-pub(crate) fn map_profile_explanation_snapshot(
-    reply: ProtoExplainProfileFactReply,
-) -> ProfileExplanationSnapshot {
-    ProfileExplanationSnapshot {
-        profile_fact_id: reply.profile_fact_id,
-        explanation: reply.explanation,
-        source_experience_ids: reply.source_experience_ids,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_profile_explanation_snapshot(reply: ProtoExplainProfileFactReply) -> ProfileExplanationSnapshot {
+    profile_fact_id, explanation, source_experience_ids,
+});
 
-pub(crate) fn map_skill_package_export_snapshot(
-    export: ProtoSkillPackageExportSnapshot,
-) -> SkillPackageExportSnapshot {
-    SkillPackageExportSnapshot {
-        skill_registry_entry_id: export.skill_registry_entry_id,
-        skill_version_id: export.skill_version_id,
-        stable_name: export.stable_name,
-        package_dir: export.package_dir,
-        skill_md_relative_path: export.skill_md_relative_path,
-        content_hash: export.content_hash,
-        operator_note: export.operator_note,
-        overwritten: export.overwritten,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_skill_package_export_snapshot(export: ProtoSkillPackageExportSnapshot) -> SkillPackageExportSnapshot {
+    skill_registry_entry_id, skill_version_id, stable_name, package_dir,
+    skill_md_relative_path, content_hash, operator_note, overwritten,
+});
 
 fn missing_skill_catalog_field(field: &str) -> ClientError {
     ClientError::RpcFailed {
@@ -2802,19 +2157,10 @@ pub(crate) fn map_session_skill_state_snapshot(
     })
 }
 
-fn map_session_skill_pending_proposal_snapshot(
-    proposal: zen_agent_proto::control::SessionSkillPendingProposalSnapshot,
-) -> SessionSkillPendingProposalSnapshot {
-    SessionSkillPendingProposalSnapshot {
-        proposal_id: proposal.proposal_id,
-        stable_skill_name: proposal.stable_skill_name,
-        status: SessionSkillProposalStatusSnapshot::from_wire(proposal.status),
-        content_identity_digest: proposal.content_identity_digest,
-        created_at_unix_secs: proposal.created_at_unix_secs,
-        expires_at_unix_secs: proposal.expires_at_unix_secs,
-        reason_codes: proposal.reason_codes,
-    }
-}
+lossless_struct_mapper!(fn map_session_skill_pending_proposal_snapshot(proposal: zen_agent_proto::control::SessionSkillPendingProposalSnapshot) -> SessionSkillPendingProposalSnapshot {
+    copy: [proposal_id, stable_skill_name, content_identity_digest, created_at_unix_secs, expires_at_unix_secs, reason_codes],
+    map status => SessionSkillProposalStatusSnapshot::from_wire,
+});
 
 pub(crate) fn map_session_skill_mutation_snapshot(
     snapshot: zen_agent_proto::control::SessionSkillMutationSnapshot,
@@ -2930,16 +2276,9 @@ fn map_skill_daily_action_item(
         human_summary: item.human_summary,
     })
 }
-fn map_skill_recommendation_omitted_counts(
-    counts: zen_agent_proto::control::SkillRecommendationOmittedCounts,
-) -> SkillRecommendationOmittedCountsSnapshot {
-    SkillRecommendationOmittedCountsSnapshot {
-        recommended: counts.recommended,
-        already_active: counts.already_active,
-        setup_needed: counts.setup_needed,
-        blocked: counts.blocked,
-    }
-}
+lossless_struct_mapper!(fn map_skill_recommendation_omitted_counts(counts: zen_agent_proto::control::SkillRecommendationOmittedCounts) -> SkillRecommendationOmittedCountsSnapshot {
+    recommended, already_active, setup_needed, blocked,
+});
 
 fn map_skill_catalog_scope_metadata(
     scope: zen_agent_proto::control::SkillCatalogScopeMetadata,
@@ -3088,16 +2427,9 @@ fn map_skill_catalog_effectiveness(
     })
 }
 
-fn map_skill_catalog_lifecycle(
-    lifecycle: zen_agent_proto::control::SkillCatalogLifecycleSummary,
-) -> SkillCatalogLifecycleSummarySnapshot {
-    SkillCatalogLifecycleSummarySnapshot {
-        has_registry_entry: lifecycle.has_registry_entry,
-        has_active_version: lifecycle.has_active_version,
-        rollback_available: lifecycle.rollback_available,
-        readiness_posture: lifecycle.readiness_posture,
-    }
-}
+lossless_struct_mapper!(fn map_skill_catalog_lifecycle(lifecycle: zen_agent_proto::control::SkillCatalogLifecycleSummary) -> SkillCatalogLifecycleSummarySnapshot {
+    has_registry_entry, has_active_version, rollback_available, readiness_posture,
+});
 #[cfg(test)]
 mod tests {
     fn skill_preview_snapshot_fixture() -> zen_agent_proto::control::SkillPreviewSnapshot {
@@ -3977,60 +3309,33 @@ pub(crate) fn map_skill_authoring_dry_run_snapshot(
     })
 }
 
-fn map_skill_authoring_issue_counts(
-    counts: zen_agent_proto::control::SkillAuthoringIssueCounts,
-) -> SkillAuthoringIssueCountsSnapshot {
-    SkillAuthoringIssueCountsSnapshot {
-        errors: counts.errors,
-        warnings: counts.warnings,
-        infos: counts.infos,
-    }
-}
+lossless_struct_mapper!(fn map_skill_authoring_issue_counts(counts: zen_agent_proto::control::SkillAuthoringIssueCounts) -> SkillAuthoringIssueCountsSnapshot {
+    errors, warnings, infos,
+});
 
-fn map_skill_authoring_issue_snapshot(
-    issue: zen_agent_proto::control::SkillAuthoringIssueSnapshot,
-) -> SkillAuthoringIssueSnapshot {
-    SkillAuthoringIssueSnapshot {
-        severity: SkillAuthoringSeverity::from_wire(issue.severity),
-        code: SkillAuthoringIssueCode::from_wire(issue.code),
-        source_kind: SkillAuthoringSourceKind::from_wire(issue.source_kind),
-        relative_source_path: issue.relative_source_path,
-        line: issue.line,
-        column: issue.column,
-        message: issue.message,
-        next_action: SkillAuthoringActionCode::from_wire(issue.next_action),
-    }
-}
+lossless_struct_mapper!(fn map_skill_authoring_issue_snapshot(issue: zen_agent_proto::control::SkillAuthoringIssueSnapshot) -> SkillAuthoringIssueSnapshot {
+    copy: [relative_source_path, line, column, message],
+    map severity => SkillAuthoringSeverity::from_wire,
+    map code => SkillAuthoringIssueCode::from_wire,
+    map source_kind => SkillAuthoringSourceKind::from_wire,
+    map next_action => SkillAuthoringActionCode::from_wire,
+});
 
-fn map_skill_authoring_block_summary_snapshot(
-    block: zen_agent_proto::control::SkillAuthoringBlockSummarySnapshot,
-) -> SkillAuthoringBlockSummarySnapshot {
-    SkillAuthoringBlockSummarySnapshot {
-        title: block.title,
-        estimated_bytes: block.estimated_bytes,
-        included: block.included,
-        reason: block.reason.map(SkillAuthoringReasonCode::from_wire),
-    }
-}
+lossless_struct_mapper!(fn map_skill_authoring_block_summary_snapshot(block: zen_agent_proto::control::SkillAuthoringBlockSummarySnapshot) -> SkillAuthoringBlockSummarySnapshot {
+    copy: [title, estimated_bytes, included],
+    opt reason => SkillAuthoringReasonCode::from_wire,
+});
 
-fn map_skill_authoring_requirement_snapshot(
-    requirement: zen_agent_proto::control::SkillAuthoringRequirementSnapshot,
-) -> SkillAuthoringRequirementSnapshot {
-    SkillAuthoringRequirementSnapshot {
-        kind: SkillAuthoringRequirementKind::from_wire(requirement.kind),
-        name: requirement.name,
-        available: requirement.available,
-    }
-}
+lossless_struct_mapper!(fn map_skill_authoring_requirement_snapshot(requirement: zen_agent_proto::control::SkillAuthoringRequirementSnapshot) -> SkillAuthoringRequirementSnapshot {
+    copy: [name, available],
+    map kind => SkillAuthoringRequirementKind::from_wire,
+});
 
-fn map_skill_authoring_would_require_snapshot(
-    evidence: zen_agent_proto::control::SkillAuthoringWouldRequireSnapshot,
-) -> SkillAuthoringWouldRequireSnapshot {
-    SkillAuthoringWouldRequireSnapshot {
-        kind: SkillAuthoringWouldRequireKind::from_wire(evidence.kind),
-        reason: SkillAuthoringReasonCode::from_wire(evidence.reason),
-    }
-}
+lossless_struct_mapper!(fn map_skill_authoring_would_require_snapshot(evidence: zen_agent_proto::control::SkillAuthoringWouldRequireSnapshot) -> SkillAuthoringWouldRequireSnapshot {
+    copy: [],
+    map kind => SkillAuthoringWouldRequireKind::from_wire,
+    map reason => SkillAuthoringReasonCode::from_wire,
+});
 
 pub(crate) fn map_model_reliability_snapshot(
     snapshot: zen_agent_proto::control::ModelReliabilitySnapshot,
@@ -4049,15 +3354,9 @@ pub(crate) fn map_model_reliability_snapshot(
     }
 }
 
-pub(crate) fn map_assistant_terminal_snapshot(
-    snapshot: zen_agent_proto::control::AssistantTerminalSnapshot,
-) -> AssistantTerminalSnapshot {
-    AssistantTerminalSnapshot {
-        category: snapshot.category,
-        display_message: snapshot.display_message,
-        partial_output_preserved: snapshot.partial_output_preserved,
-    }
-}
+lossless_struct_mapper!(pub(crate) fn map_assistant_terminal_snapshot(snapshot: zen_agent_proto::control::AssistantTerminalSnapshot) -> AssistantTerminalSnapshot {
+    category, display_message, partial_output_preserved,
+});
 
 #[cfg(test)]
 mod reliability_tests {

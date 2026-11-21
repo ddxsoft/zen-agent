@@ -1,6 +1,22 @@
 #[allow(unused_imports)]
 use super::*;
 
+/// Declarative mapper for Class A lossless gRPC DTO structs whose fields copy
+/// identically without semantic filtering, redaction, or size budgeting.
+macro_rules! lossless_struct_mapper {
+    (
+        $vis:vis fn $name:ident($param:ident: $src:ty) -> $dst:path {
+            $($field:ident),+ $(,)?
+        }
+    ) => {
+        $vis fn $name($param: $src) -> $dst {
+            $dst {
+                $($field: $param.$field,)+
+            }
+        }
+    };
+}
+
 pub(super) fn map_task_snapshot(task: zen_agent_app::TaskRuntimeSnapshot) -> TaskSnapshot {
     TaskSnapshot {
         task_id: task.task_id,
@@ -17,18 +33,10 @@ pub(super) fn map_task_snapshot(task: zen_agent_app::TaskRuntimeSnapshot) -> Tas
     }
 }
 
-pub(super) fn map_task_graph_child_diagnostics_snapshot(
-    child: zen_agent_app::TaskGraphChildDiagnosticsSnapshot,
-) -> TaskGraphChildDiagnosticsSnapshot {
-    TaskGraphChildDiagnosticsSnapshot {
-        task_id: child.task_id,
-        lifecycle_state: child.lifecycle_state,
-        relationship_kind: child.relationship_kind,
-        propagation_policy: child.propagation_policy,
-        operator_reason: child.operator_reason,
-        progress_state: child.progress_state,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_task_graph_child_diagnostics_snapshot(child: zen_agent_app::TaskGraphChildDiagnosticsSnapshot) -> TaskGraphChildDiagnosticsSnapshot {
+    task_id, lifecycle_state, relationship_kind, propagation_policy, operator_reason,
+    progress_state,
+});
 
 pub(super) fn map_task_graph_diagnostics_snapshot(
     graph: zen_agent_app::TaskGraphDiagnosticsSnapshot,
@@ -128,95 +136,32 @@ pub(super) fn map_session_snapshot(session: zen_agent_app::SessionRuntimeSnapsho
     }
 }
 
-pub(super) fn map_channel_identity_binding_snapshot(
-    binding: zen_agent_app::ChannelIdentityBindingSnapshot,
-) -> zen_agent_proto::control::ChannelIdentityBindingSnapshot {
-    zen_agent_proto::control::ChannelIdentityBindingSnapshot {
-        identity_binding_id: binding.identity_binding_id,
-        adapter_id: binding.adapter_id,
-        external_user_id: binding.external_user_id,
-        state: binding.state,
-        workspace_id: binding.workspace_id,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_channel_identity_binding_snapshot(binding: zen_agent_app::ChannelIdentityBindingSnapshot) -> zen_agent_proto::control::ChannelIdentityBindingSnapshot {
+    identity_binding_id, adapter_id, external_user_id, state, workspace_id,
+});
 
-pub(super) fn map_channel_thread_binding_snapshot(
-    binding: zen_agent_app::ChannelThreadBindingSnapshot,
-) -> zen_agent_proto::control::ChannelThreadBindingSnapshot {
-    zen_agent_proto::control::ChannelThreadBindingSnapshot {
-        thread_binding_id: binding.thread_binding_id,
-        adapter_id: binding.adapter_id,
-        external_thread_id: binding.external_thread_id,
-        session_id: binding.session_id,
-        state: binding.state,
-    }
-}
-pub(super) fn map_channel_pairing_snapshot(
-    snapshot: zen_agent_app::ChannelPairingSnapshot,
-) -> zen_agent_proto::control::ChannelPairingChallengeSnapshot {
-    zen_agent_proto::control::ChannelPairingChallengeSnapshot {
-        pairing_challenge_id: snapshot.pairing_challenge_id,
-        channel_trace_id: snapshot.channel_trace_id,
-        adapter_id: snapshot.adapter_id,
-        external_user_summary: snapshot.external_user_summary,
-        external_thread_summary: snapshot.external_thread_summary,
-        state: snapshot.state,
-        attempt_count: snapshot.attempt_count,
-        max_attempts: snapshot.max_attempts,
-        expires_at: snapshot.expires_at,
-        created_at: snapshot.created_at,
-        consumed_at: snapshot.consumed_at,
-        binding_decision_id: snapshot.binding_decision_id,
-        egress_event_id: snapshot.egress_event_id,
-        delivery_attempt_id: snapshot.delivery_attempt_id,
-        disposition: snapshot.disposition,
-        reason_code: snapshot.reason_code,
-        response_queue_failed: snapshot.response_queue_failed,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_channel_thread_binding_snapshot(binding: zen_agent_app::ChannelThreadBindingSnapshot) -> zen_agent_proto::control::ChannelThreadBindingSnapshot {
+    thread_binding_id, adapter_id, external_thread_id, session_id, state,
+});
+lossless_struct_mapper!(pub(super) fn map_channel_pairing_snapshot(snapshot: zen_agent_app::ChannelPairingSnapshot) -> zen_agent_proto::control::ChannelPairingChallengeSnapshot {
+    pairing_challenge_id, channel_trace_id, adapter_id, external_user_summary,
+    external_thread_summary, state, attempt_count, max_attempts, expires_at, created_at,
+    consumed_at, binding_decision_id, egress_event_id, delivery_attempt_id, disposition,
+    reason_code, response_queue_failed,
+});
 
-pub(super) fn map_channel_trace_snapshot(
-    snapshot: zen_agent_app::ChannelTraceSnapshot,
-) -> zen_agent_proto::control::ChannelTraceSnapshot {
-    zen_agent_proto::control::ChannelTraceSnapshot {
-        trace_state: snapshot.trace_state,
-        channel_trace_id: snapshot.channel_trace_id,
-        adapter_id: snapshot.adapter_id,
-        channel_kind: snapshot.channel_kind,
-        ingress_disposition: snapshot.ingress_disposition,
-        binding_decision_kind: snapshot.binding_decision_kind,
-        binding_reason_summary: snapshot.binding_reason_summary,
-        session_id_summary: snapshot.session_id_summary,
-        task_id_summary: snapshot.task_id_summary,
-        command_outcome: snapshot.command_outcome,
-        pairing_outcome: snapshot.pairing_outcome,
-        egress_event_id: snapshot.egress_event_id,
-        delivery_attempt_id: snapshot.delivery_attempt_id,
-        delivery_state: snapshot.delivery_state,
-        governance_reason_code: snapshot.governance_reason_code,
-        provider_message_id_summary: snapshot.provider_message_id_summary,
-        adapter_payload_hash: snapshot.adapter_payload_hash,
-        created_at: snapshot.created_at,
-        ingress_recorded_at: snapshot.ingress_recorded_at,
-        binding_decided_at: snapshot.binding_decided_at,
-        egress_created_at: snapshot.egress_created_at,
-        delivery_updated_at: snapshot.delivery_updated_at,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_channel_trace_snapshot(snapshot: zen_agent_app::ChannelTraceSnapshot) -> zen_agent_proto::control::ChannelTraceSnapshot {
+    trace_state, channel_trace_id, adapter_id, channel_kind, ingress_disposition,
+    binding_decision_kind, binding_reason_summary, session_id_summary, task_id_summary,
+    command_outcome, pairing_outcome, egress_event_id, delivery_attempt_id, delivery_state,
+    governance_reason_code, provider_message_id_summary, adapter_payload_hash, created_at,
+    ingress_recorded_at, binding_decided_at, egress_created_at, delivery_updated_at,
+});
 
-pub(super) fn map_channel_trace_list_item_snapshot(
-    snapshot: zen_agent_app::ChannelTraceListItemSnapshot,
-) -> zen_agent_proto::control::ChannelTraceListItemSnapshot {
-    zen_agent_proto::control::ChannelTraceListItemSnapshot {
-        channel_trace_id: snapshot.channel_trace_id,
-        adapter_id: snapshot.adapter_id,
-        channel_kind: snapshot.channel_kind,
-        ingress_disposition: snapshot.ingress_disposition,
-        delivery_state: snapshot.delivery_state,
-        created_at: snapshot.created_at,
-        updated_at: snapshot.updated_at,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_channel_trace_list_item_snapshot(snapshot: zen_agent_app::ChannelTraceListItemSnapshot) -> zen_agent_proto::control::ChannelTraceListItemSnapshot {
+    channel_trace_id, adapter_id, channel_kind, ingress_disposition, delivery_state,
+    created_at, updated_at,
+});
 pub(super) fn map_channel_snapshot(channel: zen_agent_app::ChannelSnapshot) -> ProtoChannelSnapshot {
     ProtoChannelSnapshot {
         adapter_id: channel.adapter_id,
@@ -290,56 +235,21 @@ pub(super) fn map_channel_prompt_evidence_snapshot(
     }
 }
 
-pub(super) fn map_draft_follow_up_resume_snapshot(
-    snapshot: zen_agent_app::DraftFollowUpResumeSnapshot,
-) -> DraftFollowUpResumeSnapshot {
-    DraftFollowUpResumeSnapshot {
-        follow_up_task_id: snapshot.follow_up_task_id,
-        goal_id: snapshot.goal_id,
-        source_session_id: snapshot.source_session_id,
-        draft_task_id: snapshot.draft_task_id,
-        status: snapshot.status,
-        autonomy_decision_kind: snapshot.autonomy_decision_kind,
-        blocked_reason: snapshot.blocked_reason,
-        delegation_scope_id: snapshot.delegation_scope_id,
-        channel_adapter_id: snapshot.channel_adapter_id,
-        external_thread_id: snapshot.external_thread_id,
-        source_channel_message_id: snapshot.source_channel_message_id,
-        trigger_evidence: snapshot.trigger_evidence,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_draft_follow_up_resume_snapshot(snapshot: zen_agent_app::DraftFollowUpResumeSnapshot) -> DraftFollowUpResumeSnapshot {
+    follow_up_task_id, goal_id, source_session_id, draft_task_id, status,
+    autonomy_decision_kind, blocked_reason, delegation_scope_id, channel_adapter_id,
+    external_thread_id, source_channel_message_id, trigger_evidence,
+});
 
-pub(super) fn map_stewardship_goal_snapshot(
-    goal: zen_agent_app::StewardshipGoalSnapshot,
-) -> ProtoStewardshipGoalSnapshot {
-    ProtoStewardshipGoalSnapshot {
-        goal_id: goal.goal_id,
-        workspace_id: goal.workspace_id,
-        title: goal.title,
-        success_criteria: goal.success_criteria,
-        stewardship_scope: goal.stewardship_scope,
-        state: goal.state,
-        close_reason: goal.close_reason,
-        created_at: goal.created_at,
-        updated_at: goal.updated_at,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_stewardship_goal_snapshot(goal: zen_agent_app::StewardshipGoalSnapshot) -> ProtoStewardshipGoalSnapshot {
+    goal_id, workspace_id, title, success_criteria, stewardship_scope, state, close_reason,
+    created_at, updated_at,
+});
 
-pub(super) fn map_follow_up_snapshot(
-    follow_up: zen_agent_app::FollowUpTaskSnapshot,
-) -> ProtoFollowUpTaskSnapshot {
-    ProtoFollowUpTaskSnapshot {
-        follow_up_task_id: follow_up.follow_up_task_id,
-        goal_id: follow_up.goal_id,
-        session_id: follow_up.session_id,
-        action_summary: follow_up.action_summary,
-        state: follow_up.state,
-        ready_reason: follow_up.ready_reason,
-        cancel_reason: follow_up.cancel_reason,
-        created_at: follow_up.created_at,
-        updated_at: follow_up.updated_at,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_follow_up_snapshot(follow_up: zen_agent_app::FollowUpTaskSnapshot) -> ProtoFollowUpTaskSnapshot {
+    follow_up_task_id, goal_id, session_id, action_summary, state, ready_reason, cancel_reason,
+    created_at, updated_at,
+});
 
 pub(super) fn map_watch_trigger_snapshot(
     trigger: zen_agent_app::WatchTriggerSnapshot,
@@ -372,35 +282,12 @@ pub(super) fn map_watch_trigger_snapshot(
     }
 }
 
-pub(super) fn map_schedule_intent_snapshot(
-    intent: zen_agent_app::ScheduleIntentSnapshot,
-) -> ProtoScheduleIntentSnapshot {
-    ProtoScheduleIntentSnapshot {
-        schedule_intent_id: intent.schedule_intent_id,
-        workspace_id: intent.workspace_id,
-        goal_id: intent.goal_id,
-        goal_proposal: intent.goal_proposal,
-        action_summary: intent.action_summary,
-        recurrence_kind: intent.recurrence_kind,
-        recurrence_summary: intent.recurrence_summary,
-        timezone: intent.timezone,
-        next_due_at: intent.next_due_at,
-        target_action: intent.target_action,
-        target_channel_id: intent.target_channel_id,
-        allowed_tools: intent.allowed_tools,
-        required_autonomy_level: intent.required_autonomy_level,
-        source_text: intent.source_text,
-        prompt_guard_verdict: intent.prompt_guard_verdict,
-        state: intent.state,
-        review_state: intent.review_state,
-        review_note: intent.review_note,
-        blocked_reason: intent.blocked_reason,
-        cancel_reason: intent.cancel_reason,
-        watch_trigger_created: intent.watch_trigger_created,
-        created_at: intent.created_at,
-        updated_at: intent.updated_at,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_schedule_intent_snapshot(intent: zen_agent_app::ScheduleIntentSnapshot) -> ProtoScheduleIntentSnapshot {
+    schedule_intent_id, workspace_id, goal_id, goal_proposal, action_summary, recurrence_kind,
+    recurrence_summary, timezone, next_due_at, target_action, target_channel_id, allowed_tools,
+    required_autonomy_level, source_text, prompt_guard_verdict, state, review_state,
+    review_note, blocked_reason, cancel_reason, watch_trigger_created, created_at, updated_at,
+});
 
 pub(super) fn map_schedule_run_preview_snapshot(
     preview: zen_agent_app::ScheduleRunPreviewSnapshot,
@@ -429,51 +316,18 @@ pub(super) fn map_schedule_run_preview_snapshot(
     }
 }
 
-pub(super) fn map_scheduled_automation_run_snapshot(
-    run: zen_agent_app::ScheduledAutomationRunSnapshot,
-) -> ProtoScheduledAutomationRunSnapshot {
-    ProtoScheduledAutomationRunSnapshot {
-        scheduled_automation_run_id: run.scheduled_automation_run_id,
-        workspace_id: run.workspace_id,
-        goal_id: run.goal_id,
-        follow_up_task_id: run.follow_up_task_id,
-        watch_trigger_id: run.watch_trigger_id,
-        origin_schedule_intent_id: run.origin_schedule_intent_id,
-        trigger_run_count: run.trigger_run_count,
-        kind: run.kind,
-        state: run.state,
-        dedupe_key: run.dedupe_key,
-        action_summary: run.action_summary,
-        autonomy_level: run.autonomy_level,
-        autonomy_decision_kind: run.autonomy_decision_kind,
-        scheduler_gate_policy: run.scheduler_gate_policy,
-        scheduler_gate_reason: run.scheduler_gate_reason,
-        prompt_guard_verdict: run.prompt_guard_verdict,
-        approval_request_id: run.approval_request_id,
-        delivery_attempt_id: run.delivery_attempt_id,
-        tool_call_id: run.tool_call_id,
-        draft_task_id: run.draft_task_id,
-        audit_event_id: run.audit_event_id,
-        blocked_reason: run.blocked_reason,
-        degraded_reason: run.degraded_reason,
-        created_at: run.created_at,
-        updated_at: run.updated_at,
-        graph_evidence_pointer: run.graph_evidence_pointer,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_scheduled_automation_run_snapshot(run: zen_agent_app::ScheduledAutomationRunSnapshot) -> ProtoScheduledAutomationRunSnapshot {
+    scheduled_automation_run_id, workspace_id, goal_id, follow_up_task_id, watch_trigger_id,
+    origin_schedule_intent_id, trigger_run_count, kind, state, dedupe_key, action_summary,
+    autonomy_level, autonomy_decision_kind, scheduler_gate_policy, scheduler_gate_reason,
+    prompt_guard_verdict, approval_request_id, delivery_attempt_id, tool_call_id,
+    draft_task_id, audit_event_id, blocked_reason, degraded_reason, created_at, updated_at,
+    graph_evidence_pointer,
+});
 
-pub(super) fn map_goal_memory_link_snapshot(
-    link: zen_agent_app::GoalMemoryLinkSnapshot,
-) -> ProtoGoalMemoryLinkSnapshot {
-    ProtoGoalMemoryLinkSnapshot {
-        goal_memory_link_id: link.goal_memory_link_id,
-        goal_id: link.goal_id,
-        kind: link.kind,
-        source_id: link.source_id,
-        source_description: link.source_description,
-        created_at: link.created_at,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_goal_memory_link_snapshot(link: zen_agent_app::GoalMemoryLinkSnapshot) -> ProtoGoalMemoryLinkSnapshot {
+    goal_memory_link_id, goal_id, kind, source_id, source_description, created_at,
+});
 
 pub(super) fn map_aggregated_diagnostics_snapshot(
     snapshot: zen_agent_app::AggregatedDiagnosticsSnapshot,
@@ -767,29 +621,13 @@ pub(super) fn map_readiness_snapshot(snapshot: zen_agent_app::ReadinessSnapshot)
     }
 }
 
-pub(super) fn map_readiness_check_snapshot(
-    check: zen_agent_app::ReadinessCheckSnapshot,
-) -> ProtoReadinessCheckSnapshot {
-    ProtoReadinessCheckSnapshot {
-        check_id: check.check_id,
-        category: check.category,
-        state: check.state,
-        reason_code: check.reason_code,
-        message: check.message,
-        evidence_json: check.evidence_json,
-        next_action: check.next_action,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_readiness_check_snapshot(check: zen_agent_app::ReadinessCheckSnapshot) -> ProtoReadinessCheckSnapshot {
+    check_id, category, state, reason_code, message, evidence_json, next_action,
+});
 
-pub(super) fn map_readiness_summary_snapshot(
-    summary: zen_agent_app::ReadinessSummarySnapshot,
-) -> ProtoReadinessSummarySnapshot {
-    ProtoReadinessSummarySnapshot {
-        ready_count: summary.ready_count,
-        warning_count: summary.warning_count,
-        blocked_count: summary.blocked_count,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_readiness_summary_snapshot(summary: zen_agent_app::ReadinessSummarySnapshot) -> ProtoReadinessSummarySnapshot {
+    ready_count, warning_count, blocked_count,
+});
 
 pub(super) fn mcp_trust_invalid(reason_code: &'static str) -> tonic::Status {
     tonic::Status::invalid_argument(reason_code)
@@ -815,56 +653,23 @@ pub(super) fn map_external_source_trust_policy_snapshot(
     }
 }
 
-pub(super) fn map_autonomy_level_snapshot(
-    level: zen_agent_app::AutonomyLevelSnapshot,
-) -> ProtoAutonomyLevelSnapshot {
-    ProtoAutonomyLevelSnapshot {
-        workspace_id: level.workspace_id,
-        level: level.level,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_autonomy_level_snapshot(level: zen_agent_app::AutonomyLevelSnapshot) -> ProtoAutonomyLevelSnapshot {
+    workspace_id, level,
+});
 
-pub(super) fn map_delegation_scope_snapshot(
-    scope: zen_agent_app::DelegationScopeSnapshot,
-) -> ProtoDelegationScopeSnapshot {
-    ProtoDelegationScopeSnapshot {
-        delegation_scope_id: scope.delegation_scope_id,
-        workspace_id: scope.workspace_id,
-        goal_id: scope.goal_id,
-        autonomy_level: scope.autonomy_level,
-        allowed_actions: scope.allowed_actions,
-        allowed_tools: scope.allowed_tools,
-        allowed_channels: scope.allowed_channels,
-        state: scope.state,
-        grant_reason: scope.grant_reason,
-        revoke_reason: scope.revoke_reason,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_delegation_scope_snapshot(scope: zen_agent_app::DelegationScopeSnapshot) -> ProtoDelegationScopeSnapshot {
+    delegation_scope_id, workspace_id, goal_id, autonomy_level, allowed_actions, allowed_tools,
+    allowed_channels, state, grant_reason, revoke_reason,
+});
 
-pub(super) fn map_autonomy_decision_snapshot(
-    decision: zen_agent_app::AutonomyDecisionSnapshot,
-) -> ProtoAutonomyDecisionSnapshot {
-    ProtoAutonomyDecisionSnapshot {
-        decision_kind: decision.decision_kind,
-        action_kind: decision.action_kind,
-        reason: decision.reason,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_autonomy_decision_snapshot(decision: zen_agent_app::AutonomyDecisionSnapshot) -> ProtoAutonomyDecisionSnapshot {
+    decision_kind, action_kind, reason,
+});
 
-pub(super) fn map_autonomy_audit_event_snapshot(
-    event: zen_agent_app::AutonomyAuditEventSnapshot,
-) -> ProtoAutonomyAuditEventSnapshot {
-    ProtoAutonomyAuditEventSnapshot {
-        autonomy_audit_event_id: event.autonomy_audit_event_id,
-        event_kind: event.event_kind,
-        decision_kind: event.decision_kind,
-        action_kind: event.action_kind,
-        reason: event.reason,
-        evidence: event.evidence,
-        workspace_id: event.workspace_id,
-        delegation_scope_id: event.delegation_scope_id,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_autonomy_audit_event_snapshot(event: zen_agent_app::AutonomyAuditEventSnapshot) -> ProtoAutonomyAuditEventSnapshot {
+    autonomy_audit_event_id, event_kind, decision_kind, action_kind, reason, evidence,
+    workspace_id, delegation_scope_id,
+});
 
 pub fn map_context_control_evidence_v2(
     evidence: &zen_agent_domain::ContextControlEvidenceWireV2,
@@ -1154,28 +959,13 @@ pub(super) fn map_context_reason_values(
         .collect()
 }
 
-pub(super) fn map_budget_usage_snapshot(budget: zen_agent_app::BudgetUsageAppSnapshot) -> BudgetUsageSnapshot {
-    BudgetUsageSnapshot {
-        session_id: budget.session_id,
-        consumed_tool_units: budget.consumed_tool_units,
-        max_tool_units: budget.max_tool_units,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_budget_usage_snapshot(budget: zen_agent_app::BudgetUsageAppSnapshot) -> BudgetUsageSnapshot {
+    session_id, consumed_tool_units, max_tool_units,
+});
 
-pub(super) fn map_memory_recall_citation_snapshot(
-    citation: MemoryRecallCitationPayload,
-) -> MemoryRecallCitationSnapshot {
-    MemoryRecallCitationSnapshot {
-        memory_id: citation.memory_id,
-        scope: citation.scope,
-        score: citation.score,
-        reason: citation.reason,
-        matched_terms: citation.matched_terms,
-        title: citation.title,
-        updated_at: citation.updated_at,
-        degraded_reason: citation.degraded_reason,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_memory_recall_citation_snapshot(citation: MemoryRecallCitationPayload) -> MemoryRecallCitationSnapshot {
+    memory_id, scope, score, reason, matched_terms, title, updated_at, degraded_reason,
+});
 
 pub(super) fn map_memory_importance_snapshot(record: MemoryImportanceRecord) -> ProtoMemoryImportanceSnapshot {
     ProtoMemoryImportanceSnapshot {
@@ -1401,20 +1191,10 @@ pub(super) fn map_skill_version_snapshot(
     }
 }
 
-pub(super) fn map_skill_package_export_snapshot(
-    export: zen_agent_app::SkillPackageExportSnapshot,
-) -> ProtoSkillPackageExportSnapshot {
-    ProtoSkillPackageExportSnapshot {
-        skill_registry_entry_id: export.skill_registry_entry_id,
-        skill_version_id: export.skill_version_id,
-        stable_name: export.stable_name,
-        package_dir: export.package_dir,
-        skill_md_relative_path: export.skill_md_relative_path,
-        content_hash: export.content_hash,
-        operator_note: export.operator_note,
-        overwritten: export.overwritten,
-    }
-}
+lossless_struct_mapper!(pub(super) fn map_skill_package_export_snapshot(export: zen_agent_app::SkillPackageExportSnapshot) -> ProtoSkillPackageExportSnapshot {
+    skill_registry_entry_id, skill_version_id, stable_name, package_dir,
+    skill_md_relative_path, content_hash, operator_note, overwritten,
+});
 
 pub(super) fn map_approval_snapshot(
     approval: zen_agent_app::ApprovalRequestSnapshot,
