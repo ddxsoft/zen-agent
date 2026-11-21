@@ -47,6 +47,7 @@ mod mcp_operator_store;
 mod mcp_registry_store;
 mod mcp_tool_grant_store;
 mod memory_fts_v2;
+pub use memory_fts_v2::FtsReadinessCounters;
 mod memory_migration;
 mod memory_store;
 mod policy_tool_approval_store;
@@ -105,6 +106,7 @@ pub struct SqliteRuntimeStateStore {
     pub(crate) pool: sqlx::SqlitePool,
     pub(crate) fts_recall_enabled: bool,
     pub(crate) frontier_fault: Arc<AtomicU8>,
+    pub(crate) fts_readiness: Arc<memory_fts_v2::FtsReadinessCache>,
 }
 
 impl SqliteRuntimeStateStore {
@@ -124,6 +126,7 @@ impl SqliteRuntimeStateStore {
             pool: authority.pool.clone(),
             fts_recall_enabled: true,
             frontier_fault: Arc::new(AtomicU8::new(0)),
+            fts_readiness: Arc::new(memory_fts_v2::FtsReadinessCache::default()),
         };
         store.ensure_memory_fts_backfill_scheduled().await?;
         team_audit::recover_unfinished(&store.pool).await?;
@@ -137,6 +140,7 @@ impl SqliteRuntimeStateStore {
             pool: authority.pool.clone(),
             fts_recall_enabled: true,
             frontier_fault: Arc::new(AtomicU8::new(0)),
+            fts_readiness: Arc::new(memory_fts_v2::FtsReadinessCache::default()),
         };
         store.ensure_memory_fts_backfill_scheduled().await?;
         Ok(store)
@@ -195,6 +199,7 @@ impl SqliteRuntimeStateStore {
             pool,
             fts_recall_enabled,
             frontier_fault: Arc::new(AtomicU8::new(0)),
+            fts_readiness: Arc::new(memory_fts_v2::FtsReadinessCache::default()),
         };
         store.ensure_memory_fts_backfill_scheduled().await?;
         Ok(store)
@@ -202,6 +207,14 @@ impl SqliteRuntimeStateStore {
 
     pub fn is_fts_recall_enabled_for_test(&self) -> bool {
         self.fts_recall_enabled
+    }
+
+    pub fn fts_readiness_counters(&self) -> FtsReadinessCounters {
+        self.fts_readiness.counters()
+    }
+
+    pub fn reset_fts_readiness_counters(&self) {
+        self.fts_readiness.reset_counters();
     }
 
     /// SQLite `busy_timeout` in milliseconds for the current connection settings.
@@ -221,26 +234,12 @@ impl SqliteRuntimeStateStore {
     }
 
     pub(crate) async fn memory_fts_is_ready(&self) -> Result<bool> {
-        let metadata = sqlx::query(
-            "SELECT schema_version, covered_memory_count FROM memory_fts_metadata WHERE singleton = 1",
-        )
-        .fetch_optional(&self.pool)
-        .await?;
-        let Some(metadata) = metadata else {
-            return Ok(false);
-        };
-        let total = sqlx::query("SELECT COUNT(*) AS count FROM memories")
-            .fetch_one(&self.pool)
-            .await?
-            .get::<i64, _>("count");
-        let indexed = sqlx::query("SELECT COUNT(*) AS count, COUNT(DISTINCT f.memory_id) AS distinct_count, COALESCE(SUM(m.memory_id IS NULL), 0) AS orphan_count FROM memory_fts f LEFT JOIN memories m ON m.memory_id = f.memory_id")
-            .fetch_one(&self.pool)
-            .await?
-            ;
-        Ok(metadata.get::<i64, _>("schema_version") == 1
-            && metadata.get::<i64, _>("covered_memory_count") == total
-            && indexed.get::<i64, _>("count") == total
-            && indexed.get::<i64, _>("distinct_count") == total
-            && indexed.get::<i64, _>("orphan_count") == 0)
+        let mut tx = self.pool.begin().await?;
+        let (conn_stamp, data_version) = memory_fts_v2::probe_tx_generation(&mut tx).await?;
+        let ready = self
+            .resolve_v1_ready_in_tx(&mut tx, conn_stamp, data_version)
+            .await?;
+        tx.commit().await?;
+        Ok(ready)
     }
 }

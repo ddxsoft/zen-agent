@@ -1,0 +1,39 @@
+# M3-T2 证据：记忆查询与 FTS 兼容优化及学习路由契约收尾
+
+- 日期：2026-11-22
+- 基线提交：`04fbe709`（M3-T1 出口）
+- 关联工作包：`M3-T2.1`（可信代际轻量 FTS 就绪检查与外部写入失效）、`M3-T2.2`（`PromptContextService` 工具规则批量读取与工作记忆查询下推）、`M3-T2.3`（学习工作流启发式与 `DeferredReview` 路由契约核对）
+
+## 1. M3-T2.1：可信代际轻量 FTS 就绪检查与外部写入失效
+
+### 1.1 原型验证结论（先于优化启用）
+
+在 `crates/zen-agent-adapters/tests/v0223_lexical_adapters.rs` 中新增并执行 `fts_external_invalidation_prototype_covers_data_version_pool_swap_interleaving_reopen_and_rollback`，实测验证了以下 SQLite WAL 约束：
+1. **物理连接标识不跨连接比较**：每个新打开或连接池替换后的物理 SQLite 连接 `PRAGMA temp.user_version` 恒为 `0`，首次提交后打上进程单调非零戳（`NEXT_CONN_STAMP`）；不同连接或换连接后绝不复用旧连接的 `data_version`。
+2. **快照一致性**：在单个 SQLite 事务内，先执行 O(1) `SELECT 1 FROM sqlite_master LIMIT 1` 固定主库 WAL read-mark，再读取 `PRAGMA temp.user_version` 与 `PRAGMA data_version`，并在同一事务内执行后续 FTS `MATCH` 查询。外部连接在读事务持有快照期间提交修改时，当前事务仍看到一致的提交前快照，而下一次事务立即观测到 `PRAGMA data_version` 递增并失效缓存。
+3. **只读事务提交约束（实测捕获的真实缺陷）**：首次运行 GREEN 测试发现若读事务仅 drop 而不 `commit()`，`sqlx` 回滚会把 `PRAGMA temp.user_version = <stamp>` 一并回滚为 `0`（导致 `stable20` 退化为 20 次全表扫描）；在读事务显式 `tx.commit().await?` 后，连接戳持久生效且零回滚开销。
+4. **回滚不发布就绪态**：`backfill_memory_fts` 仅在 `tx.commit().await?` 成功后发布 `(conn_stamp, data_version, v2_ready, v1_ready)`；受控写入路径在未验证或外部失效时自动回退至精确 `SELECT COUNT(*) FROM memory_fts`。
+5. **外部污染反例全覆盖**（`external_fts_corruption_with_unchanged_metadata_triggers_invalidation_and_safe_fallback`）：独立连接在保持 `memory_fts_v2_metadata` / `memory_fts_metadata` 完全不变的前提下，分别删除索引行、插入孤儿行、以及制造“总行数相等但含重复行且缺失合法 `memory_id`”的污染（覆盖 v2 与 v1 及重开连接场景），下一次召回前均立即触发 `external_invalidations`、执行冷路径完整校验并安全降级，不漏掉原本可召回的记忆，经 `backfill_memory_fts` 修复后恢复 v2 就绪。
+
+### 1.2 1k / 10k 数据集前后对照实测表
+
+| 数据集规模 | 场景 | 阶段 | `full_v2_scans` | `fast_v2_hits` | `sync_count_scans` | `sync_delta_updates` | `external_invalidations` | p50 延迟 (ms) | p95 延迟 (ms) |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `n = 1,000` | 20 次稳定词法召回 (`load_fts_recall_channel`) | BEFORE (RED) | 20 | 0 | 0 | 0 | 0 | 1.912 | 2.214 |
+| `n = 1,000` | 20 次稳定词法召回 (`load_fts_recall_channel`) | AFTER (GREEN) | **0** | **20** | 0 | 0 | 0 | **0.438** | **0.463** |
+| `n = 1,000` | 5 次受控写入 + 召回 (`create_memory` + recall) | BEFORE (RED) | 5 | 0 | 5 | 0 | 0 | 3.584 | 4.229 |
+| `n = 1,000` | 5 次受控写入 + 召回 (`create_memory` + recall) | AFTER (GREEN) | **0** | **5** | **0** | **5** | 0 | **1.674** | **2.695** |
+| `n = 1,000` | 外部连接插入 FTS 孤儿行后首次召回（冷路径） | AFTER (GREEN) | 1 | 0 | 0 | 0 | **1** | 3.983（单次） | 3.983（单次） |
+| `n = 10,000` | 20 次稳定词法召回 (`load_fts_recall_channel`) | AFTER (GREEN) | **0** | **20** | 0 | 0 | 0 | **0.407** | **0.527** |
+| `n = 10,000` | 5 次受控写入 + 召回 (`create_memory` + recall) | AFTER (GREEN) | **0** | **5** | **0** | **5** | 0 | **7.874** | **8.285** |
+| `n = 10,000` | 外部连接插入 FTS 孤儿行后首次召回（冷路径全表校验） | AFTER (GREEN) | 1 | 0 | 0 | 0 | **1** | 34.743（单次） | 34.743（单次） |
+
+> 结论：可信代际内稳定词法召回从 `O(N)` 全表 `LEFT JOIN + COUNT(DISTINCT)` 收敛为 `O(1)` 固定开销（`n=1,000` p50 `1.912ms → 0.438ms`、`n=10,000` p50 `0.407ms` 对比冷路径全表扫描 `34.743ms`），受控写入消除 `SELECT COUNT(*) FROM memory_fts`（改用 `covered_memory_count + delta`），同时外部直接污染 FTS 仍 100% 触发即时失效与完整降级校验；未改动 `main` schema（零迁移风险）。
+
+### 1.3 M3-T2.1 验证命令与结果
+
+- `cargo test --locked --offline -j1 -p zen-agent-adapters --target-dir target/v024-m1/win10-x64-rust1991/default --test v0223_lexical_adapters --test v0201_memory_migration_smoke --test sqlite_memory_runtime_smoke -- --nocapture --test-threads=1`
+  - `sqlite_memory_runtime_smoke`：**50 passed; 0 failed**
+  - `v0201_memory_migration_smoke`：**4 passed; 0 failed**
+  - `v0223_lexical_adapters`：**8 passed; 0 failed**
+  - 编译告警：`zen-agent-adapters (lib)` 仅 1 条 Windows hardlink 提示（0 代码警告）。

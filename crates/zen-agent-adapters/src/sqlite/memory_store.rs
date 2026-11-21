@@ -54,7 +54,7 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         .fetch_one(&mut *tx)
         .await?;
         anyhow::ensure!(enabled, "team.retrieval.denied");
-        insert_memory_tx_for_owner(&mut tx, &memory, owner).await?;
+        insert_memory_tx_for_owner(&mut tx, &memory, owner, Some(&self.fts_readiness)).await?;
         tx.commit().await?;
         Ok(memory)
     }
@@ -72,7 +72,7 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         memory.validate()?;
 
         let mut tx = self.pool.begin().await?;
-        insert_memory_tx(&mut tx, &memory).await?;
+        insert_memory_tx(&mut tx, &memory, Some(&self.fts_readiness)).await?;
         tx.commit().await?;
 
         Ok(memory)
@@ -111,7 +111,7 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
             .bind(memory.memory_id.0.to_string())
             .execute(&mut *tx)
             .await?;
-        sync_memory_fts_row(&mut tx, &memory).await?;
+        sync_memory_fts_row(&mut tx, &memory, Some(&self.fts_readiness)).await?;
         tx.commit().await?;
 
         Ok(memory)
@@ -146,10 +146,16 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
             batch.degraded_reason = Some(RecallChannelDegradedReason::FtsDisabled);
             return Ok(batch);
         }
-        // Readiness may wait for the same single-connection pool as the query.
-        // Keep both inside one deadline; a disabled channel performs no I/O.
+        // Readiness and FTS query run inside one read transaction so both observe
+        // the exact same WAL snapshot and share one timeout budget.
         let (v2, rows) = tokio::time::timeout(RAW_RECALL_IO_TIMEOUT, async {
-            let v2 = self.memory_lexical_revision().await.unwrap_or(1) == 2;
+            let mut tx = self.pool.begin().await?;
+            let (conn_stamp, data_version) =
+                super::memory_fts_v2::probe_tx_generation(&mut tx).await?;
+            let v2 = self
+                .resolve_v2_ready_in_tx(&mut tx, conn_stamp, data_version)
+                .await
+                .unwrap_or(false);
             let match_query = if v2 {
                 zen_agent_domain::literal_fts_query(&request.query.prompt).unwrap_or_default()
             } else {
@@ -161,7 +167,12 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
             };
             let table = if v2 { "memory_fts_v2" } else { "memory_fts" };
             let search_sql = format!("SELECT memories.memory_id, memories.title, memories.content, bm25({table}, 0.0, 4.0, 1.0) AS rank FROM {table} JOIN memories ON {table}.memory_id = memories.memory_id WHERE memories.owner_id=?8 AND {table} MATCH ?1 AND ((?4 = 1 AND memories.scope = 'USER') OR (?5 = 1 AND memories.scope = 'WORKSPACE' AND memories.workspace_id = ?2) OR (?6 = 1 AND memories.scope = 'SESSION' AND memories.workspace_id = ?2 AND memories.session_id = ?3)) ORDER BY rank ASC, memories.memory_id ASC LIMIT ?7");
-            if !v2 && !self.memory_fts_is_ready().await? {
+            if !v2
+                && !self
+                    .resolve_v1_ready_in_tx(&mut tx, conn_stamp, data_version)
+                    .await?
+            {
+                tx.commit().await?;
                 return Ok::<_, anyhow::Error>((v2, None));
             }
             let rows = sqlx::query(&search_sql)
@@ -173,8 +184,9 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
                 .bind(request.query.scopes.contains(&MemoryScope::Session))
                 .bind(request.hit_limit.saturating_add(1) as i64)
                 .bind(request.query.owner_id.0.to_string())
-                .fetch_all(&self.pool)
+                .fetch_all(&mut *tx)
                 .await?;
+            tx.commit().await?;
             Ok((v2, Some(rows)))
         })
         .await
@@ -647,10 +659,22 @@ impl SqliteRuntimeStateStore {
     }
 
     async fn any_memory_fts_is_ready(&self) -> Result<bool> {
-        if self.memory_lexical_revision().await.unwrap_or(1) == 2 {
+        let mut tx = self.pool.begin().await?;
+        let (conn_stamp, data_version) =
+            super::memory_fts_v2::probe_tx_generation(&mut tx).await?;
+        if self
+            .resolve_v2_ready_in_tx(&mut tx, conn_stamp, data_version)
+            .await
+            .unwrap_or(false)
+        {
+            tx.commit().await?;
             return Ok(true);
         }
-        self.memory_fts_is_ready().await
+        let ready = self
+            .resolve_v1_ready_in_tx(&mut tx, conn_stamp, data_version)
+            .await?;
+        tx.commit().await?;
+        Ok(ready)
     }
 
     async fn get_memory_importance_record(
@@ -680,7 +704,13 @@ impl SqliteRuntimeStateStore {
         terms: &[String],
         min_score: u32,
     ) -> Result<Vec<MemoryRecallResult>> {
-        let v2 = self.memory_lexical_revision().await.unwrap_or(1) == 2;
+        let mut tx = self.pool.begin().await?;
+        let (conn_stamp, data_version) =
+            super::memory_fts_v2::probe_tx_generation(&mut tx).await?;
+        let v2 = self
+            .resolve_v2_ready_in_tx(&mut tx, conn_stamp, data_version)
+            .await
+            .unwrap_or(false);
         let match_query = if v2 {
             zen_agent_domain::literal_fts_query(&query.prompt).unwrap_or_default()
         } else {
@@ -698,8 +728,9 @@ impl SqliteRuntimeStateStore {
             .bind(&query.workspace_id)
             .bind(query.session_id.as_ref().map(|id| id.0.to_string()))
             .bind(query.owner_id.0.to_string())
-            .fetch_all(&self.pool)
+            .fetch_all(&mut *tx)
             .await?;
+        tx.commit().await?;
         let mut results = rows
             .into_iter()
             .filter_map(|row| {
@@ -985,7 +1016,7 @@ impl MemoryFtsMaintenancePort for SqliteRuntimeStateStore {
             .map(map_memory_row)
             .collect::<Result<Vec<_>>>()?;
         for record in &records {
-            sync_memory_fts_row(&mut tx, record).await?;
+            sync_memory_fts_row(&mut tx, record, None).await?;
         }
         let v2_inserted = super::memory_fts_v2::backfill(&mut tx, limit).await?;
         let v2_ready = super::memory_fts_v2::ready_on(&mut tx).await?;
@@ -1001,7 +1032,11 @@ impl MemoryFtsMaintenancePort for SqliteRuntimeStateStore {
             .bind(covered as i64)
             .execute(&mut *tx)
             .await?;
+        let (conn_stamp, data_version) =
+            super::memory_fts_v2::probe_tx_generation(&mut tx).await?;
         tx.commit().await?;
+        self.fts_readiness
+            .publish_both(conn_stamp, data_version, v2_ready, covered == total);
         Ok(MemoryFtsBackfillStatus {
             inserted_count: (records.len() + v2_inserted) as u32,
             covered_memory_count: covered,
@@ -1014,6 +1049,7 @@ impl MemoryFtsMaintenancePort for SqliteRuntimeStateStore {
 async fn sync_memory_fts_row(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     memory: &MemoryRecord,
+    fts_readiness: Option<&super::memory_fts_v2::FtsReadinessCache>,
 ) -> Result<()> {
     super::memory_fts_v2::sync(
         tx,
@@ -1022,10 +1058,11 @@ async fn sync_memory_fts_row(
         &memory.content,
     )
     .await?;
-    sqlx::query("DELETE FROM memory_fts WHERE memory_id = ?1")
+    let deleted = sqlx::query("DELETE FROM memory_fts WHERE memory_id = ?1")
         .bind(memory.memory_id.0.to_string())
         .execute(&mut **tx)
-        .await?;
+        .await?
+        .rows_affected() as i64;
     sqlx::query(
         r#"
         INSERT INTO memory_fts (memory_id, title, content)
@@ -1037,6 +1074,23 @@ async fn sync_memory_fts_row(
     .bind(memory.content.clone())
     .execute(&mut **tx)
     .await?;
+    if let Some(cache) = fts_readiness {
+        let (conn_stamp, data_version) = super::memory_fts_v2::probe_tx_generation(tx).await?;
+        if cache.is_v1_verified_ready(conn_stamp, data_version) {
+            let delta = 1i64.saturating_sub(deleted);
+            if delta != 0 {
+                sqlx::query(
+                    "UPDATE memory_fts_metadata SET covered_memory_count = covered_memory_count + ?1 WHERE singleton = 1",
+                )
+                .bind(delta)
+                .execute(&mut **tx)
+                .await?;
+            }
+            cache.record_sync_delta_update();
+            return Ok(());
+        }
+        cache.record_sync_count_scan();
+    }
     let covered = sqlx::query("SELECT COUNT(*) AS count FROM memory_fts")
         .fetch_one(&mut **tx)
         .await?
@@ -2465,13 +2519,21 @@ impl SqliteRuntimeStateStore {
 async fn insert_memory_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     memory: &MemoryRecord,
+    fts_readiness: Option<&super::memory_fts_v2::FtsReadinessCache>,
 ) -> Result<()> {
-    insert_memory_tx_for_owner(tx, memory, &zen_agent_domain::UserId::local_single_user()).await
+    insert_memory_tx_for_owner(
+        tx,
+        memory,
+        &zen_agent_domain::UserId::local_single_user(),
+        fts_readiness,
+    )
+    .await
 }
 async fn insert_memory_tx_for_owner(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     memory: &MemoryRecord,
     owner: &zen_agent_domain::UserId,
+    fts_readiness: Option<&super::memory_fts_v2::FtsReadinessCache>,
 ) -> Result<()> {
     sqlx::query(
         r#"
@@ -2507,7 +2569,7 @@ async fn insert_memory_tx_for_owner(
         .bind(memory.memory_id.0.to_string())
         .execute(&mut **tx)
         .await?;
-    sync_memory_fts_row(tx, memory).await?;
+    sync_memory_fts_row(tx, memory, fts_readiness).await?;
     Ok(())
 }
 
@@ -2648,7 +2710,7 @@ async fn admit_deposition_tx(
                 anyhow::bail!("accepted memory does not match deposition candidate");
             }
             memory.validate()?;
-            insert_memory_tx(tx, &memory).await?;
+            insert_memory_tx(tx, &memory, None).await?;
             sqlx::query("UPDATE memory_deposition_candidates SET state='accepted', accepted_memory_id=?1 WHERE candidate_id=?2 AND state='proposed'")
                     .bind(memory.memory_id.0.to_string()).bind(candidate.candidate_id.0.to_string()).execute(&mut **tx).await?;
         }
