@@ -131,11 +131,31 @@ impl PolicyToolApprovalHandoff {
                 == self.policy_revision,
             "approval.policy_tool.policy_changed"
         );
+        let semantics = input.policy_decision.approval_semantics()?;
+        anyhow::ensure!(
+            semantics.policy_decision == zen_agent_domain::PolicyDecisionOutcome::RequireApproval,
+            "approval.policy_tool.policy_denied"
+        );
         let now = OffsetDateTime::now_utc();
         let binding = replay_input(&input)?;
         binding.validate()?;
         let (approver_route, target_project_id) = binding.approval_route(&input.tool_name)?;
+        anyhow::ensure!(
+            approver_route.authority_level() == semantics.approver_authority,
+            "approval.route_policy_invalid"
+        );
         let configuration = binding.session_program_configuration()?;
+        let derived_risk_classes = if candidate_risk_is_session(&configuration) {
+            BTreeSet::from([RiskClass::ProcessExecute])
+        } else {
+            risk_classes(&input.tool_name, &input.policy_decision)
+        };
+        if derived_risk_classes.contains(&RiskClass::CredentialAccess) {
+            bail!("approval.credential_access_denied");
+        }
+        if derived_risk_classes.contains(&RiskClass::HostElevation) {
+            bail!("sandbox.host_elevation.unavailable_v0200");
+        }
         if configuration.is_some() || approver_route == zen_agent_domain::ApproverRoute::ProjectMaintainer {
             anyhow::ensure!(input.ingress.actor().is_some_and(|actor|
                 actor.user_id() == input.session.owner_id && actor.on_behalf_of().is_none()),
@@ -209,8 +229,7 @@ impl PolicyToolApprovalHandoff {
             target_project_id,
             tool_name: input.tool_name.clone(),
             tool_descriptor_digest: descriptor,
-            risk_classes: if candidate.is_some() { BTreeSet::from([RiskClass::ProcessExecute]) }
-                else { risk_classes(&input.tool_name) },
+            risk_classes: derived_risk_classes,
             reason_codes: BTreeSet::from([
                 if candidate.is_some() { zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE }
                     else { POLICY_TOOL_ONCE_REASON_CODE }.to_owned(),
@@ -432,15 +451,49 @@ fn replay_input(input: &PolicyToolApprovalRequest) -> Result<PolicyToolReplayInp
     })
 }
 
-fn risk_classes(tool_name: &str) -> BTreeSet<RiskClass> {
+fn candidate_risk_is_session(configuration: &Option<SecurityDigest>) -> bool {
+    configuration.is_some()
+}
+
+fn risk_classes(
+    tool_name: &str,
+    decision: &zen_agent_domain::PolicyDecision,
+) -> BTreeSet<RiskClass> {
+    let mut classes = BTreeSet::new();
+    if tool_name.contains("credential") || tool_name.contains("secret") {
+        classes.insert(RiskClass::CredentialAccess);
+    }
+    if tool_name.contains("elevat") || tool_name.contains("host_admin") {
+        classes.insert(RiskClass::HostElevation);
+    }
+    if tool_name.contains("install") {
+        classes.insert(RiskClass::Install);
+    }
+    if tool_name.contains("delete") || tool_name.contains("destroy") || tool_name.contains("wipe") {
+        classes.insert(RiskClass::Destructive);
+    }
     if tool_name.starts_with("native.web.")
         || tool_name.contains("mcp")
         || tool_name == "repository.publish_branch"
     {
-        BTreeSet::from([RiskClass::Network])
-    } else {
-        BTreeSet::from([RiskClass::WorkspaceWrite])
+        classes.insert(RiskClass::Network);
     }
+    if classes.is_empty() {
+        if let Some(risk) = decision.risk_class {
+            match risk {
+                zen_agent_domain::ToolRiskClass::ExternalMutation
+                | zen_agent_domain::ToolRiskClass::SensitiveShared
+                    if tool_name == "workspace.publish_document" =>
+                {
+                    classes.insert(RiskClass::WorkspaceWrite);
+                }
+                other => classes.extend(other.default_security_risk_classes()),
+            }
+        } else {
+            classes.insert(RiskClass::WorkspaceWrite);
+        }
+    }
+    classes
 }
 
 fn backend_kind(tool_name: &str) -> BackendKind {

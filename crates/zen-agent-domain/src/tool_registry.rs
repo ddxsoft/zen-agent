@@ -22,6 +22,16 @@ impl McpToolRiskClass {
             Self::WriteExternal => "write_external",
         }
     }
+
+    pub fn parse_canonical(value: &str) -> Result<Self> {
+        match value {
+            "read_only" => Ok(Self::ReadOnly),
+            "write_workspace" => Ok(Self::WriteWorkspace),
+            "vcs_mutation" => Ok(Self::VcsMutation),
+            "write_external" => Ok(Self::WriteExternal),
+            _ => anyhow::bail!("unknown or ungrantable McpToolRiskClass value"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -527,6 +537,29 @@ impl ToolRiskClass {
             Self::ExecuteProcess => "execute_process",
             Self::ExternalMutation => "external_mutation",
             Self::SensitiveShared => "sensitive_shared",
+        }
+    }
+
+    pub fn parse_canonical(value: &str) -> Result<Self> {
+        match value {
+            "read_workspace" => Ok(Self::ReadWorkspace),
+            "write_workspace" => Ok(Self::WriteWorkspace),
+            "execute_process" => Ok(Self::ExecuteProcess),
+            "external_mutation" => Ok(Self::ExternalMutation),
+            "sensitive_shared" => Ok(Self::SensitiveShared),
+            _ => anyhow::bail!("unknown ToolRiskClass value"),
+        }
+    }
+
+    pub fn default_security_risk_classes(self) -> std::collections::BTreeSet<crate::RiskClass> {
+        use crate::RiskClass;
+        match self {
+            Self::ReadWorkspace => [RiskClass::Read].into_iter().collect(),
+            Self::WriteWorkspace => [RiskClass::WorkspaceWrite].into_iter().collect(),
+            Self::ExecuteProcess => [RiskClass::ProcessExecute].into_iter().collect(),
+            Self::ExternalMutation | Self::SensitiveShared => {
+                [RiskClass::Network].into_iter().collect()
+            }
         }
     }
 }

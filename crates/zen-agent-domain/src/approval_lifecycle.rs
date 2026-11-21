@@ -463,6 +463,13 @@ impl ApproverRoute {
             _ => bail!("approval.route_unknown"),
         }
     }
+
+    pub const fn authority_level(self) -> crate::ApproverAuthorityLevel {
+        match self {
+            Self::SelfApproval => crate::ApproverAuthorityLevel::SelfOwner,
+            Self::ProjectMaintainer => crate::ApproverAuthorityLevel::ProjectMaintainer,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

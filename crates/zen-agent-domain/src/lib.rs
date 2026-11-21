@@ -405,8 +405,9 @@ pub use model_reliability::{
     ModelReliabilityPolicy, RecoveryDisposition,
 };
 pub use policy::{
-    PolicyDecision, PolicyDecisionOutcome, PromptGuardReasonCode, PromptGuardSourceKind,
-    PromptGuardVerdict, PromptGuardVerdictOutcome, ToolApprovalMode, ToolPolicyRequest,
+    ApprovalSemantics, PolicyDecision, PolicyDecisionOutcome, PromptGuardReasonCode,
+    PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictOutcome, ToolApprovalMode,
+    ToolPolicyRequest,
 };
 pub use policy_tool_approval::{
     ConsumePolicyToolCommand, PolicyToolReplayInput, MAX_POLICY_TOOL_BINDING_BYTES,
@@ -477,7 +478,8 @@ pub use scheduler::{
     SchedulerWorkKind, SchedulerWorkRef,
 };
 pub use security::{
-    ApprovalMode, ApprovalScope, BackendKind, ElevatedOperationKind, ExecutionMode,
+    evaluate_role_risk_scope_matrix, ApprovalMatrixVerdict, ApprovalMode, ApprovalScope,
+    ApprovalSubjectRole, ApproverAuthorityLevel, BackendKind, ElevatedOperationKind, ExecutionMode,
     ExecutionOrigin, ProcessOperationKind, RiskAssessment, RiskClass,
 };
 pub use semantic_fold::{

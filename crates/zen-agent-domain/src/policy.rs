@@ -21,13 +21,156 @@ impl ToolApprovalMode {
             Self::ApproveMaintainer => "approve_maintainer",
         }
     }
+
+    pub fn parse_canonical(value: &str) -> Result<Self> {
+        match value {
+            "allow" => Ok(Self::Allow),
+            "approve_session" => Ok(Self::ApproveSession),
+            "approve_once" => Ok(Self::ApproveOnce),
+            "approve_maintainer" => Ok(Self::ApproveMaintainer),
+            _ => Err(anyhow!("unknown ToolApprovalMode value")),
+        }
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PolicyDecisionOutcome {
     Allow,
     RequireApproval,
     Deny,
+}
+
+impl PolicyDecisionOutcome {
+    /// Security-precedence join: Deny always overrides RequireApproval and Allow.
+    pub const fn restrictive_join(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Deny, _) | (_, Self::Deny) => Self::Deny,
+            (Self::RequireApproval, _) | (_, Self::RequireApproval) => Self::RequireApproval,
+            (Self::Allow, Self::Allow) => Self::Allow,
+        }
+    }
+}
+
+/// Explicit 5-dimensional orthogonal approval semantics:
+/// 1. Tool risk (`risk_classes`, `tool_risk_class`)
+/// 2. Sandbox capability (`sandbox_profile_name`, `backend`)
+/// 3. Policy decision (`policy_decision`: Allow / RequireApproval / Deny)
+/// 4. Authorization scope ceiling (`max_scope`: None / Once / Session / ExactRule)
+/// 5. Approver authority level (`approver_authority`: None / SelfOwner / ProjectMaintainer)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalSemantics {
+    pub risk_classes: std::collections::BTreeSet<crate::RiskClass>,
+    pub tool_risk_class: Option<ToolRiskClass>,
+    pub sandbox_profile_name: String,
+    pub backend: Option<crate::BackendKind>,
+    pub policy_decision: PolicyDecisionOutcome,
+    pub max_scope: Option<crate::ApprovalScope>,
+    pub approver_authority: crate::ApproverAuthorityLevel,
+}
+
+impl ApprovalSemantics {
+    /// Maps legacy `ToolApprovalMode` into the 5 orthogonal dimensions.
+    pub fn from_tool_approval_mode(
+        tool_risk_class: ToolRiskClass,
+        sandbox_profile_name: impl Into<String>,
+        mode: ToolApprovalMode,
+    ) -> Self {
+        let (policy_decision, max_scope, approver_authority) = match mode {
+            ToolApprovalMode::Allow => (
+                PolicyDecisionOutcome::Allow,
+                None,
+                crate::ApproverAuthorityLevel::None,
+            ),
+            ToolApprovalMode::ApproveSession => (
+                PolicyDecisionOutcome::RequireApproval,
+                Some(crate::ApprovalScope::Session),
+                crate::ApproverAuthorityLevel::SelfOwner,
+            ),
+            ToolApprovalMode::ApproveOnce => (
+                PolicyDecisionOutcome::RequireApproval,
+                Some(crate::ApprovalScope::Once),
+                crate::ApproverAuthorityLevel::SelfOwner,
+            ),
+            ToolApprovalMode::ApproveMaintainer => (
+                PolicyDecisionOutcome::RequireApproval,
+                Some(crate::ApprovalScope::Once),
+                crate::ApproverAuthorityLevel::ProjectMaintainer,
+            ),
+        };
+        Self {
+            risk_classes: tool_risk_class.default_security_risk_classes(),
+            tool_risk_class: Some(tool_risk_class),
+            sandbox_profile_name: sandbox_profile_name.into(),
+            backend: None,
+            policy_decision,
+            max_scope,
+            approver_authority,
+        }
+    }
+
+    /// Maps legacy `security::ApprovalMode` into the 5 orthogonal dimensions.
+    pub fn from_security_mode(
+        risk_classes: std::collections::BTreeSet<crate::RiskClass>,
+        backend: crate::BackendKind,
+        mode: crate::ApprovalMode,
+    ) -> Self {
+        let effective_mode = if risk_classes.is_empty()
+            || risk_classes.contains(&crate::RiskClass::CredentialAccess)
+            || risk_classes.contains(&crate::RiskClass::HostElevation)
+        {
+            crate::ApprovalMode::Deny
+        } else {
+            mode
+        };
+        let (policy_decision, max_scope, approver_authority) = match effective_mode {
+            crate::ApprovalMode::Allow => (
+                PolicyDecisionOutcome::Allow,
+                None,
+                crate::ApproverAuthorityLevel::None,
+            ),
+            crate::ApprovalMode::Approve => {
+                let once_only = risk_classes.iter().any(|risk| {
+                    matches!(
+                        risk,
+                        crate::RiskClass::Network
+                            | crate::RiskClass::Install
+                            | crate::RiskClass::Destructive
+                    )
+                });
+                let scope = if once_only {
+                    crate::ApprovalScope::Once
+                } else if risk_classes.contains(&crate::RiskClass::ProcessExecute) {
+                    crate::ApprovalScope::Session
+                } else {
+                    crate::ApprovalScope::ExactRule
+                };
+                (
+                    PolicyDecisionOutcome::RequireApproval,
+                    Some(scope),
+                    crate::ApproverAuthorityLevel::SelfOwner,
+                )
+            }
+            crate::ApprovalMode::ApproveOnce => (
+                PolicyDecisionOutcome::RequireApproval,
+                Some(crate::ApprovalScope::Once),
+                crate::ApproverAuthorityLevel::SelfOwner,
+            ),
+            crate::ApprovalMode::Deny => (
+                PolicyDecisionOutcome::Deny,
+                None,
+                crate::ApproverAuthorityLevel::None,
+            ),
+        };
+        Self {
+            risk_classes,
+            tool_risk_class: None,
+            sandbox_profile_name: backend.as_str().to_owned(),
+            backend: Some(backend),
+            policy_decision,
+            max_scope,
+            approver_authority,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -294,5 +437,61 @@ impl PolicyDecision {
     pub fn with_pattern_key(mut self, pattern_key: impl Into<String>) -> Self {
         self.approval_pattern_key = Some(pattern_key.into());
         self
+    }
+
+    /// Decomposes this policy decision into its 5 orthogonal approval dimensions.
+    /// Policy `Deny` strictly overrides any attached `approval_mode`.
+    pub fn approval_semantics(&self) -> Result<ApprovalSemantics> {
+        let risk_classes = self
+            .risk_class
+            .map(ToolRiskClass::default_security_risk_classes)
+            .unwrap_or_default();
+        match self.outcome {
+            PolicyDecisionOutcome::Deny => Ok(ApprovalSemantics {
+                risk_classes,
+                tool_risk_class: self.risk_class,
+                sandbox_profile_name: self.sandbox_profile_name.clone(),
+                backend: None,
+                policy_decision: PolicyDecisionOutcome::Deny,
+                max_scope: None,
+                approver_authority: crate::ApproverAuthorityLevel::None,
+            }),
+            PolicyDecisionOutcome::Allow => Ok(ApprovalSemantics {
+                risk_classes,
+                tool_risk_class: self.risk_class,
+                sandbox_profile_name: self.sandbox_profile_name.clone(),
+                backend: None,
+                policy_decision: PolicyDecisionOutcome::Allow,
+                max_scope: None,
+                approver_authority: crate::ApproverAuthorityLevel::None,
+            }),
+            PolicyDecisionOutcome::RequireApproval => {
+                if let Some(mode) = self.approval_mode {
+                    if mode == ToolApprovalMode::Allow {
+                        return Err(anyhow!(
+                            "policy.semantics.require_approval_with_allow_mode"
+                        ));
+                    }
+                    let risk = self
+                        .risk_class
+                        .unwrap_or(ToolRiskClass::ExternalMutation);
+                    Ok(ApprovalSemantics::from_tool_approval_mode(
+                        risk,
+                        self.sandbox_profile_name.clone(),
+                        mode,
+                    ))
+                } else {
+                    Ok(ApprovalSemantics {
+                        risk_classes,
+                        tool_risk_class: self.risk_class,
+                        sandbox_profile_name: self.sandbox_profile_name.clone(),
+                        backend: None,
+                        policy_decision: PolicyDecisionOutcome::RequireApproval,
+                        max_scope: Some(crate::ApprovalScope::Once),
+                        approver_authority: crate::ApproverAuthorityLevel::SelfOwner,
+                    })
+                }
+            }
+        }
     }
 }

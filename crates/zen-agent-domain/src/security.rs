@@ -24,6 +24,13 @@ macro_rules! stable_security_enum {
                     $(Self::$variant => $wire),+
                 }
             }
+
+            pub fn parse_canonical(value: &str) -> Result<Self> {
+                match value {
+                    $($wire => Ok(Self::$variant),)+
+                    _ => bail!(concat!("unknown ", stringify!($name), " value")),
+                }
+            }
         }
     };
 }
@@ -196,5 +203,148 @@ impl RiskAssessment {
             .copied()
             .map(rule)
             .fold(ApprovalMode::Allow, ApprovalMode::restrictive_join)
+    }
+}
+
+/// Orthogonal approver authority dimension, distinct from policy decision and
+/// authorization scope. `OrgAdmin` is intentionally absent because organization
+/// administration never substitutes for owner or project-maintainer review.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApproverAuthorityLevel {
+    None,
+    SelfOwner,
+    ProjectMaintainer,
+}
+
+impl ApproverAuthorityLevel {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::SelfOwner => "self_owner",
+            Self::ProjectMaintainer => "project_maintainer",
+        }
+    }
+
+    pub fn parse_canonical(value: &str) -> Result<Self> {
+        match value {
+            "none" => Ok(Self::None),
+            "self_owner" => Ok(Self::SelfOwner),
+            "project_maintainer" => Ok(Self::ProjectMaintainer),
+            _ => bail!("unknown ApproverAuthorityLevel value"),
+        }
+    }
+}
+
+/// Effective caller role relative to the target session/task/project when
+/// evaluating the normative Role × Risk × Scope approval authorization matrix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ApprovalSubjectRole {
+    LocalSingleUser,
+    OwnerMember,
+    NonOwnerMember,
+    OwnerDeveloper,
+    NonOwnerDeveloper,
+    OwnerProjectMaintainer,
+    DistinctProjectMaintainer,
+    OtherProjectMaintainer,
+    OrgAdmin,
+    DelegatedActor,
+    DisabledUser,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApprovalMatrixVerdict {
+    Authorized,
+    Deny(&'static str),
+}
+
+/// Normative Role × Risk × Scope matrix evaluator.
+///
+/// Guarantees:
+/// - Policy `Deny` always overrides `Allow`/`RequireApproval`.
+/// - Empty risk classes fail closed.
+/// - `CredentialAccess` and `HostElevation` are never approvable in runtime.
+/// - `Network`, `Install`, and `Destructive` are strictly `Once`-only.
+/// - `SensitiveShared` / `ProjectMaintainer` route requires a distinct enabled
+///   project maintainer (`DistinctProjectMaintainer`) with `Once` scope only;
+///   self-approval, org admin, developers, other-project maintainers, delegated
+///   actors, and disabled users are denied.
+/// - `SelfApproval` route requires the active owner (`LocalSingleUser` or
+///   `Owner*`); non-owners, org admins, delegated actors, and disabled users
+///   are denied.
+/// - `ExecuteProcess` allows `Once` or `Session` (never `ExactRule`).
+pub fn evaluate_role_risk_scope_matrix(
+    role: ApprovalSubjectRole,
+    risk_classes: &BTreeSet<RiskClass>,
+    tool_risk: Option<crate::ToolRiskClass>,
+    requested_scope: ApprovalScope,
+    policy_outcome: crate::PolicyDecisionOutcome,
+    approver_route: crate::ApproverRoute,
+) -> ApprovalMatrixVerdict {
+    if policy_outcome == crate::PolicyDecisionOutcome::Deny {
+        return ApprovalMatrixVerdict::Deny("policy.denied");
+    }
+    if risk_classes.is_empty() {
+        return ApprovalMatrixVerdict::Deny("approval.risk_classes_empty");
+    }
+    if risk_classes.contains(&RiskClass::CredentialAccess) {
+        return ApprovalMatrixVerdict::Deny("approval.credential_access_denied");
+    }
+    if risk_classes.contains(&RiskClass::HostElevation) {
+        return ApprovalMatrixVerdict::Deny("sandbox.host_elevation.unavailable_v0200");
+    }
+    if matches!(
+        role,
+        ApprovalSubjectRole::DelegatedActor | ApprovalSubjectRole::DisabledUser
+    ) {
+        return ApprovalMatrixVerdict::Deny("team.approval.denied");
+    }
+
+    // Scope ceiling from fine-grained RiskClass and R0-R4 ToolRiskClass.
+    let strictly_once = risk_classes.iter().any(|risk| {
+        matches!(
+            risk,
+            RiskClass::Network | RiskClass::Install | RiskClass::Destructive
+        )
+    }) || matches!(
+        tool_risk,
+        Some(crate::ToolRiskClass::ExternalMutation | crate::ToolRiskClass::SensitiveShared)
+    ) || approver_route == crate::ApproverRoute::ProjectMaintainer;
+
+    if strictly_once && requested_scope != ApprovalScope::Once {
+        return ApprovalMatrixVerdict::Deny("approval.scope.once_required");
+    }
+    if (risk_classes.contains(&RiskClass::ProcessExecute)
+        || tool_risk == Some(crate::ToolRiskClass::ExecuteProcess))
+        && requested_scope == ApprovalScope::ExactRule
+    {
+        return ApprovalMatrixVerdict::Deny("approval.scope.exact_rule_forbidden");
+    }
+
+    // Approver authority level check.
+    let requires_maintainer = approver_route == crate::ApproverRoute::ProjectMaintainer
+        || tool_risk == Some(crate::ToolRiskClass::SensitiveShared);
+    if requires_maintainer {
+        if approver_route != crate::ApproverRoute::ProjectMaintainer {
+            return ApprovalMatrixVerdict::Deny("approval.route_policy_invalid");
+        }
+        return match role {
+            ApprovalSubjectRole::DistinctProjectMaintainer => ApprovalMatrixVerdict::Authorized,
+            ApprovalSubjectRole::OwnerMember
+            | ApprovalSubjectRole::OwnerDeveloper
+            | ApprovalSubjectRole::OwnerProjectMaintainer => {
+                ApprovalMatrixVerdict::Deny("team.approval.self_forbidden")
+            }
+            _ => ApprovalMatrixVerdict::Deny("team.approval.maintainer_required"),
+        };
+    }
+
+    match role {
+        ApprovalSubjectRole::LocalSingleUser
+        | ApprovalSubjectRole::OwnerMember
+        | ApprovalSubjectRole::OwnerDeveloper
+        | ApprovalSubjectRole::OwnerProjectMaintainer => ApprovalMatrixVerdict::Authorized,
+        _ => ApprovalMatrixVerdict::Deny("team.approval.denied"),
     }
 }
