@@ -1,8 +1,10 @@
 //! Shared in-process history handle quota. Only committed handles can resolve.
+use crate::shared::handle_cache::{
+    CacheError, CacheQuotas, EvictionPolicy, PreparedItem, ScopedLeaseCache,
+};
 use anyhow::{ensure, Result};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -15,20 +17,36 @@ const GLOBAL_HANDLES: usize = 2048;
 const SESSION_HANDLES: usize = 128;
 const GLOBAL_BYTES: usize = 8 * 1024 * 1024;
 
-#[derive(Clone, Default)]
-pub(crate) struct HistoryReferenceStore(Arc<Mutex<HashMap<String, Entry>>>);
-struct Entry {
+type Cache = ScopedLeaseCache<SessionId, HistoryEntry, Instant>;
+
+#[derive(Clone)]
+pub(crate) struct HistoryReferenceStore(Arc<Mutex<Cache>>);
+
+impl Default for HistoryReferenceStore {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(ScopedLeaseCache::new(
+            CacheQuotas {
+                session_handles: Some(SESSION_HANDLES),
+                session_bytes: None,
+                global_handles: GLOBAL_HANDLES,
+                global_bytes: GLOBAL_BYTES,
+            },
+            EvictionPolicy::HardReject,
+        ))))
+    }
+}
+
+struct HistoryEntry {
     owner: RetrievalOwner,
     payload: Handle,
-    expires: Instant,
-    bytes: usize,
-    committed: bool,
 }
+
 pub(crate) struct HistoryReferenceLease {
     store: HistoryReferenceStore,
     handles: Vec<String>,
     pending: bool,
 }
+
 #[derive(Clone, serde::Serialize)]
 enum Handle {
     Search {
@@ -46,22 +64,35 @@ enum Handle {
         backend: String,
     },
 }
+
+fn map_cache_error(err: CacheError) -> anyhow::Error {
+    match err {
+        CacheError::Unavailable => anyhow::anyhow!("history.reference_unavailable"),
+        CacheError::CapacityExceeded | CacheError::ClockOverflow => {
+            anyhow::anyhow!("history.reference_capacity_exceeded")
+        }
+    }
+}
+
 impl HistoryReferenceStore {
     pub(crate) fn same_store(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
     pub(crate) fn clear(&self) {
-        if let Ok(mut entries) = self.0.lock() {
-            entries.clear();
+        if let Ok(mut cache) = self.0.lock() {
+            cache.clear(|_, _| {});
         }
     }
     pub(crate) fn revoke_turn(&self, session: &str, task: &str, turn: &str) {
-        if let Ok(mut entries) = self.0.lock() {
-            entries.retain(|_, e| {
-                !(e.owner.session_id.0.to_string() == session
-                    && e.owner.task_id == task
-                    && e.owner.turn_id == turn)
-            });
+        if let Ok(mut cache) = self.0.lock() {
+            cache.retain(
+                |_, e| {
+                    !(e.value.owner.session_id.0.to_string() == session
+                        && e.value.owner.task_id == task
+                        && e.value.owner.turn_id == turn)
+                },
+                |_, _| {},
+            );
         }
     }
     pub(crate) fn revoke_issued(
@@ -69,13 +100,16 @@ impl HistoryReferenceStore {
         context: &zen_agent_ports::ToolExecutionContext,
         ids: &[&str],
     ) {
-        if let Ok(mut entries) = self.0.lock() {
-            entries.retain(|id, e| {
-                !(ids.contains(&id.as_str())
-                    && e.owner.workspace_id == context.workspace_id
-                    && e.owner.session_id.0.to_string() == context.session_id
-                    && e.owner.task_id == context.task_id)
-            });
+        if let Ok(mut cache) = self.0.lock() {
+            cache.retain(
+                |id, e| {
+                    !(ids.contains(&id)
+                        && e.value.owner.workspace_id == context.workspace_id
+                        && e.value.owner.session_id.0.to_string() == context.session_id
+                        && e.value.owner.task_id == context.task_id)
+                },
+                |_, _| {},
+            );
         }
     }
     #[cfg(test)]
@@ -147,65 +181,36 @@ impl HistoryReferenceStore {
         payloads: Vec<Handle>,
     ) -> Result<HistoryReferenceLease> {
         ensure!(payloads.len() <= 21, "history.reference_capacity_exceeded");
-        let sizes: Vec<usize> = payloads
-            .iter()
-            .map(|payload| {
-                serde_json::to_vec(&(
-                    owner.user_id.0,
-                    owner.project_id.map(|id| id.0),
-                    &owner.workspace_id,
-                    owner.session_id.0,
-                    &owner.task_id,
-                    &owner.turn_id,
-                    &owner.authorization_digest,
+        let mut items = Vec::with_capacity(payloads.len());
+        for payload in payloads {
+            let bytes = serde_json::to_vec(&(
+                owner.user_id.0,
+                owner.project_id.map(|id| id.0),
+                &owner.workspace_id,
+                owner.session_id.0,
+                &owner.task_id,
+                &owner.turn_id,
+                &owner.authorization_digest,
+                &payload,
+            ))?
+            .len()
+                + 512;
+            items.push(PreparedItem {
+                value: HistoryEntry {
+                    owner: owner.clone(),
                     payload,
-                ))
-                .map(|v| v.len() + 512)
-            })
-            .collect::<std::result::Result<_, _>>()?;
-        let bytes: usize = sizes.iter().sum();
-        let mut entries = self
+                },
+                bytes,
+            });
+        }
+        let mut cache = self
             .0
             .lock()
             .map_err(|_| anyhow::anyhow!("history.reference_unavailable"))?;
         let now = Instant::now();
-        entries.retain(|_, e| e.expires > now);
-        ensure!(
-            entries.len() + payloads.len() <= GLOBAL_HANDLES
-                && entries
-                    .values()
-                    .filter(|e| e.owner.session_id == owner.session_id)
-                    .count()
-                    + payloads.len()
-                    <= SESSION_HANDLES
-                && entries
-                    .values()
-                    .map(|e| e.bytes)
-                    .sum::<usize>()
-                    .checked_add(bytes)
-                    .is_some_and(|total| total <= GLOBAL_BYTES),
-            "history.reference_capacity_exceeded"
-        );
-        let mut handles = Vec::new();
-        for (payload, bytes) in payloads.into_iter().zip(sizes) {
-            let handle = loop {
-                let id = uuid::Uuid::new_v4().to_string();
-                if !entries.contains_key(&id) {
-                    break id;
-                }
-            };
-            entries.insert(
-                handle.clone(),
-                Entry {
-                    owner: owner.clone(),
-                    payload,
-                    expires: now + TTL,
-                    bytes,
-                    committed: false,
-                },
-            );
-            handles.push(handle);
-        }
+        let handles = cache
+            .prepare_batch(&owner.session_id, items, now, now + TTL, |_, _| {})
+            .map_err(map_cache_error)?;
         Ok(HistoryReferenceLease {
             store: self.clone(),
             handles,
@@ -263,27 +268,28 @@ impl HistoryReferenceStore {
         }
     }
     fn resolve(&self, owner: &RetrievalOwner, handle: &str) -> Result<Handle> {
-        let mut entries = self
+        let mut cache = self
             .0
             .lock()
             .map_err(|_| anyhow::anyhow!("history.reference_unavailable"))?;
-        let now = Instant::now();
-        entries.retain(|_, e| e.expires > now);
-        let entry = entries
-            .get(handle)
-            .ok_or_else(|| anyhow::anyhow!("history.reference_unavailable"))?;
-        ensure!(
-            entry.committed && entry.owner == *owner,
-            "history.reference_unavailable"
-        );
-        Ok(entry.payload.clone())
+        let entry = cache
+            .resolve_mut(
+                handle,
+                Instant::now(),
+                false,
+                |e| e.value.owner == *owner,
+                |_, _| {},
+            )
+            .map_err(map_cache_error)?;
+        Ok(entry.value.payload.clone())
     }
     pub(crate) fn revoke_session(&self, session: &SessionId) {
-        if let Ok(mut entries) = self.0.lock() {
-            entries.retain(|_, e| e.owner.session_id != *session);
+        if let Ok(mut cache) = self.0.lock() {
+            cache.retain(|_, e| e.bucket != *session, |_, _| {});
         }
     }
 }
+
 impl HistoryReferenceLease {
     pub(crate) fn handle(&self) -> &str {
         &self.handles[0]
@@ -292,35 +298,29 @@ impl HistoryReferenceLease {
         &self.handles
     }
     pub(crate) fn commit(mut self) -> Result<()> {
-        let mut entries = self
+        let mut cache = self
             .store
             .0
             .lock()
             .map_err(|_| anyhow::anyhow!("history.reference_unavailable"))?;
-        ensure!(
-            self.handles
-                .iter()
-                .all(|id| entries.get(id).is_some_and(|e| e.expires > Instant::now())),
-            "history.reference_unavailable"
-        );
-        for handle in &self.handles {
-            entries.get_mut(handle).unwrap().committed = true;
-        }
+        cache
+            .commit(&self.handles, Instant::now(), |_| true, |_, _| {})
+            .map_err(map_cache_error)?;
         self.pending = false;
         Ok(())
     }
 }
+
 impl Drop for HistoryReferenceLease {
     fn drop(&mut self) {
         if self.pending {
-            if let Ok(mut entries) = self.store.0.lock() {
-                for handle in &self.handles {
-                    entries.remove(handle);
-                }
+            if let Ok(mut cache) = self.store.0.lock() {
+                cache.rollback(&self.handles, |_, _| {});
             }
         }
     }
 }
+
 fn query_digest(query: &HistorySearch) -> Result<String> {
     let mut query = query.clone();
     query.cursor = None;
@@ -358,7 +358,7 @@ mod tests {
         let id = lease.handle().to_owned();
         lease.commit()?;
         assert_eq!(store.resolve_search(&owner, &query, &id)?, "backend");
-        store.0.lock().unwrap().get_mut(&id).unwrap().expires =
+        store.0.lock().unwrap().entry_mut(&id).unwrap().expires_at =
             Instant::now() - Duration::from_secs(1);
         assert!(store.resolve_search(&owner, &query, &id).is_err());
         Ok(())
@@ -501,7 +501,7 @@ mod tests {
         changed.owner.authorization_digest = "new-authority".into();
         assert!(store.resolve_anchor(&changed, &reference).is_err());
         for id in [&reference, &cursor] {
-            store.0.lock().unwrap().get_mut(id).unwrap().expires =
+            store.0.lock().unwrap().entry_mut(id).unwrap().expires_at =
                 Instant::now() - Duration::from_secs(1);
         }
         assert!(store.resolve_anchor(&scope, &reference).is_err());
@@ -513,9 +513,9 @@ mod tests {
             .0
             .lock()
             .unwrap()
-            .get_mut(pending.handle())
+            .entry_mut(pending.handle())
             .unwrap()
-            .expires = Instant::now() - Duration::from_secs(1);
+            .expires_at = Instant::now() - Duration::from_secs(1);
         assert!(pending.commit().is_err());
         assert!(store.0.lock().unwrap().is_empty());
         Ok(())

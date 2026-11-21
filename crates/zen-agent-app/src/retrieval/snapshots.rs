@@ -1,4 +1,7 @@
 //! Immutable, scoped snapshots. Prepared entries are private until payload commit.
+use crate::shared::handle_cache::{
+    CacheEntry, CacheError, CacheQuotas, EvictionPolicy, ScopedLeaseCache,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, MutexGuard},
@@ -6,9 +9,13 @@ use std::{
 use time::OffsetDateTime;
 use zen_agent_domain::{RetrievalError, WebCitationKind, WebExtractResult};
 use zen_agent_ports::ToolExecutionContext;
+
+const SESSION_SNAPSHOTS: usize = 8;
+const GLOBAL_SNAPSHOTS: usize = 128;
 const SESSION_BYTES: usize = 8388608;
 const GLOBAL_BYTES: usize = 67108864;
 const CURSOR_BYTES: usize = 512;
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RetrievalScope {
     workspace_id: String,
@@ -28,6 +35,7 @@ impl RetrievalScope {
         })
     }
 }
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotId(String);
 impl SnapshotId {
@@ -35,6 +43,7 @@ impl SnapshotId {
         &self.0
     }
 }
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PagePosition {
     pub(crate) page_index: usize,
@@ -54,6 +63,7 @@ impl PagePosition {
         self.offset_bytes
     }
 }
+
 #[derive(Clone)]
 pub struct SnapshotView {
     pub(crate) id: SnapshotId,
@@ -69,104 +79,77 @@ impl SnapshotView {
         &self.result
     }
 }
-struct Entry {
-    scope: RetrievalScope,
+
+struct SnapshotEntry {
     view: SnapshotView,
-    bytes: usize,
-    access: u64,
-    prepared: bool,
     positions: BTreeMap<PagePosition, String>,
 }
-#[derive(Default)]
+
+type Cache = ScopedLeaseCache<RetrievalScope, SnapshotEntry, OffsetDateTime>;
+
 struct State {
-    entries: BTreeMap<String, Entry>,
+    cache: Cache,
     cursors: BTreeMap<String, (String, PagePosition)>,
-    access: u64,
 }
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            cache: ScopedLeaseCache::new(
+                CacheQuotas {
+                    session_handles: Some(SESSION_SNAPSHOTS),
+                    session_bytes: Some(SESSION_BYTES),
+                    global_handles: GLOBAL_SNAPSHOTS,
+                    global_bytes: GLOBAL_BYTES,
+                },
+                EvictionPolicy::ScopedLru,
+            ),
+            cursors: BTreeMap::new(),
+        }
+    }
+}
+
+fn cascade_cursors(
+    cursors: &mut BTreeMap<String, (String, PagePosition)>,
+    entry: CacheEntry<RetrievalScope, SnapshotEntry, OffsetDateTime>,
+) {
+    for token in entry.value.positions.values() {
+        cursors.remove(token);
+    }
+}
+
 #[derive(Default, Clone)]
 pub struct WebSnapshotStore {
     state: Arc<Mutex<State>>,
 }
+
 #[derive(Debug, Clone, Copy)]
 pub struct SnapshotUsage {
     pub snapshots: usize,
     pub cursors: usize,
     pub bytes: usize,
 }
+
 pub struct PreparedSnapshot {
     store: WebSnapshotStore,
     scope: RetrievalScope,
     id: SnapshotId,
     active: bool,
 }
+
 fn expired() -> RetrievalError {
     RetrievalError::new("web.cursor_expired")
 }
 fn limit() -> RetrievalError {
     RetrievalError::new("web.snapshot_limit_exceeded")
 }
-impl State {
-    fn remove(&mut self, id: &str) {
-        if let Some(entry) = self.entries.remove(id) {
-            for token in entry.positions.values() {
-                self.cursors.remove(token);
-            }
-        }
-    }
-    fn purge(&mut self, now: OffsetDateTime) {
-        let ids: Vec<_> = self
-            .entries
-            .iter()
-            .filter(|(_, e)| now >= e.view.expires_at)
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in ids {
-            self.remove(&id);
-        }
-    }
-    fn touch(&mut self, id: &str) -> Result<(), RetrievalError> {
-        self.access = self.access.checked_add(1).ok_or_else(limit)?;
-        self.entries.get_mut(id).ok_or_else(expired)?.access = self.access;
-        Ok(())
-    }
-    fn capacity(
-        &mut self,
-        scope: &RetrievalScope,
-        bytes: usize,
-        new_entry: bool,
-        protected: Option<&str>,
-    ) -> Result<(), RetrievalError> {
-        if bytes > SESSION_BYTES {
-            return Err(limit());
-        }
-        loop {
-            let local: Vec<_> = self
-                .entries
-                .iter()
-                .filter(|(_, e)| &e.scope == scope)
-                .collect();
-            let local_full = local.len() + usize::from(new_entry) > 8
-                || local.iter().map(|(_, e)| e.bytes).sum::<usize>() + bytes > SESSION_BYTES;
-            let global_full = self.entries.len() + usize::from(new_entry) > 128
-                || self.entries.values().map(|e| e.bytes).sum::<usize>() + bytes > GLOBAL_BYTES;
-            if !local_full && !global_full {
-                return Ok(());
-            }
-            let victim = self
-                .entries
-                .iter()
-                .filter(|(id, e)| {
-                    !e.prepared
-                        && Some(id.as_str()) != protected
-                        && (!local_full || &e.scope == scope)
-                })
-                .min_by_key(|(_, e)| e.access)
-                .map(|(id, _)| id.clone())
-                .ok_or_else(limit)?;
-            self.remove(&victim);
-        }
+fn map_cache_error(err: CacheError) -> RetrievalError {
+    match err {
+        CacheError::Unavailable => expired(),
+        CacheError::CapacityExceeded | CacheError::ClockOverflow => limit(),
     }
 }
+
 impl PreparedSnapshot {
     pub(crate) fn view_for(
         &self,
@@ -184,34 +167,39 @@ impl PreparedSnapshot {
     pub fn commit(mut self, now: OffsetDateTime) -> Result<SnapshotId, RetrievalError> {
         {
             let mut state = self.store.lock();
-            state.purge(now);
-            let entry = state
-                .entries
-                .get_mut(self.id())
-                .filter(|e| e.scope == self.scope && e.prepared)
-                .ok_or_else(expired)?;
-            entry.prepared = false;
+            let State { cache, cursors } = &mut *state;
+            cache
+                .commit(
+                    std::slice::from_ref(&self.id.0),
+                    now,
+                    |e| e.bucket == self.scope,
+                    |_, entry| cascade_cursors(cursors, entry),
+                )
+                .map_err(map_cache_error)?;
         }
         self.active = false;
         Ok(self.id.clone())
     }
 }
+
 impl Drop for PreparedSnapshot {
     fn drop(&mut self) {
         if self.active {
-            self.store.lock().remove(self.id());
+            let mut state = self.store.lock();
+            let State { cache, cursors } = &mut *state;
+            cache.rollback(std::slice::from_ref(&self.id.0), |_, entry| {
+                cascade_cursors(cursors, entry)
+            });
         }
     }
 }
+
 impl WebSnapshotStore {
     pub(crate) fn revoke_issued(&self, scope: &RetrievalScope, id: &str) {
         let mut state = self.lock();
-        if state
-            .entries
-            .get(id)
-            .is_some_and(|entry| entry.scope == *scope)
-        {
-            state.remove(id);
+        let State { cache, cursors } = &mut *state;
+        if cache.get(id).is_some_and(|entry| entry.bucket == *scope) {
+            cache.remove(id, |_, entry| cascade_cursors(cursors, entry));
         }
     }
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -229,37 +217,33 @@ impl WebSnapshotStore {
         let encoded = serde_json::to_vec(&result).map_err(|_| limit())?;
         let result: WebExtractResult = serde_json::from_slice(&encoded).map_err(|_| limit())?;
         let bytes = retained_charge(&result)? + scope.workspace_id.len() + scope.session_id.len();
-        let mut state = self.lock();
-        state.purge(now);
-        state.capacity(scope, bytes, true, None)?;
-        let id = SnapshotId(uuid::Uuid::new_v4().to_string());
-        if state.entries.contains_key(id.as_str()) {
-            return Err(limit());
-        }
         let expires_at = now
             .checked_add(time::Duration::minutes(15))
             .ok_or_else(limit)?;
-        state.entries.insert(
-            id.0.clone(),
-            Entry {
-                scope: scope.clone(),
-                view: SnapshotView {
-                    id: id.clone(),
-                    result: Arc::new(result),
-                    expires_at,
-                    charged,
-                },
+        let mut state = self.lock();
+        let State { cache, cursors } = &mut *state;
+        let id = cache
+            .prepare_one_with(
+                scope,
                 bytes,
-                access: 0,
-                prepared: true,
-                positions: BTreeMap::new(),
-            },
-        );
-        state.touch(id.as_str())?;
+                now,
+                expires_at,
+                |id| SnapshotEntry {
+                    view: SnapshotView {
+                        id: SnapshotId(id.to_owned()),
+                        result: Arc::new(result),
+                        expires_at,
+                        charged,
+                    },
+                    positions: BTreeMap::new(),
+                },
+                |_, entry| cascade_cursors(cursors, entry),
+            )
+            .map_err(map_cache_error)?;
         Ok(PreparedSnapshot {
             store: self.clone(),
             scope: scope.clone(),
-            id,
+            id: SnapshotId(id),
             active: true,
         })
     }
@@ -271,16 +255,17 @@ impl WebSnapshotStore {
         allow_prepared: bool,
     ) -> Result<SnapshotView, RetrievalError> {
         let mut state = self.lock();
-        state.purge(now);
-        let view = state
-            .entries
-            .get(id)
-            .filter(|e| &e.scope == scope && (allow_prepared || !e.prepared))
-            .ok_or_else(expired)?
-            .view
-            .clone();
-        state.touch(id)?;
-        Ok(view)
+        let State { cache, cursors } = &mut *state;
+        let entry = cache
+            .resolve_mut(
+                id,
+                now,
+                allow_prepared,
+                |e| &e.bucket == scope,
+                |_, entry| cascade_cursors(cursors, entry),
+            )
+            .map_err(map_cache_error)?;
+        Ok(entry.value.view.clone())
     }
     pub fn lookup(
         &self,
@@ -298,13 +283,14 @@ impl WebSnapshotStore {
         now: OffsetDateTime,
     ) -> Result<String, RetrievalError> {
         let mut state = self.lock();
-        state.purge(now);
-        let entry = state
-            .entries
+        let State { cache, cursors } = &mut *state;
+        cache.purge(now, |_, entry| cascade_cursors(cursors, entry));
+        let entry = cache
             .get(id)
-            .filter(|e| &e.scope == scope)
+            .filter(|e| &e.bucket == scope)
             .ok_or_else(expired)?;
         let page = entry
+            .value
             .view
             .result
             .pages
@@ -315,21 +301,23 @@ impl WebSnapshotStore {
         {
             return Err(zen_agent_domain::invalid_argument());
         }
-        if let Some(token) = entry.positions.get(&position) {
+        if let Some(token) = entry.value.positions.get(&position) {
             return Ok(token.clone());
         }
-        if entry.positions.len() >= 512 || state.cursors.len() >= 65536 {
+        if entry.value.positions.len() >= 512 || cursors.len() >= 65536 {
             return Err(RetrievalError::new("web.cursor_limit_exceeded"));
         }
-        state.capacity(scope, CURSOR_BYTES, false, Some(id))?;
         let token = uuid::Uuid::new_v4().to_string();
-        if state.cursors.contains_key(&token) {
+        if cursors.contains_key(&token) {
             return Err(RetrievalError::new("web.cursor_limit_exceeded"));
         }
-        let entry = state.entries.get_mut(id).ok_or_else(expired)?;
-        entry.bytes += CURSOR_BYTES;
-        entry.positions.insert(position, token.clone());
-        state.cursors.insert(token.clone(), (id.into(), position));
+        let entry = cache
+            .charge_additional_bytes(id, scope, CURSOR_BYTES, |_, entry| {
+                cascade_cursors(cursors, entry)
+            })
+            .map_err(map_cache_error)?;
+        entry.value.positions.insert(position, token.clone());
+        cursors.insert(token.clone(), (id.into(), position));
         Ok(token)
     }
     pub fn resolve_cursor(
@@ -342,27 +330,30 @@ impl WebSnapshotStore {
             return Err(expired());
         }
         let mut state = self.lock();
-        state.purge(now);
-        let (id, position) = state.cursors.get(token).cloned().ok_or_else(expired)?;
-        let view = state
-            .entries
-            .get(&id)
-            .filter(|e| &e.scope == scope && !e.prepared)
-            .ok_or_else(expired)?
-            .view
-            .clone();
-        state.touch(&id)?;
-        Ok((view, position))
+        let State { cache, cursors } = &mut *state;
+        cache.purge(now, |_, entry| cascade_cursors(cursors, entry));
+        let (id, position) = cursors.get(token).cloned().ok_or_else(expired)?;
+        let entry = cache
+            .resolve_mut(
+                &id,
+                now,
+                false,
+                |e| &e.bucket == scope,
+                |_, entry| cascade_cursors(cursors, entry),
+            )
+            .map_err(map_cache_error)?;
+        Ok((entry.value.view.clone(), position))
     }
     pub fn usage(&self) -> SnapshotUsage {
         let s = self.lock();
         SnapshotUsage {
-            snapshots: s.entries.len(),
+            snapshots: s.cache.len(),
             cursors: s.cursors.len(),
-            bytes: s.entries.values().map(|e| e.bytes).sum(),
+            bytes: s.cache.total_bytes(),
         }
     }
 }
+
 pub(crate) fn validate_result(result: &WebExtractResult) -> Result<(), RetrievalError> {
     if result.pages.len() + result.failures.len() > 5
         || result.pages.is_empty() && result.failures.is_empty()
@@ -416,6 +407,7 @@ pub(crate) fn validate_result(result: &WebExtractResult) -> Result<(), Retrieval
     }
     Ok(())
 }
+
 fn retained_charge(result: &WebExtractResult) -> Result<usize, RetrievalError> {
     // Actual owned buffer capacities plus conservative opaque citation and map-node
     // allowance. JSON escaping belongs to transient projection, not retained text.
