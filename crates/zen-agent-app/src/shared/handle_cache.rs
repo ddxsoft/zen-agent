@@ -375,6 +375,11 @@ where
     }
 
     #[cfg(test)]
+    pub(crate) fn entries(&self) -> &BTreeMap<String, CacheEntry<Bucket, Value, Time>> {
+        &self.entries
+    }
+
+    #[cfg(test)]
     pub(crate) fn entry_mut(&mut self, id: &str) -> Option<&mut CacheEntry<Bucket, Value, Time>> {
         self.entries.get_mut(id)
     }

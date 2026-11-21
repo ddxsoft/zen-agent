@@ -50,6 +50,14 @@ impl ZenKbBinding {
             && a.locator == b.locator
             && a.version_uri == b.version_uri
     }
+    fn compact(&self) -> Self {
+        let mut compacted = self.clone();
+        compacted.citation.reference.shrink_to_fit();
+        compacted.citation.key_id.shrink_to_fit();
+        compacted.citation.text_hash.shrink_to_fit();
+        compacted.citation.version_uri.shrink_to_fit();
+        compacted
+    }
 }
 struct Entry {
     binding: ZenKbBinding,
@@ -126,8 +134,8 @@ impl ZenKbBindingStore {
                 return Err(failure(Kind::InvalidResponse));
             }
             let key = scoped_reference_key(namespace, &reference)?;
-            // Clone to bound retained String capacities, including callers with spare allocations.
-            let mut binding = binding.clone();
+            // Compact to explicitly bound retained String capacities, including callers with spare allocations.
+            let mut binding = binding.compact();
             binding.expires_at = now + Duration::minutes(15);
             let bytes =
                 serde_json::to_vec(&(&binding.reference, &binding.citation, binding.chunk_set_id))
@@ -377,5 +385,87 @@ mod tests {
         b2.citation.version_uri = "changed".into();
         assert!(store.remember_batch(vec![(r1, b1), (r2, b2)], now).is_err());
         assert!(store.state.lock().unwrap().entries.is_empty());
+    }
+
+    fn oversized(text: &str) -> String {
+        let mut s = String::with_capacity(4 * 1024 * 1024);
+        s.push_str(text);
+        s
+    }
+
+    fn binding_heap_capacity(binding: &ZenKbBinding) -> usize {
+        binding.reference.heap_capacity()
+            + binding.citation.reference.capacity()
+            + binding.citation.key_id.capacity()
+            + binding.citation.text_hash.capacity()
+            + binding.citation.version_uri.capacity()
+    }
+
+    #[test]
+    fn oversized_spare_capacity_binding_fields_are_compacted_below_charged_bytes() {
+        let store = ZenKbBindingStore::default();
+        let now = OffsetDateTime::now_utc();
+        let instance = Uuid::from_u128(1);
+        let collection = Uuid::from_u128(2);
+        let document = Uuid::from_u128(300);
+        let revision = Uuid::from_u128(4);
+        let chunk = Uuid::from_u128(6);
+        let uri_text =
+            format!("zenkb://{instance}/documents/{document}/revisions/{revision}#chunk={chunk}");
+        let hash_text = "a".repeat(64);
+        let reference = KnowledgeReference {
+            backend_id: KnowledgeBackendId::new(oversized("fixture")).unwrap(),
+            source_id: KnowledgeSourceId::new(oversized(&collection.to_string())).unwrap(),
+            document_id: KnowledgeDocumentId::new(oversized(&document.to_string())).unwrap(),
+            chunk_id: Some(KnowledgeChunkId::new(oversized(&chunk.to_string())).unwrap()),
+            uri: Some(KnowledgeUri::new(oversized(&uri_text)).unwrap()),
+            content_digest: Some(
+                KnowledgeContentDigest::from_sha256_hex(&hash_text).unwrap(),
+            ),
+        };
+        let native = ZenKbCitation {
+            reference: oversized("fixture.compact-token"),
+            key_id: oversized("fixture-key"),
+            schema_version: 1,
+            instance_id: instance,
+            collection_id: collection,
+            document_id: document,
+            revision_id: revision,
+            chunk_id: chunk,
+            text_hash: oversized(&hash_text),
+            locator: ZenKbLocator {
+                start_char: 0,
+                end_char: 10,
+                start_line: 1,
+                end_line: 1,
+                page_start: None,
+                page_end: None,
+            },
+            version_uri: oversized(&uri_text),
+        };
+        let binding = ZenKbBinding {
+            reference: reference.clone(),
+            citation: native,
+            chunk_set_id: Uuid::from_u128(5),
+            expires_at: now + Duration::minutes(15),
+        };
+        assert!(binding_heap_capacity(&binding) >= 16 * 1024 * 1024);
+
+        store
+            .remember_batch_scoped("ns-1", vec![(reference.clone(), binding)], now)
+            .unwrap();
+        let state = store.state.lock().unwrap();
+        assert_eq!(state.entries.len(), 1);
+        let entry = state.entries.values().next().unwrap();
+        let retained = binding_heap_capacity(&entry.binding);
+        assert!(
+            retained <= entry.bytes,
+            "retained heap capacity {retained} exceeded charged bytes {}",
+            entry.bytes
+        );
+        assert!(
+            retained < 16 * 1024,
+            "spare capacity leaked into ZenKbBindingStore: retained={retained}"
+        );
     }
 }

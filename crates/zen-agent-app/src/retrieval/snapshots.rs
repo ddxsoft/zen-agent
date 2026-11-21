@@ -34,6 +34,11 @@ impl RetrievalScope {
             session_id: context.session_id.clone(),
         })
     }
+
+    #[cfg(test)]
+    pub(crate) fn heap_capacity(&self) -> usize {
+        self.workspace_id.capacity() + self.session_id.capacity()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,7 +220,9 @@ impl WebSnapshotStore {
         validate_result(&result)?;
         // Bounds precede round-trip, which removes caller spare capacities.
         let encoded = serde_json::to_vec(&result).map_err(|_| limit())?;
-        let result: WebExtractResult = serde_json::from_slice(&encoded).map_err(|_| limit())?;
+        let mut result: WebExtractResult = serde_json::from_slice(&encoded).map_err(|_| limit())?;
+        result.pages.shrink_to_fit();
+        result.failures.shrink_to_fit();
         let bytes = retained_charge(&result)? + scope.workspace_id.len() + scope.session_id.len();
         let expires_at = now
             .checked_add(time::Duration::minutes(15))
@@ -431,4 +438,150 @@ fn retained_charge(result: &WebExtractResult) -> Result<usize, RetrievalError> {
         .as_ref()
         .map_or(0, String::capacity);
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zen_agent_domain::{
+        ExtractFormat, KnowledgeBackendId, KnowledgeChunkId, KnowledgeContentDigest,
+        KnowledgeDocumentId, KnowledgeReference, KnowledgeSourceId, KnowledgeTitle, KnowledgeUri,
+        ProviderUsage, WebCitation, WebFailure, WebPageSource,
+    };
+
+    fn oversized(text: &str) -> String {
+        let mut s = String::with_capacity(4 * 1024 * 1024);
+        s.push_str(text);
+        s
+    }
+
+    fn snapshot_result_heap_capacity(result: &WebExtractResult) -> usize {
+        let mut bytes = result.pages.capacity() * std::mem::size_of::<WebPageSource>()
+            + result.failures.capacity() * std::mem::size_of::<WebFailure>();
+        for page in &result.pages {
+            bytes += page.url.capacity()
+                + page.content.capacity()
+                + page.citation.provider.capacity()
+                + page.citation.title.heap_capacity()
+                + page.citation.reference.heap_capacity();
+        }
+        for failure in &result.failures {
+            bytes += failure.url.capacity() + failure.reason_code.capacity();
+        }
+        bytes += result
+            .usage
+            .provider_request_id
+            .as_ref()
+            .map_or(0, String::capacity);
+        bytes
+    }
+
+    fn oversized_extract_result(now: OffsetDateTime) -> WebExtractResult {
+        let mut pages = Vec::with_capacity(1024);
+        pages.push(WebPageSource {
+            url: oversized("https://example.invalid/page-1"),
+            content: oversized("compact page content"),
+            format: ExtractFormat::Markdown,
+            citation: WebCitation {
+                reference: KnowledgeReference {
+                    backend_id: KnowledgeBackendId::new(oversized("tavily")).unwrap(),
+                    source_id: KnowledgeSourceId::new(oversized("web")).unwrap(),
+                    document_id: KnowledgeDocumentId::new(oversized("doc-1")).unwrap(),
+                    chunk_id: Some(KnowledgeChunkId::new(oversized("chunk-1")).unwrap()),
+                    uri: Some(
+                        KnowledgeUri::new(oversized("https://example.invalid/page-1")).unwrap(),
+                    ),
+                    content_digest: Some(
+                        KnowledgeContentDigest::new(oversized("digest-1")).unwrap(),
+                    ),
+                },
+                title: KnowledgeTitle::new(oversized("Example Page")).unwrap(),
+                kind: WebCitationKind::ExtractedPage,
+                fetched_at: now,
+                provider: oversized("tavily"),
+            },
+            source_truncated: false,
+        });
+        let mut failures = Vec::with_capacity(1024);
+        failures.push(WebFailure {
+            url: oversized("https://example.invalid/failed"),
+            reason_code: oversized("web.timeout"),
+            retryable: true,
+        });
+        WebExtractResult {
+            pages,
+            failures,
+            usage: ProviderUsage {
+                provider_reported_credits: Some(1),
+                provider_request_id: Some(oversized("req-123")),
+            },
+        }
+    }
+
+    fn scope_for(workspace: &str, session: &str) -> RetrievalScope {
+        let mut ctx = ToolExecutionContext::test_default();
+        ctx.workspace_id = oversized(workspace);
+        ctx.session_id = oversized(session);
+        RetrievalScope::from_context(&ctx).unwrap()
+    }
+
+    #[test]
+    fn oversized_spare_capacity_snapshot_and_vec_buffers_stay_tight_and_bounded() {
+        let store = WebSnapshotStore::default();
+        let now = OffsetDateTime::now_utc();
+        let scope = scope_for("ws-1", "sess-1");
+        let result = oversized_extract_result(now);
+        assert!(snapshot_result_heap_capacity(&result) >= 40 * 1024 * 1024);
+
+        let prepared = store.prepare(&scope, result, 1, now).unwrap();
+        let id = prepared.commit(now).unwrap();
+
+        let state = store.lock();
+        let (stored_id, entry) = state.cache.entries().get_key_value(id.as_str()).expect("snapshot");
+        let stored = entry.value.view.result();
+        assert_eq!(stored.pages.capacity(), stored.pages.len());
+        assert_eq!(stored.failures.capacity(), stored.failures.len());
+        let retained = stored_id.capacity()
+            + entry.bucket.heap_capacity()
+            + snapshot_result_heap_capacity(stored);
+        assert!(
+            retained <= entry.bytes,
+            "retained heap capacity {retained} exceeded charged bytes {}",
+            entry.bytes
+        );
+        assert!(
+            retained < 32 * 1024,
+            "spare capacity leaked into WebSnapshotStore: retained={retained}"
+        );
+    }
+
+    #[test]
+    fn interleaved_prepare_cursor_revoke_and_drop_returns_usage_to_zero() {
+        let store = WebSnapshotStore::default();
+        let now = OffsetDateTime::now_utc();
+        let scope = scope_for("ws-1", "sess-1");
+
+        let committed = store
+            .prepare(&scope, oversized_extract_result(now), 1, now)
+            .unwrap()
+            .commit(now)
+            .unwrap();
+        let cursor = store
+            .issue_cursor(&scope, committed.as_str(), PagePosition::start(), now)
+            .unwrap();
+        let pending = store
+            .prepare(&scope, oversized_extract_result(now), 1, now)
+            .unwrap();
+        assert_eq!(store.usage().snapshots, 2);
+        assert_eq!(store.usage().cursors, 1);
+
+        store.revoke_issued(&scope, committed.as_str());
+        assert!(store.resolve_cursor(&scope, &cursor, now).is_err());
+        drop(pending);
+
+        let usage = store.usage();
+        assert_eq!(usage.snapshots, 0);
+        assert_eq!(usage.cursors, 0);
+        assert_eq!(usage.bytes, 0);
+    }
 }

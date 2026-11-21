@@ -58,6 +58,10 @@ macro_rules! knowledge_identifier {
             pub fn as_str(&self) -> &str {
                 &self.0
             }
+
+            pub fn heap_capacity(&self) -> usize {
+                self.0.capacity()
+            }
         }
 
         impl fmt::Display for $name {
@@ -104,6 +108,10 @@ macro_rules! knowledge_bounded_text {
 
             pub fn as_str(&self) -> &str {
                 &self.0
+            }
+
+            pub fn heap_capacity(&self) -> usize {
+                self.0.capacity()
             }
         }
 
@@ -388,6 +396,20 @@ pub struct KnowledgeReference {
     pub chunk_id: Option<KnowledgeChunkId>,
     pub uri: Option<KnowledgeUri>,
     pub content_digest: Option<KnowledgeContentDigest>,
+}
+
+impl KnowledgeReference {
+    pub fn heap_capacity(&self) -> usize {
+        self.backend_id.heap_capacity()
+            + self.source_id.heap_capacity()
+            + self.document_id.heap_capacity()
+            + self.chunk_id.as_ref().map_or(0, KnowledgeChunkId::heap_capacity)
+            + self.uri.as_ref().map_or(0, KnowledgeUri::heap_capacity)
+            + self
+                .content_digest
+                .as_ref()
+                .map_or(0, KnowledgeContentDigest::heap_capacity)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

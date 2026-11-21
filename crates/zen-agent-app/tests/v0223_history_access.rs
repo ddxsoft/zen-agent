@@ -20,6 +20,11 @@ mod history {
     pub(crate) use crate::history_access as access;
     pub(crate) use crate::history_references as references;
 }
+#[path = "../src/shared/handle_cache.rs"]
+pub(crate) mod shared_handle_cache;
+mod shared {
+    pub(crate) use crate::shared_handle_cache as handle_cache;
+}
 mod retrieval {
     pub(crate) mod guard {
         pub use zen_agent_app::retrieval_test_support::RetrievalContentGuard;

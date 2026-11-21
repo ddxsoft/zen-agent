@@ -181,8 +181,10 @@ impl HistoryReferenceStore {
         payloads: Vec<Handle>,
     ) -> Result<HistoryReferenceLease> {
         ensure!(payloads.len() <= 21, "history.reference_capacity_exceeded");
+        let owner = compact_owner(owner);
         let mut items = Vec::with_capacity(payloads.len());
         for payload in payloads {
+            let payload = compact_handle(payload);
             let bytes = serde_json::to_vec(&(
                 owner.user_id.0,
                 owner.project_id.map(|id| id.0),
@@ -319,6 +321,38 @@ impl Drop for HistoryReferenceLease {
             }
         }
     }
+}
+
+fn compact_owner(owner: &RetrievalOwner) -> RetrievalOwner {
+    let mut compacted = owner.clone();
+    compacted.workspace_id.shrink_to_fit();
+    compacted.task_id.shrink_to_fit();
+    compacted.turn_id.shrink_to_fit();
+    compacted.authorization_digest.shrink_to_fit();
+    compacted
+}
+
+fn compact_handle(mut payload: Handle) -> Handle {
+    match &mut payload {
+        Handle::Search { binding, backend } => {
+            binding.shrink_to_fit();
+            backend.shrink_to_fit();
+        }
+        Handle::Message { anchor } => {
+            anchor.source_digest.shrink_to_fit();
+        }
+        Handle::Read {
+            anchor,
+            reference,
+            backend,
+            ..
+        } => {
+            anchor.source_digest.shrink_to_fit();
+            reference.shrink_to_fit();
+            backend.shrink_to_fit();
+        }
+    }
+    payload
 }
 
 fn query_digest(query: &HistorySearch) -> Result<String> {
@@ -518,6 +552,109 @@ mod tests {
             .expires_at = Instant::now() - Duration::from_secs(1);
         assert!(pending.commit().is_err());
         assert!(store.0.lock().unwrap().is_empty());
+        Ok(())
+    }
+
+    fn oversized(text: &str) -> String {
+        let mut s = String::with_capacity(4 * 1024 * 1024);
+        s.push_str(text);
+        s
+    }
+
+    fn history_entry_heap_capacity(id: &String, entry: &HistoryEntry) -> usize {
+        let owner_cap = entry.owner.workspace_id.capacity()
+            + entry.owner.task_id.capacity()
+            + entry.owner.turn_id.capacity()
+            + entry.owner.authorization_digest.capacity();
+        let payload_cap = match &entry.payload {
+            Handle::Search { binding, backend } => binding.capacity() + backend.capacity(),
+            Handle::Message { anchor } => anchor.source_digest.capacity(),
+            Handle::Read {
+                anchor,
+                reference,
+                backend,
+                ..
+            } => anchor.source_digest.capacity() + reference.capacity() + backend.capacity(),
+        };
+        id.capacity() + owner_cap + payload_cap
+    }
+
+    #[test]
+    fn oversized_spare_capacity_strings_in_owner_and_handle_are_bounded_below_charged_bytes(
+    ) -> Result<()> {
+        let store = HistoryReferenceStore::default();
+        let owner = RetrievalOwner {
+            user_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            workspace_id: oversized("ws-1"),
+            session_id: SessionId(uuid::Uuid::new_v4()),
+            task_id: oversized("task-1"),
+            turn_id: oversized("turn-1"),
+            authorization_digest: oversized(&"a".repeat(64)),
+        };
+        let handle = Handle::Read {
+            anchor: HistoryAnchor {
+                session_id: owner.session_id.clone(),
+                event_id: zen_agent_domain::RuntimeEventId(uuid::Uuid::new_v4()),
+                sequence_no: 7,
+                source_digest: oversized(&"b".repeat(64)),
+            },
+            reference: oversized("ref-123"),
+            before: 2,
+            after: 2,
+            backend: oversized("backend-cursor"),
+        };
+        let lease = store.prepare(&owner, vec![handle])?;
+        let id = lease.handle().to_owned();
+        {
+            let cache = store.0.lock().unwrap();
+            let (stored_id, entry) = cache.entries().get_key_value(&id).expect("prepared entry");
+            let retained = history_entry_heap_capacity(stored_id, &entry.value);
+            assert!(
+                retained <= entry.bytes,
+                "retained heap capacity {retained} exceeded charged bytes {}",
+                entry.bytes
+            );
+            assert!(
+                retained < 16 * 1024,
+                "spare capacity leaked into HistoryReferenceStore: retained={retained}"
+            );
+        }
+        lease.commit()?;
+        Ok(())
+    }
+
+    #[test]
+    fn interleaved_prepare_revoke_and_drop_returns_quota_to_zero() -> Result<()> {
+        let store = HistoryReferenceStore::default();
+        let scope = scope();
+        let anchor = anchor(&scope);
+
+        let committed = store.prepare_search_page(
+            &scope,
+            &query(),
+            std::slice::from_ref(&anchor),
+            Some("backend-a"),
+        )?;
+        let committed_ids = committed.handles().to_vec();
+        committed.commit()?;
+
+        let pending = store.prepare_search(&scope.owner, &query(), "backend-pending")?;
+        let mut ctx = zen_agent_ports::ToolExecutionContext::test_default();
+        ctx.workspace_id = scope.owner.workspace_id.clone();
+        ctx.session_id = scope.owner.session_id.0.to_string();
+        ctx.task_id = scope.owner.task_id.clone();
+        store.revoke_issued(&ctx, &[committed_ids[0].as_str()]);
+        store.revoke_turn(
+            &scope.owner.session_id.0.to_string(),
+            &scope.owner.task_id,
+            &scope.owner.turn_id,
+        );
+        drop(pending);
+
+        let cache = store.0.lock().unwrap();
+        assert!(cache.is_empty());
+        assert_eq!(cache.total_bytes(), 0);
         Ok(())
     }
 }

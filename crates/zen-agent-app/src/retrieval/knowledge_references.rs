@@ -187,3 +187,87 @@ impl KnowledgeReferenceStore {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zen_agent_domain::{
+        KnowledgeBackendId, KnowledgeChunkId, KnowledgeContentDigest, KnowledgeDocumentId,
+        KnowledgeSourceId, KnowledgeUri,
+    };
+
+    fn oversized(text: &str) -> String {
+        let mut s = String::with_capacity(4 * 1024 * 1024);
+        s.push_str(text);
+        s
+    }
+
+    fn oversized_reference() -> KnowledgeReference {
+        KnowledgeReference {
+            backend_id: KnowledgeBackendId::new(oversized("zenkb")).unwrap(),
+            source_id: KnowledgeSourceId::new(oversized("col-1")).unwrap(),
+            document_id: KnowledgeDocumentId::new(oversized("doc-1")).unwrap(),
+            chunk_id: Some(KnowledgeChunkId::new(oversized("chunk-1")).unwrap()),
+            uri: Some(KnowledgeUri::new(oversized("https://example.invalid/doc#1")).unwrap()),
+            content_digest: Some(KnowledgeContentDigest::new(oversized("abc123def456")).unwrap()),
+        }
+    }
+
+    fn scope_for(workspace: &str, session: &str) -> RetrievalScope {
+        let mut ctx = zen_agent_ports::ToolExecutionContext::test_default();
+        ctx.workspace_id = oversized(workspace);
+        ctx.session_id = oversized(session);
+        RetrievalScope::from_context(&ctx).unwrap()
+    }
+
+    #[test]
+    fn oversized_spare_capacity_reference_and_scope_stay_within_charged_bytes() {
+        let store = KnowledgeReferenceStore::default();
+        let scope = scope_for("ws-1", "sess-1");
+        let reference = oversized_reference();
+        assert!(reference.heap_capacity() >= 20 * 1024 * 1024);
+        let now = OffsetDateTime::now_utc();
+        let id = store.issue(&scope, &reference, now).unwrap();
+
+        let state = store.0.lock().unwrap();
+        let (stored_id, entry) = state
+            .entries()
+            .get_key_value(&id)
+            .expect("committed reference");
+        let retained =
+            stored_id.capacity() + entry.bucket.heap_capacity() + entry.value.heap_capacity();
+        assert!(
+            retained <= entry.bytes,
+            "retained heap capacity {retained} exceeded charged bytes {}",
+            entry.bytes
+        );
+        assert!(
+            retained < 16 * 1024,
+            "spare capacity leaked into KnowledgeReferenceStore: retained={retained}"
+        );
+    }
+
+    #[test]
+    fn interleaved_prepare_revoke_and_drop_returns_usage_to_zero() {
+        let store = KnowledgeReferenceStore::default();
+        let scope = scope_for("ws-1", "sess-1");
+        let reference = oversized_reference();
+        let now = OffsetDateTime::now_utc();
+
+        let committed_id = store.issue(&scope, &reference, now).unwrap();
+        let pending = store
+            .prepare(&scope, std::slice::from_ref(&reference), now)
+            .unwrap();
+        let second_id = store.issue(&scope, &reference, now).unwrap();
+        assert_eq!(store.usage().handles, 3);
+
+        store.revoke_issued(&scope, [committed_id]);
+        drop(pending);
+        store.revoke_session(&scope);
+        assert!(store.resolve(&scope, &second_id, now).is_err());
+
+        let usage = store.usage();
+        assert_eq!(usage.handles, 0);
+        assert_eq!(usage.bytes, 0);
+    }
+}

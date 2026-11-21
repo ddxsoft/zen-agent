@@ -628,3 +628,118 @@ fn citation_targets(text: &str) -> BTreeSet<String> {
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoopFeedbackStore;
+
+    #[async_trait::async_trait]
+    impl KnowledgeFeedbackStorePort for NoopFeedbackStore {
+        async fn record_use(&self, _event: &KnowledgeUseEvent) -> Result<()> {
+            Ok(())
+        }
+        async fn record_feedback(
+            &self,
+            _scope: &RetrievalOwner,
+            _origin: KnowledgeFeedbackOrigin,
+            _input: &KnowledgeFeedbackInput,
+        ) -> Result<KnowledgeFeedbackReceipt> {
+            anyhow::bail!("unused in tracking unit test")
+        }
+        async fn usage(&self, _query: &KnowledgeUsageQuery) -> Result<KnowledgeUsageReport> {
+            anyhow::bail!("unused in tracking unit test")
+        }
+        async fn prune(&self, _now: OffsetDateTime, _limit: u16) -> Result<u32> {
+            Ok(0)
+        }
+        async fn set_retention_days(&self, _days: u8) -> Result<()> {
+            Ok(())
+        }
+        async fn note_dropped(&self, _workspace_id: &str) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn oversized(text: &str) -> String {
+        let mut s = String::with_capacity(4 * 1024 * 1024);
+        s.push_str(text);
+        s
+    }
+
+    fn entry_heap_capacity(id: &String, entry: &Entry) -> usize {
+        let deliveries_cap = entry.deliveries.capacity() * std::mem::size_of::<(String, String)>()
+            + entry
+                .deliveries
+                .iter()
+                .map(|(tool, digest)| tool.capacity() + digest.capacity())
+                .sum::<usize>();
+        let consumed_cap = entry
+            .consumed
+            .as_ref()
+            .map_or(0, |(req, tool)| req.capacity() + tool.capacity());
+        id.capacity()
+            + entry.owner.workspace_id.capacity()
+            + entry.owner.task_id.capacity()
+            + entry.owner.turn_id.capacity()
+            + entry.owner.authorization_digest.capacity()
+            + entry.search.capacity()
+            + entry.policy.capacity()
+            + entry.reference.heap_capacity()
+            + deliveries_cap
+            + consumed_cap
+    }
+
+    #[tokio::test]
+    async fn oversized_spare_capacity_owner_and_reference_stay_within_charged_bytes_and_preserve_feedback_lifecycle(
+    ) -> Result<()> {
+        let tracker = KnowledgeUseTracker::new(Arc::new(NoopFeedbackStore));
+        tracker.set_enabled(true).await;
+        let now = OffsetDateTime::now_utc();
+        let owner = RetrievalOwner {
+            user_id: UserId::local_single_user(),
+            project_id: None,
+            workspace_id: oversized("ws-1"),
+            session_id: SessionId(uuid::Uuid::new_v4()),
+            task_id: oversized("task-1"),
+            turn_id: oversized("turn-1"),
+            authorization_digest: oversized(&"a".repeat(64)),
+        };
+        let reference = KnowledgeReference {
+            backend_id: KnowledgeBackendId::new(oversized("zenkb"))?,
+            source_id: KnowledgeSourceId::new(oversized("col-1"))?,
+            document_id: KnowledgeDocumentId::new(oversized("doc-1"))?,
+            chunk_id: Some(KnowledgeChunkId::new(oversized("chunk-1"))?),
+            uri: Some(KnowledgeUri::new(oversized("https://example.invalid/doc#1"))?),
+            content_digest: Some(KnowledgeContentDigest::new(oversized("digest-1"))?),
+        };
+        assert!(reference.heap_capacity() >= 20 * 1024 * 1024);
+
+        tracker.bind_reference(&owner, "search-1", "ref-1", &reference, POLICY, now)?;
+        tracker
+            .fetched(&owner, "search-1", &reference, "call-1", true, None)
+            .await?;
+        for idx in 0..4 {
+            tracker.delivered(&owner, "ref-1", &format!("call-{idx}"), &format!("out-{idx}"))?;
+        }
+        tracker.consumed(&owner, "req-1", &["ref-1".to_owned()]).await?;
+
+        let state = tracker.state.lock().unwrap();
+        let (id, entry) = state.entries.get_key_value("ref-1").expect("bound entry");
+        assert!(entry.fetched);
+        assert_eq!(entry.deliveries.len(), 4);
+        assert!(entry.consumed.is_some());
+        let retained = entry_heap_capacity(id, entry);
+        assert!(
+            retained <= entry.bytes,
+            "retained heap capacity {retained} exceeded charged bytes {}",
+            entry.bytes
+        );
+        assert!(
+            retained < 16 * 1024,
+            "spare capacity leaked into KnowledgeUseTracker: retained={retained}"
+        );
+        Ok(())
+    }
+}
