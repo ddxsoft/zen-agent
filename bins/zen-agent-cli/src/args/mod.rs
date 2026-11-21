@@ -1,30 +1,13 @@
 //! Clap argument definitions for `zen`. No client/network/RPC.
 use clap::{Args, Parser, Subcommand};
 
-mod approval;
 mod auth;
-mod autonomy;
 mod call;
-mod channels;
 mod chat;
 mod config;
-mod core;
-mod diagnostics;
-mod extensions;
-mod knowledge;
-mod mcp;
-mod memory;
 mod ops;
-mod profile;
-mod provider;
-mod registry;
 mod root;
-mod scheduler;
-mod session;
 mod skills;
-mod sources;
-mod stewardship;
-mod task;
 
 pub use auth::AuthCommand;
 pub use call::CallArgs;

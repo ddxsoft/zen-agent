@@ -1,29 +1,18 @@
 //! Command runners (run_*). Formatting stays in crate root until Task 4.
-mod approval;
 mod auth;
 pub use auth::run_auth_command;
-mod autonomy;
 mod call;
 mod channels;
 mod chat;
 mod config;
-mod core;
-mod diagnostics;
-mod extensions;
 mod knowledge;
 pub(crate) use knowledge::format_usage;
 mod mcp;
-mod memory;
 mod ops;
-mod profile;
-mod provider;
-mod registry;
 mod scheduler;
 pub(crate) mod session;
 pub mod skill_usage;
 mod skills;
-mod sources;
-mod stewardship;
 mod task;
 
 use crate::client;

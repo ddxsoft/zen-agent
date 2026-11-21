@@ -257,3 +257,52 @@ fn input_capture_guard_allows_root_capture_and_ignores_non_rust_files() {
     );
     assert!(input_capture_offenders(fixture.path()).is_empty());
 }
+
+#[test]
+fn args_commands_and_dispatch_contain_no_comment_only_placeholders_and_keep_active_entries() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut comment_only_files = Vec::new();
+    for subdir in ["args", "commands", "dispatch"] {
+        let dir = root.join(subdir);
+        for path in rust_source_paths(&dir) {
+            let source = std::fs::read_to_string(&path).expect("read CLI source");
+            let has_code = source.lines().any(|line| {
+                let trimmed = line.trim();
+                !trimmed.is_empty() && !trimmed.starts_with("//")
+            });
+            if !has_code {
+                comment_only_files.push(path.display().to_string());
+            }
+        }
+    }
+    comment_only_files.sort();
+    assert!(
+        comment_only_files.is_empty(),
+        "comment-only CLI placeholder files must be retired:\n{}",
+        comment_only_files.join("\n")
+    );
+
+    // Active dispatch handlers and command re-exports must remain intact.
+    for active in [
+        "dispatch/channels.rs",
+        "dispatch/stewardship.rs",
+        "commands/channels.rs",
+        "commands/mcp.rs",
+        "commands/scheduler.rs",
+    ] {
+        let source = std::fs::read_to_string(root.join(active))
+            .unwrap_or_else(|err| panic!("missing active CLI module {active}: {err}"));
+        assert!(
+            source.lines().any(|line| {
+                let trimmed = line.trim();
+                !trimmed.is_empty() && !trimmed.starts_with("//")
+            }),
+            "active CLI module {active} must contain real code"
+        );
+    }
+    let lib = read("src/lib.rs");
+    assert!(
+        lib.contains("pub use commands::"),
+        "lib.rs must keep commands compatibility re-exports"
+    );
+}
