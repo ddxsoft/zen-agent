@@ -37,20 +37,22 @@ use zen_agent_ports::{
     McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
     McpOAuthTokenStorePort, McpOperatorStorePort, McpRegistryStorePort, McpToolGrantStorePort,
     MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, MemoryVectorIndexPort,
-    PolicyEvaluatorPort, ProfileFactStorePort, ReductionMetricsStorePort,
+    PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort, ReductionMetricsStorePort,
     RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort,
     RuntimeEventStorePort, SandboxProfileCatalogPort, SemanticRendererPort,
     SessionSkillConfirmationStorePort, SessionSkillOperationsStorePort, SessionSkillStateStorePort,
     SessionStorePort, SkillAttachmentProposalStorePort, SkillCandidateStorePort,
     SkillEffectivenessFeedbackStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
-    WorkspaceFrontierRuntimePolicyStorePort, WorkspaceReductionPolicyStorePort,
+    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort,
+    ToolOutputCompactorPort, ToolRegistryPort, WorkspaceFrontierRuntimePolicyStorePort,
+    WorkspaceReductionPolicyStorePort,
 };
 
 use crate::readiness::snapshot::SandboxReadinessProvider;
 use crate::{
-    app::composition::{RuntimeArchitecture, RuntimeDependencyHandles, RuntimeOptions},
+    app::composition::{
+        RuntimeArchitecture, RuntimeDependencyHandles, RuntimeOptions, TaskGraphRuntimeStore,
+    },
     app::constrained_process_descriptor::{
         constrained_process_tool_spec_for_test, ConstrainedProcessDescriptor,
         ConstrainedProcessDescriptorRegistration,
@@ -797,84 +799,20 @@ impl RuntimeBuilder {
         self.validate_semantic_fold_config()?;
         let config = self.config.clone();
         let runtime_options = self.runtime_options_with_sandbox().await?;
-        let preopened_store = config.sqlite_runtime_state_store.clone();
-        let architecture = match (
-            config.database_url,
-            config.workspace_root,
-            config.session_tool_budget,
-        ) {
-            (Some(database_url), Some(workspace_root), None) => {
-                build_sqlite_runtime_architecture(
-                    &database_url,
-                    workspace_root,
-                    zen_agent_adapters::StubChatModel,
-                    StaticExtensionCatalog::for_p5_m1(),
-                    default_session_tool_budget(),
-                    runtime_options.clone(),
-                    preopened_store,
-                )
-                .await?
-            }
-            (Some(database_url), None, None) => {
-                let workspace_root = unique_workspace_root();
-                build_sqlite_runtime_architecture(
-                    &database_url,
-                    workspace_root,
-                    zen_agent_adapters::StubChatModel,
-                    StaticExtensionCatalog::for_p5_m1(),
-                    default_session_tool_budget(),
-                    runtime_options.clone(),
-                    preopened_store,
-                )
-                .await?
-            }
-            (None, Some(workspace_root), None) => {
-                let database_url = unique_database_url();
-                build_sqlite_runtime_architecture(
-                    &database_url,
-                    workspace_root,
-                    zen_agent_adapters::StubChatModel,
-                    StaticExtensionCatalog::for_p5_m1(),
-                    default_session_tool_budget(),
-                    runtime_options.clone(),
-                    preopened_store,
-                )
-                .await?
-            }
-            (None, None, Some(max_tool_units)) => {
-                build_budgeted_sqlite_runtime_architecture(
-                    unique_database_url(),
-                    unique_workspace_root(),
-                    max_tool_units,
-                    runtime_options.clone(),
-                    preopened_store,
-                )
-                .await?
-            }
-            (None, None, None) => {
-                let database_url = unique_database_url();
-                build_sqlite_runtime_architecture(
-                    &database_url,
-                    unique_workspace_root(),
-                    zen_agent_adapters::StubChatModel,
-                    StaticExtensionCatalog::for_p5_m1(),
-                    default_session_tool_budget(),
-                    runtime_options.clone(),
-                    preopened_store,
-                )
-                .await?
-            }
-            (database_url, workspace_root, Some(max_tool_units)) => {
-                build_budgeted_sqlite_runtime_architecture(
-                    database_url.unwrap_or_else(unique_database_url),
-                    workspace_root.unwrap_or_else(unique_workspace_root),
-                    max_tool_units,
-                    runtime_options.clone(),
-                    preopened_store,
-                )
-                .await?
-            }
-        };
+        let database_url = config.database_url.unwrap_or_else(unique_database_url);
+        let workspace_root = config.workspace_root.unwrap_or_else(unique_workspace_root);
+        let session_tool_budget_limit =
+            PersonalBudgetLimit::from_configured_session_cap(config.session_tool_budget);
+        let architecture = build_sqlite_runtime_architecture(
+            &database_url,
+            workspace_root,
+            StubChatModel,
+            StaticExtensionCatalog::for_p5_m1(),
+            session_tool_budget_limit,
+            runtime_options,
+            config.sqlite_runtime_state_store,
+        )
+        .await?;
         Ok(ZenAgentApp::from_architecture(architecture))
     }
 
@@ -1346,25 +1284,6 @@ fn publish_sandbox_failure(provider: &SandboxReadinessProvider, field: &str, rea
     provider.replace(readiness);
 }
 
-async fn build_budgeted_sqlite_runtime_architecture(
-    database_url: String,
-    workspace_root: PathBuf,
-    max_tool_units: u32,
-    runtime_options: RuntimeOptions,
-    preopened_store: Option<SqliteRuntimeStateStore>,
-) -> anyhow::Result<RuntimeArchitecture> {
-    build_sqlite_runtime_architecture(
-        &database_url,
-        workspace_root,
-        StubChatModel,
-        StaticExtensionCatalog::for_p5_m1(),
-        PersonalBudgetLimit::session_tool_units(max_tool_units),
-        runtime_options,
-        preopened_store,
-    )
-    .await
-}
-
 pub(crate) async fn build_sqlite_runtime_architecture<M, K>(
     database_url: &str,
     workspace_root: PathBuf,
@@ -1591,20 +1510,7 @@ where
     } else {
         None
     };
-    if runtime_options.team_stores.is_none() {
-        runtime_options.team_stores = Some(zen_agent_ports::TeamWorkspaceStoreBundle::from_store(
-            Arc::new(store.clone()),
-        ));
-    }
-    if runtime_options.team_knowledge_store.is_none() {
-        runtime_options.team_knowledge_store = Some(Arc::new(store.clone()));
-    }
-    if runtime_options.calibration_store.is_none() {
-        runtime_options.calibration_store = Some(Arc::new(store.clone()));
-    }
-    if runtime_options.legacy_approval_store_for_test.is_none() {
-        runtime_options.legacy_approval_store_for_test = Some(Arc::new(store.clone()));
-    }
+    apply_sqlite_store_option_defaults(&mut runtime_options, &store);
     if runtime_options.semantic_fold_runtime_config.enabled
         && runtime_options.semantic_renderer.is_none()
         && !(runtime_options.team_enforced || runtime_options.team_feishu.is_some())
@@ -1639,9 +1545,6 @@ where
                 Some(Arc::new(PolicyToolApprovalHandoff::new(authority, ttl)));
         }
     }
-    if runtime_options.external_source_trust_policy_store.is_none() {
-        runtime_options.external_source_trust_policy_store = Some(Arc::new(store.clone()));
-    }
     if let (Some(policy), Some(handoff)) = (
         team_policy.as_ref(), runtime_options.policy_tool_approval_handoff.as_ref(),
     ) {
@@ -1665,32 +1568,6 @@ where
         runtime_options.approval_cards = Some(Arc::new(crate::team_approval_cards::TeamApprovalCards::new(
             Arc::new(store.clone()), authority, transport, config,
         )));
-    }
-    if runtime_options.frontier_runtime_policy_store.is_none() {
-        runtime_options.frontier_runtime_policy_store = Some(Arc::new(store.clone()));
-    }
-    if runtime_options.executable_source_lifecycle_store.is_none() {
-        runtime_options.executable_source_lifecycle_store = Some(Arc::new(store.clone()));
-    }
-    if runtime_options.mcp_operator_store.is_none() {
-        runtime_options.mcp_operator_store = Some(Arc::new(store.clone()));
-    }
-    if runtime_options.mcp_registry_store.is_none() {
-        runtime_options.mcp_registry_store = Some(Arc::new(store.clone()));
-    }
-    if runtime_options.mcp_config_store.is_none() {
-        runtime_options.mcp_config_store = Some(Arc::new(store.clone()));
-    }
-    if runtime_options.mcp_tool_grant_store.is_none() {
-        runtime_options.mcp_tool_grant_store = Some(Arc::new(store.clone()));
-    }
-    if runtime_options.session_skill_deps.is_none() {
-        runtime_options.session_skill_deps = Some(RuntimeSessionSkillDeps {
-            proposal_store: Arc::new(store.clone()),
-            state_store: Arc::new(store.clone()),
-            confirmation_store: Arc::new(store.clone()),
-            operations_store: Arc::new(store.clone()),
-        });
     }
     let tool_executor = crate::mobile_access::dispatch::SharedToolExecutor(
         match runtime_options.result_admission.clone() {
@@ -1731,51 +1608,85 @@ where
             tracing::warn!(reason_code="team.tokens.recovery_pending");
         }
     }
-    let architecture = build_runtime_architecture(
-        &store,
-        &store,
-        &store,
-        &store,
-        &store,
-        &zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(&store),
-        &store,
-        &store,
-        &store,
-        &store,
-        &store,
-        &tool_registry,
-        &tool_executor,
-        &BuiltinPromptInjectionGuard,
-        &BuiltinToolOutputCompactor,
-        &chat_model,
-        &RuntimeToolPolicy {
+    let repos = StorageRepos::from_sqlite_store(&store);
+    let adapters = RuntimeAdapters {
+        tool_registry: Arc::new(tool_registry),
+        tool_executor: Arc::new(tool_executor),
+        prompt_guard: Arc::new(BuiltinPromptInjectionGuard),
+        tool_output_compactor: Arc::new(BuiltinToolOutputCompactor),
+        chat_model: Arc::new(chat_model),
+        policy: Arc::new(RuntimeToolPolicy {
             inner: StaticPersonalPolicyEvaluator::new(),
             team: team_policy,
             admit_constrained_fixture: runtime_options.constrained_process_descriptor.is_some(),
             session_programs,
-        },
-        &store,
-        &StaticSandboxProfileCatalog::standard(),
-        &extension_catalog,
-        &store,
-        &store,
-        &store,
-        &store,
-        Arc::new(store.clone()),
-        &store,
-        &store,
-        &store,
+        }),
+        sandbox_profiles: Arc::new(StaticSandboxProfileCatalog::standard()),
+        extensions: Arc::new(extension_catalog),
+    };
+    let bootstrap = RuntimeBootstrapContext {
         workspace_root,
         session_tool_budget_limit,
-        SkillAttachmentPolicySource::default(),
+        skill_attachment_policy_source: SkillAttachmentPolicySource::default(),
         runtime_options,
-        None,
-    );
+        memory_vector_index: None,
+    };
+    let architecture = build_runtime_architecture(repos, adapters, bootstrap);
     architecture
         .task_service()
         .reconcile_policy_tool_claims(256)
         .await?;
     Ok(architecture)
+}
+
+fn apply_sqlite_store_option_defaults(
+    runtime_options: &mut RuntimeOptions,
+    store: &SqliteRuntimeStateStore,
+) {
+    let shared = Arc::new(store.clone());
+    if runtime_options.team_stores.is_none() {
+        runtime_options.team_stores = Some(zen_agent_ports::TeamWorkspaceStoreBundle::from_store(
+            shared.clone(),
+        ));
+    }
+    if runtime_options.team_knowledge_store.is_none() {
+        runtime_options.team_knowledge_store = Some(shared.clone());
+    }
+    if runtime_options.calibration_store.is_none() {
+        runtime_options.calibration_store = Some(shared.clone());
+    }
+    if runtime_options.legacy_approval_store_for_test.is_none() {
+        runtime_options.legacy_approval_store_for_test = Some(shared.clone());
+    }
+    if runtime_options.external_source_trust_policy_store.is_none() {
+        runtime_options.external_source_trust_policy_store = Some(shared.clone());
+    }
+    if runtime_options.frontier_runtime_policy_store.is_none() {
+        runtime_options.frontier_runtime_policy_store = Some(shared.clone());
+    }
+    if runtime_options.executable_source_lifecycle_store.is_none() {
+        runtime_options.executable_source_lifecycle_store = Some(shared.clone());
+    }
+    if runtime_options.mcp_operator_store.is_none() {
+        runtime_options.mcp_operator_store = Some(shared.clone());
+    }
+    if runtime_options.mcp_registry_store.is_none() {
+        runtime_options.mcp_registry_store = Some(shared.clone());
+    }
+    if runtime_options.mcp_config_store.is_none() {
+        runtime_options.mcp_config_store = Some(shared.clone());
+    }
+    if runtime_options.mcp_tool_grant_store.is_none() {
+        runtime_options.mcp_tool_grant_store = Some(shared.clone());
+    }
+    if runtime_options.session_skill_deps.is_none() {
+        runtime_options.session_skill_deps = Some(RuntimeSessionSkillDeps {
+            proposal_store: shared.clone(),
+            state_store: shared.clone(),
+            confirmation_store: shared.clone(),
+            operations_store: shared,
+        });
+    }
 }
 
 fn unique_database_url() -> String {
@@ -1784,10 +1695,6 @@ fn unique_database_url() -> String {
         uuid::Uuid::new_v4()
     ));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
-}
-
-fn default_session_tool_budget() -> PersonalBudgetLimit {
-    PersonalBudgetLimit::unlimited_session()
 }
 
 fn unique_workspace_root() -> PathBuf {
@@ -1835,113 +1742,157 @@ pub(crate) trait RuntimeArchitectureSource {
     fn runtime_architecture(&self) -> &RuntimeArchitecture;
 }
 
-pub(crate) fn build_runtime_architecture<
-    S,
-    E,
-    T,
-    TE,
-    TC,
-    AR,
-    BJ,
-    N,
-    CG,
-    P,
-    W,
-    R,
-    X,
-    M,
-    Y,
-    Z,
-    Q,
-    K,
-    H,
-    I,
-    J,
-    L,
-    G,
-    U,
->(
-    session_store: &S,
-    runtime_event_store: &E,
-    task_store: &T,
-    task_event_store: &TE,
-    tool_call_store: &TC,
-    approval_request_store: &AR,
-    background_job_store: &BJ,
-    memory_store: &N,
-    context_guard_store: &CG,
-    context_projection_store: &P,
-    workspace_reduction_policy_store: &W,
-    tool_registry: &R,
-    tool_executor: &X,
-    prompt_guard: &BuiltinPromptInjectionGuard,
-    tool_output_compactor: &BuiltinToolOutputCompactor,
-    chat_model: &M,
-    policy_evaluator: &Y,
-    budget_ledger: &Z,
-    sandbox_profile_catalog: &Q,
-    extension_catalog: &K,
-    experience_record_store: &H,
-    profile_fact_store: &I,
-    skill_candidate_store: &J,
-    skill_registry_store: &L,
-    skill_package_state_store: Arc<dyn SkillPackageStateStorePort>,
-    gateway_binding_store: &G,
-    stewardship_store: &U,
-    autonomy_store: &U,
-    workspace_root: PathBuf,
-    session_tool_budget_limit: PersonalBudgetLimit,
-    skill_attachment_policy_source: SkillAttachmentPolicySource,
-    runtime_options: RuntimeOptions,
-    memory_vector_index: Option<Arc<dyn MemoryVectorIndexPort>>,
-) -> RuntimeArchitecture
-where
-    S: SessionStorePort + Clone + 'static,
-    E: RuntimeEventStorePort + Clone + 'static,
-    T: TaskStorePort + TaskGraphStorePort + TaskDelegationPlanStorePort + Clone + 'static,
-    TE: TaskEventStorePort + Clone + 'static,
-    TC: ToolCallStorePort + Clone + 'static,
-    AR: LegacyApprovalHistoryReader + Clone + 'static,
-    BJ: BackgroundJobStorePort + Clone + 'static,
-    N: MemoryStorePort + MemoryEvidenceStorePort + MemoryDepositionStorePort + Clone + 'static,
-    CG: ContextGuardStorePort + Clone + 'static,
-    P: ContextProjectionStorePort + Clone + 'static,
-    W: WorkspaceReductionPolicyStorePort
-        + ReductionMetricsStorePort
-        + CanaryPromotionStorePort
-        + Clone
-        + 'static,
-    R: ToolRegistryPort + Clone + 'static,
-    X: ToolExecutorPort + Clone + 'static,
-    M: ChatModelPort + Clone + 'static,
-    Y: PolicyEvaluatorPort + Clone + 'static,
-    Z: BudgetLedgerPort + Clone + 'static,
-    Q: SandboxProfileCatalogPort + Clone + 'static,
-    K: ExtensionCatalogPort + Clone + 'static,
-    H: ExperienceRecordStorePort + LearningIntentStorePort + Clone + Send + Sync + 'static,
-    I: ProfileFactStorePort + Clone + 'static,
-    J: SkillCandidateStorePort + Clone + 'static,
-    L: SkillRegistryStorePort + SkillEffectivenessFeedbackStorePort + Clone + 'static,
-    G: GatewayBindingStorePort
-        + ChannelStorePort
-        + ChannelPairingStorePort
-        + ChannelTraceStorePort
-        + ChannelDeliveryGovernanceStatePort
-        + Clone
-        + 'static,
-    U: StewardshipStorePort + AutonomyStorePort + Clone + 'static,
-{
-    let memory_handle = Arc::new(memory_store.clone());
-    let learning_handle = Arc::new(experience_record_store.clone());
-    let channel_handle = Arc::new(gateway_binding_store.clone());
-    let channel_trace_handle = Arc::new(gateway_binding_store.clone());
+/// Explicit core runtime storage ports grouped by domain rather than positional generics.
+#[derive(Clone)]
+pub(crate) struct CoreRuntimeRepos {
+    pub sessions: Arc<dyn SessionStorePort>,
+    pub runtime_events: Arc<dyn RuntimeEventStorePort>,
+    pub tasks: Arc<dyn TaskStorePort>,
+    pub task_graphs: Arc<dyn TaskGraphRuntimeStore>,
+    pub task_events: Arc<dyn TaskEventStorePort>,
+    pub tool_calls: Arc<dyn ToolCallStorePort>,
+    pub approvals: Arc<dyn LegacyApprovalHistoryReader>,
+    pub background_jobs: Arc<dyn BackgroundJobStorePort>,
+    pub budget: Arc<dyn BudgetLedgerPort>,
+}
+
+/// Explicit memory and context-reduction storage ports.
+/// Semantic memory / vector index remains independently injected via `RuntimeOptions` / `RuntimeBootstrapContext`.
+#[derive(Clone)]
+pub(crate) struct MemoryAndContextRepos {
+    pub memories: Arc<dyn MemoryStorePort>,
+    pub memory_evidence: Arc<dyn MemoryEvidenceStorePort>,
+    pub memory_deposition: Arc<dyn MemoryDepositionStorePort>,
+    pub context_guard: Arc<dyn ContextGuardStorePort>,
+    pub context_projections: Arc<dyn ContextProjectionStorePort>,
+    pub workspace_reduction_policy: Arc<dyn WorkspaceReductionPolicyStorePort>,
+    pub reduction_metrics: Arc<dyn ReductionMetricsStorePort>,
+    pub canary_promotion: Arc<dyn CanaryPromotionStorePort>,
+}
+
+/// Explicit learning, profile, and skill-registry storage ports.
+#[derive(Clone)]
+pub(crate) struct LearningAndSkillRepos {
+    pub experiences: Arc<dyn ExperienceRecordStorePort + Send + Sync>,
+    pub learning_intents: Arc<dyn LearningIntentStorePort + Send + Sync>,
+    pub profiles: Arc<dyn ProfileFactStorePort>,
+    pub skill_candidates: Arc<dyn SkillCandidateStorePort>,
+    pub skill_registry: Arc<dyn SkillRegistryStorePort>,
+    pub skill_effectiveness_feedback: Arc<dyn SkillEffectivenessFeedbackStorePort>,
+    pub skill_package_state: Arc<dyn SkillPackageStateStorePort>,
+}
+
+/// Explicit channel, gateway, stewardship, and autonomy storage ports.
+#[derive(Clone)]
+pub(crate) struct ChannelAndStewardshipRepos {
+    pub gateway_bindings: Arc<dyn GatewayBindingStorePort>,
+    pub channels: Arc<dyn ChannelStorePort>,
+    pub channel_pairings: Arc<dyn ChannelPairingStorePort>,
+    pub channel_traces: Arc<dyn ChannelTraceStorePort>,
+    pub channel_delivery_governance: Arc<dyn ChannelDeliveryGovernanceStatePort>,
+    pub stewardship: Arc<dyn StewardshipStorePort>,
+    pub autonomy: Arc<dyn AutonomyStorePort>,
+}
+
+/// Explicit grouped storage dependencies for runtime composition.
+/// Keeps every port independently substitutable without introducing an omnibus storage super-trait.
+#[derive(Clone)]
+pub(crate) struct StorageRepos {
+    pub core: CoreRuntimeRepos,
+    pub memory_and_context: MemoryAndContextRepos,
+    pub learning_and_skills: LearningAndSkillRepos,
+    pub channel_and_stewardship: ChannelAndStewardshipRepos,
+}
+
+impl StorageRepos {
+    pub(crate) fn from_sqlite_store(store: &SqliteRuntimeStateStore) -> Self {
+        let shared = Arc::new(store.clone());
+        let approvals: Arc<dyn LegacyApprovalHistoryReader> =
+            Arc::new(zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(store));
+        Self {
+            core: CoreRuntimeRepos {
+                sessions: shared.clone(),
+                runtime_events: shared.clone(),
+                tasks: shared.clone(),
+                task_graphs: shared.clone(),
+                task_events: shared.clone(),
+                tool_calls: shared.clone(),
+                approvals,
+                background_jobs: shared.clone(),
+                budget: shared.clone(),
+            },
+            memory_and_context: MemoryAndContextRepos {
+                memories: shared.clone(),
+                memory_evidence: shared.clone(),
+                memory_deposition: shared.clone(),
+                context_guard: shared.clone(),
+                context_projections: shared.clone(),
+                workspace_reduction_policy: shared.clone(),
+                reduction_metrics: shared.clone(),
+                canary_promotion: shared.clone(),
+            },
+            learning_and_skills: LearningAndSkillRepos {
+                experiences: shared.clone(),
+                learning_intents: shared.clone(),
+                profiles: shared.clone(),
+                skill_candidates: shared.clone(),
+                skill_registry: shared.clone(),
+                skill_effectiveness_feedback: shared.clone(),
+                skill_package_state: shared.clone(),
+            },
+            channel_and_stewardship: ChannelAndStewardshipRepos {
+                gateway_bindings: shared.clone(),
+                channels: shared.clone(),
+                channel_pairings: shared.clone(),
+                channel_traces: shared.clone(),
+                channel_delivery_governance: shared.clone(),
+                stewardship: shared.clone(),
+                autonomy: shared,
+            },
+        }
+    }
+}
+
+/// Explicit non-storage runtime adapters (tooling, model, policy, sandbox, extensions).
+#[derive(Clone)]
+pub(crate) struct RuntimeAdapters {
+    pub tool_registry: Arc<dyn ToolRegistryPort>,
+    pub tool_executor: Arc<dyn ToolExecutorPort>,
+    pub prompt_guard: Arc<dyn PromptGuardPort>,
+    pub tool_output_compactor: Arc<dyn ToolOutputCompactorPort>,
+    pub chat_model: Arc<dyn ChatModelPort>,
+    pub policy: Arc<dyn PolicyEvaluatorPort>,
+    pub sandbox_profiles: Arc<dyn SandboxProfileCatalogPort>,
+    pub extensions: Arc<dyn ExtensionCatalogPort>,
+}
+
+/// Explicit runtime bootstrap configuration and optional independent accelerators.
+pub(crate) struct RuntimeBootstrapContext {
+    pub workspace_root: PathBuf,
+    pub session_tool_budget_limit: PersonalBudgetLimit,
+    pub skill_attachment_policy_source: SkillAttachmentPolicySource,
+    pub runtime_options: RuntimeOptions,
+    pub memory_vector_index: Option<Arc<dyn MemoryVectorIndexPort>>,
+}
+
+pub(crate) fn build_runtime_architecture(
+    repos: StorageRepos,
+    adapters: RuntimeAdapters,
+    bootstrap: RuntimeBootstrapContext,
+) -> RuntimeArchitecture {
+    let RuntimeBootstrapContext {
+        workspace_root,
+        session_tool_budget_limit,
+        skill_attachment_policy_source,
+        runtime_options,
+        memory_vector_index,
+    } = bootstrap;
     let channel_transport_registry = runtime_options
         .channel_transport_registry
         .clone()
         .unwrap_or_else(|| {
             Arc::new(zen_agent_channel_composition::ChannelTransportRegistry::default())
         });
-    let stewardship_handle = Arc::new(stewardship_store.clone());
     let frontier_runtime_policy = runtime_options
         .frontier_runtime_policy_store
         .clone()
@@ -1959,59 +1910,60 @@ where
         .as_ref()
         .map(|deps| deps.index.clone())
         .or(memory_vector_index);
+    let prompt_guard = runtime_options
+        .prompt_guard
+        .clone()
+        .unwrap_or(adapters.prompt_guard);
 
     RuntimeArchitecture::new(
         RuntimeDependencyHandles {
-            sessions: Arc::new(session_store.clone()),
+            sessions: repos.core.sessions,
             skill_attachment_proposals: session_skill_deps.proposal_store,
             session_skill_states: session_skill_deps.state_store,
             session_skill_confirmations: session_skill_deps.confirmation_store,
             session_skill_operations: session_skill_deps.operations_store,
-            runtime_events: Arc::new(runtime_event_store.clone()),
+            runtime_events: repos.core.runtime_events,
             calibration,
-            tasks: Arc::new(task_store.clone()),
-            task_graphs: Arc::new(task_store.clone()),
-            task_events: Arc::new(task_event_store.clone()),
-            tool_calls: Arc::new(tool_call_store.clone()),
-            approvals: Arc::new(approval_request_store.clone()),
-            background_jobs: Arc::new(background_job_store.clone()),
-            memories: memory_handle.clone(),
+            tasks: repos.core.tasks,
+            task_graphs: repos.core.task_graphs,
+            task_events: repos.core.task_events,
+            tool_calls: repos.core.tool_calls,
+            approvals: repos.core.approvals,
+            background_jobs: repos.core.background_jobs,
+            memories: repos.memory_and_context.memories,
             memory_vector_index,
-            memory_evidence: memory_handle.clone(),
-            memory_deposition: memory_handle,
-            context_guard: Arc::new(context_guard_store.clone()),
-            context_projections: Arc::new(context_projection_store.clone()),
-            workspace_reduction_policy: Arc::new(workspace_reduction_policy_store.clone()),
-            reduction_metrics: Arc::new(workspace_reduction_policy_store.clone()),
-            canary_promotion: Arc::new(workspace_reduction_policy_store.clone()),
+            memory_evidence: repos.memory_and_context.memory_evidence,
+            memory_deposition: repos.memory_and_context.memory_deposition,
+            context_guard: repos.memory_and_context.context_guard,
+            context_projections: repos.memory_and_context.context_projections,
+            workspace_reduction_policy: repos.memory_and_context.workspace_reduction_policy,
+            reduction_metrics: repos.memory_and_context.reduction_metrics,
+            canary_promotion: repos.memory_and_context.canary_promotion,
             frontier_runtime_policy,
-            tool_registry: Arc::new(tool_registry.clone()),
-            tool_executor: Arc::new(tool_executor.clone()),
-            prompt_guard: runtime_options
-                .prompt_guard
-                .clone()
-                .unwrap_or_else(|| Arc::new(prompt_guard.clone())),
-            tool_output_compactor: Arc::new(tool_output_compactor.clone()),
-            chat_model: Arc::new(chat_model.clone()),
-            policy: Arc::new(policy_evaluator.clone()),
-            budget: Arc::new(budget_ledger.clone()),
-            sandbox_profiles: Arc::new(sandbox_profile_catalog.clone()),
-            extensions: Arc::new(extension_catalog.clone()),
-            experiences: learning_handle.clone(),
-            learning_intents: learning_handle,
-            profiles: Arc::new(profile_fact_store.clone()),
-            skill_candidates: Arc::new(skill_candidate_store.clone()),
-            skill_registry: Arc::new(skill_registry_store.clone()),
-            skill_effectiveness_feedback: Arc::new(skill_registry_store.clone()),
-            skill_package_state: skill_package_state_store,
-            gateway_bindings: channel_handle.clone(),
-            channels: channel_handle.clone(),
-            channel_pairings: channel_handle.clone(),
-            channel_traces: channel_trace_handle,
-            channel_delivery_governance: channel_handle,
+            tool_registry: adapters.tool_registry,
+            tool_executor: adapters.tool_executor,
+            prompt_guard,
+            tool_output_compactor: adapters.tool_output_compactor,
+            chat_model: adapters.chat_model,
+            policy: adapters.policy,
+            budget: repos.core.budget,
+            sandbox_profiles: adapters.sandbox_profiles,
+            extensions: adapters.extensions,
+            experiences: repos.learning_and_skills.experiences,
+            learning_intents: repos.learning_and_skills.learning_intents,
+            profiles: repos.learning_and_skills.profiles,
+            skill_candidates: repos.learning_and_skills.skill_candidates,
+            skill_registry: repos.learning_and_skills.skill_registry,
+            skill_effectiveness_feedback: repos.learning_and_skills.skill_effectiveness_feedback,
+            skill_package_state: repos.learning_and_skills.skill_package_state,
+            gateway_bindings: repos.channel_and_stewardship.gateway_bindings,
+            channels: repos.channel_and_stewardship.channels,
+            channel_pairings: repos.channel_and_stewardship.channel_pairings,
+            channel_traces: repos.channel_and_stewardship.channel_traces,
+            channel_delivery_governance: repos.channel_and_stewardship.channel_delivery_governance,
             channel_transport_registry,
-            stewardship: stewardship_handle,
-            autonomy: Arc::new(autonomy_store.clone()),
+            stewardship: repos.channel_and_stewardship.stewardship,
+            autonomy: repos.channel_and_stewardship.autonomy,
         },
         runtime_options,
         skill_attachment_policy_source,
@@ -2039,5 +1991,314 @@ mod m6_fixture_registry_tests {
             .await
             .unwrap()
             .is_some());
+    }
+}
+
+#[cfg(test)]
+mod t4_dependency_composition_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+    use tokio_util::sync::CancellationToken;
+
+    struct MinimalEmbeddingPort {
+        identity: zen_agent_domain::EmbeddingIdentity,
+        healthy: AtomicBool,
+    }
+
+    impl MinimalEmbeddingPort {
+        fn new(healthy: bool) -> Self {
+            Self {
+                identity: zen_agent_domain::EmbeddingIdentity {
+                    model_id: "m2-t4-fixture".into(),
+                    model_revision: "a".repeat(40),
+                    weights_sha256: "b".repeat(64),
+                    tokenizer_sha256: "c".repeat(64),
+                    dimensions: 384,
+                    preprocessing_revision: 1,
+                    chunk_revision: 1,
+                    pooling_revision: 1,
+                    runtime_revision: "fixture-1".into(),
+                },
+                healthy: AtomicBool::new(healthy),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl zen_agent_ports::EmbeddingPort for MinimalEmbeddingPort {
+        fn identity(&self) -> &zen_agent_domain::EmbeddingIdentity {
+            &self.identity
+        }
+
+        fn is_available(&self) -> bool {
+            self.healthy.load(Ordering::SeqCst)
+        }
+
+        fn chunk_passage(&self, text: &str) -> anyhow::Result<Vec<zen_agent_domain::EmbeddingChunk>> {
+            Ok(vec![zen_agent_domain::EmbeddingChunk {
+                text: text.to_owned(),
+                start_byte: 0,
+                end_byte: text.len() as u32,
+            }])
+        }
+
+        async fn embed(
+            &self,
+            request: zen_agent_domain::EmbeddingRequest,
+            _deadline: Instant,
+            _cancel: CancellationToken,
+        ) -> anyhow::Result<zen_agent_domain::EmbeddingBatch> {
+            anyhow::ensure!(self.is_available(), "semantic.unhealthy");
+            Ok(zen_agent_domain::EmbeddingBatch {
+                identity: self.identity.clone(),
+                vectors: request
+                    .texts
+                    .iter()
+                    .map(|_| {
+                        let mut v = vec![0.0; 384];
+                        v[0] = 1.0;
+                        v
+                    })
+                    .collect(),
+            })
+        }
+
+        async fn shutdown(&self, _deadline: Instant) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn sqlite_only_runtime_runs_without_semantic_memory_index() -> anyhow::Result<()> {
+        let app = RuntimeBuilder::sqlite_defaults().build().await?;
+        assert!(app.architecture().options().semantic_memory.is_none());
+        let session = app.session().start_session().await?;
+        assert!(app
+            .session()
+            .get_session(session.session_id)
+            .await?
+            .is_some());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn semantic_memory_enabled_and_unhealthy_degrades_without_touching_sqlite_storage(
+    ) -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db_path = dir.path().join("t4-semantic.sqlite3");
+        let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        let store = Arc::new(SqliteRuntimeStateStore::connect_v0200_fenced(&db_path, ttl).await?);
+        let embedding = Arc::new(MinimalEmbeddingPort::new(true));
+        let calibration = zen_agent_domain::SemanticCalibration {
+            identity_digest: embedding.identity.fingerprint(),
+            revision: 3,
+            knots: vec![(0, 0), (500_000, 0), (1_000_000, 1000)],
+        };
+        let index = Arc::new(crate::SemanticMemoryIndex::new(
+            store.clone(),
+            store.clone(),
+            embedding.clone(),
+            crate::SemanticRecallPolicy {
+                enabled: true,
+                calibration,
+            },
+        )?);
+        let app = RuntimeBuilder::sqlite_defaults()
+            .with_workspace_root(dir.path().join("ws"))
+            .with_sqlite_runtime_state_store(store.as_ref().clone())
+            .with_semantic_memory_deps(crate::RuntimeSemanticMemoryDeps::new(
+                index.clone(),
+                store.clone(),
+                1,
+            ))
+            .build()
+            .await?;
+
+        assert!(app.architecture().options().semantic_memory.is_some());
+        assert!(index.is_available());
+        let session = app.session().start_session().await?;
+
+        embedding.healthy.store(false, Ordering::SeqCst);
+        assert!(!index.is_available());
+        assert!(app
+            .session()
+            .get_session(session.session_id)
+            .await?
+            .is_some());
+        Ok(())
+    }
+
+    struct NarrowProfileFactDouble {
+        list_calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl ProfileFactStorePort for NarrowProfileFactDouble {
+        async fn upsert_profile_fact(
+            &self,
+            fact: zen_agent_domain::ProfileFact,
+        ) -> anyhow::Result<zen_agent_domain::ProfileFact> {
+            Ok(fact)
+        }
+
+        async fn get_profile_fact(
+            &self,
+            _profile_fact_id: &zen_agent_domain::ProfileFactId,
+        ) -> anyhow::Result<Option<zen_agent_domain::ProfileFact>> {
+            Ok(None)
+        }
+
+        async fn get_profile_fact_by_key(
+            &self,
+            _profile_key: &str,
+        ) -> anyhow::Result<Option<zen_agent_domain::ProfileFact>> {
+            Ok(None)
+        }
+
+        async fn list_profile_facts(
+            &self,
+            _state: Option<zen_agent_domain::ProfileFactState>,
+            _limit: usize,
+        ) -> anyhow::Result<Vec<zen_agent_domain::ProfileFact>> {
+            self.list_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(Vec::new())
+        }
+
+        async fn list_active_profile_facts_for_context(
+            &self,
+            _workspace_id: &str,
+            _limit: usize,
+        ) -> anyhow::Result<Vec<zen_agent_domain::ProfileFact>> {
+            Ok(Vec::new())
+        }
+
+        async fn disable_profile_fact(
+            &self,
+            _profile_fact_id: &zen_agent_domain::ProfileFactId,
+            _reason: String,
+        ) -> anyhow::Result<Option<zen_agent_domain::ProfileFact>> {
+            Ok(None)
+        }
+
+        async fn reset_profile_facts(&self) -> anyhow::Result<u64> {
+            Ok(0)
+        }
+    }
+
+    #[tokio::test]
+    async fn storage_repos_allows_swapping_single_narrow_port_without_omnibus_trait(
+    ) -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db_url = format!(
+            "sqlite://{}",
+            dir.path()
+                .join("narrow-swap.sqlite3")
+                .to_string_lossy()
+                .replace('\\', "/")
+        );
+        let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+        let list_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut repos = StorageRepos::from_sqlite_store(&store);
+        repos.learning_and_skills.profiles = Arc::new(NarrowProfileFactDouble {
+            list_calls: list_calls.clone(),
+        });
+
+        let mut runtime_options = RuntimeOptions::default();
+        apply_sqlite_store_option_defaults(&mut runtime_options, &store);
+        let architecture = build_runtime_architecture(
+            repos,
+            RuntimeAdapters {
+                tool_registry: Arc::new(StaticToolRegistry::for_v0_17_m2_with_skill_discovery(
+                    false,
+                )),
+                tool_executor: Arc::new(NativeAndLegacyToolExecutor::for_p4_m3()),
+                prompt_guard: Arc::new(BuiltinPromptInjectionGuard),
+                tool_output_compactor: Arc::new(BuiltinToolOutputCompactor),
+                chat_model: Arc::new(StubChatModel),
+                policy: Arc::new(StaticPersonalPolicyEvaluator::new()),
+                sandbox_profiles: Arc::new(StaticSandboxProfileCatalog::standard()),
+                extensions: Arc::new(StaticExtensionCatalog::for_p5_m1()),
+            },
+            RuntimeBootstrapContext {
+                workspace_root: dir.path().join("ws"),
+                session_tool_budget_limit: PersonalBudgetLimit::unlimited_session(),
+                skill_attachment_policy_source: SkillAttachmentPolicySource::default(),
+                runtime_options,
+                memory_vector_index: None,
+            },
+        );
+        let app = ZenAgentApp::from_architecture(architecture);
+        let facts = app.learning().list_profile_facts(None, 10).await?;
+        assert!(facts.is_empty());
+        assert_eq!(list_calls.load(Ordering::SeqCst), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn adapters_crate_has_no_dependency_on_app_crate() {
+        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let adapters_toml = std::fs::read_to_string(
+            manifest_dir.join("../zen-agent-adapters/Cargo.toml"),
+        )
+        .expect("read zen-agent-adapters Cargo.toml");
+        assert!(
+            !adapters_toml.contains("zen-agent-app"),
+            "zen-agent-adapters must never depend on zen-agent-app"
+        );
+    }
+
+    #[test]
+    fn runtime_builder_uses_explicit_dependency_groups_without_24_generic_positional_wiring() {
+        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let builder_src =
+            std::fs::read_to_string(manifest_dir.join("src/app/runtime_builder.rs"))
+                .expect("read runtime_builder.rs")
+                .replace("\r\n", "\n");
+        let prod = builder_src
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap_or(&builder_src);
+
+        for required in [
+            "pub(crate) struct CoreRuntimeRepos",
+            "pub(crate) struct MemoryAndContextRepos",
+            "pub(crate) struct LearningAndSkillRepos",
+            "pub(crate) struct ChannelAndStewardshipRepos",
+            "pub(crate) struct StorageRepos",
+            "pub(crate) struct RuntimeAdapters",
+            "pub(crate) struct RuntimeBootstrapContext",
+            "pub(crate) fn build_runtime_architecture(\n    repos: StorageRepos,",
+        ] {
+            assert!(
+                prod.contains(required),
+                "runtime_builder.rs must define explicit dependency group: {required}"
+            );
+        }
+
+        assert!(
+            !prod.contains("fn build_budgeted_sqlite_runtime_architecture("),
+            "redundant build_budgeted_sqlite_runtime_architecture wrapper must be retired"
+        );
+
+        let memory_repos = prod
+            .split("pub(crate) struct MemoryAndContextRepos")
+            .nth(1)
+            .and_then(|tail| tail.split('}').next())
+            .expect("MemoryAndContextRepos body");
+        assert!(
+            !memory_repos.contains("memory_vector_index")
+                && !memory_repos.contains("semantic_memory"),
+            "MemoryAndContextRepos must keep semantic memory / vector index independently injected"
+        );
+
+        let test_builder_src = std::fs::read_to_string(
+            manifest_dir.join("src/app/test_support/runtime_test_builder.rs"),
+        )
+        .expect("read runtime_test_builder.rs");
+        assert!(
+            test_builder_src.contains("StorageRepos::from_sqlite_store("),
+            "RuntimeTestBuilder fault-injection fixtures must compose via StorageRepos::from_sqlite_store"
+        );
     }
 }

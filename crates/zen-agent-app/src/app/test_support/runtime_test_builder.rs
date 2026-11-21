@@ -17,8 +17,10 @@ use zen_agent_ports::{
 use crate::{
     app::{
         composition::RuntimeOptions,
-        runtime_builder::build_runtime_architecture,
-        runtime_builder::build_sqlite_runtime_architecture_with_tooling,
+        runtime_builder::{
+            build_runtime_architecture, build_sqlite_runtime_architecture_with_tooling,
+            RuntimeAdapters, RuntimeBootstrapContext, StorageRepos,
+        },
     },
     memory::workflow::retrieval::RecordingChatModel,
     RuntimeBuilder, RuntimeKnowledgeDeps, ZenAgentApp,
@@ -926,57 +928,69 @@ Use this fixture only for runtime setup-needed smoke tests.
         super::build_runtime_mcp_operator_service_for_test(workspace_root, mcp_client).await
     }
 
+    fn fault_test_runtime_options(
+        store: &zen_agent_adapters::SqliteRuntimeStateStore,
+    ) -> RuntimeOptions {
+        let shared = Arc::new(store.clone());
+        RuntimeOptions {
+            session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
+                proposal_store: shared.clone(),
+                state_store: shared.clone(),
+                confirmation_store: shared.clone(),
+                operations_store: shared.clone(),
+            }),
+            external_source_trust_policy_store: Some(shared.clone()),
+            executable_source_lifecycle_store: Some(shared.clone()),
+            mcp_operator_store: Some(shared),
+            ..RuntimeOptions::default()
+        }
+    }
+
+    fn fault_test_adapters(chat_model: Arc<dyn ChatModelPort>) -> RuntimeAdapters {
+        RuntimeAdapters {
+            tool_registry: Arc::new(
+                zen_agent_adapters::StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
+            ),
+            tool_executor: Arc::new(zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3()),
+            prompt_guard: Arc::new(zen_agent_adapters::BuiltinPromptInjectionGuard),
+            tool_output_compactor: Arc::new(zen_agent_adapters::BuiltinToolOutputCompactor),
+            chat_model,
+            policy: Arc::new(zen_agent_adapters::StaticPersonalPolicyEvaluator::new()),
+            sandbox_profiles: Arc::new(zen_agent_adapters::StaticSandboxProfileCatalog::standard()),
+            extensions: Arc::new(zen_agent_adapters::StaticExtensionCatalog::for_p5_m1()),
+        }
+    }
+
+    fn fault_test_bootstrap(
+        workspace_root: PathBuf,
+        runtime_options: RuntimeOptions,
+        memory_vector_index: Option<Arc<dyn MemoryVectorIndexPort>>,
+    ) -> RuntimeBootstrapContext {
+        RuntimeBootstrapContext {
+            workspace_root,
+            session_tool_budget_limit: zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
+            skill_attachment_policy_source:
+                crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
+            runtime_options,
+            memory_vector_index,
+        }
+    }
+
     pub async fn build_profile_recall_failing(self) -> Result<ZenAgentApp> {
         let (database_url, workspace_root) = self.fixture_locations();
         std::fs::create_dir_all(&workspace_root)?;
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
-        let profile_store = super::FaultInjectingProfileFactStore::recall_failing(store.clone());
-        let runtime_options = RuntimeOptions {
-            session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
-                proposal_store: Arc::new(store.clone()),
-                state_store: Arc::new(store.clone()),
-                confirmation_store: Arc::new(store.clone()),
-                operations_store: Arc::new(store.clone()),
-            }),
-            external_source_trust_policy_store: Some(Arc::new(store.clone())),
-            executable_source_lifecycle_store: Some(Arc::new(store.clone())),
-            mcp_operator_store: Some(Arc::new(store.clone())),
-            ..RuntimeOptions::default()
-        };
+        let mut repos = StorageRepos::from_sqlite_store(&store);
+        repos.learning_and_skills.profiles =
+            Arc::new(super::FaultInjectingProfileFactStore::recall_failing(store.clone()));
         let architecture = build_runtime_architecture(
-            &store,
-            &store,
-            &store,
-            &store,
-            &store,
-            &zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(&store),
-            &store,
-            &store,
-            &store,
-            &store,
-            &store,
-            &zen_agent_adapters::StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
-            &zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3(),
-            &zen_agent_adapters::BuiltinPromptInjectionGuard,
-            &zen_agent_adapters::BuiltinToolOutputCompactor,
-            &zen_agent_adapters::StubChatModel,
-            &zen_agent_adapters::StaticPersonalPolicyEvaluator::new(),
-            &store,
-            &zen_agent_adapters::StaticSandboxProfileCatalog::standard(),
-            &zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
-            &store,
-            &profile_store,
-            &store,
-            &store,
-            Arc::new(store.clone()),
-            &store,
-            &store,
-            &store,
-            workspace_root,
-            zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
-            crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
-            runtime_options,
-            Some(Arc::new(store.clone()) as Arc<dyn MemoryVectorIndexPort>),
+            repos,
+            Self::fault_test_adapters(Arc::new(zen_agent_adapters::StubChatModel)),
+            Self::fault_test_bootstrap(
+                workspace_root,
+                Self::fault_test_runtime_options(&store),
+                Some(Arc::new(store) as Arc<dyn MemoryVectorIndexPort>),
+            ),
         );
         Ok(ZenAgentApp::from_architecture(architecture))
     }
@@ -987,56 +1001,20 @@ Use this fixture only for runtime setup-needed smoke tests.
         let (database_url, workspace_root) = self.fixture_locations();
         std::fs::create_dir_all(&workspace_root)?;
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
-        let memory_store = super::FaultInjectingMemoryStore::recall_failing(store.clone());
+        let memory_store =
+            Arc::new(super::FaultInjectingMemoryStore::recall_failing(store.clone()));
         let chat_model = RecordingChatModel::default();
-        let runtime_options = RuntimeOptions {
-            session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
-                proposal_store: Arc::new(store.clone()),
-                state_store: Arc::new(store.clone()),
-                confirmation_store: Arc::new(store.clone()),
-                operations_store: Arc::new(store.clone()),
-            }),
-            external_source_trust_policy_store: Some(Arc::new(store.clone())),
-            executable_source_lifecycle_store: Some(Arc::new(store.clone())),
-            mcp_operator_store: Some(Arc::new(store.clone())),
-            context_budget_policy: context_budget_policy.unwrap_or_default(),
-            context_reduction_policy: context_reduction_policy.unwrap_or_default(),
-            ..RuntimeOptions::default()
-        };
+        let mut repos = StorageRepos::from_sqlite_store(&store);
+        repos.memory_and_context.memories = memory_store.clone();
+        repos.memory_and_context.memory_evidence = memory_store.clone();
+        repos.memory_and_context.memory_deposition = memory_store;
+        let mut runtime_options = Self::fault_test_runtime_options(&store);
+        runtime_options.context_budget_policy = context_budget_policy.unwrap_or_default();
+        runtime_options.context_reduction_policy = context_reduction_policy.unwrap_or_default();
         let architecture = build_runtime_architecture(
-            &store,
-            &store,
-            &store,
-            &store,
-            &store,
-            &zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(&store),
-            &store,
-            &memory_store,
-            &store,
-            &store,
-            &store,
-            &zen_agent_adapters::StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
-            &zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3(),
-            &zen_agent_adapters::BuiltinPromptInjectionGuard,
-            &zen_agent_adapters::BuiltinToolOutputCompactor,
-            &chat_model,
-            &zen_agent_adapters::StaticPersonalPolicyEvaluator::new(),
-            &store,
-            &zen_agent_adapters::StaticSandboxProfileCatalog::standard(),
-            &zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
-            &store,
-            &store,
-            &store,
-            &store,
-            Arc::new(store.clone()),
-            &store,
-            &store,
-            &store,
-            workspace_root,
-            zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
-            crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
-            runtime_options,
-            None,
+            repos,
+            Self::fault_test_adapters(Arc::new(chat_model.clone())),
+            Self::fault_test_bootstrap(workspace_root, runtime_options, None),
         );
         Ok(MemoryAwareZenAgentApp {
             app: ZenAgentApp::from_architecture(architecture),
@@ -1052,56 +1030,21 @@ Use this fixture only for runtime setup-needed smoke tests.
         let (database_url, workspace_root) = self.fixture_locations();
         std::fs::create_dir_all(&workspace_root)?;
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
-        let memory_store =
-            super::FaultInjectingMemoryStore::deposition_slow(store.clone(), delay_ms);
+        let memory_store = Arc::new(super::FaultInjectingMemoryStore::deposition_slow(
+            store.clone(),
+            delay_ms,
+        ));
         let chat_model = RecordingChatModel::default();
-        let runtime_options = RuntimeOptions {
-            session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
-                proposal_store: Arc::new(store.clone()),
-                state_store: Arc::new(store.clone()),
-                confirmation_store: Arc::new(store.clone()),
-                operations_store: Arc::new(store.clone()),
-            }),
-            memory_deposition_policy: memory_deposition_policy.unwrap_or_default(),
-            external_source_trust_policy_store: Some(Arc::new(store.clone())),
-            executable_source_lifecycle_store: Some(Arc::new(store.clone())),
-            mcp_operator_store: Some(Arc::new(store.clone())),
-            ..RuntimeOptions::default()
-        };
+        let mut repos = StorageRepos::from_sqlite_store(&store);
+        repos.memory_and_context.memories = memory_store.clone();
+        repos.memory_and_context.memory_evidence = memory_store.clone();
+        repos.memory_and_context.memory_deposition = memory_store;
+        let mut runtime_options = Self::fault_test_runtime_options(&store);
+        runtime_options.memory_deposition_policy = memory_deposition_policy.unwrap_or_default();
         let architecture = build_runtime_architecture(
-            &store,
-            &store,
-            &store,
-            &store,
-            &store,
-            &zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(&store),
-            &store,
-            &memory_store,
-            &store,
-            &store,
-            &store,
-            &zen_agent_adapters::StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
-            &zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3(),
-            &zen_agent_adapters::BuiltinPromptInjectionGuard,
-            &zen_agent_adapters::BuiltinToolOutputCompactor,
-            &chat_model,
-            &zen_agent_adapters::StaticPersonalPolicyEvaluator::new(),
-            &store,
-            &zen_agent_adapters::StaticSandboxProfileCatalog::standard(),
-            &zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
-            &store,
-            &store,
-            &store,
-            &store,
-            Arc::new(store.clone()),
-            &store,
-            &store,
-            &store,
-            workspace_root,
-            zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
-            crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
-            runtime_options,
-            None,
+            repos,
+            Self::fault_test_adapters(Arc::new(chat_model.clone())),
+            Self::fault_test_bootstrap(workspace_root, runtime_options, None),
         );
         Ok(MemoryAwareZenAgentApp {
             app: ZenAgentApp::from_architecture(architecture),
@@ -1113,53 +1056,19 @@ Use this fixture only for runtime setup-needed smoke tests.
         let (database_url, workspace_root) = self.fixture_locations();
         std::fs::create_dir_all(&workspace_root)?;
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
-        let memory_store = super::FaultInjectingMemoryStore::write_failing(store.clone());
-        let runtime_options = RuntimeOptions {
-            session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
-                proposal_store: Arc::new(store.clone()),
-                state_store: Arc::new(store.clone()),
-                confirmation_store: Arc::new(store.clone()),
-                operations_store: Arc::new(store.clone()),
-            }),
-            external_source_trust_policy_store: Some(Arc::new(store.clone())),
-            executable_source_lifecycle_store: Some(Arc::new(store.clone())),
-            mcp_operator_store: Some(Arc::new(store.clone())),
-            ..RuntimeOptions::default()
-        };
+        let memory_store = Arc::new(super::FaultInjectingMemoryStore::write_failing(store.clone()));
+        let mut repos = StorageRepos::from_sqlite_store(&store);
+        repos.memory_and_context.memories = memory_store.clone();
+        repos.memory_and_context.memory_evidence = memory_store.clone();
+        repos.memory_and_context.memory_deposition = memory_store;
         let architecture = build_runtime_architecture(
-            &store,
-            &store,
-            &store,
-            &store,
-            &store,
-            &zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(&store),
-            &store,
-            &memory_store,
-            &store,
-            &store,
-            &store,
-            &zen_agent_adapters::StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
-            &zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3(),
-            &zen_agent_adapters::BuiltinPromptInjectionGuard,
-            &zen_agent_adapters::BuiltinToolOutputCompactor,
-            &zen_agent_adapters::StubChatModel,
-            &zen_agent_adapters::StaticPersonalPolicyEvaluator::new(),
-            &store,
-            &zen_agent_adapters::StaticSandboxProfileCatalog::standard(),
-            &zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
-            &store,
-            &store,
-            &store,
-            &store,
-            Arc::new(store.clone()),
-            &store,
-            &store,
-            &store,
-            workspace_root,
-            zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
-            crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
-            runtime_options,
-            None,
+            repos,
+            Self::fault_test_adapters(Arc::new(zen_agent_adapters::StubChatModel)),
+            Self::fault_test_bootstrap(
+                workspace_root,
+                Self::fault_test_runtime_options(&store),
+                None,
+            ),
         );
         Ok(ZenAgentApp::from_architecture(architecture))
     }
@@ -1168,53 +1077,21 @@ Use this fixture only for runtime setup-needed smoke tests.
         let (database_url, workspace_root) = self.fixture_locations();
         std::fs::create_dir_all(&workspace_root)?;
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
-        let memory_store = super::FaultInjectingMemoryStore::quality_rollup_failing(store.clone());
-        let runtime_options = RuntimeOptions {
-            session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
-                proposal_store: Arc::new(store.clone()),
-                state_store: Arc::new(store.clone()),
-                confirmation_store: Arc::new(store.clone()),
-                operations_store: Arc::new(store.clone()),
-            }),
-            external_source_trust_policy_store: Some(Arc::new(store.clone())),
-            executable_source_lifecycle_store: Some(Arc::new(store.clone())),
-            mcp_operator_store: Some(Arc::new(store.clone())),
-            ..RuntimeOptions::default()
-        };
+        let memory_store = Arc::new(super::FaultInjectingMemoryStore::quality_rollup_failing(
+            store.clone(),
+        ));
+        let mut repos = StorageRepos::from_sqlite_store(&store);
+        repos.memory_and_context.memories = memory_store.clone();
+        repos.memory_and_context.memory_evidence = memory_store.clone();
+        repos.memory_and_context.memory_deposition = memory_store;
         let architecture = build_runtime_architecture(
-            &store,
-            &store,
-            &store,
-            &store,
-            &store,
-            &zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(&store),
-            &store,
-            &memory_store,
-            &store,
-            &store,
-            &store,
-            &zen_agent_adapters::StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
-            &zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3(),
-            &zen_agent_adapters::BuiltinPromptInjectionGuard,
-            &zen_agent_adapters::BuiltinToolOutputCompactor,
-            &zen_agent_adapters::StubChatModel,
-            &zen_agent_adapters::StaticPersonalPolicyEvaluator::new(),
-            &store,
-            &zen_agent_adapters::StaticSandboxProfileCatalog::standard(),
-            &zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
-            &store,
-            &store,
-            &store,
-            &store,
-            Arc::new(store.clone()),
-            &store,
-            &store,
-            &store,
-            workspace_root,
-            zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
-            crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
-            runtime_options,
-            None,
+            repos,
+            Self::fault_test_adapters(Arc::new(zen_agent_adapters::StubChatModel)),
+            Self::fault_test_bootstrap(
+                workspace_root,
+                Self::fault_test_runtime_options(&store),
+                None,
+            ),
         );
         Ok(ZenAgentApp::from_architecture(architecture))
     }
@@ -1223,53 +1100,18 @@ Use this fixture only for runtime setup-needed smoke tests.
         let (database_url, workspace_root) = self.fixture_locations();
         std::fs::create_dir_all(&workspace_root)?;
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
-        let autonomy_store = super::FaultInjectingAutonomyStore::audit_write_failing(store.clone());
-        let runtime_options = RuntimeOptions {
-            session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
-                proposal_store: Arc::new(store.clone()),
-                state_store: Arc::new(store.clone()),
-                confirmation_store: Arc::new(store.clone()),
-                operations_store: Arc::new(store.clone()),
-            }),
-            external_source_trust_policy_store: Some(Arc::new(store.clone())),
-            executable_source_lifecycle_store: Some(Arc::new(store.clone())),
-            mcp_operator_store: Some(Arc::new(store.clone())),
-            ..RuntimeOptions::default()
-        };
+        let mut repos = StorageRepos::from_sqlite_store(&store);
+        repos.channel_and_stewardship.autonomy = Arc::new(
+            super::FaultInjectingAutonomyStore::audit_write_failing(store.clone()),
+        );
         let architecture = build_runtime_architecture(
-            &store,
-            &store,
-            &store,
-            &store,
-            &store,
-            &zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(&store),
-            &store,
-            &store,
-            &store,
-            &store,
-            &store,
-            &zen_agent_adapters::StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
-            &zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3(),
-            &zen_agent_adapters::BuiltinPromptInjectionGuard,
-            &zen_agent_adapters::BuiltinToolOutputCompactor,
-            &zen_agent_adapters::StubChatModel,
-            &zen_agent_adapters::StaticPersonalPolicyEvaluator::new(),
-            &store,
-            &zen_agent_adapters::StaticSandboxProfileCatalog::standard(),
-            &zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
-            &store,
-            &store,
-            &store,
-            &store,
-            Arc::new(store.clone()),
-            &store,
-            &autonomy_store,
-            &autonomy_store,
-            workspace_root,
-            zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
-            crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
-            runtime_options,
-            Some(Arc::new(store.clone()) as Arc<dyn MemoryVectorIndexPort>),
+            repos,
+            Self::fault_test_adapters(Arc::new(zen_agent_adapters::StubChatModel)),
+            Self::fault_test_bootstrap(
+                workspace_root,
+                Self::fault_test_runtime_options(&store),
+                Some(Arc::new(store) as Arc<dyn MemoryVectorIndexPort>),
+            ),
         );
         Ok(ZenAgentApp::from_architecture(architecture))
     }

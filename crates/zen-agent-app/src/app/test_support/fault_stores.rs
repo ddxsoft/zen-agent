@@ -8,27 +8,21 @@ use std::sync::{
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     AutonomyAuditEvent, AutonomyAuditEventId, AutonomyLevel, DelegationScope, DelegationScopeId,
-    FollowUpTask, FollowUpTaskId, GoalMemoryLink, MemoryDepositionCandidate,
-    MemoryDepositionRunSummary, MemoryEvidenceChunk, MemoryEvidenceChunkId,
-    MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
-    MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceLink, MemoryId,
-    MemoryIdentity, MemoryImportanceRecord, MemoryImportanceReviewState, MemoryRecallAdapterPath,
-    MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
-    MemoryRecallReason, MemoryRecallResult, MemoryRecallZeroMatchBucket, MemoryRecord, ProfileFact,
-    ProfileFactId, ProfileFactState, RecallChannelBatch, RecallChannelRequest, RuntimeEventId,
-    RuntimeEventRecord, ScheduleIntent, ScheduleIntentId, ScheduledAutomationExecutionRecord,
-    ScheduledAutomationRun, ScheduledAutomationRunId, SchedulerClaim, SchedulerMutationOutcome,
-    SessionId, StewardshipGoal, StewardshipGoalId, WatchTrigger, WatchTriggerId,
+    MemoryDepositionCandidate, MemoryDepositionRunSummary, MemoryEvidenceChunk,
+    MemoryEvidenceChunkId, MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt,
+    MemoryEvidenceLifecycleState, MemoryEvidenceQuery, MemoryEvidenceReviewState,
+    MemoryEvidenceSourceLink, MemoryId, MemoryIdentity, MemoryImportanceRecord,
+    MemoryImportanceReviewState, MemoryRecallAdapterPath, MemoryRecallDegradedReason,
+    MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason,
+    MemoryRecallResult, MemoryRecallZeroMatchBucket, MemoryRecord, ProfileFact, ProfileFactId,
+    ProfileFactState, RecallChannelBatch, RecallChannelRequest, RuntimeEventId, RuntimeEventRecord,
+    SessionId, StewardshipGoalId,
 };
 use zen_agent_ports::{
-    AcceptedMemoryImportance, AutonomyStorePort, ClaimedScheduledAutomationRun,
-    CommittedMemoryImportance, MemoryDepositionStateCounts, MemoryDepositionStorePort,
-    MemoryEvidenceStorePort, MemoryQualityRecallEvent, MemoryStorePort, ProfileFactStorePort,
-    RecurringTriggerOccurrenceReservationOutcome, RecurringTriggerOccurrenceReservationRequest,
-    RuntimeEventReplayMetadata, RuntimeEventStorePort, ScheduledAutomationClaimRequest,
-    ScheduledAutomationCompletionRequest, ScheduledAutomationFailureRequest,
-    ScheduledAutomationLeaseRenewRequest, ScheduledAutomationRecoveryRequest,
-    ScheduledAutomationRecoverySummary, StewardshipStorePort,
+    AcceptedMemoryImportance, AutonomyStorePort, CommittedMemoryImportance,
+    MemoryDepositionStateCounts, MemoryDepositionStorePort, MemoryEvidenceStorePort,
+    MemoryQualityRecallEvent, MemoryStorePort, ProfileFactStorePort, RuntimeEventReplayMetadata,
+    RuntimeEventStorePort,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -646,243 +640,6 @@ pub struct FaultInjectingAutonomyStore {
 impl FaultInjectingAutonomyStore {
     pub(crate) fn audit_write_failing(inner: SqliteRuntimeStateStore) -> Self {
         Self { inner }
-    }
-}
-
-#[async_trait]
-impl StewardshipStorePort for FaultInjectingAutonomyStore {
-    async fn upsert_goal(&self, goal: StewardshipGoal) -> Result<StewardshipGoal> {
-        self.inner.upsert_goal(goal).await
-    }
-
-    async fn get_goal(&self, goal_id: &StewardshipGoalId) -> Result<Option<StewardshipGoal>> {
-        self.inner.get_goal(goal_id).await
-    }
-
-    async fn list_goals(&self, state: Option<&str>, limit: usize) -> Result<Vec<StewardshipGoal>> {
-        self.inner.list_goals(state, limit).await
-    }
-
-    async fn upsert_follow_up(&self, follow_up: FollowUpTask) -> Result<FollowUpTask> {
-        self.inner.upsert_follow_up(follow_up).await
-    }
-
-    async fn get_follow_up(
-        &self,
-        follow_up_task_id: &FollowUpTaskId,
-    ) -> Result<Option<FollowUpTask>> {
-        self.inner.get_follow_up(follow_up_task_id).await
-    }
-
-    async fn list_follow_ups_for_goal(
-        &self,
-        goal_id: &StewardshipGoalId,
-        limit: usize,
-    ) -> Result<Vec<FollowUpTask>> {
-        self.inner.list_follow_ups_for_goal(goal_id, limit).await
-    }
-
-    async fn list_ready_follow_ups(&self, limit: usize) -> Result<Vec<FollowUpTask>> {
-        self.inner.list_ready_follow_ups(limit).await
-    }
-
-    async fn upsert_watch_trigger(&self, trigger: WatchTrigger) -> Result<WatchTrigger> {
-        self.inner.upsert_watch_trigger(trigger).await
-    }
-
-    async fn get_watch_trigger(
-        &self,
-        watch_trigger_id: &WatchTriggerId,
-    ) -> Result<Option<WatchTrigger>> {
-        self.inner.get_watch_trigger(watch_trigger_id).await
-    }
-
-    async fn list_active_watch_triggers_due_before(
-        &self,
-        now: time::OffsetDateTime,
-        limit: usize,
-    ) -> Result<Vec<WatchTrigger>> {
-        self.inner
-            .list_active_watch_triggers_due_before(now, limit)
-            .await
-    }
-
-    async fn list_active_channel_message_watch_triggers(
-        &self,
-        channel_adapter_id: &str,
-        external_thread_id: &str,
-        limit: usize,
-    ) -> Result<Vec<WatchTrigger>> {
-        self.inner
-            .list_active_channel_message_watch_triggers(
-                channel_adapter_id,
-                external_thread_id,
-                limit,
-            )
-            .await
-    }
-
-    async fn list_active_task_outcome_watch_triggers(
-        &self,
-        task_id: &zen_agent_domain::TaskId,
-        limit: usize,
-    ) -> Result<Vec<WatchTrigger>> {
-        self.inner
-            .list_active_task_outcome_watch_triggers(task_id, limit)
-            .await
-    }
-
-    async fn list_watch_triggers_for_goal(
-        &self,
-        goal_id: &StewardshipGoalId,
-        limit: usize,
-    ) -> Result<Vec<WatchTrigger>> {
-        self.inner
-            .list_watch_triggers_for_goal(goal_id, limit)
-            .await
-    }
-
-    async fn upsert_schedule_intent(&self, intent: ScheduleIntent) -> Result<ScheduleIntent> {
-        self.inner.upsert_schedule_intent(intent).await
-    }
-
-    async fn get_schedule_intent(
-        &self,
-        intent_id: &ScheduleIntentId,
-    ) -> Result<Option<ScheduleIntent>> {
-        self.inner.get_schedule_intent(intent_id).await
-    }
-
-    async fn list_schedule_intents(
-        &self,
-        workspace_id: &str,
-        state: Option<&str>,
-        limit: usize,
-    ) -> Result<Vec<ScheduleIntent>> {
-        self.inner
-            .list_schedule_intents(workspace_id, state, limit)
-            .await
-    }
-
-    async fn list_schedule_intents_for_goal(
-        &self,
-        goal_id: &StewardshipGoalId,
-        limit: usize,
-    ) -> Result<Vec<ScheduleIntent>> {
-        self.inner
-            .list_schedule_intents_for_goal(goal_id, limit)
-            .await
-    }
-
-    async fn reserve_recurring_trigger_occurrence(
-        &self,
-        request: RecurringTriggerOccurrenceReservationRequest,
-    ) -> Result<RecurringTriggerOccurrenceReservationOutcome> {
-        self.inner
-            .reserve_recurring_trigger_occurrence(request)
-            .await
-    }
-
-    async fn claim_scheduled_automation_runs(
-        &self,
-        request: ScheduledAutomationClaimRequest,
-    ) -> Result<Vec<ClaimedScheduledAutomationRun>> {
-        self.inner.claim_scheduled_automation_runs(request).await
-    }
-
-    async fn get_scheduled_automation_execution(
-        &self,
-        run_id: &ScheduledAutomationRunId,
-    ) -> Result<Option<ScheduledAutomationExecutionRecord>> {
-        self.inner.get_scheduled_automation_execution(run_id).await
-    }
-
-    async fn begin_scheduled_automation_action(
-        &self,
-        claim: SchedulerClaim,
-        now: time::OffsetDateTime,
-    ) -> Result<SchedulerMutationOutcome> {
-        self.inner
-            .begin_scheduled_automation_action(claim, now)
-            .await
-    }
-
-    async fn renew_scheduled_automation_lease(
-        &self,
-        request: ScheduledAutomationLeaseRenewRequest,
-    ) -> Result<SchedulerMutationOutcome> {
-        self.inner.renew_scheduled_automation_lease(request).await
-    }
-
-    async fn complete_scheduled_automation_run(
-        &self,
-        request: ScheduledAutomationCompletionRequest,
-    ) -> Result<SchedulerMutationOutcome> {
-        self.inner.complete_scheduled_automation_run(request).await
-    }
-
-    async fn fail_scheduled_automation_run(
-        &self,
-        request: ScheduledAutomationFailureRequest,
-    ) -> Result<SchedulerMutationOutcome> {
-        self.inner.fail_scheduled_automation_run(request).await
-    }
-
-    async fn recover_expired_scheduled_automation_runs(
-        &self,
-        request: ScheduledAutomationRecoveryRequest,
-    ) -> Result<ScheduledAutomationRecoverySummary> {
-        self.inner
-            .recover_expired_scheduled_automation_runs(request)
-            .await
-    }
-
-    async fn upsert_scheduled_automation_run(
-        &self,
-        run: ScheduledAutomationRun,
-    ) -> Result<ScheduledAutomationRun> {
-        self.inner.upsert_scheduled_automation_run(run).await
-    }
-
-    async fn get_scheduled_automation_run_by_dedupe_key(
-        &self,
-        dedupe_key: &str,
-    ) -> Result<Option<ScheduledAutomationRun>> {
-        self.inner
-            .get_scheduled_automation_run_by_dedupe_key(dedupe_key)
-            .await
-    }
-
-    async fn list_scheduled_automation_runs_for_goal(
-        &self,
-        goal_id: &StewardshipGoalId,
-        limit: usize,
-    ) -> Result<Vec<ScheduledAutomationRun>> {
-        self.inner
-            .list_scheduled_automation_runs_for_goal(goal_id, limit)
-            .await
-    }
-
-    async fn list_scheduled_automation_candidates(
-        &self,
-        workspace_id: &str,
-        limit: usize,
-    ) -> Result<Vec<WatchTrigger>> {
-        self.inner
-            .list_scheduled_automation_candidates(workspace_id, limit)
-            .await
-    }
-
-    async fn record_goal_memory_link(&self, link: GoalMemoryLink) -> Result<GoalMemoryLink> {
-        self.inner.record_goal_memory_link(link).await
-    }
-
-    async fn list_goal_memory_links(
-        &self,
-        goal_id: &StewardshipGoalId,
-        limit: usize,
-    ) -> Result<Vec<GoalMemoryLink>> {
-        self.inner.list_goal_memory_links(goal_id, limit).await
     }
 }
 

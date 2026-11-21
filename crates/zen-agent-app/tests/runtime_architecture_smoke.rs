@@ -1173,12 +1173,12 @@ fn session_runtime_direct_core_store_access_is_limited_to_runtime_architecture_w
 
     let runtime_builder = app_source("app/runtime_builder.rs");
     for expected in [
-        "sessions: Arc::new(session_store.clone()),",
-        "tasks: Arc::new(task_store.clone()),",
-        "task_events: Arc::new(task_event_store.clone()),",
-        "tool_calls: Arc::new(tool_call_store.clone()),",
-        "approvals: Arc::new(approval_request_store.clone()),",
-        "background_jobs: Arc::new(background_job_store.clone()),",
+        "sessions: repos.core.sessions,",
+        "tasks: repos.core.tasks,",
+        "task_events: repos.core.task_events,",
+        "tool_calls: repos.core.tool_calls,",
+        "approvals: repos.core.approvals,",
+        "background_jobs: repos.core.background_jobs,",
     ] {
         assert!(
             runtime_builder.contains(expected),
