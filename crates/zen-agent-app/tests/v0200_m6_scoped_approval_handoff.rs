@@ -43,7 +43,7 @@ fn handoff_has_two_outcomes_and_never_dual_writes_legacy_authority() {
     assert!(outcomes.contains("Reusable(PreparedSandboxContinuation)"));
     assert!(outcomes.contains("Waiting(ScopedApprovalRequestSnapshot)"));
     assert_eq!(outcomes.matches('(').count(), 2);
-    assert!(source.contains(".create_scoped_request(request)"));
+    assert!(source.contains(".create_scoped_process_request(request, persisted)"));
     assert!(!source.contains("create_approval_request"));
     assert!(!source.contains("pub requested_action"));
     assert!(!source.contains("raw_authority"));
@@ -70,7 +70,8 @@ fn handoff_is_idempotent_recomputes_drift_and_denies_elevation_before_insert() {
     assert!(admit.contains("validate_server_facts(&input)?"));
     assert!(admit.contains("deterministic_request_id(&input)"));
     assert!(
-        admit.find("get_scoped_request").unwrap() < admit.find("create_scoped_request").unwrap()
+        admit.find("get_scoped_request").unwrap()
+            < admit.find("create_scoped_process_request").unwrap()
     );
     assert!(admit.contains("mark_stale_if_possible"));
 

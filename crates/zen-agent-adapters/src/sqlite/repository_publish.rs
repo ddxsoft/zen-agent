@@ -198,14 +198,14 @@ pub(super) async fn consume(
         return Ok(());
     }
     let input_json: serde_json::Value = serde_json::from_str(&input.input_json)?;
-    let sealed: RepositoryPublishCandidate = serde_json::from_value(
-        input_json
-            .get("__zen_repository_binding")
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("repository.candidate_not_sealed"))?,
-    )?;
+    let sealed = match &input.sealed_binding {
+        Some(zen_agent_domain::SealedToolBinding::RepositoryPublish { candidate }) => {
+            candidate.as_ref().clone()
+        }
+        _ => anyhow::bail!("repository.candidate_not_sealed"),
+    };
     ensure!(
-        input_json["arguments"] == serde_json::json!({"candidate_id":sealed.candidate_id})
+        input_json == serde_json::json!({"candidate_id": sealed.candidate_id})
             && input.workspace_id == sealed.workspace_id.0,
         "repository.candidate_changed"
     );

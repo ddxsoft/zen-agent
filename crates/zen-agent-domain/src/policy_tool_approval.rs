@@ -1,11 +1,18 @@
-//! Persisted replay input and consume command for non-process policy tool approvals.
+//! Persisted replay input, structured continuation, and consume command for
+//! policy-tool and scoped-process approvals.
 
+use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
-use anyhow::{bail, Result};
+use anyhow::{bail, ensure, Result};
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::ScopedApprovalRequestId;
+use crate::{
+    domain_digest, ApprovalScope, ApproverRoute, BackendKind, ExecutionOrigin, ProjectId,
+    RepositoryPublishCandidate, RiskClass, ScopedApprovalRequestId, ScopedApprovalRequestRecord,
+    SecurityDigest, SessionId, TaskId, UserId,
+};
 
 /// Reason code that marks a scoped request as a single-use policy-tool approval.
 pub const POLICY_TOOL_ONCE_REASON_CODE: &str = "policy_tool_once";
@@ -13,13 +20,380 @@ pub const POLICY_TOOL_SESSION_REASON_CODE: &str = "policy_tool_session_program";
 pub const MAX_POLICY_TOOL_INPUT_BYTES: usize = 1024 * 1024;
 pub const MAX_POLICY_TOOL_BINDING_BYTES: usize = 64 * 1024;
 pub const MAX_POLICY_TOOL_ESTIMATED_UNITS: u32 = 100_000;
+pub const MAX_SCOPED_CONTINUATION_BYTES: usize = 2 * 1024 * 1024;
+
+/// Reserved legacy envelope keys that untrusted callers must never supply in
+/// raw tool input. Server-sealed continuation metadata lives exclusively in
+/// typed `SealedToolBinding` and `StructuredApprovalContinuation`.
+pub const RESERVED_APPROVAL_INPUT_KEYS: &[&str] = &[
+    "__zen_session_binding",
+    "__zen_workspace_binding",
+    "__zen_repository_binding",
+    "__zen_continuation",
+];
+
+/// Rejects any JSON object (at root or nested) carrying a reserved legacy
+/// approval binding key so untrusted input cannot spoof sealed server state.
+pub fn reject_reserved_approval_input_keys(input_json: &str) -> Result<()> {
+    let value: serde_json::Value = serde_json::from_str(input_json)?;
+    if contains_reserved_key(&value) {
+        bail!("approval.session_reserved_input");
+    }
+    Ok(())
+}
+
+fn contains_reserved_key(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Object(map) => map.iter().any(|(key, val)| {
+            RESERVED_APPROVAL_INPUT_KEYS.contains(&key.as_str()) || contains_reserved_key(val)
+        }),
+        serde_json::Value::Array(items) => items.iter().any(contains_reserved_key),
+        _ => false,
+    }
+}
+
+/// Computes a deterministic SHA-256 digest over canonicalized JSON (object keys
+/// sorted lexicographically at every depth).
+pub fn canonical_json_digest(input_json: &str) -> Result<SecurityDigest> {
+    let value: serde_json::Value = serde_json::from_str(input_json)?;
+    let canonical = canonicalize_json_value(value);
+    let bytes = serde_json::to_vec(&canonical)?;
+    domain_digest("zen-agent/approval-canonical-input/v1", &bytes)
+}
+
+fn canonicalize_json_value(value: serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut entries: Vec<(String, serde_json::Value)> = map
+                .into_iter()
+                .map(|(k, v)| (k, canonicalize_json_value(v)))
+                .collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            let mut sorted = serde_json::Map::with_capacity(entries.len());
+            for (k, v) in entries {
+                sorted.insert(k, v);
+            }
+            serde_json::Value::Object(sorted)
+        }
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.into_iter().map(canonicalize_json_value).collect())
+        }
+        other => other,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContinuationFencingState {
+    Pending,
+    Approved,
+    Consumed,
+    Executing,
+    Ambiguous,
+    Canceled,
+    Orphaned,
+    Stale,
+}
+
+/// Typed server-sealed tool-specific continuation binding, replacing legacy
+/// magic JSON keys previously embedded in raw `input_json`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SealedToolBinding {
+    SessionProgram {
+        config_digest: String,
+    },
+    WorkspaceArtifact {
+        owner_id: String,
+        session_id: String,
+        task_id: String,
+        tool: String,
+        artifact_id: String,
+        sha256: String,
+        size: u64,
+    },
+    RepositoryPublish {
+        candidate: Box<RepositoryPublishCandidate>,
+    },
+}
+
+impl std::fmt::Debug for SealedToolBinding {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SessionProgram { .. } => formatter.write_str("SealedToolBinding::SessionProgram([REDACTED])"),
+            Self::WorkspaceArtifact { tool, artifact_id, .. } => formatter
+                .debug_struct("SealedToolBinding::WorkspaceArtifact")
+                .field("tool", tool)
+                .field("artifact_id", artifact_id)
+                .finish(),
+            Self::RepositoryPublish { .. } => {
+                formatter.write_str("SealedToolBinding::RepositoryPublish([REDACTED])")
+            }
+        }
+    }
+}
+
+/// Server-authoritative structured continuation binding persisted alongside
+/// approval requests. Server admission unconditionally overwrites any
+/// caller-supplied values from verified session, task, actor, and policy facts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StructuredApprovalContinuation {
+    pub schema_revision: u16,
+    pub owner_id: UserId,
+    pub tenant_project_id: Option<ProjectId>,
+    pub workspace_id: String,
+    pub session_id: SessionId,
+    pub task_id: TaskId,
+    pub turn_id: String,
+    pub tool_call_id: String,
+    pub origin: ExecutionOrigin,
+    pub tool_name: String,
+    pub canonical_input_digest: SecurityDigest,
+    pub tool_descriptor_digest: SecurityDigest,
+    pub execution_plan_digest: SecurityDigest,
+    pub risk_classes: BTreeSet<RiskClass>,
+    pub sandbox_profile_name: String,
+    pub backend: BackendKind,
+    pub requested_scope: ApprovalScope,
+    pub legal_scopes: BTreeSet<ApprovalScope>,
+    pub approver_route: ApproverRoute,
+    pub target_project_id: Option<ProjectId>,
+    pub policy_revision: String,
+    pub expires_at: OffsetDateTime,
+    pub expected_breaker_epoch: u64,
+    pub fencing_state: ContinuationFencingState,
+}
+
+impl StructuredApprovalContinuation {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(self.schema_revision == 1, "approval.continuation.schema_invalid");
+        ensure!(
+            !self.workspace_id.is_empty()
+                && self.workspace_id.len() <= 256
+                && self.workspace_id.trim() == self.workspace_id
+                && !self.workspace_id.chars().any(char::is_control),
+            "approval.continuation.workspace_invalid"
+        );
+        ensure!(
+            !self.turn_id.is_empty()
+                && self.turn_id.len() <= 1024
+                && !self.turn_id.chars().any(char::is_control),
+            "approval.continuation.turn_invalid"
+        );
+        ensure!(
+            !self.tool_call_id.is_empty()
+                && self.tool_call_id.len() <= 1024
+                && !self.tool_call_id.chars().any(char::is_control),
+            "approval.continuation.tool_call_invalid"
+        );
+        ensure!(
+            !self.tool_name.is_empty()
+                && self.tool_name.len() <= 128
+                && !self.tool_name.chars().any(char::is_control),
+            "approval.continuation.tool_name_invalid"
+        );
+        ensure!(
+            !self.sandbox_profile_name.is_empty()
+                && self.sandbox_profile_name.len() <= 128
+                && !self.sandbox_profile_name.chars().any(char::is_control),
+            "approval.continuation.sandbox_profile_invalid"
+        );
+        ensure!(
+            !self.policy_revision.is_empty()
+                && self.policy_revision.len() <= 1024
+                && !self.policy_revision.chars().any(char::is_control),
+            "approval.continuation.policy_revision_invalid"
+        );
+        ensure!(
+            !self.risk_classes.is_empty() && !self.legal_scopes.is_empty(),
+            "approval.continuation.semantics_empty"
+        );
+        ensure!(
+            !self.risk_classes.contains(&RiskClass::CredentialAccess),
+            "approval.credential_access_denied"
+        );
+        ensure!(
+            !self.risk_classes.contains(&RiskClass::HostElevation),
+            "sandbox.host_elevation.unavailable_v0200"
+        );
+        ensure!(
+            self.legal_scopes.contains(&self.requested_scope),
+            "approval.continuation.scope_illegal"
+        );
+        if self.approver_route == ApproverRoute::ProjectMaintainer {
+            ensure!(
+                self.target_project_id.is_some()
+                    && self.requested_scope == ApprovalScope::Once
+                    && self.legal_scopes == BTreeSet::from([ApprovalScope::Once]),
+                "approval.route_binding_invalid"
+            );
+        } else {
+            ensure!(
+                self.target_project_id.is_none(),
+                "approval.route_binding_invalid"
+            );
+        }
+        Ok(())
+    }
+
+    pub fn validate_against_request(
+        &self,
+        record: &ScopedApprovalRequestRecord,
+        raw_input_json: &str,
+    ) -> Result<()> {
+        self.validate()?;
+        let recomputed_input = canonical_json_digest(raw_input_json)?;
+        ensure!(
+            self.canonical_input_digest == recomputed_input,
+            "approval.continuation.input_digest_mismatch"
+        );
+        ensure!(
+            self.session_id == record.session_id
+                && self.task_id == record.task_id
+                && self.turn_id == record.turn_id
+                && self.tool_call_id == record.tool_call_id
+                && self.origin == record.origin
+                && self.tool_name == record.tool_name
+                && self.tool_descriptor_digest == record.tool_descriptor_digest
+                && self.execution_plan_digest == record.execution_plan_digest
+                && self.risk_classes == record.risk_classes
+                && self.backend == record.backend
+                && self.requested_scope == record.requested_scope
+                && self.legal_scopes == record.legal_scopes
+                && self.approver_route == record.approver_route
+                && self.target_project_id == record.target_project_id
+                && self.policy_revision == record.policy_revision,
+            "approval.continuation.request_binding_mismatch"
+        );
+        Ok(())
+    }
+}
+
+/// Ephemeral staging rebuild metadata persisted for crash recovery of
+/// `opaque_shell` continuations. On restart, recovery either re-verifies the
+/// existing staging directory or rebuilds it from `authorization_root` and
+/// verifies that `expected_tree_digest` and `expected_executable_digest` still
+/// match byte-for-byte; any drift fails closed and cancels the request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EphemeralStagingSpec {
+    pub staging_dir_path: PathBuf,
+    pub authorization_root: PathBuf,
+    pub workspace_files: Option<String>,
+    pub expected_tree_digest: SecurityDigest,
+    pub expected_executable_digest: SecurityDigest,
+}
+
+impl EphemeralStagingSpec {
+    pub fn validate(&self) -> Result<()> {
+        validate_absolute_path("staging dir", &self.staging_dir_path)?;
+        validate_absolute_path("authorization root", &self.authorization_root)?;
+        Ok(())
+    }
+}
+
+/// Durable server-private continuation for scoped process approvals (replacing
+/// the legacy in-memory `ScopedApprovalHandoff.pending` map). Deliberately has
+/// no `Debug` implementation exposing raw inputs.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PersistedScopedContinuation {
+    pub schema_revision: u16,
+    pub continuation: StructuredApprovalContinuation,
+    pub execution_plan_json: String,
+    pub exec_request_json: String,
+    pub input_json: String,
+    pub completion_mode: String,
+    pub sandbox_profile_name: String,
+    pub estimated_tool_units: u32,
+    pub reusable_coverage_json: Option<String>,
+    pub ephemeral_staging: Option<EphemeralStagingSpec>,
+    pub ingress_origin: ExecutionOrigin,
+    pub ingress_allows_reusable: bool,
+}
+
+impl std::fmt::Debug for PersistedScopedContinuation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PersistedScopedContinuation")
+            .field("schema_revision", &self.schema_revision)
+            .field("continuation", &self.continuation)
+            .field("completion_mode", &self.completion_mode)
+            .field("sandbox_profile_name", &self.sandbox_profile_name)
+            .field("estimated_tool_units", &self.estimated_tool_units)
+            .field("has_reusable_coverage", &self.reusable_coverage_json.is_some())
+            .field("has_ephemeral_staging", &self.ephemeral_staging.is_some())
+            .finish()
+    }
+}
+
+impl PersistedScopedContinuation {
+    pub fn to_persistence_json(&self) -> Result<String> {
+        self.validate()?;
+        let json = serde_json::to_string(self)?;
+        ensure!(
+            json.len() <= MAX_SCOPED_CONTINUATION_BYTES,
+            "approval.continuation.too_large"
+        );
+        Ok(json)
+    }
+
+    pub fn from_persistence_json(json: &str) -> Result<Self> {
+        ensure!(
+            json.len() <= MAX_SCOPED_CONTINUATION_BYTES,
+            "approval.continuation.too_large"
+        );
+        let parsed: Self = serde_json::from_str(json)?;
+        parsed.validate()?;
+        Ok(parsed)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        ensure!(self.schema_revision == 1, "approval.continuation.schema_invalid");
+        self.continuation.validate()?;
+        ensure!(
+            self.input_json.len() <= MAX_POLICY_TOOL_INPUT_BYTES
+                && serde_json::from_str::<serde_json::Value>(&self.input_json).is_ok(),
+            "approval.continuation.input_invalid"
+        );
+        let recomputed = canonical_json_digest(&self.input_json)?;
+        ensure!(
+            recomputed == self.continuation.canonical_input_digest,
+            "approval.continuation.input_digest_mismatch"
+        );
+        ensure!(
+            self.estimated_tool_units <= MAX_POLICY_TOOL_ESTIMATED_UNITS,
+            "approval.continuation.estimated_units_invalid"
+        );
+        ensure!(
+            !self.completion_mode.is_empty()
+                && self.completion_mode.len() <= 64
+                && !self.completion_mode.chars().any(char::is_control),
+            "approval.continuation.completion_mode_invalid"
+        );
+        ensure!(
+            self.sandbox_profile_name == self.continuation.sandbox_profile_name,
+            "approval.continuation.sandbox_profile_mismatch"
+        );
+        ensure!(
+            self.ingress_origin == self.continuation.origin,
+            "approval.continuation.origin_mismatch"
+        );
+        if let Some(staging) = &self.ephemeral_staging {
+            staging.validate()?;
+        }
+        Ok(())
+    }
+}
 
 /// Server-sealed input needed to rebuild one non-process tool execution after a
-/// restart: the exact input plus the policy facts that produced it. The
-/// ToolCall record may cross-check these values but is never an authorization
-/// input source. This type intentionally has no `Debug` implementation so the
-/// raw input cannot reach projections, logs, or audit plaintext.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+/// restart: the exact raw input plus server-derived policy facts, typed sealed
+/// bindings, and structured continuation. The ToolCall record may cross-check
+/// these values but is never an authorization input source. This type
+/// intentionally has no `Debug` implementation so the raw input cannot reach
+/// projections, logs, or audit plaintext.
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PolicyToolReplayInput {
     pub workspace_id: String,
@@ -35,58 +409,153 @@ pub struct PolicyToolReplayInput {
     pub mcp_approval_binding_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy_decision: Option<crate::PolicyDecision>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed_binding: Option<SealedToolBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuation: Option<StructuredApprovalContinuation>,
 }
 
 impl PolicyToolReplayInput {
-    /// Derive the route only from server-sealed target input and policy facts.
-    pub fn approval_route(&self, tool_name: &str) -> Result<(crate::ApproverRoute, Option<crate::ProjectId>)> {
+    /// Unconditionally constructs and overwrites server-authoritative
+    /// continuation and typed sealed bindings from trusted server facts. Any
+    /// pre-populated untrusted binding is overwritten; any magic key smuggled
+    /// in raw `input_json` is rejected fail-closed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn seal_server_continuation(
+        &mut self,
+        owner_id: UserId,
+        tenant_project_id: Option<ProjectId>,
+        session_id: SessionId,
+        task_id: TaskId,
+        turn_id: &str,
+        tool_call_id: &str,
+        origin: ExecutionOrigin,
+        tool_name: &str,
+        tool_descriptor_digest: SecurityDigest,
+        execution_plan_digest: SecurityDigest,
+        risk_classes: BTreeSet<RiskClass>,
+        backend: BackendKind,
+        requested_scope: ApprovalScope,
+        legal_scopes: BTreeSet<ApprovalScope>,
+        approver_route: ApproverRoute,
+        target_project_id: Option<ProjectId>,
+        policy_revision: &str,
+        expires_at: OffsetDateTime,
+        expected_breaker_epoch: u64,
+        sealed_binding: Option<SealedToolBinding>,
+    ) -> Result<()> {
+        reject_reserved_approval_input_keys(&self.input_json)?;
+        let canonical_input_digest = canonical_json_digest(&self.input_json)?;
+        let continuation = StructuredApprovalContinuation {
+            schema_revision: 1,
+            owner_id,
+            tenant_project_id,
+            workspace_id: self.workspace_id.clone(),
+            session_id,
+            task_id,
+            turn_id: turn_id.to_owned(),
+            tool_call_id: tool_call_id.to_owned(),
+            origin,
+            tool_name: tool_name.to_owned(),
+            canonical_input_digest,
+            tool_descriptor_digest,
+            execution_plan_digest,
+            risk_classes,
+            sandbox_profile_name: self.sandbox_profile_name.clone(),
+            backend,
+            requested_scope,
+            legal_scopes,
+            approver_route,
+            target_project_id,
+            policy_revision: policy_revision.to_owned(),
+            expires_at,
+            expected_breaker_epoch,
+            fencing_state: ContinuationFencingState::Pending,
+        };
+        continuation.validate()?;
+        self.sealed_binding = sealed_binding;
+        self.continuation = Some(continuation);
+        self.validate()?;
+        Ok(())
+    }
+
+    /// Derive the route only from server-sealed typed binding and policy facts.
+    pub fn approval_route(
+        &self,
+        tool_name: &str,
+    ) -> Result<(crate::ApproverRoute, Option<crate::ProjectId>)> {
         let Some(decision) = &self.policy_decision else {
             return Ok((crate::ApproverRoute::SelfApproval, None));
         };
         if decision.approval_mode != Some(crate::ToolApprovalMode::ApproveMaintainer) {
             return Ok((crate::ApproverRoute::SelfApproval, None));
         }
-        anyhow::ensure!(decision.tool_name == tool_name
-            && decision.risk_class == Some(crate::ToolRiskClass::SensitiveShared),
-            "approval.route_policy_invalid");
+        ensure!(
+            decision.tool_name == tool_name
+                && decision.risk_class == Some(crate::ToolRiskClass::SensitiveShared),
+            "approval.route_policy_invalid"
+        );
         let input: serde_json::Value = serde_json::from_str(&self.input_json)?;
-        let project = match tool_name {
-            "workspace.publish_document" => {
-                let seal = input.get("__zen_workspace_binding")
-                    .ok_or_else(|| anyhow::anyhow!("approval.route_target_unsealed"))?;
-                let arguments = input.get("arguments")
-                    .ok_or_else(|| anyhow::anyhow!("approval.route_target_unsealed"))?;
-                anyhow::ensure!(seal.get("tool").and_then(serde_json::Value::as_str) == Some(tool_name)
-                    && seal.get("artifact_id").is_some()
-                    && seal.get("artifact_id") == arguments.get("artifact_id"),
-                    "approval.route_target_unsealed");
-                Some(serde_json::from_value::<crate::ProjectId>(arguments.get("project_id")
-                    .cloned().ok_or_else(|| anyhow::anyhow!("approval.route_project_required"))?)?)
+        let project = match (tool_name, &self.sealed_binding) {
+            (
+                "workspace.publish_document",
+                Some(SealedToolBinding::WorkspaceArtifact {
+                    tool, artifact_id, ..
+                }),
+            ) => {
+                ensure!(
+                    tool == tool_name
+                        && input.get("artifact_id").and_then(serde_json::Value::as_str)
+                            == Some(artifact_id.as_str()),
+                    "approval.route_target_unsealed"
+                );
+                Some(serde_json::from_value::<crate::ProjectId>(
+                    input
+                        .get("project_id")
+                        .cloned()
+                        .ok_or_else(|| anyhow::anyhow!("approval.route_project_required"))?,
+                )?)
             }
-            "repository.publish_branch" => {
-                let candidate: crate::RepositoryPublishCandidate = serde_json::from_value(
-                    input.get("__zen_repository_binding").cloned()
-                        .ok_or_else(|| anyhow::anyhow!("approval.route_target_unsealed"))?)?;
+            ("workspace.publish_document", _) => {
+                bail!("approval.route_target_unsealed");
+            }
+            (
+                "repository.publish_branch",
+                Some(SealedToolBinding::RepositoryPublish { candidate }),
+            ) => {
+                ensure!(
+                    input.get("candidate_id").and_then(serde_json::Value::as_str)
+                        == Some(candidate.candidate_id.as_str()),
+                    "approval.route_target_unsealed"
+                );
                 candidate.binding.project_id
             }
+            ("repository.publish_branch", _) => {
+                bail!("approval.route_target_unsealed");
+            }
             _ => None,
-        }.ok_or_else(|| anyhow::anyhow!("approval.route_project_required"))?;
+        }
+        .ok_or_else(|| anyhow::anyhow!("approval.route_project_required"))?;
         Ok((crate::ApproverRoute::ProjectMaintainer, Some(project)))
     }
 
-    /// Only sealed R2 input may carry reusable private-container authority.
+    /// Only typed server-sealed R2 input may carry reusable private-container authority.
     pub fn session_program_configuration(&self) -> Result<Option<crate::SecurityDigest>> {
-        let Some(decision) = &self.policy_decision else { return Ok(None) };
+        let Some(decision) = &self.policy_decision else {
+            return Ok(None);
+        };
         if decision.risk_class != Some(crate::ToolRiskClass::ExecuteProcess)
             || decision.approval_mode != Some(crate::ToolApprovalMode::ApproveSession)
         {
             return Ok(None);
         }
-        let input: serde_json::Value = serde_json::from_str(&self.input_json)?;
-        let Some(digest) = input.get("__zen_session_binding").and_then(serde_json::Value::as_str)
-        else { return Ok(None) };
-        anyhow::ensure!(input.get("arguments").is_some(), "approval.session_binding_invalid");
-        Ok(Some(crate::SecurityDigest::parse(&format!("sha256:{digest}"))?))
+        let Some(SealedToolBinding::SessionProgram { config_digest }) = &self.sealed_binding
+        else {
+            return Ok(None);
+        };
+        Ok(Some(crate::SecurityDigest::parse(&format!(
+            "sha256:{config_digest}"
+        ))?))
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -138,6 +607,7 @@ impl PolicyToolReplayInput {
         {
             bail!("policy tool replay input is not bounded valid JSON");
         }
+        reject_reserved_approval_input_keys(&self.input_json)?;
         for (label, binding) in [
             ("web", self.web_binding_json.as_deref()),
             ("mcp", self.mcp_binding_json.as_deref()),
@@ -159,6 +629,19 @@ impl PolicyToolReplayInput {
                 bail!("policy tool replay MCP approval binding digest is invalid");
             }
         }
+        if let Some(continuation) = &self.continuation {
+            continuation.validate()?;
+            let recomputed = canonical_json_digest(&self.input_json)?;
+            ensure!(
+                continuation.canonical_input_digest == recomputed,
+                "approval.continuation.input_digest_mismatch"
+            );
+            ensure!(
+                continuation.workspace_id == self.workspace_id
+                    && continuation.sandbox_profile_name == self.sandbox_profile_name,
+                "approval.continuation.binding_mismatch"
+            );
+        }
         Ok(())
     }
 }
@@ -179,25 +662,34 @@ pub fn validate_session_program_request(
     binding: &PolicyToolReplayInput,
     ttl_policy: &crate::ApprovalTtlPolicy,
 ) -> Result<crate::GrantCoverageRequest> {
-    let configuration = binding.session_program_configuration()?
+    let configuration = binding
+        .session_program_configuration()?
         .ok_or_else(|| anyhow::anyhow!("approval.session_program.r2_required"))?;
-    anyhow::ensure!(record.reason_codes.contains(POLICY_TOOL_SESSION_REASON_CODE)
-        && !record.reason_codes.contains(POLICY_TOOL_ONCE_REASON_CODE),
-        "approval.session_program.reason_invalid");
+    ensure!(
+        record.reason_codes.contains(POLICY_TOOL_SESSION_REASON_CODE)
+            && !record.reason_codes.contains(POLICY_TOOL_ONCE_REASON_CODE),
+        "approval.session_program.reason_invalid"
+    );
     let grant = crate::GrantScope::from_persistence_json(
-        record.candidate_grant_scope_json.as_deref()
+        record
+            .candidate_grant_scope_json
+            .as_deref()
             .ok_or_else(|| anyhow::anyhow!("approval.session_program.candidate_missing"))?,
-        record.created_at, ttl_policy,
+        record.created_at,
+        ttl_policy,
     )?;
     let coverage = grant.coverage_request();
-    anyhow::ensure!(coverage.process_operation == Some(crate::ProcessOperationKind::SessionContainerProgram)
-        && coverage.process_contract_digest.as_ref() == Some(&configuration)
-        && coverage.workspace_id == binding.workspace_id
-        && coverage.allowed_tool_family == session_program_family(&record.tool_name)
-        && binding.policy_decision.as_ref().is_some_and(|decision|
-            decision.tool_name == record.tool_name
-                && decision.policy_revision.as_deref() == Some(record.policy_revision.as_str())),
-        "approval.session_program.binding_mismatch");
+    ensure!(
+        coverage.process_operation == Some(crate::ProcessOperationKind::SessionContainerProgram)
+            && coverage.process_contract_digest.as_ref() == Some(&configuration)
+            && coverage.workspace_id == binding.workspace_id
+            && coverage.allowed_tool_family == session_program_family(&record.tool_name)
+            && binding.policy_decision.as_ref().is_some_and(|decision| {
+                decision.tool_name == record.tool_name
+                    && decision.policy_revision.as_deref() == Some(record.policy_revision.as_str())
+            }),
+        "approval.session_program.binding_mismatch"
+    );
     Ok(coverage)
 }
 

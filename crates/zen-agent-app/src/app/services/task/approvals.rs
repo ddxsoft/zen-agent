@@ -580,7 +580,7 @@ impl TaskService {
                 }
             }
             DecideScopedApprovalOutcome::Expired(record) => {
-                scoped.discard_registered(&record.request_id.to_string())?;
+                scoped.discard_registered(&record.request_id.to_string()).await?;
                 bail!("approval.request.conflict")
             }
             DecideScopedApprovalOutcome::AlreadyResolved(_)
@@ -711,7 +711,7 @@ impl TaskService {
                         .await?,
                 )
             } else {
-                scoped.discard_registered(&resolved.request_id.to_string())?;
+                scoped.discard_registered(&resolved.request_id.to_string()).await?;
                 None
             };
         let requested_action = if is_prompt {
@@ -799,6 +799,7 @@ impl TaskService {
         let policy_tool_action = parse_policy_tool_approval_action(&approval.requested_action)?
             .map(|action| ApprovalPolicyToolAction {
                 policy_decision: None,
+                sealed_binding: None,
                 tool_name: action.tool_name,
                 input_json: action.input_json,
                 estimated_tool_units: action.estimated_tool_units,

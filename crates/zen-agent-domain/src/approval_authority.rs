@@ -85,7 +85,8 @@ pub struct GrantScope {
     grant_scope_digest: SecurityDigest,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GrantCoverageRequest {
     pub presented_grant_scope_digest: SecurityDigest,
     pub schema_revision: u16,
@@ -109,6 +110,19 @@ pub struct GrantCoverageRequest {
     pub resources: ResourceLimits,
     pub brokered_writeback: bool,
     pub normalized_action_digest: Option<SecurityDigest>,
+}
+
+impl GrantCoverageRequest {
+    pub fn to_persistence_json(&self) -> Result<String> {
+        Ok(serde_json::to_string(self)?)
+    }
+
+    pub fn from_persistence_json(json: &str) -> Result<Self> {
+        if json.len() > MAX_GRANT_PERSISTENCE_JSON_BYTES {
+            bail!("grant coverage persistence JSON exceeds 65536 bytes");
+        }
+        Ok(serde_json::from_str(json)?)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

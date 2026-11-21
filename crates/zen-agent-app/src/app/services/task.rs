@@ -270,7 +270,7 @@ impl TaskService {
 
         if task.lifecycle_state == TaskLifecycleState::WaitingApproval {
             if let Some(scoped) = &self.deps.scoped_approvals {
-                scoped.discard_turn(&task.session_id, &task.turn_id)?;
+                scoped.discard_turn(&task.session_id, &task.turn_id).await?;
             }
             // A scoped prompt/policy request is denied on the single authority;
             // historical rows remain read-only.
@@ -331,7 +331,7 @@ impl TaskService {
 
         if task.lifecycle_state == TaskLifecycleState::WaitingApproval {
             if let Some(scoped) = &self.deps.scoped_approvals {
-                scoped.discard_turn(session_id, turn_id)?;
+                scoped.discard_turn(session_id, turn_id).await?;
             }
             // Deny the scoped prompt/policy request on the single authority; only
             // historical approvals cannot authorize or receive runtime mutations.
@@ -1102,7 +1102,7 @@ mod pending_output_process_tests {
                 ingress: crate::TrustedIngressContext::remote_http(),
                 plan,
                 exec: f.request.exec,
-                staging: None,
+                staging_spec: None,
                 turn_id: task.turn_id.clone(),
                 tool_call_id: Uuid::new_v4().to_string(),
                 input_json: "{}".into(),
@@ -1513,6 +1513,7 @@ mod pending_output_process_tests {
             approval_source: zen_agent_domain::ApprovalSource::ExistingClient,
             web_approval_binding: None,
             mcp_approval_binding_digest: None,
+            sealed_binding: None,
             mcp_preview_summary_json: None,
             mcp_input_digest: None,
             mcp_approval_expires_at: None,

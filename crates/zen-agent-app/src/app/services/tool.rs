@@ -228,6 +228,7 @@ impl ToolRuntime for ToolService {
                 mcp_mutation_audit,
                 input.scoped_process_continuation,
                 input.web_approval_binding,
+                input.sealed_binding,
             )
             .await
         })

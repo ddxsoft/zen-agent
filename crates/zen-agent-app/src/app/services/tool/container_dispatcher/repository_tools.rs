@@ -25,7 +25,7 @@ impl ToolService {
         session: &zen_agent_domain::SessionRecord,
         raw: &str,
         turn: Option<&TurnExecutionContext>,
-    ) -> Result<String> {
+    ) -> Result<(String, zen_agent_domain::SealedToolBinding)> {
         let actor = turn
             .and_then(TurnExecutionContext::actor)
             .ok_or_else(|| anyhow!("team.execution.denied"))?;
@@ -37,7 +37,12 @@ impl ToolService {
         let candidate = workspace
             .repository_candidate_for_approval(actor, &session.session_id, &input.candidate_id)
             .await?;
-        Ok(serde_json::json!({"__zen_repository_binding":candidate,"arguments":{"candidate_id":input.candidate_id}}).to_string())
+        Ok((
+            serde_json::json!({"candidate_id": input.candidate_id}).to_string(),
+            zen_agent_domain::SealedToolBinding::RepositoryPublish {
+                candidate: Box::new(candidate),
+            },
+        ))
     }
 
     pub(super) async fn execute_repository_tool(
@@ -45,6 +50,7 @@ impl ToolService {
         session: &zen_agent_domain::SessionRecord,
         name: &str,
         raw: &str,
+        sealed_binding: Option<&zen_agent_domain::SealedToolBinding>,
         turn: Option<&TurnExecutionContext>,
     ) -> Result<ToolExecutionResult> {
         let actor = turn
@@ -61,21 +67,20 @@ impl ToolService {
                 .await?;
             serde_json::json!({"candidate_id":candidate.candidate_id,"head_sha":candidate.head_sha,"branch":candidate.branch,"summary":candidate.summary,"expires_at":candidate.expires_at})
         } else {
-            let input: serde_json::Value = serde_json::from_str(raw)?;
-            let candidate: RepositoryPublishCandidate = serde_json::from_value(
-                input
-                    .get("__zen_repository_binding")
-                    .cloned()
-                    .ok_or_else(|| anyhow!("repository.candidate_not_sealed"))?,
-            )?;
-            let args: Publish = serde_json::from_value(input["arguments"].clone())?;
+            let args: Publish = serde_json::from_str(raw)?;
+            let candidate: &RepositoryPublishCandidate = match sealed_binding {
+                Some(zen_agent_domain::SealedToolBinding::RepositoryPublish { candidate }) => {
+                    candidate.as_ref()
+                }
+                _ => return Err(anyhow!("repository.candidate_not_sealed")),
+            };
             anyhow::ensure!(
                 args.candidate_id == candidate.candidate_id,
                 "repository.candidate_changed"
             );
             serde_json::to_value(
                 workspace
-                    .publish_approved_repository(actor, &session.session_id, &candidate)
+                    .publish_approved_repository(actor, &session.session_id, candidate)
                     .await?,
             )?
         };

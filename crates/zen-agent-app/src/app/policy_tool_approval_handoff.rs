@@ -137,7 +137,7 @@ impl PolicyToolApprovalHandoff {
             "approval.policy_tool.policy_denied"
         );
         let now = OffsetDateTime::now_utc();
-        let binding = replay_input(&input)?;
+        let mut binding = replay_input(&input)?;
         binding.validate()?;
         let (approver_route, target_project_id) = binding.approval_route(&input.tool_name)?;
         anyhow::ensure!(
@@ -183,12 +183,12 @@ impl PolicyToolApprovalHandoff {
             summary.execution_summary.safe_action = input.tool_name.clone();
         }
         if input.tool_name == "repository.publish_branch" {
-            let raw: serde_json::Value = serde_json::from_str(&binding.input_json)?;
-            let c: zen_agent_domain::RepositoryPublishCandidate = serde_json::from_value(
-                raw.get("__zen_repository_binding")
-                    .cloned()
-                    .ok_or_else(|| anyhow::anyhow!("repository.candidate_not_sealed"))?,
-            )?;
+            let c = match &binding.sealed_binding {
+                Some(zen_agent_domain::SealedToolBinding::RepositoryPublish { candidate }) => {
+                    candidate.as_ref()
+                }
+                _ => bail!("repository.candidate_not_sealed"),
+            };
             summary.execution_summary=zen_agent_domain::RedactedApprovalSummary::new(
                 &input.tool_name,
                 serde_json::json!({"execution_plan_digest":execution_plan_digest.as_str(),"remote_url":c.binding.remote_url,"binding_version":c.binding.binding_version,"credential_version":c.credential_version,"branch":c.branch,"head_sha":c.head_sha,"base_sha":c.base_sha,"changes":c.summary,"new_branch":c.expected_remote_sha.is_none(),"expected_remote_sha":c.expected_remote_sha,"bundle_hash":c.bundle_hash,"expires_at":c.expires_at}).to_string(),
@@ -205,10 +205,17 @@ impl PolicyToolApprovalHandoff {
                 shape["approver_route"] = serde_json::to_value(approver_route.as_str())?;
                 shape["target_project_id"] = serde_json::to_value(target_project_id)?;
                 if input.tool_name == "workspace.publish_document" {
-                    let sealed: serde_json::Value = serde_json::from_str(&binding.input_json)?;
-                    shape["document_path"] = sealed["arguments"]["document_path"].clone();
-                    shape["sha256"] = sealed["__zen_workspace_binding"]["sha256"].clone();
-                    shape["size"] = sealed["__zen_workspace_binding"]["size"].clone();
+                    let raw: serde_json::Value = serde_json::from_str(&binding.input_json)?;
+                    if let Some(zen_agent_domain::SealedToolBinding::WorkspaceArtifact {
+                        sha256,
+                        size,
+                        ..
+                    }) = &binding.sealed_binding
+                    {
+                        shape["document_path"] = raw["document_path"].clone();
+                        shape["sha256"] = serde_json::to_value(sha256)?;
+                        shape["size"] = serde_json::to_value(size)?;
+                    }
                 }
             }
             summary.execution_summary.argument_shape_json = serde_json::to_string(&shape)?;
@@ -252,6 +259,7 @@ impl PolicyToolApprovalHandoff {
             created_at: now,
             updated_at: now,
         };
+        let mut expected_breaker_epoch = self.current_breaker_epoch().await?;
         // Re-admission keeps the original identity and TTL; it must not extend
         // approval lifetime or conflict because a retry generated new times.
         if let Some(existing) = self
@@ -267,7 +275,35 @@ impl PolicyToolApprovalHandoff {
             record.candidate_grant_scope_digest = existing.candidate_grant_scope_digest;
             record.candidate_grant_scope_json = existing.candidate_grant_scope_json;
             record.summary = existing.summary;
+            if let Some(existing_binding) = self.get_binding(&record.request_id).await? {
+                if let Some(existing_cont) = existing_binding.continuation {
+                    expected_breaker_epoch = existing_cont.expected_breaker_epoch;
+                }
+            }
         }
+        let sealed_binding = binding.sealed_binding.clone();
+        binding.seal_server_continuation(
+            input.session.owner_id,
+            input.session.project_id,
+            record.session_id.clone(),
+            record.task_id.clone(),
+            &record.turn_id,
+            &record.tool_call_id,
+            record.origin,
+            &record.tool_name,
+            record.tool_descriptor_digest.clone(),
+            record.execution_plan_digest.clone(),
+            record.risk_classes.clone(),
+            record.backend,
+            record.requested_scope,
+            record.legal_scopes.clone(),
+            record.approver_route,
+            record.target_project_id,
+            &record.policy_revision,
+            record.expires_at,
+            expected_breaker_epoch,
+            sealed_binding,
+        )?;
         record.validate(&self.ttl_policy)?;
         let record = match self
             .authority
@@ -418,6 +454,7 @@ pub(crate) fn policy_tool_action(
     Ok(crate::app::core_types::ApprovalPolicyToolAction {
         policy_decision: binding.policy_decision.clone(),
         web_approval_binding,
+        sealed_binding: binding.sealed_binding.clone(),
         tool_name: record.tool_name.clone(),
         input_json: binding.input_json.clone(),
         estimated_tool_units: binding.estimated_tool_units,
@@ -448,6 +485,8 @@ fn replay_input(input: &PolicyToolApprovalRequest) -> Result<PolicyToolReplayInp
         mcp_approval_binding_digest: input.mcp_approval_binding_digest.clone(),
         policy_decision: input.policy_decision.policy_revision.as_ref()
             .map(|_| input.policy_decision.clone()),
+        sealed_binding: input.sealed_binding.clone(),
+        continuation: None,
     })
 }
 
@@ -661,6 +700,9 @@ fn execution_plan_digest(
     }
     if let Some(decision) = &binding.policy_decision {
         fields.push(("policy_decision", CanonicalJsonValue::String(serde_json::to_string(decision)?)));
+    }
+    if let Some(sealed) = &binding.sealed_binding {
+        fields.push(("sealed_binding", CanonicalJsonValue::String(serde_json::to_string(sealed)?)));
     }
     let object = canonical_object(fields);
     domain_digest(

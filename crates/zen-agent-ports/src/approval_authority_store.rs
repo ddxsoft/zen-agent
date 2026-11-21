@@ -380,6 +380,32 @@ pub trait ApprovalAuthorityStorePort: Send + Sync {
         &self,
         request: ScopedApprovalRequestRecord,
     ) -> Result<CreateScopedApprovalOutcome>;
+    async fn create_scoped_process_request(
+        &self,
+        _request: ScopedApprovalRequestRecord,
+        _continuation: zen_agent_domain::PersistedScopedContinuation,
+    ) -> Result<CreateScopedApprovalOutcome> {
+        bail!("scoped process continuation requires the fenced approval authority store")
+    }
+    async fn get_scoped_process_continuation(
+        &self,
+        _request_id: &ScopedApprovalRequestId,
+    ) -> Result<Option<zen_agent_domain::PersistedScopedContinuation>> {
+        bail!("scoped process continuation requires the fenced approval authority store")
+    }
+    async fn retire_scoped_process_continuation(
+        &self,
+        _request_id: &ScopedApprovalRequestId,
+    ) -> Result<bool> {
+        bail!("scoped process continuation requires the fenced approval authority store")
+    }
+    async fn retire_scoped_process_continuations_for_turn(
+        &self,
+        _session_id: &SessionId,
+        _turn_id: &str,
+    ) -> Result<u64> {
+        bail!("scoped process continuation requires the fenced approval authority store")
+    }
     async fn create_scoped_output_request(
         &self,
         request: ScopedApprovalRequestRecord,

@@ -1081,6 +1081,131 @@ impl SandboxExecutionPlan {
         plan_canonical_value(&self.input)
     }
 
+    pub fn to_persistence_json(&self) -> Result<String> {
+        let input = &self.input;
+        let wire = SandboxExecutionPlanPersistenceWireV1 {
+            persistence_schema_revision: 1,
+            execution_id: input.execution_id.clone(),
+            schema_revision: input.schema_revision,
+            policy_revision: input.policy_revision.clone(),
+            workspace_id: input.workspace_id.clone(),
+            session_id: input.session_id.clone(),
+            task_id: input.task_id.clone(),
+            origin: input.origin,
+            tool_name: input.tool_name.clone(),
+            tool_descriptor_digest: input.tool_descriptor_digest.clone(),
+            backend: input.backend,
+            backend_version: input.backend_version.clone(),
+            backend_attestation_digest: input.backend_attestation_digest.clone(),
+            authorization_root: input.authorization_root.clone(),
+            working_directory: input.working_directory.clone(),
+            executable: input.executable.clone(),
+            inputs: input.inputs.clone(),
+            request_identity: SandboxRequestIdentityWireV1 {
+                argv_digest: input.request_identity.argv_digest.clone(),
+                argc: input.request_identity.argc,
+                total_argv_bytes: input.request_identity.total_argv_bytes,
+                stdin_digest: input.request_identity.stdin_digest.clone(),
+                stdin_bytes: input.request_identity.stdin_bytes,
+                request_digest: input.request_identity.request_digest.clone(),
+            },
+            mounts: input.mounts.clone(),
+            network: input.network,
+            environment: input.environment.clone(),
+            resources: input.resources.clone(),
+            process: input.process.clone(),
+            process_session_ttl_seconds: input.process_session_ttl_seconds,
+            normalized_action_digest: input.normalized_action_digest.clone(),
+            risk: input.risk.clone(),
+            approval_mode: input.approval_mode,
+            legal_approval_scopes: input.legal_approval_scopes.clone(),
+            required_controls: input.required_controls.clone(),
+            execution_plan_digest: self.execution_plan_digest.clone(),
+        };
+        Ok(serde_json::to_string(&wire)?)
+    }
+
+    pub fn from_persistence_json(json: &str) -> Result<Self> {
+        if json.len() > 256 * 1024 {
+            bail!("sandbox execution plan persistence JSON exceeds 256 KiB");
+        }
+        let wire: SandboxExecutionPlanPersistenceWireV1 = serde_json::from_str(json)?;
+        if wire.persistence_schema_revision != 1 {
+            bail!("sandbox execution plan persistence schema revision must be 1");
+        }
+        if wire.request_identity.argc == 0
+            || wire.request_identity.argc > 128
+            || wire.request_identity.total_argv_bytes > 32 * 1024
+            || wire.request_identity.stdin_bytes > MIB
+        {
+            bail!("sandbox request identity bounds exceeded");
+        }
+        let request_value = object(vec![
+            ("argc", integer(wire.request_identity.argc as u64)),
+            (
+                "argv_digest",
+                string(wire.request_identity.argv_digest.as_str()),
+            ),
+            ("stdin_bytes", integer(wire.request_identity.stdin_bytes)),
+            (
+                "stdin_digest",
+                string(wire.request_identity.stdin_digest.as_str()),
+            ),
+            (
+                "total_argv_bytes",
+                integer(wire.request_identity.total_argv_bytes as u64),
+            ),
+        ]);
+        let recomputed_request_digest = domain_digest(
+            EXECUTION_REQUEST_DOMAIN_V1,
+            &canonical_bytes(&request_value)?,
+        )?;
+        if recomputed_request_digest != wire.request_identity.request_digest {
+            bail!("persisted sandbox request identity digest mismatch");
+        }
+        let plan = Self::new(SandboxExecutionPlanInput {
+            execution_id: wire.execution_id,
+            schema_revision: wire.schema_revision,
+            policy_revision: wire.policy_revision,
+            workspace_id: wire.workspace_id,
+            session_id: wire.session_id,
+            task_id: wire.task_id,
+            origin: wire.origin,
+            tool_name: wire.tool_name,
+            tool_descriptor_digest: wire.tool_descriptor_digest,
+            backend: wire.backend,
+            backend_version: wire.backend_version,
+            backend_attestation_digest: wire.backend_attestation_digest,
+            authorization_root: wire.authorization_root,
+            working_directory: wire.working_directory,
+            executable: wire.executable,
+            inputs: wire.inputs,
+            request_identity: SandboxRequestIdentity {
+                argv_digest: wire.request_identity.argv_digest,
+                argc: wire.request_identity.argc,
+                total_argv_bytes: wire.request_identity.total_argv_bytes,
+                stdin_digest: wire.request_identity.stdin_digest,
+                stdin_bytes: wire.request_identity.stdin_bytes,
+                request_digest: recomputed_request_digest,
+            },
+            mounts: wire.mounts,
+            network: wire.network,
+            environment: wire.environment,
+            resources: wire.resources,
+            process: wire.process,
+            process_session_ttl_seconds: wire.process_session_ttl_seconds,
+            normalized_action_digest: wire.normalized_action_digest,
+            risk: wire.risk,
+            approval_mode: wire.approval_mode,
+            legal_approval_scopes: wire.legal_approval_scopes,
+            required_controls: wire.required_controls,
+        })?;
+        if plan.execution_plan_digest != wire.execution_plan_digest {
+            bail!("persisted sandbox execution plan digest mismatch");
+        }
+        Ok(plan)
+    }
+
     pub fn approved_resource_bindings(&self) -> Vec<&ResourceBinding> {
         let mut resources = vec![
             &self.input.authorization_root,
@@ -1100,6 +1225,52 @@ impl SandboxExecutionPlan {
         resources.dedup_by(|left, right| *left == *right);
         resources
     }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SandboxRequestIdentityWireV1 {
+    argv_digest: SecurityDigest,
+    argc: u16,
+    total_argv_bytes: u32,
+    stdin_digest: SecurityDigest,
+    stdin_bytes: u64,
+    request_digest: SecurityDigest,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SandboxExecutionPlanPersistenceWireV1 {
+    persistence_schema_revision: u16,
+    execution_id: ExecutionIdentity,
+    schema_revision: u16,
+    policy_revision: String,
+    workspace_id: String,
+    session_id: String,
+    task_id: String,
+    origin: ExecutionOrigin,
+    tool_name: String,
+    tool_descriptor_digest: SecurityDigest,
+    backend: BackendKind,
+    backend_version: String,
+    backend_attestation_digest: SecurityDigest,
+    authorization_root: ResourceBinding,
+    working_directory: ResourceBinding,
+    executable: ResourceBinding,
+    inputs: Vec<ResourceBinding>,
+    request_identity: SandboxRequestIdentityWireV1,
+    mounts: Vec<MountRule>,
+    network: NetworkMode,
+    environment: EnvironmentPolicy,
+    resources: ResourceLimits,
+    process: ProcessPolicy,
+    process_session_ttl_seconds: Option<u64>,
+    normalized_action_digest: SecurityDigest,
+    risk: RiskAssessment,
+    approval_mode: ApprovalMode,
+    legal_approval_scopes: BTreeSet<ApprovalScope>,
+    required_controls: CapabilitySet,
+    execution_plan_digest: SecurityDigest,
 }
 
 fn validate_plan(input: &SandboxExecutionPlanInput) -> Result<()> {

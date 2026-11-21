@@ -420,6 +420,7 @@ pub(crate) struct ExecuteToolCallInput {
 pub(crate) struct ApprovedToolContinuationInput {
     pub policy_decision: Option<PolicyDecision>,
     pub web_approval_binding: Option<crate::retrieval::admission::WebApprovalBinding>,
+    pub sealed_binding: Option<zen_agent_domain::SealedToolBinding>,
     pub turn_context: crate::session::cancellation::TurnExecutionContext,
     pub approval_request_id: Option<String>,
     pub session: SessionRecord,
@@ -438,6 +439,7 @@ pub(crate) struct ApprovedToolContinuationInput {
 #[derive(Debug, Clone)]
 pub(crate) struct PolicyToolApprovalRequest {
     pub web_approval_binding: Option<crate::retrieval::admission::WebApprovalBinding>,
+    pub sealed_binding: Option<zen_agent_domain::SealedToolBinding>,
     pub ingress: crate::session::api::TrustedIngressContext,
     pub session: SessionRecord,
     pub task: TaskRecord,
@@ -518,6 +520,7 @@ pub(crate) struct ApprovalResponseResolution {
 pub(crate) struct ApprovalPolicyToolAction {
     pub policy_decision: Option<PolicyDecision>,
     pub web_approval_binding: Option<crate::retrieval::admission::WebApprovalBinding>,
+    pub sealed_binding: Option<zen_agent_domain::SealedToolBinding>,
     pub tool_name: String,
     pub input_json: String,
     pub estimated_tool_units: u32,

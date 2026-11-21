@@ -4163,6 +4163,14 @@ pub(crate) async fn apply_v0200_authority_schema(pool: &SqlitePool) -> Result<()
             created_at TEXT NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS scoped_process_continuations_v1 (
+            request_id TEXT PRIMARY KEY REFERENCES scoped_approval_requests_v1(request_id),
+            session_id TEXT NOT NULL,
+            turn_id TEXT NOT NULL,
+            continuation_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS approval_grants_v1 (
             grant_id TEXT PRIMARY KEY,
             source_request_id TEXT NOT NULL UNIQUE,
@@ -4266,6 +4274,8 @@ pub(crate) async fn apply_v0200_authority_schema(pool: &SqlitePool) -> Result<()
           WHERE lifecycle_state IN ('INTENT','PREPARED','STARTING','RUNNING');
         CREATE INDEX IF NOT EXISTS ix_audit_breaker_incidents_v1_unresolved
           ON audit_breaker_incidents_v1(created_at, execution_id) WHERE incident_state='UNRESOLVED';
+        CREATE INDEX IF NOT EXISTS ix_scoped_process_continuations_v1_turn
+          ON scoped_process_continuations_v1(session_id, turn_id);
         "#,
     )
     .execute(pool)

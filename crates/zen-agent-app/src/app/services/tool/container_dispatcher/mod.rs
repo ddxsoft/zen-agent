@@ -172,6 +172,7 @@ impl ToolService {
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn execute_allowed_tool_request(
         &self,
         turn_context: Option<TurnExecutionContext>,
@@ -183,6 +184,7 @@ impl ToolService {
         mcp_mutation_audit: Option<McpMutationExecutionAuditContext>,
         scoped_process_continuation: Option<PreparedSandboxContinuation>,
         web_approval_binding: Option<crate::retrieval::admission::WebApprovalBinding>,
+        sealed_binding: Option<zen_agent_domain::SealedToolBinding>,
     ) -> Result<RegisteredToolExecutionResult> {
         self.authorize_execution_context(&session, &executing_task, turn_context.as_ref())
             .await?;
@@ -408,6 +410,7 @@ impl ToolService {
                     &session,
                     &tool_call.tool_name,
                     &tool_call.input_json,
+                    sealed_binding.as_ref(),
                     turn_context.as_ref(),
                 )
                 .await,
@@ -422,6 +425,7 @@ impl ToolService {
                     &waiting_task,
                     &tool_call.tool_name,
                     &tool_call.input_json,
+                    sealed_binding.as_ref(),
                     turn_context.as_ref(),
                 )
                 .await,
@@ -435,6 +439,7 @@ impl ToolService {
                     &tool_spec,
                     &tool_call.input_json,
                     &sandbox_profile,
+                    sealed_binding.as_ref(),
                     turn_context.as_ref(),
                 )
                 .await,

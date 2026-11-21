@@ -1355,6 +1355,49 @@ impl SandboxExecRequest {
     pub const fn max_output_bytes(&self) -> u64 {
         self.max_output_bytes
     }
+
+    pub fn to_persistence_json(&self) -> anyhow::Result<String> {
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            persistence_schema_revision: u16,
+            argv: &'a [String],
+            stdin: &'a [u8],
+            max_output_bytes: u64,
+            request_digest: &'a SecurityDigest,
+        }
+        Ok(serde_json::to_string(&Wire {
+            persistence_schema_revision: 1,
+            argv: &self.argv,
+            stdin: &self.stdin,
+            max_output_bytes: self.max_output_bytes,
+            request_digest: &self.request_digest,
+        })?)
+    }
+
+    pub fn from_persistence_json(json: &str) -> anyhow::Result<Self> {
+        if json.len() > 2 * MIB {
+            anyhow::bail!("persisted sandbox exec request exceeds size ceiling");
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            persistence_schema_revision: u16,
+            argv: Vec<String>,
+            stdin: Vec<u8>,
+            max_output_bytes: u64,
+            request_digest: SecurityDigest,
+        }
+        let wire: Wire = serde_json::from_str(json)?;
+        if wire.persistence_schema_revision != 1 {
+            anyhow::bail!("sandbox exec request persistence schema revision must be 1");
+        }
+        let rebuilt = Self::new(wire.argv, wire.stdin, wire.max_output_bytes)
+            .map_err(|err| anyhow::anyhow!("sandbox exec request invalid: {err}"))?;
+        if rebuilt.request_digest != wire.request_digest {
+            anyhow::bail!("persisted sandbox exec request digest mismatch");
+        }
+        Ok(rebuilt)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -410,9 +410,12 @@ pub use policy::{
     ToolPolicyRequest,
 };
 pub use policy_tool_approval::{
-    ConsumePolicyToolCommand, PolicyToolReplayInput, MAX_POLICY_TOOL_BINDING_BYTES,
-    MAX_POLICY_TOOL_INPUT_BYTES, POLICY_TOOL_ONCE_REASON_CODE, POLICY_TOOL_SESSION_REASON_CODE,
-    session_program_family, validate_session_program_request,
+    canonical_json_digest, reject_reserved_approval_input_keys, session_program_family,
+    validate_session_program_request, ConsumePolicyToolCommand, ContinuationFencingState,
+    EphemeralStagingSpec, PersistedScopedContinuation, PolicyToolReplayInput, SealedToolBinding,
+    StructuredApprovalContinuation, MAX_POLICY_TOOL_BINDING_BYTES, MAX_POLICY_TOOL_INPUT_BYTES,
+    MAX_SCOPED_CONTINUATION_BYTES, POLICY_TOOL_ONCE_REASON_CODE, POLICY_TOOL_SESSION_REASON_CODE,
+    RESERVED_APPROVAL_INPUT_KEYS,
 };
 pub use profile::{
     ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope, ProfileFactState,

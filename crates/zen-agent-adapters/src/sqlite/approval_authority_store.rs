@@ -224,6 +224,139 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
         finish_transaction(&mut connection, result).await
     }
 
+    async fn create_scoped_process_request(
+        &self,
+        request: ScopedApprovalRequestRecord,
+        continuation: zen_agent_domain::PersistedScopedContinuation,
+    ) -> Result<CreateScopedApprovalOutcome> {
+        anyhow::ensure!(
+            request.approver_route == zen_agent_domain::ApproverRoute::SelfApproval,
+            "approval.route_requires_sealed_policy_input"
+        );
+        if request.tool_name == "brokered.output.apply" {
+            bail!("brokered output request requires an atomic candidate binding");
+        }
+        if request
+            .reason_codes
+            .contains(zen_agent_domain::POLICY_TOOL_ONCE_REASON_CODE)
+            || request
+                .reason_codes
+                .contains(zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE)
+        {
+            bail!("policy tool request requires an atomic replay-input binding");
+        }
+        request.validate(&self.ttl_policy)?;
+        continuation
+            .continuation
+            .validate_against_request(&request, &continuation.input_json)?;
+        if request.state != ApprovalRequestLifecycle::Pending
+            || request.effective_scope.is_some()
+            || request.decision_actor.is_some()
+            || request.decision_note.is_some()
+            || request.created_at != request.updated_at
+        {
+            bail!("new scoped approval request must be pristine and pending");
+        }
+        let continuation_json = continuation.to_persistence_json()?;
+        let mut connection = self.pool.acquire().await?;
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut *connection)
+            .await?;
+        let result = async {
+            let existing = sqlx::query(
+                "SELECT * FROM scoped_approval_requests_v1 WHERE request_id = ? OR (task_id = ? AND session_id = ? AND turn_id = ? AND tool_call_id = ?) LIMIT 1",
+            )
+            .bind(request.request_id.to_string())
+            .bind(request.task_id.0.to_string())
+            .bind(request.session_id.0.to_string())
+            .bind(&request.turn_id)
+            .bind(&request.tool_call_id)
+            .fetch_optional(&mut *connection)
+            .await?;
+            if let Some(row) = existing {
+                let existing = map_scoped_request_row(row, &self.ttl_policy)?;
+                if !same_request_binding(&existing, &request) {
+                    return Ok(CreateScopedApprovalOutcome::Conflict);
+                }
+                let stored: Option<String> = sqlx::query_scalar(
+                    "SELECT continuation_json FROM scoped_process_continuations_v1 WHERE request_id = ?",
+                )
+                .bind(existing.request_id.to_string())
+                .fetch_optional(&mut *connection)
+                .await?;
+                return Ok(if stored.as_deref() == Some(continuation_json.as_str()) {
+                    CreateScopedApprovalOutcome::Duplicate(existing)
+                } else {
+                    CreateScopedApprovalOutcome::Conflict
+                });
+            }
+            insert_request(&mut connection, &request).await?;
+            sqlx::query(
+                "INSERT INTO scoped_process_continuations_v1(request_id, session_id, turn_id, continuation_json, created_at) VALUES (?, ?, ?, ?, ?)",
+            )
+            .bind(request.request_id.to_string())
+            .bind(request.session_id.0.to_string())
+            .bind(&request.turn_id)
+            .bind(&continuation_json)
+            .bind(format_timestamp(request.created_at)?)
+            .execute(&mut *connection)
+            .await?;
+            insert_approval_event(
+                &mut connection,
+                &request.request_id,
+                0,
+                "REQUESTED",
+                request.created_at,
+            )
+            .await?;
+            Ok(CreateScopedApprovalOutcome::Created(request))
+        }
+        .await;
+        finish_transaction(&mut connection, result).await
+    }
+
+    async fn get_scoped_process_continuation(
+        &self,
+        request_id: &ScopedApprovalRequestId,
+    ) -> Result<Option<zen_agent_domain::PersistedScopedContinuation>> {
+        let raw: Option<String> = sqlx::query_scalar(
+            "SELECT continuation_json FROM scoped_process_continuations_v1 WHERE request_id = ?",
+        )
+        .bind(request_id.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        raw.map(|json| zen_agent_domain::PersistedScopedContinuation::from_persistence_json(&json))
+            .transpose()
+    }
+
+    async fn retire_scoped_process_continuation(
+        &self,
+        request_id: &ScopedApprovalRequestId,
+    ) -> Result<bool> {
+        let changed = sqlx::query(
+            "DELETE FROM scoped_process_continuations_v1 WHERE request_id = ?",
+        )
+        .bind(request_id.to_string())
+        .execute(&self.pool)
+        .await?;
+        Ok(changed.rows_affected() > 0)
+    }
+
+    async fn retire_scoped_process_continuations_for_turn(
+        &self,
+        session_id: &SessionId,
+        turn_id: &str,
+    ) -> Result<u64> {
+        let changed = sqlx::query(
+            "DELETE FROM scoped_process_continuations_v1 WHERE session_id = ? AND turn_id = ?",
+        )
+        .bind(session_id.0.to_string())
+        .bind(turn_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(changed.rows_affected())
+    }
+
     async fn create_scoped_output_request(
         &self,
         request: ScopedApprovalRequestRecord,

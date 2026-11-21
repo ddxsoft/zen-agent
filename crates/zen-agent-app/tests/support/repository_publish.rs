@@ -68,7 +68,7 @@ pub(super) async fn approve_candidate(
         created_at: now,
         updated_at: now,
     };
-    let binding=PolicyToolReplayInput {workspace_id:session.workspace_id.clone(),authorization_root:session.authorization_root.clone(),working_directory:session.working_directory.clone(),sandbox_profile_name:"restricted".into(),estimated_tool_units:1,completion_mode:"tool_prompt".into(),input_json:serde_json::json!({"__zen_repository_binding":candidate,"arguments":{"candidate_id":candidate.candidate_id}}).to_string(),provider_tool_call_id:None,web_binding_json:None,mcp_binding_json:None,mcp_approval_binding_digest:None,policy_decision:None};
+    let binding=PolicyToolReplayInput {workspace_id:session.workspace_id.clone(),authorization_root:session.authorization_root.clone(),working_directory:session.working_directory.clone(),sandbox_profile_name:"restricted".into(),estimated_tool_units:1,completion_mode:"tool_prompt".into(),input_json:serde_json::json!({"candidate_id":candidate.candidate_id}).to_string(),provider_tool_call_id:None,web_binding_json:None,mcp_binding_json:None,mcp_approval_binding_digest:None,policy_decision:None,sealed_binding:Some(SealedToolBinding::RepositoryPublish { candidate: Box::new(candidate.clone()) }),continuation:None};
     ensure!(
         matches!(
             authority

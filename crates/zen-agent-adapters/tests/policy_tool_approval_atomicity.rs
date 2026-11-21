@@ -180,6 +180,8 @@ fn policy_fixture(
         mcp_binding_json: None,
         policy_decision: None,
         mcp_approval_binding_digest: None,
+        sealed_binding: None,
+        continuation: None,
     };
     (request, binding)
 }

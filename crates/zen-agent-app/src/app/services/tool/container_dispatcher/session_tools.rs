@@ -74,6 +74,7 @@ impl ToolService {
         tool: &ToolSpec,
         input_json: &str,
         profile: &zen_agent_domain::SandboxProfile,
+        sealed_binding: Option<&zen_agent_domain::SealedToolBinding>,
         turn: Option<&TurnExecutionContext>,
     ) -> Result<ToolExecutionResult> {
         let workspace = self
@@ -83,17 +84,14 @@ impl ToolService {
         let actor = turn
             .and_then(TurnExecutionContext::actor)
             .ok_or_else(|| anyhow!("team.execution.denied"))?;
-        let input: serde_json::Value = serde_json::from_str(input_json)?;
-        let input_json = if let Some(binding) = input.get("__zen_session_binding") {
+        zen_agent_domain::reject_reserved_approval_input_keys(input_json)?;
+        if let Some(zen_agent_domain::SealedToolBinding::SessionProgram { config_digest }) =
+            sealed_binding
+        {
             anyhow::ensure!(
-                binding.as_str()
-                    == Some(self.session_program_binding(session, tool).await?.as_str()),
+                config_digest.as_str() == self.session_program_binding(session, tool).await?.as_str(),
                 "approval.session_binding_changed"
             );
-            input
-                .get("arguments")
-                .ok_or_else(|| anyhow!("approval.session_binding_invalid"))?
-                .to_string()
         } else {
             anyhow::ensure!(
                 !(matches!(
@@ -103,8 +101,8 @@ impl ToolService {
                     || tool.name.ends_with(".__connect")),
                 "approval.session_binding_required"
             );
-            input_json.to_owned()
-        };
+        }
+        let input_json = input_json.to_owned();
         let request = ToolExecutionRequest {
             tool_name: tool.name.clone(),
             input_json,

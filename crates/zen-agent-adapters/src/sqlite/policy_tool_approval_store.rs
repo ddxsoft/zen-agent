@@ -43,6 +43,9 @@ pub(super) async fn create_policy_tool_request(
         bail!("policy tool request must be Once-only without a candidate grant");
     }
     binding.validate()?;
+    if let Some(continuation) = &binding.continuation {
+        continuation.validate_against_request(&request, &binding.input_json)?;
+    }
     let route = binding.approval_route(&request.tool_name)?;
     anyhow::ensure!(route == (request.approver_route, request.target_project_id),
         "approval.route_binding_mismatch");
@@ -161,6 +164,16 @@ pub(super) async fn consume_policy_tool_request(
                 };
                 let raw: String = row.try_get("binding_json")?;
                 let binding = parse_binding(&raw)?;
+                if let Some(continuation) = &binding.continuation {
+                    let req_row = sqlx::query(
+                        "SELECT * FROM scoped_approval_requests_v1 WHERE request_id = ?",
+                    )
+                    .bind(command.request_id.to_string())
+                    .fetch_one(&mut *connection)
+                    .await?;
+                    let current = map_scoped_request_row(req_row, &store.ttl_policy)?;
+                    continuation.validate_against_request(&current, &binding.input_json)?;
+                }
                 super::repository_publish::consume(
                     &mut connection,
                     &command.request_id,

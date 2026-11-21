@@ -14,11 +14,11 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use zen_agent_domain::{
-    ApprovalMode, ApprovalScope, BackendKind, EnvironmentPolicy, ExecutionIdentity, ExecutionMode,
-    ExecutionOrigin, MountAccess, MountRule, NetworkMode, ProcessOperationKind, ProcessPolicy,
-    ResourceBinding, ResourceIdentity, ResourceLimits, RiskAssessment, RiskClass,
-    SandboxAttestation, SandboxExecRequest, SandboxExecutionPlan, SandboxExecutionPlanInput,
-    SandboxRequestIdentity, SecurityDigest,
+    ApprovalMode, ApprovalScope, BackendKind, EnvironmentPolicy, EphemeralStagingSpec,
+    ExecutionIdentity, ExecutionMode, ExecutionOrigin, MountAccess, MountRule, NetworkMode,
+    ProcessOperationKind, ProcessPolicy, ResourceBinding, ResourceIdentity, ResourceLimits,
+    RiskAssessment, RiskClass, SandboxAttestation, SandboxExecRequest, SandboxExecutionPlan,
+    SandboxExecutionPlanInput, SandboxRequestIdentity, SecurityDigest,
 };
 
 const TOOL_NAME: &str = "native.shell.run";
@@ -34,10 +34,30 @@ pub(crate) struct OpaqueShellBuildContext {
     pub attestation: SandboxAttestation,
 }
 
+/// RAII owner for an ephemeral staging directory used during one-shot opaque
+/// shell execution. Cleans up the directory when dropped.
+pub(crate) struct EphemeralStagingGuard {
+    path: PathBuf,
+}
+
+impl EphemeralStagingGuard {
+    fn from_path(path: PathBuf) -> Self {
+        Self { path }
+    }
+}
+
+impl Drop for EphemeralStagingGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
 pub(crate) struct PreparedOpaqueShell {
     pub plan: Arc<SandboxExecutionPlan>,
     pub exec: SandboxExecRequest,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub staging: Arc<TempDir>,
+    pub staging_spec: EphemeralStagingSpec,
 }
 
 pub(crate) fn opaque_shell_display_command(input_json: &str) -> Option<String> {
@@ -60,6 +80,13 @@ pub(crate) fn prepare_opaque_shell(
     )?;
     let root_display = workspace_display(&layout.authorization)?;
     let executable_display = workspace_display(&layout.executable)?;
+    let staging_spec = EphemeralStagingSpec {
+        staging_dir_path: layout.authorization.clone(),
+        authorization_root: context.authorization_root.clone(),
+        workspace_files: input.workspace_files.clone(),
+        expected_tree_digest: layout.tree_digest.clone(),
+        expected_executable_digest: layout.executable_digest.clone(),
+    };
     let action_digest = digest_text("zen-agent/opaque-shell-action/v1", &command)?;
     let tool_digest = digest_text("zen-agent/opaque-shell-tool/v1", TOOL_NAME)?;
     let workspace = ResourceBinding::new(
@@ -127,7 +154,63 @@ pub(crate) fn prepare_opaque_shell(
         plan,
         exec,
         staging,
+        staging_spec,
     })
+}
+
+/// Re-verifies an existing opaque-shell staging directory or safely rebuilds it
+/// from `spec.authorization_root` after a process restart. Any workspace drift,
+/// symlink, or digest mismatch fails closed and cleans up the partial directory.
+pub(crate) fn rebuild_opaque_shell_staging(
+    spec: &EphemeralStagingSpec,
+) -> Result<EphemeralStagingGuard> {
+    spec.validate()?;
+    ensure!(
+        !shell_trampoline_bytes().is_empty(),
+        "opaque_shell.trampoline_required"
+    );
+    if let Ok(meta) = std::fs::symlink_metadata(&spec.staging_dir_path) {
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            anyhow::bail!("approval.recovery.rebuild_failed_rerequest_required");
+        }
+        let layout = finish_layout(&spec.staging_dir_path)
+            .map_err(|_| anyhow::anyhow!("approval.recovery.rebuild_failed_rerequest_required"))?;
+        if layout.tree_digest != spec.expected_tree_digest
+            || layout.executable_digest != spec.expected_executable_digest
+        {
+            anyhow::bail!("approval.recovery.rebuild_failed_rerequest_required");
+        }
+        return Ok(EphemeralStagingGuard::from_path(
+            spec.staging_dir_path.clone(),
+        ));
+    }
+
+    if !spec.authorization_root.is_dir() {
+        anyhow::bail!("approval.recovery.rebuild_failed_rerequest_required");
+    }
+    std::fs::create_dir(&spec.staging_dir_path)
+        .map_err(|_| anyhow::anyhow!("approval.recovery.rebuild_failed_rerequest_required"))?;
+    let rebuild = (|| -> Result<()> {
+        populate_staging_dir(
+            &spec.authorization_root,
+            spec.workspace_files.as_deref(),
+            &spec.staging_dir_path,
+        )?;
+        let layout = finish_layout(&spec.staging_dir_path)?;
+        ensure!(
+            layout.tree_digest == spec.expected_tree_digest
+                && layout.executable_digest == spec.expected_executable_digest,
+            "approval.recovery.rebuild_failed_rerequest_required"
+        );
+        Ok(())
+    })();
+    if rebuild.is_err() {
+        let _ = std::fs::remove_dir_all(&spec.staging_dir_path);
+        anyhow::bail!("approval.recovery.rebuild_failed_rerequest_required");
+    }
+    Ok(EphemeralStagingGuard::from_path(
+        spec.staging_dir_path.clone(),
+    ))
 }
 
 const SNAPSHOT_BYTE_LIMIT: u64 = 1024 * 1024;
@@ -161,8 +244,17 @@ fn layout_opaque_shell(
             .prefix("zen-agent-opaque-shell-")
             .tempdir()?,
     );
-    if stage_complete_workspace(workspace, staging.path())? {
-        return Ok((finish_layout(staging.path())?, staging));
+    populate_staging_dir(workspace, workspace_files, staging.path())?;
+    Ok((finish_layout(staging.path())?, staging))
+}
+
+fn populate_staging_dir(
+    workspace: &Path,
+    workspace_files: Option<&str>,
+    staging_path: &Path,
+) -> Result<()> {
+    if stage_complete_workspace(workspace, staging_path)? {
+        return Ok(());
     }
     let workspace_files = workspace_files
         .ok_or_else(|| anyhow::anyhow!("opaque_shell.workspace_projection_requires_files"))?;
@@ -177,15 +269,15 @@ fn layout_opaque_shell(
     }
     zen_agent_adapters::copy_bounded_snapshot_inputs(
         workspace,
-        staging.path(),
+        staging_path,
         Some(&referenced),
         SNAPSHOT_BYTE_LIMIT
             .saturating_sub(u64::try_from(shell_trampoline_bytes().len()).unwrap_or(u64::MAX))
             .saturating_sub(1024),
         SNAPSHOT_ENTRY_LIMIT.saturating_sub(4),
     )?;
-    install_bundle(staging.path())?;
-    Ok((finish_layout(staging.path())?, staging))
+    install_bundle(staging_path)?;
+    Ok(())
 }
 
 fn stage_complete_workspace(workspace: &Path, staging: &Path) -> Result<bool> {

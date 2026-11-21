@@ -16,7 +16,7 @@ impl ToolService {
         name: &str,
         raw: &str,
         turn: Option<&TurnExecutionContext>,
-    ) -> Result<String> {
+    ) -> Result<(String, zen_agent_domain::SealedToolBinding)> {
         let actor = turn
             .and_then(TurnExecutionContext::actor)
             .ok_or_else(|| anyhow!("team.execution.denied"))?;
@@ -54,12 +54,16 @@ impl ToolService {
             }
             _ => return Err(anyhow!("workspace.unknown_operation")),
         };
-        Ok(serde_json::json!({"__zen_workspace_binding":{
-            "owner_id":actor.user_id().0.to_string(),"session_id":session.session_id.0.to_string(),
-            "task_id":task.task_id.0.to_string(),"tool":name,
-            "artifact_id":artifact.artifact_id,"sha256":artifact.sha256,"size":artifact.size,
-        },"arguments":arguments})
-        .to_string())
+        let sealed = zen_agent_domain::SealedToolBinding::WorkspaceArtifact {
+            owner_id: actor.user_id().0.to_string(),
+            session_id: session.session_id.0.to_string(),
+            task_id: task.task_id.0.to_string(),
+            tool: name.to_owned(),
+            artifact_id: artifact.artifact_id,
+            sha256: artifact.sha256,
+            size: artifact.size,
+        };
+        Ok((arguments.to_string(), sealed))
     }
 
     pub(super) async fn execute_workspace_tool(
@@ -68,6 +72,7 @@ impl ToolService {
         task: &zen_agent_domain::TaskRecord,
         name: &str,
         raw: &str,
+        sealed_binding: Option<&zen_agent_domain::SealedToolBinding>,
         turn: Option<&TurnExecutionContext>,
     ) -> Result<ToolExecutionResult> {
         let actor = turn
@@ -92,22 +97,23 @@ impl ToolService {
                 "download_url":format!("/api/v1/artifacts/{}/content",artifact.artifact_id),"artifact":artifact,
             }).to_string()));
         }
-        let arguments = input
-            .get("arguments")
+        let sealed = sealed_binding
             .ok_or_else(|| anyhow!("approval.workspace_binding_required"))?;
-        // M0 sealed these arguments. Recompute the content and identity binding on replay.
-        let current: serde_json::Value = serde_json::from_str(
-            &self
-                .freeze_workspace_approval(session, task, name, &arguments.to_string(), turn)
-                .await?,
-        )?;
-        anyhow::ensure!(input == current, "approval.workspace_binding_changed");
+        // Recompute the content and identity binding on replay using typed server facts.
+        let (current_args, current_sealed) = self
+            .freeze_workspace_approval(session, task, name, raw, turn)
+            .await?;
+        let current_args_val: serde_json::Value = serde_json::from_str(&current_args)?;
+        anyhow::ensure!(
+            sealed == &current_sealed && input == current_args_val,
+            "approval.workspace_binding_changed"
+        );
         let value = if name == "workspace.save_artifact" {
             let result = workspace
                 .save_artifact(
                     actor,
                     &session.session_id,
-                    serde_json::from_value(arguments.clone())?,
+                    serde_json::from_value(input.clone())?,
                 )
                 .await?;
             let url = format!("/api/v1/artifacts/{}/content", result.artifact.artifact_id);
@@ -115,7 +121,7 @@ impl ToolService {
             value["download_url"] = url.into();
             value
         } else {
-            let input: WorkspacePublishInput = serde_json::from_value(arguments.clone())?;
+            let input: WorkspacePublishInput = serde_json::from_value(input)?;
             let doc = workspace
                 .publish_document(
                     actor,

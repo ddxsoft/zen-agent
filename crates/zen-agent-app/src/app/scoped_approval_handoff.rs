@@ -5,21 +5,22 @@
 //! or reusable authority candidate.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     fmt,
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 use anyhow::{anyhow, bail, ensure, Result};
-use tempfile::TempDir;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
-    ApprovalMode, ApprovalPresentationV1, ApprovalRequestLifecycle, ApprovalRequiredPayload,
-    ApprovalScope, ApprovalTtlPolicy, BackendKind, ExecutionAuditState, ExecutionEffectKind,
-    ExecutionOrigin, GrantCoverage, GrantCoverageRequest, GrantScope, RiskClass,
-    SandboxExecRequest, SandboxExecutionPlan, ScopedApprovalRequestId, ScopedApprovalRequestRecord,
-    SessionAuthorityRestriction, SessionId, TaskId,
+    canonical_json_digest, ApprovalMode, ApprovalPresentationV1, ApprovalRequestLifecycle,
+    ApprovalRequiredPayload, ApprovalScope, ApprovalTtlPolicy, BackendKind,
+    ContinuationFencingState, EphemeralStagingSpec, ExecutionAuditState, ExecutionEffectKind,
+    ExecutionOrigin, GrantCoverage, GrantCoverageRequest, GrantScope, PersistedScopedContinuation,
+    RiskClass, SandboxExecRequest, SandboxExecutionPlan, ScopedApprovalRequestId,
+    ScopedApprovalRequestRecord, SessionAuthorityRestriction, SessionId,
+    StructuredApprovalContinuation, TaskId, UserId,
 };
 use zen_agent_ports::{
     ApprovalAuthorityStorePort, ApprovalDecision, CreateScopedApprovalOutcome,
@@ -54,7 +55,6 @@ pub(crate) fn output_approval_tool_call_id(
 pub(crate) struct ScopedApprovalHandoff {
     authority: Arc<dyn ApprovalAuthorityStorePort>,
     ttl_policy: ApprovalTtlPolicy,
-    pending: Arc<Mutex<BTreeMap<String, ScopedApprovalHandoffInput>>>,
 }
 
 impl fmt::Debug for ScopedApprovalHandoff {
@@ -72,7 +72,7 @@ pub(crate) struct ScopedApprovalHandoffInput {
     pub ingress: TrustedIngressContext,
     pub plan: Arc<SandboxExecutionPlan>,
     pub exec: SandboxExecRequest,
-    pub staging: Option<Arc<TempDir>>,
+    pub staging_spec: Option<EphemeralStagingSpec>,
     pub turn_id: String,
     pub tool_call_id: String,
     pub input_json: String,
@@ -112,7 +112,7 @@ pub(crate) enum ScopedOutputApprovalAdmission {
 pub(crate) struct PreparedSandboxContinuation {
     plan: Arc<SandboxExecutionPlan>,
     exec: SandboxExecRequest,
-    _staging: Option<Arc<TempDir>>,
+    _staging: Option<Arc<crate::app::opaque_shell_admission::EphemeralStagingGuard>>,
     authority: ExecutionAuthority,
     reusable_coverage: Option<GrantCoverageRequest>,
     input_json: String,
@@ -193,7 +193,6 @@ impl ScopedApprovalHandoff {
         Self {
             authority,
             ttl_policy,
-            pending: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
 
@@ -216,14 +215,8 @@ impl ScopedApprovalHandoff {
     ) -> Result<ScopedApprovalAdmission> {
         let request_id = deterministic_request_id(&input).to_string();
         let result = self.admit_inner(input).await;
-        match &result {
-            Ok(ScopedApprovalAdmission::Reusable(_)) => {
-                // Ownership transfers to the continuation; do not destroy its
-                // view while removing the registry's extra reference.
-                self.remove_registered(&request_id)?;
-            }
-            Err(_) => self.discard_registered(&request_id)?,
-            Ok(ScopedApprovalAdmission::Waiting(_)) => {}
+        if result.is_err() {
+            let _ = self.discard_registered(&request_id).await;
         }
         result
     }
@@ -234,10 +227,6 @@ impl ScopedApprovalHandoff {
     ) -> Result<ScopedApprovalAdmission> {
         let origin = validate_server_facts(&input)?;
         let request_id = deterministic_request_id(&input);
-        self.pending
-            .lock()
-            .map_err(|_| anyhow!("approval.continuation_registry_unavailable"))?
-            .insert(request_id.to_string(), input.clone());
 
         if let Some(existing) = self.authority.get_scoped_request(&request_id).await? {
             if !same_recomputed_binding(&existing, &input, origin)? {
@@ -260,11 +249,17 @@ impl ScopedApprovalHandoff {
                 .await?
             {
                 ReusableGrantOutcome::Covered(grant) => {
+                    let staging_guard = input
+                        .staging_spec
+                        .as_ref()
+                        .map(crate::app::opaque_shell_admission::rebuild_opaque_shell_staging)
+                        .transpose()?
+                        .map(Arc::new);
                     return Ok(ScopedApprovalAdmission::Reusable(
                         PreparedSandboxContinuation {
                             plan: input.plan.clone(),
                             exec: input.exec.clone(),
-                            _staging: input.staging.clone(),
+                            _staging: staging_guard,
                             authority: ExecutionAuthority::Reusable {
                                 request_id: grant.source_request_id,
                                 grant_id: grant.grant_id,
@@ -291,6 +286,8 @@ impl ScopedApprovalHandoff {
         } else {
             BTreeSet::from([ApprovalScope::Once])
         };
+        let expires_at =
+            input.now + Duration::seconds(self.ttl_policy.request_ttl_seconds() as i64);
         let request = ScopedApprovalRequestRecord {
             request_id,
             requested_execution_id: input.plan.execution_id().clone(),
@@ -322,13 +319,24 @@ impl ScopedApprovalHandoff {
             effective_scope: None,
             policy_revision: input.plan.policy_revision().to_owned(),
             state: ApprovalRequestLifecycle::Pending,
-            expires_at: input.now + Duration::seconds(self.ttl_policy.request_ttl_seconds() as i64),
+            expires_at,
             decision_actor: None,
             decision_note: None,
             created_at: input.now,
             updated_at: input.now,
         };
-        match self.authority.create_scoped_request(request).await? {
+        let expected_breaker_epoch = self.current_breaker_epoch().await?;
+        let persisted = build_persisted_scoped_continuation(
+            &request,
+            &input,
+            coverage,
+            expected_breaker_epoch,
+        )?;
+        match self
+            .authority
+            .create_scoped_process_request(request, persisted)
+            .await?
+        {
             CreateScopedApprovalOutcome::Created(record)
             | CreateScopedApprovalOutcome::Duplicate(record) => {
                 Ok(ScopedApprovalAdmission::Waiting(scoped_snapshot(&record)))
@@ -612,56 +620,181 @@ impl ScopedApprovalHandoff {
         }
     }
 
+    /// Recovers and re-validates a persisted scoped process continuation from
+    /// SQLite without relying on in-memory process state.
+    ///
+    /// Recovery guarantees:
+    /// - Refuses blind replay if an execution intent is already `Starting`,
+    ///   `Running`, or `StartAmbiguous` (crash during execution with unknown effect).
+    /// - Re-validates request lifecycle, expiry, structured continuation binding,
+    ///   canonicalized input digest, plan/exec digests, and reusable grant
+    ///   revocation state.
+    /// - Rebuilds ephemeral staging (e.g. `opaque_shell`) when missing and
+    ///   verifies exact tree/executable digests; if safe rebuild fails, marks
+    ///   the request `Stale`, retires the continuation, and requires re-request.
     pub(crate) async fn resume_registered(
         &self,
         request_id: &str,
         now: OffsetDateTime,
     ) -> Result<PreparedSandboxContinuation> {
-        let mut input = self
-            .pending
-            .lock()
-            .map_err(|_| anyhow!("approval.continuation_registry_unavailable"))?
-            .remove(request_id)
+        let parsed_id = ScopedApprovalRequestId::parse(request_id)?;
+        let record = self
+            .authority
+            .get_scoped_request(&parsed_id)
+            .await?
             .ok_or_else(|| anyhow!("approval.continuation_orphaned"))?;
-        input.now = now;
-        let outcome = self.admit(input).await;
-        self.pending
-            .lock()
-            .map_err(|_| anyhow!("approval.continuation_registry_unavailable"))?
-            .remove(request_id);
-        match outcome? {
-            ScopedApprovalAdmission::Reusable(continuation) => Ok(continuation),
-            ScopedApprovalAdmission::Waiting(_) => bail!("approval.continuation_not_approved"),
+        let persisted = self
+            .authority
+            .get_scoped_process_continuation(&parsed_id)
+            .await?
+            .ok_or_else(|| anyhow!("approval.continuation_orphaned"))?;
+
+        // 1. Execution fencing / unknown-effect guard: NEVER blindly replay if
+        //    activation was already attempted or effect is ambiguous.
+        if let Some(intent) = self
+            .authority
+            .get_execution_intent(&record.requested_execution_id)
+            .await?
+        {
+            if matches!(
+                intent.state,
+                ExecutionAuditState::Starting
+                    | ExecutionAuditState::Running
+                    | ExecutionAuditState::StartAmbiguous
+            ) {
+                bail!("approval.recovery.execution_effect_unknown");
+            }
+            if intent.state.is_terminal() {
+                bail!("approval.request.authority_unavailable");
+            }
         }
+
+        // 2. Lifecycle, expiry, and structured continuation revalidation.
+        match record.state {
+            ApprovalRequestLifecycle::Pending => bail!("approval.continuation_not_approved"),
+            ApprovalRequestLifecycle::Approved => {}
+            _ => bail!("approval.request.authority_unavailable"),
+        }
+        if now >= record.expires_at || now >= persisted.continuation.expires_at {
+            let _ = self.authority.retire_scoped_process_continuation(&parsed_id).await;
+            bail!("approval.request.expired");
+        }
+        if let Err(err) = persisted
+            .continuation
+            .validate_against_request(&record, &persisted.input_json)
+        {
+            mark_stale_if_possible(self.authority.as_ref(), &record, now).await?;
+            let _ = self.authority.retire_scoped_process_continuation(&parsed_id).await;
+            return Err(err);
+        }
+
+        let plan = Arc::new(SandboxExecutionPlan::from_persistence_json(
+            &persisted.execution_plan_json,
+        )?);
+        let exec = SandboxExecRequest::from_persistence_json(&persisted.exec_request_json)?;
+        if plan.execution_plan_digest() != &record.execution_plan_digest
+            || plan.request_identity().request_digest() != exec.request_digest()
+            || plan.execution_id() != &record.requested_execution_id
+            || plan.policy_revision() != record.policy_revision
+            || plan.origin() != record.origin
+        {
+            mark_stale_if_possible(self.authority.as_ref(), &record, now).await?;
+            let _ = self.authority.retire_scoped_process_continuation(&parsed_id).await;
+            bail!("approval.request.stale_recomputed_facts");
+        }
+
+        // 3. Resolve Once vs Reusable authority (checking grant revocation/expiry).
+        let (authority, reusable_coverage) = match record.effective_scope {
+            Some(ApprovalScope::Once) => (
+                ExecutionAuthority::Once {
+                    request_id: record.request_id.clone(),
+                },
+                None,
+            ),
+            Some(ApprovalScope::Session | ApprovalScope::ExactRule) => {
+                let coverage_json = persisted
+                    .reusable_coverage_json
+                    .as_deref()
+                    .ok_or_else(|| anyhow!("approval.request.stale_scope"))?;
+                let coverage = GrantCoverageRequest::from_persistence_json(coverage_json)?;
+                let digest = record
+                    .candidate_grant_scope_digest
+                    .clone()
+                    .ok_or_else(|| anyhow!("approval.request.stale_scope"))?;
+                match self
+                    .authority
+                    .find_reusable_grant(ReusableGrantQuery {
+                        grant_scope_digest: digest,
+                        coverage: coverage.clone(),
+                        ttl_policy: self.ttl_policy.clone(),
+                        now,
+                    })
+                    .await?
+                {
+                    ReusableGrantOutcome::Covered(grant) => (
+                        ExecutionAuthority::Reusable {
+                            request_id: record.request_id.clone(),
+                            grant_id: grant.grant_id,
+                        },
+                        Some(coverage),
+                    ),
+                    _ => bail!("approval.request.reusable_authority_unavailable"),
+                }
+            }
+            None => bail!("approval.request.authority_unavailable"),
+        };
+
+        // 4. Rebuild & cryptographically verify ephemeral staging resources if required.
+        let staging_guard = if let Some(spec) = &persisted.ephemeral_staging {
+            match crate::app::opaque_shell_admission::rebuild_opaque_shell_staging(spec) {
+                Ok(guard) => Some(Arc::new(guard)),
+                Err(_) => {
+                    mark_stale_if_possible(self.authority.as_ref(), &record, now).await?;
+                    let _ = self
+                        .authority
+                        .retire_scoped_process_continuation(&parsed_id)
+                        .await;
+                    bail!("approval.recovery.rebuild_failed_rerequest_required");
+                }
+            }
+        } else {
+            None
+        };
+
+        // 5. Retire the one-shot persisted continuation once handed off for execution.
+        let _ = self
+            .authority
+            .retire_scoped_process_continuation(&parsed_id)
+            .await?;
+
+        Ok(PreparedSandboxContinuation {
+            plan,
+            exec,
+            _staging: staging_guard,
+            authority,
+            reusable_coverage,
+            input_json: persisted.input_json,
+            completion_mode: persisted.completion_mode,
+            sandbox_profile_name: persisted.sandbox_profile_name,
+            estimated_tool_units: persisted.estimated_tool_units,
+        })
     }
 
-    pub(crate) fn discard_registered(&self, request_id: &str) -> Result<()> {
-        self.remove_registered(request_id)?;
+    pub(crate) async fn discard_registered(&self, request_id: &str) -> Result<()> {
+        if let Ok(parsed) = ScopedApprovalRequestId::parse(request_id) {
+            let _ = self
+                .authority
+                .retire_scoped_process_continuation(&parsed)
+                .await?;
+        }
         Ok(())
     }
 
-    fn remove_registered(&self, request_id: &str) -> Result<Option<ScopedApprovalHandoffInput>> {
-        Ok(self
-            .pending
-            .lock()
-            .map_err(|_| anyhow!("approval.continuation_registry_unavailable"))?
-            .remove(request_id))
-    }
-
-    pub(crate) fn discard_turn(&self, session_id: &SessionId, turn_id: &str) -> Result<()> {
-        let ids: Vec<_> = self
-            .pending
-            .lock()
-            .map_err(|_| anyhow!("approval.continuation_registry_unavailable"))?
-            .iter()
-            .filter(|(_, input)| {
-                input.plan.session_id() == session_id.0.to_string() && input.turn_id == turn_id
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in ids {
-            self.discard_registered(&id)?;
-        }
+    pub(crate) async fn discard_turn(&self, session_id: &SessionId, turn_id: &str) -> Result<()> {
+        let _ = self
+            .authority
+            .retire_scoped_process_continuations_for_turn(session_id, turn_id)
+            .await?;
         Ok(())
     }
 
@@ -675,12 +808,18 @@ impl ScopedApprovalHandoff {
                 Ok(ScopedApprovalAdmission::Waiting(scoped_snapshot(&record)))
             }
             ApprovalRequestLifecycle::Approved => {
+                let staging_guard = input
+                    .staging_spec
+                    .as_ref()
+                    .map(crate::app::opaque_shell_admission::rebuild_opaque_shell_staging)
+                    .transpose()?
+                    .map(Arc::new);
                 if record.effective_scope == Some(ApprovalScope::Once) {
                     return Ok(ScopedApprovalAdmission::Reusable(
                         PreparedSandboxContinuation {
                             plan: input.plan.clone(),
                             exec: input.exec.clone(),
-                            _staging: input.staging.clone(),
+                            _staging: staging_guard,
                             authority: ExecutionAuthority::Once {
                                 request_id: record.request_id,
                             },
@@ -712,7 +851,7 @@ impl ScopedApprovalHandoff {
                         PreparedSandboxContinuation {
                             plan: input.plan.clone(),
                             exec: input.exec.clone(),
-                            _staging: input.staging.clone(),
+                            _staging: staging_guard,
                             authority: ExecutionAuthority::Reusable {
                                 request_id: record.request_id,
                                 grant_id: grant.grant_id,
@@ -782,7 +921,7 @@ impl ScopedApprovalHandoff {
                 }
             }
         }
-        self.discard_registered(id)
+        self.discard_registered(id).await
     }
 
     pub(crate) async fn get_pending_output_binding(
@@ -1169,6 +1308,64 @@ pub(crate) fn select_approval_scope(
         "approval.scope.unavailable"
     );
     Ok(selected)
+}
+
+fn build_persisted_scoped_continuation(
+    request: &ScopedApprovalRequestRecord,
+    input: &ScopedApprovalHandoffInput,
+    reusable_coverage: Option<&GrantCoverageRequest>,
+    expected_breaker_epoch: u64,
+) -> Result<PersistedScopedContinuation> {
+    let owner_id = input
+        .ingress
+        .actor()
+        .map(zen_agent_domain::ActorContext::user_id)
+        .unwrap_or_else(UserId::local_single_user);
+    let canonical_input_digest = canonical_json_digest(&input.input_json)?;
+    let continuation = StructuredApprovalContinuation {
+        schema_revision: 1,
+        owner_id,
+        tenant_project_id: request.target_project_id,
+        workspace_id: input.plan.workspace_id().to_owned(),
+        session_id: request.session_id.clone(),
+        task_id: request.task_id.clone(),
+        turn_id: request.turn_id.clone(),
+        tool_call_id: request.tool_call_id.clone(),
+        origin: request.origin,
+        tool_name: request.tool_name.clone(),
+        canonical_input_digest,
+        tool_descriptor_digest: request.tool_descriptor_digest.clone(),
+        execution_plan_digest: request.execution_plan_digest.clone(),
+        risk_classes: request.risk_classes.clone(),
+        sandbox_profile_name: input.sandbox_profile_name.clone(),
+        backend: request.backend,
+        requested_scope: request.requested_scope,
+        legal_scopes: request.legal_scopes.clone(),
+        approver_route: request.approver_route,
+        target_project_id: request.target_project_id,
+        policy_revision: request.policy_revision.clone(),
+        expires_at: request.expires_at,
+        expected_breaker_epoch,
+        fencing_state: ContinuationFencingState::Pending,
+    };
+    let persisted = PersistedScopedContinuation {
+        schema_revision: 1,
+        continuation,
+        execution_plan_json: input.plan.to_persistence_json()?,
+        exec_request_json: input.exec.to_persistence_json()?,
+        input_json: input.input_json.clone(),
+        completion_mode: input.completion_mode.clone(),
+        sandbox_profile_name: input.sandbox_profile_name.clone(),
+        estimated_tool_units: input.estimated_tool_units,
+        reusable_coverage_json: reusable_coverage
+            .map(GrantCoverageRequest::to_persistence_json)
+            .transpose()?,
+        ephemeral_staging: input.staging_spec.clone(),
+        ingress_origin: request.origin,
+        ingress_allows_reusable: input.ingress.allows_reusable(),
+    };
+    persisted.validate()?;
+    Ok(persisted)
 }
 
 fn validate_server_facts(input: &ScopedApprovalHandoffInput) -> Result<ExecutionOrigin> {
@@ -1829,7 +2026,7 @@ pub(crate) mod tests {
             .unwrap(),
             plan,
             exec,
-            staging: None,
+            staging_spec: None,
             turn_id: "turn-1".to_owned(),
             tool_call_id: "call-1".to_owned(),
             input_json: "{}".to_owned(),
@@ -2143,6 +2340,367 @@ pub(crate) mod tests {
             }
             ScopedOutputApprovalAdmission::Waiting(_) => bail!("approved output did not resume"),
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn t6_crash_after_approval_before_execution_recovers_durably_without_in_memory_state(
+    ) -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let configured = directory.path().join("authority.db");
+        migrate_approval_authority_v0200(&configured).await?;
+        let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        let authority_before = Arc::new(
+            SqliteApprovalAuthorityStore::connect_v0200_fenced(&configured, ttl.clone()).await?,
+        );
+        let handoff_before = ScopedApprovalHandoff::new(authority_before.clone(), ttl.clone());
+        let now = OffsetDateTime::now_utc();
+        let execution_id = ExecutionIdentity::new();
+        let exact = plan(
+            execution_id,
+            ExecutionOrigin::LocalInteractive,
+            BackendKind::Docker,
+            '2',
+            [RiskClass::ProcessExecute],
+        );
+        let expected_digest = exact.execution_plan_digest().clone();
+        let request_id = match handoff_before.admit(input(exact, now)).await? {
+            ScopedApprovalAdmission::Waiting(snapshot) => snapshot.request_id,
+            ScopedApprovalAdmission::Reusable(_) => bail!("unexpected reusable admission"),
+        };
+        let pending = authority_before
+            .get_scoped_request(&ScopedApprovalRequestId::parse(&request_id)?)
+            .await?
+            .unwrap();
+        handoff_before
+            .decide_once(
+                &pending,
+                ApprovalDecision::Approve,
+                TrustedIngressContext::local_loopback_control_plane(
+                    "127.0.0.1:50051".parse().unwrap(),
+                    Some("127.0.0.1:50052".parse().unwrap()),
+                )?,
+                SessionAuthorityRestriction::LocalCapable,
+                "approve before simulated crash".to_owned(),
+                now + Duration::seconds(1),
+            )
+            .await?;
+
+        // Simulate complete process crash & restart: drop old handoff and SQLite pool.
+        drop(handoff_before);
+        drop(authority_before);
+
+        let authority_after = Arc::new(
+            SqliteApprovalAuthorityStore::connect_v0200_fenced(&configured, ttl.clone()).await?,
+        );
+        let handoff_after = ScopedApprovalHandoff::new(authority_after, ttl);
+        let recovered = handoff_after
+            .resume_registered(&request_id, now + Duration::seconds(2))
+            .await?;
+        assert_eq!(recovered.plan().execution_plan_digest(), &expected_digest);
+        assert!(matches!(
+            recovered.authority(),
+            ExecutionAuthority::Once { .. }
+        ));
+        // Second resume fails closed because the one-shot continuation was retired.
+        assert!(handoff_after
+            .resume_registered(&request_id, now + Duration::seconds(3))
+            .await
+            .is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn t6_crash_before_execution_rebuilds_ephemeral_staging_or_cancels_on_drift(
+    ) -> Result<()> {
+        use crate::app::opaque_shell_admission::{prepare_opaque_shell, OpaqueShellBuildContext};
+        use zen_agent_domain::SandboxAttestation;
+
+        let directory = tempfile::tempdir()?;
+        let workspace = directory.path().join("workspace");
+        std::fs::create_dir_all(&workspace)?;
+        std::fs::write(workspace.join("hello.txt"), "v1-content")?;
+
+        let configured = directory.path().join("authority.db");
+        migrate_approval_authority_v0200(&configured).await?;
+        let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        let authority = Arc::new(
+            SqliteApprovalAuthorityStore::connect_v0200_fenced(&configured, ttl.clone()).await?,
+        );
+        let attestation = SandboxAttestation::new(
+            BackendKind::Docker,
+            "docker-test-27.0".to_owned(),
+            controls(BackendKind::Docker),
+            Some(digest('9')),
+            zen_agent_domain::BackendGeneration::new(1)?,
+            Vec::new(),
+        )?;
+        let now = OffsetDateTime::now_utc();
+        let make_shell = |task_id: &str| {
+            prepare_opaque_shell(
+                r#"{"command":"cat hello.txt"}"#,
+                OpaqueShellBuildContext {
+                    workspace_id: "ws-opaque".to_owned(),
+                    session_id: "550e8400-e29b-41d4-a716-446655440002".to_owned(),
+                    task_id: task_id.to_owned(),
+                    authorization_root: workspace.clone(),
+                    origin: ExecutionOrigin::LocalInteractive,
+                    attestation: attestation.clone(),
+                },
+            )
+        };
+
+        // 1. Safe rebuild path: crash deletes ephemeral staging dir, workspace unchanged -> rebuilds & resumes!
+        let handoff1 = ScopedApprovalHandoff::new(authority.clone(), ttl.clone());
+        let prepared1 = make_shell("550e8400-e29b-41d4-a716-446655440010")?;
+        let staging_dir1 = prepared1.staging_spec.staging_dir_path.clone();
+        let expected_digest1 = prepared1.plan.execution_plan_digest().clone();
+        let mut req_input1 = input(prepared1.plan, now);
+        req_input1.exec = prepared1.exec;
+        req_input1.staging_spec = Some(prepared1.staging_spec);
+        req_input1.input_json = r#"{"command":"cat hello.txt"}"#.to_owned();
+        let req_id1 = match handoff1.admit(req_input1).await? {
+            ScopedApprovalAdmission::Waiting(s) => s.request_id,
+            _ => bail!("expected waiting"),
+        };
+        let pending1 = authority
+            .get_scoped_request(&ScopedApprovalRequestId::parse(&req_id1)?)
+            .await?
+            .unwrap();
+        handoff1
+            .decide_once(
+                &pending1,
+                ApprovalDecision::Approve,
+                TrustedIngressContext::local_loopback_control_plane(
+                    "127.0.0.1:50051".parse().unwrap(),
+                    Some("127.0.0.1:50052".parse().unwrap()),
+                )?,
+                SessionAuthorityRestriction::LocalCapable,
+                "approve shell 1".to_owned(),
+                now + Duration::seconds(1),
+            )
+            .await?;
+        // Drop handoff + original TempDir -> staging dir is gone on disk!
+        drop(handoff1);
+        drop(prepared1.staging);
+        assert!(!staging_dir1.exists(), "ephemeral staging must be gone after crash");
+
+        let handoff_restarted = ScopedApprovalHandoff::new(authority.clone(), ttl.clone());
+        let recovered1 = handoff_restarted
+            .resume_registered(&req_id1, now + Duration::seconds(2))
+            .await?;
+        assert_eq!(recovered1.plan().execution_plan_digest(), &expected_digest1);
+        assert!(
+            staging_dir1.exists(),
+            "recovery must rebuild ephemeral staging directory"
+        );
+        drop(recovered1);
+
+        // 2. Drift path: crash deletes ephemeral staging dir AND workspace file mutates -> cancels (Stale) & refuses!
+        let prepared2 = make_shell("550e8400-e29b-41d4-a716-446655440011")?;
+        let staging_dir2 = prepared2.staging_spec.staging_dir_path.clone();
+        let mut req_input2 = input(prepared2.plan, now);
+        req_input2.exec = prepared2.exec;
+        req_input2.staging_spec = Some(prepared2.staging_spec);
+        req_input2.turn_id = "turn-2".to_owned();
+        req_input2.tool_call_id = "call-2".to_owned();
+        req_input2.input_json = r#"{"command":"cat hello.txt"}"#.to_owned();
+        let req_id2 = match handoff_restarted.admit(req_input2).await? {
+            ScopedApprovalAdmission::Waiting(s) => s.request_id,
+            _ => bail!("expected waiting"),
+        };
+        let pending2 = authority
+            .get_scoped_request(&ScopedApprovalRequestId::parse(&req_id2)?)
+            .await?
+            .unwrap();
+        handoff_restarted
+            .decide_once(
+                &pending2,
+                ApprovalDecision::Approve,
+                TrustedIngressContext::local_loopback_control_plane(
+                    "127.0.0.1:50051".parse().unwrap(),
+                    Some("127.0.0.1:50052".parse().unwrap()),
+                )?,
+                SessionAuthorityRestriction::LocalCapable,
+                "approve shell 2".to_owned(),
+                now + Duration::seconds(3),
+            )
+            .await?;
+        drop(prepared2.staging);
+        assert!(!staging_dir2.exists());
+        // Mutate workspace file before recovery!
+        std::fs::write(workspace.join("hello.txt"), "DRIFTED-CONTENT")?;
+
+        let err = handoff_restarted
+            .resume_registered(&req_id2, now + Duration::seconds(4))
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("approval.recovery.rebuild_failed_rerequest_required"),
+            "unexpected error: {err}"
+        );
+        let after2 = authority
+            .get_scoped_request(&ScopedApprovalRequestId::parse(&req_id2)?)
+            .await?
+            .unwrap();
+        assert_eq!(after2.state, ApprovalRequestLifecycle::Stale);
+        assert!(!staging_dir2.exists());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn t6_crash_during_execution_with_unknown_effect_refuses_blind_replay() -> Result<()> {
+        use crate::app::opaque_shell_admission::{prepare_opaque_shell, OpaqueShellBuildContext};
+        use zen_agent_domain::{
+            LeaseNonce, LeaseOwnerToken, PreparedResourceBinding, PreparedSandboxEvidence,
+            SandboxArtifactIdentity, SandboxAttestation, SandboxLeaseId, SandboxPrepareRequest,
+        };
+        use zen_agent_ports::{
+            AdvanceExecutionCommand, BeginExecutionIntentCommand, BeginExecutionIntentOutcome,
+        };
+
+        let directory = tempfile::tempdir()?;
+        let workspace = directory.path().join("workspace");
+        std::fs::create_dir_all(&workspace)?;
+        std::fs::write(workspace.join("hello.txt"), "hello")?;
+        let configured = directory.path().join("authority.db");
+        migrate_approval_authority_v0200(&configured).await?;
+        let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        let authority = Arc::new(
+            SqliteApprovalAuthorityStore::connect_v0200_fenced(&configured, ttl.clone()).await?,
+        );
+        let now = OffsetDateTime::now_utc();
+        authority.verify_startup_audit_health(0, now).await?;
+        let attestation = SandboxAttestation::new(
+            BackendKind::Docker,
+            "docker-test-27.0".to_owned(),
+            controls(BackendKind::Docker),
+            Some(digest('9')),
+            zen_agent_domain::BackendGeneration::new(1)?,
+            Vec::new(),
+        )?;
+        let prepared_shell = prepare_opaque_shell(
+            r#"{"command":"cat hello.txt"}"#,
+            OpaqueShellBuildContext {
+                workspace_id: "ws-opaque".to_owned(),
+                session_id: "550e8400-e29b-41d4-a716-446655440002".to_owned(),
+                task_id: "550e8400-e29b-41d4-a716-446655440012".to_owned(),
+                authorization_root: workspace,
+                origin: ExecutionOrigin::LocalInteractive,
+                attestation: attestation.clone(),
+            },
+        )?;
+        let exact = prepared_shell.plan;
+        let execution_id = exact.execution_id().clone();
+        let handoff = ScopedApprovalHandoff::new(authority.clone(), ttl.clone());
+        let mut req_input = input(exact.clone(), now);
+        req_input.exec = prepared_shell.exec;
+        req_input.staging_spec = Some(prepared_shell.staging_spec);
+        req_input.input_json = r#"{"command":"cat hello.txt"}"#.to_owned();
+        let request_id = match handoff.admit(req_input).await? {
+            ScopedApprovalAdmission::Waiting(s) => s.request_id,
+            _ => bail!("expected waiting"),
+        };
+        let parsed_id = ScopedApprovalRequestId::parse(&request_id)?;
+        let pending = authority.get_scoped_request(&parsed_id).await?.unwrap();
+        handoff
+            .decide_once(
+                &pending,
+                ApprovalDecision::Approve,
+                TrustedIngressContext::local_loopback_control_plane(
+                    "127.0.0.1:50051".parse().unwrap(),
+                    Some("127.0.0.1:50052".parse().unwrap()),
+                )?,
+                SessionAuthorityRestriction::LocalCapable,
+                "approve".to_owned(),
+                now + Duration::seconds(1),
+            )
+            .await?;
+
+        // Record execution intent -> Prepared -> Starting (simulating crash right during activation!)
+        let BeginExecutionIntentOutcome::Created(intent) = authority
+            .begin_execution_intent(BeginExecutionIntentCommand {
+                trusted_actor: None,
+                authority: ExecutionAuthority::Once {
+                    request_id: parsed_id.clone(),
+                },
+                execution_id: execution_id.clone(),
+                effect_kind: ExecutionEffectKind::SandboxProcess,
+                execution_plan_digest: exact.execution_plan_digest().clone(),
+                expected_grant_scope_digest: None,
+                reusable_coverage: None,
+                lease_nonce: LeaseNonce::parse("a".repeat(32))?,
+                owner_token: LeaseOwnerToken::parse("b".repeat(32))?,
+                expected_breaker_epoch: authority.load_effect_admission().await?.epoch,
+                ttl_policy: ttl.clone(),
+                now: now + Duration::seconds(2),
+            })
+            .await?
+        else {
+            bail!("expected created intent");
+        };
+        let prepare_req = SandboxPrepareRequest::new(
+            SandboxLeaseId::new(),
+            intent.lease_nonce.clone(),
+            intent.owner_token.clone(),
+        );
+        let prepared_resources = exact
+            .approved_resource_bindings()
+            .into_iter()
+            .enumerate()
+            .map(|(i, binding)| PreparedResourceBinding::new(binding.clone(), format!("handle-{i}")))
+            .collect::<Result<Vec<_>, _>>()?;
+        let prepared_evidence = PreparedSandboxEvidence::new(
+            &exact,
+            &attestation,
+            prepare_req,
+            SandboxArtifactIdentity::parse(format!("docker-container:{execution_id}"))?,
+            Vec::new(),
+            prepared_resources,
+        )?
+        .persistence_record()?;
+        let prepared = match authority
+            .advance_execution(AdvanceExecutionCommand {
+                execution_id: execution_id.clone(),
+                expected_state: ExecutionAuditState::Intent,
+                expected_revision: intent.state_revision,
+                next_state: ExecutionAuditState::Prepared,
+                prepared_evidence: Some(prepared_evidence),
+                reason_code: None,
+                activation_admission_epoch: None,
+                now: now + Duration::seconds(3),
+            })
+            .await?
+        {
+            zen_agent_ports::AdvanceExecutionOutcome::Advanced(rec) => rec,
+            other => bail!("expected prepared: {other:?}"),
+        };
+        let epoch = authority.load_effect_admission().await?.epoch;
+        authority
+            .advance_execution(AdvanceExecutionCommand {
+                execution_id,
+                expected_state: ExecutionAuditState::Prepared,
+                expected_revision: prepared.state_revision,
+                next_state: ExecutionAuditState::Starting,
+                prepared_evidence: None,
+                reason_code: None,
+                activation_admission_epoch: Some(epoch),
+                now: now + Duration::seconds(4),
+            })
+            .await?;
+
+        // Restarted handoff MUST refuse blind replay when effect is unknown (Starting)
+        let restarted = ScopedApprovalHandoff::new(authority, ttl);
+        let err = restarted
+            .resume_registered(&request_id, now + Duration::seconds(5))
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("approval.recovery.execution_effect_unknown"),
+            "expected execution_effect_unknown, got {err}"
+        );
         Ok(())
     }
 }

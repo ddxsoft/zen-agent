@@ -129,7 +129,7 @@ impl ToolService {
                     ingress,
                     plan,
                     exec,
-                    staging: None,
+                    staging_spec: None,
                     turn_id: task.turn_id.clone(),
                     tool_call_id: tool_prompt
                         .provider_tool_call_id
@@ -216,7 +216,7 @@ impl ToolService {
                     ingress,
                     plan: prepared.plan,
                     exec: prepared.exec,
-                    staging: None,
+                    staging_spec: None,
                     turn_id: task.turn_id.clone(),
                     tool_call_id: tool_prompt
                         .provider_tool_call_id
@@ -289,7 +289,7 @@ impl ToolService {
                     ingress,
                     plan: prepared.plan,
                     exec: prepared.exec,
-                    staging: Some(prepared.staging),
+                    staging_spec: Some(prepared.staging_spec),
                     turn_id: task.turn_id.clone(),
                     tool_call_id: tool_prompt
                         .provider_tool_call_id
@@ -348,13 +348,7 @@ impl ToolService {
                     || super::container_dispatcher::repository_tools::is_repository_tool(&t.name)
             })
         {
-            let input: serde_json::Value = serde_json::from_str(&tool_prompt.input_json)?;
-            anyhow::ensure!(
-                input.get("__zen_session_binding").is_none()
-                    && input.get("__zen_workspace_binding").is_none()
-                    && input.get("__zen_repository_binding").is_none(),
-                "approval.session_reserved_input"
-            );
+            zen_agent_domain::reject_reserved_approval_input_keys(&tool_prompt.input_json)?;
         }
         if self.is_mobile_session(&session).await?
             && !registered_tool
@@ -690,6 +684,7 @@ impl ToolService {
                             None,
                             Some(continuation),
                             None,
+                            None,
                         )
                         .await?;
                     Ok(self.tool_execution_result_to_call_outcome(outcome))
@@ -773,16 +768,19 @@ impl ToolService {
             PolicyDecisionOutcome::RequireApproval
         ) {
             let mut approval_input_json = tool_prompt.input_json.clone();
+            let mut sealed_binding = None;
             if self.session_workspace.is_some()
                 && tool_prompt.requested_tool_name == "repository.publish_branch"
             {
-                approval_input_json = self
+                let (args, sealed) = self
                     .freeze_repository_approval(
                         &session,
                         &tool_prompt.input_json,
                         turn_context.as_ref(),
                     )
                     .await?;
+                approval_input_json = args;
+                sealed_binding = Some(sealed);
             }
             if self.session_workspace.is_some()
                 && matches!(
@@ -790,7 +788,7 @@ impl ToolService {
                     "workspace.save_artifact" | "workspace.publish_document"
                 )
             {
-                approval_input_json = self
+                let (args, sealed) = self
                     .freeze_workspace_approval(
                         &session,
                         &executing_task,
@@ -799,6 +797,8 @@ impl ToolService {
                         turn_context.as_ref(),
                     )
                     .await?;
+                approval_input_json = args;
+                sealed_binding = Some(sealed);
             }
             let mut mcp_approval_binding_digest = None;
             let mut mcp_preview_summary_json = None;
@@ -819,7 +819,9 @@ impl ToolService {
             if self.session_workspace.is_some()
                 && super::container_dispatcher::session_tools::is_local_program(_tool_spec)
             {
-                approval_input_json=serde_json::json!({"__zen_session_binding":self.session_program_binding(&session,_tool_spec).await?,"arguments":serde_json::from_str::<serde_json::Value>(&approval_input_json)?}).to_string();
+                sealed_binding = Some(zen_agent_domain::SealedToolBinding::SessionProgram {
+                    config_digest: self.session_program_binding(&session, _tool_spec).await?,
+                });
             }
             let web_approval_binding = if matches!(
                 tool_prompt.requested_tool_name.as_str(),
@@ -858,6 +860,7 @@ impl ToolService {
                                 None,
                                 None,
                                 None,
+                                None,
                             )
                             .await?;
                         return Ok(self.tool_execution_result_to_call_outcome(outcome));
@@ -877,6 +880,7 @@ impl ToolService {
                 .approvals
                 .request_policy_tool_approval(PolicyToolApprovalRequest {
                     web_approval_binding,
+                    sealed_binding,
                     ingress: approval_ingress,
                     session: session.clone(),
                     task: executing_task.clone(),
@@ -903,6 +907,7 @@ impl ToolService {
                     let outcome = self.execute_approved(ApprovedToolContinuationInput {
                         policy_decision: binding.policy_decision,
                         web_approval_binding: None,
+                        sealed_binding: binding.sealed_binding,
                         turn_context: turn_context.ok_or_else(|| anyhow!("team.execution.denied"))?,
                         approval_request_id: Some(request_id),
                         session,
@@ -921,14 +926,17 @@ impl ToolService {
             };
         }
 
+        let mut allowed_sealed_binding = None;
         if self.session_workspace.is_some()
             && tool_prompt.requested_tool_name == "workspace.save_artifact"
             && policy_decision.policy_revision.is_some()
         {
-            tool_prompt.input_json = self.freeze_workspace_approval(
+            let (args, sealed) = self.freeze_workspace_approval(
                 &session, &executing_task, &tool_prompt.requested_tool_name,
                 &tool_prompt.input_json, turn_context.as_ref(),
             ).await?;
+            tool_prompt.input_json = args;
+            allowed_sealed_binding = Some(sealed);
         }
         let outcome = self
             .execute_allowed_tool_request(
@@ -941,6 +949,7 @@ impl ToolService {
                 None,
                 None,
                 None,
+                allowed_sealed_binding,
             )
             .await?;
         Ok(self.tool_execution_result_to_call_outcome(outcome))

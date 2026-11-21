@@ -234,6 +234,7 @@ impl ApprovedToolContinuationService {
                     web_approval_binding: action
                         .as_ref()
                         .and_then(|a| a.web_approval_binding.clone()),
+                    sealed_binding: action.as_ref().and_then(|a| a.sealed_binding.clone()),
                     turn_context: turn_context.clone(),
                     approval_request_id: Some(resolution.approval_request_id.clone()),
                     session: session.clone(),

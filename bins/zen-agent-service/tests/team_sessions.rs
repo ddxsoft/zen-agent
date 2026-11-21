@@ -401,15 +401,9 @@ async fn team_sessions_overview_and_pending_approvals_enforce_ownership_and_main
         estimated_tool_units: 1,
         completion_mode: "tool_prompt".into(),
         input_json: serde_json::json!({
-            "__zen_workspace_binding": {
-                "tool": "workspace.publish_document",
-                "artifact_id": artifact.artifact_id,
-            },
-            "arguments": {
-                "artifact_id": artifact.artifact_id,
-                "project_id": project_id,
-                "document_path": "reviewed/summary.txt",
-            }
+            "artifact_id": artifact.artifact_id,
+            "project_id": project_id,
+            "document_path": "reviewed/summary.txt",
         })
         .to_string(),
         provider_tool_call_id: Some("tc-2".into()),
@@ -428,6 +422,16 @@ async fn team_sessions_overview_and_pending_approvals_enforce_ownership_and_main
             approval_mode: Some(ToolApprovalMode::ApproveMaintainer),
             policy_revision: Some(maint_policy_rev),
         }),
+        sealed_binding: Some(zen_agent_domain::SealedToolBinding::WorkspaceArtifact {
+            owner_id: user_a.user_id.0.to_string(),
+            session_id: s2.session_id.0.to_string(),
+            task_id: task2.task_id.0.to_string(),
+            tool: "workspace.publish_document".into(),
+            artifact_id: artifact.artifact_id.clone(),
+            sha256: artifact.sha256.clone(),
+            size: artifact.size,
+        }),
+        continuation: None,
     };
     authority
         .create_policy_tool_request(req_maint.clone(), maint_binding)
