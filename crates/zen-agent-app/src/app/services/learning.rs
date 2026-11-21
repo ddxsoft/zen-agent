@@ -281,14 +281,25 @@ impl LearningService {
                 self.route_skill_candidate_learning_intent(&intent, &operator_id, &route_note)
                     .await?
             }
-            LearningIntentKind::MemoryNote
-            | LearningIntentKind::GoalLearningSummary
-            | LearningIntentKind::ScheduleLearningFeedback
-            | LearningIntentKind::MemoryEvidenceChunk => LearningIntentRouteResult {
+            LearningIntentKind::MemoryEvidenceChunk => {
+                self.route_memory_evidence_learning_intent(&intent).await?
+            }
+            LearningIntentKind::GoalLearningSummary => {
+                self.route_goal_summary_learning_intent(&intent)
+            }
+            LearningIntentKind::MemoryNote => LearningIntentRouteResult {
                 target: LearningIntentRouteTarget::DeferredReview,
                 target_id: None,
                 status: "DEFERRED".to_owned(),
-                degraded_reason: Some("learning intent target is deferred in M3".to_owned()),
+                degraded_reason: Some("learning.route.manual_review_required:memory_note".to_owned()),
+            },
+            LearningIntentKind::ScheduleLearningFeedback => LearningIntentRouteResult {
+                target: LearningIntentRouteTarget::DeferredReview,
+                target_id: None,
+                status: "DEFERRED".to_owned(),
+                degraded_reason: Some(
+                    "learning.route.manual_review_required:schedule_learning_feedback".to_owned(),
+                ),
             },
         };
         let routed = self
@@ -1452,5 +1463,268 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    struct RecordingLearningIntentStore {
+        intent: std::sync::Mutex<LearningIntent>,
+    }
+
+    #[async_trait::async_trait]
+    impl LearningIntentStorePort for RecordingLearningIntentStore {
+        async fn upsert_learning_intent(&self, intent: LearningIntent) -> Result<LearningIntent> {
+            *self.intent.lock().unwrap() = intent.clone();
+            Ok(intent)
+        }
+        async fn get_learning_intent(
+            &self,
+            _id: &LearningIntentId,
+        ) -> Result<Option<LearningIntent>> {
+            Ok(Some(self.intent.lock().unwrap().clone()))
+        }
+        async fn get_learning_intent_by_dedupe_key(
+            &self,
+            _workspace_id: &str,
+            _dedupe_key: &str,
+        ) -> Result<Option<LearningIntent>> {
+            Ok(None)
+        }
+        async fn list_learning_intents(
+            &self,
+            _workspace_id: &str,
+            _state: Option<LearningIntentReviewState>,
+            _limit: usize,
+        ) -> Result<Vec<LearningIntent>> {
+            Ok(vec![self.intent.lock().unwrap().clone()])
+        }
+        async fn update_learning_intent_review_state(
+            &self,
+            _id: &LearningIntentId,
+            state: LearningIntentReviewState,
+            _reviewed_by: &str,
+            _review_note: &str,
+        ) -> Result<Option<LearningIntent>> {
+            let mut guard = self.intent.lock().unwrap();
+            guard.review_state = state;
+            Ok(Some(guard.clone()))
+        }
+        async fn update_learning_intent_route_result(
+            &self,
+            _id: &LearningIntentId,
+            route_result: LearningIntentRouteResult,
+        ) -> Result<Option<LearningIntent>> {
+            let mut guard = self.intent.lock().unwrap();
+            guard.review_state = LearningIntentReviewState::Routed;
+            guard.route_result = Some(route_result);
+            Ok(Some(guard.clone()))
+        }
+    }
+
+    #[derive(Default)]
+    struct RecordingEvidenceRecorder {
+        entries: std::sync::Mutex<Vec<(String, String)>>,
+    }
+
+    #[async_trait::async_trait]
+    impl LearningMemoryEvidenceRecorder for RecordingEvidenceRecorder {
+        async fn record_learning_memory_evidence(
+            &self,
+            _workspace_id: &str,
+            source_text: &str,
+            _source_kind: MemoryEvidenceSourceKind,
+            source_identity: String,
+            _source_session_id: Option<SessionId>,
+            _source_task_id: Option<TaskId>,
+            _source_goal_id: Option<String>,
+            _score: u8,
+        ) -> Result<()> {
+            self.entries
+                .lock()
+                .unwrap()
+                .push((source_identity, source_text.to_owned()));
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct RecordingGoalLinkRecorder {
+        linked_intent_ids: std::sync::Mutex<Vec<LearningIntentId>>,
+    }
+
+    #[async_trait::async_trait]
+    impl LearningGoalLinkRecorder for RecordingGoalLinkRecorder {
+        async fn record_learning_intent_goal_link(&self, intent: &LearningIntent) -> Result<()> {
+            self.linked_intent_ids
+                .lock()
+                .unwrap()
+                .push(intent.learning_intent_id.clone());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn m3_t23_learning_intent_routing_aligns_evidence_goal_and_deferred_contracts() -> Result<()> {
+        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let learning_root =
+            std::fs::read_to_string(manifest_dir.join("src/app/services/learning.rs"))?;
+        let learning_prod = learning_root
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap_or(&learning_root);
+        assert!(
+            !learning_prod.contains("deferred in M3"),
+            "production learning routing must not emit stale 'deferred in M3' message"
+        );
+
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| -> Result<()> {
+                tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .thread_stack_size(16 * 1024 * 1024)
+                    .build()?
+                    .block_on(Box::pin(async {
+                        let app = crate::build_sqlite_zen_agent_app().await?;
+                        let base_service = app.architecture().learning_service().clone();
+                        let source_link = zen_agent_domain::LearningIntentSourceLink::experience(
+                            zen_agent_domain::ExperienceRecordId(Uuid::new_v4()),
+                        );
+
+                        // 1. MemoryEvidenceChunk routes deterministically to MEMORY_EVIDENCE with redaction and source links preserved.
+                        let mut evidence_intent = sample_pending_intent();
+                        evidence_intent.kind = LearningIntentKind::MemoryEvidenceChunk;
+                        evidence_intent.review_state = LearningIntentReviewState::Approved;
+                        evidence_intent.proposed_content =
+                            "Remember token=raw-evidence-secret sk-live-secret-99 for docs"
+                                .to_owned();
+                        evidence_intent.source_links = vec![source_link.clone()];
+                        let evidence_intent_id = evidence_intent.learning_intent_id.0.to_string();
+                        let evidence_recorder = Arc::new(RecordingEvidenceRecorder::default());
+                        let mut svc = base_service.clone();
+                        svc.deps.learning_intents = Arc::new(RecordingLearningIntentStore {
+                            intent: std::sync::Mutex::new(evidence_intent),
+                        });
+                        svc.deps.memory_evidence = evidence_recorder.clone();
+                        svc.deps.goal_links = Arc::new(RecordingGoalLinkRecorder::default());
+                        let routed = svc
+                            .route_learning_intent(
+                                evidence_intent_id.clone(),
+                                "operator".into(),
+                                "route evidence".into(),
+                            )
+                            .await?
+                            .expect("routed evidence intent");
+                        let route = routed.route_result.as_ref().expect("route result");
+                        assert_eq!(route.target, "MEMORY_EVIDENCE");
+                        assert_eq!(route.status, "ROUTED");
+                        assert!(route.degraded_reason.is_none());
+                        assert_eq!(
+                            route.target_id.as_deref(),
+                            Some(format!("learning-intent-evidence:{evidence_intent_id}").as_str())
+                        );
+                        assert_eq!(routed.source_links.len(), 1);
+                        let recorded = evidence_recorder.entries.lock().unwrap();
+                        let content_entry = recorded
+                            .iter()
+                            .find(|(id, _)| {
+                                id == &format!("learning-intent-evidence:{evidence_intent_id}")
+                            })
+                            .expect("recorded sanitized evidence chunk");
+                        assert!(content_entry.1.contains("[REDACTED]"));
+                        assert!(!content_entry.1.contains("raw-evidence-secret"));
+                        assert!(!content_entry.1.contains("sk-live-secret-99"));
+
+                        // 2. GoalLearningSummary with source_goal_id routes deterministically to GOAL_MEMORY_LINK.
+                        let mut goal_intent = sample_pending_intent();
+                        goal_intent.kind = LearningIntentKind::GoalLearningSummary;
+                        goal_intent.review_state = LearningIntentReviewState::Approved;
+                        goal_intent.source_goal_id = Some("goal-42".to_owned());
+                        let goal_intent_id = goal_intent.learning_intent_id.0.to_string();
+                        let goal_recorder = Arc::new(RecordingGoalLinkRecorder::default());
+                        let mut svc = base_service.clone();
+                        svc.deps.learning_intents = Arc::new(RecordingLearningIntentStore {
+                            intent: std::sync::Mutex::new(goal_intent),
+                        });
+                        svc.deps.memory_evidence = Arc::new(RecordingEvidenceRecorder::default());
+                        svc.deps.goal_links = goal_recorder.clone();
+                        let routed_goal = svc
+                            .route_learning_intent(
+                                goal_intent_id,
+                                "operator".into(),
+                                "route goal summary".into(),
+                            )
+                            .await?
+                            .expect("routed goal intent");
+                        let goal_route = routed_goal.route_result.as_ref().expect("goal route");
+                        assert_eq!(goal_route.target, "GOAL_MEMORY_LINK");
+                        assert_eq!(goal_route.status, "ROUTED");
+                        assert_eq!(goal_route.target_id.as_deref(), Some("goal-42"));
+                        assert!(goal_route.degraded_reason.is_none());
+                        assert_eq!(goal_recorder.linked_intent_ids.lock().unwrap().len(), 1);
+
+                        // 3. GoalLearningSummary without source_goal_id returns explicit deferred reason.
+                        let mut missing_goal = sample_pending_intent();
+                        missing_goal.kind = LearningIntentKind::GoalLearningSummary;
+                        missing_goal.review_state = LearningIntentReviewState::Approved;
+                        missing_goal.source_goal_id = None;
+                        let mut svc = base_service.clone();
+                        svc.deps.learning_intents = Arc::new(RecordingLearningIntentStore {
+                            intent: std::sync::Mutex::new(missing_goal.clone()),
+                        });
+                        svc.deps.memory_evidence = Arc::new(RecordingEvidenceRecorder::default());
+                        svc.deps.goal_links = Arc::new(RecordingGoalLinkRecorder::default());
+                        let deferred_goal = svc
+                            .route_learning_intent(
+                                missing_goal.learning_intent_id.0.to_string(),
+                                "operator".into(),
+                                "no goal".into(),
+                            )
+                            .await?
+                            .expect("deferred goal");
+                        let route = deferred_goal.route_result.as_ref().expect("route");
+                        assert_eq!(route.target, "DEFERRED_REVIEW");
+                        assert_eq!(route.status, "DEFERRED");
+                        assert_eq!(
+                            route.degraded_reason.as_deref(),
+                            Some("goal_learning_summary.missing_source_goal")
+                        );
+
+                        // 4. MemoryNote and ScheduleLearningFeedback return explicit capability codes.
+                        for (kind, expected_reason) in [
+                            (
+                                LearningIntentKind::MemoryNote,
+                                "learning.route.manual_review_required:memory_note",
+                            ),
+                            (
+                                LearningIntentKind::ScheduleLearningFeedback,
+                                "learning.route.manual_review_required:schedule_learning_feedback",
+                            ),
+                        ] {
+                            let mut intent = sample_pending_intent();
+                            intent.kind = kind;
+                            intent.review_state = LearningIntentReviewState::Approved;
+                            let mut svc = base_service.clone();
+                            svc.deps.learning_intents = Arc::new(RecordingLearningIntentStore {
+                                intent: std::sync::Mutex::new(intent.clone()),
+                            });
+                            svc.deps.memory_evidence = Arc::new(RecordingEvidenceRecorder::default());
+                            svc.deps.goal_links = Arc::new(RecordingGoalLinkRecorder::default());
+                            let routed = svc
+                                .route_learning_intent(
+                                    intent.learning_intent_id.0.to_string(),
+                                    "operator".into(),
+                                    "manual".into(),
+                                )
+                                .await?
+                                .expect("routed");
+                            let route = routed.route_result.as_ref().expect("route");
+                            assert_eq!(route.target, "DEFERRED_REVIEW");
+                            assert_eq!(route.status, "DEFERRED");
+                            assert_eq!(route.degraded_reason.as_deref(), Some(expected_reason));
+                        }
+                        Ok(())
+                    }))
+            })?
+            .join()
+            .expect("learning routing test panicked")
     }
 }

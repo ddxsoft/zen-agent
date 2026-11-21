@@ -69,3 +69,26 @@
   - `memory_context_smoke`：**44 passed; 0 failed**
   - `v0201_memory_recall_quality`：**2 passed; 0 failed**（24/24 标注语料 `correct: true`）
   - `v0223_semantic_memory`：**19 passed; 0 failed**
+
+## 3. M3-T2.3：学习启发式核对与 `DeferredReview` 路由契约收尾
+
+### 3.1 启发式与路由契约审计
+
+- 审计 `crates/zen-agent-app/src/learning/workflow/{profile_projection,skill_candidate,experience}.rs`：
+  - `derive_profile_fact_update`、`derive_skill_candidate_update` 与 `build_experience_record_from_terminal_task` 均为纯确定性规则，保留 `source_experience_ids` / `source_links` 溯源与 `Disabled`/`Reset` 排除语义，以及审批拒绝仅产出高风险 `Proposed`（绝不自动记住审批）约束。
+- 修复 `crates/zen-agent-app/src/app/services/learning.rs` 与 `crates/zen-agent-app/src/app/services/learning/intents.rs` 中的 `route_learning_intent` 路由契约，消除过时的临时文案 `"learning intent target is deferred in M3"`：
+  - `LearningIntentKind::MemoryEvidenceChunk`：经 `sanitize_memory_write_text` 脱敏校验后，直接确定性路由至 `LearningIntentRouteTarget::MemoryEvidence`（调用 `record_learning_memory_evidence`，`target_id = "learning-intent-evidence:<id>"`，`status = "ROUTED"`；空白内容或落盘失败返回对应 `DEGRADED` 原因码）。
+  - `LearningIntentKind::GoalLearningSummary`：携带非空 `source_goal_id` 时确定性路由至 `LearningIntentRouteTarget::GoalMemoryLink`（`target_id = Some(goal_id)`，`status = "ROUTED"`，同步写入 `record_learning_intent_goal_link`）；缺少 `source_goal_id` 时显式返回 `DeferredReview` + `"goal_learning_summary.missing_source_goal"`。
+  - `LearningIntentKind::MemoryNote` 与 `LearningIntentKind::ScheduleLearningFeedback`：无自动直写目标，保留显式人工审阅边界 `DeferredReview`，分别返回规范化能力原因码 `"learning.route.manual_review_required:memory_note"` 与 `"learning.route.manual_review_required:schedule_learning_feedback"`。
+
+### 3.2 RED → GREEN 与 M3-T2 出口验收结果
+
+1. **RED**：`cargo test --locked --offline -j1 -p zen-agent-app --target-dir target/v024-m1/win10-x64-rust1991/default --lib m3_t23_ -- --nocapture --test-threads=1`
+   - 结果：`0 passed; 1 failed`（`production learning routing must not emit stale 'deferred in M3' message`）。
+2. **GREEN**：
+   - `zen-agent-app --lib m3_t23_`：**1 passed; 0 failed**
+   - `learning_projection_smoke`：**9 passed; 0 failed**
+   - `profile_projection_smoke`：**6 passed; 0 failed**
+   - `skill_candidate_pipeline_smoke`：**3 passed; 0 failed**
+   - `stewardship_memory_link_smoke`：**9 passed; 0 failed**
+   - 沿用本阶段已验证且源码未再改动的 M3-T2.1/T2.2 记忆与召回套件：`sqlite_memory_runtime_smoke`（50+1）、`v0201_memory_migration_smoke`（4）、`v0223_lexical_adapters`（8）、`memory_context_smoke`（44）、`v0201_memory_recall_quality`（2）、`v0223_semantic_memory`（19），`zen-agent-app (lib)` 维持 25 代码告警基线（0 新增警告）。

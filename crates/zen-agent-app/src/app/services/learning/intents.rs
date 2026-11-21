@@ -3,9 +3,10 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     ExperienceRecord, ExperienceRecordId, LearningIntent, LearningIntentRiskLabel,
-    LearningIntentRouteResult, LearningIntentRouteTarget, LearningIntentSourceKind, ProfileFact,
-    ProfileFactId, SkillCandidate, SkillCandidateContentBlock, SkillCandidateId,
-    SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState,
+    LearningIntentRouteResult, LearningIntentRouteTarget, LearningIntentSourceKind,
+    MemoryEvidenceSourceKind, ProfileFact, ProfileFactId, SkillCandidate,
+    SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
+    SkillCandidateSourceLink, SkillCandidateState,
 };
 
 use crate::{
@@ -183,6 +184,72 @@ impl LearningService {
             status: "ROUTED".to_owned(),
             degraded_reason: None,
         })
+    }
+
+    pub(super) async fn route_memory_evidence_learning_intent(
+        &self,
+        intent: &LearningIntent,
+    ) -> Result<LearningIntentRouteResult> {
+        let sanitized = sanitize_memory_write_text(&intent.proposed_content);
+        if sanitized.trim().is_empty() {
+            return Ok(degraded_learning_route(
+                LearningIntentRouteTarget::MemoryEvidence,
+                "memory_evidence.empty_proposed_content",
+            ));
+        }
+        let source_identity = format!("learning-intent-evidence:{}", intent.learning_intent_id.0);
+        match self
+            .deps
+            .memory_evidence
+            .record_learning_memory_evidence(
+                &intent.workspace_id,
+                &sanitized,
+                MemoryEvidenceSourceKind::LearningIntentRouteResult,
+                source_identity.clone(),
+                intent.source_session_id.clone(),
+                intent.source_task_id.clone(),
+                intent.source_goal_id.clone(),
+                intent.confidence.max(50),
+            )
+            .await
+        {
+            Ok(()) => Ok(LearningIntentRouteResult {
+                target: LearningIntentRouteTarget::MemoryEvidence,
+                target_id: Some(source_identity),
+                status: "ROUTED".to_owned(),
+                degraded_reason: None,
+            }),
+            Err(_) => Ok(degraded_learning_route(
+                LearningIntentRouteTarget::MemoryEvidence,
+                "memory_evidence.record_failed",
+            )),
+        }
+    }
+
+    pub(super) fn route_goal_summary_learning_intent(
+        &self,
+        intent: &LearningIntent,
+    ) -> LearningIntentRouteResult {
+        if let Some(goal_id) = intent
+            .source_goal_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            LearningIntentRouteResult {
+                target: LearningIntentRouteTarget::GoalMemoryLink,
+                target_id: Some(goal_id.to_owned()),
+                status: "ROUTED".to_owned(),
+                degraded_reason: None,
+            }
+        } else {
+            LearningIntentRouteResult {
+                target: LearningIntentRouteTarget::DeferredReview,
+                target_id: None,
+                status: "DEFERRED".to_owned(),
+                degraded_reason: Some("goal_learning_summary.missing_source_goal".to_owned()),
+            }
+        }
     }
 
     pub(crate) async fn get_profile_fact(
