@@ -37,3 +37,35 @@
   - `v0201_memory_migration_smoke`：**4 passed; 0 failed**
   - `v0223_lexical_adapters`：**8 passed; 0 failed**
   - 编译告警：`zen-agent-adapters (lib)` 仅 1 条 Windows hardlink 提示（0 代码警告）。
+
+## 2. M3-T2.2：`PromptContextService` 工具规则批量读取与工作记忆查询下推
+
+### 2.1 变更摘要
+
+- `crates/zen-agent-ports/src/memory_store.rs`：在 `MemoryStorePort` 增加带安全默认回退实现的 `get_memories_by_ids(&self, memory_ids: &[MemoryId])` 与 `list_user_memories_by_title_prefix(&self, workspace_id: &str, session_id: Option<&SessionId>, title_prefix: &str)`。
+- `crates/zen-agent-adapters/src/sqlite/memory_store.rs`：在 `SqliteRuntimeStateStore` 覆写上述两方法：
+  - `get_memories_by_ids` 使用单次 `QueryBuilder` `IN (...)` 查询（带 `owner_id = local_single_user()` 过滤），并按输入去重原序返回；
+  - `list_user_memories_by_title_prefix` 使用 `WHERE owner_id = ... AND scope = 'USER' AND SUBSTR(title, 1, LENGTH(?1)) = ?1 ORDER BY updated_at DESC, created_at DESC, memory_id DESC` 下推过滤（避免 `LIKE` 对 `_`/`%` 通配符误匹配，且对返回的少量候选执行原 Rust 比较器确保排序完全等价）。
+- `crates/zen-agent-app/src/app/services/prompt_context.rs`：
+  - `load_tool_rule_projection` 改用单次 `get_memories_by_ids` 消除最多 16 次 N+1 查询，保持原序、workspace 过滤、`tool_rule_memory_lookup_failed` 降级与字符预算截断；
+  - `load_working_memory_partition` 改用 `list_user_memories_by_title_prefix` 替代拉取全量 `USER`/`WORKSPACE`/`SESSION` 记忆，保持同 `title` 去重、超预算跳读继续凑满 `limit.min(3)` 与 `rendered_chars` 公式。
+
+### 2.2 RED → GREEN 与 1k 数据集实测对照
+
+1. **RED**：`cargo test --locked --offline -j1 -p zen-agent-app --target-dir target/v024-m1/win10-x64-rust1991/default --lib m3_t22_ -- --nocapture --test-threads=1`
+   - 结果：`0 passed; 2 failed`（`get_memories_by_ids_calls == 0 != 1`，`list_user_memories_by_title_prefix_calls == 0 != 1`）。
+2. **GREEN & SQLite `n = 1,000` 实测**（`sqlite_memory_runtime_smoke::m3_t22_sqlite_batch_lookup_and_working_memory_pushdown_benchmark`）：
+
+| 优化项 | BEFORE（原路径） | AFTER（优化路径） | 实测收益 |
+|---|---|---|---|
+| 工具规则投影（16 条 `tool_rule` ID，含重复与逆序） | 16 次 `get_memory`：`2.830ms` | 1 次 `get_memories_by_ids`：`0.778ms` | 查询次数 **16 → 1**，延迟 **3.6x 降低** |
+| 工作记忆分区（1,000 条工作区/用户混合记忆，含 `_`/`%` 前缀） | `list_memories_for_context` 拉取 1,000 行：`10.023ms` | `list_user_memories_by_title_prefix` 仅返回 2 行：`0.404ms` | 传输行数 **1,000 → 2**，延迟 **24.8x 降低** |
+
+### 2.3 M3-T2.2 回归验证结果
+
+- `zen-agent-adapters --test sqlite_memory_runtime_smoke m3_t22_`：**1 passed; 0 failed**
+- `zen-agent-app --lib m3_t22_`：**2 passed; 0 failed**
+- `zen-agent-app --test memory_context_smoke --test v0201_memory_recall_quality --test v0223_semantic_memory`：
+  - `memory_context_smoke`：**44 passed; 0 failed**
+  - `v0201_memory_recall_quality`：**2 passed; 0 failed**（24/24 标注语料 `correct: true`）
+  - `v0223_semantic_memory`：**19 passed; 0 failed**

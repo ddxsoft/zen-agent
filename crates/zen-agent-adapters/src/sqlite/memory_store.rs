@@ -132,6 +132,45 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         row.map(map_memory_row).transpose()
     }
 
+    async fn get_memories_by_ids(&self, memory_ids: &[MemoryId]) -> Result<Vec<MemoryRecord>> {
+        let mut seen = HashSet::new();
+        let mut unique_ids = Vec::with_capacity(memory_ids.len());
+        for id in memory_ids {
+            if seen.insert(id.clone()) {
+                unique_ids.push(id.clone());
+            }
+        }
+        if unique_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut builder = QueryBuilder::new(
+            "SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at FROM memories WHERE owner_id='00000000-0000-0000-0000-000000000000' AND memory_id IN (",
+        );
+        {
+            let mut separated = builder.separated(", ");
+            for id in &unique_ids {
+                separated.push_bind(id.0.to_string());
+            }
+        }
+        builder.push(")");
+
+        let rows = builder.build().fetch_all(&self.pool).await?;
+        let mut by_id = std::collections::HashMap::with_capacity(rows.len());
+        for row in rows {
+            let record = map_memory_row(row)?;
+            by_id.insert(record.memory_id.clone(), record);
+        }
+
+        let mut ordered = Vec::with_capacity(by_id.len());
+        for id in unique_ids {
+            if let Some(record) = by_id.remove(&id) {
+                ordered.push(record);
+            }
+        }
+        Ok(ordered)
+    }
+
     async fn load_fts_recall_channel(
         &self,
         request: RecallChannelRequest,
@@ -541,6 +580,40 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         .await?;
 
         rows.into_iter().map(map_memory_row).collect()
+    }
+
+    async fn list_user_memories_by_title_prefix(
+        &self,
+        _workspace_id: &str,
+        _session_id: Option<&SessionId>,
+        title_prefix: &str,
+    ) -> Result<Vec<MemoryRecord>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at
+            FROM memories
+            WHERE owner_id='00000000-0000-0000-0000-000000000000'
+              AND scope = 'USER'
+              AND SUBSTR(title, 1, LENGTH(?1)) = ?1
+            ORDER BY updated_at DESC, created_at DESC, memory_id DESC
+            "#,
+        )
+        .bind(title_prefix)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut records = rows
+            .into_iter()
+            .map(map_memory_row)
+            .collect::<Result<Vec<_>>>()?;
+        records.sort_by(|left, right| {
+            right
+                .updated_at
+                .cmp(&left.updated_at)
+                .then_with(|| right.created_at.cmp(&left.created_at))
+                .then_with(|| right.memory_id.0.cmp(&left.memory_id.0))
+        });
+        Ok(records)
     }
 
     async fn list_memory_quality_recall_events(

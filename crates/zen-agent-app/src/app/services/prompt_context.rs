@@ -1047,10 +1047,11 @@ impl PromptContextService {
             };
         }
 
+        let prefix = &self.context_policy.working_memory_key_prefix;
         let records = match self
             .deps
             .memories
-            .list_memories_for_context(workspace_id, Some(session_id))
+            .list_user_memories_by_title_prefix(workspace_id, Some(session_id), prefix)
             .await
         {
             Ok(records) => records,
@@ -1065,7 +1066,6 @@ impl PromptContextService {
             }
         };
 
-        let prefix = &self.context_policy.working_memory_key_prefix;
         let mut candidates = records
             .into_iter()
             .filter(|record| record.scope == MemoryScope::User)
@@ -1384,25 +1384,34 @@ impl PromptContextService {
         }
 
         let mut seen = HashSet::new();
-        let mut memories = Vec::new();
+        let mut unique_ids = Vec::with_capacity(ids.len());
         for id in ids {
-            if !seen.insert(id.clone()) {
-                continue;
+            if seen.insert(id.clone()) {
+                unique_ids.push(id);
             }
-            match self.deps.memories.get_memory(&id).await {
-                Ok(Some(memory)) if memory.workspace_id.as_deref() == Some(workspace_id) => {
-                    memories.push(memory)
-                }
-                Ok(_) => {}
-                Err(_) => {
-                    return ToolRuleProjectionSourceData {
-                        memories: Vec::new(),
-                        state: MemoryRuntimeState::Degraded.as_note_str().to_owned(),
-                        count: 0,
-                        rendered_chars: 0,
-                        truncated: false,
-                        note: "tool_rule_memory_lookup_failed".to_owned(),
-                    };
+        }
+        let fetched = match self.deps.memories.get_memories_by_ids(&unique_ids).await {
+            Ok(records) => records,
+            Err(_) => {
+                return ToolRuleProjectionSourceData {
+                    memories: Vec::new(),
+                    state: MemoryRuntimeState::Degraded.as_note_str().to_owned(),
+                    count: 0,
+                    rendered_chars: 0,
+                    truncated: false,
+                    note: "tool_rule_memory_lookup_failed".to_owned(),
+                };
+            }
+        };
+        let mut by_id = std::collections::HashMap::with_capacity(fetched.len());
+        for memory in fetched {
+            by_id.insert(memory.memory_id.clone(), memory);
+        }
+        let mut memories = Vec::new();
+        for id in unique_ids {
+            if let Some(memory) = by_id.remove(&id) {
+                if memory.workspace_id.as_deref() == Some(workspace_id) {
+                    memories.push(memory);
                 }
             }
         }
@@ -2890,6 +2899,7 @@ mod tests {
         fail_lookup: bool,
         quality_ready: bool,
         annotations: Vec<AcceptedMemoryImportance>,
+        accepted_tool_rule_ids: Vec<MemoryId>,
         importance_lookup_calls: AtomicUsize,
     }
 
@@ -2970,9 +2980,14 @@ mod tests {
         async fn list_accepted_workspace_tool_rule_memory_ids(
             &self,
             _workspace_id: &str,
-            _limit: usize,
+            limit: usize,
         ) -> Result<Vec<MemoryId>> {
-            Ok(Vec::new())
+            Ok(self
+                .accepted_tool_rule_ids
+                .iter()
+                .take(limit)
+                .cloned()
+                .collect())
         }
 
         async fn persist_memory_deposition_run(
@@ -3025,48 +3040,25 @@ mod tests {
         last_request: Mutex<Option<(String, Option<SessionId>)>>,
         last_recall_query: Mutex<Option<MemoryRecallQuery>>,
         raw_fts_calls: AtomicUsize,
+        get_memory_calls: AtomicUsize,
+        get_memories_by_ids_calls: AtomicUsize,
+        list_memories_for_context_calls: AtomicUsize,
+        list_user_memories_by_title_prefix_calls: AtomicUsize,
+        get_memory_error: bool,
     }
 
     impl FakeMemoryStore {
         fn with_recall_results(recall_results: Vec<MemoryRecallResult>) -> Self {
             Self {
-                memories: Vec::new(),
                 recall_results,
-                recall_error: None,
-                quality_error: false,
-                quality_ready: false,
-                context_records_error: false,
-                quality_delay: false,
-                raw_error: false,
-                fts_not_ready: false,
-                raw_delay: false,
-                raw_invalid: false,
-                authoritative_error: false,
-                authoritative_missing: false,
-                last_request: Mutex::new(None),
-                last_recall_query: Mutex::new(None),
-                raw_fts_calls: AtomicUsize::new(0),
+                ..Self::default()
             }
         }
 
         fn with_recall_error(message: &str) -> Self {
             Self {
-                memories: Vec::new(),
-                recall_results: Vec::new(),
                 recall_error: Some(message.to_string()),
-                quality_error: false,
-                quality_ready: false,
-                context_records_error: false,
-                quality_delay: false,
-                raw_error: false,
-                fts_not_ready: false,
-                raw_delay: false,
-                raw_invalid: false,
-                authoritative_error: false,
-                authoritative_missing: false,
-                last_request: Mutex::new(None),
-                last_recall_query: Mutex::new(None),
-                raw_fts_calls: AtomicUsize::new(0),
+                ..Self::default()
             }
         }
     }
@@ -3082,11 +3074,34 @@ mod tests {
         }
 
         async fn get_memory(&self, memory_id: &MemoryId) -> Result<Option<MemoryRecord>> {
+            self.get_memory_calls.fetch_add(1, Ordering::SeqCst);
+            if self.get_memory_error {
+                anyhow::bail!("memory lookup failed");
+            }
             Ok(self
                 .memories
                 .iter()
                 .find(|memory| &memory.memory_id == memory_id)
                 .cloned())
+        }
+
+        async fn get_memories_by_ids(&self, memory_ids: &[MemoryId]) -> Result<Vec<MemoryRecord>> {
+            self.get_memories_by_ids_calls
+                .fetch_add(1, Ordering::SeqCst);
+            if self.get_memory_error {
+                anyhow::bail!("batch memory lookup failed");
+            }
+            let mut seen = std::collections::HashSet::new();
+            let mut records = Vec::new();
+            for id in memory_ids {
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                if let Some(record) = self.memories.iter().find(|memory| &memory.memory_id == id) {
+                    records.push(record.clone());
+                }
+            }
+            Ok(records)
         }
 
         async fn load_fts_recall_channel(
@@ -3214,12 +3229,46 @@ mod tests {
             workspace_id: &str,
             session_id: Option<&SessionId>,
         ) -> Result<Vec<MemoryRecord>> {
+            self.list_memories_for_context_calls
+                .fetch_add(1, Ordering::SeqCst);
             *self.last_request.lock().expect("lock poisoned") =
                 Some((workspace_id.to_string(), session_id.cloned()));
             if self.context_records_error {
                 anyhow::bail!("context records unavailable");
             }
             Ok(self.memories.clone())
+        }
+
+        async fn list_user_memories_by_title_prefix(
+            &self,
+            workspace_id: &str,
+            session_id: Option<&SessionId>,
+            title_prefix: &str,
+        ) -> Result<Vec<MemoryRecord>> {
+            self.list_user_memories_by_title_prefix_calls
+                .fetch_add(1, Ordering::SeqCst);
+            *self.last_request.lock().expect("lock poisoned") =
+                Some((workspace_id.to_string(), session_id.cloned()));
+            if self.context_records_error {
+                anyhow::bail!("context records unavailable");
+            }
+            let mut records = self
+                .memories
+                .iter()
+                .filter(|record| {
+                    record.scope == zen_agent_domain::MemoryScope::User
+                        && record.title.starts_with(title_prefix)
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            records.sort_by(|left, right| {
+                right
+                    .updated_at
+                    .cmp(&left.updated_at)
+                    .then_with(|| right.created_at.cmp(&left.created_at))
+                    .then_with(|| right.memory_id.0.cmp(&left.memory_id.0))
+            });
+            Ok(records)
         }
 
         async fn list_memory_quality_recall_events(
@@ -3612,5 +3661,200 @@ mod tests {
             created_at: OffsetDateTime::UNIX_EPOCH,
             updated_at: OffsetDateTime::UNIX_EPOCH,
         }
+    }
+
+    #[tokio::test]
+    async fn m3_t22_tool_rule_projection_uses_single_batch_lookup_and_preserves_order_and_workspace_filter(
+    ) -> Result<()> {
+        let mut memories = Vec::new();
+        let mut accepted_ids = Vec::new();
+        for idx in 0..10 {
+            let record = MemoryRecord::new_workspace(
+                "workspace-1".to_string(),
+                format!("rule-{idx:02}"),
+                format!("Always obey rule {idx}"),
+                OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(idx as i64),
+            );
+            accepted_ids.push(record.memory_id.clone());
+            memories.push(record);
+        }
+        let foreign = MemoryRecord::new_workspace(
+            "workspace-other".to_string(),
+            "foreign-rule".to_string(),
+            "Should be excluded".to_string(),
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        let mut query_ids = accepted_ids.clone();
+        query_ids.push(accepted_ids[2].clone());
+        query_ids.push(foreign.memory_id.clone());
+        memories.push(foreign);
+
+        let store = Arc::new(FakeMemoryStore {
+            memories: memories.clone(),
+            ..FakeMemoryStore::default()
+        });
+        let deposition = Arc::new(FakeMemoryDepositionStore {
+            accepted_tool_rule_ids: query_ids.clone(),
+            ..FakeMemoryDepositionStore::default()
+        });
+        let service = prompt_context_service_with_rollout_and_deposition(
+            store.clone(),
+            deposition.clone(),
+            RecallRolloutPolicy::default(),
+        );
+
+        let projection = service.load_tool_rule_projection("workspace-1").await;
+        assert_eq!(
+            projection.state,
+            zen_agent_domain::MemoryRuntimeState::Ok.as_note_str()
+        );
+        assert_eq!(projection.note, "used_tool_rules");
+        assert_eq!(projection.count, 10);
+        let returned_ids = projection
+            .memories
+            .iter()
+            .map(|m| m.memory_id.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(returned_ids, accepted_ids);
+        assert_eq!(
+            store.get_memories_by_ids_calls.load(Ordering::SeqCst),
+            1,
+            "load_tool_rule_projection must perform a single batch lookup"
+        );
+        assert_eq!(
+            store.get_memory_calls.load(Ordering::SeqCst),
+            0,
+            "load_tool_rule_projection must not perform N+1 get_memory calls"
+        );
+
+        let failing_store = Arc::new(FakeMemoryStore {
+            memories,
+            get_memory_error: true,
+            ..FakeMemoryStore::default()
+        });
+        let failing_service = prompt_context_service_with_rollout_and_deposition(
+            failing_store,
+            deposition,
+            RecallRolloutPolicy::default(),
+        );
+        let degraded = failing_service
+            .load_tool_rule_projection("workspace-1")
+            .await;
+        assert_eq!(
+            degraded.state,
+            zen_agent_domain::MemoryRuntimeState::Degraded.as_note_str()
+        );
+        assert_eq!(degraded.note, "tool_rule_memory_lookup_failed");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn m3_t22_working_memory_partition_pushes_down_prefix_query_and_preserves_dedup_and_budget_skip(
+    ) -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let mut policy = zen_agent_domain::ContextBudgetPolicy::legacy_default();
+        policy.working_memory_enabled = true;
+        policy.working_memory_key_prefix = "wm:".to_string();
+        policy.working_memory_limit = 3;
+        policy.working_memory_char_budget = 140;
+
+        let t0 = OffsetDateTime::UNIX_EPOCH;
+        let noise_ws = MemoryRecord::new_workspace(
+            "workspace-1".to_string(),
+            "wm:noise-workspace".to_string(),
+            "workspace scoped noise".to_string(),
+            t0 + time::Duration::seconds(100),
+        );
+        let noise_user = MemoryRecord::new_user(
+            "other:key".to_string(),
+            "non-prefix user memory".to_string(),
+            t0 + time::Duration::seconds(100),
+        );
+        let dup_old = MemoryRecord::new_user(
+            "wm:plan".to_string(),
+            "old version".to_string(),
+            t0 + time::Duration::seconds(10),
+        );
+        let dup_new = MemoryRecord::new_user(
+            "wm:plan".to_string(),
+            "new version".to_string(),
+            t0 + time::Duration::seconds(20),
+        );
+        let oversized = MemoryRecord::new_user(
+            "wm:huge".to_string(),
+            "x".repeat(200),
+            t0 + time::Duration::seconds(30),
+        );
+        let fitting_later = MemoryRecord::new_user(
+            "wm:note".to_string(),
+            "fits budget".to_string(),
+            t0 + time::Duration::seconds(5),
+        );
+
+        let store = Arc::new(FakeMemoryStore {
+            memories: vec![
+                noise_ws,
+                noise_user,
+                dup_old,
+                dup_new.clone(),
+                oversized,
+                fitting_later.clone(),
+            ],
+            ..FakeMemoryStore::default()
+        });
+        let service = PromptContextService::new_with_policies(
+            PromptContextServiceDeps {
+                memories: store.clone(),
+                memory_deposition: Arc::new(FakeMemoryDepositionStore::default()),
+                evidence: Arc::new(FakeMemoryEvidenceStore::default()),
+                profiles: Arc::new(FakeProfileFactStore::default()),
+                skill_registry: Arc::new(FakeSkillRegistryStore::default()),
+                vector_index: None,
+                hybrid_triage_evidence: None,
+                knowledge: None,
+            },
+            policy,
+            RecallRolloutPolicy::default(),
+        );
+
+        let data = service
+            .load_working_memory_partition("workspace-1", &session_id)
+            .await;
+        assert_eq!(
+            data.state,
+            zen_agent_domain::MemoryRuntimeState::Ok.as_note_str()
+        );
+        assert_eq!(data.note.as_deref(), Some("used"));
+        assert_eq!(data.selected_count, Some(2));
+        assert_eq!(
+            data.memories
+                .iter()
+                .map(|m| (m.memory_id.clone(), m.content.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                (dup_new.memory_id.clone(), "new version"),
+                (fitting_later.memory_id.clone(), "fits budget"),
+            ]
+        );
+        let expected_chars = (dup_new.title.len()
+            + dup_new.content.len()
+            + dup_new.memory_id.0.to_string().len()
+            + fitting_later.title.len()
+            + fitting_later.content.len()
+            + fitting_later.memory_id.0.to_string().len()) as u32;
+        assert_eq!(data.rendered_chars, Some(expected_chars));
+        assert_eq!(
+            store
+                .list_user_memories_by_title_prefix_calls
+                .load(Ordering::SeqCst),
+            1,
+            "load_working_memory_partition must call pushed-down prefix query"
+        );
+        assert_eq!(
+            store.list_memories_for_context_calls.load(Ordering::SeqCst),
+            0,
+            "load_working_memory_partition must not load full list_memories_for_context"
+        );
+        Ok(())
     }
 }

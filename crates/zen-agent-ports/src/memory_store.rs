@@ -53,6 +53,19 @@ pub trait MemoryStorePort: Send + Sync {
     async fn create_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord>;
     async fn update_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord>;
     async fn get_memory(&self, memory_id: &MemoryId) -> Result<Option<MemoryRecord>>;
+    async fn get_memories_by_ids(&self, memory_ids: &[MemoryId]) -> Result<Vec<MemoryRecord>> {
+        let mut seen = std::collections::HashSet::new();
+        let mut records = Vec::new();
+        for id in memory_ids {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            if let Some(record) = self.get_memory(id).await? {
+                records.push(record);
+            }
+        }
+        Ok(records)
+    }
     async fn load_fts_recall_channel(
         &self,
         request: RecallChannelRequest,
@@ -79,6 +92,29 @@ pub trait MemoryStorePort: Send + Sync {
         workspace_id: &str,
         session_id: Option<&SessionId>,
     ) -> Result<Vec<MemoryRecord>>;
+    async fn list_user_memories_by_title_prefix(
+        &self,
+        workspace_id: &str,
+        session_id: Option<&SessionId>,
+        title_prefix: &str,
+    ) -> Result<Vec<MemoryRecord>> {
+        let mut records = self
+            .list_memories_for_context(workspace_id, session_id)
+            .await?
+            .into_iter()
+            .filter(|record| {
+                record.scope == MemoryScope::User && record.title.starts_with(title_prefix)
+            })
+            .collect::<Vec<_>>();
+        records.sort_by(|left, right| {
+            right
+                .updated_at
+                .cmp(&left.updated_at)
+                .then_with(|| right.created_at.cmp(&left.created_at))
+                .then_with(|| right.memory_id.0.cmp(&left.memory_id.0))
+        });
+        Ok(records)
+    }
     async fn list_memory_quality_recall_events(
         &self,
         workspace_id: &str,

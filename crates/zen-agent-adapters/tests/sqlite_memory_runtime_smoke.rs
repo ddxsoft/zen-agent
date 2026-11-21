@@ -2173,3 +2173,117 @@ fn local_vector_query_context() -> zen_agent_domain::MemoryVectorQueryContext {
         provider_boundary_ref: None,
     }
 }
+
+#[tokio::test]
+async fn m3_t22_sqlite_batch_lookup_and_working_memory_pushdown_benchmark() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let url = format!("sqlite://{}", temp.path().join("t22_bench.sqlite").display());
+    let store = SqliteRuntimeStateStore::connect(&url).await?;
+    let session_id = SessionId(Uuid::new_v4());
+    let base = OffsetDateTime::UNIX_EPOCH;
+
+    // Seed 16 tool-rule workspace memories + 980 background workspace/session memories + 4 working-memory USER records (including `_` and `%` literals).
+    let mut rule_ids = Vec::with_capacity(16);
+    for idx in 0..16usize {
+        let record = MemoryRecord::new_workspace(
+            "ws-bench".to_string(),
+            format!("tool_rule_{idx:02}"),
+            format!("Tool rule content {idx}"),
+            base + time::Duration::seconds(idx as i64),
+        );
+        rule_ids.push(record.memory_id.clone());
+        store.create_memory(record).await?;
+    }
+    let wm_match_old = MemoryRecord::new_user(
+        "wm_100%:goal".to_string(),
+        "older".to_string(),
+        base + time::Duration::seconds(10),
+    );
+    let wm_match_new = MemoryRecord::new_user(
+        "wm_100%:goal".to_string(),
+        "newer".to_string(),
+        base + time::Duration::seconds(20),
+    );
+    let wm_wildcard_trap = MemoryRecord::new_user(
+        "wmX100ZZ:trap".to_string(),
+        "must not match literal underscore/percent prefix".to_string(),
+        base + time::Duration::seconds(30),
+    );
+    let wm_ws_same_prefix = MemoryRecord::new_workspace(
+        "ws-bench".to_string(),
+        "wm_100%:workspace_noise".to_string(),
+        "workspace scope must be excluded".to_string(),
+        base + time::Duration::seconds(40),
+    );
+    for r in [&wm_match_old, &wm_match_new, &wm_wildcard_trap, &wm_ws_same_prefix] {
+        store.create_memory(r.clone()).await?;
+    }
+
+    // Bulk insert 980 extra workspace memories directly via SQL for realistic 1k dataset.
+    let pool = sqlx::SqlitePool::connect(&url).await?;
+    let mut tx = pool.begin().await?;
+    let owner = zen_agent_domain::UserId::local_single_user().0.to_string();
+    for i in 0..980usize {
+        let id = Uuid::new_v4().to_string();
+        sqlx::query(
+            "INSERT INTO memories(memory_id,workspace_id,scope,session_id,source_task_id,title,content,created_at,updated_at,owner_id) VALUES(?1,'ws-bench','WORKSPACE',NULL,NULL,?2,?3,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',?4)",
+        )
+        .bind(&id)
+        .bind(format!("filler_{i}"))
+        .bind("x".repeat(256))
+        .bind(&owner)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    pool.close().await;
+
+    // 1. Verify get_memories_by_ids order preservation, deduplication, and batch vs N+1 latency.
+    let mut query_ids = rule_ids.clone();
+    query_ids.reverse();
+    query_ids.push(rule_ids[0].clone()); // duplicate
+    let t_n1 = std::time::Instant::now();
+    let mut n1_out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for id in &query_ids {
+        if seen.insert(id.clone()) {
+            if let Some(m) = store.get_memory(id).await? {
+                n1_out.push(m);
+            }
+        }
+    }
+    let n1_ms = t_n1.elapsed().as_secs_f64() * 1000.0;
+
+    let t_batch = std::time::Instant::now();
+    let batch_out = store.get_memories_by_ids(&query_ids).await?;
+    let batch_ms = t_batch.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(batch_out.len(), 16);
+    assert_eq!(
+        batch_out.iter().map(|m| &m.memory_id).collect::<Vec<_>>(),
+        n1_out.iter().map(|m| &m.memory_id).collect::<Vec<_>>()
+    );
+
+    // 2. Verify list_user_memories_by_title_prefix pushdown vs full list_memories_for_context.
+    let t_full = std::time::Instant::now();
+    let all_context = store
+        .list_memories_for_context("ws-bench", Some(&session_id))
+        .await?;
+    let full_ms = t_full.elapsed().as_secs_f64() * 1000.0;
+
+    let t_push = std::time::Instant::now();
+    let pushed = store
+        .list_user_memories_by_title_prefix("ws-bench", Some(&session_id), "wm_100%:")
+        .await?;
+    let push_ms = t_push.elapsed().as_secs_f64() * 1000.0;
+
+    assert_eq!(all_context.len(), 1000);
+    assert_eq!(pushed.len(), 2);
+    assert_eq!(pushed[0].memory_id, wm_match_new.memory_id);
+    assert_eq!(pushed[1].memory_id, wm_match_old.memory_id);
+
+    eprintln!(
+        "[M3-T2.2 BENCH n=1000] tool_rule_16: n+1(16 queries)={:.3}ms vs batch(1 query)={:.3}ms | working_memory: full_load(1000 rows)={:.3}ms vs pushdown(2 rows)={:.3}ms",
+        n1_ms, batch_ms, full_ms, push_ms
+    );
+    Ok(())
+}
