@@ -1047,4 +1047,54 @@ mod tests {
         assert_eq!(reads.events_by_kind_reads, 0);
         Ok(())
     }
+
+    #[tokio::test]
+    async fn session_domain_eliminates_pure_read_pass_throughs_and_rejects_unknown_session(
+    ) -> Result<()> {
+        let app = crate::RuntimeTestBuilder::sqlite().build_app().await?;
+        let missing = Uuid::new_v4().to_string();
+        assert!(app.session().get_session(missing.clone()).await?.is_none());
+        assert!(app.session().get_session_transcript(missing).await.is_err());
+        assert!(app.session().list_sessions(10, None).await?.items.is_empty());
+
+        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let accessors = std::fs::read_to_string(
+            manifest_dir.join("src/app/composition/accessors_and_sessions.rs"),
+        )
+        .expect("read accessors_and_sessions.rs");
+        for removed in [
+            "async fn create_session_record(",
+            "async fn get_session_record(",
+            "async fn get_session(",
+        ] {
+            assert!(
+                !accessors.contains(removed),
+                "session pure pass-through must be removed from composition layer: {removed}"
+            );
+        }
+
+        let delegates = std::fs::read_to_string(
+            manifest_dir.join("src/app/runtime_architecture_session_delegates.rs"),
+        )
+        .expect("read runtime_architecture_session_delegates.rs");
+        let coordinator =
+            std::fs::read_to_string(manifest_dir.join("src/app/coordinator.rs"))
+                .expect("read coordinator.rs");
+        for removed in [
+            "async fn get_session_transcript(",
+            "async fn list_sessions(",
+            "async fn list_runtime_events_after(",
+            "async fn list_runtime_events_after_bounded(",
+        ] {
+            assert!(
+                !delegates.contains(removed),
+                "session read pass-through must be removed from session delegates: {removed}"
+            );
+            assert!(
+                !coordinator.contains(removed),
+                "session read pass-through must be removed from coordinator: {removed}"
+            );
+        }
+        Ok(())
+    }
 }

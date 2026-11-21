@@ -2230,8 +2230,12 @@ fn session_runtime_prepare_submit_session_uses_runtime_architecture() {
         .expect("prepare submit session body");
 
     assert!(
-        body.contains("get_session_record") && body.contains("&session_id"),
-        "RuntimeArchitecture prepare_submit_session should load sessions through its session service facade"
+        body.contains("self.session_service().get_record(&session_id)"),
+        "RuntimeArchitecture prepare_submit_session should load sessions directly through SessionService"
+    );
+    assert!(
+        !app_source("app/composition.rs").contains("async fn get_session_record("),
+        "RuntimeArchitecture must not retain pass-through get_session_record wrapper"
     );
     assert!(
         !body.contains("session_store"),

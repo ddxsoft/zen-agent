@@ -297,6 +297,7 @@ impl RuntimeArchitecture {
                     .insert_tool_output_projection(projection)
                     .await?;
                 let source_goal_id = self
+                    .stewardship_service()
                     .active_goal_for_session(&session.session_id)
                     .await?
                     .map(|goal| goal.goal_id.0.to_string());
@@ -352,6 +353,7 @@ impl RuntimeArchitecture {
                     .insert_tool_output_projection(projection)
                     .await?;
                 let source_goal_id = self
+                    .stewardship_service()
                     .active_goal_for_session(&session.session_id)
                     .await?
                     .map(|goal| goal.goal_id.0.to_string());
@@ -846,14 +848,19 @@ impl RuntimeArchitecture {
                     recorded_at,
                 })
                 .await?;
-            if let Some(goal) = self.active_goal_for_session(&session.session_id).await? {
+            if let Some(goal) = self
+                .stewardship_service()
+                .active_goal_for_session(&session.session_id)
+                .await?
+            {
                 let source_id = channel_evidence
                     .source_ingress_event_id
                     .as_deref()
                     .map(Uuid::parse_str)
                     .transpose()?
                     .unwrap_or(planned_task.task_id.0);
-                self.record_goal_memory_link(
+                self.stewardship_service()
+                    .record_goal_memory_link(
                     goal.goal_id,
                     GoalMemoryLinkKind::ChannelEvidence,
                     source_id.to_string(),

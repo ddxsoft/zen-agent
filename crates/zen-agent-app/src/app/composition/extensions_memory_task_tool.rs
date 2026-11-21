@@ -311,38 +311,6 @@ impl RuntimeArchitecture {
         self.services.extensions.read_mcp_resource(request).await
     }
 
-    pub(crate) async fn active_goal_for_session(
-        &self,
-        session_id: &SessionId,
-    ) -> anyhow::Result<Option<StewardshipGoal>> {
-        self.services
-            .stewardship
-            .active_goal_for_session(session_id)
-            .await
-    }
-
-    pub(crate) async fn record_goal_memory_link(
-        &self,
-        goal_id: StewardshipGoalId,
-        kind: GoalMemoryLinkKind,
-        source_id: String,
-        source_description: String,
-        dedupe_key: String,
-        confidence: u8,
-    ) -> anyhow::Result<GoalMemoryLinkSnapshot> {
-        self.services
-            .stewardship
-            .record_goal_memory_link(
-                goal_id,
-                kind,
-                source_id,
-                source_description,
-                dedupe_key,
-                confidence,
-            )
-            .await
-    }
-
     pub(crate) async fn inspect_task(
         &self,
         task_id: String,

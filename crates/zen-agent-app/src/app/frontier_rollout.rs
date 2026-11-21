@@ -118,7 +118,8 @@ impl RuntimeArchitecture {
         let token_owner = if let Some(invocation) =
             snapshot.session_prompt_context.frontier_invocation.as_ref()
         {
-            self.get_session_record(&invocation.session_id)
+            self.session_service()
+                .get_record(&invocation.session_id)
                 .await?
                 .map(|s| s.owner_id)
         } else {

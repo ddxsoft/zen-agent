@@ -16,7 +16,9 @@ impl StewardshipRuntimeBoundary for RuntimeArchitecture {
         &self,
         request: crate::stewardship::api::CreateStewardshipGoalRequest,
     ) -> anyhow::Result<StewardshipGoalSnapshot> {
-        RuntimeArchitecture::create_stewardship_goal(self, request).await
+        self.stewardship_service()
+            .create_stewardship_goal(request)
+            .await
     }
 
     async fn list_stewardship_goals(
@@ -24,14 +26,18 @@ impl StewardshipRuntimeBoundary for RuntimeArchitecture {
         state: Option<String>,
         limit: usize,
     ) -> anyhow::Result<Vec<StewardshipGoalSnapshot>> {
-        RuntimeArchitecture::list_stewardship_goals(self, state, limit).await
+        self.stewardship_service()
+            .list_stewardship_goals(state, limit)
+            .await
     }
 
     async fn get_stewardship_goal(
         &self,
         goal_id: &str,
     ) -> anyhow::Result<Option<StewardshipGoalSnapshot>> {
-        RuntimeArchitecture::get_stewardship_goal(self, goal_id).await
+        self.stewardship_service()
+            .get_stewardship_goal(goal_id)
+            .await
     }
 
     async fn close_stewardship_goal(
@@ -39,21 +45,25 @@ impl StewardshipRuntimeBoundary for RuntimeArchitecture {
         goal_id: &str,
         close_reason: String,
     ) -> anyhow::Result<Option<StewardshipGoalSnapshot>> {
-        RuntimeArchitecture::close_stewardship_goal(self, goal_id, close_reason).await
+        self.stewardship_service()
+            .close_stewardship_goal(goal_id, close_reason)
+            .await
     }
 
     async fn create_follow_up(
         &self,
         request: crate::stewardship::api::CreateFollowUpRequest,
     ) -> anyhow::Result<FollowUpTaskSnapshot> {
-        RuntimeArchitecture::create_follow_up(self, request).await
+        self.stewardship_service().create_follow_up(request).await
     }
 
     async fn create_schedule_intent(
         &self,
         request: crate::stewardship::api::CreateScheduleIntentRequest,
     ) -> anyhow::Result<ScheduleIntentSnapshot> {
-        RuntimeArchitecture::create_schedule_intent(self, request).await
+        self.stewardship_service()
+            .create_schedule_intent(request)
+            .await
     }
 
     async fn list_schedule_intents(
@@ -62,28 +72,34 @@ impl StewardshipRuntimeBoundary for RuntimeArchitecture {
         state: Option<String>,
         limit: usize,
     ) -> anyhow::Result<Vec<ScheduleIntentSnapshot>> {
-        RuntimeArchitecture::list_schedule_intents(self, workspace_id, state, limit).await
+        self.stewardship_service()
+            .list_schedule_intents(workspace_id, state, limit)
+            .await
     }
 
     async fn get_schedule_intent(
         &self,
         schedule_intent_id: &str,
     ) -> anyhow::Result<Option<ScheduleIntentSnapshot>> {
-        RuntimeArchitecture::get_schedule_intent(self, schedule_intent_id).await
+        self.stewardship_service()
+            .get_schedule_intent(schedule_intent_id)
+            .await
     }
 
     async fn preview_schedule(
         &self,
         request: crate::stewardship::api::PreviewScheduleRequest,
     ) -> anyhow::Result<Option<ScheduleRunPreviewSnapshot>> {
-        RuntimeArchitecture::preview_schedule(self, request).await
+        self.stewardship_service().preview_schedule(request).await
     }
 
     async fn list_upcoming_schedules(
         &self,
         request: crate::stewardship::api::ListUpcomingSchedulesRequest,
     ) -> anyhow::Result<Vec<ScheduleRunPreviewSnapshot>> {
-        RuntimeArchitecture::list_upcoming_schedules(self, request).await
+        self.stewardship_service()
+            .list_upcoming_schedules(request)
+            .await
     }
 
     async fn cancel_schedule_intent(
@@ -91,7 +107,9 @@ impl StewardshipRuntimeBoundary for RuntimeArchitecture {
         schedule_intent_id: &str,
         reason: String,
     ) -> anyhow::Result<Option<ScheduleIntentSnapshot>> {
-        RuntimeArchitecture::cancel_schedule_intent(self, schedule_intent_id, reason).await
+        self.stewardship_service()
+            .cancel_schedule_intent(schedule_intent_id, reason)
+            .await
     }
 
     async fn approve_schedule_intent(
@@ -99,21 +117,27 @@ impl StewardshipRuntimeBoundary for RuntimeArchitecture {
         schedule_intent_id: &str,
         review_note: String,
     ) -> anyhow::Result<Option<ScheduleIntentSnapshot>> {
-        RuntimeArchitecture::approve_schedule_intent(self, schedule_intent_id, review_note).await
+        self.stewardship_service()
+            .approve_schedule_intent(schedule_intent_id, review_note)
+            .await
     }
 
     async fn reject_schedule_intent(
         &self,
         request: crate::stewardship::api::RejectScheduleIntentRequest,
     ) -> anyhow::Result<Option<ScheduleIntentSnapshot>> {
-        RuntimeArchitecture::reject_schedule_intent(self, request).await
+        self.stewardship_service()
+            .reject_schedule_intent(request)
+            .await
     }
 
     async fn activate_schedule_intent(
         &self,
         request: crate::stewardship::api::ActivateScheduleIntentRequest,
     ) -> anyhow::Result<crate::stewardship::api::ActivateScheduleIntentResult> {
-        RuntimeArchitecture::activate_schedule_intent(self, request).await
+        self.stewardship_service()
+            .activate_schedule_intent(request)
+            .await
     }
 
     async fn list_follow_ups_for_goal(
@@ -121,14 +145,18 @@ impl StewardshipRuntimeBoundary for RuntimeArchitecture {
         goal_id: &str,
         limit: usize,
     ) -> anyhow::Result<Vec<FollowUpTaskSnapshot>> {
-        RuntimeArchitecture::list_follow_ups_for_goal(self, goal_id, limit).await
+        self.stewardship_service()
+            .list_follow_ups_for_goal(goal_id, limit)
+            .await
     }
 
     async fn get_follow_up(
         &self,
         follow_up_task_id: &str,
     ) -> anyhow::Result<Option<FollowUpTaskSnapshot>> {
-        RuntimeArchitecture::get_follow_up(self, follow_up_task_id).await
+        self.stewardship_service()
+            .get_follow_up(follow_up_task_id)
+            .await
     }
 
     async fn cancel_follow_up(
@@ -136,20 +164,25 @@ impl StewardshipRuntimeBoundary for RuntimeArchitecture {
         follow_up_task_id: &str,
         reason: String,
     ) -> anyhow::Result<Option<FollowUpTaskSnapshot>> {
-        RuntimeArchitecture::cancel_follow_up(self, follow_up_task_id, reason)
+        self.stewardship_service()
+            .cancel_follow_up(follow_up_task_id, reason)
             .await
             .map(Some)
     }
 
     async fn explain_follow_up(&self, follow_up_task_id: &str) -> anyhow::Result<String> {
-        RuntimeArchitecture::explain_follow_up(self, follow_up_task_id).await
+        self.stewardship_service()
+            .explain_follow_up(follow_up_task_id)
+            .await
     }
 
     async fn create_watch_trigger(
         &self,
         request: crate::stewardship::api::CreateWatchTriggerRequest,
     ) -> anyhow::Result<WatchTriggerSnapshot> {
-        RuntimeArchitecture::create_watch_trigger(self, request).await
+        self.stewardship_service()
+            .create_watch_trigger(request)
+            .await
     }
 
     async fn list_watch_triggers_for_goal(
@@ -157,35 +190,45 @@ impl StewardshipRuntimeBoundary for RuntimeArchitecture {
         goal_id: &str,
         limit: usize,
     ) -> anyhow::Result<Vec<WatchTriggerSnapshot>> {
-        RuntimeArchitecture::list_watch_triggers_for_goal(self, goal_id, limit).await
+        self.stewardship_service()
+            .list_watch_triggers_for_goal(goal_id, limit)
+            .await
     }
 
     async fn get_watch_trigger(
         &self,
         watch_trigger_id: &str,
     ) -> anyhow::Result<Option<WatchTriggerSnapshot>> {
-        RuntimeArchitecture::get_watch_trigger(self, watch_trigger_id).await
+        self.stewardship_service()
+            .get_watch_trigger(watch_trigger_id)
+            .await
     }
 
     async fn pause_recurring_trigger(
         &self,
         request: crate::stewardship::api::PauseRecurringTriggerRequest,
     ) -> anyhow::Result<Option<WatchTriggerSnapshot>> {
-        RuntimeArchitecture::pause_recurring_trigger(self, request).await
+        self.stewardship_service()
+            .pause_recurring_trigger(request)
+            .await
     }
 
     async fn resume_recurring_trigger(
         &self,
         request: crate::stewardship::api::ResumeRecurringTriggerRequest,
     ) -> anyhow::Result<Option<WatchTriggerSnapshot>> {
-        RuntimeArchitecture::resume_recurring_trigger(self, request).await
+        self.stewardship_service()
+            .resume_recurring_trigger(request)
+            .await
     }
 
     async fn cancel_recurring_trigger(
         &self,
         request: crate::stewardship::api::CancelRecurringTriggerRequest,
     ) -> anyhow::Result<Option<WatchTriggerSnapshot>> {
-        RuntimeArchitecture::cancel_recurring_trigger(self, request).await
+        self.stewardship_service()
+            .cancel_recurring_trigger(request)
+            .await
     }
 
     async fn evaluate_follow_up_triggers(
@@ -209,12 +252,9 @@ impl StewardshipRuntimeBoundary for RuntimeArchitecture {
         goal_id: &str,
         limit: usize,
     ) -> anyhow::Result<Vec<crate::stewardship::snapshot::ScheduledAutomationRunSnapshot>> {
-        RuntimeArchitecture::list_scheduled_automation_runs_for_goal(
-            self,
-            goal_id.to_owned(),
-            limit,
-        )
-        .await
+        self.stewardship_service()
+            .list_scheduled_automation_runs_for_goal(goal_id, limit)
+            .await
     }
 
     async fn manual_resume_follow_up(
@@ -237,7 +277,9 @@ impl StewardshipRuntimeBoundary for RuntimeArchitecture {
         &self,
         limit: usize,
     ) -> anyhow::Result<Vec<FollowUpTaskSnapshot>> {
-        RuntimeArchitecture::list_ready_follow_ups(self, limit).await
+        self.stewardship_service()
+            .list_ready_follow_ups(limit)
+            .await
     }
 
     async fn link_task_to_goal_memory(
@@ -299,6 +341,8 @@ impl StewardshipRuntimeBoundary for RuntimeArchitecture {
         goal_id: &str,
         limit: usize,
     ) -> anyhow::Result<Vec<GoalMemoryLinkSnapshot>> {
-        RuntimeArchitecture::list_goal_memory_links(self, goal_id, limit).await
+        self.stewardship_service()
+            .list_goal_memory_links(goal_id, limit)
+            .await
     }
 }

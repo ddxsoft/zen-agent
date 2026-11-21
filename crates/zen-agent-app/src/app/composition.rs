@@ -41,13 +41,7 @@ use crate::{
             turn::{TurnService, TurnServiceDeps},
         },
     },
-    autonomy::{
-        api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
-        snapshot::{
-            AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
-            DelegationScopeSnapshot,
-        },
-    },
+    autonomy::api::AutonomyDecisionRequest,
     channel::snapshot::{
         ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
         ChannelDeliveryWorkerStatusSnapshot, ChannelIdentityBindingSnapshot,
@@ -64,10 +58,7 @@ use crate::{
     session::{
         api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},
         session_skill_state::SessionSkillStateService,
-        snapshot::{
-            RuntimeEventDeltaSnapshot, SessionListSnapshot, SessionRuntimeSnapshot,
-            SessionTranscriptSnapshot,
-        },
+        snapshot::SessionRuntimeSnapshot,
         workflow::{
             calibration::{
                 observe_prepared_calibration, prepare_calibration_usage,
@@ -90,10 +81,7 @@ use crate::{
             },
         },
     },
-    stewardship::snapshot::{
-        FollowUpTaskSnapshot, GoalMemoryLinkSnapshot, ScheduleIntentSnapshot,
-        ScheduleRunPreviewSnapshot, StewardshipGoalSnapshot, WatchTriggerSnapshot,
-    },
+    stewardship::snapshot::FollowUpTaskSnapshot,
     stewardship::workflow::schedules::build_scheduled_automation_run,
     task::diagnostics::build_task_diagnostics_snapshot,
     task::snapshot::{TaskDiagnosticsSnapshot, ToolDiagnosticsSnapshot},

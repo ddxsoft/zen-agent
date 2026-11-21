@@ -1064,7 +1064,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         self.turn_cancellations
             .ensure_session_available(&session_id)?;
         let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        let Some(session) = self.get_session_record(&session_id).await? else {
+        let Some(session) = self.session_service().get_record(&session_id).await? else {
             return Err(anyhow!("session not found"));
         };
         if session.lifecycle_state == SessionLifecycleState::Interrupted {

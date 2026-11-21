@@ -37,7 +37,7 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
         &self,
         session_id: String,
     ) -> anyhow::Result<Option<SessionRuntimeSnapshot>> {
-        RuntimeArchitecture::get_session(self, session_id).await
+        self.session_service().get_session(session_id).await
     }
 
     async fn submit_prompt(
@@ -210,7 +210,9 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
         &self,
         session_id: String,
     ) -> anyhow::Result<SessionTranscriptSnapshot> {
-        RuntimeArchitecture::get_session_transcript(self, session_id).await
+        self.session_service()
+            .get_session_transcript(session_id)
+            .await
     }
 
     async fn list_sessions(
@@ -218,7 +220,9 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
         limit: usize,
         status_filter: Option<String>,
     ) -> anyhow::Result<SessionListSnapshot> {
-        RuntimeArchitecture::list_sessions(self, limit, status_filter).await
+        self.session_service()
+            .list_sessions(limit, status_filter)
+            .await
     }
 
     async fn list_runtime_events_after(
@@ -226,7 +230,9 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
         session_id: String,
         after_sequence_no: i64,
     ) -> anyhow::Result<Vec<RuntimeEventDeltaSnapshot>> {
-        RuntimeArchitecture::list_runtime_events_after(self, session_id, after_sequence_no).await
+        self.session_service()
+            .list_runtime_events_after(session_id, after_sequence_no)
+            .await
     }
 
     async fn list_runtime_events_after_bounded(
@@ -235,13 +241,9 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
         after_sequence_no: i64,
         limit: usize,
     ) -> anyhow::Result<Vec<RuntimeEventDeltaSnapshot>> {
-        RuntimeArchitecture::list_runtime_events_after_bounded(
-            self,
-            session_id,
-            after_sequence_no,
-            limit,
-        )
-        .await
+        self.session_service()
+            .list_runtime_events_after_bounded(session_id, after_sequence_no, limit)
+            .await
     }
 
     async fn get_session_budget_usage(

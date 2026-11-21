@@ -132,40 +132,4 @@ impl RuntimeArchitecture {
             .submit_prompt_with_skills(executor, session_id, prompt_text, skill_names)
             .await
     }
-
-    pub(crate) async fn get_session_transcript(
-        &self,
-        session_id: String,
-    ) -> anyhow::Result<SessionTranscriptSnapshot> {
-        self.coordinator.get_session_transcript(session_id).await
-    }
-
-    pub(crate) async fn list_sessions(
-        &self,
-        limit: usize,
-        status_filter: Option<String>,
-    ) -> anyhow::Result<SessionListSnapshot> {
-        self.coordinator.list_sessions(limit, status_filter).await
-    }
-
-    pub(crate) async fn list_runtime_events_after(
-        &self,
-        session_id: String,
-        after_sequence_no: i64,
-    ) -> anyhow::Result<Vec<RuntimeEventDeltaSnapshot>> {
-        self.coordinator
-            .list_runtime_events_after(session_id, after_sequence_no)
-            .await
-    }
-
-    pub(crate) async fn list_runtime_events_after_bounded(
-        &self,
-        session_id: String,
-        after_sequence_no: i64,
-        limit: usize,
-    ) -> anyhow::Result<Vec<RuntimeEventDeltaSnapshot>> {
-        self.coordinator
-            .list_runtime_events_after_bounded(session_id, after_sequence_no, limit)
-            .await
-    }
 }

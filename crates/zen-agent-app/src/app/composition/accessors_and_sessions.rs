@@ -233,10 +233,6 @@ impl RuntimeArchitecture {
         self.coordinator.start_session_with_input(input).await
     }
 
-    pub(crate) async fn create_session_record(&self) -> anyhow::Result<SessionRecord> {
-        self.services.session.create_record().await
-    }
-
     pub(crate) async fn submit_prompt_and_capture_messages<F, M>(
         &self,
         submit: F,
@@ -271,20 +267,6 @@ impl RuntimeArchitecture {
         M: crate::memory::workflow::retrieval::CapturedMessagesPort + ?Sized,
     {
         self.services.session.captured_requests_for_test(chat_model)
-    }
-
-    pub(crate) async fn get_session_record(
-        &self,
-        session_id: &SessionId,
-    ) -> anyhow::Result<Option<SessionRecord>> {
-        self.services.session.get_record(session_id).await
-    }
-
-    pub(crate) async fn get_session(
-        &self,
-        session_id: String,
-    ) -> anyhow::Result<Option<SessionRuntimeSnapshot>> {
-        self.services.session.get_session(session_id).await
     }
 
     pub(crate) fn snapshot(&self) -> RuntimeArchitectureSnapshot {

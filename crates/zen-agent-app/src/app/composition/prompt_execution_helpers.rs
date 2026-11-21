@@ -71,11 +71,14 @@ impl RuntimeArchitecture {
                 .await?;
             if selected && attachment.source == "lifecycle" {
                 if let (Some(goal), Some(skill_version_id)) = (
-                    self.active_goal_for_session(&session.session_id).await?,
+                    self.stewardship_service()
+                        .active_goal_for_session(&session.session_id)
+                        .await?,
                     attachment.skill_version_id.as_ref(),
                 ) {
                     let skill_version_uuid = Uuid::parse_str(skill_version_id)?;
-                    self.record_goal_memory_link(
+                    self.stewardship_service()
+                        .record_goal_memory_link(
                         goal.goal_id,
                         GoalMemoryLinkKind::SkillVersion,
                         skill_version_uuid.to_string(),
@@ -138,6 +141,7 @@ impl RuntimeArchitecture {
         self.apply_optional_llm_compaction_to_prompt_context(session, &mut prompt_context)
             .await?;
         let active_goal_id = self
+            .stewardship_service()
             .active_goal_for_session(&session.session_id)
             .await?
             .map(|goal| goal.goal_id.0.to_string());
@@ -663,7 +667,7 @@ impl RuntimeArchitecture {
         task_id: &TaskId,
         trace: &PromptAssemblyTrace,
     ) -> anyhow::Result<()> {
-        let Some(session) = self.get_session_record(session_id).await? else {
+        let Some(session) = self.session_service().get_record(session_id).await? else {
             return Ok(());
         };
         let (resolved_policy, policy_digest) = self

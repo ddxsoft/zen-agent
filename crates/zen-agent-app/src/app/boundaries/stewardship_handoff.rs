@@ -73,7 +73,7 @@ impl DraftFollowUpResumeExecutionPort for RuntimeArchitecture {
         &self,
         request: AutonomyDecisionRequest,
     ) -> anyhow::Result<AutonomyDecisionSnapshot> {
-        self.decide_autonomy(request).await
+        self.autonomy_service().decide_autonomy(request).await
     }
 
     async fn execute_draft_resume_prepared_submit(

@@ -9,10 +9,7 @@ use crate::session::{
         AdmitSubmitPromptProbe, InterruptSessionResult, ResumeSessionResult, StartSessionInput,
         SubmitPromptDispatchMode, SubmitPromptInput, SubmitPromptResult,
     },
-    snapshot::{
-        RuntimeEventDeltaSnapshot, SessionListSnapshot, SessionRuntimeSnapshot,
-        SessionTranscriptSnapshot,
-    },
+    snapshot::SessionRuntimeSnapshot,
 };
 
 #[derive(Clone)]
@@ -183,50 +180,6 @@ impl RuntimeCoordinator {
         self.services
             .stewardship
             .fire_task_outcome_watch_triggers(task_id, task_state, now)
-            .await
-    }
-
-    pub(crate) async fn get_session_transcript(
-        &self,
-        session_id: String,
-    ) -> Result<SessionTranscriptSnapshot> {
-        self.services
-            .session
-            .get_session_transcript(session_id)
-            .await
-    }
-
-    pub(crate) async fn list_sessions(
-        &self,
-        limit: usize,
-        status_filter: Option<String>,
-    ) -> Result<SessionListSnapshot> {
-        self.services
-            .session
-            .list_sessions(limit, status_filter)
-            .await
-    }
-
-    pub(crate) async fn list_runtime_events_after(
-        &self,
-        session_id: String,
-        after_sequence_no: i64,
-    ) -> Result<Vec<RuntimeEventDeltaSnapshot>> {
-        self.services
-            .session
-            .list_runtime_events_after(session_id, after_sequence_no)
-            .await
-    }
-
-    pub(crate) async fn list_runtime_events_after_bounded(
-        &self,
-        session_id: String,
-        after_sequence_no: i64,
-        limit: usize,
-    ) -> Result<Vec<RuntimeEventDeltaSnapshot>> {
-        self.services
-            .session
-            .list_runtime_events_after_bounded(session_id, after_sequence_no, limit)
             .await
     }
 }
