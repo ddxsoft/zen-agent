@@ -133,7 +133,10 @@ pub use autonomy::{
     AutonomyDecision, AutonomyDecisionKind, AutonomyLevel, DelegationScope, DelegationScopeId,
     DelegationScopeState,
 };
-pub use background_job::{BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord};
+pub use background_job::{
+    BackgroundJobExecutionClass, BackgroundJobExecutionIdentity, BackgroundJobId,
+    BackgroundJobLifecycleState, BackgroundJobRecord,
+};
 pub use brokered_output::{
     BrokeredOutputApplyPlan, BrokeredOutputApplyPlanInput, BrokeredOutputCandidateEvidence,
     BrokeredOutputMutation, BrokeredOutputPreview, BrokeredOutputPreviewEntry,

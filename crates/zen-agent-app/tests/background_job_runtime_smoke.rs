@@ -719,3 +719,230 @@ async fn background_job_rescore_payload_references_chunk_ids_not_raw_transcript(
     assert!(!rescore_job.payload_json.contains("hello world"));
     Ok(())
 }
+
+#[tokio::test]
+async fn archivist_and_threshold_sidecar_jobs_authorize_without_hijacking_session_task_or_transcript(
+) -> Result<()> {
+    let database_url = format!(
+        "sqlite://{}/zen-agent-sidecar-isolation-{}.sqlite3",
+        std::env::temp_dir().to_string_lossy().replace('\\', "/"),
+        uuid::Uuid::new_v4()
+    );
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&database_url)
+        .with_memory_deposition_policy(threshold_policy_with_counts(1, 0, 0))
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "Decision: keep sidecar jobs isolated from user transcript".to_owned(),
+        )
+        .await?;
+
+    let transcript_before = service
+        .session()
+        .get_session_transcript(started.session_id.clone())
+        .await?;
+    let events_before = service
+        .session()
+        .list_runtime_events_after(started.session_id.clone(), 0)
+        .await?;
+    let assistant_completed_before = events_before
+        .iter()
+        .filter(|event| event.event_kind == "AssistantTurnCompleted")
+        .count();
+    let task_state_changed_before = events_before
+        .iter()
+        .filter(|event| event.event_kind == "TaskStateChanged")
+        .count();
+
+    // Tick 1: threshold_check runs and enqueues archivist.
+    let check_tick = service
+        .task()
+        .run_due_background_jobs_once(OffsetDateTime::now_utc())
+        .await?;
+    assert_eq!(check_tick.executed_job_count, 1);
+    assert_eq!(check_tick.failed_job_count, 0);
+
+    // Tick 2: archivist runs.
+    let archivist_tick = service
+        .task()
+        .run_due_background_jobs_once(OffsetDateTime::now_utc())
+        .await?;
+    assert_eq!(archivist_tick.executed_job_count, 1);
+    assert_eq!(archivist_tick.failed_job_count, 0);
+
+    let transcript_after = service
+        .session()
+        .get_session_transcript(started.session_id.clone())
+        .await?;
+    assert_eq!(
+        transcript_after.items.len(),
+        transcript_before.items.len(),
+        "sidecar memory_deposition jobs must not inject fake items into user transcript"
+    );
+    assert!(
+        transcript_after
+            .items
+            .iter()
+            .all(|item| !item.text.is_empty()),
+        "sidecar jobs must not inject empty AssistantTurnCompleted items"
+    );
+
+    let events_after = service
+        .session()
+        .list_runtime_events_after(started.session_id.clone(), 0)
+        .await?;
+    let assistant_completed_after = events_after
+        .iter()
+        .filter(|event| event.event_kind == "AssistantTurnCompleted")
+        .count();
+    let task_state_changed_after = events_after
+        .iter()
+        .filter(|event| event.event_kind == "TaskStateChanged")
+        .count();
+    assert_eq!(
+        assistant_completed_after, assistant_completed_before,
+        "sidecar jobs must not emit fake AssistantTurnCompleted events"
+    );
+    assert_eq!(
+        task_state_changed_after, task_state_changed_before,
+        "sidecar jobs must not drive TaskRecord lifecycle transitions"
+    );
+    assert!(
+        events_after
+            .iter()
+            .filter(|event| event.event_kind == "BackgroundJobStarted")
+            .count()
+            >= 2
+    );
+    assert!(
+        events_after
+            .iter()
+            .filter(|event| event.event_kind == "BackgroundJobCompleted")
+            .count()
+            >= 2
+    );
+
+    // Now create a live WAITING_APPROVAL task and attach both an authorized and a
+    // forged-workspace sidecar archivist job to it. Neither may hijack or fail it.
+    let waiting = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:legacy.echo hello world".to_owned(),
+        )
+        .await?;
+    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
+    let approval_id = waiting
+        .approval_request_id
+        .clone()
+        .expect("pending approval");
+
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+    use zen_agent_domain::{
+        BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, SessionId, TaskId,
+    };
+    use zen_agent_ports::BackgroundJobStorePort;
+    let now = OffsetDateTime::now_utc();
+    let authorized_job_id = BackgroundJobId(uuid::Uuid::new_v4());
+    store
+        .create_background_job(BackgroundJobRecord {
+            background_job_id: authorized_job_id.clone(),
+            task_id: TaskId(uuid::Uuid::parse_str(&waiting.task_id)?),
+            session_id: SessionId(uuid::Uuid::parse_str(&started.session_id)?),
+            job_type: "memory_deposition.archivist".to_owned(),
+            payload_json: serde_json::json!({
+                "schema_version": "v0.8.5-m3-threshold-archivist-v1",
+                "workspace_id": started.workspace_id,
+                "session_id": started.session_id,
+                "trigger": "background",
+            })
+            .to_string(),
+            due_at: now,
+            lifecycle_state: BackgroundJobLifecycleState::Pending,
+            output_json: None,
+            last_error: None,
+            created_at: now,
+            updated_at: now,
+            started_at: None,
+            finished_at: None,
+        })
+        .await?;
+    let forged_job_id = BackgroundJobId(uuid::Uuid::new_v4());
+    store
+        .create_background_job(BackgroundJobRecord {
+            background_job_id: forged_job_id.clone(),
+            task_id: TaskId(uuid::Uuid::parse_str(&waiting.task_id)?),
+            session_id: SessionId(uuid::Uuid::parse_str(&started.session_id)?),
+            job_type: "memory_deposition.archivist".to_owned(),
+            payload_json: serde_json::json!({
+                "schema_version": "v0.8.5-m3-threshold-archivist-v1",
+                "workspace_id": "forged-workspace",
+                "session_id": started.session_id,
+                "trigger": "background",
+            })
+            .to_string(),
+            due_at: now,
+            lifecycle_state: BackgroundJobLifecycleState::Pending,
+            output_json: None,
+            last_error: None,
+            created_at: now,
+            updated_at: now,
+            started_at: None,
+            finished_at: None,
+        })
+        .await?;
+
+    let sidecar_tick = service.task().run_due_background_jobs_once(now).await?;
+    assert_eq!(sidecar_tick.executed_job_count, 2);
+    assert_eq!(sidecar_tick.failed_job_count, 1);
+
+    let authorized_job = store
+        .get_background_job(&authorized_job_id)
+        .await?
+        .expect("authorized job");
+    assert_eq!(
+        authorized_job.lifecycle_state,
+        BackgroundJobLifecycleState::Succeeded
+    );
+    let forged_job = store
+        .get_background_job(&forged_job_id)
+        .await?
+        .expect("forged job");
+    assert_eq!(
+        forged_job.lifecycle_state,
+        BackgroundJobLifecycleState::Failed
+    );
+    assert!(forged_job
+        .last_error
+        .as_deref()
+        .unwrap_or("")
+        .contains("team.execution.denied"));
+
+    let task = service
+        .task()
+        .get_task(waiting.task_id.clone())
+        .await?
+        .expect("waiting task");
+    assert_eq!(
+        task.lifecycle_state, "WAITING_APPROVAL",
+        "authorized or denied sidecar jobs must not hijack or fail a WAITING_APPROVAL task"
+    );
+    let approval = service
+        .task()
+        .get_approval_request(approval_id.clone())
+        .await?
+        .expect("approval");
+    assert_eq!(approval.approval_state, "PENDING");
+
+    let approved = service
+        .task()
+        .respond_approval(approval_id, "approve".to_owned(), "ok".to_owned())
+        .await?;
+    assert_ne!(approved.task_lifecycle_state, "WAITING_APPROVAL");
+    Ok(())
+}

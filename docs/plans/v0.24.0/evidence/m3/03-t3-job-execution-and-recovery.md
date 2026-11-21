@@ -53,9 +53,25 @@
 
 ---
 
-## 2. M3-T3.2：后台旁路作业伪 `TaskRecord` 生命周期解绑（待执行）
+## 2. M3-T3.2：后台旁路作业伪 `TaskRecord` 生命周期解绑与显式授权上下文
 
-（将在 `M3-T3.2` 完成后补齐。）
+### 2.1 根因与契约实现
+
+- **暴露的真实缺陷（RED）**：
+  1. `crates/zen-agent-app/src/app/services/task/background_jobs.rs` 此前仅排除 `memory_evidence.*`，未将 `memory_deposition.threshold_check` 与 `memory_deposition.archivist` 纳入 sidecar 路径；导致每次阈值检查/归档执行都会驱动 `TaskRecord`（`PLANNED -> EXECUTING -> COMPLETED`）并向用户会话 transcript 注入伪 `AssistantTurnCompleted`（空字符串）事件；失败路径（`persist_claim_failure`）若关联了 `WAITING_APPROVAL` 用户任务还会把用户任务误转 `FAILED`。
+  2. 新增测试 `archivist_and_threshold_sidecar_jobs_authorize_without_hijacking_session_task_or_transcript` 首次运行即触发 RED：`sidecar memory_deposition jobs must not inject fake items into user transcript (left: 4, right: 2)`。
+  3. 既有测试 `tool_approval_runtime_smoke::memory_evidence_background_job_does_not_steal_waiting_approval_task` 在 M1-T5.3 实施真实证据推导后因未写入 `mev:test` chunk 导致 `memory.derivation.no_eligible_chunks`（`failed_job_count == 1`）；同步为该夹具补入合法 `Admitted/Accepted` chunk 后按真实推导路径通过验证。
+- **领域与服务实现（GREEN）**：
+  - `crates/zen-agent-domain/src/background_job.rs`（经 `lib.rs` 导出）：新增 `BackgroundJobExecutionClass::{UserTask, Sidecar}` 与 `BackgroundJobExecutionIdentity`，提供 `BackgroundJobRecord::execution_class()`、`is_sidecar()`、`is_legacy_sidecar_pseudo_task(task)`、`drives_task_lifecycle(task)`、`can_fail_task(task)`。
+  - `crates/zen-agent-app/src/app/services/task/background_jobs.rs`：新增 `authorize_claimed_background_job(&self, job, anchor_task)`，显式绑定 `(background_job_id, job_type, execution_class, session_id, workspace_id, anchor_task_id, drives_task_lifecycle)`，保留 `restore_execution_actor` + `authorize_execution`（越权拒绝 `team.execution.denied`）、`BackgroundJobStarted`/`BackgroundJobCompleted` 审计事件、`task_id` 外键/查询与既有 `"memory archivist ..."` 历史伪任务记录兼容；所有 `memory_evidence.*` 与 `memory_deposition.*` sidecar 作业以及历史伪任务均 `drives_task_lifecycle == false` 且 `can_fail_task == false`。
+
+### 2.2 M3-T3.2 验证记录
+
+- `cargo test --locked --offline -j1 -p zen-agent-domain --target-dir target/v024-m1/win10-x64-rust1991/default --lib background_job::tests -- --nocapture --test-threads=1` → **`1 passed; 0 failed`**
+- `cargo test --locked --offline -j1 -p zen-agent-app --target-dir target/v024-m1/win10-x64-rust1991/default --test background_job_runtime_smoke --test background_job_recovery_smoke -- --nocapture --test-threads=1` → **`background_job_recovery_smoke`: `6 passed; 0 failed`**，**`background_job_runtime_smoke`: `18 passed; 0 failed`**（含 `archivist_and_threshold_sidecar_jobs_authorize_without_hijacking_session_task_or_transcript`）
+- `cargo test --locked --offline -j1 -p zen-agent-app --target-dir target/v024-m1/win10-x64-rust1991/default --test tool_approval_runtime_smoke memory_evidence_background_job_does_not_steal_waiting_approval_task -- --nocapture --test-threads=1` → **`1 passed; 0 failed`**
+- `cargo test --locked --offline -j1 -p zen-agent-app --target-dir target/v024-m1/win10-x64-rust1991/default --test v024_evidence_derivation_smoke -- --nocapture --test-threads=1` → **`6 passed; 0 failed`**
+- 编译告警：`zen-agent-app (lib)` 保持基线 26（0 新增告警）。
 
 ---
 

@@ -110,14 +110,49 @@ async fn memory_evidence_background_job_does_not_steal_waiting_approval_task() -
     let now = OffsetDateTime::now_utc();
     let store = SqliteRuntimeStateStore::connect(&database_url).await?;
     use zen_agent_domain::{
-        BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, SessionId, TaskId,
+        BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, MemoryEvidenceChunk,
+        MemoryEvidenceChunkId, MemoryEvidenceIngestBatch, MemoryEvidenceLifecycleState,
+        MemoryEvidenceProvenance, MemoryEvidenceReviewState, MemoryEvidenceSourceKind, SessionId,
+        TaskId,
     };
-    use zen_agent_ports::BackgroundJobStorePort;
+    use zen_agent_ports::{BackgroundJobStorePort, MemoryEvidenceStorePort};
+    let waiting_task_id = TaskId(uuid::Uuid::parse_str(&waiting.task_id)?);
+    let session_id = SessionId(uuid::Uuid::parse_str(&started.session_id)?);
+    let chunk = MemoryEvidenceChunk::new(
+        MemoryEvidenceChunkId("mev:test".to_owned()),
+        waiting.workspace_id.clone(),
+        "approved sidecar evidence chunk for summary derivation",
+        1,
+        80,
+        MemoryEvidenceLifecycleState::Admitted,
+        MemoryEvidenceReviewState::Accepted,
+        MemoryEvidenceProvenance {
+            source_kind: MemoryEvidenceSourceKind::Manual,
+            source_identity: "approval-bg-steal:1".to_owned(),
+            source_session_id: Some(session_id.clone()),
+            source_task_id: Some(waiting_task_id.clone()),
+            source_goal_id: None,
+            source_tool_call_id: None,
+            source_channel_id: None,
+            source_runtime_event_id: None,
+            captured_at: now,
+            normalization_version: "t32-v1".to_owned(),
+        },
+        now,
+    )?;
+    store
+        .ingest_memory_evidence(MemoryEvidenceIngestBatch {
+            workspace_id: waiting.workspace_id.clone(),
+            chunks: vec![chunk],
+            source_links: vec![],
+            created_at: now,
+        })
+        .await?;
     store
         .create_background_job(BackgroundJobRecord {
             background_job_id: BackgroundJobId(uuid::Uuid::new_v4()),
-            task_id: TaskId(uuid::Uuid::parse_str(&waiting.task_id)?),
-            session_id: SessionId(uuid::Uuid::parse_str(&started.session_id)?),
+            task_id: waiting_task_id,
+            session_id,
             job_type: "memory_evidence.summary".to_owned(),
             payload_json: r#"{"chunk_ids":["mev:test"],"schema_version":"v0.5.3-m3-job-v1"}"#
                 .to_owned(),

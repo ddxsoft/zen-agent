@@ -1,9 +1,5 @@
 use super::*;
 
-fn background_job_drives_task_lifecycle(state: &TaskLifecycleState) -> bool {
-    matches!(state, TaskLifecycleState::Planned)
-}
-
 fn memory_archivist_output_json(run: &MemoryDepositionRunSummary) -> String {
     json!({
         "status": if run.degraded_count > 0 {
@@ -229,7 +225,7 @@ impl TaskService {
             || self.deps.memory_deposition_policy.preset != MemoryArchivistPreset::Threshold
             || !self.deps.memory_deposition_policy.thresholds.enabled
             || task.lifecycle_state != TaskLifecycleState::Completed
-            || task.input_text.starts_with("memory archivist ")
+            || BackgroundJobRecord::is_legacy_sidecar_pseudo_task(task)
         {
             return Ok(None);
         }
@@ -435,49 +431,25 @@ impl TaskService {
                 return;
             }
         };
-        let authorization = async {
-            anyhow::ensure!(
-                claimed.job.session_id == task.session_id,
-                "team.execution.denied"
-            );
-            let payload: serde_json::Value = serde_json::from_str(&claimed.job.payload_json)?;
-            if let Some(workspace) = payload.get("workspace_id") {
-                anyhow::ensure!(
-                    workspace.as_str() == Some(task.workspace_id.as_str()),
-                    "team.execution.denied"
-                );
+        let execution_identity = match self
+            .authorize_claimed_background_job(&claimed.job, &task)
+            .await
+        {
+            Ok(identity) => identity,
+            Err(error) => {
+                self.persist_claim_failure(
+                    &claimed,
+                    Some(task),
+                    now,
+                    error.to_string(),
+                    SchedulerFailureClass::PolicyBlocked,
+                    retry,
+                    result,
+                )
+                .await;
+                return;
             }
-            if let Some(session) = payload.get("session_id") {
-                anyhow::ensure!(
-                    session.as_str() == Some(task.session_id.0.to_string().as_str()),
-                    "team.execution.denied"
-                );
-            }
-
-            let actor = self
-                .deps
-                .sessions
-                .restore_execution_actor(&task.task_id)
-                .await?;
-            self.deps
-                .sessions
-                .authorize_execution(&task, actor.as_ref())
-                .await
-        }
-        .await;
-        if let Err(error) = authorization {
-            self.persist_claim_failure(
-                &claimed,
-                Some(task),
-                now,
-                error.to_string(),
-                SchedulerFailureClass::PolicyBlocked,
-                retry,
-                result,
-            )
-            .await;
-            return;
-        }
+        };
         if let Err(error) = Self::validate_claimed_background_job(&claimed.job) {
             self.persist_claim_failure(
                 &claimed,
@@ -574,11 +546,11 @@ impl TaskService {
             .await;
             return;
         }
-        // Only dedicated background-prompt tasks (PLANNED) may have their lifecycle driven by
-        // the scheduler. Sidecar jobs (e.g. memory_evidence.*) attached to a live chat task
-        // must not steal WAITING_APPROVAL / EXECUTING turns.
-        let drives_task_lifecycle = !claimed.job.job_type.starts_with("memory_evidence.")
-            && background_job_drives_task_lifecycle(&task.lifecycle_state);
+        // Only dedicated user background-prompt tasks (PLANNED, non-sidecar) may have
+        // their lifecycle driven by the scheduler and emit AssistantTurnCompleted.
+        // Sidecar jobs (memory_evidence.* and memory_deposition.*) execute under their
+        // explicit BackgroundJobExecutionIdentity without hijacking user tasks or transcript.
+        let drives_task_lifecycle = execution_identity.drives_task_lifecycle;
         let executing_task = if drives_task_lifecycle {
             match self
                 .transition_record_and_runtime_event(
@@ -756,6 +728,50 @@ impl TaskService {
         }
     }
 
+    async fn authorize_claimed_background_job(
+        &self,
+        job: &BackgroundJobRecord,
+        anchor_task: &TaskRecord,
+    ) -> Result<zen_agent_domain::BackgroundJobExecutionIdentity> {
+        anyhow::ensure!(
+            job.session_id == anchor_task.session_id,
+            "team.execution.denied"
+        );
+        let payload: serde_json::Value = serde_json::from_str(&job.payload_json)?;
+        if let Some(workspace) = payload.get("workspace_id") {
+            anyhow::ensure!(
+                workspace.as_str() == Some(anchor_task.workspace_id.as_str()),
+                "team.execution.denied"
+            );
+        }
+        if let Some(session) = payload.get("session_id") {
+            anyhow::ensure!(
+                session.as_str() == Some(anchor_task.session_id.0.to_string().as_str()),
+                "team.execution.denied"
+            );
+        }
+
+        let actor = self
+            .deps
+            .sessions
+            .restore_execution_actor(&anchor_task.task_id)
+            .await?;
+        self.deps
+            .sessions
+            .authorize_execution(anchor_task, actor.as_ref())
+            .await?;
+
+        Ok(zen_agent_domain::BackgroundJobExecutionIdentity {
+            background_job_id: job.background_job_id.clone(),
+            job_type: job.job_type.clone(),
+            execution_class: job.execution_class(),
+            session_id: job.session_id.clone(),
+            workspace_id: anchor_task.workspace_id.clone(),
+            anchor_task_id: anchor_task.task_id.clone(),
+            drives_task_lifecycle: job.drives_task_lifecycle(anchor_task),
+        })
+    }
+
     fn validate_claimed_background_job(job: &BackgroundJobRecord) -> Result<()> {
         match job.job_type.as_str() {
             "memory_evidence.summary" => {
@@ -841,7 +857,7 @@ impl TaskService {
                                 .max()
                                 .unwrap_or(0)
                                 + 1;
-                            if !claimed.job.job_type.starts_with("memory_evidence.") {
+                            if claimed.job.can_fail_task(&task) {
                                 let _ = self
                                     .transition_record_and_runtime_event(
                                         &claimed.job.session_id,
