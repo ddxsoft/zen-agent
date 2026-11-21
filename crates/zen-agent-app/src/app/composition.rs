@@ -76,7 +76,6 @@ use crate::{
         diagnostics::McpRuntimeDiagnosticsInput, operator::McpOperatorConfigCatalogInput,
         resource_read::ReadMcpResourceRequest, snapshot::McpResourceReadSnapshot,
     },
-    memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot},
     readiness::snapshot::{ReadinessCheckSnapshot, ReadinessRequest, ReadinessSnapshot},
     session::{
         api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},

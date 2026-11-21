@@ -301,6 +301,8 @@ impl RuntimeArchitecture {
                     .await?
                     .map(|goal| goal.goal_id.0.to_string());
                 let _ = self
+                    .services
+                    .memory
                     .ingest_memory_evidence_from_source(
                         &session.workspace_id,
                         &compacted.compacted_output_json,
@@ -354,6 +356,8 @@ impl RuntimeArchitecture {
                     .await?
                     .map(|goal| goal.goal_id.0.to_string());
                 let _ = self
+                    .services
+                    .memory
                     .ingest_memory_evidence_from_source(
                         &session.workspace_id,
                         &compacted_output_json,
