@@ -172,6 +172,110 @@ scheduler_code_enum! {
         LegacyRunningWithoutLease => "scheduler.recovery.legacy_running_without_lease",
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchedulerEffectIdempotency {
+    UnknownOrNonIdempotent,
+    IdempotentOutcomeUnknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExpiredLeaseRecoveryInput {
+    pub execution_state: SchedulerExecutionState,
+    pub attempt_count: u32,
+    pub max_attempts: u32,
+    pub effect_idempotency: SchedulerEffectIdempotency,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExpiredLeaseRecoveryDecision {
+    RetryScheduled { reason: SchedulerRecoveryReasonCode },
+    DeadLettered { reason: SchedulerRecoveryReasonCode },
+    RecoveryRequired { reason: SchedulerRecoveryReasonCode },
+    NotRecoverable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaintenanceExpiredRecoveryDecision {
+    RequeuePending,
+    FailInvalidPayload,
+    RecoveryRequired,
+}
+
+pub fn classify_scheduler_fence_miss(
+    existing_claimed_by: Option<&str>,
+    existing_fencing_token: u64,
+    claim_holder_id: &str,
+    claim_fencing_token: u64,
+) -> SchedulerMutationOutcome {
+    if existing_claimed_by != Some(claim_holder_id) || existing_fencing_token != claim_fencing_token
+    {
+        SchedulerMutationOutcome::StaleFence
+    } else {
+        SchedulerMutationOutcome::InvalidState
+    }
+}
+
+pub fn evaluate_expired_lease_recovery(
+    input: ExpiredLeaseRecoveryInput,
+) -> ExpiredLeaseRecoveryDecision {
+    match input.execution_state {
+        SchedulerExecutionState::Claimed if input.attempt_count < input.max_attempts => {
+            ExpiredLeaseRecoveryDecision::RetryScheduled {
+                reason: SchedulerRecoveryReasonCode::LeaseExpiredBeforeEffect,
+            }
+        }
+        SchedulerExecutionState::Claimed => ExpiredLeaseRecoveryDecision::DeadLettered {
+            reason: SchedulerRecoveryReasonCode::LeaseExpiredBeforeEffect,
+        },
+        SchedulerExecutionState::Executing => {
+            let reason = match input.effect_idempotency {
+                SchedulerEffectIdempotency::UnknownOrNonIdempotent => {
+                    SchedulerRecoveryReasonCode::NonIdempotentOutcomeUnknown
+                }
+                SchedulerEffectIdempotency::IdempotentOutcomeUnknown => {
+                    SchedulerRecoveryReasonCode::IdempotentOutcomeUnknown
+                }
+            };
+            ExpiredLeaseRecoveryDecision::RecoveryRequired { reason }
+        }
+        _ => ExpiredLeaseRecoveryDecision::NotRecoverable,
+    }
+}
+
+pub fn evaluate_expired_maintenance_recovery(
+    is_known_idempotent_job: bool,
+    payload_valid: bool,
+) -> MaintenanceExpiredRecoveryDecision {
+    if !is_known_idempotent_job {
+        MaintenanceExpiredRecoveryDecision::RecoveryRequired
+    } else if payload_valid {
+        MaintenanceExpiredRecoveryDecision::RequeuePending
+    } else {
+        MaintenanceExpiredRecoveryDecision::FailInvalidPayload
+    }
+}
+
+pub fn validate_scheduler_claim_bounds(
+    holder_id: &str,
+    limit: usize,
+    max_attempts: u32,
+    lease_ttl: time::Duration,
+    execution_timeout: time::Duration,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(!holder_id.trim().is_empty(), "holder_id is required");
+    anyhow::ensure!(
+        (1..=100).contains(&limit),
+        "claim limit must be between 1 and 100"
+    );
+    anyhow::ensure!(max_attempts > 0, "max_attempts must be positive");
+    anyhow::ensure!(lease_ttl.is_positive(), "lease_ttl must be positive");
+    anyhow::ensure!(
+        execution_timeout.is_positive(),
+        "execution_timeout must be positive"
+    );
+    Ok(())
+}
 pub fn validate_schedule_timezone(value: &str) -> anyhow::Result<()> {
     normalize_schedule_timezone(value).map(|_| ())
 }
@@ -229,4 +333,101 @@ pub fn validate_five_field_cron(expression: &str) -> anyhow::Result<()> {
         .parse(expression)
         .map(|_| ())
         .map_err(|error| anyhow::anyhow!("invalid five-field cron: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claimed_crash_before_begin_execution_schedules_bounded_retry_or_dead_letters() {
+        assert_eq!(
+            evaluate_expired_lease_recovery(ExpiredLeaseRecoveryInput {
+                execution_state: SchedulerExecutionState::Claimed,
+                attempt_count: 1,
+                max_attempts: 3,
+                effect_idempotency: SchedulerEffectIdempotency::UnknownOrNonIdempotent,
+            }),
+            ExpiredLeaseRecoveryDecision::RetryScheduled {
+                reason: SchedulerRecoveryReasonCode::LeaseExpiredBeforeEffect,
+            }
+        );
+        assert_eq!(
+            evaluate_expired_lease_recovery(ExpiredLeaseRecoveryInput {
+                execution_state: SchedulerExecutionState::Claimed,
+                attempt_count: 3,
+                max_attempts: 3,
+                effect_idempotency: SchedulerEffectIdempotency::UnknownOrNonIdempotent,
+            }),
+            ExpiredLeaseRecoveryDecision::DeadLettered {
+                reason: SchedulerRecoveryReasonCode::LeaseExpiredBeforeEffect,
+            }
+        );
+    }
+
+    #[test]
+    fn executing_crash_with_unknown_side_effect_enters_recovery_required_and_never_auto_reruns() {
+        assert_eq!(
+            evaluate_expired_lease_recovery(ExpiredLeaseRecoveryInput {
+                execution_state: SchedulerExecutionState::Executing,
+                attempt_count: 1,
+                max_attempts: 3,
+                effect_idempotency: SchedulerEffectIdempotency::UnknownOrNonIdempotent,
+            }),
+            ExpiredLeaseRecoveryDecision::RecoveryRequired {
+                reason: SchedulerRecoveryReasonCode::NonIdempotentOutcomeUnknown,
+            }
+        );
+        assert_eq!(
+            evaluate_expired_lease_recovery(ExpiredLeaseRecoveryInput {
+                execution_state: SchedulerExecutionState::Executing,
+                attempt_count: 1,
+                max_attempts: 3,
+                effect_idempotency: SchedulerEffectIdempotency::IdempotentOutcomeUnknown,
+            }),
+            ExpiredLeaseRecoveryDecision::RecoveryRequired {
+                reason: SchedulerRecoveryReasonCode::IdempotentOutcomeUnknown,
+            }
+        );
+    }
+
+    #[test]
+    fn stale_worker_fence_mismatch_is_classified_as_stale_fence() {
+        assert_eq!(
+            classify_scheduler_fence_miss(Some("worker-b"), 2, "worker-a", 1),
+            SchedulerMutationOutcome::StaleFence
+        );
+        assert_eq!(
+            classify_scheduler_fence_miss(None, 1, "worker-a", 1),
+            SchedulerMutationOutcome::StaleFence
+        );
+        assert_eq!(
+            classify_scheduler_fence_miss(Some("worker-a"), 2, "worker-a", 1),
+            SchedulerMutationOutcome::StaleFence
+        );
+        assert_eq!(
+            classify_scheduler_fence_miss(Some("worker-a"), 1, "worker-a", 1),
+            SchedulerMutationOutcome::InvalidState
+        );
+    }
+
+    #[test]
+    fn maintenance_expired_recovery_requeues_known_idempotent_fails_invalid_and_isolates_unknown() {
+        assert_eq!(
+            evaluate_expired_maintenance_recovery(true, true),
+            MaintenanceExpiredRecoveryDecision::RequeuePending
+        );
+        assert_eq!(
+            evaluate_expired_maintenance_recovery(true, false),
+            MaintenanceExpiredRecoveryDecision::FailInvalidPayload
+        );
+        assert_eq!(
+            evaluate_expired_maintenance_recovery(false, true),
+            MaintenanceExpiredRecoveryDecision::RecoveryRequired
+        );
+        assert_eq!(
+            evaluate_expired_maintenance_recovery(false, false),
+            MaintenanceExpiredRecoveryDecision::RecoveryRequired
+        );
+    }
 }

@@ -266,29 +266,38 @@ impl MaintenanceJobStorePort for SqliteRuntimeStateStore {
         let mut summary = MaintenanceRecoverySummary::default();
         for row in rows {
             let job = map_job(row)?;
-            let (state, error) = if job.job_type == BACKFILL {
-                match backfill_limit(&job.payload_json) {
-                    Ok(_) => {
-                        summary.requeued_count += 1;
-                        (
-                            State::Pending,
-                            "maintenance.backfill.lease_expired_requeued".to_owned(),
-                        )
-                    }
-                    Err(failure) => {
-                        summary.failed_count += 1;
-                        (
-                            State::Failed,
-                            format!("{}: {}", failure.code.as_str(), failure.message),
-                        )
-                    }
+            let is_backfill = job.job_type == BACKFILL;
+            let payload_check = is_backfill.then(|| backfill_limit(&job.payload_json));
+            let payload_valid = matches!(payload_check, Some(Ok(_)));
+            let (state, error) = match zen_agent_domain::evaluate_expired_maintenance_recovery(
+                is_backfill,
+                payload_valid,
+            ) {
+                zen_agent_domain::MaintenanceExpiredRecoveryDecision::RequeuePending => {
+                    summary.requeued_count += 1;
+                    (
+                        State::Pending,
+                        "maintenance.backfill.lease_expired_requeued".to_owned(),
+                    )
                 }
-            } else {
-                summary.recovery_required_count += 1;
-                (
-                    State::RecoveryRequired,
-                    "OUTCOME_UNKNOWN: expired or baseline RUNNING effect requires recovery".into(),
-                )
+                zen_agent_domain::MaintenanceExpiredRecoveryDecision::FailInvalidPayload => {
+                    summary.failed_count += 1;
+                    let failure = payload_check
+                        .and_then(std::result::Result::err)
+                        .expect("invalid backfill payload produces MaintenanceFailure");
+                    (
+                        State::Failed,
+                        format!("{}: {}", failure.code.as_str(), failure.message),
+                    )
+                }
+                zen_agent_domain::MaintenanceExpiredRecoveryDecision::RecoveryRequired => {
+                    summary.recovery_required_count += 1;
+                    (
+                        State::RecoveryRequired,
+                        "OUTCOME_UNKNOWN: expired or baseline RUNNING effect requires recovery"
+                            .into(),
+                    )
+                }
             };
             sqlx::query("UPDATE maintenance_jobs SET lifecycle_state=?2,last_error=?3,updated_at=?4,due_at=CASE WHEN ?2='PENDING' THEN ?4 ELSE due_at END,started_at=CASE WHEN ?2='PENDING' THEN NULL ELSE started_at END,finished_at=?5,claimed_by=CASE WHEN ?2='PENDING' THEN NULL ELSE claimed_by END,lease_expires_at=CASE WHEN ?2='PENDING' THEN NULL ELSE lease_expires_at END WHERE maintenance_job_id=?1 AND lifecycle_state='RUNNING'")
                 .bind(job.maintenance_job_id.0.to_string()).bind(state.as_str()).bind(error).bind(timestamp(now)?)

@@ -458,3 +458,88 @@ fn worker_enabled(kind: SchedulerWorkerKind, config: &SchedulerRuntimeConfig) ->
             SchedulerWorkerKind::BackgroundJob | SchedulerWorkerKind::Maintenance
         ) || config.stewardship_enabled)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    struct BlockingWorkerRuntime {
+        started: Arc<tokio::sync::Notify>,
+        hang: bool,
+    }
+
+    #[async_trait]
+    impl SchedulerWorkerRuntime for BlockingWorkerRuntime {
+        async fn run_scheduler_worker_once(
+            &self,
+            _kind: SchedulerWorkerKind,
+            _runtime: &SchedulerRuntimeConfig,
+            _now: OffsetDateTime,
+        ) -> Result<SchedulerTickSummary> {
+            self.started.notify_waiters();
+            if self.hang {
+                std::future::pending::<()>().await;
+            }
+            Ok(SchedulerTickSummary::default())
+        }
+    }
+
+    fn single_worker_config(grace: Duration) -> SchedulerRuntimeConfig {
+        let mut config = SchedulerRuntimeConfig::manual_background_defaults();
+        config.enabled = true;
+        config.stewardship_enabled = false;
+        config.shutdown_grace = grace;
+        config.background_jobs.enabled = true;
+        config.background_jobs.interval = Duration::from_millis(10);
+        config.maintenance.enabled = false;
+        config.stewardship_triggers.enabled = false;
+        config.scheduled_automations.enabled = false;
+        config
+    }
+
+    #[tokio::test]
+    async fn supervisor_shutdown_preserves_in_flight_leases_on_grace_timeout() -> Result<()> {
+        // 1. Clean drain returns Drained.
+        let started = Arc::new(tokio::sync::Notify::new());
+        let handle = SchedulerSupervisor::start_with_runtime(
+            Arc::new(BlockingWorkerRuntime {
+                started: started.clone(),
+                hang: false,
+            }),
+            single_worker_config(Duration::from_secs(1)),
+        )?;
+        started.notified().await;
+        assert_eq!(handle.shutdown().await?, SchedulerShutdownOutcome::Drained);
+
+        // 2. Hanging in-flight tick times out grace period and preserves leases without fabricating completion.
+        let started = Arc::new(tokio::sync::Notify::new());
+        let handle = SchedulerSupervisor::start_with_runtime(
+            Arc::new(BlockingWorkerRuntime {
+                started: started.clone(),
+                hang: true,
+            }),
+            single_worker_config(Duration::from_millis(50)),
+        )?;
+        started.notified().await;
+        let reader = handle.snapshot_reader();
+        let outcome = handle.shutdown().await?;
+        assert_eq!(
+            outcome,
+            SchedulerShutdownOutcome::TimedOutWithLeasesPreserved
+        );
+        let bg = reader
+            .snapshot()
+            .workers
+            .into_iter()
+            .find(|w| w.kind == SchedulerWorkerKind::BackgroundJob)
+            .expect("background worker snapshot");
+        assert_eq!(bg.state, SchedulerWorkerState::Stopped);
+        assert_eq!(
+            bg.last_error_code.as_deref(),
+            Some("scheduler.shutdown.leases_preserved")
+        );
+        assert_eq!(bg.executed_count, 0);
+        Ok(())
+    }
+}

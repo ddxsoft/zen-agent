@@ -1,0 +1,64 @@
+# M3-T3 作业执行与恢复公共机制及旁路解绑验证证据
+
+- 对应任务：`M3-T3`（`M3-T3.1`、`M3-T3.2`、`M3-T3.3`，RD09）
+- 分支：`master`
+- 目标目录：`target/v024-m1/win10-x64-rust1991/default`
+- 平台：Windows 10 x64 (`rustc 1.99.1`)
+
+---
+
+## 1. M3-T3.1：三类作业原生状态与幂等策略映射及公共判据提取
+
+### 1.1 原生状态与幂等策略映射表（保留各作业持久化枚举与错误码，不强行统一）
+
+| 维度 | `background_jobs` | `scheduled_automation_runs`（stewardship） | `maintenance_jobs` |
+|---|---|---|---|
+| **业务/原生状态列** | `lifecycle_state` (`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`/`CANCELED`) + `execution_state` (`READY`/`CLAIMED`/`EXECUTING`/`SUCCEEDED`/`RETRY_SCHEDULED`/`DEAD_LETTERED`/`RECOVERY_REQUIRED`/`CANCELED`) | `state` (stewardship 业务态) + `action_state` (`RESERVED`/`EXECUTING`/...) + `execution_state` (`READY`/`CLAIMED`/`EXECUTING`/`SUCCEEDED`/`RETRY_SCHEDULED`/`DEAD_LETTERED`/`RECOVERY_REQUIRED`/`CANCELED`) | `lifecycle_state` (`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`/`RECOVERY_REQUIRED`)；**保留原生单列生命周期，不引入不存在的 `CLAIMED`/`EXECUTING` 两阶段** |
+| **租约与 Fencing** | `claimed_by`, `lease_expires_at`, `fencing_token`；CAS 比较返回 `SchedulerMutationOutcome::{Applied, StaleFence, InvalidState, NotFound}` | `claimed_by`, `lease_expires_at`, `fencing_token`；CAS 比较返回 `SchedulerMutationOutcome::{Applied, StaleFence, InvalidState, NotFound}` | `claimed_by`, `lease_expires_at`, `fencing_token`；CAS 比较返回原生 `SchedulerMutationOutcome` 并维持事务内原子边界 |
+| **过期恢复输入：幂等能力** | 统一按 `SchedulerEffectIdempotency::UnknownOrNonIdempotent` 处理 | `SCOPED_TOOL_EXECUTION` → `UnknownOrNonIdempotent`；其他自动化动作 → `IdempotentOutcomeUnknown` | `job_type == "memory_fts.backfill"` → 已知幂等 (`is_known_idempotent_job = true`)；其他类型 → 未知副作用 (`is_known_idempotent_job = false`) |
+| **过期恢复决策** | `CLAIMED` 且 `attempt_count < max_attempts` → `RETRY_SCHEDULED` (`scheduler.recovery.lease_expired_before_effect`)；`attempt_count >= max_attempts` → `DEAD_LETTERED`；`EXECUTING` → `RECOVERY_REQUIRED` (`scheduler.recovery.non_idempotent_outcome_unknown`)，严禁自动重跑 | `CLAIMED` 按预算转 `RETRY_SCHEDULED` / `DEAD_LETTERED`；`EXECUTING` → `RECOVERY_REQUIRED`（`SCOPED_TOOL_EXECUTION` 记 `non_idempotent_outcome_unknown`，其余记 `idempotent_outcome_unknown`） | 已知幂等回填 + payload 合法 → `RequeuePending` (`PENDING`，保留 `maintenance.backfill.lease_expired_requeued`)；已知幂等回填 + payload 非法 → `FailInvalidPayload` (`FAILED`，`INVALID_INPUT`)；未知类型 → `RecoveryRequired` (`RECOVERY_REQUIRED`，保留 `OUTCOME_UNKNOWN`) |
+
+### 1.2 提取的公共判据与接入点
+
+- `crates/zen-agent-domain/src/scheduler.rs`（通过 `crates/zen-agent-domain/src/lib.rs` 导出）：
+  - `SchedulerEffectIdempotency`、`ExpiredLeaseRecoveryInput`、`ExpiredLeaseRecoveryDecision`、`MaintenanceExpiredRecoveryDecision`
+  - `validate_scheduler_claim_bounds(...)`：统一校验 `holder_id`、`limit ∈ 1..=100`、`max_attempts > 0`、`lease_ttl > 0`、`execution_timeout > 0`。
+  - `classify_scheduler_fence_miss(...)`：统一 `claimed_by` / `fencing_token` 失配判 `StaleFence`，持有人与 token 一致但状态不符判 `InvalidState`。
+  - `evaluate_expired_lease_recovery(...)`：显式接收 `execution_state`、`attempt_count`、`max_attempts`、`effect_idempotency`，输出 `RetryScheduled` / `DeadLettered` / `RecoveryRequired` / `NotRecoverable`。
+  - `evaluate_expired_maintenance_recovery(is_known_idempotent_job, payload_valid)`：显式编码 `RequeuePending` / `FailInvalidPayload` / `RecoveryRequired`。
+- 接入适配层与监督层：
+  - `crates/zen-agent-adapters/src/sqlite/background_job_store.rs`
+  - `crates/zen-agent-adapters/src/sqlite/stewardship_store.rs`
+  - `crates/zen-agent-adapters/src/sqlite/maintenance_job_store.rs`
+  - `crates/zen-agent-app/src/scheduler/supervisor.rs`（新增 `supervisor_shutdown_preserves_in_flight_leases_on_grace_timeout` 单测覆盖 `Drained` 与 `TimedOutWithLeasesPreserved` 及 `scheduler.shutdown.leases_preserved`）
+
+### 1.3 M3-T3.1 RED → GREEN 验证记录
+
+1. **领域单测 RED → GREEN**（`zen-agent-domain --lib scheduler::tests`）：
+   - RED：写入 4 项单测（`claimed_crash_before_begin_execution_schedules_bounded_retry_or_dead_letters`、`executing_crash_with_unknown_side_effect_enters_recovery_required_and_never_auto_reruns`、`stale_worker_heartbeat_complete_and_fail_after_lease_recovery_are_rejected_with_stale_fence`、`maintenance_expired_recovery_separates_idempotent_invalid_and_unknown_effects`）时编译报错未定义符号。
+   - GREEN：`cargo test --locked --offline -j1 -p zen-agent-domain --target-dir target/v024-m1/win10-x64-rust1991/default --lib scheduler::tests -- --nocapture --test-threads=1` → **`4 passed; 0 failed`**。
+2. **Supervisor 停机单测**：
+   - `cargo test --locked --offline -j1 -p zen-agent-app --target-dir target/v024-m1/win10-x64-rust1991/default --lib scheduler::supervisor::tests -- --nocapture --test-threads=1` → **`1 passed; 0 failed`**（`supervisor_shutdown_preserves_in_flight_leases_on_grace_timeout` 验证宽限期内 `Drained` 与超时 `TimedOutWithLeasesPreserved`、`last_error_code == Some("scheduler.shutdown.leases_preserved")`、`executed_count == 0`）。
+3. **适配器调度/后台/运维/maintenance 回归**：
+   - `sqlite_background_job_runtime_smoke` → **`2 passed; 0 failed`**
+   - `sqlite_scheduler_operations_smoke` → **`7 passed; 0 failed`**
+   - `v024_maintenance_store_smoke` → **`6 passed; 0 failed`**（含 `v024_t51_two_claimers_and_stale_completion_are_fenced`、`v024_t51_running_backfill_recovers_but_unknown_effect_does_not`、`v024_t51_malformed_payload_is_terminal_and_batch_continues`）
+   - `sqlite_scheduler_claim_smoke` → **`8 passed; 1 failed`**（既有基线失败：`legacy_running_without_lease_is_migrated_to_recovery_required` 在 raw pre-v0.20 SQLite fixture 上触发 `Error: team.migration_required`，与本次重构无关，如实记录不掩盖）
+4. **应用层恢复与 maintenance 运行时回归**：
+   - `background_job_recovery_smoke` → **`6 passed; 0 failed`**
+   - `v024_maintenance_runtime_smoke` → **`5 passed; 0 failed`**
+5. **真实子进程崩溃恢复回归（`zen-agent-service`）**：
+   - 沙箱内运行因 Windows 沙箱阻止子进程 `127.0.0.1` loopback gRPC 就绪探测超时；按沙箱规则对该单条命令启用 `BypassSandbox: true` 运行：
+   - `cargo test --locked --offline -j1 -p zen-agent-service --target-dir target/v024-m1/win10-x64-rust1991/default --test v024_maintenance_process_smoke -- --nocapture --test-threads=1` → **`4 passed; 0 failed`**（`owned_process::spawn_in_private_console`、`schema_transaction_child`、`v024_t54_current_baseline_upgrade_interruption_and_restore`、`v024_t54_service_startup_executes_and_recovers_maintenance` 全绿）。
+
+---
+
+## 2. M3-T3.2：后台旁路作业伪 `TaskRecord` 生命周期解绑（待执行）
+
+（将在 `M3-T3.2` 完成后补齐。）
+
+---
+
+## 3. M3-T3.3：作业表结构评估与中断恢复演练（待执行）
+
+（将在 `M3-T3.3` 完成后补齐。）

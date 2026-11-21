@@ -809,23 +809,13 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
                 "workspace_id cannot be empty"
             );
         }
-        anyhow::ensure!(
-            !request.holder_id.trim().is_empty(),
-            "holder_id is required"
-        );
-        anyhow::ensure!(
-            (1..=100).contains(&request.limit),
-            "claim limit must be between 1 and 100"
-        );
-        anyhow::ensure!(request.max_attempts > 0, "max_attempts must be positive");
-        anyhow::ensure!(
-            request.lease_ttl.is_positive(),
-            "lease_ttl must be positive"
-        );
-        anyhow::ensure!(
-            request.execution_timeout.is_positive(),
-            "execution_timeout must be positive"
-        );
+        zen_agent_domain::validate_scheduler_claim_bounds(
+            &request.holder_id,
+            request.limit,
+            request.max_attempts,
+            request.lease_ttl,
+            request.execution_timeout,
+        )?;
         let lease_expires_at = request.now + request.lease_ttl;
         let execution_timeout_at = request.now + request.execution_timeout;
         let now = format_timestamp(request.now)?;
@@ -1234,57 +1224,71 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
         for row in rows {
             let run_id = row.get::<String, _>("scheduled_automation_run_id");
             let kind = row.get::<String, _>("kind");
-            let state = row.get::<String, _>("execution_state");
+            let execution_state =
+                SchedulerExecutionState::parse(row.get::<&str, _>("execution_state"))?;
             let attempt = u32::try_from(row.get::<i64, _>("attempt_count"))?;
             let max_attempts = u32::try_from(row.get::<i64, _>("max_attempts"))?;
-            let result = if state == "CLAIMED" && attempt < max_attempts {
-                sqlx::query(
-                    r#"
+            let effect_idempotency = if kind == "SCOPED_TOOL_EXECUTION" {
+                zen_agent_domain::SchedulerEffectIdempotency::UnknownOrNonIdempotent
+            } else {
+                zen_agent_domain::SchedulerEffectIdempotency::IdempotentOutcomeUnknown
+            };
+            let decision = zen_agent_domain::evaluate_expired_lease_recovery(
+                zen_agent_domain::ExpiredLeaseRecoveryInput {
+                    execution_state,
+                    attempt_count: attempt,
+                    max_attempts,
+                    effect_idempotency,
+                },
+            );
+            let result = match decision {
+                zen_agent_domain::ExpiredLeaseRecoveryDecision::RetryScheduled { reason } => {
+                    sqlx::query(
+                        r#"
                     UPDATE scheduled_automation_runs
                     SET execution_state = 'RETRY_SCHEDULED', action_state = 'RESERVED',
                         next_attempt_at = ?2, last_error_code = 'scheduler.lease.expired',
                         sanitized_error = 'scheduled automation lease expired before effect',
                         failure_class = 'LEASE_LOST',
-                        recovery_note = 'scheduler.recovery.lease_expired_before_effect',
+                        recovery_note = ?3,
                         claimed_by = NULL, lease_expires_at = NULL,
                         last_heartbeat_at = NULL, execution_timeout_at = NULL,
                         updated_at = ?2
                     WHERE scheduled_automation_run_id = ?1 AND execution_state = 'CLAIMED'
                       AND (lease_expires_at <= ?2 OR execution_timeout_at <= ?2)
                     "#,
-                )
-                .bind(&run_id)
-                .bind(&now)
-                .execute(&mut *tx)
-                .await?
-            } else if state == "CLAIMED" {
-                sqlx::query(
-                    r#"
+                    )
+                    .bind(&run_id)
+                    .bind(&now)
+                    .bind(reason.as_str())
+                    .execute(&mut *tx)
+                    .await?
+                }
+                zen_agent_domain::ExpiredLeaseRecoveryDecision::DeadLettered { reason } => {
+                    sqlx::query(
+                        r#"
                     UPDATE scheduled_automation_runs
                     SET execution_state = 'DEAD_LETTERED', next_attempt_at = NULL,
                         last_error_code = 'scheduler.lease.expired',
                         sanitized_error = 'scheduled automation lease expired before effect',
                         failure_class = 'LEASE_LOST',
-                        recovery_note = 'scheduler.recovery.lease_expired_before_effect',
+                        recovery_note = ?3,
                         dead_lettered_at = ?2, claimed_by = NULL, lease_expires_at = NULL,
                         last_heartbeat_at = NULL, execution_timeout_at = NULL,
                         updated_at = ?2
                     WHERE scheduled_automation_run_id = ?1 AND execution_state = 'CLAIMED'
                       AND (lease_expires_at <= ?2 OR execution_timeout_at <= ?2)
                     "#,
-                )
-                .bind(&run_id)
-                .bind(&now)
-                .execute(&mut *tx)
-                .await?
-            } else {
-                let recovery_note = if kind == "SCOPED_TOOL_EXECUTION" {
-                    "scheduler.recovery.non_idempotent_outcome_unknown"
-                } else {
-                    "scheduler.recovery.idempotent_outcome_unknown"
-                };
-                sqlx::query(
-                    r#"
+                    )
+                    .bind(&run_id)
+                    .bind(&now)
+                    .bind(reason.as_str())
+                    .execute(&mut *tx)
+                    .await?
+                }
+                zen_agent_domain::ExpiredLeaseRecoveryDecision::RecoveryRequired { reason } => {
+                    sqlx::query(
+                        r#"
                     UPDATE scheduled_automation_runs
                     SET execution_state = 'RECOVERY_REQUIRED', action_state = 'OUTCOME_UNKNOWN',
                         next_attempt_at = NULL,
@@ -1297,20 +1301,27 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
                     WHERE scheduled_automation_run_id = ?1 AND execution_state = 'EXECUTING'
                       AND (lease_expires_at <= ?2 OR execution_timeout_at <= ?2)
                     "#,
-                )
-                .bind(&run_id)
-                .bind(&now)
-                .bind(recovery_note)
-                .execute(&mut *tx)
-                .await?
+                    )
+                    .bind(&run_id)
+                    .bind(&now)
+                    .bind(reason.as_str())
+                    .execute(&mut *tx)
+                    .await?
+                }
+                zen_agent_domain::ExpiredLeaseRecoveryDecision::NotRecoverable => continue,
             };
             if result.rows_affected() == 1 {
-                if state == "CLAIMED" && attempt < max_attempts {
-                    summary.retry_scheduled_count += 1;
-                } else if state == "CLAIMED" {
-                    summary.dead_lettered_count += 1;
-                } else {
-                    summary.recovery_required_count += 1;
+                match decision {
+                    zen_agent_domain::ExpiredLeaseRecoveryDecision::RetryScheduled { .. } => {
+                        summary.retry_scheduled_count += 1;
+                    }
+                    zen_agent_domain::ExpiredLeaseRecoveryDecision::DeadLettered { .. } => {
+                        summary.dead_lettered_count += 1;
+                    }
+                    zen_agent_domain::ExpiredLeaseRecoveryDecision::RecoveryRequired { .. } => {
+                        summary.recovery_required_count += 1;
+                    }
+                    zen_agent_domain::ExpiredLeaseRecoveryDecision::NotRecoverable => {}
                 }
             }
         }
@@ -1631,13 +1642,12 @@ async fn classify_scheduled_automation_mutation_miss(
     };
     let claimed_by = row.get::<Option<String>, _>("claimed_by");
     let fencing_token = u64::try_from(row.get::<i64, _>("fencing_token"))?;
-    if claimed_by.as_deref() != Some(claim.holder_id.as_str())
-        || fencing_token != claim.fencing_token
-    {
-        Ok(SchedulerMutationOutcome::StaleFence)
-    } else {
-        Ok(SchedulerMutationOutcome::InvalidState)
-    }
+    Ok(zen_agent_domain::classify_scheduler_fence_miss(
+        claimed_by.as_deref(),
+        fencing_token,
+        &claim.holder_id,
+        claim.fencing_token,
+    ))
 }
 fn map_scheduled_automation_execution_row(
     row: sqlx::sqlite::SqliteRow,

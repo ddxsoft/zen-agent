@@ -474,8 +474,11 @@ pub use sandbox_runtime::{
     MAX_STARTUP_RECONCILE_ENTRIES,
 };
 pub use scheduler::{
-    normalize_schedule_timezone, validate_five_field_cron, validate_schedule_timezone,
-    BackgroundJobExecutionRecord, SchedulerClaim, SchedulerClaimOutcome, SchedulerExecutionState,
+    classify_scheduler_fence_miss, evaluate_expired_lease_recovery,
+    evaluate_expired_maintenance_recovery, normalize_schedule_timezone, validate_five_field_cron,
+    validate_schedule_timezone, validate_scheduler_claim_bounds, BackgroundJobExecutionRecord,
+    ExpiredLeaseRecoveryDecision, ExpiredLeaseRecoveryInput, MaintenanceExpiredRecoveryDecision,
+    SchedulerClaim, SchedulerClaimOutcome, SchedulerEffectIdempotency, SchedulerExecutionState,
     SchedulerFailureClass, SchedulerMutationOutcome, SchedulerOperationResultCode,
     SchedulerOperatorAction, SchedulerRecoveryReasonCode, SchedulerRetryDisposition,
     SchedulerWorkKind, SchedulerWorkRef,

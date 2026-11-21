@@ -4,9 +4,12 @@ use sqlx::Row;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    BackgroundJobExecutionRecord, BackgroundJobId, BackgroundJobLifecycleState,
-    BackgroundJobRecord, SchedulerClaim, SchedulerExecutionState, SchedulerFailureClass,
-    SchedulerMutationOutcome, SchedulerRetryDisposition, SchedulerWorkKind, SessionId, TaskId,
+    classify_scheduler_fence_miss, evaluate_expired_lease_recovery,
+    validate_scheduler_claim_bounds, BackgroundJobExecutionRecord, BackgroundJobId,
+    BackgroundJobLifecycleState, BackgroundJobRecord, ExpiredLeaseRecoveryDecision,
+    ExpiredLeaseRecoveryInput, SchedulerClaim, SchedulerEffectIdempotency, SchedulerExecutionState,
+    SchedulerFailureClass, SchedulerMutationOutcome, SchedulerRetryDisposition, SchedulerWorkKind,
+    SessionId, TaskId,
 };
 use zen_agent_ports::{
     BackgroundJobClaimRequest, BackgroundJobCompletionRequest, BackgroundJobFailureRequest,
@@ -118,23 +121,13 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
         &self,
         request: BackgroundJobClaimRequest,
     ) -> Result<Vec<ClaimedBackgroundJob>> {
-        anyhow::ensure!(
-            !request.holder_id.trim().is_empty(),
-            "holder_id is required"
-        );
-        anyhow::ensure!(
-            (1..=100).contains(&request.limit),
-            "claim limit must be between 1 and 100"
-        );
-        anyhow::ensure!(request.max_attempts > 0, "max_attempts must be positive");
-        anyhow::ensure!(
-            request.lease_ttl.is_positive(),
-            "lease_ttl must be positive"
-        );
-        anyhow::ensure!(
-            request.execution_timeout.is_positive(),
-            "execution_timeout must be positive"
-        );
+        validate_scheduler_claim_bounds(
+            &request.holder_id,
+            request.limit,
+            request.max_attempts,
+            request.lease_ttl,
+            request.execution_timeout,
+        )?;
         let lease_expires_at = request.now + request.lease_ttl;
         let execution_timeout_at = request.now + request.execution_timeout;
         let now = format_timestamp(request.now)?;
@@ -477,11 +470,18 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
         let mut summary = BackgroundJobRecoverySummary::default();
         for row in rows {
             let background_job_id = row.get::<String, _>("background_job_id");
-            let execution_state = row.get::<String, _>("execution_state");
+            let execution_state =
+                SchedulerExecutionState::parse(row.get::<&str, _>("execution_state"))?;
             let attempt_count = u32::try_from(row.get::<i64, _>("attempt_count"))?;
             let max_attempts = u32::try_from(row.get::<i64, _>("max_attempts"))?;
-            let result = match execution_state.as_str() {
-                "CLAIMED" if attempt_count < max_attempts => {
+            let decision = evaluate_expired_lease_recovery(ExpiredLeaseRecoveryInput {
+                execution_state,
+                attempt_count,
+                max_attempts,
+                effect_idempotency: SchedulerEffectIdempotency::UnknownOrNonIdempotent,
+            });
+            let result = match decision {
+                ExpiredLeaseRecoveryDecision::RetryScheduled { reason } => {
                     sqlx::query(
                         r#"
                     UPDATE background_jobs
@@ -489,7 +489,7 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
                         next_attempt_at = ?2,
                         last_error_code = 'scheduler.lease.expired',
                         failure_class = 'LEASE_LOST',
-                        recovery_note = 'scheduler.recovery.lease_expired_before_effect',
+                        recovery_note = ?3,
                         updated_at = ?2,
                         claimed_by = NULL,
                         lease_expires_at = NULL,
@@ -502,10 +502,11 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
                     )
                     .bind(&background_job_id)
                     .bind(&now)
+                    .bind(reason.as_str())
                     .execute(&mut *transaction)
                     .await?
                 }
-                "CLAIMED" => {
+                ExpiredLeaseRecoveryDecision::DeadLettered { reason } => {
                     sqlx::query(
                         r#"
                     UPDATE background_jobs
@@ -515,7 +516,7 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
                         last_error = 'background job lease expired before effect',
                         last_error_code = 'scheduler.lease.expired',
                         failure_class = 'LEASE_LOST',
-                        recovery_note = 'scheduler.recovery.lease_expired_before_effect',
+                        recovery_note = ?3,
                         updated_at = ?2,
                         finished_at = ?2,
                         dead_lettered_at = ?2,
@@ -530,10 +531,11 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
                     )
                     .bind(&background_job_id)
                     .bind(&now)
+                    .bind(reason.as_str())
                     .execute(&mut *transaction)
                     .await?
                 }
-                "EXECUTING" => {
+                ExpiredLeaseRecoveryDecision::RecoveryRequired { reason } => {
                     sqlx::query(
                         r#"
                     UPDATE background_jobs
@@ -542,7 +544,7 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
                         last_error = 'background job outcome is unknown after lease expiry',
                         last_error_code = 'scheduler.execution.outcome_unknown',
                         failure_class = 'OUTCOME_UNKNOWN',
-                        recovery_note = 'scheduler.recovery.non_idempotent_outcome_unknown',
+                        recovery_note = ?3,
                         updated_at = ?2,
                         claimed_by = NULL,
                         lease_expires_at = NULL,
@@ -555,19 +557,24 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
                     )
                     .bind(&background_job_id)
                     .bind(&now)
+                    .bind(reason.as_str())
                     .execute(&mut *transaction)
                     .await?
                 }
-                _ => continue,
+                ExpiredLeaseRecoveryDecision::NotRecoverable => continue,
             };
             if result.rows_affected() == 1 {
-                match execution_state.as_str() {
-                    "CLAIMED" if attempt_count < max_attempts => {
+                match decision {
+                    ExpiredLeaseRecoveryDecision::RetryScheduled { .. } => {
                         summary.retry_scheduled_count += 1;
                     }
-                    "CLAIMED" => summary.dead_lettered_count += 1,
-                    "EXECUTING" => summary.recovery_required_count += 1,
-                    _ => {}
+                    ExpiredLeaseRecoveryDecision::DeadLettered { .. } => {
+                        summary.dead_lettered_count += 1;
+                    }
+                    ExpiredLeaseRecoveryDecision::RecoveryRequired { .. } => {
+                        summary.recovery_required_count += 1;
+                    }
+                    ExpiredLeaseRecoveryDecision::NotRecoverable => {}
                 }
             }
         }
@@ -740,13 +747,12 @@ async fn classify_scheduler_mutation_miss(
     };
     let claimed_by = row.get::<Option<String>, _>("claimed_by");
     let fencing_token = u64::try_from(row.get::<i64, _>("fencing_token"))?;
-    if claimed_by.as_deref() != Some(claim.holder_id.as_str())
-        || fencing_token != claim.fencing_token
-    {
-        Ok(SchedulerMutationOutcome::StaleFence)
-    } else {
-        Ok(SchedulerMutationOutcome::InvalidState)
-    }
+    Ok(classify_scheduler_fence_miss(
+        claimed_by.as_deref(),
+        fencing_token,
+        &claim.holder_id,
+        claim.fencing_token,
+    ))
 }
 
 fn map_claimed_background_job_row(row: &sqlx::sqlite::SqliteRow) -> Result<ClaimedBackgroundJob> {
