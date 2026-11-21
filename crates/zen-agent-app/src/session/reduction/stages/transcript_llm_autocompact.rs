@@ -276,7 +276,7 @@ impl TranscriptLlmSource {
             return Ok(None);
         }
         let (source_sequence_start, source_sequence_end) =
-            event_sequence_range(runtime_events).unwrap_or((1, 1));
+            pipeline::event_sequence_range(runtime_events).unwrap_or((1, 1));
         Ok(Some(Self {
             source_sequence_start,
             source_sequence_end,
@@ -286,15 +286,6 @@ impl TranscriptLlmSource {
             checkpoint: None,
         }))
     }
-}
-
-fn event_sequence_range(events: &[RuntimeEventRecord]) -> Option<(i64, i64)> {
-    let mut sequence_numbers = events.iter().map(|event| event.sequence_no);
-    let first = sequence_numbers.next()?;
-    let (min, max) = sequence_numbers.fold((first, first), |(min, max), sequence_no| {
-        (min.min(sequence_no), max.max(sequence_no))
-    });
-    Some((min, max))
 }
 
 fn no_apply(

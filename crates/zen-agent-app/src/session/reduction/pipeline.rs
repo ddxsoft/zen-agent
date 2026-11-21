@@ -153,17 +153,27 @@ pub(crate) struct ReductionApplyPlan {
     pub degraded_reason: Option<String>,
 }
 
+fn is_range_covered_by_replay_baseline(
+    replay_baseline_ranges: &[SourceSequenceRange],
+    source_sequence_start: i64,
+    source_sequence_end: i64,
+) -> bool {
+    replay_baseline_ranges.iter().any(|range| {
+        source_sequence_start >= range.source_first_sequence_no
+            && source_sequence_end <= range.source_last_sequence_no
+    })
+}
+
 pub(crate) fn evaluate_replay_sequence_guard(
     replay_baseline_ranges: &[SourceSequenceRange],
     source_sequence_start: i64,
     source_sequence_end: i64,
 ) -> ReplaySequenceGuardDecision {
-    let covered = replay_baseline_ranges.iter().any(|range| {
-        source_sequence_start >= range.source_first_sequence_no
-            && source_sequence_end <= range.source_last_sequence_no
-    });
-
-    if covered {
+    if is_range_covered_by_replay_baseline(
+        replay_baseline_ranges,
+        source_sequence_start,
+        source_sequence_end,
+    ) {
         return ReplaySequenceGuardDecision {
             allowed: false,
             stage: "replay_sequence_guard".to_owned(),
@@ -384,10 +394,11 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
             event_range.clone(),
         )
     } else if event_range.as_ref().is_some_and(|range| {
-        state.covered_source_ranges.iter().any(|covered| {
-            range.source_first_sequence_no >= covered.source_first_sequence_no
-                && range.source_last_sequence_no <= covered.source_last_sequence_no
-        })
+        is_range_covered_by_replay_baseline(
+            &state.covered_source_ranges,
+            range.source_first_sequence_no,
+            range.source_last_sequence_no,
+        )
     }) {
         skipped_execution(
             ReductionStageId::DeterministicAutocompact,
@@ -717,7 +728,7 @@ fn transcript_guard_state_update(
     Some(state)
 }
 
-fn event_sequence_range(events: &[RuntimeEventRecord]) -> Option<(i64, i64)> {
+pub(crate) fn event_sequence_range(events: &[RuntimeEventRecord]) -> Option<(i64, i64)> {
     let mut sequence_numbers = events.iter().map(|event| event.sequence_no);
     let first = sequence_numbers.next()?;
     let (min, max) = sequence_numbers.fold((first, first), |(min, max), sequence_no| {
@@ -777,4 +788,362 @@ pub(crate) fn reduce_fixture_for_test(
         bytes_freed: 0,
         guard_last_utilization_pct: Some(utilization_percent),
     })
+}
+
+#[cfg(test)]
+mod t5_fault_isolation_and_pipeline_tests {
+    use anyhow::Result;
+    use time::{Duration, OffsetDateTime};
+    use zen_agent_adapters::SqliteRuntimeStateStore;
+    use zen_agent_domain::{
+        CompressionLayer, ContextGuardState, ContextReductionPolicy, FrontierStoreBreakerPolicy,
+        FrontierStoreBreakerRecord, FrontierStoreBreakerState, FrontierStoreFailureKind,
+        LlmCompactionAttemptRecord, LlmCompactionAttemptState, LlmCompactionBreakerPolicy,
+        LlmCompactionBreakerReason, LlmCompactionBreakerRecord, LlmCompactionBreakerState,
+        LlmCompactionMode, SemanticFoldBreakerReason, SemanticFoldBreakerRecord,
+        SemanticFoldBreakerState, SemanticFoldPolicy, SessionRecord,
+    };
+    use zen_agent_ports::{ContextGuardStorePort, ContextProjectionStorePort, SessionStorePort};
+
+    use crate::session::workflow::{
+        frontier_store_breaker::{
+            apply_frontier_store_observation, plan_frontier_store_attempt, FrontierStoreObservation,
+        },
+        llm_compaction_breaker::apply_llm_compaction_attempt,
+        semantic_fold::{
+            apply_semantic_breaker_observation, plan_semantic_breaker_attempt,
+            SemanticBreakerObservation,
+        },
+    };
+
+    #[tokio::test]
+    async fn four_fault_domains_stay_isolated_across_failures_and_independent_recovery(
+    ) -> Result<()> {
+        let store = SqliteRuntimeStateStore::connect("sqlite::memory:").await?;
+        let now = OffsetDateTime::from_unix_timestamp(1_700_000_000)?;
+        let session = store
+            .create_session(SessionRecord {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
+                project_id: None,
+                repository_binding_id: None,
+                repository_binding_version: None,
+                base_sha: None,
+                head_branch: None,
+                session_id: zen_agent_domain::SessionId(uuid::Uuid::new_v4()),
+                workspace_id: "ws-alpha".to_owned(),
+                authorization_root: std::path::PathBuf::from("."),
+                working_directory: std::path::PathBuf::from("."),
+                lifecycle_state: zen_agent_domain::SessionLifecycleState::Idle,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let session_id = session.session_id.clone();
+
+        // Seed all 4 independent fault-domain records in the same SQLite store.
+        let guard_init = ContextGuardState::new(session_id.clone(), now);
+        store.upsert_context_guard_state(guard_init.clone()).await?;
+
+        let llm_init = LlmCompactionBreakerRecord::new(session_id.clone(), true, now);
+        store
+            .upsert_llm_compaction_breaker(llm_init.clone())
+            .await?;
+
+        let frontier_init = FrontierStoreBreakerRecord::new(session_id.clone(), true, now);
+        store
+            .upsert_frontier_store_breaker(frontier_init.clone())
+            .await?;
+
+        let semantic_primary = SemanticFoldBreakerRecord::new(
+            "ws-alpha",
+            "route-a",
+            "provider-a",
+            "model-a",
+            "policy-v1",
+            1,
+            true,
+            now,
+        );
+        let semantic_other_route = SemanticFoldBreakerRecord::new(
+            "ws-alpha",
+            "route-b",
+            "provider-a",
+            "model-a",
+            "policy-v1",
+            1,
+            true,
+            now,
+        );
+        let semantic_other_workspace = SemanticFoldBreakerRecord::new(
+            "ws-beta",
+            "route-a",
+            "provider-a",
+            "model-a",
+            "policy-v1",
+            1,
+            true,
+            now,
+        );
+        store
+            .upsert_semantic_fold_breaker(semantic_primary.clone())
+            .await?;
+        store
+            .upsert_semantic_fold_breaker(semantic_other_route.clone())
+            .await?;
+        store
+            .upsert_semantic_fold_breaker(semantic_other_workspace.clone())
+            .await?;
+
+        // 1. Capacity/Guard fault: disable compaction via consecutive compaction failures.
+        let reduction_policy = ContextReductionPolicy {
+            max_consecutive_compaction_failures: 2,
+            hard_limit_percent: 90,
+            ..ContextReductionPolicy::default()
+        };
+        let guard_failed = guard_init
+            .record_compaction_failure(&reduction_policy, 85, "guard_fault_1", now)
+            .record_compaction_failure(
+                &reduction_policy,
+                94,
+                "guard_fault_2",
+                now + Duration::seconds(1),
+            );
+        assert!(guard_failed.compaction_disabled);
+        store
+            .upsert_context_guard_state(guard_failed.clone())
+            .await?;
+
+        assert_eq!(
+            store
+                .get_llm_compaction_breaker(&session_id)
+                .await?
+                .unwrap()
+                .state,
+            LlmCompactionBreakerState::Closed
+        );
+        assert_eq!(
+            store
+                .get_frontier_store_breaker(&session_id)
+                .await?
+                .unwrap()
+                .state,
+            FrontierStoreBreakerState::Closed
+        );
+        assert_eq!(
+            store
+                .get_semantic_fold_breaker("ws-alpha", "route-a", "provider-a", "model-a", "policy-v1", 1)
+                .await?
+                .unwrap()
+                .state,
+            SemanticFoldBreakerState::Closed
+        );
+
+        // 2. LLM Compaction fault: immediate open on CostOverrun, isolated from other 3 domains.
+        let llm_attempt = LlmCompactionAttemptRecord::new(
+            session_id.clone(),
+            CompressionLayer::PromptReplay,
+            LlmCompactionMode::Fallback,
+            Some("provider-a".to_owned()),
+            Some("model-a".to_owned()),
+            500,
+            100,
+            LlmCompactionAttemptState::FellBack,
+            Some("cost_overrun".to_owned()),
+            None,
+            Some(LlmCompactionBreakerReason::CostOverrun),
+            Some(999_999),
+            None,
+        )?;
+        let llm_open = apply_llm_compaction_attempt(
+            &LlmCompactionBreakerPolicy::default(),
+            &llm_init,
+            &llm_attempt,
+            now + Duration::seconds(2),
+        )?;
+        assert_eq!(llm_open.state, LlmCompactionBreakerState::Open);
+        store.upsert_llm_compaction_breaker(llm_open).await?;
+
+        assert_eq!(
+            store
+                .get_frontier_store_breaker(&session_id)
+                .await?
+                .unwrap()
+                .state,
+            FrontierStoreBreakerState::Closed
+        );
+        assert_eq!(
+            store
+                .get_semantic_fold_breaker("ws-alpha", "route-a", "provider-a", "model-a", "policy-v1", 1)
+                .await?
+                .unwrap()
+                .state,
+            SemanticFoldBreakerState::Closed
+        );
+
+        // 3. Frontier Store fault: Conflict/Rejected stay neutral; 3 CommitFailed open breaker;
+        //    cooldown + HalfOpen probe + Success recovers only Frontier Store breaker.
+        let frontier_policy = FrontierStoreBreakerPolicy::default();
+        let after_conflict = apply_frontier_store_observation(
+            &frontier_policy,
+            &frontier_init,
+            FrontierStoreObservation::Conflict,
+            now + Duration::seconds(3),
+        )?;
+        assert_eq!(after_conflict.consecutive_failures, 0);
+        let mut frontier_curr = after_conflict;
+        for step in 0..3 {
+            frontier_curr = apply_frontier_store_observation(
+                &frontier_policy,
+                &frontier_curr,
+                FrontierStoreObservation::Failure(FrontierStoreFailureKind::CommitFailed),
+                now + Duration::seconds(4 + step),
+            )?;
+        }
+        assert_eq!(frontier_curr.state, FrontierStoreBreakerState::Open);
+        store
+            .upsert_frontier_store_breaker(frontier_curr.clone())
+            .await?;
+
+        // Semantic breaker still untouched.
+        assert_eq!(
+            store
+                .get_semantic_fold_breaker("ws-alpha", "route-a", "provider-a", "model-a", "policy-v1", 1)
+                .await?
+                .unwrap()
+                .state,
+            SemanticFoldBreakerState::Closed
+        );
+
+        // Recover Frontier Store after cooldown without resetting LLM breaker or ContextGuard.
+        let frontier_probe = plan_frontier_store_attempt(
+            &frontier_policy,
+            Some(frontier_curr),
+            session_id.clone(),
+            true,
+            now + Duration::seconds(70),
+        )?;
+        assert!(frontier_probe.permitted);
+        assert_eq!(
+            frontier_probe.breaker.state,
+            FrontierStoreBreakerState::HalfOpen
+        );
+        let frontier_recovered = apply_frontier_store_observation(
+            &frontier_policy,
+            &frontier_probe.breaker,
+            FrontierStoreObservation::Success,
+            now + Duration::seconds(71),
+        )?;
+        assert_eq!(frontier_recovered.state, FrontierStoreBreakerState::Closed);
+        store
+            .upsert_frontier_store_breaker(frontier_recovered)
+            .await?;
+
+        assert_eq!(
+            store
+                .get_llm_compaction_breaker(&session_id)
+                .await?
+                .unwrap()
+                .state,
+            LlmCompactionBreakerState::Open
+        );
+        assert!(
+            store
+                .get_context_guard_state(&session_id)
+                .await?
+                .unwrap()
+                .compaction_disabled
+        );
+
+        // 4. Semantic Fold fault: StoreFault is neutral; 3 Timeouts open ONLY (ws-alpha, route-a),
+        //    leaving route-b and ws-beta Closed and Frontier/LLM/Guard untouched.
+        let semantic_policy = SemanticFoldPolicy::v0192_canary();
+        let after_store_fault = apply_semantic_breaker_observation(
+            &semantic_policy,
+            &semantic_primary,
+            SemanticBreakerObservation::StoreFault,
+            now + Duration::seconds(72),
+        )?;
+        assert_eq!(after_store_fault.consecutive_failures, 0);
+
+        let mut semantic_curr = after_store_fault;
+        for step in 0..3 {
+            semantic_curr = apply_semantic_breaker_observation(
+                &semantic_policy,
+                &semantic_curr,
+                SemanticBreakerObservation::Failure(SemanticFoldBreakerReason::Timeout),
+                now + Duration::seconds(73 + step),
+            )?;
+        }
+        assert_eq!(semantic_curr.state, SemanticFoldBreakerState::Open);
+        store
+            .upsert_semantic_fold_breaker(semantic_curr.clone())
+            .await?;
+
+        assert_eq!(
+            store
+                .get_semantic_fold_breaker("ws-alpha", "route-b", "provider-a", "model-a", "policy-v1", 1)
+                .await?
+                .unwrap()
+                .state,
+            SemanticFoldBreakerState::Closed
+        );
+        assert_eq!(
+            store
+                .get_semantic_fold_breaker("ws-beta", "route-a", "provider-a", "model-a", "policy-v1", 1)
+                .await?
+                .unwrap()
+                .state,
+            SemanticFoldBreakerState::Closed
+        );
+        assert_eq!(
+            store
+                .get_frontier_store_breaker(&session_id)
+                .await?
+                .unwrap()
+                .state,
+            FrontierStoreBreakerState::Closed
+        );
+
+        // Cooldown recovery on (ws-alpha, route-a).
+        let semantic_probe = plan_semantic_breaker_attempt(
+            &semantic_policy,
+            Some(semantic_curr),
+            semantic_primary,
+            now + Duration::seconds(140),
+        )?;
+        assert!(semantic_probe.permitted);
+        let semantic_closed = apply_semantic_breaker_observation(
+            &semantic_policy,
+            &semantic_probe.breaker,
+            SemanticBreakerObservation::Success,
+            now + Duration::seconds(141),
+        )?;
+        assert_eq!(semantic_closed.state, SemanticFoldBreakerState::Closed);
+
+        Ok(())
+    }
+
+    #[test]
+    fn pipeline_shares_event_sequence_range_and_replay_coverage_helpers_without_duplication() {
+        let pipeline_src = include_str!("pipeline.rs").replace("\r\n", "\n");
+        let pipeline_prod = pipeline_src
+            .split("#[cfg(test)]\nmod t5_fault_isolation_and_pipeline_tests")
+            .next()
+            .expect("pipeline production source");
+        let transcript_src =
+            include_str!("stages/transcript_llm_autocompact.rs").replace("\r\n", "\n");
+
+        assert!(
+            pipeline_prod.contains("pub(crate) fn event_sequence_range("),
+            "pipeline must expose shared event_sequence_range helper"
+        );
+        assert!(
+            !transcript_src.contains("fn event_sequence_range("),
+            "transcript_llm_autocompact must reuse pipeline::event_sequence_range instead of duplicating it"
+        );
+        assert!(
+            pipeline_prod.contains("fn is_range_covered_by_replay_baseline("),
+            "pipeline must centralize replay baseline range coverage check"
+        );
+    }
 }

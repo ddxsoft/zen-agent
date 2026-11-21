@@ -180,70 +180,49 @@ fn provider_seed(
     Ok(refreshed)
 }
 
-pub(crate) fn compute_context_planning_shadow(
+struct PlannedRenderOutput {
+    plan: PromptAssemblyPlan,
+    request: ChatCompletionRequest,
+    shadow_trace: ContextPlanningShadowTrace,
+}
+
+fn plan_render_and_trace(
     seed: &ContextPlanningSeed,
-    legacy_messages: &[ModelMessage],
-    route: &ModelRouteDescriptor,
+    candidates: Vec<zen_agent_domain::ContextCandidate>,
+    envelope: &ContextBudgetEnvelope,
     legacy_request: &ChatCompletionRequest,
-) -> ContextPlanningShadowTrace {
-    let estimator = CharFallbackContextUnitEstimator;
-    let legacy_estimate = estimator.estimate_request(legacy_request, 128);
-    let seed = match provider_seed(seed, legacy_messages, legacy_request, &estimator) {
-        Ok(seed) => seed,
-        Err(_) => {
-            return ContextPlanningShadowTrace::render_failed(legacy_estimate.total_input_units)
-        }
-    };
-    let envelope = match resolve_provider_request_envelope(&seed, route, legacy_request, &estimator)
-    {
-        Ok(envelope) => envelope,
-        Err(error) => {
-            return ContextPlanningShadowTrace::envelope_invalid(
-                legacy_estimate.total_input_units,
-                &error,
-            )
-        }
-    };
-    let all_candidate_ids = seed
-        .candidates
-        .iter()
-        .map(|candidate| candidate.id.clone())
-        .collect::<Vec<_>>();
+    legacy_input_units: u32,
+    all_candidate_ids: &[zen_agent_domain::ContextCandidateId],
+    estimator: &dyn ContextUnitEstimator,
+) -> std::result::Result<PlannedRenderOutput, ProviderAttemptPreparationError> {
     let planning_started = Instant::now();
-    let plan = match plan_context(GlobalBudgetPlanInput {
+    let plan = plan_context(GlobalBudgetPlanInput {
         envelope: envelope.clone(),
-        candidates: seed.candidates,
-    }) {
-        Ok(plan) => plan,
-        Err(error) => {
-            return ContextPlanningShadowTrace::planner_rejected(
-                legacy_estimate.total_input_units,
-                &error,
-            )
-        }
-    };
-    let request = match render_context_plan(&plan, &seed.tail_messages, &legacy_request.tools) {
-        Ok(request) => request,
-        Err(_) => {
-            return ContextPlanningShadowTrace::render_failed(legacy_estimate.total_input_units)
-        }
-    };
-    let remeasurement = remeasure_context_plan(&plan, &request, &envelope, &estimator);
-    let mut trace = ContextPlanningShadowTrace::planned(
-        plan,
+        candidates,
+    })
+    .map_err(ProviderAttemptPreparationError::Planning)?;
+    let request = render_context_plan(&plan, &seed.tail_messages, &legacy_request.tools)
+        .map_err(|_| ProviderAttemptPreparationError::Render)?;
+    let remeasurement = remeasure_context_plan(&plan, &request, envelope, estimator);
+    let mut shadow_trace = ContextPlanningShadowTrace::planned(
+        plan.clone(),
         remeasurement,
         &request,
         legacy_request,
-        legacy_estimate.total_input_units,
-        &all_candidate_ids,
-        &envelope,
+        legacy_input_units,
+        all_candidate_ids,
+        envelope,
     );
-    trace.planning_latency_micros = Some(
+    shadow_trace.planning_latency_micros = Some(
         u64::try_from(planning_started.elapsed().as_micros())
             .unwrap_or(u64::MAX)
             .max(1),
     );
-    trace
+    Ok(PlannedRenderOutput {
+        plan,
+        request,
+        shadow_trace,
+    })
 }
 
 pub(crate) async fn prepare_provider_attempt(
@@ -285,28 +264,6 @@ pub(crate) async fn prepare_provider_attempt(
         resolve_provider_request_envelope(&seed, input.route, &legacy_request, &raw_estimator)
             .map_err(|_| ProviderAttemptPreparationError::Envelope)?;
 
-    let mut planning_candidates = seed.candidates.clone();
-    if production_calibration {
-        let ratio = effective_ratio_millis.expect("production calibration ratio");
-        for candidate in &mut planning_candidates {
-            candidate.estimated_units = calibrate_optional_candidate_units(
-                candidate.estimated_units,
-                candidate.required,
-                ratio,
-            );
-        }
-    }
-
-    let all_candidate_ids = seed
-        .candidates
-        .iter()
-        .map(|candidate| candidate.id.clone())
-        .collect::<Vec<_>>();
-    let planning_started = Instant::now();
-    let plan_result = plan_context(GlobalBudgetPlanInput {
-        envelope: envelope.clone(),
-        candidates: planning_candidates,
-    });
     let (request, shadow_trace, remaining_reducible_stage_count, degraded_stage_count) = match input
         .mode
     {
@@ -317,47 +274,72 @@ pub(crate) async fn prepare_provider_attempt(
             0,
         ),
         ContextPlanningRuntimeMode::Shadow => {
-            let shadow_trace = compute_context_planning_shadow(
-                input.seed,
-                input.legacy_messages,
-                input.route,
-                &legacy_request,
-            );
-            (legacy_request, shadow_trace, 0, 0)
-        }
-        ContextPlanningRuntimeMode::Planned => {
-            let plan = plan_result.map_err(ProviderAttemptPreparationError::Planning)?;
-            let request = render_context_plan(&plan, &seed.tail_messages, &legacy_request.tools)
-                .map_err(|_| ProviderAttemptPreparationError::Render)?;
-            let shadow_remeasurement =
-                remeasure_context_plan(&plan, &request, &envelope, estimator);
-            let mut shadow_trace = ContextPlanningShadowTrace::planned(
-                plan.clone(),
-                shadow_remeasurement,
-                &request,
+            let all_candidate_ids = seed
+                .candidates
+                .iter()
+                .map(|candidate| candidate.id.clone())
+                .collect::<Vec<_>>();
+            let shadow_trace = match plan_render_and_trace(
+                &seed,
+                seed.candidates.clone(),
+                &envelope,
                 &legacy_request,
                 legacy_estimate.total_input_units,
                 &all_candidate_ids,
+                &raw_estimator,
+            ) {
+                Ok(output) => output.shadow_trace,
+                Err(ProviderAttemptPreparationError::Planning(error)) => {
+                    ContextPlanningShadowTrace::planner_rejected(
+                        legacy_estimate.total_input_units,
+                        &error,
+                    )
+                }
+                Err(_) => {
+                    ContextPlanningShadowTrace::render_failed(legacy_estimate.total_input_units)
+                }
+            };
+            (legacy_request, shadow_trace, 0, 0)
+        }
+        ContextPlanningRuntimeMode::Planned => {
+            let all_candidate_ids = seed
+                .candidates
+                .iter()
+                .map(|candidate| candidate.id.clone())
+                .collect::<Vec<_>>();
+            let mut planning_candidates = seed.candidates.clone();
+            if production_calibration {
+                let ratio = effective_ratio_millis.expect("production calibration ratio");
+                for candidate in &mut planning_candidates {
+                    candidate.estimated_units = calibrate_optional_candidate_units(
+                        candidate.estimated_units,
+                        candidate.required,
+                        ratio,
+                    );
+                }
+            }
+            let planned = plan_render_and_trace(
+                &seed,
+                planning_candidates,
                 &envelope,
-            );
-            shadow_trace.planning_latency_micros = Some(
-                u64::try_from(planning_started.elapsed().as_micros())
-                    .unwrap_or(u64::MAX)
-                    .max(1),
-            );
+                &legacy_request,
+                legacy_estimate.total_input_units,
+                &all_candidate_ids,
+                estimator,
+            )?;
             if input.pipeline_enabled {
                 let reduced = reduction
-                    .reduce_planned_attempt(&plan, request, &envelope)
+                    .reduce_planned_attempt(&planned.plan, planned.request, &envelope)
                     .await
                     .map_err(|_| ProviderAttemptPreparationError::Reduction)?;
                 (
                     reduced.request,
-                    shadow_trace,
+                    planned.shadow_trace,
                     reduced.remaining_reducible_stage_count,
                     reduced.degraded_stage_count,
                 )
             } else {
-                (request, shadow_trace, 0, 0)
+                (planned.request, planned.shadow_trace, 0, 0)
             }
         }
     };
@@ -396,4 +378,166 @@ pub(crate) async fn prepare_provider_attempt(
         envelope,
         guard_decision,
     })
+}
+
+#[cfg(test)]
+mod t5_context_orchestration_tests {
+    use std::time::Duration;
+
+    use super::{prepare_provider_attempt, ProviderAttemptPreparationInput};
+    use crate::session::{
+        context_planning::{
+            candidate::{seed_from_prompt_sections_and_messages, ContextPlanningSeed},
+            estimator::CharFallbackContextUnitEstimator,
+        },
+        reduction::AppliedSubmitPromptReduction,
+    };
+    use crate::AttemptCalibration;
+    use zen_agent_domain::{
+        CalibrationRuntimeDecisionReason, ContextBudgetPolicy, ContextPlanningRuntimeMode,
+        EffectiveToolNamePolicy, ModelMessage, ToolInputSchema, ToolSpec,
+    };
+    use zen_agent_ports::ModelRouteDescriptor;
+
+    fn make_seed(
+        messages: &[ModelMessage],
+        mode: ContextPlanningRuntimeMode,
+        pipeline_enabled: bool,
+    ) -> ContextPlanningSeed {
+        let mut policy = ContextBudgetPolicy::legacy_default();
+        policy.global_context_planner_shadow_enabled = mode == ContextPlanningRuntimeMode::Shadow;
+        let mut seed = seed_from_prompt_sections_and_messages(
+            &[],
+            messages,
+            &policy,
+            &CharFallbackContextUnitEstimator,
+        );
+        seed.mode = mode;
+        seed.pipeline_enabled = pipeline_enabled;
+        seed
+    }
+
+    fn test_route(max_context_units: u32) -> ModelRouteDescriptor {
+        ModelRouteDescriptor::from_provider_status(
+            "primary",
+            "test-provider",
+            "test-model",
+            true,
+            false,
+            Some(max_context_units),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+    }
+
+    fn test_tool() -> ToolSpec {
+        ToolSpec::native("native.echo", "echo", ToolInputSchema::object(Vec::new()))
+    }
+
+    #[tokio::test]
+    async fn shadow_and_planned_share_common_planning_and_preserve_mode_semantics() {
+        let messages = vec![
+            ModelMessage::system("system"),
+            ModelMessage::user("hello context orchestration"),
+        ];
+        let tools = vec![test_tool()];
+        let route = test_route(8_000);
+        let cold = AttemptCalibration::Cold {
+            reason: CalibrationRuntimeDecisionReason::MissingState,
+        };
+
+        let legacy_seed = make_seed(&messages, ContextPlanningRuntimeMode::Legacy, false);
+        let legacy = prepare_provider_attempt(
+            ProviderAttemptPreparationInput {
+                seed: &legacy_seed,
+                legacy_messages: &messages,
+                canonical_tools: &tools,
+                route: &route,
+                tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
+                mode: ContextPlanningRuntimeMode::Legacy,
+                pipeline_enabled: false,
+                calibration: cold,
+            },
+            &AppliedSubmitPromptReduction,
+        )
+        .await
+        .expect("legacy mode prepares");
+
+        let shadow_seed = make_seed(&messages, ContextPlanningRuntimeMode::Shadow, false);
+        let shadow = prepare_provider_attempt(
+            ProviderAttemptPreparationInput {
+                seed: &shadow_seed,
+                legacy_messages: &messages,
+                canonical_tools: &tools,
+                route: &route,
+                tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
+                mode: ContextPlanningRuntimeMode::Shadow,
+                pipeline_enabled: false,
+                calibration: cold,
+            },
+            &AppliedSubmitPromptReduction,
+        )
+        .await
+        .expect("shadow mode prepares");
+
+        let planned_seed = make_seed(&messages, ContextPlanningRuntimeMode::Planned, true);
+        let planned = prepare_provider_attempt(
+            ProviderAttemptPreparationInput {
+                seed: &planned_seed,
+                legacy_messages: &messages,
+                canonical_tools: &tools,
+                route: &route,
+                tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
+                mode: ContextPlanningRuntimeMode::Planned,
+                pipeline_enabled: true,
+                calibration: cold,
+            },
+            &AppliedSubmitPromptReduction,
+        )
+        .await
+        .expect("planned mode prepares");
+
+        assert_eq!(shadow.request, legacy.request);
+        assert_eq!(shadow.request_source, ContextPlanningRuntimeMode::Shadow);
+        assert_eq!(planned.request_source, ContextPlanningRuntimeMode::Planned);
+        assert_eq!(
+            shadow.shadow_trace.plan.as_ref().map(|p| p.selected.len()),
+            planned.shadow_trace.plan.as_ref().map(|p| p.selected.len())
+        );
+        assert_eq!(
+            shadow.shadow_trace.remeasurement.as_ref().map(|r| r.rendered_input_units),
+            planned.shadow_trace.remeasurement.as_ref().map(|r| r.rendered_input_units)
+        );
+    }
+
+    #[test]
+    fn preparation_uses_single_shared_plan_render_orchestration_without_duplicate_shadow_recompute()
+    {
+        let source = include_str!("preparation.rs").replace("\r\n", "\n");
+        let prod = source
+            .split("#[cfg(test)]\nmod t5_context_orchestration_tests")
+            .next()
+            .expect("production section");
+
+        assert!(
+            prod.contains("fn plan_render_and_trace("),
+            "Shadow and Planned modes must share a single plan/render/remeasure helper"
+        );
+        assert!(
+            !prod.contains("compute_context_planning_shadow("),
+            "prepare_provider_attempt must not re-run provider_seed/envelope/plan_context in Shadow mode"
+        );
+        let prepare_fn = prod
+            .split("pub(crate) async fn prepare_provider_attempt(")
+            .nth(1)
+            .expect("prepare_provider_attempt body");
+        let before_mode_match = prepare_fn
+            .split("match input.mode")
+            .next()
+            .expect("code before mode match");
+        assert!(
+            !before_mode_match.contains("plan_context("),
+            "Legacy mode must not pay for unconditional plan_context before mode dispatch"
+        );
+    }
 }

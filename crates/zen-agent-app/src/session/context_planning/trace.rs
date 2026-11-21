@@ -1,6 +1,6 @@
 use zen_agent_domain::{
-    ChatCompletionRequest, ContextBudgetEnvelope, ContextBudgetEnvelopeError, ContextCandidateId,
-    ContextDecisionReason, ContextPlanningError, PromptAssemblyPlan,
+    ChatCompletionRequest, ContextBudgetEnvelope, ContextCandidateId, ContextDecisionReason,
+    ContextPlanningError, PromptAssemblyPlan,
 };
 
 use super::renderer::ContextPlanRemeasurement;
@@ -12,6 +12,7 @@ pub(crate) enum ContextPlanningShadowState {
     PlannedDiverged,
     PlannerRejected,
     RenderFailed,
+    #[allow(dead_code)] // Canonical state retained for shadow diagnostic parity & tests.
     EnvelopeInvalid,
 }
 
@@ -57,17 +58,6 @@ impl ContextPlanningShadowTrace {
             reason: None,
             planning_latency_micros: None,
         }
-    }
-
-    pub(crate) fn envelope_invalid(
-        legacy_estimated_input_units: u32,
-        error: &ContextBudgetEnvelopeError,
-    ) -> Self {
-        Self::degraded(
-            ContextPlanningShadowState::EnvelopeInvalid,
-            legacy_estimated_input_units,
-            envelope_error_reason(error),
-        )
     }
 
     pub(crate) fn planner_rejected(
@@ -177,18 +167,6 @@ fn planner_error_reason(error: &ContextPlanningError) -> &'static str {
             "unsupported_estimator_revision"
         }
         ContextPlanningError::ArithmeticOverflow => "arithmetic_overflow",
-    }
-}
-
-fn envelope_error_reason(error: &ContextBudgetEnvelopeError) -> &'static str {
-    match error {
-        ContextBudgetEnvelopeError::InvalidPercentOrder { .. } => "invalid_percent_order",
-        ContextBudgetEnvelopeError::ProviderWindowIsZero => "provider_window_is_zero",
-        ContextBudgetEnvelopeError::OutputReserveExceedsWindow { .. } => {
-            "output_reserve_exceeds_window"
-        }
-        ContextBudgetEnvelopeError::InsufficientInputCapacity => "insufficient_input_capacity",
-        ContextBudgetEnvelopeError::ArithmeticOverflow => "arithmetic_overflow",
     }
 }
 
