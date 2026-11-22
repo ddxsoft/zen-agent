@@ -212,7 +212,7 @@ async fn service_main() -> Result<()> {
                 database_url,
                 profile_dir,
             )?;
-            zen_agent_service::run_with_config(config).await
+            Box::pin(zen_agent_service::run_with_config(config)).await
         }
         Command::ApproveReadonlyHttpMcp {
             profile_dir,

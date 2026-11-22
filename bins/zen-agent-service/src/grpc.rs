@@ -892,17 +892,18 @@ impl ControlPlaneGrpc {
         );
         let app = match retrieval_fixture {
             Some((_, model)) => {
-                app_builder
-                    .build_with_chat_model_and_extension_catalog(
-                        RetrievalFixtureChatModel(model),
-                        catalog,
-                    )
-                    .await?
+                Box::pin(app_builder.build_with_chat_model_and_extension_catalog(
+                    RetrievalFixtureChatModel(model),
+                    catalog,
+                ))
+                .await?
             }
             None => {
-                app_builder
-                    .build_with_chat_model_and_extension_catalog(provider_state.clone(), catalog)
-                    .await?
+                Box::pin(app_builder.build_with_chat_model_and_extension_catalog(
+                    provider_state.clone(),
+                    catalog,
+                ))
+                .await?
             }
         };
 
@@ -1209,24 +1210,24 @@ where
 {
     let profile_owner = crate::mobile::ProfileOwner::acquire(&config.profile_dir)?;
     let prepared_access = crate::mobile::ServiceComposition::prepare_access_store(&config).await?;
-    let mut grpc = ControlPlaneGrpc::new_with_test_overrides(
+    let mut grpc = Box::pin(ControlPlaneGrpc::new_with_test_overrides(
         &config,
         feishu_transport_override,
         constrained_descriptor,
         None,
-    )
+    ))
     .await?;
     grpc.control_plane_listener = listener.local_addr()?;
     grpc.team_ingress = grpc
         .team_ingress
         .clone()
         .with_grpc_authority(listener.local_addr()?.to_string());
-    let mut composition = crate::mobile::ServiceComposition::from_grpc(
+    let mut composition = Box::pin(crate::mobile::ServiceComposition::from_grpc(
         &config,
         grpc.clone(),
         profile_owner,
         prepared_access,
-    )
+    ))
     .await?;
     let session_workspace = grpc
         .team_ingress
@@ -1336,37 +1337,38 @@ where
     composition.ready();
     let grpc_stopping = stopping.clone();
 
-    let server = Server::builder()
-        .layer(crate::team_auth::TeamGrpcLayer(grpc.team_ingress.clone()))
-        .add_service(
-            zen_agent_proto::control::team_auth_control_server::TeamAuthControlServer::new(
-                grpc.team_ingress.clone(),
+    let mut server = Box::pin(
+        Server::builder()
+            .layer(crate::team_auth::TeamGrpcLayer(grpc.team_ingress.clone()))
+            .add_service(
+                zen_agent_proto::control::team_auth_control_server::TeamAuthControlServer::new(
+                    grpc.team_ingress.clone(),
+                ),
+            )
+            .add_service(HealthControlServer::new(grpc.clone()))
+            .add_service(RuntimeControlServer::new(grpc.clone()))
+            .add_service(ExtensionControlServer::new(grpc.clone()))
+            .add_service(ChannelControlServer::new(grpc.clone()))
+            .add_service(CompatibilityControlServer::new(grpc.clone()))
+            .add_service(StewardshipControlServer::new(grpc.clone()))
+            .add_service(AutonomyControlServer::new(grpc.clone()))
+            .add_service(ProviderControlServer::new(grpc.clone()))
+            .add_service(ApprovalControlServer::new(grpc.clone()))
+            .add_service(ProfileControlServer::new(grpc.clone()))
+            .add_service(SkillCandidateControlServer::new(grpc.clone()))
+            .add_service(LearningIntentControlServer::new(grpc.clone()))
+            .add_service(SkillLifecycleControlServer::new(grpc.clone()))
+            .add_service(MemoryEvidenceControlServer::new(grpc.clone()))
+            .add_service(KnowledgeControlServer::new(grpc.clone()))
+            .add_service(TaskControlServer::new(grpc.clone()))
+            .add_service(DiagnosticsControlServer::new(grpc.clone()))
+            .add_service(SchedulerControlServer::new(grpc.clone()))
+            .add_service(SessionControlServer::new(grpc))
+            .serve_with_incoming_shutdown(
+                TcpListenerStream::new(listener),
+                grpc_stopping.cancelled_owned(),
             ),
-        )
-        .add_service(HealthControlServer::new(grpc.clone()))
-        .add_service(RuntimeControlServer::new(grpc.clone()))
-        .add_service(ExtensionControlServer::new(grpc.clone()))
-        .add_service(ChannelControlServer::new(grpc.clone()))
-        .add_service(CompatibilityControlServer::new(grpc.clone()))
-        .add_service(StewardshipControlServer::new(grpc.clone()))
-        .add_service(AutonomyControlServer::new(grpc.clone()))
-        .add_service(ProviderControlServer::new(grpc.clone()))
-        .add_service(ApprovalControlServer::new(grpc.clone()))
-        .add_service(ProfileControlServer::new(grpc.clone()))
-        .add_service(SkillCandidateControlServer::new(grpc.clone()))
-        .add_service(LearningIntentControlServer::new(grpc.clone()))
-        .add_service(SkillLifecycleControlServer::new(grpc.clone()))
-        .add_service(MemoryEvidenceControlServer::new(grpc.clone()))
-        .add_service(KnowledgeControlServer::new(grpc.clone()))
-        .add_service(TaskControlServer::new(grpc.clone()))
-        .add_service(DiagnosticsControlServer::new(grpc.clone()))
-        .add_service(SchedulerControlServer::new(grpc.clone()))
-        .add_service(SessionControlServer::new(grpc))
-        .serve_with_incoming_shutdown(
-            TcpListenerStream::new(listener),
-            grpc_stopping.cancelled_owned(),
-        );
-    tokio::pin!(server);
+    );
     tokio::pin!(shutdown);
     let (server_result, drain_result) = tokio::select! {
         result=&mut server => {

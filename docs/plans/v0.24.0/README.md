@@ -1,8 +1,8 @@
 # v0.24.0 架构收敛与减法重构
 
-2026-11-21 执行进展：**M1 按 T4.4 延期进行阶段收尾，M2 全部七项父任务（M2-T1 至 M2-T7）已完成出口审查（M2 父任务 7/7，全版 14/21），可进入 M3（M1-T4.4 延期与渠道限制仍保留）**。M1 实际计数仍为 15/16 工作包、4/5 父任务；T4.4 不记通过。后续任务仍遵循依赖及渠道限制，见 [M1 收尾与准入裁定](evidence/m1/15-conditional-closeout.md)、[M2-T1 完整出口审查](evidence/m2/31-t1-exit-closeout.md)、[M2-T2 完整出口审查](evidence/m2/34-t2-package-boundaries-and-exit-review.md)、[M2-T3 出口收尾](evidence/m2/40-t3-session-stewardship-and-exit-closeout.md)、[M2-T4 依赖组合与 Store 审计](evidence/m2/41-t4-dependency-composition-and-store-audit.md)、[M2-T5 上下文编排与 Wire](evidence/m2/42-t5-context-orchestration-and-wire.md)、[M2-T6 审批语义与安全恢复](evidence/m2/43-t6-approval-semantics-and-safe-recovery.md) 与 [M2-T7 有证据清理与 M2 阶段出口](evidence/m2/44-t7-evidence-backed-cleanup-and-m2-exit.md)。发布标志保持 false。
+2026-11-22 执行进展：**M1 按 T4.4 延期进行阶段收尾，M2 全部七项父任务（M2-T1 至 M2-T7，7/7）与 M3 全部六项父任务（M3-T1 至 M3-T6，6/6，14/14 工作包）均已完成阶段出口审查（全版 20/21，仅 M1-T4.4 保持延期与 Linux/容器现场平台缺口）**。M1 实际计数仍为 15/16 工作包、4/5 父任务；T4.4 不记通过。后续任务仍遵循依赖及渠道限制，见 [M1 收尾与准入裁定](evidence/m1/15-conditional-closeout.md)、[M2-T7 有证据清理与 M2 阶段出口](evidence/m2/44-t7-evidence-backed-cleanup-and-m2-exit.md)、[M3-T1 缓存收敛与堆上界](evidence/m3/01-t1-handle-cache-convergence.md)、[M3-T2 记忆查询与 FTS v2](evidence/m3/02-t2-memory-query-and-fts-optimization.md)、[M3-T3 作业执行与恢复](evidence/m3/03-t3-job-execution-and-recovery.md)、[M3-T4 DTO 映射精简](evidence/m3/04-t4-dto-mapping-streamlining.md)、[M3-T5 Mobile/Team HTTP 兼容](evidence/m3/05-t5-mobile-team-http-and-data-compat.md) 与 [M3-T6 线程栈测量及 M3 阶段出口](evidence/m3/06-t6-thread-stack-measurement-and-m3-exit.md)。发布标志保持 false。
 
-日期：2026-11-17；执行更新：2026-11-21。状态：**M0 基线出口通过，父任务3/3；M1 4/5、工作包15/16；M2 阶段出口通过，父任务7/7（M2-T1–T7全部完成），全版14/21 项（M0–M3）**。M1-T1/T2/T3/T5已完成，T1.2核心及真实QA完成，T4.4延后；详见[M1执行证据](2026-11-18-v0.24.0-m1-execution-evidence.md)。用户确认未发布新项目、无历史兼容需求，以 `5c72a0ec` 当前数据/配套客户端基线起步；保留新增写入/撤销、不重放未知效果的回退演练已完成。M2 7/7 已完成出口审查，M3 未启动，T4.4 延期与产品/环境缺口保留。
+日期：2026-11-17；执行更新：2026-11-22。状态：**M0 基线出口通过，父任务3/3；M1 4/5、工作包15/16；M2 阶段出口通过，父任务7/7；M3 阶段出口通过，父任务6/6（14/14工作包），全版20/21 项（M0–M3）**。M1-T1/T2/T3/T5已完成，T1.2核心及真实QA完成，T4.4延后；详见[M1执行证据](2026-11-18-v0.24.0-m1-execution-evidence.md)。用户确认未发布新项目、无历史兼容需求，以 `5c72a0ec` 当前数据/配套客户端基线起步；保留新增写入/撤销、不重放未知效果的回退演练已完成。M2 7/7 与 M3 6/6 已完成出口审查，T4.4 延期与 Linux/容器现场平台缺口保留。
 
 审评基线 f8e51cc4；原设计源码基线 00d7a7c7，两者 crates/、bins/ 无源码差异。执行时记录实际 commit。Cargo 0.20.0-alpha.1，implementation_complete=false、release_ready=false。
 
@@ -25,7 +25,7 @@ M2 当前执行见 [可实施计划](2026-11-19-v0.24.0-m2-implementation-plan.m
 | [M0 可实施任务计划](2026-11-17-v0.24.0-m0-implementation-plan.md) | 11/11工作包完成；父任务3/3，后续产品任务独立验收 |
 | [M1 可实施任务计划](2026-11-18-v0.24.0-m1-implementation-plan.md) | 将M1五个父任务拆为16个顺序工作包；文件/接口、RED→GREEN、故障恢复与阶段出口明确；15/16包完成，T4.4平台待补，T1.2已完成，T4.4按用户要求延后 |
 | [M2 可实施任务计划](2026-11-19-v0.24.0-m2-implementation-plan.md) | 七项结构收敛父任务全部完成出口审查（M2 7/7、全版 14/21，证据 01–44） |
-| [M3 可实施任务计划](2026-11-21-v0.24.0-m3-implementation-plan.md) | 基于 M2 收口代码（`8bcae57f`）将 M3 六个父任务（M3-T1–T6）细化为 14 个顺序工作包（`M3-T1.1`–`T6.2`）；当前已完成计划整理，尚未启动编码实现（M3 0/6） |
+| [M3 可实施任务计划](2026-11-21-v0.24.0-m3-implementation-plan.md) | 六个父任务（M3-T1–T6）、14 个顺序工作包（`M3-T1.1`–`T6.2`）全部完成阶段出口审查（M3 6/6、全版 20/21，证据 `evidence/m3/01`–`06`） |
 | [执行证据与出口审查](2026-11-17-v0.24.0-execution-evidence.md) | 环境/命令/原始日志、R01–R07复现、支持/迁移/平台矩阵及后续交接；产品红测与未验证项保留 |
 | [v0.23.1 验收报告](../../architecture/v0.23/v0.23.1/2026-11-16-zen-agent-v0.23.1-acceptance-report.md) | S0–S3 既有成果和前置基线 |
 

@@ -218,12 +218,12 @@ fn execute() -> u8 {
                     signal_cancellation.cancel();
                 }
             });
-            let result = crate::dispatch::run_cli_typed_with_control(
+            let result = Box::pin(crate::dispatch::run_cli_typed_with_control(
                 cli,
                 input,
                 runtime_cancellation,
                 Some(events_tx),
-            )
+            ))
             .await;
             signal_task.abort();
             result
