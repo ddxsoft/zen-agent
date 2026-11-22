@@ -4,6 +4,8 @@
 
 **状态：实现及Windows核心验收通过；Linux与Team现场出口待补，T4.4和M1-T4父任务不计完整完成。** M1完成工作包仍10/16、父任务2/5、全版5/21；implementation_complete=false、release_ready=false。下一独立开发包T5.1，T1.2质量矩阵与本包现场验收继续保留。
 
+2026-11-22，Linux x86_64 原生停止和持久化闭环补验通过，Team 试点现场仍待验收。以下为 2026-11-19 历史记录。 [Linux补验](../2026-11-22-linux-follow-up.md)
+
 ## 实际命令与结果
 
 | 记录（完整命令/参数、UTC、exit code、输入源码SHA） | 结果 | 结论 |

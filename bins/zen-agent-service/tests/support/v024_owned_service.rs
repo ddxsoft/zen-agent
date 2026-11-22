@@ -3,7 +3,7 @@
 use anyhow::{ensure, Context, Result};
 use std::{
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
     time::{Duration, Instant},
 };
 
@@ -273,7 +273,7 @@ try {
             );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        let code = self.exit_code()?;
+        let code = self.exit_status()?.code();
         ensure!(
             code == Some(0),
             "graceful exit={code:?}: {}",
@@ -282,19 +282,21 @@ try {
         Ok(())
     }
 
-    pub fn exit_code(&mut self) -> Result<Option<i32>> {
+    pub fn exit_status(&mut self) -> Result<ExitStatus> {
         #[cfg(windows)]
         {
+            use std::os::windows::process::ExitStatusExt;
+
             let mut code = 0;
             ensure!(
                 unsafe { GetExitCodeProcess(self.handle, &mut code) } != 0,
                 "owned child exit code unavailable"
             );
-            Ok(Some(code as i32))
+            Ok(ExitStatus::from_raw(code))
         }
         #[cfg(not(windows))]
         {
-            Ok(self.child.wait()?.code())
+            Ok(self.child.wait()?)
         }
     }
 }

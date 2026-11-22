@@ -19,6 +19,7 @@
    - **可选 IM 卡片/事件订阅**：若需要飞书直接接收卡片审批回调，需公网 HTTPS 入口指向 `/webhook/feishu` 并同时启动 `zen-agent-channeld`；仅使用 `/team/` Web 工作台审批时无需开放公网 Webhook。
 4. **Session 容器与策略**：
    - 将 [../policies/team-risk-policy.toml](../policies/team-risk-policy.toml) 复制到 `<profile-dir>/risk-policy.toml`；
+   - 服务账号必须属于固定的容器工作组 GID `65532`。用 `id -G` 核对服务进程的账号组，确保服务能为私有 Workspace 设置容器组权限。
    - 按 [../session/v0.23/README.md](../session/v0.23/README.md) 构建只读 Session 镜像并填入真实 `sha256` 摘要与 Docker CLI/endpoint 所有者。
    - 镜像元数据必须位于 `<profile-dir>/sandbox-runtime/session-image.json`，由服务账号持有并限制写权限；不要移到 `sandbox-runtime` 外或使用符号链接。
    - 模板 socket 使用 `unix:///run/docker.sock`。在目标节点用 `readlink -f /var/run/docker.sock` 核对真实 socket 路径；若不同，应将 `sandbox.docker.control.endpoint` 改为 `unix://` 加规范绝对路径，并按实际 socket 设置所有者规则。不要填写经过目录符号链接的路径。
@@ -55,7 +56,7 @@ python3 -B -m unittest discover -s packaging/team/tests -v
 
 channeld的check-config只校验并输出脱敏配置；运行状态以serve后的健康端点为准。Feishu webhook转发要求service配置与channeld使用同一bridge secret引用，服务端继续验证来源及用户绑定；bridge凭据不能代替Team用户身份。没有真实邮件backend时，启用邮件应报告unavailable，不会生成试点邮件。
 
-Windows已验证真实channeld进程、实际service入口及持久库重启重放，使用独立控制台Ctrl+C停止。没有声明Windows服务管理器停止支持。Linux原生SIGINT/SIGTERM与Team Docker现场尚未验收；当前机器Ubuntu缺少cargo/rustc、Docker daemon未运行。详见[T4.4进程与平台证据](../../docs/plans/v0.24.0/evidence/m1/09-channeld-process.md)。
+Windows与Linux x86_64 已验证真实channeld进程、实际service入口及持久库重启重放。Windows使用独立控制台Ctrl+C，Linux使用原生SIGINT/SIGTERM。Team Docker部署与真实渠道仍待试点现场验收。详见[Windows进程证据](../../docs/plans/v0.24.0/evidence/m1/09-channeld-process.md)与[Linux补验](../../docs/plans/v0.24.0/evidence/2026-11-22-linux-follow-up.md)。
 
 在具备Rust及离线依赖缓存的Linux节点，先运行以下两项核心验证。第一条会构建本次target的channeld binary，第二条实际服务测试使用它；不能替换为安装目录的旧程序。
 

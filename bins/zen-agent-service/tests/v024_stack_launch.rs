@@ -4,9 +4,10 @@ mod owned_process;
 use owned_process::OwnedService;
 use std::io::Read;
 use std::net::TcpListener;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
+#[cfg(not(target_os = "linux"))]
 const STACK_OVERFLOW_CODE_I32: i32 = -1073741571; // 0xc00000fd (STATUS_STACK_OVERFLOW)
 const PROFILE: &str = if cfg!(debug_assertions) {
     "debug"
@@ -20,6 +21,22 @@ struct RunOutput {
     stdout: String,
     stderr: String,
     overflowed: bool,
+}
+
+fn stack_overflowed(status: ExitStatus, stderr: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::ExitStatusExt;
+
+        const SIGABRT: i32 = 6;
+        status.signal() == Some(SIGABRT)
+            && stderr.contains("fatal runtime error: stack overflow, aborting")
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = stderr;
+        status.code() == Some(STACK_OVERFLOW_CODE_I32)
+    }
 }
 
 fn spawn_service_short(
@@ -69,13 +86,11 @@ fn spawn_service_short(
     };
     let stdout = stdout_thread.join().unwrap_or_default();
     let stderr = stderr_thread.join().unwrap_or_default();
-    let code = status.code();
-    let overflowed = code == Some(STACK_OVERFLOW_CODE_I32);
     RunOutput {
-        code,
+        code: status.code(),
         stdout,
+        overflowed: stack_overflowed(status, &stderr),
         stderr,
-        overflowed,
     }
 }
 
@@ -130,14 +145,15 @@ async fn run_serve_ready_and_stop(probe: (&str, &str)) -> (bool, RunOutput) {
             )
         });
     }
-    let code = child.exit_code().expect("read owned service exit code");
+    let status = child.exit_status().expect("read owned service exit status");
+    let stderr = std::fs::read_to_string(logs.join("stderr.log")).expect("service stderr");
     (
         ready,
         RunOutput {
-            code,
+            code: status.code(),
             stdout: std::fs::read_to_string(logs.join("stdout.log")).expect("service stdout"),
-            stderr: std::fs::read_to_string(logs.join("stderr.log")).expect("service stderr"),
-            overflowed: code == Some(STACK_OVERFLOW_CODE_I32),
+            overflowed: stack_overflowed(status, &stderr),
+            stderr,
         },
     )
 }
@@ -411,7 +427,13 @@ async fn stack_probe_service_rejects_invalid_env_and_measures_service_path() {
                 !ready,
                 "1 MiB Windows debug service must fail before readiness"
             );
-            assert_eq!(serve_out.code, Some(STACK_OVERFLOW_CODE_I32));
+            assert!(serve_out.overflowed, "exit code: {:?}", serve_out.code);
+        } else if cfg!(all(target_os = "linux", debug_assertions)) && size == "1048576" && !ready {
+            assert!(
+                serve_out.overflowed,
+                "1 MiB Linux debug service failed before readiness; stderr={}",
+                serve_out.stderr
+            );
         } else {
             assert!(
                 ready,

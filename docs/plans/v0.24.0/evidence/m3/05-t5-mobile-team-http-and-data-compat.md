@@ -62,7 +62,7 @@
 
 ## 3. 跨端验证记录
 
-Windows 上定向 Rust 测试共 79 项通过，Team Web 行为测试共 10 项通过。
+Windows 上定向 Rust 测试共 79 项通过，Team Web 行为测试共 10 项通过。2026-11-22，Linux x86_64 的 3 项 Mobile 重启与恢复用例及 10 项 Team Web 行为回归通过。 [Linux补验](../2026-11-22-linux-follow-up.md)
 
 | 范围 | 测试目标 | 结果 |
 |---|---|---|

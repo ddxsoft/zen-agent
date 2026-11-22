@@ -1,5 +1,7 @@
 # M3-T6 线程栈实进程测量、条件优化与 M3 阶段出口审查
 
+2026-11-22，Linux x86_64 的 debug、release 默认构建及栈探针共 8 项实进程验证通过。service 的 1 MiB 候选在 debug 构建中溢出，在 release 构建中就绪并正常退出。Linux aarch64 实机和栈高水位仍待测，5 处显式 16 MiB 栈配置保留。以下保留原 Windows 阶段证据。 [Linux 补验记录](../2026-11-22-linux-follow-up.md)
+
 - 对应任务：`M3-T6`（`M3-T6.1`：`9d68fceb`、`M3-T6.2`，RD09）及 M3 阶段硬出口核对
 - 分支：`master`
 - 历史构建与本轮 release 复测使用 `target/v024-m1/win10-x64-rust1991/default`。本轮 debug 使用临时 Cargo target 目录。

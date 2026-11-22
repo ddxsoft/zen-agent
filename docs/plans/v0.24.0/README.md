@@ -1,8 +1,8 @@
 # v0.24.0 架构收敛与减法重构
 
-2026-11-22 执行进展：**M1 按 T4.4 延期进行阶段收尾，M2 全部七项父任务（M2-T1 至 M2-T7，7/7）与 M3 全部六项父任务（M3-T1 至 M3-T6，6/6，14/14 工作包）均已完成阶段出口审查（全版 20/21，仅 M1-T4.4 保持延期与 Linux/容器现场平台缺口）**。M1 实际计数仍为 15/16 工作包、4/5 父任务；T4.4 不记通过。后续任务仍遵循依赖及渠道限制，见 [M1 收尾与准入裁定](evidence/m1/15-conditional-closeout.md)、[M2-T7 有证据清理与 M2 阶段出口](evidence/m2/44-t7-evidence-backed-cleanup-and-m2-exit.md)、[M3-T1 缓存收敛与堆上界](evidence/m3/01-t1-handle-cache-convergence.md)、[M3-T2 记忆查询与 FTS v2](evidence/m3/02-t2-memory-query-and-fts-optimization.md)、[M3-T3 作业执行与恢复](evidence/m3/03-t3-job-execution-and-recovery.md)、[M3-T4 DTO 映射精简](evidence/m3/04-t4-dto-mapping-streamlining.md)、[M3-T5 Mobile/Team HTTP 兼容](evidence/m3/05-t5-mobile-team-http-and-data-compat.md) 与 [M3-T6 线程栈测量及 M3 阶段出口](evidence/m3/06-t6-thread-stack-measurement-and-m3-exit.md)。发布标志保持 false。
+2026-11-22 执行进展：**M1 按 T4.4 延期进行阶段收尾，M2 全部七项父任务（M2-T1 至 M2-T7，7/7）与 M3 全部六项父任务（M3-T1 至 M3-T6，6/6，14/14 工作包）均已完成阶段出口审查（全版 20/21，仅 M1-T4.4 的 Team 试点现场验收延期）**。M1 实际计数仍为 15/16 工作包、4/5 父任务；T4.4 不记通过。后续任务仍遵循依赖及渠道限制，见 [M1 收尾与准入裁定](evidence/m1/15-conditional-closeout.md)、[M2-T7 有证据清理与 M2 阶段出口](evidence/m2/44-t7-evidence-backed-cleanup-and-m2-exit.md)、[M3-T1 缓存收敛与堆上界](evidence/m3/01-t1-handle-cache-convergence.md)、[M3-T2 记忆查询与 FTS v2](evidence/m3/02-t2-memory-query-and-fts-optimization.md)、[M3-T3 作业执行与恢复](evidence/m3/03-t3-job-execution-and-recovery.md)、[M3-T4 DTO 映射精简](evidence/m3/04-t4-dto-mapping-streamlining.md)、[M3-T5 Mobile/Team HTTP 兼容](evidence/m3/05-t5-mobile-team-http-and-data-compat.md) 与 [M3-T6 线程栈测量及 M3 阶段出口](evidence/m3/06-t6-thread-stack-measurement-and-m3-exit.md)。发布标志保持 false。
 
-日期：2026-11-17；执行更新：2026-11-22。状态：**M0 基线出口通过，父任务3/3；M1 4/5、工作包15/16；M2 阶段出口通过，父任务7/7；M3 阶段出口通过，父任务6/6（14/14工作包），全版20/21 项（M0–M3）**。M1-T1/T2/T3/T5已完成，T1.2核心及真实QA完成，T4.4延后；详见[M1执行证据](2026-11-18-v0.24.0-m1-execution-evidence.md)。用户确认未发布新项目、无历史兼容需求，以 `5c72a0ec` 当前数据/配套客户端基线起步；保留新增写入/撤销、不重放未知效果的回退演练已完成。M2 7/7 与 M3 6/6 已完成出口审查，T4.4 延期与 Linux/容器现场平台缺口保留。
+日期：2026-11-17；执行更新：2026-11-22。状态：**M0 基线出口通过，父任务3/3；M1 4/5、工作包15/16；M2 阶段出口通过，父任务7/7；M3 阶段出口通过，父任务6/6（14/14工作包），全版20/21 项（M0–M3）**。M1-T1/T2/T3/T5已完成，T1.2核心及真实QA完成，T4.4延后；详见[M1执行证据](2026-11-18-v0.24.0-m1-execution-evidence.md)。用户确认未发布新项目、无历史兼容需求，以 `5c72a0ec` 当前数据/配套客户端基线起步；保留新增写入/撤销、不重放未知效果的回退演练已完成。M2 7/7 与 M3 6/6 已完成出口审查，T4.4 的 Windows 与 Linux x86_64 核心已通过，Team 试点现场延期。见 [Linux 补验](evidence/2026-11-22-linux-follow-up.md)。
 
 审评基线 f8e51cc4；原设计源码基线 00d7a7c7，两者 crates/、bins/ 无源码差异。执行时记录实际 commit。Cargo 0.20.0-alpha.1，implementation_complete=false、release_ready=false。
 
@@ -48,4 +48,4 @@ M0已从 `fa72497c` 建立执行证据，按用户要求在当前master顺序执
 
 每项任务须有真实命令/场景、环境、commit、结果和日志。21 项均有可审阅处置、阶段出口及适用平台/集成证据通过后，才能宣称本版完成；候选优化可凭证据保留现状，核心承诺未满足或环境未验证仍是缺口。发布另遵循既有流程，不由文档状态推导 release_ready。
 
-本次已运行Cargo检查/定向测试、性能观察与合成库恢复，实际结果见执行证据；未运行真实容器/模型及Linux验证。implementation_complete=false、release_ready=false。
+已执行的检查、测试和恢复演练见执行证据。Team 试点现场仍待验收，`implementation_complete=false`、`release_ready=false`。

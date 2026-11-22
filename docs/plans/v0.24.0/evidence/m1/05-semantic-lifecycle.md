@@ -1,5 +1,7 @@
 # M1-T3.3：生命周期、词法后备与真实模型质量
 
+2026-11-22，Linux x86_64 的 1,000／10,000 条真实 ONNX 容量压测通过。以下为先前的核心验收记录。 [Linux 补验](../2026-11-22-linux-follow-up.md) · [容量报告](reports/semantic-capacity-linux-x86_64.json)
+
 起点 `24e1307298a755cbba3ab8255da278eef98e0f96`。主工作区master顺序执行，无子代理/worktree；遵守用户“只做核心测试、不做全量回归”。新增测试位于v024_semantic_scope_smoke的support/v024_semantic_lifecycle.rs。本包先补验收，仅在实际产品故障出现时修对应路径。
 
 ## 生命周期和权限边界
