@@ -58,12 +58,127 @@ enum Command {
     },
 }
 
+const DEFAULT_EXPLICIT_STACK_BYTES: usize = 16 * 1024 * 1024;
+
+#[cfg(feature = "stack-probe")]
+mod stack_probe {
+    use super::DEFAULT_EXPLICIT_STACK_BYTES;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum StackSizeChoice {
+        Default,
+        Bytes(usize),
+    }
+
+    impl StackSizeChoice {
+        fn label(self) -> String {
+            match self {
+                Self::Default => "default".to_owned(),
+                Self::Bytes(n) => n.to_string(),
+            }
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    pub(super) struct ProbeConfig {
+        pub(super) path: String,
+        pub(super) size: StackSizeChoice,
+    }
+
+    pub(super) fn load() -> anyhow::Result<Option<ProbeConfig>> {
+        let path = std::env::var("ZEN_STACK_PROBE_PATH").ok();
+        let bytes = std::env::var("ZEN_STACK_PROBE_BYTES").ok();
+        match (path, bytes) {
+            (None, None) => Ok(None),
+            (Some(_), None) | (None, Some(_)) => {
+                anyhow::bail!("ZEN_STACK_PROBE_PATH and ZEN_STACK_PROBE_BYTES must be set together")
+            }
+            (Some(path), Some(bytes)) => {
+                anyhow::ensure!(
+                    path == "service",
+                    "unsupported ZEN_STACK_PROBE_PATH for zen-agent-service: {path}"
+                );
+                let size = if bytes == "default" {
+                    StackSizeChoice::Default
+                } else {
+                    let parsed = bytes.parse::<usize>().map_err(|_| {
+                        anyhow::anyhow!("invalid ZEN_STACK_PROBE_BYTES value: {bytes}")
+                    })?;
+                    anyhow::ensure!(parsed > 0, "ZEN_STACK_PROBE_BYTES must be positive");
+                    StackSizeChoice::Bytes(parsed)
+                };
+                Ok(Some(ProbeConfig { path, size }))
+            }
+        }
+    }
+
+    pub(super) fn apply_thread_stack(
+        builder: std::thread::Builder,
+        probe: Option<&ProbeConfig>,
+    ) -> std::thread::Builder {
+        match probe {
+            Some(cfg) if cfg.path == "service" => match cfg.size {
+                StackSizeChoice::Default => builder,
+                StackSizeChoice::Bytes(n) => builder.stack_size(n),
+            },
+            _ => builder.stack_size(DEFAULT_EXPLICIT_STACK_BYTES),
+        }
+    }
+
+    #[cfg(windows)]
+    fn current_native_stack_bytes() -> Option<usize> {
+        extern "system" {
+            fn GetCurrentThreadStackLimits(low_limit: *mut usize, high_limit: *mut usize);
+        }
+        let mut low = 0usize;
+        let mut high = 0usize;
+        unsafe {
+            GetCurrentThreadStackLimits(&mut low, &mut high);
+        }
+        Some(high.saturating_sub(low))
+    }
+
+    #[cfg(not(windows))]
+    fn current_native_stack_bytes() -> Option<usize> {
+        None
+    }
+
+    pub(super) fn emit_handshake(probe: Option<&ProbeConfig>, status: &str) {
+        let Some(cfg) = probe.filter(|c| c.path == "service") else {
+            return;
+        };
+        let current = std::thread::current();
+        let tid = format!("{:?}", current.id()).replace(' ', "");
+        let tname = current.name().unwrap_or("unnamed").replace(' ', "_");
+        let native = current_native_stack_bytes()
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "unavailable".to_owned());
+        eprintln!(
+            "ZEN_STACK_PROBE path=service requested={} thread_id={} thread_name={} native_stack_bytes={} status={}",
+            cfg.size.label(),
+            tid,
+            tname,
+            native,
+            status
+        );
+    }
+}
+
 fn main() -> Result<()> {
+    #[cfg(feature = "stack-probe")]
+    let probe = stack_probe::load()?;
     // Debug builds of the serve future exceed the 1 MiB Windows main stack.
-    std::thread::Builder::new()
-        .name("zen-agent-service".to_owned())
-        .stack_size(16 * 1024 * 1024)
-        .spawn(service_main)
+    let builder = std::thread::Builder::new().name("zen-agent-service".to_owned());
+    #[cfg(feature = "stack-probe")]
+    let builder = stack_probe::apply_thread_stack(builder, probe.as_ref());
+    #[cfg(not(feature = "stack-probe"))]
+    let builder = builder.stack_size(DEFAULT_EXPLICIT_STACK_BYTES);
+    builder
+        .spawn(move || {
+            #[cfg(feature = "stack-probe")]
+            stack_probe::emit_handshake(probe.as_ref(), "entered");
+            service_main()
+        })
         .expect("service thread")
         .join()
         .unwrap_or_else(|payload| std::panic::resume_unwind(payload))

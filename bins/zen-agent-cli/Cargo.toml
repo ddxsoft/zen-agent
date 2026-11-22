@@ -39,6 +39,7 @@ zen-agent-service = { path = "../zen-agent-service", default-features = false }
 
 [features]
 test-helpers = []
+stack-probe = []
 
 [[test]]
 name = "default_entry_pty_smoke"
