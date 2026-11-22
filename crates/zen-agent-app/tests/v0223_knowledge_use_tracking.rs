@@ -17,7 +17,7 @@ mod runtime_support;
 #[tokio::test]
 async fn actual_runtime_chain_records_fetch_consumption_and_persisted_final_citation() -> Result<()>
 {
-    let (_files, app, store, _tracker, model) =
+    let (_files, app, store, _tracker, model, database_path) =
         runtime_support::runtime(true, false, false).await?;
     let session = app.session().start_session().await?;
     let result = app
@@ -40,11 +40,7 @@ async fn actual_runtime_chain_records_fetch_consumption_and_persisted_final_cita
         .iter()
         .find(|e| e.event_kind == RuntimeEventKind::AssistantTurnCompleted)
         .unwrap();
-    let raw = sqlx::SqlitePool::connect(&format!(
-        "sqlite://{}",
-        _files.temp.path().join("tracking.sqlite").display()
-    ))
-    .await?;
+    let raw = runtime_support::open_tracking_db(&database_path).await?;
     let citation: String = sqlx::query_scalar(
         "SELECT completion_event_id FROM knowledge_use_events WHERE kind='CitedInFinal'",
     )
@@ -365,7 +361,7 @@ async fn metadata_is_bounded_per_session_globally_and_by_fixed_ttl() -> Result<(
 #[tokio::test]
 async fn streaming_success_is_consumed_and_answer_without_citation_is_not_cited() -> Result<()> {
     for (streaming, citation) in [(true, true), (false, false)] {
-        let (_files, app, store, _tracker, _model) =
+        let (_files, app, store, _tracker, _model, _) =
             runtime_support::runtime(citation, false, streaming).await?;
         let session = app.session().start_session().await?;
         app.session()
@@ -387,7 +383,7 @@ async fn streaming_success_is_consumed_and_answer_without_citation_is_not_cited(
 
 #[tokio::test]
 async fn failed_provider_response_never_counts_the_delivered_fetch_as_consumed() -> Result<()> {
-    let (_files, app, store, _tracker, _model) =
+    let (_files, app, store, _tracker, _model, _) =
         runtime_support::runtime(true, true, false).await?;
     let session = app.session().start_session().await?;
     assert!(app

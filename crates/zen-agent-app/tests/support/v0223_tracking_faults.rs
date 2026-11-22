@@ -2,12 +2,9 @@ use super::*;
 
 #[tokio::test]
 async fn failed_diagnostic_transaction_does_not_fail_real_file_retrieval() -> Result<()> {
-    let (files, app, store, tracker, _model) = runtime_support::runtime(true, false, false).await?;
-    let raw = sqlx::SqlitePool::connect(&format!(
-        "sqlite://{}",
-        files.temp.path().join("tracking.sqlite").display()
-    ))
-    .await?;
+    let (_files, app, store, tracker, _model, database_path) =
+        runtime_support::runtime(true, false, false).await?;
+    let raw = runtime_support::open_tracking_db(&database_path).await?;
     sqlx::query("CREATE TRIGGER fixture_tracking_failure BEFORE INSERT ON knowledge_use_events BEGIN SELECT RAISE(ABORT,'fixture diagnostic failure'); END").execute(&raw).await?;
     let session = app.session().start_session().await?;
     let result = app
@@ -30,7 +27,8 @@ async fn failed_diagnostic_transaction_does_not_fail_real_file_retrieval() -> Re
 #[tokio::test]
 async fn partial_stream_and_cancelled_requests_do_not_count_consumption_or_citation() -> Result<()>
 {
-    let (_files, app, store, _tracker, model) = runtime_support::runtime(true, false, true).await?;
+    let (_files, app, store, _tracker, model, _) =
+        runtime_support::runtime(true, false, true).await?;
     model
         .stream_failure
         .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -46,7 +44,7 @@ async fn partial_stream_and_cancelled_requests_do_not_count_consumption_or_citat
         })
         .await?;
     assert_eq!((r.fetched, r.consumed, r.cited), (1, 0, 0));
-    let (_files, app, store, _tracker, model) =
+    let (_files, app, store, _tracker, model, _) =
         runtime_support::runtime(true, false, false).await?;
     model
         .paused
@@ -90,13 +88,9 @@ async fn partial_stream_and_cancelled_requests_do_not_count_consumption_or_citat
 
 #[tokio::test]
 async fn citation_is_not_recorded_when_final_event_cannot_commit() -> Result<()> {
-    let (files, app, store, _tracker, _model) =
+    let (_files, app, store, _tracker, _model, database_path) =
         runtime_support::runtime(true, false, false).await?;
-    let raw = sqlx::SqlitePool::connect(&format!(
-        "sqlite://{}",
-        files.temp.path().join("tracking.sqlite").display()
-    ))
-    .await?;
+    let raw = runtime_support::open_tracking_db(&database_path).await?;
     sqlx::query("CREATE TRIGGER fixture_final_failure BEFORE INSERT ON runtime_events WHEN NEW.event_kind='AssistantTurnCompleted' BEGIN SELECT RAISE(ABORT,'fixture final persistence failure'); END").execute(&raw).await?;
     let session = app.session().start_session().await?;
     assert!(app
@@ -165,7 +159,7 @@ async fn a_hung_diagnostic_write_returns_within_the_50ms_logical_budget() -> Res
 
 #[tokio::test]
 async fn failed_attempt_then_actual_retry_is_counted_once() -> Result<()> {
-    let (_files, app, store, _tracker, model) =
+    let (_files, app, store, _tracker, model, _) =
         runtime_support::runtime(true, false, false).await?;
     model
         .retry_once
@@ -188,7 +182,7 @@ async fn failed_attempt_then_actual_retry_is_counted_once() -> Result<()> {
 #[tokio::test]
 async fn changed_or_deleted_file_records_fetch_failure_and_no_consumption() -> Result<()> {
     for remove in [false, true] {
-        let (files, app, store, _tracker, model) =
+        let (files, app, store, _tracker, model, _) =
             runtime_support::runtime(true, false, false).await?;
         for name in ["guide.md", "other.md"] {
             model

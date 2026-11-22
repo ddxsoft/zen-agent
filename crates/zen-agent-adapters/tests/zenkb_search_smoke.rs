@@ -322,7 +322,25 @@ async fn contract_three_ranking_metadata_matches_actual_backend() -> Result<()> 
             assert_eq!(metadata["reranker_model_name"], "cohere-test");
             assert_eq!(metadata["reranker_model_revision"], "2");
         }
+        assert!(!metadata.contains_key("generated_description"));
         case.close().await?;
     }
+    // Vision generated_description flag must propagate to hit metadata and reject citation mismatch.
+    let case = HttpCase::start().await?;
+    let mut payload = case.search_fixture();
+    payload["ranking_method"] = json!("rrf");
+    payload["reranker"] = json!(null);
+    payload["hits"][0]["ranking_method"] = json!("rrf");
+    payload["hits"][0]["rerank_score"] = json!(null);
+    payload["hits"][0]["reranker"] = json!(null);
+    payload["hits"][0]["locator"]["generated_description"] = json!(true);
+    payload["hits"][0]["citation"]["locator"]["generated_description"] = json!(true);
+    case.enqueue_search(200, payload);
+    let result = case.retriever().search(case.query()).await?;
+    assert_eq!(
+        result.hits[0].metadata.as_map().get("generated_description").map(String::as_str),
+        Some("true")
+    );
+    case.close().await?;
     Ok(())
 }

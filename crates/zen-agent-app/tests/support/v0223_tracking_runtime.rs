@@ -1,5 +1,8 @@
 use super::*;
-use std::sync::Mutex;
+use std::{
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 use zen_agent_app::{
     KnowledgeCoordinator, KnowledgeHitPolicy, KnowledgeHitPolicyDecision, KnowledgeTrustTier,
     RuntimeBuilder, RuntimeKnowledgeDeps,
@@ -185,13 +188,13 @@ pub async fn runtime(
     SqliteRuntimeStateStore,
     Arc<zen_agent_app::KnowledgeUseTracker>,
     Script,
+    PathBuf,
 )> {
     let files = support::RetrievalFixture::filesystem().await?;
-    let url = format!(
-        "sqlite://{}",
-        files.temp.path().join("tracking.sqlite").display()
-    );
-    let store = SqliteRuntimeStateStore::connect(&url).await?;
+    let configured = files.temp.path().join("tracking.sqlite");
+    let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+    let layout = zen_agent_adapters::migrate_approval_authority_v0200(&configured).await?;
+    let store = SqliteRuntimeStateStore::connect_v0200_fenced(&configured, ttl).await?;
     let tracker = Arc::new(zen_agent_app::KnowledgeUseTracker::new(Arc::new(
         store.clone(),
     )));
@@ -207,12 +210,17 @@ pub async fn runtime(
     )?;
     let model = Script::new(citation, fail, streaming);
     let app = RuntimeBuilder::sqlite_defaults()
-        .with_database_url(url)
+        .with_database_url(format!("sqlite://{}", configured.display()))
         .with_workspace_root(files.temp.path().to_path_buf())
         .with_sqlite_runtime_state_store(store.clone())
         .with_knowledge_deps(knowledge)
         .with_knowledge_use_tracker(tracker.clone())
         .build_with_chat_model(model.clone())
         .await?;
-    Ok((files, app, store, tracker, model))
+    Ok((files, app, store, tracker, model, layout.database_path))
+}
+
+pub async fn open_tracking_db(database_path: &Path) -> Result<sqlx::SqlitePool> {
+    let options = sqlx::sqlite::SqliteConnectOptions::new().filename(database_path);
+    Ok(sqlx::SqlitePool::connect_with(options).await?)
 }

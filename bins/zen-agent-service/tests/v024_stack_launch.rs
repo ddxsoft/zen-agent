@@ -1,3 +1,7 @@
+#[allow(dead_code)]
+#[path = "support/v024_owned_service.rs"]
+mod owned_process;
+use owned_process::OwnedService;
 use std::io::Read;
 use std::net::TcpListener;
 use std::process::{Command, Stdio};
@@ -75,102 +79,65 @@ fn spawn_service_short(
     }
 }
 
-async fn run_serve_ready_and_stop(
-    probe_path: Option<&str>,
-    probe_bytes: Option<&str>,
-) -> (bool, RunOutput) {
+async fn run_serve_ready_and_stop(probe: (&str, &str)) -> (bool, RunOutput) {
+    use zen_agent_proto::control::{
+        health_control_client::HealthControlClient, HealthCheckRequest,
+    };
+
     let dir = tempfile::tempdir().expect("tempdir");
-    let layout = zen_agent_core::initialize_workspace_local_profile(dir.path())
-        .expect("init local profile");
-    let free_addr = TcpListener::bind("127.0.0.1:0")
+    let layout =
+        zen_agent_core::initialize_workspace_local_profile(dir.path()).expect("init local profile");
+    let address = TcpListener::bind("127.0.0.1:0")
         .expect("bind free loopback port")
         .local_addr()
-        .expect("local addr")
-        .to_string();
-    let db_path = dir.path().join("stack-probe-state");
-    let db_url = format!("sqlite://{}", db_path.display()).replace('\\', "/");
+        .expect("local addr");
+    let endpoint = format!("http://{address}");
+    let logs = dir.path().join("logs");
+    let mut child = OwnedService::start_with_stack_probe(
+        &layout.profile_dir,
+        &address.to_string(),
+        &logs,
+        Some(probe),
+    )
+    .expect("start owned service child");
 
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_zen-agent-service"));
-    cmd.args([
-        "serve",
-        "--bind-address",
-        &free_addr,
-        "--database-url",
-        &db_url,
-        "--profile-dir",
-    ])
-    .arg(&layout.profile_dir)
-    .env_remove("ZEN_STACK_PROBE_PATH")
-    .env_remove("ZEN_STACK_PROBE_BYTES")
-    .env_remove("RUST_MIN_STACK")
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
-    if let Some(path) = probe_path {
-        cmd.env("ZEN_STACK_PROBE_PATH", path);
-    }
-    if let Some(bytes) = probe_bytes {
-        cmd.env("ZEN_STACK_PROBE_BYTES", bytes);
-    }
-
-    let mut child = cmd.spawn().expect("spawn zen-agent-service serve");
-    let mut stdout_pipe = child.stdout.take().expect("stdout");
-    let mut stderr_pipe = child.stderr.take().expect("stderr");
-    let stdout_thread = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout_pipe.read_to_end(&mut buf);
-        String::from_utf8_lossy(&buf).into_owned()
-    });
-    let stderr_thread = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stderr_pipe.read_to_end(&mut buf);
-        String::from_utf8_lossy(&buf).into_owned()
-    });
-
-    let endpoint = format!("http://{free_addr}");
-    let deadline = Instant::now() + Duration::from_secs(12);
-    let mut became_ready = false;
-    let mut early_status = None;
-    while Instant::now() < deadline {
-        if let Some(status) = child.try_wait().expect("poll serve child") {
-            early_status = Some(status);
-            break;
-        }
-        if let Ok(mut client) =
-            zen_agent_proto::control::health_control_client::HealthControlClient::connect(
-                endpoint.clone(),
-            )
-            .await
-        {
-            if client
-                .check(zen_agent_proto::control::HealthCheckRequest {})
-                .await
-                .is_ok()
-            {
-                became_ready = true;
-                break;
+    let ready = tokio::time::timeout(Duration::from_secs(12), async {
+        while child.running().expect("poll owned service child") {
+            if let Ok(mut client) = HealthControlClient::connect(endpoint.clone()).await {
+                if let Ok(reply) = client.check(HealthCheckRequest {}).await {
+                    let health = reply.into_inner();
+                    if health.service_name == "zen-agent-service" && health.status == "SERVING" {
+                        return true;
+                    }
+                }
             }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        false
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "service readiness timed out at {probe:?}: {}",
+            child.diagnostics()
+        )
+    });
+    if ready {
+        child.shutdown().await.unwrap_or_else(|error| {
+            panic!(
+                "graceful service shutdown failed at {probe:?}: {error}; {}",
+                child.diagnostics()
+            )
+        });
     }
-
-    let status = if let Some(s) = early_status {
-        s
-    } else {
-        let _ = child.kill();
-        child.wait().expect("wait killed serve child")
-    };
-    let stdout = stdout_thread.join().unwrap_or_default();
-    let stderr = stderr_thread.join().unwrap_or_default();
-    let code = status.code();
-    let overflowed = code == Some(STACK_OVERFLOW_CODE_I32);
+    let code = child.exit_code().expect("read owned service exit code");
     (
-        became_ready,
+        ready,
         RunOutput {
             code,
-            stdout,
-            stderr,
-            overflowed,
+            stdout: std::fs::read_to_string(logs.join("stdout.log")).expect("service stdout"),
+            stderr: std::fs::read_to_string(logs.join("stderr.log")).expect("service stderr"),
+            overflowed: code == Some(STACK_OVERFLOW_CODE_I32),
         },
     )
 }
@@ -229,25 +196,32 @@ fn assert_native_bounds_match(requested: &str, handshake: &ProbeHandshake, conte
         handshake.requested, requested,
         "handshake requested field mismatch for {context}"
     );
-    assert!(!handshake.thread_id.is_empty(), "missing thread_id for {context}");
-    assert_eq!(handshake.status, "entered", "unexpected status for {context}");
+    assert_eq!(
+        handshake.thread_name, "zen-agent-service",
+        "wrong thread for {context}"
+    );
+    assert!(
+        !handshake.thread_id.is_empty(),
+        "missing thread_id for {context}"
+    );
+    assert_eq!(
+        handshake.status, "entered",
+        "unexpected status for {context}"
+    );
     #[cfg(windows)]
     {
         let actual = handshake.native_stack_bytes.unwrap_or_else(|| {
             panic!("Windows probe must report numeric native_stack_bytes ({context})")
         });
-        if requested != "default" {
-            let req = requested.parse::<usize>().expect("numeric requested bytes");
-            assert!(
-                actual >= req && actual <= req + 512 * 1024,
-                "native stack reserve mismatch for {context}: requested={req}, actual={actual}"
-            );
+        let expected = if requested == "default" {
+            2 * 1024 * 1024
         } else {
-            assert!(
-                actual > 0 && actual < 16 * 1024 * 1024,
-                "default stack should differ from explicit 16MiB ({context}): actual={actual}"
-            );
-        }
+            requested.parse::<usize>().expect("numeric requested bytes")
+        };
+        assert_eq!(
+            actual, expected,
+            "native stack reserve mismatch for {context}"
+        );
     }
     #[cfg(not(windows))]
     {
@@ -261,6 +235,10 @@ async fn default_service_build_ignores_probe_env_and_runs_all_paths() {
     let dir = tempfile::tempdir().expect("tempdir");
     let init_root = dir.path().join("init-root");
     let init_str = init_root.to_string_lossy().into_owned();
+    let missing_db = format!(
+        "sqlite://{}",
+        dir.path().join("missing-gate.sqlite3").display()
+    );
 
     let help = spawn_service_short(&["--help"], Some("bogus-path"), Some("not-a-number"));
     assert_eq!(help.code, Some(0), "stderr={}", help.stderr);
@@ -276,11 +254,7 @@ async fn default_service_build_ignores_probe_env_and_runs_all_paths() {
     assert!(!init.stderr.contains("ZEN_STACK_PROBE"));
 
     let bad_gate = spawn_service_short(
-        &[
-            "check-team-open-gate",
-            "--database-url",
-            "sqlite://definitely-missing-gate-db.sqlite3",
-        ],
+        &["check-team-open-gate", "--database-url", &missing_db],
         Some("service"),
         Some("1048576"),
     );
@@ -288,13 +262,18 @@ async fn default_service_build_ignores_probe_env_and_runs_all_paths() {
     assert!(!bad_gate.overflowed);
     assert!(!bad_gate.stderr.contains("ZEN_STACK_PROBE"));
 
-    let (ready, serve_out) = run_serve_ready_and_stop(Some("service"), Some("1048576")).await;
+    let (ready, serve_out) = run_serve_ready_and_stop(("service", "1048576")).await;
     assert!(!serve_out.overflowed);
     assert!(!serve_out.stderr.contains("ZEN_STACK_PROBE"));
     assert!(
         ready,
         "default service serve must become healthy; stdout={} stderr={}",
         serve_out.stdout, serve_out.stderr
+    );
+    assert_eq!(
+        serve_out.code,
+        Some(0),
+        "ready service must exit gracefully"
     );
     println!(
         "STACK_DEFAULT_ISOLATION bin=zen-agent-service profile={} ready={} status=ok",
@@ -319,15 +298,14 @@ async fn stack_probe_service_rejects_invalid_env_and_measures_service_path() {
     );
 
     let candidates = [
-        "16777216",
-        "8388608",
-        "4194304",
-        "2097152",
-        "1048576",
-        "default",
+        "16777216", "8388608", "4194304", "2097152", "1048576", "default",
     ];
 
     let dir = tempfile::tempdir().expect("tempdir");
+    let missing_db = format!(
+        "sqlite://{}",
+        dir.path().join("missing-gate.sqlite3").display()
+    );
     for size in candidates {
         let init_root = dir.path().join(format!("init-{size}"));
         let init_str = init_root.to_string_lossy().into_owned();
@@ -344,16 +322,14 @@ async fn stack_probe_service_rejects_invalid_env_and_measures_service_path() {
             help.overflowed,
             matched.and_then(|h| h.native_stack_bytes)
         );
-        if !help.overflowed {
-            let h = matched.unwrap_or_else(|| {
-                panic!("missing service handshake for help/{size} stderr={}", help.stderr)
-            });
-            assert_eq!(h.thread_name, "zen-agent-service");
-            assert_native_bounds_match(size, h, &format!("service/help/{size}"));
-            assert_eq!(help.code, Some(0));
-        } else {
-            assert_ne!(size, "16777216");
-        }
+        let handshake = matched.unwrap_or_else(|| {
+            panic!(
+                "missing service handshake for help/{size} stderr={}",
+                help.stderr
+            )
+        });
+        assert_native_bounds_match(size, handshake, &format!("service/help/{size}"));
+        assert_eq!(help.code, Some(0));
 
         // 2. init-profile
         let init = spawn_service_short(
@@ -371,23 +347,19 @@ async fn stack_probe_service_rejects_invalid_env_and_measures_service_path() {
             init.overflowed,
             matched.and_then(|h| h.native_stack_bytes)
         );
-        if !init.overflowed {
-            let h = matched.unwrap_or_else(|| {
-                panic!("missing service handshake for init-profile/{size} stderr={}", init.stderr)
-            });
-            assert_native_bounds_match(size, h, &format!("service/init-profile/{size}"));
-            assert_eq!(init.code, Some(0));
-        } else {
-            assert_ne!(size, "16777216");
-        }
+        let handshake = matched.unwrap_or_else(|| {
+            panic!(
+                "missing service handshake for init-profile/{size} stderr={}",
+                init.stderr
+            )
+        });
+        assert_native_bounds_match(size, handshake, &format!("service/init-profile/{size}"));
+        assert_eq!(init.code, Some(0));
+        assert!(init.stdout.contains("profile_dir:"));
 
         // 3. check-team-open-gate (invalid DB fast reject)
         let gate = spawn_service_short(
-            &[
-                "check-team-open-gate",
-                "--database-url",
-                "sqlite://definitely-missing-gate-db.sqlite3",
-            ],
+            &["check-team-open-gate", "--database-url", &missing_db],
             Some("service"),
             Some(size),
         );
@@ -401,18 +373,21 @@ async fn stack_probe_service_rejects_invalid_env_and_measures_service_path() {
             gate.overflowed,
             matched.and_then(|h| h.native_stack_bytes)
         );
-        if !gate.overflowed {
-            let h = matched.unwrap_or_else(|| {
-                panic!("missing service handshake for check-team-open-gate/{size} stderr={}", gate.stderr)
-            });
-            assert_native_bounds_match(size, h, &format!("service/gate/{size}"));
-            assert_ne!(gate.code, Some(0));
-        } else {
-            assert_ne!(size, "16777216");
-        }
+        let handshake = matched.unwrap_or_else(|| {
+            panic!(
+                "missing service handshake for check-team-open-gate/{size} stderr={}",
+                gate.stderr
+            )
+        });
+        assert_native_bounds_match(
+            size,
+            handshake,
+            &format!("service/check-team-open-gate/{size}"),
+        );
+        assert_eq!(gate.code, Some(1));
 
         // 4. serve startup + health ready + clean termination
-        let (ready, serve_out) = run_serve_ready_and_stop(Some("service"), Some(size)).await;
+        let (ready, serve_out) = run_serve_ready_and_stop(("service", size)).await;
         let hs = parse_handshakes(&serve_out.stderr);
         let matched = hs.iter().find(|h| h.path == "service");
         println!(
@@ -424,18 +399,30 @@ async fn stack_probe_service_rejects_invalid_env_and_measures_service_path() {
             serve_out.overflowed,
             matched.and_then(|h| h.native_stack_bytes)
         );
-        if !serve_out.overflowed {
-            let h = matched.unwrap_or_else(|| {
-                panic!("missing service handshake for serve/{size} stderr={}", serve_out.stderr)
-            });
-            assert_native_bounds_match(size, h, &format!("service/serve/{size}"));
+        let handshake = matched.unwrap_or_else(|| {
+            panic!(
+                "missing service handshake for serve/{size} stderr={}",
+                serve_out.stderr
+            )
+        });
+        assert_native_bounds_match(size, handshake, &format!("service/serve/{size}"));
+        if cfg!(all(windows, debug_assertions)) && size == "1048576" {
+            assert!(
+                !ready,
+                "1 MiB Windows debug service must fail before readiness"
+            );
+            assert_eq!(serve_out.code, Some(STACK_OVERFLOW_CODE_I32));
+        } else {
             assert!(
                 ready,
-                "serve failed to become ready at size={size} without overflow; stderr={}",
+                "serve failed to become ready at size={size}; stderr={}",
                 serve_out.stderr
             );
-        } else {
-            assert_ne!(size, "16777216", "16MiB baseline must not overflow on service/serve");
+            assert_eq!(
+                serve_out.code,
+                Some(0),
+                "ready service must exit gracefully"
+            );
         }
     }
 }

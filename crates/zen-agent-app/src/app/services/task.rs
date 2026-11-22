@@ -11,8 +11,7 @@ use uuid::Uuid;
 use zen_agent_domain::{
     evaluate_memory_archivist_threshold, ApprovalRequestId, ApprovalRequestRecord,
     ApprovalRequestState, ApprovalRequiredPayload, ApprovalResolvedPayload, ApprovalSafetyContext,
-    AssistantTurnCompletedPayload, BackgroundJobCompletedPayload, BackgroundJobId,
-    BackgroundJobLifecycleState, BackgroundJobRecord, BackgroundJobScheduledPayload,
+    AssistantTurnCompletedPayload, BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, BackgroundJobScheduledPayload,
     BackgroundJobStartedPayload, ContextSignalEmittedPayload, MemoryArchivistMode,
     MemoryArchivistPreset, MemoryArchivistThresholdInput, MemoryDepositionDegradedReason,
     MemoryDepositionPolicy, MemoryDepositionRunSummary, RuntimeEventKind, RuntimeEventRecord,
@@ -24,8 +23,8 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalDecision, BackgroundJobClaimRequest, BackgroundJobCompletionRequest,
-    BackgroundJobFailureRequest, BackgroundJobLeaseRenewRequest, BackgroundJobRecoveryRequest,
-    BackgroundJobStorePort, ClaimedBackgroundJob, ConsumePolicyToolOutcome,
+    BackgroundJobFailureRequest, BackgroundJobLeaseRenewRequest, BackgroundJobPublication,
+    BackgroundJobRecoveryRequest, BackgroundJobStorePort, ClaimedBackgroundJob, ConsumePolicyToolOutcome,
     DecideScopedApprovalOutcome, LearningIntentStorePort, LegacyApprovalHistoryReader,
     MemoryDepositionStorePort, MemoryStorePort, SessionStorePort, TaskEventStorePort,
     TaskStorePort, ToolCallStorePort,

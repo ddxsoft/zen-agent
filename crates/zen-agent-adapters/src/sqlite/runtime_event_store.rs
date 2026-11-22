@@ -181,47 +181,10 @@ impl RuntimeEventStorePort for SqliteRuntimeStateStore {
             .collect()
     }
 
-    async fn append_event(&self, mut event: RuntimeEventRecord) -> Result<RuntimeEventRecord> {
-        // Sequence allocation is store-owned SSOT. Callers may pass stale
-        // `events.len()+1` or a concurrent next_sequence_no; always take
-        // MAX(sequence_no)+1 under a transaction so UNIQUE(session_id, sequence_no)
-        // cannot fail for ordinary append races (chat after long tool/approval turns).
+    async fn append_event(&self, event: RuntimeEventRecord) -> Result<RuntimeEventRecord> {
         let mut tx = self.pool.begin().await?;
-        let max_sequence: Option<i64> = sqlx::query_scalar(
-            r#"
-            SELECT MAX(sequence_no)
-            FROM runtime_events
-            WHERE session_id = ?1
-            "#,
-        )
-        .bind(event.session_id.0.to_string())
-        .fetch_one(&mut *tx)
-        .await?;
-        event.sequence_no = max_sequence.unwrap_or(0).saturating_add(1);
-
-        sqlx::query(
-            r#"
-            INSERT INTO runtime_events (
-                event_id,
-                session_id,
-                sequence_no,
-                event_kind,
-                payload_json,
-                recorded_at
-            )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-            "#,
-        )
-        .bind(event.event_id.0.to_string())
-        .bind(event.session_id.0.to_string())
-        .bind(event.sequence_no)
-        .bind(event.event_kind.as_str())
-        .bind(event.payload_json.clone())
-        .bind(super::session_store::format_timestamp(event.recorded_at)?)
-        .execute(&mut *tx)
-        .await?;
+        let event = append_runtime_event_on(&mut tx, event).await?;
         tx.commit().await?;
-
         Ok(event)
     }
 
@@ -636,4 +599,45 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "AssistantTurnFailed" => Ok(RuntimeEventKind::AssistantTurnFailed),
         _ => Err(anyhow!("unknown event_kind: {value}")),
     }
+}
+
+/// Allocate the next sequence inside the caller's transaction.
+pub(super) async fn append_runtime_event_on(
+    connection: &mut sqlx::SqliteConnection,
+    mut event: RuntimeEventRecord,
+) -> Result<RuntimeEventRecord> {
+    let max_sequence: Option<i64> = sqlx::query_scalar(
+        r#"
+        SELECT MAX(sequence_no)
+        FROM runtime_events
+        WHERE session_id = ?1
+        "#,
+    )
+    .bind(event.session_id.0.to_string())
+    .fetch_one(&mut *connection)
+    .await?;
+    event.sequence_no = max_sequence.unwrap_or(0).saturating_add(1);
+
+    sqlx::query(
+        r#"
+        INSERT INTO runtime_events (
+            event_id,
+            session_id,
+            sequence_no,
+            event_kind,
+            payload_json,
+            recorded_at
+        )
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        "#,
+    )
+    .bind(event.event_id.0.to_string())
+    .bind(event.session_id.0.to_string())
+    .bind(event.sequence_no)
+    .bind(event.event_kind.as_str())
+    .bind(event.payload_json.clone())
+    .bind(super::session_store::format_timestamp(event.recorded_at)?)
+    .execute(&mut *connection)
+    .await?;
+    Ok(event)
 }

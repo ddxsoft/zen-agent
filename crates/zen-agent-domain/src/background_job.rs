@@ -91,7 +91,7 @@ impl BackgroundJobRecord {
     }
 
     pub fn is_legacy_sidecar_pseudo_task(task: &TaskRecord) -> bool {
-        task.input_text.starts_with("memory archivist ")
+        task.turn_id.is_empty() && task.input_text.starts_with("memory archivist ")
     }
 
     pub fn drives_task_lifecycle(&self, task: &TaskRecord) -> bool {

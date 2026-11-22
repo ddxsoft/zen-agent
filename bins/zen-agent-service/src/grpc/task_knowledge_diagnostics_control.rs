@@ -1632,7 +1632,21 @@ pub(super) fn parse_required_scheduler_execution_state(
 pub(super) fn parse_scheduler_execution_state(
     value: &ProtoSchedulerExecutionStateValue,
 ) -> Result<DomainSchedulerExecutionState, tonic::Status> {
-    DomainSchedulerExecutionState::parse(value.code.trim()).map_err(map_scheduler_input_error)
+    const PREFIX: &str = "SCHEDULER_EXECUTION_STATE_";
+    let invalid = || tonic::Status::invalid_argument("invalid scheduler operation input");
+    let code = value.code.trim();
+    let code = if value.value == 0 {
+        code.strip_prefix(PREFIX).unwrap_or(code)
+    } else {
+        let tag = ProtoSchedulerExecutionState::try_from(value.value).map_err(|_| invalid())?;
+        let label = tag.as_str_name();
+        let short_code = label.strip_prefix(PREFIX).ok_or_else(invalid)?;
+        if !code.is_empty() && code != short_code && code != label {
+            return Err(invalid());
+        }
+        short_code
+    };
+    DomainSchedulerExecutionState::parse(code).map_err(map_scheduler_input_error)
 }
 
 pub(super) fn parse_scheduler_time(value: &str) -> Result<OffsetDateTime, tonic::Status> {

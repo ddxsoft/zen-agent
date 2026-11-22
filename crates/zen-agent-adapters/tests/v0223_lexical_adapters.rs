@@ -601,6 +601,40 @@ async fn backfill_rebuilds_an_unsupported_v2_revision_before_reporting_ready() -
     Ok(())
 }
 
+#[tokio::test]
+async fn working_memory_sql_prefix_matches_rust_with_nul_and_unicode() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect("sqlite::memory:").await?;
+    for title in ["知识\0库一", "知识\0集二", "知识库三", "知识ASCII", ""] {
+        store
+            .create_memory(MemoryRecord::new_user(
+                title.into(),
+                "body".into(),
+                OffsetDateTime::UNIX_EPOCH,
+            ))
+            .await?;
+    }
+    let all = store.list_memories_for_context("eval", None).await?;
+    for prefix in ["知识\0库", "知识\0", "知识", ""] {
+        let expected: Vec<_> = all
+            .iter()
+            .filter(|record| record.title.starts_with(prefix))
+            .map(|record| &record.memory_id)
+            .collect();
+        let actual = store
+            .list_user_memories_by_title_prefix("eval", None, prefix)
+            .await?;
+        assert_eq!(
+            actual
+                .iter()
+                .map(|record| &record.memory_id)
+                .collect::<Vec<_>>(),
+            expected,
+            "prefix {prefix:?}",
+        );
+    }
+    Ok(())
+}
+
 fn percentile_ms(samples: &mut [f64], p: f64) -> f64 {
     samples.sort_by(|a, b| a.total_cmp(b));
     let idx = ((samples.len().saturating_sub(1)) as f64 * p).round() as usize;

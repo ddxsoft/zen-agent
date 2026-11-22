@@ -469,6 +469,98 @@ async fn scheduler_grpc_reports_disabled_empty_state_and_validates_mutation_reas
     Ok(())
 }
 
+#[tokio::test]
+async fn m3_t4_scheduler_client_round_trips_service_wire_enums() -> Result<()> {
+    use zen_agent_client::scheduler as client;
+
+    let (endpoint, shutdown, server) = spawn_test_server_without_background_scheduler().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    submit_prompt(endpoint.clone(), session_id, "background:echo dto-review").await?;
+
+    let status = client::get_scheduler_status(endpoint.clone()).await?;
+    assert_eq!(status.health, client::SchedulerHealth::Disabled);
+
+    let mut raw = SchedulerControlClient::connect(endpoint.clone()).await?;
+    for (value, code) in [
+        (0, "READY"),
+        (0, "SCHEDULER_EXECUTION_STATE_READY"),
+        (1, ""),
+        (1, "READY"),
+    ] {
+        let reply = raw
+            .list_scheduler_queue(ListSchedulerQueueRequest {
+                kind_code: Some("BACKGROUND_JOB".to_owned()),
+                execution_state: Some(SchedulerExecutionStateValue {
+                    value,
+                    code: code.to_owned(),
+                }),
+                limit: 10,
+            })
+            .await?
+            .into_inner();
+        assert_eq!(
+            reply.items.len(),
+            1,
+            "wire execution state ({value}, {code:?})"
+        );
+        let state = reply.items[0].execution_state.as_ref().expect("wire state");
+        assert_eq!(
+            (state.value, state.code.as_str()),
+            (SchedulerExecutionState::Ready as i32, "READY")
+        );
+    }
+    for (value, code) in [(0, ""), (999, "READY"), (4, "READY"), (1, "FUTURE_STATE")] {
+        let error = raw
+            .list_scheduler_queue(ListSchedulerQueueRequest {
+                kind_code: None,
+                execution_state: Some(SchedulerExecutionStateValue {
+                    value,
+                    code: code.to_owned(),
+                }),
+                limit: 10,
+            })
+            .await
+            .expect_err("unknown or conflicting execution state must be rejected");
+        assert_eq!(error.code(), tonic::Code::InvalidArgument);
+    }
+
+    let items = client::list_scheduler_queue(
+        endpoint.clone(),
+        client::SchedulerQueueQuery {
+            kind: Some("BACKGROUND_JOB".to_owned()),
+            execution_state: Some("READY".to_owned()),
+            limit: 10,
+        },
+    )
+    .await?;
+    let [item] = items.as_slice() else {
+        anyhow::bail!("expected one ready background job, got {items:?}");
+    };
+    assert_eq!(item.execution_state, client::SchedulerExecutionState::Ready);
+    assert_eq!(item.lease_state, client::SchedulerLeaseState::None);
+    assert_eq!(serde_json::to_value(item)?["execution_state"], "Ready");
+
+    let canceled = client::cancel_scheduler_work(
+        endpoint,
+        client::SchedulerMutationRequest {
+            work: item.work.clone(),
+            expected_state: "SCHEDULER_EXECUTION_STATE_READY".to_owned(),
+            expected_updated_at: item.updated_at.clone(),
+            operator_reason: "cancel round-trip fixture".to_owned(),
+        },
+    )
+    .await?;
+    assert_eq!(canceled.result, client::SchedulerOperationResult::Applied);
+    assert_eq!(
+        canceled.work.expect("canceled work").item.execution_state,
+        client::SchedulerExecutionState::Canceled
+    );
+
+    let _ = shutdown.send(());
+    server.await??;
+    Ok(())
+}
+
 fn env_lock() -> MutexGuard<'static, ()> {
     ENV_LOCK.lock().expect("env lock poisoned")
 }

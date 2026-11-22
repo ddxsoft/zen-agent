@@ -1,5 +1,5 @@
 //! Shared two-phase scoped handle/snapshot lease cache kernel for app-layer stores.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CacheQuotas {
@@ -133,18 +133,22 @@ where
             return Err(CacheError::CapacityExceeded);
         }
 
-        loop {
-            let mut session_handles_used = 0usize;
-            let mut session_bytes_used = 0usize;
-            let mut global_bytes_used = 0usize;
-            for entry in self.entries.values() {
-                global_bytes_used = global_bytes_used.saturating_add(entry.bytes);
-                if entry.bucket == *bucket {
-                    session_handles_used += 1;
-                    session_bytes_used = session_bytes_used.saturating_add(entry.bytes);
-                }
+        let mut session_handles_used = 0usize;
+        let mut session_bytes_used = 0usize;
+        let mut global_handles_used = self.entries.len();
+        let mut global_bytes_used = 0usize;
+        for entry in self.entries.values() {
+            global_bytes_used += entry.bytes;
+            if entry.bucket == *bucket {
+                session_handles_used += 1;
+                session_bytes_used += entry.bytes;
             }
+        }
 
+        // Plan evictions against the full request before removing any live entries.
+        let mut selected = BTreeSet::new();
+        let mut victims = Vec::new();
+        loop {
             let session_full = self.quotas.session_handles.is_some_and(|limit| {
                 session_handles_used
                     .checked_add(additional_handles)
@@ -155,9 +159,7 @@ where
                     .is_none_or(|total| total > limit)
             });
 
-            let global_full = self
-                .entries
-                .len()
+            let global_full = global_handles_used
                 .checked_add(additional_handles)
                 .is_none_or(|total| total > self.quotas.global_handles)
                 || global_bytes_used
@@ -165,29 +167,37 @@ where
                     .is_none_or(|total| total > self.quotas.global_bytes);
 
             if !session_full && !global_full {
-                return Ok(());
+                break;
             }
 
-            match self.eviction {
-                EvictionPolicy::HardReject => return Err(CacheError::CapacityExceeded),
-                EvictionPolicy::ScopedLru => {
-                    let victim = self
-                        .entries
-                        .iter()
-                        .filter(|(id, entry)| {
-                            !entry.prepared
-                                && Some(id.as_str()) != protected
-                                && (!session_full || entry.bucket == *bucket)
-                        })
-                        .min_by_key(|(_, entry)| entry.access)
-                        .map(|(id, _)| id.clone())
-                        .ok_or(CacheError::CapacityExceeded)?;
-                    if let Some(entry) = self.entries.remove(&victim) {
-                        on_remove(&victim, entry);
-                    }
-                }
+            if self.eviction == EvictionPolicy::HardReject {
+                return Err(CacheError::CapacityExceeded);
+            }
+            let (id, entry) = self
+                .entries
+                .iter()
+                .filter(|(id, entry)| {
+                    !entry.prepared
+                        && Some(id.as_str()) != protected
+                        && (!session_full || entry.bucket == *bucket)
+                        && !selected.contains(id.as_str())
+                })
+                .min_by_key(|(_, entry)| entry.access)
+                .ok_or(CacheError::CapacityExceeded)?;
+            selected.insert(id.as_str());
+            victims.push(id.clone());
+            global_handles_used -= 1;
+            global_bytes_used -= entry.bytes;
+            if entry.bucket == *bucket {
+                session_handles_used -= 1;
+                session_bytes_used -= entry.bytes;
             }
         }
+
+        for id in victims {
+            self.remove(&id, &mut *on_remove);
+        }
+        Ok(())
     }
 
     pub(crate) fn prepare_one_with(
@@ -200,8 +210,9 @@ where
         mut on_remove: impl FnMut(&str, CacheEntry<Bucket, Value, Time>),
     ) -> Result<String, CacheError> {
         self.purge(now, &mut on_remove);
+        let access = self.clock.checked_add(1).ok_or(CacheError::ClockOverflow)?;
         self.make_room(bucket, 1, bytes, None, &mut on_remove)?;
-        let access = self.tick()?;
+        self.clock = access;
         let id = self.fresh_id();
         let value = build_value(&id);
         self.entries.insert(
@@ -227,44 +238,36 @@ where
         mut on_remove: impl FnMut(&str, CacheEntry<Bucket, Value, Time>),
     ) -> Result<Vec<String>, CacheError> {
         self.purge(now, &mut on_remove);
-        if self.eviction == EvictionPolicy::HardReject {
-            let mut total_bytes = 0usize;
-            for item in &items {
-                total_bytes = total_bytes
-                    .checked_add(item.bytes)
-                    .ok_or(CacheError::CapacityExceeded)?;
-            }
-            self.make_room(bucket, items.len(), total_bytes, None, &mut on_remove)?;
+        let mut total_bytes = 0usize;
+        for item in &items {
+            total_bytes = total_bytes
+                .checked_add(item.bytes)
+                .ok_or(CacheError::CapacityExceeded)?;
         }
+        let ticks = u64::try_from(items.len()).map_err(|_| CacheError::ClockOverflow)?;
+        let next_clock = self
+            .clock
+            .checked_add(ticks)
+            .ok_or(CacheError::ClockOverflow)?;
+        self.make_room(bucket, items.len(), total_bytes, None, &mut on_remove)?;
 
         let mut ids = Vec::with_capacity(items.len());
-        let inserted = (|| {
-            for item in items {
-                if self.eviction == EvictionPolicy::ScopedLru {
-                    self.make_room(bucket, 1, item.bytes, None, &mut on_remove)?;
-                }
-                let access = self.tick()?;
-                let id = self.fresh_id();
-                self.entries.insert(
-                    id.clone(),
-                    CacheEntry {
-                        bucket: bucket.clone(),
-                        value: item.value,
-                        expires_at,
-                        access,
-                        bytes: item.bytes,
-                        prepared: true,
-                    },
-                );
-                ids.push(id);
-            }
-            Ok::<(), CacheError>(())
-        })();
-
-        if let Err(err) = inserted {
-            self.rollback(&ids, on_remove);
-            return Err(err);
+        for (item, previous_access) in items.into_iter().zip(self.clock..next_clock) {
+            let id = self.fresh_id();
+            self.entries.insert(
+                id.clone(),
+                CacheEntry {
+                    bucket: bucket.clone(),
+                    value: item.value,
+                    expires_at,
+                    access: previous_access + 1,
+                    bytes: item.bytes,
+                    prepared: true,
+                },
+            );
+            ids.push(id);
         }
+        self.clock = next_clock;
         Ok(ids)
     }
 
@@ -622,6 +625,54 @@ mod tests {
             Some(CacheError::Unavailable)
         );
         assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn rejected_lru_batch_preserves_other_sessions_and_skips_eviction_callbacks() {
+        let mut cache = ScopedLeaseCache::new(
+            CacheQuotas {
+                session_handles: Some(3),
+                session_bytes: Some(1024),
+                global_handles: 4,
+                global_bytes: 1024,
+            },
+            EvictionPolicy::ScopedLru,
+        );
+        let item = || PreparedItem {
+            value: (),
+            bytes: 128,
+        };
+        let other = cache
+            .prepare_batch(&"other", vec![item(), item()], 1, 100, |_, _| {})
+            .unwrap();
+        cache.commit(&other, 1, |_| true, |_, _| {}).unwrap();
+        let pending = cache
+            .prepare_batch(&"requesting", vec![item()], 1, 100, |_, _| {})
+            .unwrap();
+        let local = cache
+            .prepare_batch(&"requesting", vec![item()], 1, 100, |_, _| {})
+            .unwrap();
+        cache.commit(&local, 1, |_| true, |_, _| {}).unwrap();
+        let mut evicted = Vec::new();
+
+        // Even evicting the local committed entry would leave one slot too few.
+        assert_eq!(
+            cache.prepare_batch(
+                &"requesting",
+                vec![item(), item(), item()],
+                2,
+                100,
+                |id, _| evicted.push(id.to_owned()),
+            ),
+            Err(CacheError::CapacityExceeded)
+        );
+        assert!(evicted.is_empty());
+        assert_eq!(cache.len(), 4);
+        assert_eq!(cache.total_bytes(), 512);
+        assert!(cache.get(&pending[0]).unwrap().prepared);
+        for id in other.into_iter().chain(local) {
+            assert!(!cache.get(&id).unwrap().prepared);
+        }
     }
 
     #[test]

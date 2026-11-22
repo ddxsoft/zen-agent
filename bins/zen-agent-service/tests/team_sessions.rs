@@ -6,15 +6,17 @@ use axum::{
 };
 use http::{Request, StatusCode};
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::Arc;
 use time::{Duration, OffsetDateTime};
 use tower::ServiceExt;
-use zen_agent_adapters::SqliteRuntimeStateStore;
+use zen_agent_adapters::{mobile_access::sqlite::SqliteAccessStore, SqliteRuntimeStateStore};
 use zen_agent_app::{
     team_auth::{LoginPoll, TeamAuthService},
     workspace::WorkspaceService,
 };
 use zen_agent_domain::{
+    mobile_access::{ArtifactRef, FrozenOutputContext, OutputClaim, OutputCommand, OwnerKey},
     ActorContext, ApprovalPresentationV1, ApprovalRequestLifecycle, ApprovalScope,
     ApprovalTtlPolicy, ApproverRoute, AssistantTurnCompletedPayload, BackendKind,
     ExecutionIdentity, ExecutionOrigin, ExternalIdentity, OrgRole, PolicyDecision,
@@ -26,8 +28,8 @@ use zen_agent_domain::{
     MAX_SESSION_GRANT_TTL_SECONDS, POLICY_TOOL_ONCE_REASON_CODE,
 };
 use zen_agent_ports::{
-    ApprovalAuthorityStorePort, IdentityProviderPort, RuntimeEventStorePort, TaskStorePort,
-    TeamIdentityStorePort,
+    mobile_access::AccessStorePort, mobile_outputs::OutputStorePort, ApprovalAuthorityStorePort,
+    IdentityProviderPort, RuntimeEventStorePort, TaskStorePort, TeamIdentityStorePort,
 };
 
 #[path = "../../../crates/zen-agent-app/tests/support/session_workspace.rs"]
@@ -568,6 +570,37 @@ async fn team_sessions_overview_and_pending_approvals_enforce_ownership_and_main
     Ok(())
 }
 
+async fn workbench_router(
+    root: &Path,
+    runtime: Arc<SqliteRuntimeStateStore>,
+    access: Arc<SqliteAccessStore>,
+    auth: Arc<TeamAuthService>,
+    containers: Arc<session_workspace::FakeContainer>,
+) -> Result<(Router, Arc<WorkspaceService>)> {
+    let users = root.join("users");
+    let workspace = Arc::new(
+        WorkspaceService::new(runtime.clone(), users.clone())?
+            .with_session_containers(containers.clone()),
+    );
+    let governance_app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_team_enforced(true)
+        .with_team_risk_policy_path(root.join("risk-policy.toml"))
+        .with_database_url(format!("sqlite://{}", root.join("state.db").display()))
+        .with_sqlite_runtime_state_store(runtime.as_ref().clone())
+        .with_workspace_root(users.clone())
+        .with_session_workspace(workspace.clone())
+        .build()
+        .await?;
+    let app = zen_agent_service::team_auth::router(
+        zen_agent_service::team_auth::TeamIngress::new(auth, "https://zen.example", None)?
+            .with_resources(runtime.clone(), access)
+            .with_workspace_files(runtime, users)?
+            .with_session_containers(containers)?
+            .with_governance_app(governance_app),
+    );
+    Ok((app, workspace))
+}
+
 #[tokio::test]
 async fn team_sessions_prompt_approval_decision_and_artifact_save_end_to_end() -> Result<()> {
     let _ = tracing_subscriber::fmt().with_test_writer().try_init();
@@ -595,22 +628,20 @@ async fn team_sessions_prompt_approval_decision_and_artifact_save_end_to_end() -
         TeamAuthService::new(store.clone(), store.clone(), Some(Arc::new(Provider))).await?,
     );
     let containers = Arc::new(session_workspace::FakeContainer::default());
-    let workspace_service = Arc::new(
-        WorkspaceService::new(store.clone(), temp.path().join("users"))?
-            .with_session_containers(containers.clone()),
-    );
-    let governance_app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
-        .with_team_enforced(true)
-        .with_team_risk_policy_path(temp.path().join("risk-policy.toml"))
-        .with_database_url(format!("sqlite://{}", db_path.display()))
-        .with_sqlite_runtime_state_store((*store).clone())
-        .with_workspace_root(temp.path().join("users"))
-        .with_session_workspace(workspace_service.clone())
-        .build()
-        .await?;
+    let access_path = temp.path().join("access.sqlite3");
+    let access = Arc::new(SqliteAccessStore::connect(&access_path).await?);
+    let (app, workspace_service) = workbench_router(
+        temp.path(),
+        store.clone(),
+        access.clone(),
+        auth.clone(),
+        containers.clone(),
+    )
+    .await?;
 
     let (user_a, actor_a, token_a) = login_user(&auth, &store, "Alice", OrgRole::Member).await?;
     let (_user_b, _actor_b, token_b) = login_user(&auth, &store, "Bob", OrgRole::Member).await?;
+    let (_, _, revoked_token) = login_user(&auth, &store, "Revoked", OrgRole::Member).await?;
     let (admin_m, admin_actor, token_m) =
         login_user(&auth, &store, "MaintainerAdmin", OrgRole::Admin).await?;
 
@@ -661,13 +692,6 @@ async fn team_sessions_prompt_approval_decision_and_artifact_save_end_to_end() -
     let artifact = workspace_service
         .deliver_artifact(&actor_a, &session.session_id, "deliverable.txt")
         .await?;
-
-    let app = zen_agent_service::team_auth::router(
-        zen_agent_service::team_auth::TeamIngress::new(auth, "https://zen.example", None)?
-            .with_workspace_files(store.clone(), temp.path().join("users"))?
-            .with_session_containers(containers)?
-            .with_governance_app(governance_app),
-    );
 
     // 1. Cross-owner cannot submit prompt to Alice's session
     assert_eq!(
@@ -785,6 +809,102 @@ async fn team_sessions_prompt_approval_decision_and_artifact_save_end_to_end() -
         StatusCode::FORBIDDEN
     );
 
+    let legacy_owner = OwnerKey::new("https://mobile.fixture", "legacy-alice", "instance")?;
+    let session_id = session.session_id.0.to_string();
+    access
+        .bind_session(&legacy_owner, &session_id, None)
+        .await?;
+    let command = OutputCommand {
+        client_output_id: uuid::Uuid::new_v4().to_string(),
+        preset_id: "generic".into(),
+        preset_revision: "1".into(),
+        artifact_refs: vec![
+            ArtifactRef {
+                artifact_id: uuid::Uuid::new_v4().to_string(),
+            },
+            ArtifactRef {
+                artifact_id: uuid::Uuid::new_v4().to_string(),
+            },
+        ],
+        question: "retained output".into(),
+    };
+    let OutputClaim::Created(output) = access
+        .claim_output(
+            &legacy_owner,
+            &session_id,
+            &command,
+            &FrozenOutputContext::from_value(serde_json::json!({"sources": []}))?,
+            "preset",
+            &uuid::Uuid::new_v4().to_string(),
+        )
+        .await?
+    else {
+        anyhow::bail!("expected a fresh retained output");
+    };
+    access.backfill_team_ownership(&store).await?;
+    let output_path = format!("/api/v1/team/outputs/{}", output.output_id);
+    assert_eq!(
+        http_call(&app, "GET", &output_path, Some(&token_a), None)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        http_call(
+            &app,
+            "POST",
+            "/auth/token/revoke",
+            Some(&revoked_token),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::NO_CONTENT
+    );
+
+    drop(app);
+    drop(workspace_service);
+    drop(auth);
+    drop(store);
+    access.close().await;
+    drop(access);
+
+    let store = Arc::new(
+        SqliteRuntimeStateStore::connect_v0200_fenced(&db_path, ttl_policy.clone()).await?,
+    );
+    let access = Arc::new(SqliteAccessStore::connect(&access_path).await?);
+    let auth = Arc::new(TeamAuthService::new(store.clone(), store.clone(), None).await?);
+    let (app, _) = workbench_router(temp.path(), store, access, auth, containers).await?;
+    let rejected = http_call(&app, "GET", "/api/v1/me", Some(&revoked_token), None).await;
+    assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(json_body(rejected).await?["error"], "invalid_token");
+    let retained = http_call(&app, "GET", &output_path, Some(&token_a), None).await;
+    assert_eq!(retained.status(), StatusCode::OK);
+    let retained = json_body(retained).await?;
+    assert_eq!(retained["output_id"], output.output_id);
+    assert_eq!(retained["owner_id"], user_a.user_id.0.to_string());
+    assert_eq!(
+        http_call(&app, "GET", &output_path, Some(&token_b), None)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let pending = http_call(
+        &app,
+        "GET",
+        "/api/v1/approvals/pending",
+        Some(&token_m),
+        None,
+    )
+    .await;
+    assert_eq!(pending.status(), StatusCode::OK);
+    let pending = json_body(pending).await?;
+    assert!(pending["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["request_id"] == req_id));
+
     // Maintainer approves via HTTP -> continues task & commits document
     let maint_decide = http_call(
         &app,
@@ -803,6 +923,24 @@ async fn team_sessions_prompt_approval_decision_and_artifact_save_end_to_end() -
         ),
         "unexpected approval_state: {maint_json}"
     );
+
+    let resumed = http_call(
+        &app,
+        "GET",
+        &format!("/api/v1/sessions/{session_id}"),
+        Some(&token_a),
+        None,
+    )
+    .await;
+    assert_eq!(resumed.status(), StatusCode::OK);
+    let resumed = json_body(resumed).await?;
+    let resumed_task = resumed["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["task_id"] == wait_json["task_id"])
+        .expect("resumed task");
+    assert_eq!(resumed_task["lifecycle_state"], "COMPLETED");
 
     // 4. Owner can deny their own escalated request
     let deny_prompt = format!(

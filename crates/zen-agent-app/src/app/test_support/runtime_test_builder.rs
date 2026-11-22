@@ -1136,7 +1136,23 @@ Use this fixture only for runtime setup-needed smoke tests.
     {
         let result_admission = self.result_admission.clone();
         let (database_url, workspace_root) = self.fixture_locations();
-        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        let store = if database_url == "sqlite::memory:" {
+            zen_agent_adapters::SqliteRuntimeStateStore::connect_in_memory_with_authority(ttl)
+                .await?
+        } else {
+            let path = database_url
+                .strip_prefix("sqlite://")
+                .filter(|path| !path.is_empty() && !path.contains(['?', '#']))
+                .ok_or_else(|| {
+                    anyhow::anyhow!("fixture requires a plain sqlite:// filesystem path")
+                })?;
+            zen_agent_adapters::SqliteRuntimeStateStore::connect_v0200_fenced(
+                std::path::Path::new(path),
+                ttl,
+            )
+            .await?
+        };
         let architecture = build_sqlite_runtime_architecture_with_tooling(
             store,
             workspace_root,

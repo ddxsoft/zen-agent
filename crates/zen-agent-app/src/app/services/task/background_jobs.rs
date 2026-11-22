@@ -111,6 +111,7 @@ impl TaskService {
                     &progress.workspace_id,
                     now,
                     trigger,
+                    None,
                 )
                 .await?;
             }
@@ -244,26 +245,12 @@ impl TaskService {
         }
 
         let now = OffsetDateTime::now_utc();
-        let check_task = self
-            .deps
-            .tasks
-            .create_task(TaskRecord {
-                task_id: TaskId(Uuid::new_v4()),
-                session_id: task.session_id.clone(),
-                turn_id: String::new(),
-                workspace_id: task.workspace_id.clone(),
-                input_text: "memory archivist threshold evaluation".to_owned(),
-                lifecycle_state: TaskLifecycleState::Planned,
-                created_at: now,
-                updated_at: now,
-            })
-            .await?;
         let job = self
             .deps
             .background_jobs
             .create_background_job(BackgroundJobRecord {
                 background_job_id: BackgroundJobId(Uuid::new_v4()),
-                task_id: check_task.task_id,
+                task_id: task.task_id.clone(),
                 session_id: task.session_id.clone(),
                 job_type: JOB_TYPE.to_owned(),
                 payload_json: json!({
@@ -295,17 +282,10 @@ impl TaskService {
         let task = self
             .deps
             .tasks
-            .create_task(TaskRecord {
-                task_id: TaskId(Uuid::new_v4()),
-                session_id: session_id.clone(),
-                turn_id: String::new(),
-                workspace_id: workspace_id.clone(),
-                input_text: "memory archivist background extraction".to_owned(),
-                lifecycle_state: TaskLifecycleState::Planned,
-                created_at: now,
-                updated_at: now,
-            })
-            .await?;
+            .get_latest_task_for_session(&session_id)
+            .await?
+            .filter(|task| task.workspace_id == workspace_id)
+            .ok_or_else(|| anyhow!("memory archivist requires a source task in the session"))?;
         let payload_json = json!({
             "schema_version": "v0.8.3-m2-archivist-job-v1",
             "workspace_id": workspace_id,
@@ -467,7 +447,10 @@ impl TaskService {
         match self
             .deps
             .background_jobs
-            .begin_background_job_execution(claimed.claim.clone(), now)
+            .begin_background_job_execution(
+                claimed.claim.clone(),
+                now.max(OffsetDateTime::now_utc()),
+            )
             .await
         {
             Ok(SchedulerMutationOutcome::Applied) => {}
@@ -592,7 +575,7 @@ impl TaskService {
             .map(|output| (String::new(), output))
             .map_err(anyhow::Error::from)
         } else if claimed.job.job_type == "memory_deposition.threshold_check" {
-            self.execute_memory_archivist_threshold_check(&claimed.job)
+            self.execute_memory_archivist_threshold_check(&claimed.job, &executing_task)
                 .await
         } else if claimed.job.job_type == "memory_deposition.archivist" {
             self.execute_memory_archivist_job(&claimed.job).await
@@ -600,108 +583,28 @@ impl TaskService {
             execute_deterministic_background_job(&claimed.job)
         };
 
-        let finished_at = if claimed.job.job_type.starts_with("memory_evidence.") {
-            now.max(OffsetDateTime::now_utc())
-        } else {
-            now
-        };
+        let finished_at = now.max(OffsetDateTime::now_utc());
         match execution {
             Ok((assistant_text, output_json)) => {
-                if drives_task_lifecycle {
-                    if let Err(error) = self
-                        .deps
-                        .journal
-                        .append(
-                            &claimed.job.session_id,
-                            &mut next_sequence_no,
-                            RuntimeEventKind::AssistantTurnCompleted,
-                            match serde_json::to_string(&AssistantTurnCompletedPayload {
-                                task_id: executing_task.task_id.0.to_string(),
-                                turn_id: String::new(),
-                                assistant_text,
-                            }) {
-                                Ok(payload) => payload,
-                                Err(error) => {
-                                    self.persist_claim_failure(
-                                        &claimed,
-                                        Some(executing_task),
-                                        now,
-                                        error.to_string(),
-                                        SchedulerFailureClass::OutcomeUnknown,
-                                        retry,
-                                        result,
-                                    )
-                                    .await;
-                                    return;
-                                }
-                            },
-                        )
-                        .await
-                    {
-                        self.persist_claim_failure(
-                            &claimed,
-                            Some(executing_task),
-                            now,
-                            error.to_string(),
-                            SchedulerFailureClass::OutcomeUnknown,
-                            retry,
-                            result,
-                        )
-                        .await;
-                        return;
-                    }
-                    if let Err(error) = self
-                        .transition_record_and_runtime_event(
-                            &claimed.job.session_id,
-                            executing_task.clone(),
-                            TaskLifecycleState::Completed,
-                            "background job completed",
-                            &mut next_sequence_no,
-                        )
-                        .await
-                    {
-                        self.persist_claim_failure(
-                            &claimed,
-                            None,
-                            now,
-                            error.to_string(),
-                            SchedulerFailureClass::OutcomeUnknown,
-                            retry,
-                            result,
-                        )
-                        .await;
-                        return;
-                    }
-                }
                 match self
                     .deps
                     .background_jobs
-                    .complete_background_job(BackgroundJobCompletionRequest {
-                        claim: claimed.claim.clone(),
-                        completed_at: finished_at,
-                        output_json: output_json.clone(),
-                    })
+                    .complete_background_job_with_publication(
+                        BackgroundJobCompletionRequest {
+                            claim: claimed.claim.clone(),
+                            completed_at: finished_at,
+                            output_json: output_json.clone(),
+                        },
+                        BackgroundJobPublication {
+                            task_state: drives_task_lifecycle
+                                .then_some(TaskLifecycleState::Completed),
+                            assistant_text: drives_task_lifecycle.then_some(assistant_text),
+                            audit_output_json: output_json,
+                        },
+                    )
                     .await
                 {
-                    Ok(SchedulerMutationOutcome::Applied) => {
-                        let _ = self
-                            .deps
-                            .journal
-                            .append(
-                                &claimed.job.session_id,
-                                &mut next_sequence_no,
-                                RuntimeEventKind::BackgroundJobCompleted,
-                                serde_json::to_string(&BackgroundJobCompletedPayload {
-                                    background_job_id: claimed.job.background_job_id.0.to_string(),
-                                    outcome: BackgroundJobLifecycleState::Succeeded
-                                        .as_str()
-                                        .to_owned(),
-                                    output_json,
-                                })
-                                .unwrap_or_else(|_| "{}".to_owned()),
-                            )
-                            .await;
-                    }
+                    Ok(SchedulerMutationOutcome::Applied) => {}
                     Ok(SchedulerMutationOutcome::StaleFence) => {
                         result.stale_fence_count += 1;
                     }
@@ -713,7 +616,9 @@ impl TaskService {
             Err(error) => {
                 let failure_class = error
                     .downcast_ref::<crate::maintenance::evidence_derivation::DerivationFailure>()
-                    .map_or(SchedulerFailureClass::OutcomeUnknown, |failure| failure.class.clone());
+                    .map_or(SchedulerFailureClass::OutcomeUnknown, |failure| {
+                        failure.class.clone()
+                    });
                 self.persist_claim_failure(
                     &claimed,
                     Some(executing_task),
@@ -804,6 +709,7 @@ impl TaskService {
         retry: &SchedulerRetryConfig,
         result: &mut SchedulerTickResult,
     ) {
+        let now = now.max(OffsetDateTime::now_utc());
         result.failed_job_count += 1;
         let disposition = retry_disposition(
             failure_class,
@@ -830,67 +736,45 @@ impl TaskService {
             SchedulerFailureClass::LeaseLost => "scheduler.background.lease_lost",
             SchedulerFailureClass::OutcomeUnknown => "scheduler.background.outcome_unknown",
         };
-        let outcome = self
-            .deps
-            .background_jobs
-            .fail_background_job(BackgroundJobFailureRequest {
-                claim: claimed.claim.clone(),
-                failed_at: now,
-                error_code: error_code.to_owned(),
-                sanitized_error: sanitize_scheduler_error(&error),
-                failure_class,
-                retry_disposition: disposition,
-                next_attempt_at,
-                recovery_note,
-            })
-            .await;
+        let request = BackgroundJobFailureRequest {
+            claim: claimed.claim.clone(),
+            failed_at: now,
+            error_code: error_code.to_owned(),
+            sanitized_error: sanitize_scheduler_error(&error),
+            failure_class,
+            retry_disposition: disposition,
+            next_attempt_at,
+            recovery_note,
+        };
+        let store = &self.deps.background_jobs;
+        let outcome = match task.filter(|_| {
+            matches!(
+                disposition,
+                SchedulerRetryDisposition::DeadLettered | SchedulerRetryDisposition::NoRetry,
+            )
+        }) {
+            Some(task) if task.session_id == claimed.job.session_id => {
+                store
+                    .fail_background_job_with_publication(
+                        request,
+                        BackgroundJobPublication {
+                            task_state: claimed
+                                .job
+                                .can_fail_task(&task)
+                                .then_some(TaskLifecycleState::Failed),
+                            assistant_text: None,
+                            audit_output_json: json!({ "error": error }).to_string(),
+                        },
+                    )
+                    .await
+            }
+            _ => store.fail_background_job(request).await,
+        };
         match outcome {
             Ok(SchedulerMutationOutcome::Applied) => match disposition {
                 SchedulerRetryDisposition::RetryScheduled => result.retry_scheduled_count += 1,
                 SchedulerRetryDisposition::DeadLettered | SchedulerRetryDisposition::NoRetry => {
                     result.dead_lettered_count += 1;
-                    if let Some(task) = task {
-                        if let Ok(events) = self.deps.journal.list(&claimed.job.session_id).await {
-                            let mut next_sequence_no = events
-                                .iter()
-                                .map(|event| event.sequence_no)
-                                .max()
-                                .unwrap_or(0)
-                                + 1;
-                            if claimed.job.can_fail_task(&task) {
-                                let _ = self
-                                    .transition_record_and_runtime_event(
-                                        &claimed.job.session_id,
-                                        task,
-                                        TaskLifecycleState::Failed,
-                                        "background job failed",
-                                        &mut next_sequence_no,
-                                    )
-                                    .await;
-                            }
-                            let _ = self
-                                .deps
-                                .journal
-                                .append(
-                                    &claimed.job.session_id,
-                                    &mut next_sequence_no,
-                                    RuntimeEventKind::BackgroundJobCompleted,
-                                    serde_json::to_string(&BackgroundJobCompletedPayload {
-                                        background_job_id: claimed
-                                            .job
-                                            .background_job_id
-                                            .0
-                                            .to_string(),
-                                        outcome: BackgroundJobLifecycleState::Failed
-                                            .as_str()
-                                            .to_owned(),
-                                        output_json: json!({ "error": error }).to_string(),
-                                    })
-                                    .unwrap_or_else(|_| "{}".to_owned()),
-                                )
-                                .await;
-                        }
-                    }
                 }
                 SchedulerRetryDisposition::RecoveryRequired => {
                     result.recovery_required_count += 1;
@@ -999,6 +883,7 @@ impl TaskService {
     async fn execute_memory_archivist_threshold_check(
         &self,
         job: &BackgroundJobRecord,
+        anchor: &TaskRecord,
     ) -> Result<(String, String)> {
         let payload: serde_json::Value = serde_json::from_str(&job.payload_json)?;
         let workspace_id = payload["workspace_id"]
@@ -1096,6 +981,7 @@ impl TaskService {
                 workspace_id,
                 OffsetDateTime::now_utc(),
                 "threshold",
+                Some(anchor),
             )
             .await?;
         }
@@ -1123,6 +1009,7 @@ impl TaskService {
         workspace_id: &str,
         now: OffsetDateTime,
         trigger: &str,
+        anchor: Option<&TaskRecord>,
     ) -> Result<Option<BackgroundJobRecord>> {
         const JOB_TYPE: &str = "memory_deposition.archivist";
         if !self
@@ -1134,26 +1021,28 @@ impl TaskService {
         {
             return Ok(None);
         }
-        let task = self
-            .deps
-            .tasks
-            .create_task(TaskRecord {
-                task_id: TaskId(Uuid::new_v4()),
-                session_id: session_id.clone(),
-                turn_id: String::new(),
-                workspace_id: workspace_id.to_owned(),
-                input_text: format!("memory archivist {trigger} extraction"),
-                lifecycle_state: TaskLifecycleState::Planned,
-                created_at: now,
-                updated_at: now,
-            })
-            .await?;
+        let task_id =
+            match anchor.filter(|task| !BackgroundJobRecord::is_legacy_sidecar_pseudo_task(task)) {
+                Some(task) => task.task_id.clone(),
+                None => {
+                    let Some(task) = self
+                        .deps
+                        .tasks
+                        .get_latest_task_for_session(session_id)
+                        .await?
+                        .filter(|task| task.workspace_id == workspace_id)
+                    else {
+                        return Ok(None);
+                    };
+                    task.task_id
+                }
+            };
         let job = self
             .deps
             .background_jobs
             .create_background_job(BackgroundJobRecord {
                 background_job_id: BackgroundJobId(Uuid::new_v4()),
-                task_id: task.task_id,
+                task_id,
                 session_id: session_id.clone(),
                 job_type: JOB_TYPE.to_owned(),
                 payload_json: json!({

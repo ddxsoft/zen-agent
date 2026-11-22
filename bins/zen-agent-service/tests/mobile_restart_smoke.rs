@@ -1,4 +1,3 @@
-#![cfg(unix)]
 mod mobile_common;
 use anyhow::{Context, Result};
 use mobile_common::*;
@@ -13,7 +12,7 @@ async fn restart_never_redispatches_accepted_turn() -> Result<()> {
     tokio::time::timeout(std::time::Duration::from_secs(5), f.model.entered.acquire())
         .await??
         .forget();
-    Fixture::signal(&child, "KILL").await?;
+    tokio::time::timeout(std::time::Duration::from_secs(6), child.kill()).await??;
     assert!(!child.wait().await?.success());
     let mut next = f.child()?;
     f.ready(&mut next).await?;
@@ -42,7 +41,7 @@ async fn uncertain_execution_blocks_session_until_confirmed() -> Result<()> {
     tokio::time::timeout(std::time::Duration::from_secs(5), f.model.entered.acquire())
         .await??
         .forget();
-    Fixture::signal(&child, "KILL").await?;
+    tokio::time::timeout(std::time::Duration::from_secs(6), child.kill()).await??;
     child.wait().await?;
     let mut next = f.child()?;
     f.ready(&mut next).await?;

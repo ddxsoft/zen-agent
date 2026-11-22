@@ -338,8 +338,10 @@ impl WebSnapshotStore {
         }
         let mut state = self.lock();
         let State { cache, cursors } = &mut *state;
-        cache.purge(now, |_, entry| cascade_cursors(cursors, entry));
-        let (id, position) = cursors.get(token).cloned().ok_or_else(expired)?;
+        let (id, position) = cursors.get(token).cloned().ok_or_else(|| {
+            cache.purge(now, |_, entry| cascade_cursors(cursors, entry));
+            expired()
+        })?;
         let entry = cache
             .resolve_mut(
                 &id,
@@ -476,6 +478,16 @@ mod tests {
         bytes
     }
 
+    fn snapshot_buffer_capacity(
+        id: &String,
+        entry: &CacheEntry<RetrievalScope, SnapshotEntry, OffsetDateTime>,
+    ) -> usize {
+        id.capacity()
+            + entry.value.view.id.0.capacity()
+            + entry.bucket.heap_capacity()
+            + snapshot_result_heap_capacity(entry.value.view.result())
+    }
+
     fn oversized_extract_result(now: OffsetDateTime) -> WebExtractResult {
         let mut pages = Vec::with_capacity(1024);
         pages.push(WebPageSource {
@@ -537,13 +549,15 @@ mod tests {
         let id = prepared.commit(now).unwrap();
 
         let state = store.lock();
-        let (stored_id, entry) = state.cache.entries().get_key_value(id.as_str()).expect("snapshot");
+        let (stored_id, entry) = state
+            .cache
+            .entries()
+            .get_key_value(id.as_str())
+            .expect("snapshot");
         let stored = entry.value.view.result();
         assert_eq!(stored.pages.capacity(), stored.pages.len());
         assert_eq!(stored.failures.capacity(), stored.failures.len());
-        let retained = stored_id.capacity()
-            + entry.bucket.heap_capacity()
-            + snapshot_result_heap_capacity(stored);
+        let retained = snapshot_buffer_capacity(stored_id, entry);
         assert!(
             retained <= entry.bytes,
             "retained heap capacity {retained} exceeded charged bytes {}",
@@ -553,6 +567,96 @@ mod tests {
             retained < 32 * 1024,
             "spare capacity leaked into WebSnapshotStore: retained={retained}"
         );
+    }
+
+    #[test]
+    fn global_65536_cursor_indices_are_charged_and_parent_eviction_removes_them() {
+        let store = WebSnapshotStore::default();
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let mut result = oversized_extract_result(now);
+        result.pages[0].content = "x".repeat(1024);
+        let entries: Vec<_> = (0..128)
+            .map(|i| {
+                let scope = RetrievalScope {
+                    workspace_id: "workspace".into(),
+                    session_id: format!("session-{}", i / 8),
+                };
+                let id = store
+                    .prepare(&scope, result.clone(), 1, now)
+                    .unwrap()
+                    .commit(now)
+                    .unwrap();
+                (scope, id)
+            })
+            .collect();
+        let mut first = None;
+        for (scope, id) in &entries {
+            for offset_bytes in 0..512 {
+                let position = PagePosition {
+                    page_index: 0,
+                    offset_bytes,
+                };
+                let token = store
+                    .issue_cursor(scope, id.as_str(), position, now)
+                    .unwrap();
+                if first.is_none() {
+                    first = Some(token);
+                }
+            }
+        }
+
+        {
+            let state = store.lock();
+            assert_eq!(state.cursors.len(), 65536);
+            let mut cursor_count = 0;
+            let mut retained = 0;
+            for (id, entry) in state.cache.entries() {
+                let positions = &entry.value.positions;
+                let mut cursor_capacity = 0;
+                for (position, token) in positions {
+                    let (reverse_token, (parent_id, reverse_position)) =
+                        state.cursors.get_key_value(token).expect("reverse cursor");
+                    assert_eq!(parent_id, id);
+                    assert_eq!(reverse_position, position);
+                    cursor_capacity +=
+                        token.capacity() + reverse_token.capacity() + parent_id.capacity();
+                }
+                let cursor_charge = positions.len() * CURSOR_BYTES;
+                let base_capacity = snapshot_buffer_capacity(id, entry);
+                assert!(cursor_capacity <= cursor_charge);
+                assert!(base_capacity <= entry.bytes - cursor_charge);
+                cursor_count += positions.len();
+                retained += base_capacity + cursor_capacity;
+            }
+            assert_eq!(cursor_count, state.cursors.len());
+            let charged = state.cache.total_bytes();
+            assert!(retained <= charged && charged <= GLOBAL_BYTES);
+        }
+
+        let (scope, id) = entries.last().unwrap();
+        let err = store
+            .issue_cursor(
+                scope,
+                id.as_str(),
+                PagePosition {
+                    page_index: 0,
+                    offset_bytes: 512,
+                },
+                now,
+            )
+            .unwrap_err();
+        assert_eq!(err.reason_code(), "web.cursor_limit_exceeded");
+        store
+            .prepare(&scope_for("workspace", "new"), result, 1, now)
+            .unwrap()
+            .commit(now)
+            .unwrap();
+        assert_eq!(store.usage().cursors, 65024);
+        let err = store
+            .resolve_cursor(&entries[0].0, &first.unwrap(), now)
+            .err()
+            .expect("oldest snapshot was evicted");
+        assert_eq!(err.reason_code(), "web.cursor_expired");
     }
 
     #[test]

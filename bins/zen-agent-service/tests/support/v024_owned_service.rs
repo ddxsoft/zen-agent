@@ -17,7 +17,13 @@ pub struct OwnedService {
 }
 
 #[cfg(not(windows))]
-fn command(exe: &Path, profile: &Path, address: &str, logs: &Path) -> Result<Command> {
+fn command(
+    exe: &Path,
+    profile: &Path,
+    address: &str,
+    logs: &Path,
+    stack_probe: Option<(&str, &str)>,
+) -> Result<Command> {
     let mut command = Command::new(exe);
     command
         .args(["serve", "--profile-dir"])
@@ -28,6 +34,7 @@ fn command(exe: &Path, profile: &Path, address: &str, logs: &Path) -> Result<Com
             command.env_remove(key);
         }
     }
+    configure_stack_probe(&mut command, stack_probe);
     command
         .stdin(Stdio::null())
         .stdout(std::fs::File::create(logs.join("stdout.log"))?)
@@ -35,8 +42,26 @@ fn command(exe: &Path, profile: &Path, address: &str, logs: &Path) -> Result<Com
     Ok(command)
 }
 
+fn configure_stack_probe(command: &mut Command, probe: Option<(&str, &str)>) {
+    if let Some((path, bytes)) = probe {
+        command
+            .env("ZEN_STACK_PROBE_PATH", path)
+            .env("ZEN_STACK_PROBE_BYTES", bytes)
+            .env_remove("RUST_MIN_STACK");
+    }
+}
+
 impl OwnedService {
     pub fn start(profile: &Path, address: &str, logs: &Path) -> Result<Self> {
+        Self::start_with_stack_probe(profile, address, logs, None)
+    }
+
+    pub fn start_with_stack_probe(
+        profile: &Path,
+        address: &str,
+        logs: &Path,
+        stack_probe: Option<(&str, &str)>,
+    ) -> Result<Self> {
         std::fs::create_dir_all(logs)?;
         #[cfg(windows)]
         {
@@ -64,6 +89,7 @@ impl OwnedService {
                     launcher.env_remove(key);
                 }
             }
+            configure_stack_probe(&mut launcher, stack_probe);
             let mut launcher = launcher.spawn()?;
             let deadline = Instant::now() + Duration::from_secs(10);
             loop {
@@ -122,6 +148,7 @@ impl OwnedService {
                 profile,
                 address,
                 logs,
+                stack_probe,
             )?
             .spawn()?;
             Ok(Self {
@@ -246,20 +273,29 @@ try {
             );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        let code = self.exit_code()?;
+        ensure!(
+            code == Some(0),
+            "graceful exit={code:?}: {}",
+            self.diagnostics()
+        );
+        Ok(())
+    }
+
+    pub fn exit_code(&mut self) -> Result<Option<i32>> {
         #[cfg(windows)]
         {
             let mut code = 0;
             ensure!(
-                unsafe { GetExitCodeProcess(self.handle, &mut code) } != 0 && code == 0,
-                "graceful exit={code}: {}",
-                self.diagnostics()
+                unsafe { GetExitCodeProcess(self.handle, &mut code) } != 0,
+                "owned child exit code unavailable"
             );
+            Ok(Some(code as i32))
         }
         #[cfg(not(windows))]
         {
-            ensure!(self.child.wait()?.success(), "graceful service exit failed");
+            Ok(self.child.wait()?.code())
         }
-        Ok(())
     }
 }
 

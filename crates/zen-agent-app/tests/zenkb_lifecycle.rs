@@ -186,6 +186,8 @@ async fn protocol_failures_block_dependent_automatic_context_but_other_tasks_con
             "2.0",
             "2.1",
             "3.0",
+            "3.1",
+            "4.0",
             "missing",
             "wrong_type",
             "malformed",
@@ -216,7 +218,7 @@ async fn protocol_failures_block_dependent_automatic_context_but_other_tasks_con
                 .session()
                 .submit_prompt(f.a.session_id.clone(), "质保维修".into())
                 .await?;
-            let success = matches!(kind, "2.0" | "2.1");
+            let success = matches!(kind, "2.0" | "2.1" | "3.0" | "3.1");
             assert_eq!(
                 f.model.0.lock().unwrap().2.len(),
                 if !success && required { 0 } else { 1 },

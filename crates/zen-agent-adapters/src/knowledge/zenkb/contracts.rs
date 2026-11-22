@@ -132,6 +132,8 @@ pub struct ZenKbLocator {
     pub end_line: u64,
     pub page_start: Option<u64>,
     pub page_end: Option<u64>,
+    #[serde(default)]
+    pub generated_description: bool,
 }
 impl ZenKbLocator {
     pub fn validate(&self) -> Validation {

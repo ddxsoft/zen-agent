@@ -2,8 +2,7 @@
 
 - 对应任务：`M3-T5`（`M3-T5.1`、`M3-T5.2`，RD09）
 - 分支：`master`
-- 目标目录：`target/v024-m1/win10-x64-rust1991/default`
-- 平台：Windows 10 x64 (`rustc 1.99.1`)
+- 2026-11-22 审评修复验证环境为 Windows 11 x64、Rust 1.91.1、Node.js 22.15.1。Rust 使用临时 Cargo target 目录离线构建。
 
 ---
 
@@ -18,32 +17,23 @@
 | `LocalDevSingleUser` + `feishu: Some(...)` | **启动拒绝**：`Feishu requires team_enforced` | 禁止单用户模式挂载企业飞书通道 | `team_auth::m3_t51_startup_mode_matrix_rejects_unsupported_combinations` |
 | `LocalDevSingleUser` + `mobile_http: None` | `Ok(false)` | 仅运行本地 gRPC，不创建 `access.sqlite3`、不监听 HTTP | `mobile_http_smoke::disabled_http_preserves_existing_service` |
 | `LocalDevSingleUser` + `mobile_http: Some(...)` | `Ok(false)` | 单进程共享同一 `ZenAgentApp` 运行时挂载 `zen_agent_http::router`（单用户 OIDC `OwnerKey`） | `mobile_http_smoke::http_and_grpc_share_one_runtime_and_mcp_client`、`real_http_discovery_and_grpc_observe_the_same_session` |
-| `TeamEnforced`（即使配置了 `mobile_http`） | `Ok(true)` | `PreparedMobile::load` 与 `ServiceComposition::prepare_access_store` 显式返回 `Ok(None)` 关闭单用户 Mobile 路由；全量走 `TeamIngress` + Device Login / Bearer / `__Host-zen-login` Cookie，拒绝有效旧 OIDC token | `team_auth::retained_http_requires_team_identity_even_for_valid_legacy_oidc` |
+| `TeamEnforced`（即使配置了 `mobile_http`） | `Ok(true)` | `PreparedMobile::load` 与 `ServiceComposition::prepare_access_store` 显式返回 `Ok(None)` 关闭单用户 Mobile 路由；Team HTTP 通过 `TeamIngress` 接入，业务 API 只接受 Team Bearer。`__Host-zen-login` Cookie 用于登录浏览器绑定 | `team_auth::grpc_server_authenticates_all_descriptor_entries`（真实监听装配）、`retained_http_requires_team_identity_even_for_valid_legacy_oidc`（保留资源鉴权） |
 
 ### 1.2 同名 URL 契约差异与共享组件裁定（不强行合并语义冲突 Handler）
 
 | URL 路径 | 单用户 Mobile HTTP (`crates/zen-agent-http`) | 团队 Team HTTP (`bins/zen-agent-service/src/team_*.rs`) | 裁定 |
 |---|---|---|---|
-| `/api/v1/me` | `discovery::me`：返回单用户 OIDC `OwnerKey`（`issuer`/`subject`/`instance_id`）及实例能力 | `team_auth::me`：返回 `team_users` 成员身份（`user_id`、`display_name`、`org_role`）与团队上下文 | **保留独立 handler**（身份语义与返回体不同） |
+| `/api/v1/me` | `discovery::me`：返回单用户 OIDC `OwnerKey`（`issuer`/`subject`/`instance_id`）及实例能力 | `team_auth::me`：返回 `team_users` 成员身份（`user_id`、`display_name`、`org_role`）。项目和治理策略分别由 `/api/v1/team/projects` 和 `/api/v1/team/policy` 提供 | **保留独立 handler**（身份语义与返回体不同） |
 | `/api/v1/sessions` 及子路由 | `sessions::{create,list,get,message,history,turn,events,cancel}` + `outputs`/`document_exports`：经 `MobileAccessService` 操作单用户 owner 会话、turn 与导出 | `team_sessions::{list_sessions,session_detail,submit_prompt,decide_approval,save_session_artifact}` + `/api/v1/workspaces/:id/sessions`：强制校验 `owner_id == actor.user_id()`、项目成员、治理隔离（`governance_stop_required`）与 M2-T6 持久化审批恢复 | **保留独立 router**（授权模型、路径子资源与副作用契约不同） |
 | `/health/live`, `/health/ready` | 返回 `{"live":true}` / `{"ready":bool}` | 返回 `{"live":true}` / `{"ready":true,"data_ready":bool}` | 保持模式独立就绪语义 |
-| Origin / Host / Authority 校验 | `zen_agent_http::validate_request_headers` | `team_auth::http_authorize` 已直接复用 `zen_agent_http::validate_request_headers` | **已共享无损基础校验组件** |
+| Origin、Host 与 URI Authority 校验 | `zen_agent_http::validate_request_headers` | `team_auth::http_authorize` 已直接复用 `zen_agent_http::validate_request_headers` | **已共享无损基础校验组件** |
 
-### 1.3 全量拒绝路径覆盖与 M3-T5.1 验证结果
+### 1.3 鉴权与路由回归
 
-- 拒绝路径全覆盖核验：
-  - 无 token / 空串 / 非法 Bearer / 已过期 token / 已吊销 token（`team.auth.token_revoked`） / 被禁用 `team_users` → 全部 fail-closed（`team_auth::device_login_is_bound_single_use_and_revocable`、`http_login_routes_are_bound_and_default_deny`）；
-  - 有效旧单用户 OIDC token 访问 Team 路由 `/api/v1/team/...`、`/api/v1/artifacts/...` → 一律返回 `401`（`team_auth::retained_http_requires_team_identity_even_for_valid_legacy_oidc`）；
-  - 跨用户访问他人会话/审批/工作区文件与工件 → 一律返回 `404` / 拒绝无副作用（`team_sessions::team_sessions_overview_and_pending_approvals_enforce_ownership_and_maintainer_scope`、`team_sessions_prompt_approval_decision_and_artifact_save_end_to_end`、`workspace_files::workspace_http_is_authenticated_owned_and_versioned`）；
-  - 未迁移 gRPC RPC 与未知 HTTP 路由 → 保持 `team.migration_required`（`team_auth::grpc_server_authenticates_all_descriptor_entries`、`http_login_routes_are_bound_and_default_deny`）。
-- 测试夹具修复：`bins/zen-agent-service/tests/mobile_common/mod.rs` 的 `Fixture::stop` 原先在全平台调用 Unix `kill -TERM`，导致 Windows 无法清理子进程报 `program not found`；补齐 `#[cfg(not(unix))]` 跨平台停止逻辑后 `mobile_http_smoke` 在 Windows 全绿。
-- 验证命令结果（沙箱 `--no-run` 编译通过；因 loopback `127.0.0.1` HTTP/gRPC/MCP 连接被 Windows 沙箱阻止，单条运行命令按规则在沙箱外执行）：
-  - `cargo test --locked --offline -j1 -p zen-agent-service --target-dir target/v024-m1/win10-x64-rust1991/default --test team_auth --test team_sessions --test team_governance --test workspace_files --test mobile_http_smoke -- --nocapture --test-threads=1`：
-    - `mobile_http_smoke`: **`4 passed; 0 failed`**
-    - `team_auth`: **`6 passed; 0 failed`**（含新增 `m3_t51_startup_mode_matrix_rejects_unsupported_combinations`）
-    - `team_governance`: **`2 passed; 0 failed`**
-    - `team_sessions`: **`3 passed; 0 failed`**
-    - `workspace_files`: **`2 passed; 0 failed`**
+- Team 普通 HTTP 请求使用缺失、非法、过期或已撤销凭据，或者身份已被禁用时返回 `401 invalid_token`。已建立的流式响应会重新校验凭据，续验失败使用 `team.auth.token_revoked`。
+- 共享头部校验拒绝 Host、URI Authority 或 Origin 与配置不符的请求。普通请求允许使用仅含路径的 URI。有 Authority 时按当前公开地址校验，包括其端口。
+- `team_auth::grpc_server_authenticates_all_descriptor_entries` 通过真实服务监听验证同时配置 Team 和 Mobile。Team 身份路由接受 Team Bearer，已验证有效的旧 OIDC token 被拒绝。Mobile 端口未被占用，Mobile 专属路由在 Team 上走 `team.migration_required`，独立 Mobile 数据库未被创建。未迁移的 gRPC 业务同样由 Team 门禁拒绝。
+- `discovery` 和 `remote_turn_cancellation` 通过带 fenced 审批权威的共享运行时夹具覆盖 Mobile HTTP 鉴权以及跨用户历史、事件和取消拒绝。修复前两组用例在初始化时缺少 `approval_authority_metadata_v1` 表。
 
 ---
 
@@ -58,23 +48,29 @@
 
 - **RD09 三项明确裁定**：
   1. **共享 Router**：仅共享无损 HTTP 头部/Origin/Authority 基础校验（`zen_agent_http::validate_request_headers` 已由两套入口复用）；`/api/v1/me` 与 `/api/v1/sessions*` 语义冲突，不强行合并 handler。
-  2. **数据分库保留**：保留 `SqliteAccessStore` 与 `SqliteRuntimeStateStore` 独立分库并由 `TeamIngress::with_resources(Arc<SqliteRuntimeStateStore>, Arc<SqliteAccessStore>)` 显式组合。既隔离了高频远程输出/PDF 导出/幂等回执对核心 fenced `runtime-v0200.sqlite3` schema digest 与锁竞争的冲击，又通过 `0004_team_ownership.sql` 复用同一存储实现并保持重启 epoch fencing（`restart_fences_old_epoch_and_does_not_replay_work`）与输出启动恢复（`startup_recovery_preserves_ready_and_completed_facts_without_generation`）。
+  2. **数据分库保留**：保留 `SqliteAccessStore` 与 `SqliteRuntimeStateStore` 独立分库。生产 `TeamIngress::from_config` 挂载已有的 Access SQLite 时执行已确认归属回填，并与 Runtime SQLite 组合。既隔离了高频远程输出/PDF 导出/幂等回执对核心 fenced `runtime-v0200.sqlite3` schema digest 与锁竞争的冲击，又通过 `0004_team_ownership.sql` 复用同一存储实现并保持重启 epoch fencing（`restart_fences_old_epoch_and_does_not_replay_work`）与输出启动恢复（`startup_recovery_preserves_ready_and_completed_facts_without_generation`）。
   3. **模式互斥**：`LocalDevSingleUser` 与 `TeamEnforced` 在启动期（`team_auth::team_mode`）与装配期（`PreparedMobile::load`、`ServiceComposition::prepare_access_store`）严格互斥，拒绝非法组合与跨模式凭据混用。
 
 ### 2.2 发现与修复
 
 - 运行 `mobile_access_sqlite` 发现既有测试 `failed_write_rolls_back_and_busy_is_bounded` 仍断言旧版 `PRAGMA user_version == 3`，而 `0004_team_ownership.sql` 已将 schema 升级至 `user_version == 4`；同步修正该测试断言为 `4` 后全部 11 项通过。
 
-### 2.3 M3-T5.2 验证记录
+### 2.3 重启验证
 
-- **适配器 Mobile SQLite / 身份 / 绑定回归**：
-  - `cargo test --locked --offline -j1 -p zen-agent-adapters --target-dir target/v024-m1/win10-x64-rust1991/default --test mobile_access_sqlite -- --nocapture --test-threads=1` → **`11 passed; 0 failed`**（含 `restart_fences_old_epoch_and_does_not_replay_work`、`failed_write_rolls_back_and_busy_is_bounded`、`receipt_same_key_same_body_replays_and_different_body_conflicts`、`owner_filter_applies_to_get_list_cursor_and_context`）
-  - `cargo test --locked --offline -j1 -p zen-agent-adapters --target-dir target/v024-m1/win10-x64-rust1991/default --test mobile_bindings -- --nocapture --test-threads=1` → **`4 passed; 0 failed`**
-  - `cargo test --locked --offline -j1 -p zen-agent-adapters --target-dir target/v024-m1/win10-x64-rust1991/default --test mobile_identity -- --nocapture --test-threads=1`（因本地 HTTPS JWKS 环回监听被 Windows 沙箱阻止，单条命令在沙箱外执行）→ **`5 passed; 0 failed`**
-- **服务端重启恢复回归**：
-  - `cargo test --locked --offline -j1 -p zen-agent-service --target-dir target/v024-m1/win10-x64-rust1991/default --test mobile_restart_smoke --test mobile_output_restart -- --nocapture --test-threads=1`：
-    - `mobile_output_restart`: **`1 passed; 0 failed`**（`startup_recovery_preserves_ready_and_completed_facts_without_generation`）
-    - `mobile_restart_smoke`: **`0 passed; 0 failed`**（该文件头部标注 `#![cfg(unix)]`，依赖 Unix `SIGKILL`/`SIGTERM` 进程信号，在 Windows 下编译 0 项；作为 Linux/Unix 平台实机验证缺口如实保留，epoch fencing 与重启恢复核心不变量已在 Windows 上由 `mobile_access_sqlite` 与 `mobile_output_restart` 覆盖）
-- **Team Web 前端静态语法检查与行为测试**：
-  - `node --check bins/zen-agent-service/assets/team/app.js` → **exit 0**
-  - `node --test bins/zen-agent-service/tests/team_web_behavior.test.cjs` → **`10 passed; 0 failed`**
+- `team_sessions::team_sessions_prompt_approval_decision_and_artifact_save_end_to_end` 在真实 HTTP handler 产生待决审批后撤销 Team token，释放旧应用和数据库连接，重开 fenced Runtime SQLite 及 Access SQLite，并重新装配 Workbench Router。撤销凭据继续返回 `401 invalid_token`，保留输出只对原属主可见，维护者可从待决列表找到审批并续办。
+- `mobile_access_sqlite` 验证幂等键、回滚、繁忙上限和 epoch fencing。`mobile_output_restart` 验证输出启动恢复。`mobile_restart_smoke` 以独立子进程验证强制退出后不重新派发已接受的任务，并验证显式确认停止前保持阻断。
+
+## 3. 跨端验证记录
+
+Windows 上定向 Rust 测试共 79 项通过，Team Web 行为测试共 10 项通过。
+
+| 范围 | 测试目标 | 结果 |
+|---|---|---|
+| 共享 HTTP 校验 | `zen-agent-http --lib` 的 `http_authority_must_agree_with_the_configured_host` | 1 项通过。修复前相同用例复现了不匹配的 Authority 被接受 |
+| 生产监听、鉴权与 Team 路由 | `zen-agent-service` 的 `team_auth`、`team_sessions`、`team_governance`、`workspace_files` | 6、3、2、2 项通过，含实际监听装配与双库重开 |
+| 单用户 Mobile HTTP | `zen-agent-service` 的 `mobile_http_smoke`，`zen-agent-http` 的 `discovery`，`zen-agent-app` 的 `remote_turn_cancellation` | 4、3、5 项通过 |
+| 真实子进程和输出恢复 | `zen-agent-service` 的 `mobile_restart_smoke`、`mobile_output_restart` | 2、1 项通过。子进程强制退出与重启在 Windows 实际执行，本轮未执行 Linux 测试 |
+| SQLite、身份和绑定 | `zen-agent-adapters` 的 `mobile_access_sqlite`、`mobile_identity`、`mobile_bindings`，`zen-agent-app` 的 `mobile_identity` | 11、5、4、1 项通过 |
+| 飞书与 Team 治理 | `zen-agent-adapters` 的 `feishu_identity`，`zen-agent-app` 的 `team_governance` | 1、5 项通过 |
+| 共享运行时夹具的相邻回归 | `zen-agent-app` 的 `mobile_admission_runtime`、`mobile_readonly_dispatch`、`turn_cancellation_smoke`、`v0200_m5_process_bridge` | 1、4、15、3 项通过。沙箱不可用时，进程请求在准入处被拒绝，旧执行器调用次数为零 |
+| Team Web | `node --check bins/zen-agent-service/assets/team/app.js`，`node --test bins/zen-agent-service/tests/team_web_behavior.test.cjs` | 语法检查通过，10 项行为测试通过 |

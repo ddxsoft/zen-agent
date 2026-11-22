@@ -424,6 +424,54 @@ fn m3_t41_unknown_and_unspecified_scheduler_enums_never_collapse_to_success_defa
     assert_ne!(map_lease_state(0, ""), SchedulerLeaseState::Active);
 }
 
+#[test]
+fn m3_t4_scheduler_accepts_known_wire_enum_formats_and_preserves_unknowns() {
+    use zen_agent_client::scheduler::{
+        map_execution_state, map_health, map_lease_state, map_operation_result,
+        map_retry_disposition, map_worker_state, SchedulerExecutionState, SchedulerHealth,
+        SchedulerLeaseState, SchedulerOperationResult, SchedulerRetryDisposition,
+        SchedulerWorkerState,
+    };
+
+    for (tag, code) in [
+        (1, "READY"),
+        (1, "SCHEDULER_EXECUTION_STATE_READY"),
+        (1, ""),
+        (0, "READY"),
+        (0, "SCHEDULER_EXECUTION_STATE_READY"),
+    ] {
+        assert_eq!(
+            map_execution_state(tag, code),
+            SchedulerExecutionState::Ready
+        );
+    }
+    assert_eq!(map_health(1, "DISABLED"), SchedulerHealth::Disabled);
+    assert_eq!(
+        map_worker_state(8, "UNAVAILABLE"),
+        SchedulerWorkerState::Unavailable
+    );
+    assert_eq!(map_lease_state(1, "NONE"), SchedulerLeaseState::None);
+    assert_eq!(
+        map_operation_result(1, "APPLIED"),
+        SchedulerOperationResult::Applied
+    );
+    assert_eq!(
+        map_retry_disposition(2, "RETRY_SCHEDULED"),
+        SchedulerRetryDisposition::RetryScheduled
+    );
+
+    for (tag, code) in [
+        (999, "SUCCEEDED"),
+        (1, "SCHEDULER_EXECUTION_STATE_SUCCEEDED"),
+        (4, "FUTURE_STATE"),
+    ] {
+        assert_eq!(
+            map_execution_state(tag, code),
+            SchedulerExecutionState::Unknown(code.to_owned())
+        );
+    }
+}
+
 #[derive(Default)]
 struct ProfileBoundaryServer;
 

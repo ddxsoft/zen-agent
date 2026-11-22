@@ -527,6 +527,29 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
     let http_address = http_listener.local_addr()?;
     drop(http_listener);
     config.auth.as_mut().unwrap().listen_address = http_address.to_string();
+    let mobile_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let mobile_address = mobile_listener.local_addr()?;
+    let access_path = layout.profile_dir.join("unused-access.sqlite3");
+    config.mobile_http = Some(zen_agent_service::config::ResolvedMobileHttpConfig {
+        listen_address: mobile_address,
+        public_base_url: "https://mobile.example".into(),
+        identity_file: layout.profile_dir.join("unused-mobile-identity.json"),
+        bindings_file: layout.profile_dir.join("unused-mobile-bindings.json"),
+        bindings_root: layout.profile_dir.clone(),
+        access_database_path: access_path.clone(),
+        output_presets_file: None,
+        document_delivery: None,
+        shutdown_grace_seconds: 1,
+    });
+    let mobile_fixture = mobile_common::Fixture::new(false, false).await?;
+    let mobile_oidc = serde_json::from_slice(&std::fs::read(
+        mobile_fixture.layout.profile_dir.join("identity.json"),
+    )?)?;
+    use zen_agent_ports::mobile_access::IdentityVerifierPort;
+    zen_agent_adapters::mobile_access::oidc::OidcVerifier::new(mobile_oidc)?
+        .verify_bearer(&mobile_fixture.token)
+        .await?;
+
     config.auth.as_mut().unwrap().channel_bridge_secret_ref = "env:T31_BRIDGE".into();
     let sandbox_root = layout.profile_dir.join("sandbox-runtime");
     std::fs::create_dir_all(&sandbox_root)?;
@@ -743,15 +766,50 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
             .status(),
         401
     );
+    let who = http_client
+        .get(format!("{http_base}/api/v1/me"))
+        .header("host", "zen.example")
+        .bearer_auth(&token)
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<serde_json::Value>()
+        .await?;
     assert_eq!(
-        http_client
-            .get(format!("{http_base}/api/v1/me"))
-            .header("host", "zen.example")
-            .bearer_auth(&token)
-            .send()
-            .await?
-            .status(),
-        200
+        who,
+        serde_json::json!({
+            "user_id": user.user_id.0.to_string(),
+            "display_name": "Network user",
+            "org_role": "member"
+        })
+    );
+    assert!(
+        !access_path.exists(),
+        "Team startup must not create a Mobile store"
+    );
+    drop(mobile_listener);
+    let _unclaimed_mobile_address = tokio::net::TcpListener::bind(mobile_address).await?;
+    let legacy_me = http_client
+        .get(format!("{http_base}/api/v1/me"))
+        .header("host", "zen.example")
+        .bearer_auth(&mobile_fixture.token)
+        .send()
+        .await?;
+    assert_eq!(legacy_me.status(), http::StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        legacy_me.json::<serde_json::Value>().await?["error"],
+        "invalid_token"
+    );
+    let mobile_only = http_client
+        .get(format!("{http_base}/api/v1/capabilities"))
+        .header("host", "zen.example")
+        .bearer_auth(&token)
+        .send()
+        .await?;
+    assert_eq!(mobile_only.status(), http::StatusCode::FORBIDDEN);
+    assert_eq!(
+        mobile_only.json::<serde_json::Value>().await?["error"],
+        "team.migration_required"
     );
     let login = client
         .start_device_login(zen_agent_proto::control::StartDeviceLoginRequest {

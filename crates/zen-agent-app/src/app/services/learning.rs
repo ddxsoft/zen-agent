@@ -285,7 +285,7 @@ impl LearningService {
                 self.route_memory_evidence_learning_intent(&intent).await?
             }
             LearningIntentKind::GoalLearningSummary => {
-                self.route_goal_summary_learning_intent(&intent)
+                self.route_goal_summary_learning_intent(&intent).await?
             }
             LearningIntentKind::MemoryNote => LearningIntentRouteResult {
                 target: LearningIntentRouteTarget::DeferredReview,
@@ -338,10 +338,12 @@ impl LearningService {
                     80,
                 )
                 .await;
-            self.deps
-                .goal_links
-                .record_learning_intent_goal_link(routed)
-                .await?;
+            if routed.kind != LearningIntentKind::GoalLearningSummary {
+                self.deps
+                    .goal_links
+                    .record_learning_intent_goal_link(routed)
+                    .await?;
+            }
         }
         Ok(routed.map(build_learning_intent_snapshot))
     }

@@ -176,6 +176,15 @@ impl TaskStorePort for SqliteRuntimeStateStore {
             SELECT task_id, session_id, COALESCE(turn_id, '') AS turn_id, workspace_id, input_text, lifecycle_state, created_at, updated_at
             FROM tasks
             WHERE session_id = ?1
+              AND NOT (
+                  COALESCE(turn_id, '') = ''
+                  AND instr(input_text, 'memory archivist ') = 1
+                  AND EXISTS (
+                      SELECT 1 FROM background_jobs b
+                      WHERE b.task_id=tasks.task_id AND b.session_id=tasks.session_id
+                        AND b.job_type IN ('memory_deposition.threshold_check', 'memory_deposition.archivist')
+                  )
+              )
             ORDER BY created_at DESC, task_id DESC
             LIMIT 1
             "#,

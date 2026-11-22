@@ -6,7 +6,11 @@ use zen_agent_app::{
     CreateScheduleIntentRequest, CreateStewardshipGoalRequest, DraftFollowUpResumeRequest,
     ExecuteScheduledAutomationRunsRequest,
 };
-use zen_agent_ports::StewardshipStorePort;
+use zen_agent_domain::{
+    ApprovalTtlPolicy, LearningIntent, LearningIntentId, LearningIntentKind,
+    LearningIntentReviewState, LearningIntentRiskLabel, LearningIntentRouteTarget,
+};
+use zen_agent_ports::{LearningIntentStorePort, StewardshipStorePort};
 
 #[tokio::test]
 async fn completed_runtime_task_can_be_linked_to_goal_memory_without_changing_learning_truth(
@@ -421,6 +425,110 @@ async fn learning_intent_route_auto_links_to_active_goal_memory() -> Result<()> 
         link.kind == "LEARNING_INTENT" && link.source_id == approved.learning_intent_id
     }));
     Ok(())
+}
+
+#[test]
+fn goal_summary_route_can_retry_after_a_link_write_failure() -> Result<()> {
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| -> Result<()> {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(Box::pin(async {
+                    let temp = tempfile::tempdir()?;
+                    let database = temp.path().join("runtime");
+                    let url = format!(
+                        "sqlite://{}",
+                        database.join("runtime-v0200.sqlite3").display()
+                    );
+                    let store = SqliteRuntimeStateStore::connect_v0200_fenced(
+                        &database,
+                        ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+                    )
+                    .await?;
+                    let app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+                        .with_workspace_root(temp.path().to_path_buf())
+                        .with_sqlite_runtime_state_store(store.clone())
+                        .build()
+                        .await?;
+                    let goal = app
+                        .stewardship()
+                        .create_stewardship_goal(CreateStewardshipGoalRequest {
+                            title: "Learning summary".to_owned(),
+                            success_criteria: "Route with a persisted link".to_owned(),
+                            stewardship_scope: "learning summary".to_owned(),
+                        })
+                        .await?;
+                    let id = LearningIntentId(uuid::Uuid::new_v4());
+                    let now = OffsetDateTime::now_utc();
+                    let mut intent = LearningIntent::new(
+                        id.clone(),
+                        "default",
+                        LearningIntentKind::GoalLearningSummary,
+                        "Goal evidence summary",
+                        80,
+                        LearningIntentRiskLabel::Low,
+                        "goal-summary:retry",
+                        vec![],
+                        None,
+                        None,
+                        Some(goal.goal_id.clone()),
+                        now,
+                    )?;
+                    intent.approve(now)?;
+                    store.upsert_learning_intent(intent).await?;
+                    let external = sqlx::SqlitePool::connect(&url).await?;
+                    sqlx::query(
+                        "CREATE TRIGGER fail_goal_link BEFORE INSERT ON goal_memory_links
+                         BEGIN SELECT RAISE(ABORT, 'test goal link write failed'); END",
+                    )
+                    .execute(&external)
+                    .await?;
+
+                    let learning = app.learning();
+                    let route = || {
+                        learning.route_learning_intent(
+                            id.0.to_string(),
+                            "operator".into(),
+                            "route summary".into(),
+                        )
+                    };
+                    let error = route().await.unwrap_err();
+                    assert!(error.to_string().contains("test goal link write failed"));
+                    let pending = store.get_learning_intent(&id).await?.unwrap();
+                    assert_eq!(pending.review_state, LearningIntentReviewState::Approved);
+                    assert!(pending.route_result.is_none());
+                    assert!(app
+                        .stewardship()
+                        .list_goal_memory_links(&goal.goal_id, 20)
+                        .await?
+                        .is_empty());
+
+                    sqlx::query("DROP TRIGGER fail_goal_link")
+                        .execute(&external)
+                        .await?;
+                    route().await?.expect("retry routes the approved summary");
+                    let routed = store.get_learning_intent(&id).await?.unwrap();
+                    assert_eq!(routed.review_state, LearningIntentReviewState::Routed);
+                    let result = routed.route_result.unwrap();
+                    assert_eq!(result.target, LearningIntentRouteTarget::GoalMemoryLink);
+                    assert_eq!(result.target_id.as_deref(), Some(goal.goal_id.as_str()));
+                    let links = app
+                        .stewardship()
+                        .list_goal_memory_links(&goal.goal_id, 20)
+                        .await?
+                        .into_iter()
+                        .filter(|link| link.kind == "LEARNING_INTENT")
+                        .collect::<Vec<_>>();
+                    assert_eq!(links.len(), 1);
+                    assert_eq!(links[0].source_id, id.0.to_string());
+                    external.close().await;
+                    Ok(())
+                }))
+        })?
+        .join()
+        .expect("goal summary routing test panicked")
 }
 
 #[tokio::test]

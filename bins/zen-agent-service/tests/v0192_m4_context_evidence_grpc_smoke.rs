@@ -1,10 +1,13 @@
+use std::path::{Path, PathBuf};
+
 use anyhow::Result;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    BudgetEvidenceWire, CalibrationEvidenceWire, ContextControlEvidenceWireV2,
+    sanitize_and_validate_wire_v2, ApprovalTtlPolicy, AssemblyEvidenceWire, BudgetEvidenceWire,
+    CalibrationEvidenceWire, ContextControlEvidenceWireV2, ContextEvidenceProjectionErrorKind,
     FrontierEvidenceWire, ReductionEvidenceWire, RuntimeEventId, RuntimeEventKind,
     RuntimeEventRecord, SemanticFoldEvidenceWire, SessionId,
 };
@@ -126,8 +129,9 @@ fn pure_mapper_bounds_unknown_semantic_strings_and_leakage() {
 }
 
 #[tokio::test]
-async fn grpc_diagnostics_exposes_attempt_v2_and_degrades_malformed_optional_v2() -> Result<()> {
-    let (endpoint, config, shutdown, server) = spawn_service().await?;
+async fn grpc_diagnostics_exposes_attempt_v2_and_degrades_invalid_optional_v2() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let (endpoint, state_db_path, shutdown, server) = spawn_service(root.path()).await?;
     let session_id = start_and_submit(&endpoint, "gRPC evidence attempt").await?;
     let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
     let reply = diagnostics
@@ -150,68 +154,165 @@ async fn grpc_diagnostics_exposes_attempt_v2_and_degrades_malformed_optional_v2(
     assert!(!calibration.provider_id.is_empty());
     assert_eq!(calibration.provider_id, reply.active_provider);
 
-    let malformed_session = start_session(&endpoint).await?;
-    let store = SqliteRuntimeStateStore::connect(&config.database_url).await?;
-    let domain_session = SessionId(Uuid::parse_str(&malformed_session)?);
-    let events = store.list_session_events_after(&domain_session, 0).await?;
-    let next_sequence_no = events.last().map_or(1, |event| event.sequence_no + 1);
-    store
-        .append_event(RuntimeEventRecord {
-            event_id: RuntimeEventId(Uuid::new_v4()),
-            session_id: domain_session,
-            sequence_no: next_sequence_no,
-            event_kind: RuntimeEventKind::ModelCallStarted,
-            payload_json: serde_json::json!({
-                "task_id": "legacy-task",
-                "provider": "legacy-provider",
-                "model": "legacy-model",
-                "context_request_source": "legacy",
-                "context_policy_source": "release_default",
-                "context_control_evidence_v2": {
-                    "schema_revision": 2,
-                    "calibration": "wrong-type"
-                }
-            })
-            .to_string(),
-            recorded_at: time::OffsetDateTime::now_utc(),
-        })
-        .await?;
-    drop(store);
+    let oversized = oversized_evidence();
+    let error = sanitize_and_validate_wire_v2(oversized.clone())
+        .expect_err("fixture must exceed the root budget while staying within section budgets");
+    assert_eq!(error.kind, ContextEvidenceProjectionErrorKind::RootTooLarge);
 
-    let degraded = diagnostics
-        .get_session_diagnostics(GetSessionDiagnosticsRequest {
-            session_id: malformed_session,
-            after_sequence_no: 0,
-            limit: 100,
-        })
-        .await?
-        .into_inner();
-    assert!(degraded.context_control_evidence_v2.is_none());
-    assert_eq!(
-        degraded.context_evidence_authority_source,
-        "legacy_flat_fallback"
-    );
-    assert_eq!(
-        degraded.context_evidence_degraded_reason,
-        "context_evidence_projection_degraded"
-    );
-    assert_eq!(degraded.active_provider, "legacy-provider");
-    assert_eq!(degraded.active_model, "legacy-model");
+    let store = SqliteRuntimeStateStore::connect_v0200_fenced(
+        &state_db_path,
+        ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+    )
+    .await?;
+    for (case, evidence) in [
+        (
+            "malformed",
+            serde_json::json!({"schema_revision": 2, "calibration": "wrong-type"}),
+        ),
+        ("oversized", serde_json::to_value(oversized)?),
+    ] {
+        let session_id = start_session(&endpoint).await?;
+        let domain_session = SessionId(Uuid::parse_str(&session_id)?);
+        let events = store.list_session_events_after(&domain_session, 0).await?;
+        let next_sequence_no = events.last().map_or(1, |event| event.sequence_no + 1);
+        store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: domain_session,
+                sequence_no: next_sequence_no,
+                event_kind: RuntimeEventKind::ModelCallStarted,
+                payload_json: serde_json::json!({
+                    "task_id": "legacy-task",
+                    "provider": "legacy-provider",
+                    "model": "legacy-model",
+                    "context_request_source": "legacy",
+                    "context_policy_source": "release_default",
+                    "context_control_evidence_v2": evidence
+                })
+                .to_string(),
+                recorded_at: time::OffsetDateTime::now_utc(),
+            })
+            .await?;
+
+        let degraded = diagnostics
+            .get_session_diagnostics(GetSessionDiagnosticsRequest {
+                session_id,
+                after_sequence_no: 0,
+                limit: 100,
+            })
+            .await?
+            .into_inner();
+        assert!(degraded.context_control_evidence_v2.is_none(), "{case}");
+        assert_eq!(
+            degraded.context_evidence_authority_source, "legacy_flat_fallback",
+            "{case}"
+        );
+        assert_eq!(
+            degraded.context_evidence_degraded_reason, "context_evidence_projection_degraded",
+            "{case}"
+        );
+        assert_eq!(degraded.active_provider, "legacy-provider", "{case}");
+        assert_eq!(degraded.active_model, "legacy-model", "{case}");
+    }
+    drop(store);
 
     let _ = shutdown.send(());
     server.await??;
     Ok(())
 }
 
-async fn spawn_service() -> Result<(
+fn oversized_evidence() -> ContextControlEvidenceWireV2 {
+    let reason_40 = "a".repeat(40);
+    // Keep each section within 2048 bytes while exceeding the 8192-byte root budget.
+    ContextControlEvidenceWireV2 {
+        schema_revision: 2,
+        budget: Some(BudgetEvidenceWire {
+            section_schema_revision: Some(1),
+            estimator_revision: Some(1),
+            provider_window_units: Some(8000),
+            output_reserve_units: Some(1000),
+            protocol_overhead_units: Some(256),
+            hard_input_limit_units: Some(6278),
+            raw_estimated_input_units: Some(640),
+            effective_estimated_input_units: Some(640),
+            pressure_state: Some("ok".to_owned()),
+            degraded_reason: Some(reason_40.clone()),
+            final_guard_evaluation: Some("evaluated".to_owned()),
+            final_guard_state: Some("safe".to_owned()),
+            final_guard_reason: Some("within_hard_limit".to_owned()),
+            provider_call_allowed: Some(true),
+        }),
+        assembly: Some(AssemblyEvidenceWire {
+            section_schema_revision: Some(1),
+            request_source: Some("planned".to_owned()),
+            policy_source: Some("release_default".to_owned()),
+            decision_reason_counts: vec![
+                zen_agent_domain::ContextDecisionReasonCountWire {
+                    reason: Some(reason_40.clone()),
+                    count: Some(1),
+                };
+                24
+            ],
+            ..Default::default()
+        }),
+        reduction: Some(ReductionEvidenceWire {
+            section_schema_revision: Some(1),
+            applied_stages: vec![reason_40.clone(); 38],
+            ..Default::default()
+        }),
+        frontier: Some(FrontierEvidenceWire {
+            section_schema_revision: Some(1),
+            checkpoint_id: Some("c".repeat(120)),
+            semantic_fold: Some(SemanticFoldEvidenceWire {
+                evaluation: Some("evaluated".to_owned()),
+                mode: Some("canary".to_owned()),
+                attempt_state: Some("succeeded".to_owned()),
+                outbound_data_classes: vec!["shareable_fact".to_owned(); 65],
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        recall: Some(zen_agent_domain::RecallEvidenceWire {
+            section_schema_revision: Some(2),
+            reason_counts: vec![
+                zen_agent_domain::RecallFusionReasonCountWire {
+                    reason: Some(reason_40.clone()),
+                    count: Some(1),
+                };
+                24
+            ],
+            ..Default::default()
+        }),
+        calibration: Some(CalibrationEvidenceWire {
+            section_schema_revision: Some(1),
+            evaluation: Some("evaluated".to_owned()),
+            state: Some("calibrated".to_owned()),
+            provider_id: Some("p".repeat(120)),
+            model_id: Some("m".repeat(120)),
+            configured_mode: Some("release_default".to_owned()),
+            production_path: Some("calibrated".to_owned()),
+            runtime_reason: Some(reason_40.clone()),
+            estimate_reason: Some(reason_40.clone()),
+            invalid_reason: Some(reason_40),
+            raw_estimated_input_units: Some(640),
+            effective_estimated_input_units: Some(640),
+            effective_ratio_millis: Some(1000),
+            canary_bucket: Some(12),
+            estimator_revision: Some(1),
+            policy_revision: Some(1),
+        }),
+    }
+}
+
+async fn spawn_service(
+    root: &Path,
+) -> Result<(
     String,
-    zen_agent_service::config::ResolvedServiceConfig,
+    PathBuf,
     oneshot::Sender<()>,
     tokio::task::JoinHandle<Result<()>>,
 )> {
-    let root = std::env::temp_dir().join(format!("zen-agent-m4-grpc-{}", Uuid::new_v4()));
-    std::fs::create_dir_all(&root)?;
-    let layout = zen_agent_core::initialize_workspace_local_profile(&root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(root)?;
     for (name, description) in [
         ("safe-execution", "Keep execution bounded."),
         ("workspace-research", "Use workspace evidence."),
@@ -240,9 +341,8 @@ async fn spawn_service() -> Result<(
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
-    let server_config = config.clone();
     let task = tokio::spawn(async move {
-        zen_agent_service::run_with_listener_config_shutdown(listener, server_config, async move {
+        zen_agent_service::run_with_listener_config_shutdown(listener, config, async move {
             let _ = shutdown_rx.await;
         })
         .await
@@ -250,7 +350,7 @@ async fn spawn_service() -> Result<(
     for _ in 0..40 {
         if let Ok(mut client) = HealthControlClient::connect(endpoint.clone()).await {
             if client.check(HealthCheckRequest {}).await.is_ok() {
-                return Ok((endpoint, config, shutdown_tx, task));
+                return Ok((endpoint, layout.state_db_path, shutdown_tx, task));
             }
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;

@@ -80,6 +80,9 @@ pub(crate) fn map_search_scoped(
                 (excerpt_truncated || hit.truncated).to_string(),
             ),
         ];
+        if hit.locator.generated_description {
+            metadata.push(("generated_description".into(), "true".into()));
+        }
         if let Some(identity) = &hit.reranker {
             if let serde_json::Value::Object(fields) = serde_json::to_value(identity)? {
                 for (key, value) in fields {
@@ -217,6 +220,9 @@ pub(crate) fn validate_resolved(
         freshness: KnowledgeFreshness { updated_at: None },
         metadata: KnowledgeMetadata::try_from_iter({
             let mut fields = vec![("superseded", response.superseded.to_string())];
+            if response.locator.generated_description {
+                fields.push(("generated_description", "true".to_owned()));
+            }
             if KnowledgeBackendFailure::allowed_request_id(&response.request_id) {
                 fields.push(("backend_request_id", response.request_id));
             }

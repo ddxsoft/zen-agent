@@ -15,9 +15,9 @@ use zen_agent_domain::{
 use zen_agent_ports::{
     BackgroundJobClaimRequest, BackgroundJobFailureRequest, BackgroundJobStorePort,
     RecurringTriggerOccurrenceReservationOutcome, RecurringTriggerOccurrenceReservationRequest,
-    ScheduledAutomationClaimRequest, SchedulerMutationRequest, SchedulerOperationsStorePort,
-    SchedulerQueueQuery, SchedulerRecoveryPreviewRequest, SessionStorePort, StewardshipStorePort,
-    TaskStorePort,
+    ScheduledAutomationClaimRequest, ScheduledAutomationLeaseRenewRequest,
+    SchedulerMutationRequest, SchedulerOperationsStorePort, SchedulerQueueQuery,
+    SchedulerRecoveryPreviewRequest, SessionStorePort, StewardshipStorePort, TaskStorePort,
 };
 
 #[tokio::test]
@@ -134,6 +134,53 @@ async fn retry_cancel_and_stale_expectation_are_cas_safe() -> Result<()> {
     assert_eq!(stale.code, SchedulerOperationResultCode::StaleExpectation);
 
     assert_eq!(audit_count(&db_url).await?, 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn manual_recovery_preserves_native_dead_letter_state() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect("sqlite::memory:").await?;
+    let now = datetime!(2026-07-16 03:00:00 UTC);
+    let job = seed_job(&store, now, "exhausted claim").await?;
+    store
+        .claim_due_background_jobs(BackgroundJobClaimRequest {
+            lease_ttl: Duration::seconds(1),
+            max_attempts: 1,
+            ..claim_request("expired-holder", now)
+        })
+        .await?;
+    let now = now + Duration::milliseconds(1500);
+    let previews = store
+        .preview_stale_scheduler_work(SchedulerRecoveryPreviewRequest {
+            kind: None,
+            now,
+            expires_at: now + Duration::minutes(1),
+            limit: 1,
+        })
+        .await?;
+    assert_eq!(
+        previews[0].proposed_disposition,
+        SchedulerRetryDisposition::DeadLettered
+    );
+    let result = store
+        .apply_stale_scheduler_recovery(&previews[0].preview_token, "expired with no retries", now)
+        .await?;
+    assert_eq!(result.code, SchedulerOperationResultCode::Applied);
+    let native = store
+        .get_background_job(&job.background_job_id)
+        .await?
+        .expect("job");
+    assert_eq!(native.lifecycle_state, BackgroundJobLifecycleState::Failed);
+    assert_eq!(native.finished_at, Some(now));
+    let execution = store
+        .get_background_job_execution(&job.background_job_id)
+        .await?
+        .expect("execution");
+    assert_eq!(execution.dead_lettered_at, Some(now));
+    assert_eq!(
+        execution.last_error_code.as_deref(),
+        Some("scheduler.lease.expired")
+    );
     Ok(())
 }
 
@@ -352,9 +399,19 @@ async fn scheduled_automation_uses_safe_projection_cancel_and_unknown_outcome_re
         })
         .expect("scheduled claim");
     store
-        .begin_scheduled_automation_action(claim.claim, now + Duration::seconds(2))
+        .begin_scheduled_automation_action(claim.claim.clone(), now + Duration::seconds(2))
         .await?;
-    let previewed_at = now + Duration::seconds(4);
+    let previewed_at = now + Duration::milliseconds(3500);
+    assert_ne!(
+        store
+            .renew_scheduled_automation_lease(ScheduledAutomationLeaseRenewRequest {
+                claim: claim.claim,
+                now: previewed_at,
+                renewed_until: previewed_at + Duration::seconds(1),
+            })
+            .await?,
+        zen_agent_domain::SchedulerMutationOutcome::Applied,
+    );
     let candidate = store
         .preview_stale_scheduler_work(SchedulerRecoveryPreviewRequest {
             kind: Some(SchedulerWorkKind::ScheduledAutomation),
@@ -376,9 +433,18 @@ async fn scheduled_automation_uses_safe_projection_cancel_and_unknown_outcome_re
             previewed_at,
         )
         .await?;
+    let recovered = applied.observed.expect("review state");
     assert_eq!(
-        applied.observed.expect("review state").execution_state,
+        recovered.execution_state,
         SchedulerExecutionState::RecoveryRequired
+    );
+    assert_eq!(
+        recovered.action_state_code.as_deref(),
+        Some("OUTCOME_UNKNOWN")
+    );
+    assert_eq!(
+        recovered.last_error_code.as_deref(),
+        Some("scheduler.execution.outcome_unknown")
     );
     Ok(())
 }
@@ -579,7 +645,8 @@ async fn m3_t33_cross_store_interruption_recovery_and_operational_view_drill() -
 
     // 1. Seed background_jobs: CLAIMED (expired), EXECUTING (expired), and legacy pseudo-task READY.
     let claimed_job = seed_job(&store, now, "claimed-before-crash").await?;
-    let executing_job = seed_job(&store, now + Duration::seconds(1), "executing-before-crash").await?;
+    let executing_job =
+        seed_job(&store, now + Duration::seconds(1), "executing-before-crash").await?;
     let claimed_batch = store
         .claim_due_background_jobs(BackgroundJobClaimRequest {
             limit: 2,
@@ -612,6 +679,18 @@ async fn m3_t33_cross_store_interruption_recovery_and_operational_view_drill() -
             lifecycle_state: SessionLifecycleState::Idle,
             created_at: now,
             updated_at: now,
+        })
+        .await?;
+    let source_task = store
+        .create_task(TaskRecord {
+            task_id: TaskId(Uuid::new_v4()),
+            session_id: legacy_session.session_id.clone(),
+            turn_id: "source-turn".to_owned(),
+            workspace_id: "default".to_owned(),
+            input_text: "source prompt".to_owned(),
+            lifecycle_state: TaskLifecycleState::Completed,
+            created_at: now - Duration::seconds(1),
+            updated_at: now - Duration::seconds(1),
         })
         .await?;
     let legacy_task = store
@@ -696,6 +775,15 @@ async fn m3_t33_cross_store_interruption_recovery_and_operational_view_drill() -
     // Simulate process interruption by dropping the store and reopening from disk.
     drop(store);
     let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    assert_eq!(
+        reopened
+            .get_latest_task_for_session(&legacy_session.session_id)
+            .await?
+            .expect("source task")
+            .task_id,
+        source_task.task_id,
+    );
+    assert!(reopened.get_task(&legacy_task.task_id).await?.is_some());
     let after_crash = now + Duration::seconds(10);
 
     // 4. Verify FK graphs on all 3 tables (evidence against naive single-table merge).
@@ -729,7 +817,7 @@ async fn m3_t33_cross_store_interruption_recovery_and_operational_view_drill() -
     );
     assert!(maint_fks.is_empty());
 
-    // 5. Measure OPERATIONAL_SELECT queue metrics & inspect EXPLAIN QUERY PLAN.
+    // 5. Verify the production operational view after reopening.
     let started = std::time::Instant::now();
     let metrics = reopened.scheduler_queue_metrics(after_crash).await?;
     let metrics_elapsed_us = started.elapsed().as_micros();
@@ -749,23 +837,84 @@ async fn m3_t33_cross_store_interruption_recovery_and_operational_view_drill() -
     // maintenance_jobs stays verified via native MaintenanceJobStorePort.
     assert_eq!(queue.len(), 4);
 
-    let plan_rows = sqlx::query(
-        "EXPLAIN QUERY PLAN SELECT work_kind, work_id FROM ( \
-            SELECT 'BACKGROUND_JOB' AS work_kind, background_job_id AS work_id, execution_state FROM background_jobs \
-            UNION ALL \
-            SELECT 'SCHEDULED_AUTOMATION' AS work_kind, scheduled_automation_run_id AS work_id, execution_state FROM scheduled_automation_runs \
-         ) WHERE execution_state IN ('CLAIMED','EXECUTING')",
-    )
-    .fetch_all(&pool)
-    .await?;
-    let plan_lines = plan_rows
-        .into_iter()
-        .map(|row| row.get::<String, _>("detail"))
-        .collect::<Vec<_>>();
     println!(
-        "M3-T3.3 DRILL metrics_elapsed_us={} bg_fks={:?} auto_fks={:?} maint_fks={:?} query_plan={:?}",
-        metrics_elapsed_us, bg_fks, auto_fks, maint_fks, plan_lines
+        "M3-T3.3 DRILL metrics_elapsed_us={} bg_fks={:?} auto_fks={:?} maint_fks={:?}",
+        metrics_elapsed_us, bg_fks, auto_fks, maint_fks
     );
+    // Grow only completed history while exercising the public query entry points.
+    let mut previous = 0_i64;
+    for history_per_table in [1_000_i64, 10_000] {
+        sqlx::query(
+            "WITH RECURSIVE history(n) AS (VALUES(?1) UNION ALL SELECT n+1 FROM history WHERE n<?2)
+             INSERT INTO background_jobs (
+                 background_job_id, task_id, session_id, job_type, payload_json, due_at,
+                 lifecycle_state, created_at, updated_at, execution_state, owner_id, project_id)
+             SELECT 'history-bg-' || n, task_id, session_id, job_type, payload_json, due_at,
+                    'SUCCEEDED', created_at, updated_at, 'SUCCEEDED', owner_id, project_id
+             FROM history CROSS JOIN background_jobs WHERE background_job_id=?3",
+        )
+        .bind(previous + 1)
+        .bind(history_per_table)
+        .bind(claimed_job.background_job_id.0.to_string())
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "WITH RECURSIVE history(n) AS (VALUES(?1) UNION ALL SELECT n+1 FROM history WHERE n<?2)
+             INSERT INTO scheduled_automation_runs (
+                 scheduled_automation_run_id, workspace_id, goal_id, follow_up_task_id,
+                 watch_trigger_id, trigger_run_count, kind, state, dedupe_key, action_summary,
+                 autonomy_level, autonomy_decision_kind, scheduler_gate_policy, scheduler_gate_reason,
+                 prompt_guard_verdict, created_at, updated_at, action_state, execution_state)
+             SELECT 'history-auto-' || n, workspace_id, goal_id, follow_up_task_id,
+                    watch_trigger_id, trigger_run_count + n, kind, 'OBSERVED', 'history-auto-' || n,
+                    action_summary, autonomy_level, autonomy_decision_kind, scheduler_gate_policy,
+                    scheduler_gate_reason, prompt_guard_verdict, created_at, updated_at, 'COMPLETED', 'SUCCEEDED'
+             FROM history CROSS JOIN scheduled_automation_runs WHERE scheduled_automation_run_id=?3",
+        )
+        .bind(previous + 1)
+        .bind(history_per_table)
+        .bind(automation_run.scheduled_automation_run_id.0.to_string())
+        .execute(&pool)
+        .await?;
+        previous = history_per_table;
+
+        let metric_time = std::time::Instant::now();
+        let actual = reopened.scheduler_queue_metrics(after_crash).await?;
+        let metric_us = metric_time.elapsed().as_micros();
+        assert_eq!(actual.due_count, metrics.due_count);
+        assert_eq!(actual.running_count, metrics.running_count);
+        assert_eq!(actual.expired_lease_count, metrics.expired_lease_count);
+
+        let mut list_us = [0; 2];
+        for (index, state) in [Some(SchedulerExecutionState::Ready), None]
+            .into_iter()
+            .enumerate()
+        {
+            let list_time = std::time::Instant::now();
+            let page = reopened
+                .list_scheduler_queue(SchedulerQueueQuery {
+                    kind: None,
+                    execution_state: state,
+                    now: after_crash,
+                    limit: 20,
+                })
+                .await?;
+            list_us[index] = list_time.elapsed().as_micros();
+            if state.is_some() {
+                assert_eq!(page.len(), 1);
+                assert_eq!(
+                    page[0].work.work_id,
+                    legacy_job.background_job_id.0.to_string()
+                );
+            } else {
+                assert_eq!(page.len(), 20);
+            }
+        }
+        println!(
+            "M3-T3.3 history_per_table={history_per_table} metrics_us={metric_us} filtered_list_us={} unfiltered_list_us={}",
+            list_us[0], list_us[1],
+        );
+    }
     pool.close().await;
 
     // 6. Execute consistent recovery across all 3 stores after reopen.

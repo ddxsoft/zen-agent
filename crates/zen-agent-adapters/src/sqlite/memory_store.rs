@@ -523,13 +523,17 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         _session_id: Option<&SessionId>,
         title_prefix: &str,
     ) -> Result<Vec<MemoryRecord>> {
+        // BLOB slicing preserves embedded NULs, which SQLite's text LENGTH ignores.
         let rows = sqlx::query(
             r#"
             SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at
             FROM memories
             WHERE owner_id='00000000-0000-0000-0000-000000000000'
               AND scope = 'USER'
-              AND SUBSTR(title, 1, LENGTH(?1)) = ?1
+              AND (
+                  ?1 = ''
+                  OR SUBSTR(CAST(title AS BLOB), 1, LENGTH(CAST(?1 AS BLOB))) = CAST(?1 AS BLOB)
+              )
             ORDER BY updated_at DESC, created_at DESC, memory_id DESC
             "#,
         )

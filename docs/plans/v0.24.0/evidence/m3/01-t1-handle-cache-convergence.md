@@ -60,8 +60,22 @@
 | `cargo tree --offline -p zen-agent-adapters \| Select-String "zen-agent-app"` | **0 匹配（exit 0）** | 确认 `zen-agent-adapters` 对 `zen-agent-app` 零直接/传递依赖 |
 | `zen-agent-app` (lib) 编译告警计数 | **26 warnings（25 代码告警 + 1 Windows hardlink 提示）** | 与 M2 出口基线（25 代码告警）完全持平，0 新增告警 |
 
-### 3.4 同套命令中观察到的无关既有基线失败（如实记录）
+### 3.4 首次验收时观察到的基线失败
 
 - `zen-agent-app --lib` 全量运行（445 passed; 4 failed; 2 ignored）：4 项失败全部属于非 M3-T1 的既有 Windows 沙箱/环境基线（`document_delivery::execution::tests::*` 3 项返回 `setup_needed`，`app::services::tool::tests::workspace_binding_dispatch_revalidates_canonical_containment` 1 项）；与 M3-T1 相关的 16 项单测全部通过。
 - `v0223_history_access`（27 passed; 2 failed）：2 项失败为 Windows 沙箱 `mklink /J` `Access is denied`（`normalized_root_alias_matches_but_retargeted_link_revokes_grant`）与既有 `session.ownership_immutable_or_not_found`（`root_or_workspace_rebinding_denies_existing_grant`）；其中 `history_references` 与 `shared_handle_cache` 全部 11 项通过。
-- `v0223_knowledge_use_tracking`（6 passed; 8 failed）：6 项直接覆盖 `KnowledgeUseTracker` 容量、TTL、50ms 门控、精确消费与 spare capacity 上界的测试（含新增 `tracking::tests::oversized_spare_capacity_owner_and_reference_stay_within_charged_bytes_and_preserve_feedback_lifecycle`）全部通过；8 项走 `RuntimeBuilder::with_sqlite_runtime_state_store` 的集成用例因未初始化 M2-T6 新增表 `approval_authority_metadata_v1` 报错（`(code: 1) no such table: approval_authority_metadata_v1`），属既有测试夹具基线，与 M3-T1 改动无关。
+- `v0223_knowledge_use_tracking` 首次运行有 6 项通过、8 项失败。8 个运行时用例在夹具缺少 `approval_authority_metadata_v1` 时退出。第 4 节记录了修复后的复跑结果。
+
+## 4. 审评修复与复跑
+
+- 共享缓存先按整批句柄数和字节数核算准入，再执行作用域优先的 LRU 淘汰。新增回归用例在旧版上触发了淘汰回调，在修复版上确认被拒绝的批次保留所有未过期条目和原有计费。
+- Web 游标解析只做一次过期清理。65,536 游标用例移入快照模块单测，直接测量快照保存的两份 ID、正向令牌、反向令牌及反向索引的快照 ID，逐快照核对计费，同时验证索引对应关系和父快照的级联清理。
+- 知识跟踪夹具通过正式的审批权威迁移和受保护连接启动。故障注入和落库检查连接同一个实际 SQLite 文件。复跑覆盖真实搜索、读取、消费、最终引用落库、取消、重试和持久化失败。
+
+| 定向验证 | 通过 | 失败 |
+|---|---:|---:|
+| App 缓存与跟踪单测，含 65,536 游标容量用例 | 18 | 0 |
+| `v0221_web_snapshot` | 12 | 0 |
+| `v0221_knowledge_tools` | 19 | 0 |
+| `v0223_history_tools` | 39 | 0 |
+| `v0223_knowledge_use_tracking` | 14 | 0 |

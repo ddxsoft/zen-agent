@@ -4059,6 +4059,7 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     super::team_audit::install(pool).await?;
     super::team_governance::install(pool).await?;
 
+    normalize_scheduler_lease_timestamps(pool).await?;
     Ok(())
 }
 
@@ -4279,5 +4280,36 @@ pub(super) async fn ensure_column(
         .execute(pool)
         .await?;
     }
+    Ok(())
+}
+
+
+async fn normalize_scheduler_lease_timestamps(pool: &SqlitePool) -> Result<()> {
+    use super::session_store::{format_lease_timestamp, parse_timestamp};
+    use sqlx::Row;
+
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    for (table, id_column) in [
+        ("background_jobs", "background_job_id"),
+        ("scheduled_automation_runs", "scheduled_automation_run_id"),
+    ] {
+        for column in ["lease_expires_at", "execution_timeout_at"] {
+            let select = format!(
+                "SELECT {id_column}, {column} FROM {table}
+                 WHERE execution_state IN ('CLAIMED', 'EXECUTING')
+                   AND (length({column}) != 30 OR substr({column}, -1) != 'Z')"
+            );
+            let update = format!("UPDATE {table} SET {column} = ?1 WHERE {id_column} = ?2");
+            for row in sqlx::query(&select).fetch_all(&mut *tx).await? {
+                let timestamp = parse_timestamp(row.try_get::<&str, _>(1)?)?;
+                sqlx::query(&update)
+                    .bind(format_lease_timestamp(timestamp)?)
+                    .bind(row.try_get::<&str, _>(0)?)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+    }
+    tx.commit().await?;
     Ok(())
 }

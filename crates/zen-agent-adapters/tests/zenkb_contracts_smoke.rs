@@ -213,5 +213,17 @@ fn contract_three_rrf_and_model_identity_are_validated() -> anyhow::Result<()> {
     assert!(serde_json::from_value::<ZenKbSearchResponse>(wire)?
         .validate()
         .is_err());
+    let mut vision = support::search_fixture();
+    vision["ranking_method"] = json!("rrf");
+    vision["reranker"] = json!(null);
+    vision["hits"][0]["ranking_method"] = json!("rrf");
+    vision["hits"][0]["rerank_score"] = json!(null);
+    vision["hits"][0]["reranker"] = json!(null);
+    vision["hits"][0]["locator"]["generated_description"] = json!(true);
+    assert!(serde_json::from_value::<ZenKbSearchResponse>(vision.clone())?
+        .validate()
+        .is_err());
+    vision["hits"][0]["citation"]["locator"]["generated_description"] = json!(true);
+    serde_json::from_value::<ZenKbSearchResponse>(vision)?.validate()?;
     Ok(())
 }

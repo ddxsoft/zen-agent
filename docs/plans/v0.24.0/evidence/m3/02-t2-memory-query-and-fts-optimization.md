@@ -14,7 +14,7 @@
 1. **物理连接标识不跨连接比较**：每个新打开或连接池替换后的物理 SQLite 连接 `PRAGMA temp.user_version` 恒为 `0`，首次提交后打上进程单调非零戳（`NEXT_CONN_STAMP`）；不同连接或换连接后绝不复用旧连接的 `data_version`。
 2. **快照一致性**：在单个 SQLite 事务内，先执行 O(1) `SELECT 1 FROM sqlite_master LIMIT 1` 固定主库 WAL read-mark，再读取 `PRAGMA temp.user_version` 与 `PRAGMA data_version`，并在同一事务内执行后续 FTS `MATCH` 查询。外部连接在读事务持有快照期间提交修改时，当前事务仍看到一致的提交前快照，而下一次事务立即观测到 `PRAGMA data_version` 递增并失效缓存。
 3. **只读事务提交约束（实测捕获的真实缺陷）**：首次运行 GREEN 测试发现若读事务仅 drop 而不 `commit()`，`sqlx` 回滚会把 `PRAGMA temp.user_version = <stamp>` 一并回滚为 `0`（导致 `stable20` 退化为 20 次全表扫描）；在读事务显式 `tx.commit().await?` 后，连接戳持久生效且零回滚开销。
-4. **回滚不发布就绪态**：`backfill_memory_fts` 仅在 `tx.commit().await?` 成功后发布 `(conn_stamp, data_version, v2_ready, v1_ready)`；受控写入路径在未验证或外部失效时自动回退至精确 `SELECT COUNT(*) FROM memory_fts`。
+4. **回滚不发布就绪态**：`backfill_memory_fts` 在写事务内完整校验 v1 和 v2，仅在提交成功后发布就绪态。受控双写清除同一连接代际中的未就绪结论，保留已有的可信就绪结论。未验证或外部失效时，v1 覆盖量仍通过 `SELECT COUNT(*) FROM memory_fts` 重算。
 5. **外部污染反例全覆盖**（`external_fts_corruption_with_unchanged_metadata_triggers_invalidation_and_safe_fallback`）：独立连接在保持 `memory_fts_v2_metadata` / `memory_fts_metadata` 完全不变的前提下，分别删除索引行、插入孤儿行、以及制造“总行数相等但含重复行且缺失合法 `memory_id`”的污染（覆盖 v2 与 v1 及重开连接场景），下一次召回前均立即触发 `external_invalidations`、执行冷路径完整校验并安全降级，不漏掉原本可召回的记忆，经 `backfill_memory_fts` 修复后恢复 v2 就绪。
 
 ### 1.2 1k / 10k 数据集前后对照实测表
@@ -30,7 +30,7 @@
 | `n = 10,000` | 5 次受控写入 + 召回 (`create_memory` + recall) | AFTER (GREEN) | **0** | **5** | **0** | **5** | 0 | **7.874** | **8.285** |
 | `n = 10,000` | 外部连接插入 FTS 孤儿行后首次召回（冷路径全表校验） | AFTER (GREEN) | 1 | 0 | 0 | 0 | **1** | 34.743（单次） | 34.743（单次） |
 
-> 结论：可信代际内稳定词法召回从 `O(N)` 全表 `LEFT JOIN + COUNT(DISTINCT)` 收敛为 `O(1)` 固定开销（`n=1,000` p50 `1.912ms → 0.438ms`、`n=10,000` p50 `0.407ms` 对比冷路径全表扫描 `34.743ms`），受控写入消除 `SELECT COUNT(*) FROM memory_fts`（改用 `covered_memory_count + delta`），同时外部直接污染 FTS 仍 100% 触发即时失效与完整降级校验；未改动 `main` schema（零迁移风险）。
+可信代际内的稳定召回省去了 `LEFT JOIN + COUNT(DISTINCT)` 就绪扫描。受控写入用 `covered_memory_count + delta` 更新覆盖数。上述外部缺行、孤儿行和重复行场景仍会触发实际就绪校验。第 4 节补充同一探针对照及完整统计口径。
 
 ### 1.3 M3-T2.1 验证命令与结果
 
@@ -47,7 +47,7 @@
 - `crates/zen-agent-ports/src/memory_store.rs`：在 `MemoryStorePort` 增加带安全默认回退实现的 `get_memories_by_ids(&self, memory_ids: &[MemoryId])` 与 `list_user_memories_by_title_prefix(&self, workspace_id: &str, session_id: Option<&SessionId>, title_prefix: &str)`。
 - `crates/zen-agent-adapters/src/sqlite/memory_store.rs`：在 `SqliteRuntimeStateStore` 覆写上述两方法：
   - `get_memories_by_ids` 使用单次 `QueryBuilder` `IN (...)` 查询（带 `owner_id = local_single_user()` 过滤），并按输入去重原序返回；
-  - `list_user_memories_by_title_prefix` 使用 `WHERE owner_id = ... AND scope = 'USER' AND SUBSTR(title, 1, LENGTH(?1)) = ?1 ORDER BY updated_at DESC, created_at DESC, memory_id DESC` 下推过滤（避免 `LIKE` 对 `_`/`%` 通配符误匹配，且对返回的少量候选执行原 Rust 比较器确保排序完全等价）。
+  - `list_user_memories_by_title_prefix` 用 `owner_id`、`scope = 'USER'` 和 BLOB 前缀比较下推过滤。该比较保留 `_`、`%` 和 NUL 的字面含义，并对返回的候选使用原 Rust 比较器排序。
 - `crates/zen-agent-app/src/app/services/prompt_context.rs`：
   - `load_tool_rule_projection` 改用单次 `get_memories_by_ids` 消除最多 16 次 N+1 查询，保持原序、workspace 过滤、`tool_rule_memory_lookup_failed` 降级与字符预算截断；
   - `load_working_memory_partition` 改用 `list_user_memories_by_title_prefix` 替代拉取全量 `USER`/`WORKSPACE`/`SESSION` 记忆，保持同 `title` 去重、超预算跳读继续凑满 `limit.min(3)` 与 `rendered_chars` 公式。
@@ -80,7 +80,7 @@
   - `derive_profile_fact_update`、`derive_skill_candidate_update` 与 `build_experience_record_from_terminal_task` 均为纯确定性规则，保留 `source_experience_ids` / `source_links` 溯源与 `Disabled`/`Reset` 排除语义，以及审批拒绝仅产出高风险 `Proposed`（绝不自动记住审批）约束。
 - 修复 `crates/zen-agent-app/src/app/services/learning.rs` 与 `crates/zen-agent-app/src/app/services/learning/intents.rs` 中的 `route_learning_intent` 路由契约，消除过时的临时文案 `"learning intent target is deferred in M3"`：
   - `LearningIntentKind::MemoryEvidenceChunk`：经 `sanitize_memory_write_text` 脱敏校验后，直接确定性路由至 `LearningIntentRouteTarget::MemoryEvidence`（调用 `record_learning_memory_evidence`，`target_id = "learning-intent-evidence:<id>"`，`status = "ROUTED"`；空白内容或落盘失败返回对应 `DEGRADED` 原因码）。
-  - `LearningIntentKind::GoalLearningSummary`：携带非空 `source_goal_id` 时确定性路由至 `LearningIntentRouteTarget::GoalMemoryLink`（`target_id = Some(goal_id)`，`status = "ROUTED"`，同步写入 `record_learning_intent_goal_link`）；缺少 `source_goal_id` 时显式返回 `DeferredReview` + `"goal_learning_summary.missing_source_goal"`。
+  - `LearningIntentKind::GoalLearningSummary`：携带非空 `source_goal_id` 时先幂等写入目标关联，再保存 `GoalMemoryLink` 路由结果（`target_id = Some(goal_id)`，`status = "ROUTED"`）。关联写入失败时意图保持 `Approved`，修复后可以重试。缺少非空来源目标时返回 `DeferredReview` 和 `"goal_learning_summary.missing_source_goal"`。
   - `LearningIntentKind::MemoryNote` 与 `LearningIntentKind::ScheduleLearningFeedback`：无自动直写目标，保留显式人工审阅边界 `DeferredReview`，分别返回规范化能力原因码 `"learning.route.manual_review_required:memory_note"` 与 `"learning.route.manual_review_required:schedule_learning_feedback"`。
 
 ### 3.2 RED → GREEN 与 M3-T2 出口验收结果
@@ -96,6 +96,8 @@
    - 沿用本阶段已验证且源码未再改动的 M3-T2.1/T2.2 记忆与召回套件：`sqlite_memory_runtime_smoke`（50+1）、`v0201_memory_migration_smoke`（4）、`v0223_lexical_adapters`（8）、`memory_context_smoke`（44）、`v0201_memory_recall_quality`（2）、`v0223_semantic_memory`（19），`zen-agent-app (lib)` 维持 25 代码告警基线（0 新增警告）。
 
 ## 4. T2 审评修复与补测
+
+修复前运行新增集成回归，四项断言按预期失败。修复后重复运行相同断言，验证受控写入恢复中文 v2 召回、回填拒绝不兼容的 v1 元数据、工作记忆前缀与 Rust `starts_with` 一致，以及目标关联写入失败后仍能重试并只生成一条关联。
 
 ### 4.1 SQLite 实际执行计数
 
@@ -122,6 +124,11 @@
 | 10,000 | 外部污染 + 诊断 ×1 | 19 → 34 | 10 → 9 | 80,047 → 20,018 | 8 → 2 | 80,045 → 20,011 | 409.282 → 356.467 | 409.282 → 356.467 |
 
 两条稳定召回路径均消除了就绪检查的全表扫描。事务控制和代际探查增加了稳定路径的 SQL 次数。诊断路径仍会加载和评分候选记忆，索引 `SEARCH` 循环的行数不计入 `SCAN` 列。两个外部污染场景均保留 v2 和 v1 的完整校验并成功召回。
+
+### 4.2 默认配置回归
+
+- 适配器共 66 个通过。`sqlite_memory_runtime_smoke` 51 个，`v0201_memory_migration_smoke` 4 个，`v0223_lexical_adapters` 11 个。
+- 应用层共 93 个通过。`learning_projection_smoke` 9 个，`memory_context_smoke` 44 个，`profile_projection_smoke` 6 个，`skill_candidate_pipeline_smoke` 3 个，`stewardship_memory_link_smoke` 10 个，`v0201_memory_recall_quality` 2 个，`v0223_semantic_memory` 19 个。
 
 ## 5. 首发 FTS v2 单索引验收
 

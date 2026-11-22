@@ -385,88 +385,78 @@ pub fn map_status_snapshot(proto: ProtoSchedulerStatusSnapshot) -> SchedulerStat
 }
 
 pub fn map_health(value: i32, code: &str) -> SchedulerHealth {
-    let label = enum_label(value, code, HEALTH_LABELS);
-    match label.as_str() {
-        "SCHEDULER_HEALTH_STATE_UNSPECIFIED" => SchedulerHealth::Unspecified,
-        "SCHEDULER_HEALTH_STATE_DISABLED" => SchedulerHealth::Disabled,
-        "SCHEDULER_HEALTH_STATE_HEALTHY" => SchedulerHealth::Healthy,
-        "SCHEDULER_HEALTH_STATE_DEGRADED" => SchedulerHealth::Degraded,
-        "SCHEDULER_HEALTH_STATE_STALLED" => SchedulerHealth::Stalled,
-        "SCHEDULER_HEALTH_STATE_RECOVERY_REQUIRED" => SchedulerHealth::RecoveryRequired,
-        _ => SchedulerHealth::Unknown(label),
+    match known_enum_code(value, code, HEALTH_LABELS, "SCHEDULER_HEALTH_STATE_") {
+        Some("UNSPECIFIED") => SchedulerHealth::Unspecified,
+        Some("DISABLED") => SchedulerHealth::Disabled,
+        Some("HEALTHY") => SchedulerHealth::Healthy,
+        Some("DEGRADED") => SchedulerHealth::Degraded,
+        Some("STALLED") => SchedulerHealth::Stalled,
+        Some("RECOVERY_REQUIRED") => SchedulerHealth::RecoveryRequired,
+        _ => SchedulerHealth::Unknown(unknown_enum_label(value, code)),
     }
 }
 
 pub fn map_worker_state(value: i32, code: &str) -> SchedulerWorkerState {
-    let label = enum_label(value, code, WORKER_LABELS);
-    match label.as_str() {
-        "SCHEDULER_WORKER_STATE_UNSPECIFIED" => SchedulerWorkerState::Unspecified,
-        "SCHEDULER_WORKER_STATE_DISABLED" => SchedulerWorkerState::Disabled,
-        "SCHEDULER_WORKER_STATE_UNAVAILABLE" => SchedulerWorkerState::Unavailable,
-        "SCHEDULER_WORKER_STATE_STARTING" => SchedulerWorkerState::Starting,
-        "SCHEDULER_WORKER_STATE_IDLE" => SchedulerWorkerState::Idle,
-        "SCHEDULER_WORKER_STATE_RUNNING" => SchedulerWorkerState::Running,
-        "SCHEDULER_WORKER_STATE_THROTTLED" => SchedulerWorkerState::Throttled,
-        "SCHEDULER_WORKER_STATE_STOPPING" => SchedulerWorkerState::Stopping,
-        "SCHEDULER_WORKER_STATE_STOPPED" => SchedulerWorkerState::Stopped,
-        _ => SchedulerWorkerState::Unknown(label),
+    match known_enum_code(value, code, WORKER_LABELS, "SCHEDULER_WORKER_STATE_") {
+        Some("UNSPECIFIED") => SchedulerWorkerState::Unspecified,
+        Some("DISABLED") => SchedulerWorkerState::Disabled,
+        Some("UNAVAILABLE") => SchedulerWorkerState::Unavailable,
+        Some("STARTING") => SchedulerWorkerState::Starting,
+        Some("IDLE") => SchedulerWorkerState::Idle,
+        Some("RUNNING") => SchedulerWorkerState::Running,
+        Some("THROTTLED") => SchedulerWorkerState::Throttled,
+        Some("STOPPING") => SchedulerWorkerState::Stopping,
+        Some("STOPPED") => SchedulerWorkerState::Stopped,
+        _ => SchedulerWorkerState::Unknown(unknown_enum_label(value, code)),
     }
 }
 
 pub fn map_execution_state(value: i32, code: &str) -> SchedulerExecutionState {
-    let label = enum_label(value, code, EXECUTION_LABELS);
-    match label.as_str() {
-        "SCHEDULER_EXECUTION_STATE_UNSPECIFIED" => SchedulerExecutionState::Unspecified,
-        "SCHEDULER_EXECUTION_STATE_READY" => SchedulerExecutionState::Ready,
-        "SCHEDULER_EXECUTION_STATE_CLAIMED" => SchedulerExecutionState::Claimed,
-        "SCHEDULER_EXECUTION_STATE_EXECUTING" => SchedulerExecutionState::Executing,
-        "SCHEDULER_EXECUTION_STATE_SUCCEEDED" => SchedulerExecutionState::Succeeded,
-        "SCHEDULER_EXECUTION_STATE_RETRY_SCHEDULED" => SchedulerExecutionState::RetryScheduled,
-        "SCHEDULER_EXECUTION_STATE_DEAD_LETTERED" => SchedulerExecutionState::DeadLettered,
-        "SCHEDULER_EXECUTION_STATE_RECOVERY_REQUIRED" => SchedulerExecutionState::RecoveryRequired,
-        "SCHEDULER_EXECUTION_STATE_CANCELED" => SchedulerExecutionState::Canceled,
-        _ => SchedulerExecutionState::Unknown(label),
+    match known_enum_code(value, code, EXECUTION_LABELS, EXECUTION_STATE_PREFIX) {
+        Some("UNSPECIFIED") => SchedulerExecutionState::Unspecified,
+        Some("READY") => SchedulerExecutionState::Ready,
+        Some("CLAIMED") => SchedulerExecutionState::Claimed,
+        Some("EXECUTING") => SchedulerExecutionState::Executing,
+        Some("SUCCEEDED") => SchedulerExecutionState::Succeeded,
+        Some("RETRY_SCHEDULED") => SchedulerExecutionState::RetryScheduled,
+        Some("DEAD_LETTERED") => SchedulerExecutionState::DeadLettered,
+        Some("RECOVERY_REQUIRED") => SchedulerExecutionState::RecoveryRequired,
+        Some("CANCELED") => SchedulerExecutionState::Canceled,
+        _ => SchedulerExecutionState::Unknown(unknown_enum_label(value, code)),
     }
 }
 
 pub fn map_lease_state(value: i32, code: &str) -> SchedulerLeaseState {
-    let label = enum_label(value, code, LEASE_LABELS);
-    match label.as_str() {
-        "SCHEDULER_LEASE_STATE_UNSPECIFIED" => SchedulerLeaseState::Unspecified,
-        "SCHEDULER_LEASE_STATE_NONE" => SchedulerLeaseState::None,
-        "SCHEDULER_LEASE_STATE_ACTIVE" => SchedulerLeaseState::Active,
-        "SCHEDULER_LEASE_STATE_EXPIRED" => SchedulerLeaseState::Expired,
-        _ => SchedulerLeaseState::Unknown(label),
+    match known_enum_code(value, code, LEASE_LABELS, "SCHEDULER_LEASE_STATE_") {
+        Some("UNSPECIFIED") => SchedulerLeaseState::Unspecified,
+        Some("NONE") => SchedulerLeaseState::None,
+        Some("ACTIVE") => SchedulerLeaseState::Active,
+        Some("EXPIRED") => SchedulerLeaseState::Expired,
+        _ => SchedulerLeaseState::Unknown(unknown_enum_label(value, code)),
     }
 }
 
 pub fn map_operation_result(value: i32, code: &str) -> SchedulerOperationResult {
-    let label = enum_label(value, code, OPERATION_LABELS);
-    match label.as_str() {
-        "SCHEDULER_OPERATION_RESULT_UNSPECIFIED" => SchedulerOperationResult::Unspecified,
-        "SCHEDULER_OPERATION_RESULT_APPLIED" => SchedulerOperationResult::Applied,
-        "SCHEDULER_OPERATION_RESULT_NOT_FOUND" => SchedulerOperationResult::NotFound,
-        "SCHEDULER_OPERATION_RESULT_INVALID_STATE" => SchedulerOperationResult::InvalidState,
-        "SCHEDULER_OPERATION_RESULT_STALE_EXPECTATION" => {
-            SchedulerOperationResult::StaleExpectation
-        }
-        "SCHEDULER_OPERATION_RESULT_PREVIEW_EXPIRED" => SchedulerOperationResult::PreviewExpired,
-        "SCHEDULER_OPERATION_RESULT_UNSUPPORTED_KIND" => SchedulerOperationResult::UnsupportedKind,
-        _ => SchedulerOperationResult::Unknown(label),
+    match known_enum_code(value, code, OPERATION_LABELS, "SCHEDULER_OPERATION_RESULT_") {
+        Some("UNSPECIFIED") => SchedulerOperationResult::Unspecified,
+        Some("APPLIED") => SchedulerOperationResult::Applied,
+        Some("NOT_FOUND") => SchedulerOperationResult::NotFound,
+        Some("INVALID_STATE") => SchedulerOperationResult::InvalidState,
+        Some("STALE_EXPECTATION") => SchedulerOperationResult::StaleExpectation,
+        Some("PREVIEW_EXPIRED") => SchedulerOperationResult::PreviewExpired,
+        Some("UNSUPPORTED_KIND") => SchedulerOperationResult::UnsupportedKind,
+        _ => SchedulerOperationResult::Unknown(unknown_enum_label(value, code)),
     }
 }
 
 pub fn map_retry_disposition(value: i32, code: &str) -> SchedulerRetryDisposition {
-    let label = enum_label(value, code, RETRY_LABELS);
-    match label.as_str() {
-        "SCHEDULER_RETRY_DISPOSITION_UNSPECIFIED" => SchedulerRetryDisposition::Unspecified,
-        "SCHEDULER_RETRY_DISPOSITION_NO_RETRY" => SchedulerRetryDisposition::NoRetry,
-        "SCHEDULER_RETRY_DISPOSITION_RETRY_SCHEDULED" => SchedulerRetryDisposition::RetryScheduled,
-        "SCHEDULER_RETRY_DISPOSITION_DEAD_LETTERED" => SchedulerRetryDisposition::DeadLettered,
-        "SCHEDULER_RETRY_DISPOSITION_RECOVERY_REQUIRED" => {
-            SchedulerRetryDisposition::RecoveryRequired
-        }
-        _ => SchedulerRetryDisposition::Unknown(label),
+    match known_enum_code(value, code, RETRY_LABELS, "SCHEDULER_RETRY_DISPOSITION_") {
+        Some("UNSPECIFIED") => SchedulerRetryDisposition::Unspecified,
+        Some("NO_RETRY") => SchedulerRetryDisposition::NoRetry,
+        Some("RETRY_SCHEDULED") => SchedulerRetryDisposition::RetryScheduled,
+        Some("DEAD_LETTERED") => SchedulerRetryDisposition::DeadLettered,
+        Some("RECOVERY_REQUIRED") => SchedulerRetryDisposition::RecoveryRequired,
+        _ => SchedulerRetryDisposition::Unknown(unknown_enum_label(value, code)),
     }
 }
 
@@ -581,10 +571,15 @@ fn proto_work_ref(work: SchedulerWorkRef) -> zen_agent_proto::control::Scheduler
 }
 
 fn proto_execution_state(code: &str) -> SchedulerExecutionStateValue {
+    let (value, code) = EXECUTION_LABELS
+        .iter()
+        .find_map(|&(tag, label)| {
+            let short = label.strip_prefix(EXECUTION_STATE_PREFIX)?;
+            (code == short || code == label).then_some((tag, short))
+        })
+        .unwrap_or((0, code));
     SchedulerExecutionStateValue {
-        value: zen_agent_proto::control::SchedulerExecutionState::from_str_name(code)
-            .map(|value| value as i32)
-            .unwrap_or_default(),
+        value,
         code: code.to_owned(),
     }
 }
@@ -613,30 +608,31 @@ fn map_retry_disposition_value(value: SchedulerRetryDispositionValue) -> Schedul
     map_retry_disposition(value.value, &value.code)
 }
 
-fn enum_label(value: i32, code: &str, known: &[(i32, &str)]) -> String {
-    let trimmed = code.trim();
-    if !trimmed.is_empty() {
-        return trimmed.to_owned();
-    }
-    known
-        .iter()
-        .find_map(|(candidate, label)| (*candidate == value).then_some(*label))
-        .unwrap_or("")
-        .to_owned()
-        .if_empty_unknown(value)
-}
-
-trait EmptyUnknown {
-    fn if_empty_unknown(self, value: i32) -> String;
-}
-
-impl EmptyUnknown for String {
-    fn if_empty_unknown(self, value: i32) -> String {
-        if self.is_empty() {
-            format!("UNKNOWN_{value}")
+fn known_enum_code(
+    value: i32,
+    code: &str,
+    known: &[(i32, &'static str)],
+    prefix: &str,
+) -> Option<&'static str> {
+    let code = code.trim();
+    known.iter().find_map(|&(tag, label)| {
+        let short_code = label.strip_prefix(prefix)?;
+        let matches = if code.is_empty() {
+            tag == value
         } else {
-            self
-        }
+            // Code-only messages use tag zero. A supplied tag must agree with the code.
+            (value == 0 || tag == value) && (code == short_code || code == label)
+        };
+        matches.then_some(short_code)
+    })
+}
+
+fn unknown_enum_label(value: i32, code: &str) -> String {
+    let code = code.trim();
+    if code.is_empty() {
+        format!("UNKNOWN_{value}")
+    } else {
+        code.to_owned()
     }
 }
 
@@ -712,6 +708,8 @@ const WORKER_LABELS: &[(i32, &str)] = &[
     (6, "SCHEDULER_WORKER_STATE_STOPPING"),
     (7, "SCHEDULER_WORKER_STATE_STOPPED"),
 ];
+
+const EXECUTION_STATE_PREFIX: &str = "SCHEDULER_EXECUTION_STATE_";
 
 const EXECUTION_LABELS: &[(i32, &str)] = &[
     (0, "SCHEDULER_EXECUTION_STATE_UNSPECIFIED"),

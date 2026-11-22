@@ -25,14 +25,14 @@ async fn legacy_running_without_lease_is_migrated_to_recovery_required() -> Resu
     let task_id = Uuid::from_u128(2);
     let job_id = BackgroundJobId(Uuid::from_u128(3));
     let statements = [
-        "CREATE TABLE sessions (session_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, lifecycle_state TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+        "CREATE TABLE sessions (session_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, workspace_id TEXT NOT NULL, lifecycle_state TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
         "CREATE TABLE tasks (task_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, workspace_id TEXT NOT NULL, input_text TEXT NOT NULL, lifecycle_state TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
         "CREATE TABLE background_jobs (background_job_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, session_id TEXT NOT NULL, job_type TEXT NOT NULL, payload_json TEXT NOT NULL, due_at TEXT NOT NULL, lifecycle_state TEXT NOT NULL, output_json TEXT, last_error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, started_at TEXT, finished_at TEXT)",
     ];
     for statement in statements {
         sqlx::query(statement).execute(&seed_pool).await?;
     }
-    sqlx::query("INSERT INTO sessions VALUES (?1, 'default', 'IDLE', ?2, ?2)")
+    sqlx::query("INSERT INTO sessions VALUES (?1, '00000000-0000-0000-0000-000000000000', 'default', 'IDLE', ?2, ?2)")
         .bind(session_id.to_string())
         .bind("2026-07-15T00:00:00Z")
         .execute(&seed_pool)
@@ -101,6 +101,48 @@ async fn atomic_claim_allows_exactly_one_holder() -> Result<()> {
     assert_eq!(current.claim.fencing_token, 1);
     assert_eq!(current.execution.attempt_count, 1);
     assert_eq!(current.execution.fencing_token, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn expired_at_a_whole_second_cannot_renew_at_a_fractional_second() -> Result<()> {
+    let db_url = temp_sqlite_database_url("scheduler-expiry-precision");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let now = datetime!(2026-07-16 09:00:00 UTC);
+    let job = seed_pending_job(&store, now).await?;
+    let claim = claim_with_ttl(&store, "worker", now, 1).await?;
+    let expired = now + Duration::milliseconds(1500);
+    assert_ne!(
+        store
+            .renew_background_job_lease(BackgroundJobLeaseRenewRequest {
+                claim: claim.claim,
+                now: expired,
+                renewed_until: expired + Duration::seconds(30),
+            })
+            .await?,
+        SchedulerMutationOutcome::Applied
+    );
+    // Pre-fix writers stored the same instant using a variable-precision UTC timestamp.
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    sqlx::query("UPDATE background_jobs SET lease_expires_at=?1 WHERE background_job_id=?2")
+        .bind("2026-07-16T09:00:01Z")
+        .bind(job.background_job_id.0.to_string())
+        .execute(&pool)
+        .await?;
+    pool.close().await;
+    drop(store);
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let recovered = store
+        .recover_expired_background_jobs(BackgroundJobRecoveryRequest {
+            now: expired,
+            limit: 1,
+        })
+        .await?;
+    assert_eq!(recovered.retry_scheduled_count, 1);
+    assert_eq!(
+        execution_state(&store, &job.background_job_id).await?,
+        SchedulerExecutionState::RetryScheduled
+    );
     Ok(())
 }
 

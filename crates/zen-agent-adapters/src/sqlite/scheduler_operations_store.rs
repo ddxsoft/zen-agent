@@ -18,7 +18,11 @@ use zen_agent_ports::{
 };
 
 use super::{
-    session_store::{format_timestamp, parse_timestamp},
+    background_job_store::apply_expired_background_job_recovery,
+    session_store::{format_lease_timestamp, format_timestamp, parse_timestamp},
+    stewardship_store::{
+        apply_expired_scheduled_automation_recovery, scheduled_automation_recovery_decision,
+    },
     SqliteRuntimeStateStore,
 };
 
@@ -33,10 +37,12 @@ SELECT * FROM (
            attempt_count,
            max_attempts,
            lease_expires_at,
+           execution_timeout_at,
            last_heartbeat_at,
            last_error_code,
            failure_class,
            recovery_note AS recovery_note_code,
+           NULL AS effect_kind,
            NULL AS safe_summary,
            updated_at
     FROM background_jobs
@@ -50,10 +56,12 @@ SELECT * FROM (
            attempt_count,
            max_attempts,
            lease_expires_at,
+           execution_timeout_at,
            last_heartbeat_at,
            last_error_code,
            failure_class,
            recovery_note AS recovery_note_code,
+           kind AS effect_kind,
            action_summary AS safe_summary,
            updated_at
     FROM scheduled_automation_runs
@@ -67,20 +75,10 @@ impl SchedulerOperationsStorePort for SqliteRuntimeStateStore {
         now: OffsetDateTime,
     ) -> Result<SchedulerQueueMetricsRecord> {
         let now_text = format_timestamp(now)?;
-        let sql = format!(
-            "SELECT \
-             SUM(CASE WHEN execution_state = 'READY' AND effective_due_at <= ?1 THEN 1 ELSE 0 END) AS due_count, \
-             SUM(CASE WHEN execution_state IN ('CLAIMED','EXECUTING') THEN 1 ELSE 0 END) AS running_count, \
-             SUM(CASE WHEN execution_state = 'RETRY_SCHEDULED' THEN 1 ELSE 0 END) AS retry_count, \
-             SUM(CASE WHEN execution_state = 'RECOVERY_REQUIRED' THEN 1 ELSE 0 END) AS recovery_count, \
-             SUM(CASE WHEN execution_state = 'DEAD_LETTERED' THEN 1 ELSE 0 END) AS dead_count, \
-             MIN(CASE WHEN execution_state IN ('READY','RETRY_SCHEDULED') AND effective_due_at <= ?1 THEN effective_due_at END) AS oldest_due_at, \
-             SUM(CASE WHEN execution_state IN ('CLAIMED','EXECUTING') AND lease_expires_at > ?1 THEN 1 ELSE 0 END) AS active_lease_count, \
-             SUM(CASE WHEN execution_state IN ('CLAIMED','EXECUTING') AND lease_expires_at <= ?1 THEN 1 ELSE 0 END) AS expired_lease_count \
-             FROM ({OPERATIONAL_SELECT})"
-        );
+        let sql = queue_metrics_sql();
         let row = sqlx::query(&sql)
             .bind(now_text)
+            .bind(format_lease_timestamp(now)?)
             .fetch_one(&self.pool)
             .await?;
         Ok(SchedulerQueueMetricsRecord {
@@ -100,20 +98,19 @@ impl SchedulerOperationsStorePort for SqliteRuntimeStateStore {
         query: SchedulerQueueQuery,
     ) -> Result<Vec<SchedulerOperationalRecord>> {
         validate_scheduler_queue_limit(query.limit)?;
-        let sql = format!(
-            "{OPERATIONAL_SELECT} \
-             WHERE (?1 IS NULL OR work_kind = ?1) \
-               AND (?2 IS NULL OR execution_state = ?2) \
-             ORDER BY CASE WHEN effective_due_at IS NULL THEN 1 ELSE 0 END, \
-                      effective_due_at, work_kind, work_id \
-             LIMIT ?3"
-        );
-        let rows = sqlx::query(&sql)
-            .bind(query.kind.map(|value| value.as_str()))
-            .bind(query.execution_state.map(|value| value.as_str()))
-            .bind(i64::try_from(query.limit)?)
-            .fetch_all(&self.pool)
-            .await?;
+        let sql = queue_listing_sql(query.kind.is_some(), query.execution_state.is_some());
+        let rows = sqlx::query(&sql).bind(i64::try_from(query.limit)?);
+        let rows = if let Some(kind) = query.kind {
+            rows.bind(kind.as_str())
+        } else {
+            rows
+        };
+        let rows = if let Some(state) = query.execution_state {
+            rows.bind(state.as_str())
+        } else {
+            rows
+        };
+        let rows = rows.fetch_all(&self.pool).await?;
         rows.into_iter().map(map_operational_row).collect()
     }
 
@@ -155,28 +152,32 @@ impl SchedulerOperationsStorePort for SqliteRuntimeStateStore {
     ) -> Result<Vec<SchedulerRecoveryPreviewCandidate>> {
         validate_scheduler_queue_limit(request.limit)?;
         let now = format_timestamp(request.now)?;
-        let rows = self
-            .list_scheduler_queue(SchedulerQueueQuery {
-                kind: request.kind,
-                execution_state: None,
-                now: request.now,
-                limit: 100,
-            })
-            .await?;
-        let mut transaction = self.pool.begin().await?;
+        let kind_filter = if request.kind.is_some() {
+            "AND work_kind = ?3"
+        } else {
+            ""
+        };
+        let sql = format!(
+            "{OPERATIONAL_SELECT}
+             WHERE execution_state IN ('CLAIMED', 'EXECUTING')
+               AND (lease_expires_at <= ?1 OR execution_timeout_at <= ?1) {kind_filter}
+             ORDER BY effective_due_at, work_kind, work_id LIMIT ?2"
+        );
+        let mut transaction = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let query = sqlx::query(&sql)
+            .bind(format_lease_timestamp(request.now)?)
+            .bind(i64::try_from(request.limit)?);
+        let query = if let Some(kind) = request.kind {
+            query.bind(kind.as_str())
+        } else {
+            query
+        };
+        let rows = query.fetch_all(&mut *transaction).await?;
         let mut candidates = Vec::new();
-        for row in rows.into_iter().filter(|row| {
-            matches!(
-                row.execution_state,
-                SchedulerExecutionState::Claimed | SchedulerExecutionState::Executing
-            ) && row
-                .lease_expires_at
-                .is_some_and(|expires| expires <= request.now)
-        }) {
-            if candidates.len() == request.limit {
-                break;
-            }
-            let (reason, disposition) = recovery_policy(&row);
+        for row in rows {
+            let effect_kind = row.get::<Option<String>, _>("effect_kind");
+            let row = map_operational_row(row)?;
+            let (reason, disposition) = recovery_policy(&row, effect_kind.as_deref());
             let token = Uuid::new_v4().to_string();
             let token_digest = digest_token(&token);
             sqlx::query(
@@ -232,7 +233,7 @@ impl SchedulerOperationsStorePort for SqliteRuntimeStateStore {
     ) -> Result<SchedulerMutationResult> {
         let operator_reason = validate_scheduler_operator_reason(operator_reason)?;
         let digest = digest_token(preview_token);
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let preview = sqlx::query("SELECT work_kind, work_id, expected_state, expected_updated_at, recovery_reason_code, proposed_disposition, expires_at, consumed_at FROM scheduler_recovery_previews WHERE token_digest = ?1")
             .bind(&digest)
             .fetch_optional(&mut *transaction)
@@ -303,10 +304,52 @@ impl SchedulerOperationsStorePort for SqliteRuntimeStateStore {
                 observed: None,
             });
         };
-        if current.execution_state != expected_state
-            || current.updated_at != expected_updated_at
-            || current.lease_expires_at.is_none_or(|value| value > now)
+        let reason =
+            SchedulerRecoveryReasonCode::parse(preview.get::<&str, _>("recovery_reason_code"))?;
+        let decision =
+            match SchedulerRetryDisposition::parse(preview.get::<&str, _>("proposed_disposition"))?
+            {
+                SchedulerRetryDisposition::RetryScheduled => {
+                    ExpiredLeaseRecoveryDecision::RetryScheduled { reason }
+                }
+                SchedulerRetryDisposition::DeadLettered => {
+                    ExpiredLeaseRecoveryDecision::DeadLettered { reason }
+                }
+                SchedulerRetryDisposition::RecoveryRequired
+                | SchedulerRetryDisposition::NoRetry => {
+                    ExpiredLeaseRecoveryDecision::RecoveryRequired { reason }
+                }
+            };
+        let applied = if current.execution_state == expected_state
+            && current.updated_at == expected_updated_at
         {
+            match work.kind {
+                SchedulerWorkKind::BackgroundJob => {
+                    apply_expired_background_job_recovery(
+                        &mut transaction,
+                        &work.work_id,
+                        expected_state,
+                        decision,
+                        now,
+                    )
+                    .await?
+                }
+                SchedulerWorkKind::ScheduledAutomation => {
+                    apply_expired_scheduled_automation_recovery(
+                        &mut transaction,
+                        &work.work_id,
+                        expected_state,
+                        decision,
+                        now,
+                    )
+                    .await?
+                }
+                SchedulerWorkKind::RecurringTrigger => false,
+            }
+        } else {
+            false
+        };
+        if !applied {
             insert_audit(
                 &mut transaction,
                 SchedulerOperatorAction::RecoverStaleApply,
@@ -330,17 +373,6 @@ impl SchedulerOperationsStorePort for SqliteRuntimeStateStore {
                 observed: Some(current),
             });
         }
-        let disposition =
-            SchedulerRetryDisposition::parse(preview.get::<&str, _>("proposed_disposition"))?;
-        apply_recovery_update(
-            &mut transaction,
-            &work,
-            expected_state,
-            expected_updated_at,
-            disposition,
-            now,
-        )
-        .await?;
         sqlx::query("UPDATE scheduler_recovery_previews SET consumed_at = ?2 WHERE token_digest = ?1 AND consumed_at IS NULL")
             .bind(&digest).bind(format_timestamp(now)?).execute(&mut *transaction).await?;
         let after = fetch_operational_in_tx(&mut transaction, &work).await?;
@@ -467,68 +499,27 @@ async fn apply_operator_update(
     Ok(())
 }
 
-async fn apply_recovery_update(
-    transaction: &mut Transaction<'_, Sqlite>,
-    work: &SchedulerWorkRef,
-    expected_state: SchedulerExecutionState,
-    expected_updated_at: OffsetDateTime,
-    disposition: SchedulerRetryDisposition,
-    now: OffsetDateTime,
-) -> Result<()> {
-    let state = match disposition {
-        SchedulerRetryDisposition::RetryScheduled => "RETRY_SCHEDULED",
-        SchedulerRetryDisposition::DeadLettered => "DEAD_LETTERED",
-        SchedulerRetryDisposition::RecoveryRequired => "RECOVERY_REQUIRED",
-        SchedulerRetryDisposition::NoRetry => "RECOVERY_REQUIRED",
-    };
-    let now_text = format_timestamp(now)?;
-    let updated = format_timestamp(expected_updated_at)?;
-    let table = match work.kind {
-        SchedulerWorkKind::BackgroundJob => "background_jobs",
-        SchedulerWorkKind::ScheduledAutomation => "scheduled_automation_runs",
-        SchedulerWorkKind::RecurringTrigger => {
-            anyhow::bail!("recurring trigger recovery is unsupported")
-        }
-    };
-    let id_column = match work.kind {
-        SchedulerWorkKind::BackgroundJob => "background_job_id",
-        _ => "scheduled_automation_run_id",
-    };
-    let sql = format!("UPDATE {table} SET execution_state=?1, next_attempt_at=CASE WHEN ?1='RETRY_SCHEDULED' THEN ?2 ELSE NULL END, recovery_note=CASE WHEN ?1='RECOVERY_REQUIRED' THEN 'scheduler.recovery.non_idempotent_outcome_unknown' ELSE recovery_note END, claimed_by=NULL, lease_expires_at=NULL, last_heartbeat_at=NULL, execution_timeout_at=NULL, updated_at=?2 WHERE {id_column}=?3 AND execution_state=?4 AND updated_at=?5");
-    let result = sqlx::query(&sql)
-        .bind(state)
-        .bind(now_text)
-        .bind(&work.work_id)
-        .bind(expected_state.as_str())
-        .bind(updated)
-        .execute(&mut **transaction)
-        .await?;
-    anyhow::ensure!(
-        result.rows_affected() == 1,
-        "scheduler recovery compare-and-set failed"
-    );
-    Ok(())
-}
-
 fn recovery_policy(
     row: &SchedulerOperationalRecord,
+    effect_kind: Option<&str>,
 ) -> (SchedulerRecoveryReasonCode, SchedulerRetryDisposition) {
-    let effective_state = if row.execution_state == SchedulerExecutionState::Claimed
-        && !row
-            .action_state_code
-            .as_deref()
-            .is_none_or(|value| value == "RESERVED")
-    {
-        SchedulerExecutionState::Executing
+    let decision = if let Some(kind) = effect_kind {
+        scheduled_automation_recovery_decision(
+            row.execution_state,
+            row.action_state_code.as_deref().unwrap_or_default(),
+            kind,
+            row.attempt_count,
+            row.max_attempts,
+        )
     } else {
-        row.execution_state
+        evaluate_expired_lease_recovery(ExpiredLeaseRecoveryInput {
+            execution_state: row.execution_state,
+            attempt_count: row.attempt_count,
+            max_attempts: row.max_attempts,
+            effect_idempotency: SchedulerEffectIdempotency::UnknownOrNonIdempotent,
+        })
     };
-    match evaluate_expired_lease_recovery(ExpiredLeaseRecoveryInput {
-        execution_state: effective_state,
-        attempt_count: row.attempt_count,
-        max_attempts: row.max_attempts,
-        effect_idempotency: SchedulerEffectIdempotency::UnknownOrNonIdempotent,
-    }) {
+    match decision {
         ExpiredLeaseRecoveryDecision::RetryScheduled { reason } => {
             (reason, SchedulerRetryDisposition::RetryScheduled)
         }
@@ -630,4 +621,92 @@ fn count(row: &sqlx::sqlite::SqliteRow, column: &str) -> Result<u64> {
 
 fn digest_token(token: &str) -> String {
     format!("{:x}", Sha256::digest(token.as_bytes()))
+}
+
+fn queue_metrics_sql() -> String {
+    format!(
+            "SELECT \
+             SUM(CASE WHEN execution_state = 'READY' AND effective_due_at <= ?1 THEN 1 ELSE 0 END) AS due_count, \
+             SUM(CASE WHEN execution_state IN ('CLAIMED','EXECUTING') THEN 1 ELSE 0 END) AS running_count, \
+             SUM(CASE WHEN execution_state = 'RETRY_SCHEDULED' THEN 1 ELSE 0 END) AS retry_count, \
+             SUM(CASE WHEN execution_state = 'RECOVERY_REQUIRED' THEN 1 ELSE 0 END) AS recovery_count, \
+             SUM(CASE WHEN execution_state = 'DEAD_LETTERED' THEN 1 ELSE 0 END) AS dead_count, \
+             MIN(CASE WHEN execution_state IN ('READY','RETRY_SCHEDULED') AND effective_due_at <= ?1 THEN effective_due_at END) AS oldest_due_at, \
+             SUM(CASE WHEN execution_state IN ('CLAIMED','EXECUTING') AND lease_expires_at > ?2 THEN 1 ELSE 0 END) AS active_lease_count, \
+             SUM(CASE WHEN execution_state IN ('CLAIMED','EXECUTING') AND lease_expires_at <= ?2 THEN 1 ELSE 0 END) AS expired_lease_count \
+             FROM ({OPERATIONAL_SELECT}) \
+             WHERE execution_state IN ('READY','RETRY_SCHEDULED','CLAIMED','EXECUTING','RECOVERY_REQUIRED','DEAD_LETTERED')"
+        )
+}
+
+fn queue_listing_sql(filter_kind: bool, filter_state: bool) -> String {
+    let kind = if filter_kind {
+        "AND work_kind = ?2"
+    } else {
+        ""
+    };
+    let state = match (filter_kind, filter_state) {
+        (true, true) => "AND execution_state = ?3",
+        (false, true) => "AND execution_state = ?2",
+        (_, false) => "",
+    };
+    format!(
+        "{OPERATIONAL_SELECT}
+         WHERE 1 = 1 {kind} {state}
+         ORDER BY CASE WHEN effective_due_at IS NULL THEN 1 ELSE 0 END,
+                  effective_due_at, work_kind, work_id
+         LIMIT ?1"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn production_query_plans_filter_by_state_at_the_source() -> Result<()> {
+        let store = SqliteRuntimeStateStore::connect("sqlite::memory:").await?;
+        let now = "2026-07-16T09:00:00.000000000Z";
+
+        let metrics = sqlx::query(&format!("EXPLAIN QUERY PLAN {}", queue_metrics_sql()))
+            .bind(now)
+            .bind(now)
+            .fetch_all(&store.pool)
+            .await?;
+        let filtered = sqlx::query(&format!(
+            "EXPLAIN QUERY PLAN {}",
+            queue_listing_sql(false, true)
+        ))
+        .bind(20_i64)
+        .bind("READY")
+        .fetch_all(&store.pool)
+        .await?;
+        let unfiltered = sqlx::query(&format!(
+            "EXPLAIN QUERY PLAN {}",
+            queue_listing_sql(false, false)
+        ))
+        .bind(20_i64)
+        .fetch_all(&store.pool)
+        .await?;
+
+        let plan_details = |rows: Vec<sqlx::sqlite::SqliteRow>| {
+            rows.into_iter()
+                .map(|row| row.get::<String, _>("detail"))
+                .collect::<Vec<_>>()
+        };
+        for (label, rows) in [("metrics", metrics), ("filtered list", filtered)] {
+            let plan = plan_details(rows);
+            println!("{label}: {plan:?}");
+            for table in ["background_jobs", "scheduled_automation_runs"] {
+                assert!(
+                    plan.iter()
+                        .any(|detail| detail.starts_with(&format!("SEARCH {table}"))
+                            && detail.contains("execution_state=?")),
+                    "{plan:?}"
+                );
+            }
+        }
+        println!("unfiltered list: {:?}", plan_details(unfiltered));
+        Ok(())
+    }
 }

@@ -41,7 +41,7 @@ async fn scheduler_enqueues_archivist_when_turn_threshold_is_met() -> Result<()>
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
-    service
+    let source = service
         .session()
         .submit_prompt(
             started.session_id.clone(),
@@ -56,17 +56,9 @@ async fn scheduler_enqueues_archivist_when_turn_threshold_is_met() -> Result<()>
     assert_eq!(ran.executed_job_count, 1);
     assert_eq!(ran.failed_job_count, 0);
 
-    let tasks = service
-        .task()
-        .list_session_tasks(started.session_id.clone())
-        .await?;
-    let check_task = tasks
-        .iter()
-        .find(|task| task.input_text == "memory archivist threshold evaluation")
-        .expect("threshold check task");
     let check_jobs = service
         .task()
-        .list_task_background_jobs(check_task.task_id.clone())
+        .list_task_background_jobs(source.task_id.clone())
         .await?;
     let check = check_jobs
         .iter()
@@ -79,17 +71,11 @@ async fn scheduler_enqueues_archivist_when_turn_threshold_is_met() -> Result<()>
     assert!(output.contains("\"turn_count\":1"));
     assert!(!output.contains("completed threshold turn"));
 
-    let archivist_task = tasks
+    let archivist = check_jobs
         .iter()
-        .find(|task| task.input_text == "memory archivist threshold extraction")
-        .expect("threshold archivist task");
-    let archivist_jobs = service
-        .task()
-        .list_task_background_jobs(archivist_task.task_id.clone())
-        .await?;
-    assert_eq!(archivist_jobs.len(), 1);
-    assert_eq!(archivist_jobs[0].job_type, "memory_deposition.archivist");
-    assert_eq!(archivist_jobs[0].lifecycle_state, "PENDING");
+        .find(|job| job.job_type == "memory_deposition.archivist")
+        .expect("archivist job on the source task");
+    assert_eq!(archivist.lifecycle_state, "PENDING");
     Ok(())
 }
 
@@ -100,7 +86,7 @@ async fn context_pressure_threshold_reuses_prompt_assembly_evidence() -> Result<
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
-    service
+    let source = service
         .session()
         .submit_prompt(
             started.session_id.clone(),
@@ -112,17 +98,9 @@ async fn context_pressure_threshold_reuses_prompt_assembly_evidence() -> Result<
         .run_due_background_jobs_once(OffsetDateTime::now_utc())
         .await?;
 
-    let tasks = service
-        .task()
-        .list_session_tasks(started.session_id)
-        .await?;
-    let check_task = tasks
-        .iter()
-        .find(|task| task.input_text == "memory archivist threshold evaluation")
-        .expect("threshold check task");
     let jobs = service
         .task()
-        .list_task_background_jobs(check_task.task_id.clone())
+        .list_task_background_jobs(source.task_id.clone())
         .await?;
     let output = jobs[0].output_json.as_deref().expect("threshold output");
     assert!(output.contains("\"outcome\":\"context_pressure\""));
@@ -142,7 +120,7 @@ async fn archivist_gate_requires_tool_call_floor_and_in_progress_lock() -> Resul
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
-    service
+    let source = service
         .session()
         .submit_prompt(
             started.session_id.clone(),
@@ -154,17 +132,9 @@ async fn archivist_gate_requires_tool_call_floor_and_in_progress_lock() -> Resul
         .task()
         .run_due_background_jobs_once(OffsetDateTime::now_utc())
         .await?;
-    let tasks = service
-        .task()
-        .list_session_tasks(started.session_id.clone())
-        .await?;
-    let check_task = tasks
-        .iter()
-        .find(|task| task.input_text == "memory archivist threshold evaluation")
-        .expect("threshold check task");
     let jobs = service
         .task()
-        .list_task_background_jobs(check_task.task_id.clone())
+        .list_task_background_jobs(source.task_id.clone())
         .await?;
     let output = jobs[0].output_json.as_deref().expect("threshold output");
     assert!(
@@ -188,15 +158,15 @@ async fn archivist_gate_requires_tool_call_floor_and_in_progress_lock() -> Resul
         .run_due_background_jobs_once(OffsetDateTime::now_utc())
         .await?;
 
-    let tasks = service
+    let jobs = service
         .task()
-        .list_session_tasks(started.session_id)
+        .list_task_background_jobs(source.task_id)
         .await?;
-    let archivist_extractions = tasks
+    let archivist_extractions = jobs
         .iter()
-        .filter(|task| task.input_text == "memory archivist threshold extraction")
+        .filter(|job| job.job_type == "memory_deposition.archivist")
         .count();
-    assert!(archivist_extractions <= 1);
+    assert_eq!(archivist_extractions, 1);
     Ok(())
 }
 
@@ -307,7 +277,7 @@ async fn threshold_preset_registers_metadata_only_check_job() -> Result<()> {
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
-    service
+    let source = service
         .session()
         .submit_prompt(
             started.session_id.clone(),
@@ -315,17 +285,9 @@ async fn threshold_preset_registers_metadata_only_check_job() -> Result<()> {
         )
         .await?;
 
-    let tasks = service
-        .task()
-        .list_session_tasks(started.session_id.clone())
-        .await?;
-    let check_task = tasks
-        .iter()
-        .find(|task| task.input_text == "memory archivist threshold evaluation")
-        .expect("threshold check task");
     let jobs = service
         .task()
-        .list_task_background_jobs(check_task.task_id.clone())
+        .list_task_background_jobs(source.task_id.clone())
         .await?;
     let check = jobs
         .iter()
@@ -379,20 +341,32 @@ async fn pending_threshold_check_suppresses_duplicate_session_registration() -> 
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
-    service
+    let first = service
         .session()
         .submit_prompt(started.session_id.clone(), "first turn".to_owned())
         .await?;
-    service
+    let second = service
         .session()
         .submit_prompt(started.session_id, "second turn".to_owned())
         .await?;
-    let tasks = service.task().list_tasks().await?;
-    let checks = tasks
+    let first_jobs = service
+        .task()
+        .list_task_background_jobs(first.task_id)
+        .await?;
+    let second_jobs = service
+        .task()
+        .list_task_background_jobs(second.task_id)
+        .await?;
+    assert_eq!(
+        first_jobs
+            .iter()
+            .filter(|job| job.job_type == "memory_deposition.threshold_check")
+            .count(),
+        1
+    );
+    assert!(second_jobs
         .iter()
-        .filter(|task| task.input_text == "memory archivist threshold evaluation")
-        .count();
-    assert_eq!(checks, 1);
+        .all(|job| job.job_type != "memory_deposition.threshold_check"));
     Ok(())
 }
 
@@ -410,6 +384,13 @@ async fn memory_archivist_background_job_is_queued_not_inline() -> Result<()> {
         .await?;
     let started = service.session().start_session().await?;
 
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "ordinary completed turn".to_owned(),
+        )
+        .await?;
     let job = service
         .task()
         .enqueue_memory_archivist_for_test(started.session_id.clone(), started.workspace_id.clone())
@@ -734,7 +715,7 @@ async fn archivist_and_threshold_sidecar_jobs_authorize_without_hijacking_sessio
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
-    service
+    let source_task = service
         .session()
         .submit_prompt(
             started.session_id.clone(),
@@ -774,6 +755,22 @@ async fn archivist_and_threshold_sidecar_jobs_authorize_without_hijacking_sessio
         .await?;
     assert_eq!(archivist_tick.executed_job_count, 1);
     assert_eq!(archivist_tick.failed_job_count, 0);
+    let snapshot = service
+        .session()
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("session");
+    assert_eq!(snapshot.latest_task_id.as_ref(), Some(&source_task.task_id));
+    let jobs = service
+        .task()
+        .list_task_background_jobs(source_task.task_id)
+        .await?;
+    assert!(jobs
+        .iter()
+        .any(|job| job.job_type == "memory_deposition.threshold_check"));
+    assert!(jobs
+        .iter()
+        .any(|job| job.job_type == "memory_deposition.archivist"));
 
     let transcript_after = service
         .session()

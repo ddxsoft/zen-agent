@@ -43,26 +43,16 @@ async fn production_tool_runtime_without_typed_authority_denies_before_legacy_ex
         .await?;
     let session = app.session().start_session().await?;
 
-    let pending = app
+    let error = app
         .session()
         .submit_prompt(
             session.session_id,
             "tool:native.shell.run {\"command\":\"echo hello\"}".to_owned(),
         )
-        .await?;
-    let approval_id = pending
-        .approval_request_id
-        .expect("legacy presentation approval must be requested first");
-
-    let error = app
-        .task()
-        .respond_approval(approval_id, "approve".to_owned(), "approved".to_owned())
         .await
-        .expect_err("legacy approval must not synthesize v0.20 execution authority");
+        .expect_err("a process request requires a recovered sandbox bridge");
 
-    assert!(error
-        .to_string()
-        .contains("approval.execution_admission_denied"));
+    assert!(error.to_string().contains("sandbox.backend_unavailable"));
     assert_eq!(executor.calls.load(Ordering::SeqCst), 0);
     Ok(())
 }

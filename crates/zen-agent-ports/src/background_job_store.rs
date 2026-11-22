@@ -4,6 +4,7 @@ use time::{Duration, OffsetDateTime};
 use zen_agent_domain::{
     BackgroundJobExecutionRecord, BackgroundJobId, BackgroundJobRecord, SchedulerClaim,
     SchedulerFailureClass, SchedulerMutationOutcome, SchedulerRetryDisposition, SessionId, TaskId,
+    TaskLifecycleState,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +36,14 @@ pub struct BackgroundJobCompletionRequest {
     pub claim: SchedulerClaim,
     pub completed_at: OffsetDateTime,
     pub output_json: String,
+}
+
+/// User-visible changes committed only by the holder of the terminal job write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundJobPublication {
+    pub task_state: Option<TaskLifecycleState>,
+    pub assistant_text: Option<String>,
+    pub audit_output_json: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,10 +106,26 @@ pub trait BackgroundJobStorePort: Send + Sync {
         request: BackgroundJobCompletionRequest,
     ) -> Result<SchedulerMutationOutcome>;
 
+    async fn complete_background_job_with_publication(
+        &self,
+        _request: BackgroundJobCompletionRequest,
+        _publication: BackgroundJobPublication,
+    ) -> Result<SchedulerMutationOutcome> {
+        anyhow::bail!("atomic background job publication is not supported")
+    }
+
     async fn fail_background_job(
         &self,
         request: BackgroundJobFailureRequest,
     ) -> Result<SchedulerMutationOutcome>;
+
+    async fn fail_background_job_with_publication(
+        &self,
+        _request: BackgroundJobFailureRequest,
+        _publication: BackgroundJobPublication,
+    ) -> Result<SchedulerMutationOutcome> {
+        anyhow::bail!("atomic background job publication is not supported")
+    }
 
     async fn recover_expired_background_jobs(
         &self,

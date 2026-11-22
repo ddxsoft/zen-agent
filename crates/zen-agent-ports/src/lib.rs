@@ -104,6 +104,7 @@ pub use approval_request_store::{
 pub use autonomy_store::AutonomyStorePort;
 pub use background_job_store::{
     BackgroundJobClaimRequest, BackgroundJobCompletionRequest, BackgroundJobFailureRequest,
+    BackgroundJobPublication,
     BackgroundJobLeaseRenewRequest, BackgroundJobRecoveryRequest, BackgroundJobRecoverySummary,
     BackgroundJobStorePort, ClaimedBackgroundJob,
 };

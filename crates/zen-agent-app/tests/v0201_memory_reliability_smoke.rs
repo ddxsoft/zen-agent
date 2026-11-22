@@ -39,6 +39,10 @@ async fn archivist_scheduler_does_not_use_another_sessions_high_cursor() -> Resu
         .build_memory_aware()
         .await?;
     let a = runtime.session().start_session().await?;
+    runtime
+        .session()
+        .submit_prompt(a.session_id.clone(), "Session A initial task".to_owned())
+        .await?;
     let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&url).await?;
     let session_a = SessionId(uuid::Uuid::parse_str(&a.session_id)?);
     // Use actual session events and a production background extraction, not a planted cursor.

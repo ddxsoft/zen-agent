@@ -226,30 +226,41 @@ impl LearningService {
         }
     }
 
-    pub(super) fn route_goal_summary_learning_intent(
+    pub(super) async fn route_goal_summary_learning_intent(
         &self,
         intent: &LearningIntent,
-    ) -> LearningIntentRouteResult {
-        if let Some(goal_id) = intent
+    ) -> Result<LearningIntentRouteResult> {
+        let Some(goal_id) = intent
             .source_goal_id
             .as_deref()
             .map(str::trim)
             .filter(|id| !id.is_empty())
-        {
-            LearningIntentRouteResult {
-                target: LearningIntentRouteTarget::GoalMemoryLink,
-                target_id: Some(goal_id.to_owned()),
-                status: "ROUTED".to_owned(),
-                degraded_reason: None,
-            }
-        } else {
-            LearningIntentRouteResult {
+        else {
+            return Ok(LearningIntentRouteResult {
                 target: LearningIntentRouteTarget::DeferredReview,
                 target_id: None,
                 status: "DEFERRED".to_owned(),
                 degraded_reason: Some("goal_learning_summary.missing_source_goal".to_owned()),
-            }
-        }
+            });
+        };
+
+        let route_result = LearningIntentRouteResult {
+            target: LearningIntentRouteTarget::GoalMemoryLink,
+            target_id: Some(goal_id.to_owned()),
+            status: "ROUTED".to_owned(),
+            degraded_reason: None,
+        };
+        let mut projection = intent.clone();
+        projection
+            .source_goal_id
+            .clone_from(&route_result.target_id);
+        projection.route_result = Some(route_result.clone());
+        // The link is idempotent by goal and intent. Keep the intent approved if the write fails.
+        self.deps
+            .goal_links
+            .record_learning_intent_goal_link(&projection)
+            .await?;
+        Ok(route_result)
     }
 
     pub(crate) async fn get_profile_fact(

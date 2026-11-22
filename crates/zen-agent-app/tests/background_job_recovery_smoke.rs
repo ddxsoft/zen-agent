@@ -306,6 +306,100 @@ async fn build_app(database_url: &str) -> Result<zen_agent_app::ZenAgentApp> {
         .await
 }
 
+#[tokio::test]
+async fn recovery_fences_task_completion_and_assistant_event() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = format!("sqlite://{}", dir.path().join("state.db").display()).replace('\\', "/");
+    let app = build_app(&url).await?;
+    let session = app.session().start_session().await?;
+    let task = app
+        .session()
+        .submit_prompt(
+            session.session_id.clone(),
+            "background:echo synthetic".into(),
+        )
+        .await?;
+    let pool = sqlx::SqlitePool::connect(&url).await?;
+    sqlx::query(
+        r#"
+        CREATE TRIGGER recover_after_background_start AFTER INSERT ON runtime_events
+        WHEN NEW.event_kind='BackgroundJobStarted'
+        BEGIN
+            UPDATE background_jobs SET execution_state='RECOVERY_REQUIRED',
+                claimed_by=NULL, lease_expires_at=NULL, execution_timeout_at=NULL
+            WHERE background_job_id=json_extract(NEW.payload_json,'$.background_job_id')
+              AND execution_state='EXECUTING';
+        END;
+    "#,
+    )
+    .execute(&pool)
+    .await?;
+    let tick = app
+        .task()
+        .run_due_background_jobs_once(OffsetDateTime::now_utc() + Duration::seconds(1))
+        .await?;
+    assert_eq!(tick.stale_fence_count, 1);
+    let observed = app.task().get_task(task.task_id).await?.expect("task");
+    assert_ne!(observed.lifecycle_state, "COMPLETED");
+    let events = app
+        .session()
+        .list_runtime_events_after(session.session_id, 0)
+        .await?;
+    assert!(!events
+        .iter()
+        .any(|event| event.event_kind == "AssistantTurnCompleted"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn completion_audit_failure_rolls_back_task_job_and_assistant_event() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = format!("sqlite://{}", dir.path().join("state.db").display()).replace('\\', "/");
+    let app = build_app(&url).await?;
+    let session = app.session().start_session().await?;
+    let task = app
+        .session()
+        .submit_prompt(
+            session.session_id.clone(),
+            "background:echo synthetic".into(),
+        )
+        .await?;
+    let pool = sqlx::SqlitePool::connect(&url).await?;
+    sqlx::query(
+        r#"
+        CREATE TRIGGER reject_completion_audit BEFORE INSERT ON runtime_events
+        WHEN NEW.event_kind='BackgroundJobCompleted'
+        BEGIN SELECT RAISE(ABORT, 'completion audit unavailable'); END
+    "#,
+    )
+    .execute(&pool)
+    .await?;
+
+    let tick = app
+        .task()
+        .run_due_background_jobs_once(OffsetDateTime::now_utc() + Duration::seconds(1))
+        .await?;
+    assert_eq!(tick.failed_job_count, 1);
+    let observed = app
+        .task()
+        .get_task(task.task_id.clone())
+        .await?
+        .expect("task");
+    assert_eq!(observed.lifecycle_state, "EXECUTING");
+    assert_eq!(
+        app.task().list_task_background_jobs(task.task_id).await?[0].lifecycle_state,
+        "RUNNING"
+    );
+    let events = app
+        .session()
+        .list_runtime_events_after(session.session_id, 0)
+        .await?;
+    assert!(!events
+        .iter()
+        .any(|event| event.event_kind == "AssistantTurnCompleted"));
+    Ok(())
+}
+
 fn short_claim(holder_id: &str, now: OffsetDateTime) -> BackgroundJobClaimRequest {
     let mut request = claim_request(holder_id, now);
     request.lease_ttl = Duration::seconds(1);

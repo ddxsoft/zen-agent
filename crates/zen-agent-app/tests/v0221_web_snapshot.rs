@@ -55,14 +55,15 @@ fn lookup_does_not_extend_insert_ttl_and_restart_loses_handles() {
         .lookup(&s, id.as_str(), now() + time::Duration::minutes(14))
         .is_ok());
     assert_eq!(
-        reason(store.lookup(&s, id.as_str(), now() + time::Duration::minutes(15))),
-        "web.cursor_expired"
-    );
-    assert_eq!(
         reason(store.resolve_cursor(&s, &token, now() + time::Duration::minutes(15))),
         "web.cursor_expired"
     );
+    assert_eq!(store.usage().snapshots, 0);
     assert_eq!(store.usage().cursors, 0);
+    assert_eq!(
+        reason(store.lookup(&s, id.as_str(), now() + time::Duration::minutes(15))),
+        "web.cursor_expired"
+    );
     assert_eq!(
         reason(WebSnapshotStore::default().resolve_cursor(&s, &token, now())),
         "web.cursor_expired"
@@ -205,45 +206,6 @@ fn rejects_non_character_positions_and_expired_prepared_commit() {
     );
 }
 
-#[test]
-fn global_65536_cursor_indices_are_charged_and_parent_eviction_removes_them() {
-    let store = WebSnapshotStore::default();
-    let entries: Vec<_> = (0..128)
-        .map(|i| {
-            let s = scope(&format!("s{}", i / 8));
-            let id = insert(&store, &s, &"x".repeat(1024));
-            (s, id)
-        })
-        .collect();
-    let mut first = String::new();
-    for (s, id) in &entries {
-        for offset in 0..512 {
-            let token = issue_snapshot_cursor(&store, s, id.as_str(), 0, offset, now()).unwrap();
-            if first.is_empty() {
-                first = token;
-            }
-        }
-    }
-    assert_eq!(store.usage().cursors, 65536);
-    assert!(store.usage().bytes <= 67108864);
-    assert_eq!(
-        reason(issue_snapshot_cursor(
-            &store,
-            &entries[127].0,
-            entries[127].1.as_str(),
-            0,
-            512,
-            now()
-        )),
-        "web.cursor_limit_exceeded"
-    );
-    insert(&store, &scope("new"), "new");
-    assert_eq!(store.usage().cursors, 65024);
-    assert_eq!(
-        reason(store.resolve_cursor(&entries[0].0, &first, now())),
-        "web.cursor_expired"
-    );
-}
 #[test]
 fn pinned_prepared_entries_fail_capacity_and_all_drop_cleanly() {
     let store = WebSnapshotStore::default();

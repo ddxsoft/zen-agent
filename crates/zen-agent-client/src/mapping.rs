@@ -174,9 +174,7 @@ use zen_agent_proto::control::{
     VerifyRuntimeCacheEntryRequest,
 };
 
-/// Declarative mapper for Class A lossless DTO structs whose fields copy
-/// identically (plus optional direct Vec/Option/fn sub-mappers) without
-/// semantic filtering, enum parsing, redaction, or size budgeting.
+/// Copies same-name, same-type fields between Class A DTO structs.
 macro_rules! lossless_struct_mapper {
     (
         $vis:vis fn $name:ident($param:ident: $src:ty) -> $dst:path {
@@ -186,23 +184,6 @@ macro_rules! lossless_struct_mapper {
         $vis fn $name($param: $src) -> $dst {
             $dst {
                 $($field: $param.$field,)+
-            }
-        }
-    };
-    (
-        $vis:vis fn $name:ident($param:ident: $src:ty) -> $dst:path {
-            copy: [$($field:ident),* $(,)?],
-            $(vec $vfield:ident => $vmap:expr,)*
-            $(opt $ofield:ident => $omap:expr,)*
-            $(map $mfield:ident => $mmap:expr,)*
-        }
-    ) => {
-        $vis fn $name($param: $src) -> $dst {
-            $dst {
-                $($field: $param.$field,)*
-                $($vfield: $param.$vfield.into_iter().map($vmap).collect(),)*
-                $($ofield: $param.$ofield.map($omap),)*
-                $($mfield: $mmap($param.$mfield),)*
             }
         }
     };
@@ -1231,10 +1212,39 @@ fn memory_quality_basis_points(
     rate.map(|rate| rate.basis_points).unwrap_or_default()
 }
 
-lossless_struct_mapper!(pub(crate) fn map_memory_deposition_diagnostics_snapshot(snapshot: ProtoMemoryDepositionDiagnosticsSnapshot) -> MemoryDepositionDiagnosticsSnapshot {
-    copy: [policy_enabled, archivist_mode, archivist_trigger, archivist_preset, threshold_opt_in_effective, threshold_turn_count, threshold_tool_call_count, threshold_context_pressure_basis_points, latest_threshold_outcome, latest_run_trigger, latest_run_source_sequence_start, latest_run_source_sequence_end, proposed_count, skipped_count, accepted_count, degraded_count, duplicate_count, latest_candidate_kind, latest_candidate_state, latest_skip_reason, latest_degraded_reason, latest_confidence_label, accepted_write_count, accepted_write_sanitization_posture, confidence_vs_recall_score_note, diagnostics_degraded_reason],
-    opt hygiene => map_memory_deposition_hygiene_snapshot,
-});
+pub(crate) fn map_memory_deposition_diagnostics_snapshot(
+    snapshot: ProtoMemoryDepositionDiagnosticsSnapshot,
+) -> MemoryDepositionDiagnosticsSnapshot {
+    MemoryDepositionDiagnosticsSnapshot {
+        policy_enabled: snapshot.policy_enabled,
+        archivist_mode: snapshot.archivist_mode,
+        archivist_trigger: snapshot.archivist_trigger,
+        archivist_preset: snapshot.archivist_preset,
+        threshold_opt_in_effective: snapshot.threshold_opt_in_effective,
+        threshold_turn_count: snapshot.threshold_turn_count,
+        threshold_tool_call_count: snapshot.threshold_tool_call_count,
+        threshold_context_pressure_basis_points: snapshot.threshold_context_pressure_basis_points,
+        latest_threshold_outcome: snapshot.latest_threshold_outcome,
+        latest_run_trigger: snapshot.latest_run_trigger,
+        latest_run_source_sequence_start: snapshot.latest_run_source_sequence_start,
+        latest_run_source_sequence_end: snapshot.latest_run_source_sequence_end,
+        proposed_count: snapshot.proposed_count,
+        skipped_count: snapshot.skipped_count,
+        accepted_count: snapshot.accepted_count,
+        degraded_count: snapshot.degraded_count,
+        duplicate_count: snapshot.duplicate_count,
+        latest_candidate_kind: snapshot.latest_candidate_kind,
+        latest_candidate_state: snapshot.latest_candidate_state,
+        latest_skip_reason: snapshot.latest_skip_reason,
+        latest_degraded_reason: snapshot.latest_degraded_reason,
+        latest_confidence_label: snapshot.latest_confidence_label,
+        accepted_write_count: snapshot.accepted_write_count,
+        accepted_write_sanitization_posture: snapshot.accepted_write_sanitization_posture,
+        confidence_vs_recall_score_note: snapshot.confidence_vs_recall_score_note,
+        diagnostics_degraded_reason: snapshot.diagnostics_degraded_reason,
+        hygiene: snapshot.hygiene.map(map_memory_deposition_hygiene_snapshot),
+    }
+}
 
 lossless_struct_mapper!(pub(crate) fn map_memory_deposition_hygiene_snapshot(snapshot: zen_agent_proto::control::MemoryDepositionHygieneSnapshot) -> MemoryDepositionHygieneSnapshot {
     run_retention_limit, candidate_retention_limit, duplicate_window, observed_run_count,
@@ -2157,10 +2167,19 @@ pub(crate) fn map_session_skill_state_snapshot(
     })
 }
 
-lossless_struct_mapper!(fn map_session_skill_pending_proposal_snapshot(proposal: zen_agent_proto::control::SessionSkillPendingProposalSnapshot) -> SessionSkillPendingProposalSnapshot {
-    copy: [proposal_id, stable_skill_name, content_identity_digest, created_at_unix_secs, expires_at_unix_secs, reason_codes],
-    map status => SessionSkillProposalStatusSnapshot::from_wire,
-});
+fn map_session_skill_pending_proposal_snapshot(
+    proposal: zen_agent_proto::control::SessionSkillPendingProposalSnapshot,
+) -> SessionSkillPendingProposalSnapshot {
+    SessionSkillPendingProposalSnapshot {
+        proposal_id: proposal.proposal_id,
+        stable_skill_name: proposal.stable_skill_name,
+        status: SessionSkillProposalStatusSnapshot::from_wire(proposal.status),
+        content_identity_digest: proposal.content_identity_digest,
+        created_at_unix_secs: proposal.created_at_unix_secs,
+        expires_at_unix_secs: proposal.expires_at_unix_secs,
+        reason_codes: proposal.reason_codes,
+    }
+}
 
 pub(crate) fn map_session_skill_mutation_snapshot(
     snapshot: zen_agent_proto::control::SessionSkillMutationSnapshot,
@@ -3313,29 +3332,50 @@ lossless_struct_mapper!(fn map_skill_authoring_issue_counts(counts: zen_agent_pr
     errors, warnings, infos,
 });
 
-lossless_struct_mapper!(fn map_skill_authoring_issue_snapshot(issue: zen_agent_proto::control::SkillAuthoringIssueSnapshot) -> SkillAuthoringIssueSnapshot {
-    copy: [relative_source_path, line, column, message],
-    map severity => SkillAuthoringSeverity::from_wire,
-    map code => SkillAuthoringIssueCode::from_wire,
-    map source_kind => SkillAuthoringSourceKind::from_wire,
-    map next_action => SkillAuthoringActionCode::from_wire,
-});
+fn map_skill_authoring_issue_snapshot(
+    issue: zen_agent_proto::control::SkillAuthoringIssueSnapshot,
+) -> SkillAuthoringIssueSnapshot {
+    SkillAuthoringIssueSnapshot {
+        severity: SkillAuthoringSeverity::from_wire(issue.severity),
+        code: SkillAuthoringIssueCode::from_wire(issue.code),
+        source_kind: SkillAuthoringSourceKind::from_wire(issue.source_kind),
+        relative_source_path: issue.relative_source_path,
+        line: issue.line,
+        column: issue.column,
+        message: issue.message,
+        next_action: SkillAuthoringActionCode::from_wire(issue.next_action),
+    }
+}
 
-lossless_struct_mapper!(fn map_skill_authoring_block_summary_snapshot(block: zen_agent_proto::control::SkillAuthoringBlockSummarySnapshot) -> SkillAuthoringBlockSummarySnapshot {
-    copy: [title, estimated_bytes, included],
-    opt reason => SkillAuthoringReasonCode::from_wire,
-});
+fn map_skill_authoring_block_summary_snapshot(
+    block: zen_agent_proto::control::SkillAuthoringBlockSummarySnapshot,
+) -> SkillAuthoringBlockSummarySnapshot {
+    SkillAuthoringBlockSummarySnapshot {
+        title: block.title,
+        estimated_bytes: block.estimated_bytes,
+        included: block.included,
+        reason: block.reason.map(SkillAuthoringReasonCode::from_wire),
+    }
+}
 
-lossless_struct_mapper!(fn map_skill_authoring_requirement_snapshot(requirement: zen_agent_proto::control::SkillAuthoringRequirementSnapshot) -> SkillAuthoringRequirementSnapshot {
-    copy: [name, available],
-    map kind => SkillAuthoringRequirementKind::from_wire,
-});
+fn map_skill_authoring_requirement_snapshot(
+    requirement: zen_agent_proto::control::SkillAuthoringRequirementSnapshot,
+) -> SkillAuthoringRequirementSnapshot {
+    SkillAuthoringRequirementSnapshot {
+        kind: SkillAuthoringRequirementKind::from_wire(requirement.kind),
+        name: requirement.name,
+        available: requirement.available,
+    }
+}
 
-lossless_struct_mapper!(fn map_skill_authoring_would_require_snapshot(evidence: zen_agent_proto::control::SkillAuthoringWouldRequireSnapshot) -> SkillAuthoringWouldRequireSnapshot {
-    copy: [],
-    map kind => SkillAuthoringWouldRequireKind::from_wire,
-    map reason => SkillAuthoringReasonCode::from_wire,
-});
+fn map_skill_authoring_would_require_snapshot(
+    evidence: zen_agent_proto::control::SkillAuthoringWouldRequireSnapshot,
+) -> SkillAuthoringWouldRequireSnapshot {
+    SkillAuthoringWouldRequireSnapshot {
+        kind: SkillAuthoringWouldRequireKind::from_wire(evidence.kind),
+        reason: SkillAuthoringReasonCode::from_wire(evidence.reason),
+    }
+}
 
 pub(crate) fn map_model_reliability_snapshot(
     snapshot: zen_agent_proto::control::ModelReliabilitySnapshot,
