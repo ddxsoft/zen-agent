@@ -1,6 +1,6 @@
 # zen-agent 框架设计与功能结构审评报告（含下一步优化路线）
 
-**审评日期**：2026-11-23
+**审评日期**：2026-11-23；**增量复审**：2026-11-23 17:13（HEAD `43108123`，见第九节）
 **代码基线**：HEAD `84f0c4e6`（"refactor(app): split runtime queries, scheduling, and context from composition"）；上一轮审评基线 `f8e51cc4`（见 [2026-11-17 审评报告](2026-11-17-zen-agent-architecture-overdesign-and-overlap-review.md)），两者之间 101 个提交（v0.24 M1/M2/M3，3147 文件，+244,152/−26,942 行）。
 **审评范围**：全工作区 23 个 Cargo 成员（16 crates + 7 bins）；框架分层、功能闭环、工程质量、旧审评问题修复核验四个独立域。
 **方法与限制**：四路并行静态审评（read/grep/glob + 只读 git/统计命令），父审评对关键结论逐项抽查核实。**未运行构建、测试、性能基准或真实容器/Linux 场景**；所有"已修复"指代码层面落地，运行级效果以 v0.24 台账与新增行为测试为准。文中区分【已核实】与【推测】。行数为非空行口径（含注释与内嵌测试）。
@@ -217,3 +217,49 @@
 本报告由四路独立并行静态审评汇总：①旧审评 12 项逐项修复核验；②框架分层/依赖图/装配/协议/类型设计；③功能闭环/能力缺口/多端成熟度/主流框架对比；④测试策略/代码健康/安全/配置运维/文档/构建/git 卫生。父审评对以下关键结论做了独立抽查核实：生产 debug 镜像（Dockerfile:19-20）、无 CI、dependency_count 失真（session.rs:129-141）、app→bin 依赖（app/Cargo.toml:47）、邮件通道诚实降级（channeld/runtime.rs:199-210）、工具串行（model_tool_call.rs:157）、Queued 无执行消费者（app src 仅 4 处引用）、Team 白名单（team_auth.rs:386-409，**核实为 16/209 而非子审评报告的 17/209**）、WindowsNative/LinuxNative 无执行器（adapters 内仅序列化 4 处引用）。
 
 未运行构建/测试/基准；Linux 与真实容器行为、Frontier 长对话运行效果、编译/性能收益均为待验证项。推测性判断已在正文标注。
+
+---
+
+## 九、增量复审（2026-11-23 17:13，HEAD `43108123`）
+
+**复审范围**：`84f0c4e6..43108123` 的实质变更——`45334ca1`（Linux 补验证据）、`b1c9ff1b`（租约刷新/启动恢复分页/Team 部署预检）及 merge，45 个源码/契约文件 +994/−108。单审评员通读全部 diff（变更规模可控且相互关联，未拆分子代理）；结构性结论在新 HEAD 抽查复核。
+
+### 9.1 变更质量评价：三项修复均为正确性/可运维性实质改进，无新增架构债
+
+**① 租约时间语义修复（已核实，正面）**
+`BackgroundJobClaimRequest`/`ScheduledAutomationClaimRequest` 新增 `due_before`（逻辑调度截止）与 `now`（真实认领时刻，用于租约与执行期限）分离（ports/background_job_store.rs:13-16、stewardship_store.rs:42-45）；调用侧 `claim_at = max(request.now, now_utc())`、`heartbeat_now.max(claim_at)`、`started_at/finished_at` 单调钳制（task/background_jobs.rs:128-186、stewardship/workflow/schedules.rs:243-510）。修复了"调用方传入逻辑/过期时间导致租约按墙钟提前过期、心跳回退"的真实风险；SQL 占位符与绑定顺序核对无误（?2→?7/?8，due_before 取 min(due_before, now) 防止认领未来到期作业）。新增行为测试（sqlite_scheduled_automation_claim_smoke +54、background_job_recovery_smoke +44）。
+
+**② 启动恢复分页 + claims_only 安全不变量（已核实，正面）**
+原"清单超过 256 条即硬失败"改为分页循环：120s 总期限、每页 `MAX_STARTUP_RECONCILE_ENTRIES`、停滞检测（recovered==0 即 bail）、breaker 检查（sandbox_process_bootstrap.rs:24-59）。关键安全设计：**部分清单页只允许 reconcile 已声明 claim（`sweep_unclaimed=false`），未认领资源的清扫推迟到完整清单可见**，且该不变量在三层强制——domain 报告契约（sandbox_runtime.rs:1892 `!sweep_unclaimed && total_disposed != Some(0)` 即违约）、coordinator 校验（recovery.rs:129-131,174）、adapters 执行路径（docker/lifecycle.rs:373-416 跳过未认领处置与终态空 discovery 检查、filesystem_broker/mod.rs:450、docker.rs:1704）。这消除了"分页误删页外活 claim 资源"的竞态，方向与 v0.24"结果未知不重放"规约一致。runtime_builder 恢复失败日志改 `{error:#}` 全链输出，可诊断性改善。
+
+**③ Team 部署预检（已核实，正面）**
+新增 `check-team-deployment --profile-dir` 命令与 JSON 报告（team_deployment.rs，247 行）：profile/team 模式校验、Linux workspace 可写性、**GID 65532 chown 能力探测**（直接诊断 Linux 补验发现的 `chown EPERM` 阻塞并给出可操作修复指引）、Docker CLI 权威/敌意环境/socket 身份/runtime 策略/daemon/镜像逐项检查。聚合 fail-closed（Skipped/Failed 均 ready=false）；复用生产校验函数（verify_cli_authority 转 pub、probe 拆出 inspect_engine/inspect_pinned_image，session_container 同步去重），未造平行实现。测试为真实进程行为测试，含**秘密不外泄断言**与"不创建状态"断言（team_deployment_preflight.rs:22-36）——符合本报告倡导的行为测试方向。
+
+### 9.2 发布缺口状态更新（对照第一节 P0）
+
+| P0 项 | 新状态 |
+|---|---|
+| Linux/真实容器补证 | **大部分关闭**：Linux x86_64 实进程 channeld 闭环（重连/投递/SIGINT/SIGTERM/无重复投递）、Mobile 重启恢复 3 项、真实 ONNX 容量压测、CLI/service debug+release 栈矩阵（120 条握手采样，显式 1/2/4/8/16MiB 与实测相符）均通过（evidence/2026-11-22-linux-follow-up.md）。**剩余**：Team 试点现场验收（无试点 + Docker Workspace chown EPERM 待 sudo/GID 授权）、Linux aarch64 栈测量、栈高水位采样。台账如实保持 20/21、release_ready=false |
+| Frontier 运行级验证 | 无新增证据，仍为待验证项 |
+| 最小 CI / release 镜像 / 飞书 fail-closed | **均未变**（.github、packaging/service/Dockerfile、feishu_callback.rs 不在 diff 中，抽查核实），仍为 P0 |
+
+### 9.3 新增发现
+
+| # | 发现 | 证据 | 严重度 |
+|---|---|---|---|
+| N1 | **语义检索万条级延迟首次量化**：10,000 条记忆热查询 p50≈1,049ms / p95≈1,227ms，重建 728s；1,000 条 p95≈155ms（过 500ms 上限）。10k 档仅记录观测未设上限——个人长期使用时记忆检索将成为秒级瓶颈，提示向量检索为暴力扫描，需 ANN/索引下推或分层召回 | evidence/m1/reports/semantic-capacity-linux-x86_64.json；linux-follow-up.md:50-55 | **Important（新量化性能风险，并入 P2 性能项并建议提前）** |
+| N2 | 预检/恢复新常量未走配置面：STARTUP_RECOVERY_TIMEOUT=120s 硬编码；tempfile="3" 为直接版本未入 workspace.dependencies（与全仓 pin 约定不一致） | sandbox_process_bootstrap.rs:14；service/Cargo.toml:25 | Minor |
+| N3 | 恢复停滞判定 `recovered==0 && more_work` 即 bail：若剩余条目全部为合法 retained（如另一活实例持有），启动将 fail-closed 拒绝——与既有安全语义一致，但多实例误配场景的报错信息可更具指向性 | sandbox_process_bootstrap.rs:52-56 | Minor（信息） |
+| N4 | 既有脆弱契约测试随行为变更同步修改（v0200_m2_docker_lifecycle_contract 42 行、v0200_m5_output_candidate +6）——印证 F4"布局/契约断言是每次变更的固定税"，本轮又缴了一次 | git show b1c9ff1b | 佐证 F4 |
+
+### 9.4 结构性结论复核（新 HEAD 抽查）
+
+- runtime_architecture_smoke.rs 仍 9,962 非空行（10,439 物理行），未收敛——F4 成立。
+- session.rs dependency_count 仍列 8 字段返回常量 7——F4 失真指标成立。
+- 无 CI、生产 debug 镜像、workspace 版本 0.20.0-alpha.1 均未变——E1/E2/E6 成立。
+- app 体量、ports 粒度、209 RPC、能力缺口清单（C1–C11）不受本增量影响，全部维持原判。
+- 本地 master 与 origin/master 已对齐（43108123），工作区干净。
+
+### 9.5 复审结论
+
+**本增量是高质量的收尾修复：租约时间语义、分页恢复安全不变量、部署预检三项都针对真实运行风险，实现复用生产校验、fail-closed、配行为测试，未引入新的架构债；Linux 平台缺口大部分关闭且台账诚实。** 但它不改变本报告的三个核心判断：①结构收敛仍卡在脆弱测试与 app 体量（本轮又为契约断言缴税，N4）；②能力深度倒挂未触及（C1 无 Docker 本地执行、C2 子任务执行引擎仍是最高优先）；③治理风险未除（无 CI、debug 镜像、版本双轨）。**新增 N1 把"记忆检索万条级秒级延迟"从推测变为量化事实，建议在 P2 性能项中提前处理。** P0 清单更新为：最小 CI、release 镜像、飞书 fail-closed、Frontier 真实 QA、Team 试点现场验收（含 GID 65532 授权，可用新预检命令驱动）+ aarch64 栈补测。
