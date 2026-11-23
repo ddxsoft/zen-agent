@@ -1,7 +1,7 @@
 # Zen Agent 操作指南
 
-> 当前源码版本：**0.20.0-alpha.1**；功能计划已推进到 v0.22 系列，v0.22.2 文档交付计划已完成 12/12，三项功能验收通过。`formal_release: false`；`release_ready: false`。
-> 最后更新：2026-10-31
+> Cargo 工作区版本为 **0.20.0-alpha.1**，当前开发基线为 **v0.24.0**。`formal_release: false`，`release_ready: false`。
+> [项目定位](../../README.md#开发定位) · [v0.24 阶段验收与平台边界](../plans/v0.24.0/README.md)
 >
 > 基础终端操作沿用 **[v0.19.2 操作指南](2026-09-06-zen-agent-v0.19.2-operator-guide.md)**；新增能力按下列专题文档核对实际配置与验收状态。功能计划编号不代表发行版本。
 
