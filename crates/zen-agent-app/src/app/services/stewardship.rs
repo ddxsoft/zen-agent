@@ -263,6 +263,7 @@ impl StewardshipService {
         if self
             .deps
             .tasks
+            .queries()
             .get_task(task_id.0.to_string())
             .await?
             .is_none()

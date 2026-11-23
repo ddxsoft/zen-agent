@@ -2,8 +2,8 @@ use crate::mcp::snapshot::McpRuntimeDiagnosticsSnapshot;
 use crate::{ChannelPromptEvidenceSnapshot, DraftFollowUpResumeSnapshot};
 use std::collections::BTreeSet;
 use zen_agent_domain::{
-    ApprovalRequestRecord, ApprovalSafetyContext, ApprovalScope, BackendKind, BackgroundJobRecord,
-    DelegatedTaskScope, ExecutionOrigin, RedactedApprovalSummary, TaskEventRecord, TaskRecord,
+    ApprovalSafetyContext, ApprovalScope, BackendKind, DelegatedTaskScope, ExecutionOrigin,
+    RedactedApprovalSummary,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,48 +140,6 @@ pub struct ToolDiagnosticsSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskRuntimeSnapshot {
-    pub task_id: String,
-    pub session_id: String,
-    pub lifecycle_state: String,
-    pub workspace_id: String,
-    pub input_text: String,
-    pub task_event_count: usize,
-    pub last_event_type: Option<String>,
-    pub latest_approval_request_id: Option<String>,
-    pub latest_approval_request_state: Option<String>,
-    pub latest_background_job_id: Option<String>,
-    pub latest_background_job_state: Option<String>,
-}
-
-pub(crate) fn build_task_snapshot(
-    task: &TaskRecord,
-    events: &[TaskEventRecord],
-    latest_approval: Option<&ApprovalRequestRecord>,
-    latest_background_job: Option<&BackgroundJobRecord>,
-) -> TaskRuntimeSnapshot {
-    TaskRuntimeSnapshot {
-        task_id: task.task_id.0.to_string(),
-        session_id: task.session_id.0.to_string(),
-        lifecycle_state: task.lifecycle_state.as_str().to_owned(),
-        workspace_id: task.workspace_id.clone(),
-        input_text: task.input_text.clone(),
-        task_event_count: events.len(),
-        last_event_type: events
-            .last()
-            .map(|event| event.event_kind.as_str().to_owned()),
-        latest_approval_request_id: latest_approval
-            .map(|approval| approval.approval_request_id.0.to_string()),
-        latest_approval_request_state: latest_approval
-            .map(|approval| approval.approval_state.as_str().to_owned()),
-        latest_background_job_id: latest_background_job
-            .map(|job| job.background_job_id.0.to_string()),
-        latest_background_job_state: latest_background_job
-            .map(|job| job.lifecycle_state.as_str().to_owned()),
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StaticTaskGraphChildSnapshot {
     pub task_id: String,
     pub lifecycle_state: String,
@@ -281,3 +239,5 @@ pub struct TaskDiagnosticsSnapshot {
     pub latest_recovery_path: Option<String>,
     pub latest_replay_rebuild_source: Option<String>,
 }
+
+pub use zen_agent_runtime_query::TaskRuntimeSnapshot;

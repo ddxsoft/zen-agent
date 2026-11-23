@@ -30,6 +30,8 @@ use zen_agent_ports::{
     TaskStorePort, ToolCallStorePort,
 };
 
+use zen_agent_runtime_query::{TaskQueries, TaskQueryPorts};
+
 use crate::{
     app::{
         contracts::{
@@ -42,6 +44,7 @@ use crate::{
             PolicyToolApprovalOutcome, PolicyToolApprovalRequest,
             RuntimeTaskTransitionOutcome, TaskExecutionState, TaskTransitionInput,
         },
+        policy_tool_approval_handoff::PolicyToolApprovalHandoff,
         sandbox_process_bridge::SandboxProcessBridge,
         scoped_approval_handoff::{
             lifecycle_label as scoped_lifecycle_label, scoped_compatibility_projection,
@@ -62,7 +65,7 @@ use crate::{
         api::{ApprovalExpirySweepResult, ExpirePendingApprovalsInput, SchedulerTickResult},
         diagnostics::build_latest_stuck_reason,
         snapshot::{
-            build_task_snapshot, ApprovalRequestSnapshot, BackgroundJobSnapshot,
+            ApprovalRequestSnapshot, BackgroundJobSnapshot,
             RememberedApprovalDecisionSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot,
         },
         workflow::approvals::{build_approval_request_snapshot, parse_policy_tool_approval_action},
@@ -84,8 +87,7 @@ pub(crate) struct TaskServiceDeps {
     pub task_events: Arc<dyn TaskEventStorePort>,
     pub approvals: Arc<dyn LegacyApprovalHistoryReader>,
     pub scoped_approvals: Option<Arc<ScopedApprovalHandoff>>,
-    pub policy_tool_approvals:
-        Option<Arc<crate::app::policy_tool_approval_handoff::PolicyToolApprovalHandoff>>,
+    pub policy_tool_approvals: Option<Arc<PolicyToolApprovalHandoff>>,
     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
     pub sessions: Arc<dyn SessionStorePort>,
     pub tool_calls: Arc<dyn ToolCallStorePort>,
@@ -109,15 +111,35 @@ pub(crate) struct TurnCancellationTaskOutcome {
 #[derive(Clone)]
 pub(crate) struct TaskService {
     deps: TaskServiceDeps,
+    queries: TaskQueries,
     archivist_running: Arc<Mutex<HashSet<String>>>,
 }
 
 impl TaskService {
     pub(crate) fn new(deps: TaskServiceDeps) -> Self {
+        let queries = TaskQueries::new(TaskQueryPorts {
+            tasks: deps.tasks.clone(),
+            task_events: deps.task_events.clone(),
+            approvals: deps.approvals.clone(),
+            scoped_approvals: deps
+                .scoped_approvals
+                .as_deref()
+                .map(ScopedApprovalHandoff::authority_handle),
+            policy_tool_approvals: deps
+                .policy_tool_approvals
+                .as_deref()
+                .map(PolicyToolApprovalHandoff::authority),
+            background_jobs: deps.background_jobs.clone(),
+        });
         Self {
             deps,
+            queries,
             archivist_running: Arc::new(Mutex::new(HashSet::new())),
         }
+    }
+
+    pub(crate) fn queries(&self) -> &TaskQueries {
+        &self.queries
     }
 
     pub(crate) const fn service_name(&self) -> &'static str {
@@ -143,36 +165,8 @@ impl TaskService {
         13
     }
 
-    pub(crate) async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>> {
-        let task_id = TaskId(Uuid::parse_str(&task_id)?);
-        let Some(task) = self.deps.tasks.get_task(&task_id).await? else {
-            return Ok(None);
-        };
-        Ok(Some(self.build_runtime_snapshot(task).await?))
-    }
-
     pub(crate) async fn get_task_record(&self, task_id: &TaskId) -> Result<Option<TaskRecord>> {
         self.deps.tasks.get_task(task_id).await
-    }
-
-    pub(crate) async fn list_tasks(&self) -> Result<Vec<TaskRuntimeSnapshot>> {
-        let mut snapshots = Vec::new();
-        for task in self.deps.tasks.list_tasks().await? {
-            snapshots.push(self.build_runtime_snapshot(task).await?);
-        }
-        Ok(snapshots)
-    }
-
-    pub(crate) async fn list_session_tasks(
-        &self,
-        session_id: String,
-    ) -> Result<Vec<TaskRuntimeSnapshot>> {
-        let session_id = zen_agent_domain::SessionId(Uuid::parse_str(&session_id)?);
-        let mut snapshots = Vec::new();
-        for task in self.deps.tasks.list_session_tasks(&session_id).await? {
-            snapshots.push(self.build_runtime_snapshot(task).await?);
-        }
-        Ok(snapshots)
     }
 
     pub(crate) async fn list_task_events(
@@ -302,7 +296,7 @@ impl TaskService {
                 &mut next_sequence_no,
             )
             .await?;
-        self.build_runtime_snapshot(canceled).await
+        self.queries.build_runtime_snapshot(canceled).await
     }
 
     pub(crate) async fn converge_turn_for_cancellation(
@@ -468,45 +462,6 @@ impl TaskService {
         Ok(updated)
     }
 
-    async fn build_runtime_snapshot(&self, task: TaskRecord) -> Result<TaskRuntimeSnapshot> {
-        let events = self
-            .deps
-            .task_events
-            .list_task_events(&task.task_id)
-            .await?;
-        let latest_approval = self
-            .deps
-            .approvals
-            .get_latest_approval_for_task(&task.task_id)
-            .await?;
-        let latest_background_job = self
-            .deps
-            .background_jobs
-            .list_task_background_jobs(&task.task_id)
-            .await?
-            .into_iter()
-            .last();
-        let mut snapshot = build_task_snapshot(
-            &task,
-            &events,
-            latest_approval.as_ref(),
-            latest_background_job.as_ref(),
-        );
-        if let Some(scoped) = &self.deps.scoped_approvals {
-            if let Some(approval) = scoped.latest_projection_for_task(&task.task_id).await? {
-                snapshot.latest_approval_request_id = Some(approval.approval_request_id);
-                snapshot.latest_approval_request_state = Some(approval.approval_state);
-            }
-        }
-        if let Some(policy) = &self.deps.policy_tool_approvals {
-            if let Some(approval) = policy.latest_for_task(&task.task_id).await? {
-                snapshot.latest_approval_request_id = Some(approval.approval_request_id);
-                snapshot.latest_approval_request_state = Some(approval.approval_state);
-            }
-        }
-        Ok(snapshot)
-    }
-
     async fn transition_record_and_runtime_event(
         &self,
         session_id: &zen_agent_domain::SessionId,
@@ -584,7 +539,7 @@ impl TaskDiagnosticsReader for TaskService {
         latest_background_job_id: Option<&str>,
     ) -> Result<SessionTaskDiagnosticsInput> {
         let latest_task = match latest_task_id {
-            Some(task_id) => self.get_task(task_id.to_owned()).await?,
+            Some(task_id) => self.queries.get_task(task_id.to_owned()).await?,
             None => None,
         };
         let latest_approval = match latest_approval_request_id {

@@ -73,9 +73,9 @@ fn final_guard_units_only_matrix_is_deterministic() {
 
 #[test]
 fn final_guard_source_does_not_use_percent_thresholds() {
-    let source = include_str!("../src/session/reduction/guard.rs");
+    let source = include_str!("../../zen-agent-context/src/final_guard.rs");
     let final_guard = source
-        .split("pub(crate) fn evaluate_final_hard_limit")
+        .split("pub fn evaluate_final_hard_limit")
         .nth(1)
         .and_then(|tail| tail.split("pub struct FinalGuardTestOutcome").next())
         .expect("pure final hard-limit guard function");

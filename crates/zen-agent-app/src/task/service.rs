@@ -8,6 +8,7 @@ use zen_agent_domain::{
     TaskGraphPropagationPolicy, TaskId, TaskLifecycleState, ToolOutputContextProjectionRecord,
 };
 use zen_agent_ports::{TaskDelegationPlanStorePort, TaskGraphStorePort, TaskStorePort};
+use zen_agent_runtime_query::TaskQueries;
 
 use crate::{
     app::core_types::{ApprovalResponseResolution, ApprovalResponseResolutionInput},
@@ -44,10 +45,6 @@ pub(crate) trait TaskTerminalObserver: Sync {
 
 #[async_trait]
 pub(crate) trait TaskAppRuntimePort: Sync {
-    async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>>;
-
-    async fn list_tasks(&self) -> Result<Vec<TaskRuntimeSnapshot>>;
-
     #[allow(clippy::too_many_arguments)]
     async fn create_delegated_task_plan_for_test(
         &self,
@@ -78,8 +75,6 @@ pub(crate) trait TaskAppRuntimePort: Sync {
         task_id: String,
         lifecycle_state: TaskLifecycleState,
     ) -> Result<TaskRuntimeSnapshot>;
-
-    async fn list_session_tasks(&self, session_id: String) -> Result<Vec<TaskRuntimeSnapshot>>;
 
     async fn list_task_events(&self, task_id: String) -> Result<Vec<TaskEventDeltaSnapshot>>;
 
@@ -259,6 +254,7 @@ impl BackgroundSchedulerRunner {
 #[derive(Clone, Copy)]
 pub struct TaskAppService<'a, T: ?Sized> {
     runtime: &'a dyn TaskAppRuntimePort,
+    queries: &'a TaskQueries,
     task_store: &'a T,
     approved_tool_continuation_runner: &'a dyn ApprovedToolContinuationRunner,
     terminal_observer: &'a dyn TaskTerminalObserver,
@@ -270,12 +266,14 @@ where
 {
     pub(crate) fn new(
         runtime: &'a dyn TaskAppRuntimePort,
+        queries: &'a TaskQueries,
         task_store: &'a T,
         approved_tool_continuation_runner: &'a dyn ApprovedToolContinuationRunner,
         terminal_observer: &'a dyn TaskTerminalObserver,
     ) -> Self {
         Self {
             runtime,
+            queries,
             task_store,
             approved_tool_continuation_runner,
             terminal_observer,
@@ -283,11 +281,11 @@ where
     }
 
     pub async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>> {
-        self.runtime.get_task(task_id).await
+        self.queries.get_task(task_id).await
     }
 
     pub async fn list_tasks(&self) -> Result<Vec<TaskRuntimeSnapshot>> {
-        self.runtime.list_tasks().await
+        self.queries.list_tasks().await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -372,7 +370,7 @@ where
     }
 
     pub async fn list_session_tasks(&self, session_id: String) -> Result<Vec<TaskRuntimeSnapshot>> {
-        self.runtime.list_session_tasks(session_id).await
+        self.queries.list_session_tasks(session_id).await
     }
 
     pub async fn list_task_events(&self, task_id: String) -> Result<Vec<TaskEventDeltaSnapshot>> {

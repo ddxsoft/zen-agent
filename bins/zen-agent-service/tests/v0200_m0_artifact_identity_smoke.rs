@@ -1,7 +1,7 @@
 use std::process::Command;
 
 const ALPHA_VERSION: &str = "0.20.0-alpha.1";
-const WORKSPACE_PACKAGE_COUNT: usize = 18;
+const WORKSPACE_PACKAGE_COUNT: usize = 23;
 
 fn workspace_root() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))

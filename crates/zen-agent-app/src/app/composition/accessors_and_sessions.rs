@@ -43,13 +43,11 @@ impl RuntimeArchitecture {
             workspace_root.clone(),
             session_tool_budget_limit.clone(),
         ));
-        let coordinator = RuntimeCoordinator::new(services.clone());
         Self {
             composition_id: Uuid::new_v4(),
             topology_id: Uuid::new_v4(),
             handles,
             services,
-            coordinator,
             options,
             skill_attachment_policy_source,
             workspace_root,
@@ -219,18 +217,7 @@ impl RuntimeArchitecture {
     }
 
     pub(crate) fn service_names(&self) -> Vec<&'static str> {
-        self.coordinator.service_names()
-    }
-
-    pub(crate) async fn start_session(&self) -> anyhow::Result<SessionRuntimeSnapshot> {
-        self.coordinator.start_session().await
-    }
-
-    pub(crate) async fn start_session_with_input(
-        &self,
-        input: crate::session::api::StartSessionInput,
-    ) -> anyhow::Result<SessionRuntimeSnapshot> {
-        self.coordinator.start_session_with_input(input).await
+        self.services.service_names()
     }
 
     pub(crate) async fn submit_prompt_and_capture_messages<F, M>(
@@ -281,8 +268,8 @@ impl RuntimeArchitecture {
             dependency_counts: self.services.dependency_counts(),
             dependency_identity: self.composition_id.to_string(),
             topology_identity: self.topology_id.to_string(),
-            coordinator_initialized: true,
-            business_command_count: self.coordinator.business_command_count(),
+            coordinator_initialized: false,
+            business_command_count: 0,
         }
     }
 
@@ -295,7 +282,6 @@ impl RuntimeArchitecture {
             self.workspace_root.clone(),
             self.session_tool_budget_limit.clone(),
         ));
-        self.coordinator = RuntimeCoordinator::new(services.clone());
         self.services = services;
         self.options = options;
         self.topology_id = Uuid::new_v4();

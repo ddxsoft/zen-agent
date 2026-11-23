@@ -591,3 +591,6 @@ mod team_audit;
 pub use team_audit::*;
 mod team_quotas;
 pub use team_quotas::*;
+
+mod credential_redaction;
+pub use credential_redaction::redact_credential_text;

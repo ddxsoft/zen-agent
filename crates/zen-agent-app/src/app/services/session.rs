@@ -8,13 +8,15 @@ use uuid::Uuid;
 use zen_agent_domain::{
     ContextGuardState, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId,
     SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
-    SessionSkillStateRestoredPayload, UserPromptSubmittedPayload,
+    SessionSkillStateRestoredPayload,
 };
 use zen_agent_ports::{
     BackgroundJobStorePort, ContextGuardStorePort, ContextProjectionStorePort,
-    LegacyApprovalHistoryReader, RuntimeEventStorePort, SessionListQuery,
+    LegacyApprovalHistoryReader, RuntimeEventStorePort,
     SessionSkillStateStorePort, SessionStorePort, TaskStorePort,
 };
+
+use zen_agent_runtime_query::{build_session_snapshot, SessionQueries, SessionQueryPorts};
 
 use crate::{
     app::{
@@ -29,10 +31,8 @@ use crate::{
     memory::workflow::retrieval::CapturedMessagesPort,
     session::{
         api::{InterruptSessionResult, ResumeSessionResult, StartSessionInput},
-        list_title::format_session_list_title,
         snapshot::{
-            build_session_snapshot, build_session_snapshot_from_summary, RuntimeEventDeltaSnapshot,
-            SessionListItemSnapshot, SessionListSnapshot, SessionRuntimeSnapshot,
+            RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot,
             SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
         },
         workflow::{replay::project_transcript, resume_interrupt::build_interrupt_snapshot},
@@ -56,6 +56,7 @@ pub(crate) struct SessionServiceDeps {
 #[derive(Clone)]
 pub(crate) struct SessionService {
     deps: SessionServiceDeps,
+    queries: SessionQueries,
     team_store: Option<zen_agent_ports::TeamWorkspaceStoreBundle>,
     session_workspace: Option<Arc<crate::workspace::WorkspaceService>>,
 }
@@ -98,11 +99,27 @@ impl SessionService {
     }
 
     pub(crate) fn new(deps: SessionServiceDeps) -> Self {
+        let queries = SessionQueries::new(SessionQueryPorts {
+            sessions: deps.sessions.clone(),
+            runtime_events: deps.runtime_events.clone(),
+            tasks: deps.tasks.clone(),
+            approvals: deps.approvals.clone(),
+            scoped_approvals: deps
+                .scoped_approvals
+                .as_deref()
+                .map(ScopedApprovalHandoff::authority_handle),
+            background_jobs: deps.background_jobs.clone(),
+        });
         Self {
             deps,
+            queries,
             team_store: None,
             session_workspace: None,
         }
+    }
+
+    pub(crate) fn queries(&self) -> &SessionQueries {
+        &self.queries
     }
 
     pub(crate) const fn service_name(&self) -> &'static str {
@@ -347,52 +364,6 @@ impl SessionService {
         Ok(ingress.with_session_restriction(restriction))
     }
 
-    pub(crate) async fn get_session(
-        &self,
-        session_id: String,
-    ) -> Result<Option<SessionRuntimeSnapshot>> {
-        let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        let Some(session) = self.deps.sessions.get_session(&session_id).await? else {
-            return Ok(None);
-        };
-        let summary = self
-            .deps
-            .runtime_events
-            .summarize_session_events(&session_id)
-            .await?;
-        let latest_task = self
-            .deps
-            .tasks
-            .get_latest_task_for_session(&session_id)
-            .await?;
-        let latest_approval = self
-            .deps
-            .approvals
-            .get_latest_approval_for_session(&session_id)
-            .await?;
-        let latest_background_job = self
-            .deps
-            .background_jobs
-            .get_latest_background_job_for_session(&session_id)
-            .await?;
-        let mut snapshot = build_session_snapshot_from_summary(
-            &session,
-            &summary,
-            latest_task.as_ref(),
-            latest_approval.as_ref(),
-            latest_background_job.as_ref(),
-        );
-        if let (Some(task), Some(scoped)) =
-            (latest_task.as_ref(), self.deps.scoped_approvals.as_ref())
-        {
-            if let Some(approval) = scoped.latest_projection_for_task(&task.task_id).await? {
-                snapshot.latest_approval_request_id = Some(approval.approval_request_id);
-                snapshot.latest_approval_request_state = Some(approval.approval_state);
-            }
-        }
-        Ok(Some(snapshot))
-    }
-
     pub(crate) async fn interrupt_session(
         &self,
         session_id: String,
@@ -555,75 +526,6 @@ impl SessionService {
         })
     }
 
-    pub(crate) async fn list_sessions(
-        &self,
-        limit: usize,
-        status_filter: Option<String>,
-    ) -> Result<SessionListSnapshot> {
-        let status_filter = status_filter
-            .filter(|value| !value.trim().is_empty())
-            .map(|value| parse_session_lifecycle_filter(&value))
-            .transpose()?;
-        let sessions = self
-            .deps
-            .sessions
-            .list_sessions(SessionListQuery {
-                limit,
-                status_filter,
-            })
-            .await?;
-        let session_ids = sessions
-            .iter()
-            .map(|session| session.session_id.clone())
-            .collect::<Vec<_>>();
-        let summaries = self
-            .deps
-            .runtime_events
-            .summarize_sessions(&session_ids)
-            .await?;
-        let first_prompts = self
-            .deps
-            .runtime_events
-            .first_session_events_by_kind(
-                &session_ids,
-                RuntimeEventKind::UserPromptSubmitted.as_str(),
-            )
-            .await?;
-        let mut items = Vec::with_capacity(sessions.len());
-        for session in sessions {
-            let summary = summaries
-                .get(&session.session_id)
-                .cloned()
-                .unwrap_or_default();
-            let last_activity_at = summary
-                .last_recorded_at
-                .unwrap_or(session.updated_at)
-                .format(&time::format_description::well_known::Rfc3339)?;
-            let last_event_type = summary.last_event_kind.clone();
-            let first_prompt = first_prompts
-                .get(&session.session_id)
-                .and_then(|event| {
-                    serde_json::from_str::<UserPromptSubmittedPayload>(&event.payload_json).ok()
-                })
-                .map(|payload| payload.prompt_text);
-            items.push(SessionListItemSnapshot {
-                session_id: session.session_id.0.to_string(),
-                lifecycle_state: session.lifecycle_state.as_str().to_owned(),
-                workspace_id: session.workspace_id,
-                authorization_root: session.authorization_root,
-                working_directory: session.working_directory,
-                runtime_event_count: summary.event_count,
-                title_summary: format_session_list_title(
-                    &session.session_id.0.to_string(),
-                    first_prompt.as_deref(),
-                ),
-                last_event_type,
-                last_activity_at,
-            });
-        }
-        Ok(SessionListSnapshot { items })
-    }
-
     pub(crate) async fn list_runtime_events_after(
         &self,
         session_id: String,
@@ -662,14 +564,6 @@ impl SessionService {
     }
 }
 
-fn parse_session_lifecycle_filter(value: &str) -> Result<SessionLifecycleState> {
-    match value.trim().to_ascii_uppercase().as_str() {
-        "IDLE" => Ok(SessionLifecycleState::Idle),
-        "INTERRUPTED" => Ok(SessionLifecycleState::Interrupted),
-        other => Err(anyhow!("unsupported session status_filter: {other}")),
-    }
-}
-
 #[async_trait]
 impl SessionDiagnosticsReader for SessionService {
     async fn read_session_diagnostics_base(
@@ -680,7 +574,7 @@ impl SessionDiagnosticsReader for SessionService {
     ) -> Result<SessionDiagnosticsBaseInput> {
         let session_id_value = SessionId(Uuid::parse_str(session_id)?);
         let session = self
-            .get_session(session_id.to_owned())
+            .queries.get_session(session_id.to_owned())
             .await?
             .ok_or_else(|| anyhow!("session not found"))?;
         let session_record = self
@@ -1018,26 +912,22 @@ mod tests {
 
         let runtime_events =
             ProjectionReadSpyRuntimeEventStore::new(store.clone(), FullHistorySpyMode::Observing);
-        let service = SessionService {
-            team_store: None,
-            session_workspace: None,
-            deps: SessionServiceDeps {
-                authorization_root: std::env::temp_dir(),
-                sessions: Arc::new(store.clone()),
-                runtime_events: Arc::new(runtime_events.clone()),
-                context_projections: Arc::new(store.clone()),
-                context_guard: Arc::new(store.clone()),
-                tasks: Arc::new(store.clone()),
-                approvals: Arc::new(zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(
-                    &store,
-                )),
-                scoped_approvals: None,
-                background_jobs: Arc::new(store.clone()),
-                session_skill_states: Arc::new(store),
-            },
-        };
+        let service = SessionService::new(SessionServiceDeps {
+            authorization_root: std::env::temp_dir(),
+            sessions: Arc::new(store.clone()),
+            runtime_events: Arc::new(runtime_events.clone()),
+            context_projections: Arc::new(store.clone()),
+            context_guard: Arc::new(store.clone()),
+            tasks: Arc::new(store.clone()),
+            approvals: Arc::new(zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(
+                &store,
+            )),
+            scoped_approvals: None,
+            background_jobs: Arc::new(store.clone()),
+            session_skill_states: Arc::new(store),
+        });
 
-        let listed = service.list_sessions(10, None).await?;
+        let listed = service.queries().list_sessions(10, None).await?;
         let reads = runtime_events.snapshot();
 
         assert_eq!(listed.items.len(), 2);
@@ -1077,9 +967,6 @@ mod tests {
             manifest_dir.join("src/app/runtime_architecture_session_delegates.rs"),
         )
         .expect("read runtime_architecture_session_delegates.rs");
-        let coordinator =
-            std::fs::read_to_string(manifest_dir.join("src/app/coordinator.rs"))
-                .expect("read coordinator.rs");
         for removed in [
             "async fn get_session_transcript(",
             "async fn list_sessions(",
@@ -1089,10 +976,6 @@ mod tests {
             assert!(
                 !delegates.contains(removed),
                 "session read pass-through must be removed from session delegates: {removed}"
-            );
-            assert!(
-                !coordinator.contains(removed),
-                "session read pass-through must be removed from coordinator: {removed}"
             );
         }
         Ok(())

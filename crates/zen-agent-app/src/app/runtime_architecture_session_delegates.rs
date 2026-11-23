@@ -85,9 +85,20 @@ impl RuntimeArchitecture {
         executor: &dyn PromptSubmitExecutor,
         input: crate::session::api::SubmitPromptInput,
     ) -> anyhow::Result<crate::session::api::AdmitSubmitPromptProbe> {
-        self.coordinator
-            .admit_submit_prompt_for_test(executor, input)
-            .await
+        let admitted = self
+            .services
+            .prompt_execution
+            .admit_foreground_submit(executor, input)
+            .await?;
+        executor.abandon_foreground_turn(&admitted.prepared.turn_context);
+        Ok(crate::session::api::AdmitSubmitPromptProbe {
+            mode: admitted.mode,
+            ack: admitted.ack,
+            continuation_pending: matches!(
+                admitted.mode,
+                crate::session::api::SubmitPromptDispatchMode::AckOnAccept
+            ),
+        })
     }
 
     pub(crate) async fn interrupt_session(
@@ -98,38 +109,14 @@ impl RuntimeArchitecture {
         if let Some(bridge) = &self.options().sandbox_process_bridge {
             bridge.close_application_mcp_sessions(&session_id).await?;
         }
-        self.coordinator.interrupt_session(session_id).await
+        self.services.session.interrupt_session(session_id).await
     }
 
     pub(crate) async fn resume_session(
         &self,
         session_id: String,
     ) -> anyhow::Result<ResumeSessionResult> {
-        self.coordinator.resume_session(session_id).await
+        self.services.session.resume_session(session_id).await
     }
 
-    #[allow(dead_code)] // convenience wrapper; callers prefer submit_prompt_with_input
-    pub(crate) async fn submit_prompt(
-        &self,
-        executor: &dyn PromptSubmitExecutor,
-        session_id: String,
-        prompt_text: String,
-    ) -> anyhow::Result<SubmitPromptResult> {
-        self.coordinator
-            .submit_prompt(executor, session_id, prompt_text)
-            .await
-    }
-
-    #[allow(dead_code)] // convenience wrapper; callers prefer submit_prompt_with_input
-    pub(crate) async fn submit_prompt_with_skills(
-        &self,
-        executor: &dyn PromptSubmitExecutor,
-        session_id: String,
-        prompt_text: String,
-        skill_names: Vec<String>,
-    ) -> anyhow::Result<SubmitPromptResult> {
-        self.coordinator
-            .submit_prompt_with_skills(executor, session_id, prompt_text, skill_names)
-            .await
-    }
 }

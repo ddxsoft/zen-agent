@@ -91,17 +91,6 @@ impl PolicyToolApprovalHandoff {
         self.authority.get_scoped_request(request_id).await
     }
 
-    pub(crate) async fn latest_for_task(
-        &self,
-        task_id: &zen_agent_domain::TaskId,
-    ) -> Result<Option<ApprovalRequestSnapshot>> {
-        Ok(self
-            .authority
-            .get_latest_scoped_request_for_task(task_id)
-            .await?
-            .map(|record| scoped_compatibility_projection(&record)))
-    }
-
     pub(crate) async fn list_without_terminal_call(
         &self,
         limit: usize,
