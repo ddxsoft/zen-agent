@@ -15,15 +15,21 @@ pub(super) async fn install(pool: &SqlitePool) -> Result<()> {
         "CREATE TABLE IF NOT EXISTS session_storage_measurements(session_id TEXT PRIMARY KEY REFERENCES session_containers(session_id),owner_id TEXT NOT NULL,bytes INTEGER CHECK(bytes>=0),needs_review INTEGER NOT NULL,admitted INTEGER NOT NULL DEFAULT 0,measured_at INTEGER NOT NULL)",
         "CREATE TABLE IF NOT EXISTS session_input_snapshots(session_id TEXT NOT NULL REFERENCES session_containers(session_id),input_index INTEGER NOT NULL,input_json TEXT NOT NULL,size INTEGER NOT NULL CHECK(size>=0),copied INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(session_id,input_index))",
     ] {sqlx::query(statement).execute(pool).await?;}
+    super::schema::ensure_column(pool, "session_containers", "recovery_error", "TEXT").await?;
     Ok(())
 }
 
 #[async_trait]
 impl SessionWorkspaceStorePort for SqliteRuntimeStateStore {
     async fn record_session_storage(
-        &self, owner: &UserId, session: &SessionId, bytes: Option<u64>, platform_limit: u64,
+        &self,
+        owner: &UserId,
+        session: &SessionId,
+        bytes: Option<u64>,
+        platform_limit: u64,
     ) -> Result<bool> {
-        super::team_storage::record_session_storage(self, owner, session, bytes, platform_limit).await
+        super::team_storage::record_session_storage(self, owner, session, bytes, platform_limit)
+            .await
     }
     async fn session_workspace(
         &self,
@@ -84,7 +90,10 @@ impl SessionWorkspaceStorePort for SqliteRuntimeStateStore {
                 .ok_or_else(|| anyhow::anyhow!("workspace.quota_exceeded"))
         })?;
         super::team_storage::ensure_owner_storage_capacity(
-            &mut tx, owner, additional, private_limit,
+            &mut tx,
+            owner,
+            additional,
+            private_limit,
         )
         .await?;
         sqlx::query("INSERT INTO session_containers(session_id,owner_id,state,last_activity) VALUES(?,?,'Preparing',unixepoch())").bind(&id).bind(&uid).execute(&mut *tx).await?;
@@ -204,7 +213,10 @@ impl SessionWorkspaceStorePort for SqliteRuntimeStateStore {
         .await?;
         Ok(())
     }
-    async fn session_workspace_maintenance(&self, after: &str) -> Result<Vec<SessionWorkspaceMaintenance>> {
+    async fn session_workspace_maintenance(
+        &self,
+        after: &str,
+    ) -> Result<Vec<SessionWorkspaceMaintenance>> {
         let rows=sqlx::query("SELECT c.owner_id,c.session_id,c.last_activity,(EXISTS(SELECT 1 FROM tasks t WHERE t.session_id=c.session_id AND t.lifecycle_state NOT IN ('SUCCEEDED','FAILED','CANCELED','COMPLETED')) OR EXISTS(SELECT 1 FROM scoped_approval_requests_v1 a WHERE a.session_id=c.session_id AND a.lifecycle_state IN ('PENDING','APPROVED')) OR EXISTS(SELECT 1 FROM background_jobs b WHERE b.session_id=c.session_id AND b.lifecycle_state NOT IN ('SUCCEEDED','FAILED','CANCELED','COMPLETED'))) AS busy FROM session_containers c WHERE c.state!='Cleaned' AND c.session_id>? ORDER BY c.session_id LIMIT 100").bind(after).fetch_all(&self.pool).await?;
         rows.iter()
             .map(|r| {
@@ -217,6 +229,60 @@ impl SessionWorkspaceStorePort for SqliteRuntimeStateStore {
             })
             .collect()
     }
+    async fn session_recovery_error(
+        &self,
+        owner: &UserId,
+        session: &SessionId,
+    ) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar::<_, Option<String>>(
+            "SELECT recovery_error FROM session_containers WHERE owner_id=? AND session_id=?",
+        )
+        .bind(owner.0.to_string())
+        .bind(session.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?
+        .flatten())
+    }
+
+    async fn set_session_recovery_error(
+        &self,
+        owner: &UserId,
+        session: &SessionId,
+        reason: Option<&str>,
+    ) -> Result<bool> {
+        let result = sqlx::query(
+            "UPDATE session_containers SET recovery_error=?1, state=CASE WHEN ?1 IS NULL THEN state ELSE 'Failed' END WHERE owner_id=?2 AND session_id=?3 AND state!='Cleaned' AND recovery_error IS NOT ?1",
+        )
+        .bind(reason)
+        .bind(owner.0.to_string())
+        .bind(session.0.to_string())
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    async fn sessions_pending_recovery(
+        &self,
+        after: &str,
+    ) -> Result<Vec<SessionWorkspaceMaintenance>> {
+        let rows = sqlx::query(
+            "SELECT owner_id,session_id,last_activity FROM session_containers WHERE state!='Cleaned' AND recovery_error IS NOT NULL AND session_id>? ORDER BY session_id LIMIT 100",
+        )
+        .bind(after)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(SessionWorkspaceMaintenance {
+                    owner_id: UserId(uuid::Uuid::parse_str(row.try_get("owner_id")?)?),
+                    session_id: SessionId(uuid::Uuid::parse_str(row.try_get("session_id")?)?),
+                    last_activity: row.try_get("last_activity")?,
+                    busy: false,
+                })
+            })
+            .collect()
+    }
+
     async fn set_session_needs_attention(&self, owner: &UserId, session: &SessionId) -> Result<()> {
         sqlx::query(
             "UPDATE session_containers SET needs_attention=1 WHERE owner_id=? AND session_id=?",

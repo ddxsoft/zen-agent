@@ -54,6 +54,10 @@ pub trait SessionProcessPort: Send {
 
 #[async_trait]
 pub trait SessionContainerPort: Send + Sync {
+    /// Probe the execution backend without creating or modifying a Session.
+    async fn check_available(&self) -> Result<()> {
+        Ok(())
+    }
     /// Trusted fixed action, never a user-supplied command. Also works stopped.
     async fn measure_workspace(&self, _spec: &SessionContainerSpec) -> Result<u64> {
         anyhow::bail!("workspace.meter_unavailable")
@@ -127,6 +131,24 @@ pub trait SessionWorkspaceStorePort: Send + Sync {
         now: i64,
     ) -> Result<()>;
     /// At most 100 entries in stable Session ID order; resume strictly after ID.
-    async fn session_workspace_maintenance(&self, after: &str) -> Result<Vec<SessionWorkspaceMaintenance>>;
+    async fn session_workspace_maintenance(
+        &self,
+        after: &str,
+    ) -> Result<Vec<SessionWorkspaceMaintenance>>;
+    async fn session_recovery_error(
+        &self,
+        owner: &UserId,
+        session: &SessionId,
+    ) -> Result<Option<String>>;
+    async fn set_session_recovery_error(
+        &self,
+        owner: &UserId,
+        session: &SessionId,
+        reason: Option<&str>,
+    ) -> Result<bool>;
+    async fn sessions_pending_recovery(
+        &self,
+        after: &str,
+    ) -> Result<Vec<SessionWorkspaceMaintenance>>;
     async fn set_session_needs_attention(&self, owner: &UserId, session: &SessionId) -> Result<()>;
 }

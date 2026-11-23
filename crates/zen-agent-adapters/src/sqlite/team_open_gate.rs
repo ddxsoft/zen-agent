@@ -83,7 +83,7 @@ impl SqliteRuntimeStateStore {
                     "NULL"
                 };
                 let rows = sqlx::query(&format!(
-                    "SELECT s.session_id,s.workspace_id,{owner} AS owner_id,u.enabled,
+                    "SELECT s.session_id,s.workspace_id,{owner} AS owner_id,u.user_id AS known_owner,
                         w.workspace_id AS known_workspace,w.owner_id AS workspace_owner,
                         w.project_id AS workspace_project,{project} AS session_project,w.archived
                      FROM sessions s LEFT JOIN team_users u ON u.user_id={owner}
@@ -95,12 +95,10 @@ impl SqliteRuntimeStateStore {
                     let workspace: Option<String> = row.try_get("workspace_id")?;
                     if missing_identity(owner.as_deref()) {
                         report.issue("sessions", &id, "session.owner_missing");
-                    } else {
-                        match row.try_get::<Option<i64>, _>("enabled")? {
-                            None => report.issue("sessions", &id, "session.owner_unknown"),
-                            Some(1) => {},
-                            Some(_) => report.issue("sessions", &id, "session.owner_disabled"),
-                        }
+                    } else if row.try_get::<Option<String>, _>("known_owner")?.is_none() {
+                        // A disabled member still owns their history. Online access
+                        // and container stops are fenced separately by governance.
+                        report.issue("sessions", &id, "session.owner_unknown");
                     }
                     if workspace.as_deref().is_none_or(|s| s.trim().is_empty()) {
                         report.issue("sessions", &id, "session.workspace_missing");

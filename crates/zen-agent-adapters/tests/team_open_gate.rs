@@ -95,10 +95,11 @@ async fn ownership_gate_reports_rows_without_repairing_them() -> Result<()> {
         .await?;
     store.set_user_enabled(&user.user_id, false).await?;
     let report = SqliteRuntimeStateStore::inspect_team_open_gate(&configured).await?;
-    assert!(report
-        .issues
-        .iter()
-        .any(|i| i.reason == "session.owner_disabled"));
+    assert!(
+        report.data_ready(),
+        "disabled owners retain valid ownership: {:?}",
+        report.issues
+    );
     store.set_user_enabled(&user.user_id, true).await?;
     sqlx::query("DROP INDEX uq_team_default_workspace")
         .execute(&raw)

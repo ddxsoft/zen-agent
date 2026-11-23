@@ -13,16 +13,19 @@ COPY --from=cargo-vendor / /opt/cargo-vendor/
 RUN cat /opt/cargo-vendor/.cargo-config.toml >> /src/.cargo/config.toml
 ENV CARGO_NET_OFFLINE=true
 FROM deps-${CARGO_SOURCE} AS builder
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=secret,id=taiyi_git_config \
+    --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
-    rustc --version && cargo --version && cargo build --locked --release -p zen-agent-service && \
+    rustc --version && cargo --version && \
+    GIT_CONFIG_GLOBAL=/run/secrets/taiyi_git_config cargo build --locked --release -p zen-agent-service && \
     mkdir -p /out && cp target/release/zen-agent-service /out/zen-agent-service && strip /out/zen-agent-service
 FROM builder AS probe-builder
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=secret,id=taiyi_git_config \
+    --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
-    cargo test --locked -p zen-agent-adapters --test mcp_external_contract --no-run --message-format=json > /tmp/probe-artifacts.jsonl && \
+    GIT_CONFIG_GLOBAL=/run/secrets/taiyi_git_config cargo test --locked -p zen-agent-adapters --test mcp_external_contract --no-run --message-format=json > /tmp/probe-artifacts.jsonl && \
     python3 -c 'import json,shutil; rows=(json.loads(line) for line in open("/tmp/probe-artifacts.jsonl")); paths=[r["executable"] for r in rows if r.get("reason")=="compiler-artifact" and r["target"]["name"]=="mcp_external_contract" and r.get("executable")]; assert len(paths)==1; shutil.copyfile(paths[0],"/out/zen-mcp-contract-probe")' && \
     chmod 0755 /out/zen-mcp-contract-probe && strip /out/zen-mcp-contract-probe
 FROM ${RUNTIME_IMAGE} AS runtime

@@ -20,11 +20,20 @@ struct MeteredContainer {
     bytes: AtomicU64,
     write_bytes: AtomicU64,
     unknown: AtomicBool,
+    unavailable: AtomicBool,
     executions: AtomicUsize,
     stops: AtomicUsize,
 }
 #[async_trait]
 impl SessionContainerPort for MeteredContainer {
+    async fn check_available(&self) -> Result<()> {
+        ensure!(
+            !self.unavailable.load(Ordering::SeqCst),
+            "fixture.backend_unavailable"
+        );
+        Ok(())
+    }
+
     async fn measure_workspace(&self, _: &SessionContainerSpec) -> Result<u64> {
         ensure!(!self.unknown.load(Ordering::SeqCst), "fixture.meter_failed");
         Ok(self.bytes.load(Ordering::SeqCst))
@@ -177,5 +186,98 @@ async fn unknown_meter_keeps_workspace_after_retention_deadline() -> Result<()> 
     );
     assert!(retained.needs_attention);
     assert!(record.authorization_root.join("workspace").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn startup_reconciles_other_sessions_when_one_workspace_path_is_unusable() -> Result<()> {
+    let (temp, store, actor, _) = session_workspace::fixture().await?;
+    let port = Arc::new(MeteredContainer::default());
+    let files = WorkspaceService::new(store.clone(), temp.path().join("users"))?
+        .with_session_containers(port.clone());
+
+    let mut sessions = [
+        files.create_session(&actor, None, None).await?,
+        files.create_session(&actor, None, None).await?,
+    ];
+    sessions.sort_by_key(|s| s.session_id.0);
+    let [bad, good] = sessions;
+    for session in [&bad, &good] {
+        store
+            .freeze_session_inputs(&actor.user_id(), &session.session_id, &[], 1024)
+            .await?;
+        store
+            .reserve_session_container(&actor.user_id(), &session.session_id)
+            .await?;
+        std::fs::create_dir(session.authorization_root.join("workspace"))?;
+    }
+    let bad_workspace = bad.authorization_root.join("workspace");
+    std::fs::remove_dir(&bad_workspace)?;
+    std::fs::write(&bad_workspace, "not a directory")?;
+
+    files.reconcile_session_containers().await?;
+    let bad_state = store
+        .session_workspace(&actor.user_id(), &bad.session_id)
+        .await?
+        .unwrap();
+    assert_eq!(bad_state.state, "Failed");
+    assert_eq!(
+        store
+            .session_recovery_error(&actor.user_id(), &bad.session_id)
+            .await?
+            .as_deref(),
+        Some("session.recovery_path_invalid")
+    );
+    assert!(
+        bad_state.slot_reserved,
+        "the previous container is still unverified"
+    );
+    assert!(
+        !store
+            .session_workspace(&actor.user_id(), &good.session_id)
+            .await?
+            .unwrap()
+            .slot_reserved
+    );
+
+    std::fs::remove_file(&bad_workspace)?;
+    std::fs::create_dir(&bad_workspace)?;
+    assert!(files
+        .authorized_container_spec(&actor, &bad.session_id)
+        .await
+        .is_err());
+    files.retry_session_container_recovery().await?;
+    assert!(files
+        .authorized_container_spec(&actor, &bad.session_id)
+        .await
+        .is_ok());
+    assert!(
+        !store
+            .session_workspace(&actor.user_id(), &bad.session_id)
+            .await?
+            .unwrap()
+            .slot_reserved
+    );
+    port.unavailable.store(true, Ordering::SeqCst);
+    files.reconcile_session_containers().await?;
+    assert_eq!(
+        store
+            .session_recovery_error(&actor.user_id(), &good.session_id)
+            .await?
+            .as_deref(),
+        Some("session.recovery_backend_unavailable")
+    );
+    files.retry_session_container_recovery().await?;
+    assert!(files
+        .authorized_container_spec(&actor, &good.session_id)
+        .await
+        .is_err());
+    port.unavailable.store(false, Ordering::SeqCst);
+    files.retry_session_container_recovery().await?;
+    assert!(files
+        .authorized_container_spec(&actor, &good.session_id)
+        .await
+        .is_ok());
+    assert_eq!(port.executions.load(Ordering::SeqCst), 0);
     Ok(())
 }

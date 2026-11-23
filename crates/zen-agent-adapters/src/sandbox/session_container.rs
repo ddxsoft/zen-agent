@@ -1,7 +1,8 @@
 //! Long-lived private Session containers. The existing one-shot sandbox is unchanged.
 use super::docker::{
     DockerActivationEnvironmentProvider, DockerCliTransport, DockerControlPlane, DockerOperation,
-    DockerSandboxRuntime, DockerServiceRootPolicy, EmptyProductionDockerActivationEnvironmentProvider,
+    DockerSandboxRuntime, DockerServiceRootPolicy,
+    EmptyProductionDockerActivationEnvironmentProvider,
 };
 use anyhow::{ensure, Result};
 use async_trait::async_trait;
@@ -186,6 +187,11 @@ impl<T: DockerCliTransport + 'static> DockerSessionContainers<T> {
 
 #[async_trait]
 impl<T: DockerCliTransport + 'static> SessionContainerPort for DockerSessionContainers<T> {
+    async fn check_available(&self) -> Result<()> {
+        self.check_deployment_engine().await?;
+        self.check_deployment_image().await
+    }
+
     async fn open_process(
         &self,
         spec: &SessionContainerSpec,
@@ -197,7 +203,8 @@ impl<T: DockerCliTransport + 'static> SessionContainerPort for DockerSessionCont
     fn execution_identity(&self) -> Option<String> {
         Some(format!(
             "session-v0.23:{}:{:x}",
-            self.service, Sha256::digest(serde_json::to_vec(&self.config).ok()?)
+            self.service,
+            Sha256::digest(serde_json::to_vec(&self.config).ok()?)
         ))
     }
     async fn reconcile(&self, spec: &SessionContainerSpec) -> Result<SessionContainerObservation> {
@@ -206,16 +213,26 @@ impl<T: DockerCliTransport + 'static> SessionContainerPort for DockerSessionCont
     }
     async fn measure_workspace(&self, spec: &SessionContainerSpec) -> Result<u64> {
         if self.inspect(spec).await? == SessionContainerObservation::Running {
-            let output = self.exec(spec, SessionCommand {
-                argv: vec!["/opt/zen-agent/session-worker".into(), "--measure".into()],
-                cwd: "/workspace".into(), stdin: vec![], timeout_secs: 5, max_output_bytes: 256,
-            }).await?;
+            let output = self
+                .exec(
+                    spec,
+                    SessionCommand {
+                        argv: vec!["/opt/zen-agent/session-worker".into(), "--measure".into()],
+                        cwd: "/workspace".into(),
+                        stdin: vec![],
+                        timeout_secs: 5,
+                        max_output_bytes: 256,
+                    },
+                )
+                .await?;
             anyhow::ensure!(output.exit_code == 0, "workspace.meter_failed");
-            let measured: super::workspace_meter::WorkspaceStorageMeasurement = serde_json::from_slice(&output.stdout)?;
+            let measured: super::workspace_meter::WorkspaceStorageMeasurement =
+                serde_json::from_slice(&output.stdout)?;
             Ok(measured.bytes)
         } else {
             let root = spec.workspace_path.clone();
-            tokio::task::spawn_blocking(move || super::workspace_meter::measure_workspace(&root)).await?
+            tokio::task::spawn_blocking(move || super::workspace_meter::measure_workspace(&root))
+                .await?
         }
     }
     async fn ensure_running(&self, spec: &SessionContainerSpec) -> Result<()> {

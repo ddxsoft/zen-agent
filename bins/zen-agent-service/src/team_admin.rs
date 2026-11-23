@@ -38,6 +38,11 @@ pub enum TeamAdminCommand {
         #[arg(long)]
         user_id: String,
     },
+    /// Recover an existing account from the host. The user must log in again.
+    EnableUser {
+        #[arg(long)]
+        user_id: String,
+    },
     CreateProject {
         #[arg(long)]
         name: String,
@@ -55,7 +60,17 @@ pub enum TeamAdminCommand {
 }
 
 pub async fn run(database_url: &str, command: TeamAdminCommand) -> Result<()> {
-    let store = SqliteRuntimeStateStore::connect(database_url).await?;
+    let store = if crate::grpc::sqlite_database_path(database_url).is_ok_and(|path| path.is_dir()) {
+        // Accept the configured fenced directory as well as a legacy/bootstrap file.
+        let report = crate::inspect_team_open_gate(database_url).await?;
+        let runtime_url = format!(
+            "sqlite://{}",
+            report.database_path.to_string_lossy().replace('\\', "/")
+        );
+        SqliteRuntimeStateStore::connect(&runtime_url).await?
+    } else {
+        SqliteRuntimeStateStore::connect(database_url).await?
+    };
     match command {
         TeamAdminCommand::CreateUser {
             display_name,
@@ -104,6 +119,11 @@ pub async fn run(database_url: &str, command: TeamAdminCommand) -> Result<()> {
             let user_id = UserId(parse_uuid(Some(&user_id))?);
             store.set_user_enabled(&user_id, false).await?;
             println!("user_id: {} enabled: false", user_id.0);
+        }
+        TeamAdminCommand::EnableUser { user_id } => {
+            let user_id = UserId(parse_uuid(Some(&user_id))?);
+            store.set_user_enabled(&user_id, true).await?;
+            println!("user_id: {} enabled: true", user_id.0);
         }
         TeamAdminCommand::CreateProject { name, project_id } => {
             let project = TeamProject {

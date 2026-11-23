@@ -5,6 +5,25 @@ use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_app::team_auth::{LoginPoll, TeamAuthService};
 use zen_agent_domain::{ExecutionOrigin, ExternalIdentity, OrgRole, TeamUser, UserId};
 use zen_agent_ports::{IdentityProviderPort, TeamIdentityStorePort};
+async fn confirm_fixture_device(auth: &TeamAuthService) -> Result<String> {
+    let start = auth.start("cli", "replacement device").await?;
+    let browser = auth.browser_binding()?;
+    let url = auth
+        .begin_oauth(&start.user_code, &browser.csrf, &browser.cookie)
+        .await?;
+    auth.callback(url.split("state=").nth(1).unwrap(), &browser.cookie, "ok")
+        .await?;
+    Ok(start.device_secret)
+}
+
+async fn login_fixture_device(auth: &TeamAuthService) -> Result<String> {
+    let device = confirm_fixture_device(auth).await?;
+    let LoginPoll::Token { token, .. } = auth.poll(&device).await? else {
+        anyhow::bail!("confirmed device did not issue a token");
+    };
+    Ok(token)
+}
+
 struct Provider;
 #[async_trait]
 impl IdentityProviderPort for Provider {
@@ -82,12 +101,23 @@ async fn device_login_is_bound_single_use_and_revocable() -> Result<()> {
             .await
             .is_err());
     }
+    let pending_device = confirm_fixture_device(&auth).await?;
     store.set_user_enabled(&user.user_id, false).await?;
     assert!(auth
         .authenticate(&token, ExecutionOrigin::RemoteHttp)
         .await
         .is_err());
     store.set_user_enabled(&user.user_id, true).await?;
+    assert!(auth
+        .authenticate(&token, ExecutionOrigin::RemoteHttp)
+        .await
+        .is_err());
+    assert!(auth.poll(&pending_device).await.is_err());
+    let token = login_fixture_device(&auth).await?;
+    assert!(auth
+        .authenticate(&token, ExecutionOrigin::RemoteHttp)
+        .await
+        .is_ok());
     sqlx::query("UPDATE team_api_tokens SET expires_at=0")
         .execute(&pool)
         .await?;
@@ -483,6 +513,19 @@ async fn http_login_routes_are_bound_and_default_deny() -> Result<()> {
     assert_eq!(
         http_request(
             app.clone(),
+            "GET",
+            "/api/v1/me",
+            "",
+            &[("authorization", &bearer)]
+        )
+        .await
+        .status(),
+        401,
+    );
+    let bearer = format!("Bearer {}", login_fixture_device(&restarted).await?);
+    assert_eq!(
+        http_request(
+            app.clone(),
             "POST",
             "/auth/token/revoke",
             "",
@@ -563,6 +606,12 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
     }
     let session_metadata = sandbox_root.join("session-image.json");
     std::fs::write(&session_metadata, br#"{"schema":"v1"}"#)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&sandbox_root, std::fs::Permissions::from_mode(0o700))?;
+        std::fs::set_permissions(&session_metadata, std::fs::Permissions::from_mode(0o600))?;
+    }
     std::fs::write(
         layout.profile_dir.join("risk-policy.toml"),
         include_str!("../../../packaging/policies/team-risk-policy.toml"),
@@ -748,6 +797,17 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
     };
     assert_eq!(ready["data_ready"], true);
 
+    let execution = http_client
+        .get(format!("{http_base}/health/execution"))
+        .header("host", "zen.example")
+        .send()
+        .await?;
+    assert_eq!(execution.status(), http::StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        execution.json::<serde_json::Value>().await?["execution_available"],
+        false
+    );
+
     assert_eq!(
         http_client
             .get(format!("{http_base}/health/live"))
@@ -914,6 +974,21 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
         tonic::Code::Unauthenticated
     );
     store.set_user_enabled(&user.user_id, true).await?;
+    assert_eq!(
+        client.who_am_i(make_request()).await.unwrap_err().code(),
+        tonic::Code::Unauthenticated
+    );
+    let token = format!("zen_{}", "c".repeat(64));
+    sqlx::query("INSERT INTO team_api_tokens(token_hash,user_id,label,device_kind,expires_at) VALUES(?,?,'new device','cli',9999999999)")
+        .bind(zen_agent_app::team_auth::credential_hash(&token))
+        .bind(user.user_id.0.to_string()).execute(&pool).await?;
+    let make_request = || {
+        let mut request = tonic::Request::new(TeamWhoAmIRequest {});
+        request
+            .metadata_mut()
+            .insert("authorization", format!("Bearer {token}").parse().unwrap());
+        request
+    };
     let mut session = zen_agent_proto::control::session_control_client::SessionControlClient::new(
         channel.clone(),
     );
@@ -1163,15 +1238,14 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
     let report = zen_agent_service::inspect_team_open_gate(&config.database_url).await?;
     assert!(report.data_ready(), "{:?}", report.issues);
     store.set_user_enabled(&user.user_id, false).await?;
-    let error = zen_agent_service::grpc::ControlPlaneGrpc::new(&config)
-        .await
-        .err()
-        .expect("disabled Session owner must prevent team startup")
-        .to_string();
-    assert!(error.contains("team.migration_required"), "{error}");
-    assert!(error.contains(&own.session_id), "{error}");
+    let report = zen_agent_service::inspect_team_open_gate(&config.database_url).await?;
+    assert!(
+        report.data_ready(),
+        "disabled member owns valid historical data"
+    );
     let _ = stop.send(());
     task.await??;
+    zen_agent_service::grpc::ControlPlaneGrpc::new(&config).await?;
     pool.close().await;
     Ok(())
 }
@@ -1286,7 +1360,6 @@ async fn retained_http_requires_team_identity_even_for_valid_legacy_oidc() -> Re
     access_pool.close().await;
     Ok(())
 }
-
 
 #[test]
 fn m3_t51_startup_mode_matrix_rejects_unsupported_combinations() -> Result<()> {

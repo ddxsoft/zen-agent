@@ -18,6 +18,8 @@ for name in ZEN_AGENT_SESSION_LIVE_SCOPE ZEN_AGENT_REPOSITORY_LIVE_SCOPE; do
   export "$name=all"
 done
 [[ -z "${ZEN_AGENT_REPOSITORY_PUBLISH_RESUME:-}" ]] || fail "ZEN_AGENT_REPOSITORY_PUBLISH_RESUME must be unset for a fresh sign-off"
+# Check the identity of this process, including supplementary groups.
+[[ " $(id -G) " == *" 65532 "* ]] || fail "run as the Team service account with effective membership in GID 65532"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT"

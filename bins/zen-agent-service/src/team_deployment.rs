@@ -77,6 +77,7 @@ pub async fn check(profile_dir: PathBuf) -> DeploymentReport {
     #[cfg(target_os = "linux")]
     {
         linux::check_workspace(&mut report, &config.workspace_root);
+        linux::check_workspace_volume(&mut report, &config);
         linux::check_docker(&mut report, &config).await;
     }
     #[cfg(not(target_os = "linux"))]
@@ -139,6 +140,50 @@ mod linux {
                 "workspace_cleanup",
                 "workspace_cleanup_failed",
                 "Check permissions on the Workspace root and its .zen-team-preflight-* directory.",
+            );
+        }
+    }
+
+    // Require a different filesystem, rather than a bind mount of the data disk.
+    // The deployment runbook provisions the workspace filesystem at a fixed size.
+    pub(super) fn check_workspace_volume(
+        report: &mut DeploymentReport,
+        config: &ResolvedServiceConfig,
+    ) {
+        let result = (|| -> anyhow::Result<bool> {
+            let root = config.workspace_root.canonicalize()?;
+            let workspace_device = std::fs::metadata(&root)?.dev();
+            let parent = root
+                .parent()
+                .ok_or_else(|| anyhow::anyhow!("workspace filesystem root"))?;
+            let database = crate::grpc::sqlite_database_path(&config.database_url)?;
+            let database_parent = database
+                .parent()
+                .ok_or_else(|| anyhow::anyhow!("database parent missing"))?;
+            let mut protected = vec![config.profile_dir.as_path(), database_parent];
+            if database.exists() {
+                protected.push(database.as_path());
+            }
+            if let Some(mobile) = &config.mobile_http {
+                if mobile.access_database_path.exists() {
+                    protected.push(mobile.access_database_path.as_path());
+                }
+                if let Some(parent) = mobile.access_database_path.parent() {
+                    protected.push(parent);
+                }
+            }
+            Ok(std::fs::metadata(parent)?.dev() != workspace_device
+                && protected.iter().all(|path| {
+                    std::fs::metadata(path).is_ok_and(|metadata| metadata.dev() != workspace_device)
+                }))
+        })();
+        if matches!(result, Ok(true)) {
+            report.record("workspace_volume", CheckOutcome::Passed);
+        } else {
+            report.fail(
+                "workspace_volume",
+                "workspace_volume_not_isolated",
+                "Mount a fixed-capacity filesystem at workspace_root and keep the profile and SQLite databases on separate storage.",
             );
         }
     }

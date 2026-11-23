@@ -24,13 +24,17 @@ impl ApprovalExpirySupervisor {
     ) -> Result<Self> {
         let startup = reconcile_once(&app, OffsetDateTime::now_utc()).await?;
         log_summary("approval.expiry.startup_reconcile", startup);
-        if app.maintain_approval_cards(OffsetDateTime::now_utc()).await.is_err() {
+        if app
+            .maintain_approval_cards(OffsetDateTime::now_utc())
+            .await
+            .is_err()
+        {
             tracing::warn!(reason_code = "approval.card.maintenance_failed");
         }
         if let Some(files) = &workspace {
             files.reconcile_team_governance(&app).await?;
             if files.reconcile_team_token_usage().await.is_err() {
-                tracing::warn!(reason_code="team.tokens.recovery_pending");
+                tracing::warn!(reason_code = "team.tokens.recovery_pending");
             }
             files.reconcile_session_containers().await?;
         }
@@ -60,6 +64,9 @@ impl ApprovalExpirySupervisor {
                             }
                             if files.reconcile_team_governance(&app).await.is_err() {
                                 tracing::warn!(reason_code="team.governance.stop_retry_failed");
+                            }
+                            if files.retry_session_container_recovery().await.is_err() {
+                                tracing::warn!(reason_code="session.workspace.recovery_retry_failed");
                             }
                             if files.maintain_session_containers(OffsetDateTime::now_utc().unix_timestamp()).await.is_err() {
                                 tracing::warn!(reason_code="session.workspace.maintenance_failed");

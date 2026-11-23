@@ -530,3 +530,29 @@ async fn cleanup_live_container(
     let _ = (service, actor, session);
     Ok(())
 }
+
+#[tokio::test]
+async fn team_health_keeps_liveness_separate_from_data_readiness() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let url = format!("sqlite://{}", temp.path().join("state.db").display()).replace('\\', "/");
+    let store = Arc::new(SqliteRuntimeStateStore::connect(&url).await?);
+    let auth = Arc::new(TeamAuthService::new(store.clone(), store, None).await?);
+    let app = zen_agent_service::team_auth::router(zen_agent_service::team_auth::TeamIngress::new(
+        auth,
+        "https://zen.example",
+        None,
+    )?);
+    assert_eq!(
+        request(&app, "GET", "/health/live", None, vec![])
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let ready = request(&app, "GET", "/health/ready", None, vec![]).await;
+    assert_eq!(ready.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = to_bytes(ready.into_body(), 4096).await?;
+    let body: serde_json::Value = serde_json::from_slice(&body)?;
+    assert_eq!(body["ready"], false);
+    assert_eq!(body["data_ready"], false);
+    Ok(())
+}

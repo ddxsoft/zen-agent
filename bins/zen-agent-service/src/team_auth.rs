@@ -60,11 +60,19 @@ const COOKIE: &str = "__Host-zen-login";
 #[derive(Clone)]
 pub(crate) struct TeamTokenHash(pub(crate) String);
 impl TeamTokenHash {
-    pub(crate) async fn require_current(&self, store: &SqliteRuntimeStateStore,
-        actor: &zen_agent_domain::ActorContext) -> Result<()> {
+    pub(crate) async fn require_current(
+        &self,
+        store: &SqliteRuntimeStateStore,
+        actor: &zen_agent_domain::ActorContext,
+    ) -> Result<()> {
         use zen_agent_ports::TeamLoginStorePort;
-        ensure!(store.token_user(&self.0, time::OffsetDateTime::now_utc().unix_timestamp()).await?
-            == Some(actor.user_id()), "team.auth.token_revoked");
+        ensure!(
+            store
+                .token_user(&self.0, time::OffsetDateTime::now_utc().unix_timestamp())
+                .await?
+                == Some(actor.user_id()),
+            "team.auth.token_revoked"
+        );
         Ok(())
     }
 }
@@ -75,6 +83,7 @@ pub struct TeamIngress {
     pub(crate) team_audit: Option<Arc<SqliteRuntimeStateStore>>,
     auth: Option<Arc<TeamAuthService>>,
     data_ready: bool,
+    execution_probe: Arc<tokio::sync::Mutex<Option<(std::time::Instant, bool)>>>,
     verification_uri: String,
     authority: String,
     origin: String,
@@ -114,6 +123,7 @@ impl TeamIngress {
             team_audit: None,
             auth: Some(auth),
             data_ready: false,
+            execution_probe: Default::default(),
             verification_uri: format!("{origin}/auth/device"),
             authority,
             origin,
@@ -190,15 +200,23 @@ impl TeamIngress {
             feishu.validate()?;
             if let Some(login) = &feishu.login {
                 let url = url::Url::parse(&login.redirect_uri)?;
-                ensure!(url.path() == "/auth/feishu/callback", "feishu.login.redirect_uri must end in /auth/feishu/callback");
+                ensure!(
+                    url.path() == "/auth/feishu/callback",
+                    "feishu.login.redirect_uri must end in /auth/feishu/callback"
+                );
                 origin = url.origin().ascii_serialization();
                 let secret = crate::config::resolve_feishu_secret(&feishu.app_secret_ref)?;
-                provider = Some(Arc::new(FeishuIdentityProvider::new(&feishu.app_id,&feishu.tenant_key,&secret,&login.redirect_uri)?));
+                provider = Some(Arc::new(FeishuIdentityProvider::new(
+                    &feishu.app_id,
+                    &feishu.tenant_key,
+                    &secret,
+                    &login.redirect_uri,
+                )?));
             }
         }
-        let auth=Arc::new(TeamAuthService::new(store.clone(),store.clone(),provider).await?);
-        let mut ingress=Self::new(auth,&origin,bridge_ref)?;
-        ingress.team_audit=Some(store);
+        let auth = Arc::new(TeamAuthService::new(store.clone(), store.clone(), provider).await?);
+        let mut ingress = Self::new(auth, &origin, bridge_ref)?;
+        ingress.team_audit = Some(store);
         Ok(ingress)
     }
     pub async fn from_config(
@@ -211,6 +229,7 @@ impl TeamIngress {
                 team_audit: None,
                 auth: None,
                 data_ready: false,
+                execution_probe: Default::default(),
                 verification_uri: String::new(),
                 authority: String::new(),
                 origin: String::new(),
@@ -232,8 +251,8 @@ impl TeamIngress {
                 .as_ref()
                 .map(|a| a.channel_bridge_secret_ref.clone())
                 .filter(|s| !s.is_empty()),
-        ).await?;
-        ingress.data_ready = true;
+        )
+        .await?;
         ingress = ingress.with_workspace_file_limits(
             store.clone(),
             config.workspace_root.clone(),
@@ -265,15 +284,13 @@ impl TeamIngress {
             )?;
             ingress = ingress.with_session_containers(Arc::new(containers))?;
             let origins = crate::repository::origins_from_env()?;
-            let transfer =
-                zen_agent_adapters::repository_transfer::DockerRepositoryTransfers::new(
-                    docker,
-                    policy,
-                    Arc::new(zen_agent_adapters::ProcessDockerCliTransport),
-                    zen_agent_adapters::RepositoryRemotePolicy::new(origins.clone())?,
-                    std::env::var_os("ZEN_AGENT_REPOSITORY_CA_FILE")
-                        .map(std::path::PathBuf::from),
-                )?;
+            let transfer = zen_agent_adapters::repository_transfer::DockerRepositoryTransfers::new(
+                docker,
+                policy,
+                Arc::new(zen_agent_adapters::ProcessDockerCliTransport),
+                zen_agent_adapters::RepositoryRemotePolicy::new(origins.clone())?,
+                std::env::var_os("ZEN_AGENT_REPOSITORY_CA_FILE").map(std::path::PathBuf::from),
+            )?;
             let repositories = Arc::new(
                 zen_agent_app::repository::RepositoryService::new(
                     store.clone(),
@@ -324,8 +341,28 @@ impl TeamIngress {
                 ingress.resources = Some((store, access));
             }
         }
+        ingress.data_ready = true;
         Ok(ingress)
     }
+    async fn execution_available(&self) -> bool {
+        let Some(workspaces) = self.workspace_files.as_ref().filter(|_| self.data_ready) else {
+            return false;
+        };
+        let refresh_interval = std::time::Duration::from_secs(5);
+        let mut cached = self.execution_probe.lock().await;
+        if let Some((checked_at, available)) = *cached {
+            if checked_at.elapsed() < refresh_interval {
+                return available;
+            }
+        }
+        let available =
+            tokio::time::timeout(refresh_interval, workspaces.check_execution_backend())
+                .await
+                .is_ok_and(|result| result.is_ok());
+        *cached = Some((std::time::Instant::now(), available));
+        available
+    }
+
     pub fn with_grpc_authority(mut self, authority: String) -> Self {
         self.grpc_authority = authority;
         self
@@ -559,7 +596,21 @@ pub fn router(ingress: TeamIngress) -> Router {
         .route(
             "/health/ready",
             get(|State(ingress): State<TeamIngress>| async move {
-                Json(json!({"ready":true,"data_ready":ingress.data_ready}))
+                let ready = ingress.data_ready;
+                (
+                    health_status(ready),
+                    Json(json!({"ready":ready,"data_ready":ready})),
+                )
+            }),
+        )
+        .route(
+            "/health/execution",
+            get(|State(ingress): State<TeamIngress>| async move {
+                let available = ingress.execution_available().await;
+                (
+                    health_status(available),
+                    Json(json!({"execution_available":available})),
+                )
             }),
         )
         .fallback(|| async { failure(StatusCode::FORBIDDEN, "team.migration_required") })
@@ -569,6 +620,13 @@ pub fn router(ingress: TeamIngress) -> Router {
             http_authorize,
         ))
         .with_state(ingress)
+}
+fn health_status(ready: bool) -> StatusCode {
+    if ready {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    }
 }
 async fn http_authorize(
     State(ingress): State<TeamIngress>,
@@ -593,7 +651,11 @@ async fn http_authorize(
                 "/auth/device/start" | "/auth/device/poll" | "/auth/device"
             ) | (
                 "GET",
-                "/auth/device" | "/auth/feishu/callback" | "/health/live" | "/health/ready"
+                "/auth/device"
+                    | "/auth/feishu/callback"
+                    | "/health/live"
+                    | "/health/ready"
+                    | "/health/execution"
             )
         );
         if request.method() == http::Method::POST
@@ -610,7 +672,8 @@ async fn http_authorize(
         } else if let (Some(auth), Some(token)) = (&ingress.auth, bearer(request.headers())) {
             match auth.authenticate(token, ExecutionOrigin::RemoteHttp).await {
                 Ok(actor) => {
-                    let token_hash = TeamTokenHash(zen_agent_app::team_auth::credential_hash(token));
+                    let token_hash =
+                        TeamTokenHash(zen_agent_app::team_auth::credential_hash(token));
                     request.extensions_mut().insert(token_hash);
                     request.extensions_mut().insert(actor);
                     next.run(request).await
@@ -763,7 +826,9 @@ async fn callback(
     }
 }
 async fn me(axum::Extension(actor): axum::Extension<ActorContext>) -> Json<Value> {
-    Json(json!({"user_id":actor.user_id().0.to_string(),"display_name":actor.display_name(),"org_role":actor.org_role().as_str()}))
+    Json(
+        json!({"user_id":actor.user_id().0.to_string(),"display_name":actor.display_name(),"org_role":actor.org_role().as_str()}),
+    )
 }
 async fn revoke(State(s): State<TeamIngress>, headers: HeaderMap) -> Response {
     match (s.auth, bearer(&headers)) {

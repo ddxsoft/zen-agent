@@ -103,6 +103,13 @@ async fn govern(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     if let Err(error) = store.apply_team_governance(&actor, &change).await {
+        if error.to_string() == "team.governance.last_enabled_admin" {
+            return (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({"error":"team.governance.last_enabled_admin"})),
+            )
+                .into_response();
+        }
         let code = match error.to_string().as_str() {
             "team.governance.forbidden" => StatusCode::FORBIDDEN,
             "team.governance.not_found" => StatusCode::NOT_FOUND,

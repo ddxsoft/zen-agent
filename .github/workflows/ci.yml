@@ -81,7 +81,10 @@ jobs:
             cargo fetch --locked
 
       - name: Check workspace libraries and binaries
-        run: cargo check --locked --workspace --lib --bins
+        run: cargo check --locked --workspace --lib --bins --message-format=json-render-diagnostics > "$RUNNER_TEMP/cargo-check.jsonl"
+
+      - name: Check Docker context contains production compiler inputs
+        run: python3 packaging/service/check-build-context.py "$RUNNER_TEMP/cargo-check.jsonl"
 
       - name: Lint workspace libraries and binaries
         run: cargo clippy --locked --workspace --lib --bins --no-deps

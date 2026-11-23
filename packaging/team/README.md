@@ -77,3 +77,39 @@ cargo test --locked --offline -j1 -p zen-agent-service --target-dir "$M1_TARGET"
 ```
 
 这些核心用例使用合成来源和供应商HTTP脚本，不证明真实Feishu或邮件已接通。随后仍须按本目录既有Team配方准备可信镜像、Docker所有权、profile及真实渠道配置，补试点验收。强杀只用于崩溃测试或超时清理，不能登记为优雅停止通过。
+
+## Team Release 安装与现场签收
+
+从同一个 Release 获取与 Linux 节点架构对应的二进制，并核对发布方提供的 SHA-256。制作 Release 时，从对应版本标签运行 `cargo build --locked --release -p zen-agent-service -p zen-agent-channeld`，记录二进制摘要。主机管理员将 `zen-agent-service` 和可选的 `zen-agent-channeld` 以 `0755` 权限安装到 `/usr/local/bin`。
+
+```bash
+# 复用现有 GID 65532 对应的组名。
+getent group 65532 >/dev/null || groupadd --gid 65532 zen-workspace
+id zen-agent >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/zen-agent --shell /usr/sbin/nologin zen-agent
+usermod -aG "$(getent group 65532 | cut -d: -f1),docker" zen-agent
+```
+
+给 `/var/lib/zen-agent/workspaces` 配置固定容量的专用块存储和文件系统，在 `/etc/fstab` 按 UUID 持久挂载。工作区、上传和交付文件都计入该卷。SQLite 运行库、访问库、配置和启用的渠道检查点放在独立数据卷。两卷须有独立容量保障。已有数据须在停服后迁入已挂载的卷，再核对所有权和读写权限。生产节点上的格式化、扩缩容和数据迁移由主机管理员执行。
+
+挂载后初始化目录，再将 profile 和工作区根的所有权授予 `zen-agent`。环境文件用原有模板补齐并设置为 `0600`。以同一账号和同一套环境运行部署预检，确认 `workspace_volume`、`workspace_gid`、`docker_daemon` 和 `docker_image` 全部通过。固定端口和目录使用 [Team systemd unit](zen-agent-team.service)。自定义路径时同步调整 unit 的挂载依赖、断言、工作目录、环境文件和启动参数。
+
+```bash
+mountpoint /var/lib/zen-agent/workspaces
+chown -R zen-agent:zen-agent /var/lib/zen-agent/team
+chown zen-agent:zen-agent /var/lib/zen-agent/workspaces
+install -m 0644 packaging/team/zen-agent-team.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now zen-agent-team.service
+curl -fsS -H "Host: zen.internal.example" http://127.0.0.1:8089/health/ready
+systemctl stop zen-agent-team.service
+journalctl -u zen-agent-team.service -n 40
+systemctl start zen-agent-team.service
+```
+
+可选渠道服务使用独立的系统账号和主组 `zen-agent-channel`。在 `/etc/zen-agent/channeld.json` 配置 listener、bridge 和可选 checkpoint，checkpoint 目录使用 `/var/lib/zen-agent-channeld`。把所需密钥放在管理员持有的 `/etc/zen-agent/channeld.env`，权限 `0600`。配置文件须对渠道账号可读。安装 [channeld systemd unit](zen-agent-channeld.service) 后，执行 `systemctl daemon-reload` 和 `systemctl enable --now zen-agent-channeld.service`，再检查实际监听端点和日志。
+
+签收时记录提交、Release 校验和、固定镜像摘要、两个卷的容量和预检 JSON。用两名真实成员和一名审批人经 TLS 反代完成飞书登录、上传、任务提交、审批、Docker 内执行和下载。让另一成员访问相同私有 workspace 和产物，验证被拒。停机和节点重启后复测健康端点与持久数据，执行下面的磁盘验证以及维护手册中的撤权和恢复演练。
+
+在隔离的试点验收卷上，从受控的已批准任务持续写入普通文件，达到卷容量后记录写入失败及标准错误中的 `No space left on device`。核对数据卷仍有空间，另一成员仍可登录、读取已有内容和处理待审批项。删除验收任务创建的文件，重新运行正常的小写入并记录结果。用 `df -h` 和 `df -i` 区分块与 inode 耗尽。应用文件计量仍提供各用户的业务配额，文件系统容量在命令写入期间即时生效。
+
+运行期间用 `/health/live` 检查进程，用 `/health/ready` 检查数据就绪，用 `/health/execution` 检查执行后端。数据或执行探针不可用时各自返回 HTTP 503；执行探针结果缓存 5 秒。Docker 停止时仍可观察数据探针和登录、读取、审批。单个 Session 对账失败时，服务日志记录 Session ID 和原因代码，SQLite 的 `session_containers.recovery_error` 保留原因。修好路径或 Docker 后等待维护循环复查，确认旧容器状态后再允许新的命令。已有待核对执行保留原状态。账号恢复、备份、升级和回退见 [Team 维护手册](maintenance.md)。

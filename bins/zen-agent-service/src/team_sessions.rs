@@ -11,7 +11,9 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use zen_agent_app::team_resources::TeamResourceService;
-use zen_agent_app::{project_transcript, RespondApprovalOptions, SubmitPromptInput, TrustedIngressContext};
+use zen_agent_app::{
+    project_transcript, RespondApprovalOptions, SubmitPromptInput, TrustedIngressContext,
+};
 use zen_agent_domain::{
     ActorContext, ApprovalScope, ApprovalTtlPolicy, ApproverRoute, ScopedApprovalRequestId,
     ScopedApprovalRequestRecord, SessionId, SessionLifecycleState, SessionRecord, TaskRecord,
@@ -281,17 +283,18 @@ fn error_response(error: anyhow::Error) -> Response {
         | "approval.correlation.partial" => StatusCode::BAD_REQUEST,
         _ => StatusCode::SERVICE_UNAVAILABLE,
     };
-    let body_code = if status == StatusCode::SERVICE_UNAVAILABLE {
-        "session.unavailable"
-    } else {
-        match code.as_str() {
-            "session not found" => "session.not_found",
-            "session interrupted" => "session.interrupted",
-            "approval request not found" => "approval.not_found",
-            "approval request already resolved" => "approval.request.conflict",
-            _ => &code,
-        }
-    };
+    let body_code =
+        if status == StatusCode::SERVICE_UNAVAILABLE && code != "session.recovery_required" {
+            "session.unavailable"
+        } else {
+            match code.as_str() {
+                "session not found" => "session.not_found",
+                "session interrupted" => "session.interrupted",
+                "approval request not found" => "approval.not_found",
+                "approval request already resolved" => "approval.request.conflict",
+                _ => &code,
+            }
+        };
     (status, Json(serde_json::json!({ "error": body_code }))).into_response()
 }
 

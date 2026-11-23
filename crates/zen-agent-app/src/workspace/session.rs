@@ -1,4 +1,5 @@
 use super::*;
+use anyhow::Context;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -6,7 +7,8 @@ use std::{
 };
 use zen_agent_domain::{SessionInput, SessionInputSnapshot};
 use zen_agent_ports::{
-    SessionContainerIdentity, SessionContainerSpec,
+    SessionContainerIdentity, SessionContainerObservation, SessionContainerPort,
+    SessionContainerSpec,
 };
 
 type SessionLocks = Mutex<BTreeMap<(PathBuf, uuid::Uuid), Weak<tokio::sync::Mutex<()>>>>;
@@ -87,6 +89,23 @@ impl WorkspaceService {
         actor: &ActorContext,
         session: &SessionId,
     ) -> Result<SessionContainerSpec> {
+        let record = self.authorized_container_record(actor, session).await?;
+        ensure!(
+            self.store
+                .session_workspaces
+                .session_recovery_error(&actor.user_id(), session)
+                .await?
+                .is_none(),
+            "session.recovery_required"
+        );
+        self.container_spec(&record)
+    }
+
+    async fn authorized_container_record(
+        &self,
+        actor: &ActorContext,
+        session: &SessionId,
+    ) -> Result<SessionRecord> {
         self.check_actor(actor).await?;
         let record = self
             .store
@@ -96,7 +115,7 @@ impl WorkspaceService {
             .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
         self.check_file_workspace(actor, &WorkspaceId(record.workspace_id.clone()))
             .await?;
-        self.container_spec(&record)
+        Ok(record)
     }
 
     pub(super) fn container_spec(&self, record: &SessionRecord) -> Result<SessionContainerSpec> {
@@ -413,7 +432,8 @@ impl WorkspaceService {
             Box::pin(async {
                 let lock = session_lock(&self.data_root, session)?;
                 let _guard = lock.lock().await;
-                let spec = self.authorized_container_spec(actor, session).await?;
+                let record = self.authorized_container_record(actor, session).await?;
+                let spec = self.container_spec(&record)?;
                 let container = self
                     .session_containers
                     .as_ref()
@@ -462,7 +482,11 @@ impl WorkspaceService {
             .ok_or_else(|| anyhow::anyhow!("session.container_not_configured"))?;
         let mut after = String::new();
         loop {
-            let page = self.store.session_workspaces.session_workspace_maintenance(&after).await?;
+            let page = self
+                .store
+                .session_workspaces
+                .session_workspace_maintenance(&after)
+                .await?;
             let count = page.len();
             for item in page {
                 after = item.session_id.0.to_string();
@@ -481,7 +505,14 @@ impl WorkspaceService {
                 else {
                     continue;
                 };
-                if now.saturating_sub(state.last_activity) < 30 * 60 {
+                if now.saturating_sub(state.last_activity) < 30 * 60
+                    || self
+                        .store
+                        .session_workspaces
+                        .session_recovery_error(&item.owner_id, &item.session_id)
+                        .await?
+                        .is_some()
+                {
                     continue;
                 }
                 let Some(session) = self
@@ -582,98 +613,176 @@ impl WorkspaceService {
             self.store.audit.as_ref(),
             event,
             Box::pin(async {
-                self.reconcile_repository_candidates().await?;
+                if let Err(error) = self.reconcile_repository_candidates().await {
+                    if error.to_string() != "repository.recovery_pending" {
+                        return Err(error);
+                    }
+                    tracing::warn!(reason_code = "repository.recovery_pending");
+                }
                 if let Some(repositories) = &self.repositories {
-                    repositories
+                    if let Err(error) = repositories
                         .reconcile_preparations(&self.data_root.join("repository-jobs"))
-                        .await?;
-                }
-                let container = self
-                    .session_containers
-                    .as_ref()
-                    .ok_or_else(|| anyhow::anyhow!("session.container_not_configured"))?;
-                let mut after = String::new();
-                loop {
-                    let page = self.store.session_workspaces.session_workspace_maintenance(&after).await?;
-                    let count = page.len();
-                    for item in page {
-                        after = item.session_id.0.to_string();
-                        let Some(session) = self
-                            .store
-                            .sessions
-                            .get_session_for_owner(&item.owner_id, &item.session_id)
-                            .await?
-                        else {
-                            continue;
-                        };
-                        let spec = self.container_spec(&session)?;
-                        if !self.measure_session_storage(&spec).await? {
-                            self.stop_failed_storage_session(&spec).await?;
-                            continue;
+                        .await
+                    {
+                        if error.to_string() != "repository.prepare_recovery_pending" {
+                            return Err(error);
                         }
-                        match container.reconcile(&spec).await {
-                            Ok(zen_agent_ports::SessionContainerObservation::Running) => {
-                                if self
-                                    .store
-                                    .session_workspaces
-                                    .reserve_session_container(&item.owner_id, &item.session_id)
-                                    .await
-                                    .is_err()
-                                {
-                                    container.stop(&spec).await?;
-                                    self.store
-                                        .session_workspaces
-                                        .set_session_container_state(
-                                            &item.owner_id,
-                                            &item.session_id,
-                                            "Failed",
-                                            true,
-                                        )
-                                        .await?;
-                                }
-                            }
-                            Ok(_) => {
-                                let state = self
-                                    .store
-                                    .session_workspaces
-                                    .session_workspace(&item.owner_id, &item.session_id)
-                                    .await?
-                                    .ok_or_else(|| anyhow::anyhow!("session.not_prepared"))?;
-                                self.store
-                                    .session_workspaces
-                                    .set_session_container_state(
-                                        &item.owner_id,
-                                        &item.session_id,
-                                        &state.state,
-                                        true,
-                                    )
-                                    .await?;
-                            }
-                            Err(_) => {
-                                self.store
-                                    .session_workspaces
-                                    .set_session_container_state(
-                                        &item.owner_id,
-                                        &item.session_id,
-                                        "Failed",
-                                        false,
-                                    )
-                                    .await?;
-                                self.store
-                                    .session_workspaces
-                                    .set_session_needs_attention(&item.owner_id, &item.session_id)
-                                    .await?;
-                            }
-                        }
-                    }
-                    if count < 100 {
-                        break;
+                        tracing::warn!(reason_code = "repository.prepare_recovery_pending");
                     }
                 }
-                Ok(())
+                self.reconcile_session_container_pages(false).await
             }),
         )
         .await
+    }
+
+    pub async fn check_execution_backend(&self) -> Result<()> {
+        self.session_containers
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("session.container_not_configured"))?
+            .check_available()
+            .await
+    }
+
+    pub async fn retry_session_container_recovery(&self) -> Result<()> {
+        self.reconcile_session_container_pages(true).await
+    }
+
+    async fn reconcile_session_container_pages(&self, pending_only: bool) -> Result<()> {
+        let container = self
+            .session_containers
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("session.container_not_configured"))?;
+        let workspaces = &self.store.session_workspaces;
+        let mut after = String::new();
+        let mut backend_ready = None;
+        loop {
+            let page = if pending_only {
+                workspaces.sessions_pending_recovery(&after).await?
+            } else {
+                workspaces.session_workspace_maintenance(&after).await?
+            };
+            if page.is_empty() {
+                return Ok(());
+            }
+            let available = match backend_ready {
+                Some(available) => available,
+                None => {
+                    let available = container.check_available().await.is_ok();
+                    backend_ready = Some(available);
+                    available
+                }
+            };
+            if pending_only && !available {
+                return Ok(());
+            }
+            let count = page.len();
+            for item in page {
+                let owner = &item.owner_id;
+                let session = &item.session_id;
+                after = session.0.to_string();
+                let lock = session_lock(&self.data_root, session)?;
+                let _guard = if pending_only {
+                    let Ok(guard) = lock.try_lock() else { continue };
+                    guard
+                } else {
+                    lock.lock().await
+                };
+                let result = if available {
+                    self.reconcile_session_container(container, owner, session)
+                        .await
+                } else {
+                    Err(anyhow::anyhow!("session.recovery_backend_unavailable"))
+                };
+                if let Err(error) = result {
+                    // Error contexts below are fixed codes. A backend or IO error may
+                    // contain a host path, so keep its detail out of logs and SQLite.
+                    let reason = error.to_string();
+                    if workspaces
+                        .set_session_recovery_error(owner, session, Some(&reason))
+                        .await?
+                    {
+                        tracing::warn!(session_id=%session.0, reason_code=%reason, "Session recovery blocked");
+                    }
+                }
+            }
+            if count < 100 {
+                return Ok(());
+            }
+        }
+    }
+
+    async fn reconcile_session_container(
+        &self,
+        container: &dyn SessionContainerPort,
+        owner: &zen_agent_domain::UserId,
+        session: &SessionId,
+    ) -> Result<()> {
+        let Some(record) = self
+            .store
+            .sessions
+            .get_session_for_owner(owner, session)
+            .await
+            .context("session.recovery_record_unreadable")?
+        else {
+            // Governance has its own durable stop queue.
+            return Ok(());
+        };
+        let workspaces = &self.store.session_workspaces;
+        let state = workspaces
+            .session_workspace(owner, session)
+            .await
+            .context("session.recovery_state_unreadable")?
+            .ok_or_else(|| anyhow::anyhow!("session.recovery_state_missing"))?;
+        let spec = self
+            .container_spec(&record)
+            .context("session.recovery_path_invalid")?;
+        let observation = container
+            .reconcile(&spec)
+            .await
+            .context("session.recovery_observation_failed")?;
+        if !self
+            .measure_session_storage(&spec)
+            .await
+            .context("session.recovery_meter_failed")?
+        {
+            container
+                .stop(&spec)
+                .await
+                .context("session.recovery_stop_failed")?;
+            workspaces
+                .set_session_container_state(owner, session, "Failed", true)
+                .await
+                .context("session.recovery_state_write_failed")?;
+            anyhow::bail!("session.recovery_storage_not_admitted");
+        }
+        if observation == SessionContainerObservation::Running {
+            if state.state != "Ready"
+                || workspaces
+                    .reserve_session_container(owner, session)
+                    .await
+                    .is_err()
+            {
+                container
+                    .stop(&spec)
+                    .await
+                    .context("session.recovery_stop_failed")?;
+                workspaces
+                    .set_session_container_state(owner, session, "Failed", true)
+                    .await
+                    .context("session.recovery_state_write_failed")?;
+            }
+        } else {
+            workspaces
+                .set_session_container_state(owner, session, &state.state, true)
+                .await
+                .context("session.recovery_state_write_failed")?;
+        }
+        workspaces
+            .set_session_recovery_error(owner, session, None)
+            .await
+            .context("session.recovery_state_write_failed")?;
+        Ok(())
     }
 }
 

@@ -38,6 +38,12 @@ class VerifyLiveTests(unittest.TestCase):
         uname = bin_dir / "uname"
         uname.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "${TEST_OS:-Linux}"\n', encoding="utf-8")
         uname.chmod(0o755)
+        identity = bin_dir / "id"
+        identity.write_text(
+            '#!/usr/bin/env bash\nprintf "%s\\n" "${TEST_GROUPS:-1000 65532}"\n',
+            encoding="utf-8",
+        )
+        identity.chmod(0o755)
         cargo = bin_dir / "cargo"
         cargo.write_text(
             "#!/usr/bin/env bash\n"
@@ -102,6 +108,13 @@ class VerifyLiveTests(unittest.TestCase):
         result = self.run_script()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("ZEN_AGENT_SESSION_LIVE_PROFILE", result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_missing_container_gid_stops_before_cargo(self):
+        self.env["TEST_GROUPS"] = "1000 165532"
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("GID 65532", result.stderr)
         self.assertEqual(self.calls(), [])
 
     def test_unreadable_fixture_stops_before_cargo(self):

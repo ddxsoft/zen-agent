@@ -129,6 +129,8 @@ HTTP 对应 `PATCH /api/v1/team/users/:user_id`（仅 `{ "enabled": false|true }
 
 停用/移除后先拒绝新执行及旧授权消费，再尽力停止精确运行对象。Docker 不可达时保留待停止标记、槽位、未知字节和 needs_attention，维护循环重试；不要手动清除标记或删工作区来腾额度。重新启用用户/加入项目不会恢复旧批准、grant 或候选，也不会跳过待停止确认。停止曾失败的旧 Session 仍保留内容保护；需要重新准入时可新建 Session，旧文件按原受控保存/核对流程处理。
 
+停用账号在同一事务中撤销该用户所有设备 token，并作废已确认但未兑换的设备登录。重新启用须重新登录。治理事务拒绝停用最后一名启用的管理员，HTTP 返回 `409 team.governance.last_enabled_admin`。主机账号恢复和整机操作见 [Team 维护手册](../../../packaging/team/maintenance.md)。
+
 单设备注销仅撤销该设备 token；已打开下载/事件流在下批发送前复核，同用户另一有效设备仍可访问。已经交付的字节和已发生的远端写入不能收回。真实容器停止、仓库只读对账与恢复验收仍单独记录，M2 验证继续后置。
 
 启动只对账持久记录：先隔离旧权威及补记未知审计，再结算原 attempt 已有证据，随后执行现有任务/容器恢复。仓库准备、候选恢复/过期和容器维护使用固定 100 条稳定 ID 分页；跳过保护记录仍推进当前扫描，不会反复读同一页。仓库单条元数据/审计失败保留原状态并继续后续记录，最后返回固定 `repository.prepare_recovery_pending` / `repository.recovery_pending` / `repository.expiry_pending`；不要通过清空账本或重复 push 消除该状态。卡片继续按原请求/消息记录维护，消费后不确定工具仅收敛为失败或待核对，不自动重放。
@@ -173,8 +175,21 @@ SELECT lower(hex(randomblob(16))),r.request_id,
 UPDATE scoped_approval_requests_v1 SET lifecycle_state='STALE',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE lifecycle_state IN ('PENDING','APPROVED');
 UPDATE sessions SET governance_stop_required=1,governance_stop_attempted_at=0
  WHERE owner_id!='00000000-0000-0000-0000-000000000000';
-UPDATE tasks SET lifecycle_state='CANCELED',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE lifecycle_state NOT IN ('SUCCEEDED','COMPLETED','FAILED','CANCELED');
-UPDATE background_jobs SET lifecycle_state='CANCELED',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE lifecycle_state NOT IN ('SUCCEEDED','COMPLETED','FAILED','CANCELED');
+UPDATE background_jobs SET execution_state='RECOVERY_REQUIRED',next_attempt_at=NULL,
+  claimed_by=NULL,lease_expires_at=NULL,last_heartbeat_at=NULL,execution_timeout_at=NULL,
+  last_error_code='scheduler.execution.outcome_unknown', failure_class='OUTCOME_UNKNOWN',
+  recovery_note=COALESCE(recovery_note,'scheduler.recovery.non_idempotent_outcome_unknown'),
+  updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+ WHERE execution_state IN ('EXECUTING','RECOVERY_REQUIRED')
+    OR (lifecycle_state='RUNNING' AND execution_state NOT IN ('SUCCEEDED','DEAD_LETTERED','CANCELED'));
+UPDATE background_jobs SET lifecycle_state='CANCELED',execution_state='CANCELED',next_attempt_at=NULL,
+  claimed_by=NULL,lease_expires_at=NULL,last_heartbeat_at=NULL,execution_timeout_at=NULL,
+  updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+ WHERE lifecycle_state NOT IN ('SUCCEEDED','COMPLETED','FAILED','CANCELED')
+   AND execution_state NOT IN ('RECOVERY_REQUIRED','SUCCEEDED','DEAD_LETTERED','CANCELED');
+UPDATE tasks SET lifecycle_state='CANCELED',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+ WHERE lifecycle_state NOT IN ('SUCCEEDED','COMPLETED','FAILED','CANCELED')
+   AND NOT EXISTS(SELECT 1 FROM background_jobs j WHERE j.task_id=tasks.task_id AND j.execution_state='RECOVERY_REQUIRED');
 UPDATE repository_publish_candidates SET state=CASE WHEN state='Ready' THEN 'NeedsAttention' ELSE 'Uncertain' END WHERE state IN ('Ready','Preparing','Publishing','InFlight');
 UPDATE session_repository_preparations SET state='Uncertain' WHERE state='Fetching';
 INSERT INTO team_audit_events(event_id,occurred_at,origin,reason_code,execution_status)

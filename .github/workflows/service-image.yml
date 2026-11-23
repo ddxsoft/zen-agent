@@ -1,0 +1,53 @@
+name: Service release image
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  service-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Build locked Service release image
+        env:
+          TAIYI_LLM_READ_TOKEN: ${{ secrets.TAIYI_LLM_READ_TOKEN }}
+        run: |
+          : "${TAIYI_LLM_READ_TOKEN:?Configure the read-only taiyi-llm token}"
+          git_config="$(mktemp)"
+          trap 'rm -f "$git_config"' EXIT
+          auth="$(printf 'x-access-token:%s' "$TAIYI_LLM_READ_TOKEN" | base64 -w 0)"
+          echo "::add-mask::$auth"
+          git config --file "$git_config" http.https://github.com/ddxsoft/taiyi-llm.git.extraHeader "AUTHORIZATION: basic $auth"
+          docker buildx build --file packaging/service/Dockerfile --target runtime \
+            --secret "id=taiyi_git_config,src=$git_config" --load --tag zen-agent-service:release-check .
+
+      - name: Start and stop the packaged Service
+        run: |
+          port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
+          docker run --detach --name zen-service-release-check --network host \
+            --tmpfs /data/zen:uid=10001,gid=10001,mode=0700 \
+            --env "SMOKE_PORT=$port" --entrypoint /bin/bash zen-agent-service:release-check -ec '
+              zen-agent-service init-profile --root-dir /data/zen
+              exec zen-agent-service serve --profile-dir /data/zen/.zen-agent --bind-address "127.0.0.1:$SMOKE_PORT"
+            '
+          trap 'docker logs zen-service-release-check; docker rm -f zen-service-release-check' EXIT
+          for attempt in {1..30}; do
+            if printf '\000\000\000\000\000' | curl --noproxy '*' --silent --fail --include \
+              --http2-prior-knowledge --max-time 2 -H 'content-type: application/grpc' -H 'te: trailers' \
+              --data-binary @- "http://127.0.0.1:$port/zenagent.control.v1.HealthControl/Check" \
+              | grep -aiE 'grpc-status: 0[[:space:]]*$' >/dev/null; then
+              docker stop --time 20 zen-service-release-check
+              test "$(docker inspect --format '{{.State.ExitCode}}' zen-service-release-check)" = 0
+              exit
+            fi
+            sleep 1
+          done
+          exit 1

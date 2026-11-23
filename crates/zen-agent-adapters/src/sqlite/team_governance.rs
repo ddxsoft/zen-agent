@@ -134,7 +134,10 @@ pub(super) async fn apply(
         .bind(actor.user_id().0.to_string()).fetch_one(&mut *tx).await?;
     ensure!(admin, "team.governance.forbidden");
     let (user, project, reason) = match change {
-        TeamGovernanceChange::CreateUser { user_id, display_name } => {
+        TeamGovernanceChange::CreateUser {
+            user_id,
+            display_name,
+        } => {
             super::team_management::valid_name(display_name)?;
             ensure!(!user_id.0.is_nil(), "team.management.invalid_user");
             sqlx::query("INSERT INTO team_users(user_id,display_name,org_role,enabled,created_at,updated_at) VALUES(?,?,'member',1,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
@@ -150,7 +153,8 @@ pub(super) async fn apply(
         }
         TeamGovernanceChange::UserEnabled { user_id, enabled } => {
             let result = sqlx::query("UPDATE team_users SET enabled=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id=?")
-                .bind(enabled).bind(user_id.0.to_string()).execute(&mut *tx).await?;
+                .bind(enabled).bind(user_id.0.to_string()).execute(&mut *tx).await
+                .map_err(super::team_schema::account_update_error)?;
             ensure!(result.rows_affected() == 1, "team.governance.not_found");
             (
                 *user_id,

@@ -13,42 +13,83 @@ use super::SqliteRuntimeStateStore;
 
 #[async_trait]
 impl TeamIdentityStorePort for SqliteRuntimeStateStore {
-    async fn managed_users(&self, actor: &zen_agent_domain::ActorContext, after: Option<&str>, limit: usize)
-        -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamUserSummary>> {
+    async fn managed_users(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamUserSummary>> {
         super::team_management::users(self, actor, after, limit).await
     }
-    async fn managed_projects(&self, actor: &zen_agent_domain::ActorContext, after: Option<&str>, limit: usize)
-        -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamProjectSummary>> {
+    async fn managed_projects(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamProjectSummary>> {
         super::team_management::projects(self, actor, after, limit).await
     }
-    async fn managed_project_members(&self, actor: &zen_agent_domain::ActorContext, project: &ProjectId, after: Option<&str>, limit: usize)
-        -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamMemberSummary>> {
+    async fn managed_project_members(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        project: &ProjectId,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamMemberSummary>> {
         super::team_management::members(self, actor, project, after, limit).await
     }
-    async fn apply_team_governance(&self, actor: &zen_agent_domain::ActorContext,
-        change: &zen_agent_ports::TeamGovernanceChange) -> Result<()> {
+    async fn apply_team_governance(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        change: &zen_agent_ports::TeamGovernanceChange,
+    ) -> Result<()> {
         super::team_governance::apply(self, actor, change).await
     }
-    async fn pending_team_stops(&self, limit: usize) -> Result<Vec<zen_agent_ports::TeamStopRequest>> {
+    async fn pending_team_stops(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<zen_agent_ports::TeamStopRequest>> {
         super::team_governance::pending(self, limit).await
     }
-    async fn finish_team_stop(&self, request: &zen_agent_ports::TeamStopRequest, stopped: bool) -> Result<()> {
+    async fn finish_team_stop(
+        &self,
+        request: &zen_agent_ports::TeamStopRequest,
+        stopped: bool,
+    ) -> Result<()> {
         super::team_governance::finish(self, request, stopped).await
     }
-    async fn user_quotas(&self, actor: &zen_agent_domain::ActorContext, user: &UserId,
-        platform_limit: u64) -> Result<zen_agent_domain::TeamUserQuotas> {
+    async fn user_quotas(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        user: &UserId,
+        platform_limit: u64,
+    ) -> Result<zen_agent_domain::TeamUserQuotas> {
         super::team_quotas::user(self, actor, user, None, platform_limit).await
     }
-    async fn set_user_quotas(&self, actor: &zen_agent_domain::ActorContext, user: &UserId,
-        patch: &zen_agent_domain::TeamUserQuotaPatch, platform_limit: u64) -> Result<zen_agent_domain::TeamUserQuotas> {
+    async fn set_user_quotas(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        user: &UserId,
+        patch: &zen_agent_domain::TeamUserQuotaPatch,
+        platform_limit: u64,
+    ) -> Result<zen_agent_domain::TeamUserQuotas> {
         super::team_quotas::user(self, actor, user, Some(patch), platform_limit).await
     }
-    async fn project_quotas(&self, actor: &zen_agent_domain::ActorContext, project: &ProjectId,
-        platform_limit: u64) -> Result<zen_agent_domain::TeamProjectQuotas> {
+    async fn project_quotas(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        project: &ProjectId,
+        platform_limit: u64,
+    ) -> Result<zen_agent_domain::TeamProjectQuotas> {
         super::team_quotas::project(self, actor, project, None, platform_limit).await
     }
-    async fn set_project_quotas(&self, actor: &zen_agent_domain::ActorContext, project: &ProjectId,
-        patch: &zen_agent_domain::TeamProjectQuotaPatch, platform_limit: u64) -> Result<zen_agent_domain::TeamProjectQuotas> {
+    async fn set_project_quotas(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        project: &ProjectId,
+        patch: &zen_agent_domain::TeamProjectQuotaPatch,
+        platform_limit: u64,
+    ) -> Result<zen_agent_domain::TeamProjectQuotas> {
         super::team_quotas::project(self, actor, project, Some(patch), platform_limit).await
     }
     async fn create_user(&self, user: &TeamUser) -> Result<TeamUser> {
@@ -88,27 +129,43 @@ impl TeamIdentityStorePort for SqliteRuntimeStateStore {
         rows.iter().map(map_user_row).collect()
     }
 
-    async fn list_enabled_project_maintainers(&self, project_id: &ProjectId) -> Result<Vec<TeamUser>> {
+    async fn list_enabled_project_maintainers(
+        &self,
+        project_id: &ProjectId,
+    ) -> Result<Vec<TeamUser>> {
         let rows = sqlx::query(
             "SELECT u.user_id,u.display_name,u.org_role,u.enabled FROM team_users u \
              JOIN team_project_members m ON m.user_id=u.user_id \
              JOIN team_projects p ON p.project_id=m.project_id \
              WHERE p.project_id=? AND p.enabled=1 AND m.project_role='maintainer' AND u.enabled=1 \
              ORDER BY u.user_id",
-        ).bind(project_id.0.to_string()).fetch_all(&self.pool).await?;
+        )
+        .bind(project_id.0.to_string())
+        .fetch_all(&self.pool)
+        .await?;
         rows.iter().map(map_user_row).collect()
     }
 
-    async fn list_provider_identities(&self, user_id: &UserId) -> Result<Vec<zen_agent_ports::TeamProviderIdentity>> {
+    async fn list_provider_identities(
+        &self,
+        user_id: &UserId,
+    ) -> Result<Vec<zen_agent_ports::TeamProviderIdentity>> {
         let rows = sqlx::query(
             "SELECT i.provider,i.external_user_id FROM team_user_identities i \
              JOIN team_users u ON u.user_id=i.user_id \
              WHERE i.user_id=? AND u.enabled=1 ORDER BY i.provider,i.external_user_id",
-        ).bind(user_id.0.to_string()).fetch_all(&self.pool).await?;
-        rows.into_iter().map(|row| Ok(zen_agent_ports::TeamProviderIdentity {
-            provider: row.try_get("provider")?,
-            external_user_id: row.try_get("external_user_id")?,
-        })).collect()
+        )
+        .bind(user_id.0.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(zen_agent_ports::TeamProviderIdentity {
+                    provider: row.try_get("provider")?,
+                    external_user_id: row.try_get("external_user_id")?,
+                })
+            })
+            .collect()
     }
 
     async fn find_user_by_identity(
@@ -154,7 +211,8 @@ impl TeamIdentityStorePort for SqliteRuntimeStateStore {
             .bind(now_rfc3339()?)
             .bind(user_id.0.to_string())
             .execute(&self.pool)
-            .await?;
+            .await
+            .map_err(super::team_schema::account_update_error)?;
         anyhow::ensure!(result.rows_affected() == 1, "team.user.not_found");
         Ok(())
     }
@@ -232,11 +290,20 @@ impl TeamIdentityStorePort for SqliteRuntimeStateStore {
 
 #[async_trait]
 impl WorkspaceStorePort for SqliteRuntimeStateStore {
-    async fn owned_workspace_page(&self, actor: &zen_agent_domain::ActorContext, after: Option<&str>, limit: usize)
-        -> Result<zen_agent_domain::OwnedWorkspacePage> {
+    async fn owned_workspace_page(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<zen_agent_domain::OwnedWorkspacePage> {
         super::team_management::owned_workspaces(self, actor, after, limit).await
     }
-    async fn create_owned_workspace(&self, actor: &zen_agent_domain::ActorContext, name: &str, project: Option<&ProjectId>) -> Result<Workspace> {
+    async fn create_owned_workspace(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        name: &str,
+        project: Option<&ProjectId>,
+    ) -> Result<Workspace> {
         super::team_management::create_workspace(self, actor, name, project).await
     }
     async fn ensure_default_workspace(&self, owner_id: &UserId) -> Result<Workspace> {

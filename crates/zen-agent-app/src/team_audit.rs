@@ -44,6 +44,7 @@ pub(crate) async fn observe<T>(
                 "repository.candidate_changed" => "repository.candidate_changed",
                 "repository.publish_in_flight" => "repository.publish_in_flight",
                 "session.not_prepared" => "session.not_prepared",
+                "session.recovery_required" => "session.recovery_required",
                 "session.container_unavailable" => "session.container_unavailable",
                 "team.user.disabled" => "team.user.disabled",
                 "turn.cancelled" => "turn.cancelled",

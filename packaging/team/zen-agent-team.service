@@ -1,0 +1,21 @@
+[Unit]
+Description=zen-agent Team control plane
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+RequiresMountsFor=/var/lib/zen-agent/team /var/lib/zen-agent/workspaces
+AssertPathIsMountPoint=/var/lib/zen-agent/workspaces
+
+[Service]
+Type=exec
+User=zen-agent
+Group=zen-agent
+WorkingDirectory=/var/lib/zen-agent/team
+EnvironmentFile=/var/lib/zen-agent/team/team.env
+ExecStart=/usr/local/bin/zen-agent-service serve --profile-dir /var/lib/zen-agent/team
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=90s
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

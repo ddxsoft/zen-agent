@@ -1,0 +1,21 @@
+[Unit]
+Description=zen-agent channel ingress
+Wants=network-online.target zen-agent-team.service
+After=network-online.target zen-agent-team.service
+
+[Service]
+Type=exec
+User=zen-agent-channel
+Group=zen-agent-channel
+StateDirectory=zen-agent-channeld
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/zen-agent-channeld
+EnvironmentFile=/etc/zen-agent/channeld.env
+ExecStart=/usr/local/bin/zen-agent-channeld serve --config /etc/zen-agent/channeld.json
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=90s
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

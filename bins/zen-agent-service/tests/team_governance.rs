@@ -185,3 +185,71 @@ async fn static_audit_routes_filter_and_stream_sanitized_exports() -> Result<()>
     pool.close().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn last_enabled_admin_survives_concurrent_disable_requests() -> anyhow::Result<()> {
+    use zen_agent_ports::TeamGovernanceChange;
+
+    let temp = tempfile::tempdir()?;
+    let configured = temp.path().join("state.db");
+    let url = format!("sqlite://{}", configured.display()).replace('\\', "/");
+    let store = SqliteRuntimeStateStore::connect_v0200_fenced(
+        &configured,
+        zen_agent_domain::ApprovalTtlPolicy::new(600, 28800, 86400)?,
+    )
+    .await?;
+    let runtime = zen_agent_adapters::migrate_approval_authority_v0200(&configured)
+        .await?
+        .database_path;
+    let runtime_url = format!("sqlite://{}", runtime.display()).replace('\\', "/");
+    let other_process = SqliteRuntimeStateStore::connect(&runtime_url).await?;
+    let a = TeamUser {
+        user_id: UserId(uuid::Uuid::new_v4()),
+        display_name: "A".into(),
+        org_role: OrgRole::Admin,
+        enabled: true,
+    };
+    let b = TeamUser {
+        user_id: UserId(uuid::Uuid::new_v4()),
+        display_name: "B".into(),
+        ..a.clone()
+    };
+    store.create_user(&a).await?;
+    let actor = ActorContext::from_verified(&a, ExecutionOrigin::RemoteHttp);
+    let disable_a = TeamGovernanceChange::UserEnabled {
+        user_id: a.user_id,
+        enabled: false,
+    };
+    let error = store
+        .apply_team_governance(&actor, &disable_a)
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), "team.governance.last_enabled_admin");
+    store.create_user(&b).await?;
+    let (api, host) = tokio::join!(
+        store.apply_team_governance(&actor, &disable_a),
+        other_process.set_user_enabled(&b.user_id, false),
+    );
+    assert_ne!(api.is_ok(), host.is_ok());
+    let enabled = store
+        .list_users()
+        .await?
+        .into_iter()
+        .filter(|user| {
+            user.enabled
+                && user.org_role == OrgRole::Admin
+                && user.user_id != UserId::local_single_user()
+        })
+        .count();
+    assert_eq!(enabled, 1);
+    let disabled_id = if api.is_ok() { a.user_id } else { b.user_id };
+    zen_agent_service::team_admin::run(
+        &url,
+        zen_agent_service::team_admin::TeamAdminCommand::EnableUser {
+            user_id: disabled_id.0.to_string(),
+        },
+    )
+    .await?;
+    assert!(store.get_user(&disabled_id).await?.unwrap().enabled);
+    Ok(())
+}

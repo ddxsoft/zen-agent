@@ -24,3 +24,5 @@ cargo test --locked -j1 -p zen-agent-service --test v024_frontier_live_qa \
 ```
 
 Record the candidate commit, host and toolchain, command, exit code, and evidence location for each manual run. Report unavailable prerequisites, skipped tests, and zero-test runs as blocked or unverified. The workflow status covers the automated checks above. Release readiness requires the corresponding field evidence.
+
+The Rust CI job also uses the compiler's dependency files to verify that the Docker build context contains every repository file read by the production workspace targets. A scratch-stage Docker build exercises the real ignore rules without pulling base images or rebuilding Rust. The [Service image workflow](../../.github/workflows/service-image.yml) runs only on version tags. It builds the locked Release runtime image, starts it with an isolated temporary profile, and checks graceful shutdown. Its result gates the Service image.

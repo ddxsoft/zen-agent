@@ -8,6 +8,11 @@
 !bins/**
 !crates/
 !crates/**
+!examples/
+examples/*
+!examples/document-delivery/
+examples/document-delivery/*
+!examples/document-delivery/report.schema.json
 !packaging/
 !packaging/service/
 !packaging/service/Dockerfile

@@ -129,14 +129,67 @@ pub async fn apply_team_schema(pool: &SqlitePool) -> Result<()> {
             revoked_at INTEGER
         );
     "#).execute(pool).await?;
+    // SQLite serializes both the host and API account updates. A disable,
+    // its device revocations, and any existing governance/audit triggers
+    // commit or roll back together.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::Executor::execute(
+        &mut *tx,
+        r#"
+        CREATE INDEX IF NOT EXISTS team_api_tokens_by_user ON team_api_tokens(user_id);
+        CREATE INDEX IF NOT EXISTS team_login_requests_by_user ON team_login_requests(user_id);
+        CREATE TRIGGER IF NOT EXISTS team_keep_last_enabled_admin
+        BEFORE UPDATE OF enabled ON team_users
+        WHEN OLD.enabled=1 AND NEW.enabled=0 AND OLD.org_role='admin'
+            AND OLD.user_id!='00000000-0000-0000-0000-000000000000'
+            AND NOT EXISTS (
+                SELECT 1 FROM team_users
+                WHERE enabled=1 AND org_role='admin' AND user_id!=OLD.user_id
+                    AND user_id!='00000000-0000-0000-0000-000000000000'
+            )
+        BEGIN
+            SELECT RAISE(ABORT,'team.governance.last_enabled_admin');
+        END;
+        CREATE TRIGGER IF NOT EXISTS team_revoke_disabled_user_devices
+        AFTER UPDATE OF enabled ON team_users WHEN NEW.enabled=0
+        BEGIN
+            UPDATE team_api_tokens SET revoked_at=unixepoch()
+                WHERE user_id=NEW.user_id AND revoked_at IS NULL;
+            UPDATE team_login_requests SET status='consumed'
+                WHERE user_id=NEW.user_id AND status='confirmed';
+        END;
+        UPDATE team_api_tokens SET revoked_at=unixepoch() WHERE revoked_at IS NULL
+            AND user_id IN (SELECT user_id FROM team_users WHERE enabled=0);
+        UPDATE team_login_requests SET status='consumed' WHERE status='confirmed'
+            AND user_id IN (SELECT user_id FROM team_users WHERE enabled=0);
+    "#,
+    )
+    .await?;
+    tx.commit().await?;
     sqlx::query("CREATE TABLE IF NOT EXISTS team_knowledge_sources(project_id TEXT NOT NULL REFERENCES team_projects(project_id),backend_id TEXT NOT NULL,source_id TEXT NOT NULL,PRIMARY KEY(project_id,backend_id,source_id))").execute(pool).await?;
     sqlx::Executor::execute(pool, include_str!("team_tokens.sql")).await?;
     for column in ["usage_recorded", "usage_recovery_attempted_at"] {
-        super::schema::ensure_column(pool, "team_token_attempts", column,
-            "INTEGER NOT NULL DEFAULT 0").await?;
+        super::schema::ensure_column(
+            pool,
+            "team_token_attempts",
+            column,
+            "INTEGER NOT NULL DEFAULT 0",
+        )
+        .await?;
     }
     sqlx::query("CREATE INDEX IF NOT EXISTS team_token_recovery ON team_token_attempts(state,usage_recovery_attempted_at,attempt_id)")
         .execute(pool).await?;
     super::approval_cards::install(pool).await?;
     Ok(())
+}
+
+pub(super) fn account_update_error(error: sqlx::Error) -> anyhow::Error {
+    if error
+        .as_database_error()
+        .is_some_and(|error| error.message() == "team.governance.last_enabled_admin")
+    {
+        anyhow::anyhow!("team.governance.last_enabled_admin")
+    } else {
+        error.into()
+    }
 }
