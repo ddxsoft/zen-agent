@@ -243,6 +243,7 @@ async fn background_job_ports_smoke() -> Result<()> {
 fn claim_request(now: OffsetDateTime) -> BackgroundJobClaimRequest {
     BackgroundJobClaimRequest {
         holder_id: "worker-a".to_owned(),
+        due_before: now,
         now,
         limit: 4,
         max_attempts: 3,

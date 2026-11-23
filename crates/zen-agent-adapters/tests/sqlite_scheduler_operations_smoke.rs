@@ -386,6 +386,7 @@ async fn scheduled_automation_uses_safe_projection_cancel_and_unknown_outcome_re
         .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
             workspace_id: Some("default".to_owned()),
             holder_id: "scheduled-holder".to_owned(),
+            due_before: now + Duration::seconds(2),
             now: now + Duration::seconds(2),
             limit: 1,
             max_attempts: 3,
@@ -452,6 +453,7 @@ async fn scheduled_automation_uses_safe_projection_cancel_and_unknown_outcome_re
 fn claim_request(holder_id: &str, now: OffsetDateTime) -> BackgroundJobClaimRequest {
     BackgroundJobClaimRequest {
         holder_id: holder_id.to_owned(),
+        due_before: now,
         now,
         limit: 1,
         max_attempts: 3,
@@ -734,6 +736,7 @@ async fn m3_t33_cross_store_interruption_recovery_and_operational_view_drill() -
         .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
             workspace_id: Some("default".to_owned()),
             holder_id: "crashed-auto-worker".to_owned(),
+            due_before: now,
             now,
             limit: 1,
             max_attempts: 3,

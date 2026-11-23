@@ -355,6 +355,7 @@ async fn startup_reconcile_partitions_claimed_and_unclaimed_container_and_filesy
         discoveries: Mutex::new(
             vec![
                 Ok(vec![claimed_id.clone(), unclaimed_id.clone()]),
+                Ok(vec![unclaimed_id.clone()]),
                 Ok(Vec::new()),
             ]
             .into(),
@@ -383,12 +384,31 @@ async fn startup_reconcile_partitions_claimed_and_unclaimed_container_and_filesy
         fail_remove: None,
         fail_verify: None,
     };
-    let request = SandboxStartupReconcileRequest::new(vec![
-        StartupRecoveryEntry::claimed(claim.clone()),
-        StartupRecoveryEntry::intent(unclaimed.execution_id().clone()),
-    ])
+    let page = SandboxStartupReconcileRequest::new(vec![StartupRecoveryEntry::claimed(claim)])
+        .unwrap()
+        .claims_only();
+    let page_result = reconcile_docker_startup(
+        &page,
+        BackendGeneration::new(7).unwrap(),
+        "service-a",
+        &control,
+        &snapshots,
+    )
+    .await
     .unwrap();
+    assert_eq!(page_result.report().disposed_unclaimed_container_count(), 0);
+    assert_eq!(page_result.report().disposed_unclaimed_filesystem_count(), 0);
+    assert_eq!(page_result.report().claim_outcomes()[0].disposition(), StartupClaimDisposition::Terminated);
+    assert_eq!(*control.removed.lock().unwrap(), BTreeSet::from([claimed_id]));
+    assert_eq!(
+        snapshots.discover_owned_execution_roots("service-a", BackendGeneration::new(7).unwrap()).unwrap(),
+        BTreeSet::from([unclaimed.execution_id().clone()])
+    );
 
+    let request = SandboxStartupReconcileRequest::new(vec![StartupRecoveryEntry::intent(
+        unclaimed.execution_id().clone(),
+    )])
+    .unwrap();
     let result = reconcile_docker_startup(
         &request,
         BackendGeneration::new(7).unwrap(),
@@ -399,19 +419,11 @@ async fn startup_reconcile_partitions_claimed_and_unclaimed_container_and_filesy
     .await
     .unwrap();
 
-    assert_eq!(result.report().discovered_container_count(), 2);
-    assert_eq!(result.report().discovered_filesystem_count(), 2);
+    assert_eq!(result.report().discovered_container_count(), 1);
+    assert_eq!(result.report().discovered_filesystem_count(), 1);
     assert_eq!(result.report().disposed_unclaimed_container_count(), 1);
     assert_eq!(result.report().disposed_unclaimed_filesystem_count(), 1);
-    assert_eq!(result.report().claim_outcomes().len(), 1);
-    assert_eq!(
-        result.report().claim_outcomes()[0].disposition(),
-        StartupClaimDisposition::Terminated
-    );
-    assert_eq!(
-        result.claimed_container_ids(),
-        &BTreeSet::from([claimed_id])
-    );
+    assert!(result.report().claim_outcomes().is_empty());
     assert_eq!(
         result.disposed_unclaimed_container_ids(),
         &BTreeSet::from([unclaimed_id])

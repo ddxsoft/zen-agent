@@ -133,6 +133,7 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
         let lease_expires_at = request.now + request.lease_ttl;
         let execution_timeout_at = request.now + request.execution_timeout;
         let now = format_timestamp(request.now)?;
+        let due_before = format_timestamp(request.due_before.min(request.now))?;
         let rows = sqlx::query(
             r#"
             UPDATE background_jobs
@@ -152,7 +153,7 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
                 FROM background_jobs
                 WHERE execution_state IN ('READY', 'RETRY_SCHEDULED')
                   AND attempt_count < max_attempts
-                  AND COALESCE(next_attempt_at, due_at) <= ?2
+                  AND COALESCE(next_attempt_at, due_at) <= ?7
                 ORDER BY COALESCE(next_attempt_at, due_at) ASC, background_job_id ASC
                 LIMIT ?6
             )
@@ -171,6 +172,7 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
         .bind(format_lease_timestamp(execution_timeout_at)?)
         .bind(i64::from(request.max_attempts))
         .bind(i64::try_from(request.limit)?)
+        .bind(due_before)
         .fetch_all(&self.pool)
         .await?;
 

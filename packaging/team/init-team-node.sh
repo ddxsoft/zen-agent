@@ -93,6 +93,7 @@ cat <<EOF
        zen-agent-service team-admin --database-url "\${DB_URL}" create-user --display-name "管理员" --org-role admin
        zen-agent-service team-admin --database-url "\${DB_URL}" link-feishu-identity --user-id <ADMIN_UUID> --app-id <APP_ID> --tenant-key <TENANT_KEY> --open-id <OPEN_ID>
   5. Verify open gate & start team service:
+       zen-agent-service check-team-deployment --profile-dir "${PROFILE_DIR}"
        zen-agent-service check-team-open-gate --database-url "\${DB_URL}"
        zen-agent-service serve --profile-dir "${PROFILE_DIR}"
   6. Open https://${TEAM_DOMAIN}/team/ and verify https://${TEAM_DOMAIN}/health/ready -> {"ready":true,"data_ready":true}

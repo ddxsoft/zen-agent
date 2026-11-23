@@ -39,6 +39,9 @@ pub enum RecurringTriggerOccurrenceReservationOutcome {
 pub struct ScheduledAutomationClaimRequest {
     pub workspace_id: Option<String>,
     pub holder_id: String,
+    /// Latest due time eligible in this tick.
+    pub due_before: OffsetDateTime,
+    /// Time of this claim, used for its lease and execution deadline.
     pub now: OffsetDateTime,
     pub limit: usize,
     pub max_attempts: u32,

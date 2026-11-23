@@ -66,17 +66,24 @@ impl CrashSafeExecutionCoordinator {
             summary.retained = summary.scanned;
             return Err(self.recovery_failure(summary, verified.epoch).await);
         }
-        let pending_output = match self
-            .authority
-            .list_live_output_bindings(limit, OffsetDateTime::now_utc())
-            .await
-        {
-            Ok(bindings) => bindings,
-            Err(_) => return Err(self.recovery_failure(summary, verified.epoch).await),
+        // A full page may omit later durable claims. Defer the unclaimed sweep
+        // until a complete inventory fits, including live output approvals.
+        let mut pending_output = if candidates.len() == limit {
+            Vec::new()
+        } else {
+            match self
+                .authority
+                .list_live_output_bindings(limit, OffsetDateTime::now_utc())
+                .await
+            {
+                Ok(bindings) => bindings,
+                Err(_) => return Err(self.recovery_failure(summary, verified.epoch).await),
+            }
         };
-        if pending_output.len().saturating_add(candidates.len()) > MAX_STARTUP_RECONCILE_ENTRIES {
-            summary.retained = summary.scanned;
-            return Err(self.recovery_failure(summary, verified.epoch).await);
+        let claims_only = candidates.len() == limit
+            || pending_output.len().saturating_add(candidates.len()) > MAX_STARTUP_RECONCILE_ENTRIES;
+        if claims_only {
+            pending_output.clear();
         }
         let process_candidates = candidates
             .iter()
@@ -99,6 +106,11 @@ impl CrashSafeExecutionCoordinator {
                 return Err(self.recovery_failure(summary, verified.epoch).await);
             }
         };
+        let request = if claims_only {
+            request.claims_only()
+        } else {
+            request
+        };
         let expected_claims = claimed_execution_ids(&request);
         let report = match self.runtime.reconcile_startup(request).await {
             Ok(report) => report,
@@ -114,6 +126,9 @@ impl CrashSafeExecutionCoordinator {
             .collect::<BTreeSet<_>>();
         if reported_claims != expected_claims
             || report.claim_outcomes().len() != expected_claims.len()
+            || (claims_only
+                && (report.disposed_unclaimed_container_count() != 0
+                    || report.disposed_unclaimed_filesystem_count() != 0))
         {
             summary.retained = summary.scanned;
             return Err(self.recovery_failure(summary, verified.epoch).await);
@@ -130,6 +145,11 @@ impl CrashSafeExecutionCoordinator {
                     summary.retained = summary.scanned;
                     return Err(self.recovery_failure(summary, verified.epoch).await);
                 }
+            };
+            let output_request = if claims_only {
+                output_request.claims_only()
+            } else {
+                output_request
             };
             let expected_ambiguous = output_candidates
                 .iter()
@@ -151,7 +171,8 @@ impl CrashSafeExecutionCoordinator {
                 Ok(report)
                     if report.inspected() == output_candidates.len() as u64
                         && report.ambiguous() == expected_ambiguous
-                        && report.discarded() == expected_discarded =>
+                        && report.discarded() == expected_discarded
+                        && (!claims_only || report.disposed_unclaimed() == 0) =>
                 {
                     report
                 }
@@ -223,7 +244,7 @@ impl CrashSafeExecutionCoordinator {
             Ok(remaining) => remaining,
             Err(_) => return Err(self.recovery_failure(summary, verified.epoch).await),
         };
-        summary.more_work = !remaining.is_empty();
+        summary.more_work = claims_only || !remaining.is_empty();
         if summary.more_work {
             return Ok(summary);
         }

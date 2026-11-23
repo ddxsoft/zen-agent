@@ -40,7 +40,15 @@ GENERATE_SELF_SIGNED=1 \
 bash packaging/team/init-team-node.sh
 ```
 
-随后按脚本末尾打印的步骤补齐 `service.json` / `team.env`，运行 `team-admin` 注册首个管理员并绑定飞书 `open_id`，确认 `check-team-open-gate` 退出码为 `0` 后启动 `zen-agent-service serve --profile-dir /var/lib/zen-agent/team`。
+按脚本末尾打印的步骤补齐 `service.json` 和 `team.env`。以实际运行服务的 Linux 账号及环境执行部署预检：
+
+```bash
+zen-agent-service check-team-deployment --profile-dir /var/lib/zen-agent/team
+```
+
+命令输出 JSON。全部检查通过时 `ready` 为 `true`，退出码为 `0`。检查涵盖 Team profile、Workspace 写入与 GID `65532`、Docker CLI、socket、daemon 和已部署的固定镜像。Workspace 探测使用临时目录。Docker 检查可初始化私有的 `docker-control-config` 目录，调用范围为版本、引擎信息和本地镜像检查。
+
+运行 `team-admin` 注册首个管理员并绑定飞书 `open_id`，再用 `check-team-open-gate` 验证数据库归属。两个检查均退出 `0` 后，运行 `zen-agent-service serve --profile-dir /var/lib/zen-agent/team`。
 
 Linux 实机验收前请按[验收报告](../../docs/architecture/v0.23/v0.23.1/2026-11-16-zen-agent-v0.23.1-acceptance-report.md)准备独立测试镜像、两个 profile 环境变量和 HTTPS Git fixture，再运行 `bash packaging/team/verify-live.sh`。`team_auth` 始终使用模拟 Docker 身份，只提供授权与失败关闭验证。
 

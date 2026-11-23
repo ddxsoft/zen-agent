@@ -23,6 +23,11 @@ enum Command {
         #[arg(long)]
         database_url: String,
     },
+    /// Check Linux Team host prerequisites without serving requests.
+    CheckTeamDeployment {
+        #[arg(long)]
+        profile_dir: PathBuf,
+    },
     Serve {
         #[arg(long)]
         bind_address: Option<SocketAddr>,
@@ -201,6 +206,12 @@ async fn service_main() -> Result<()> {
                 }))?
             );
             report.require_ready()
+        }
+        Command::CheckTeamDeployment { profile_dir } => {
+            let report = Box::pin(zen_agent_service::team_deployment::check(profile_dir)).await;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            anyhow::ensure!(report.ready(), "Team deployment preflight failed");
+            Ok(())
         }
         Command::Serve {
             bind_address,

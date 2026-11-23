@@ -168,6 +168,7 @@ async fn scheduled_run_claim_is_atomic_and_fenced() -> Result<()> {
         .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
             workspace_id: Some("default".to_owned()),
             holder_id: "holder-a".to_owned(),
+            due_before: now,
             now,
             limit: 1,
             max_attempts: 3,
@@ -226,12 +227,57 @@ async fn scheduled_run_claim_is_atomic_and_fenced() -> Result<()> {
 }
 
 #[tokio::test]
+async fn scheduled_claim_keeps_due_cutoff_separate_from_lease_start() -> Result<()> {
+    let (store, run, due_at) = seed_reserved_run(ScheduledAutomationRunKind::ObserveOnly).await?;
+    let claim_at = due_at + Duration::minutes(2);
+    let request = ScheduledAutomationClaimRequest {
+        workspace_id: Some("default".to_owned()),
+        holder_id: "delayed-worker".to_owned(),
+        due_before: due_at - Duration::seconds(1),
+        now: claim_at,
+        limit: 1,
+        max_attempts: 3,
+        lease_ttl: Duration::seconds(30),
+        execution_timeout: Duration::minutes(5),
+    };
+    assert!(store
+        .claim_scheduled_automation_runs(request.clone())
+        .await?
+        .is_empty());
+    let claimed = store
+        .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
+            due_before: due_at,
+            ..request
+        })
+        .await?
+        .pop()
+        .expect("run is due at the cutoff");
+    assert_eq!(
+        claimed.run.scheduled_automation_run_id,
+        run.scheduled_automation_run_id
+    );
+    assert_eq!(claimed.claim.attempt_no, 1);
+    assert_eq!(
+        claimed.claim.lease_expires_at,
+        claim_at + Duration::seconds(30)
+    );
+    assert_eq!(
+        store
+            .begin_scheduled_automation_action(claimed.claim, claim_at)
+            .await?,
+        SchedulerMutationOutcome::Applied
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn two_holders_claim_one_reserved_run() -> Result<()> {
     let (store, _run, now) = seed_reserved_run(ScheduledAutomationRunKind::ObserveOnly).await?;
     let other = store.clone();
     let request = |holder: &str| ScheduledAutomationClaimRequest {
         workspace_id: None,
         holder_id: holder.to_owned(),
+        due_before: now,
         now,
         limit: 1,
         max_attempts: 3,
@@ -271,6 +317,7 @@ async fn global_claim_orders_runs_across_workspaces() -> Result<()> {
         .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
             workspace_id: None,
             holder_id: "global-holder".to_owned(),
+            due_before: now,
             now,
             limit: 2,
             max_attempts: 4,
@@ -318,6 +365,7 @@ async fn filtered_claim_never_takes_another_workspace() -> Result<()> {
         .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
             workspace_id: Some("workspace-a".to_owned()),
             holder_id: "filtered-holder".to_owned(),
+            due_before: now,
             now,
             limit: 2,
             max_attempts: 3,
@@ -337,6 +385,7 @@ async fn scheduled_claim_rejects_invalid_bounds_before_sql() -> Result<()> {
         ScheduledAutomationClaimRequest {
             workspace_id,
             holder_id: "holder-a".to_owned(),
+            due_before: now,
             now,
             limit,
             max_attempts,
@@ -366,6 +415,7 @@ async fn scheduled_attempt_budget_is_frozen_on_first_claim() -> Result<()> {
         .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
             workspace_id: None,
             holder_id: "holder-a".to_owned(),
+            due_before: now,
             now,
             limit: 1,
             max_attempts: 5,
@@ -396,6 +446,7 @@ async fn scheduled_attempt_budget_is_frozen_on_first_claim() -> Result<()> {
         .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
             workspace_id: None,
             holder_id: "holder-b".to_owned(),
+            due_before: now + Duration::seconds(1),
             now: now + Duration::seconds(1),
             limit: 1,
             max_attempts: 2,
@@ -420,6 +471,7 @@ async fn fenced_failure_persists_retry_schedule() -> Result<()> {
         .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
             workspace_id: Some("default".to_owned()),
             holder_id: "holder-a".to_owned(),
+            due_before: now,
             now,
             limit: 1,
             max_attempts: 3,
@@ -476,6 +528,7 @@ async fn expired_pre_effect_claim_is_retried_once() -> Result<()> {
         .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
             workspace_id: Some("default".to_owned()),
             holder_id: "holder-a".to_owned(),
+            due_before: now,
             now,
             limit: 1,
             max_attempts: 3,
@@ -517,6 +570,7 @@ async fn expired_started_tool_action_requires_recovery() -> Result<()> {
         .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
             workspace_id: Some("default".to_owned()),
             holder_id: "holder-a".to_owned(),
+            due_before: now,
             now,
             limit: 1,
             max_attempts: 3,

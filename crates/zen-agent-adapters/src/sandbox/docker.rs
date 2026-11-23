@@ -27,7 +27,8 @@ pub use control::{
     build_docker_invocation, create_verified_docker_canary, docker_adapter_supported_controls,
     docker_container_is_absent, parse_docker_canary_identity, parse_docker_image_identity,
     parse_docker_info_storage_driver, parse_docker_version_identity,
-    reject_hostile_docker_environment, verify_cli_file_identity, verify_local_endpoint_identity,
+    reject_hostile_docker_environment, verify_cli_authority, verify_cli_file_identity,
+    verify_local_endpoint_identity,
     DockerCanaryControl, DockerCanaryIdentity, DockerControlPlane, DockerImageIdentity,
     DockerOperation, DockerVersionIdentity, ProcessDockerCliTransport,
 };
@@ -1700,7 +1701,9 @@ where
                     &snapshots,
                 )
                 .await?;
-                self.complete_startup_reconciliation_with_filesystem(attestation, &reconciliation)?;
+                if request.sweep_unclaimed() {
+                    self.complete_startup_reconciliation_with_filesystem(attestation, &reconciliation)?;
+                }
                 Ok(reconciliation.into_report())
             }
             .await;

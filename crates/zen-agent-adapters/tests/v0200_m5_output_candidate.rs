@@ -546,6 +546,12 @@ async fn startup_inventory_discards_unclaimed_service_owned_candidate() -> Resul
     )?;
     assert!(candidate.root().exists());
 
+    let partial = broker
+        .reconcile_startup(BrokeredOutputStartupReconcileRequest::new(Vec::new())?.claims_only())
+        .await?;
+    assert_eq!(partial.disposed_unclaimed(), 0);
+    assert!(candidate.root().exists());
+
     let report = broker
         .reconcile_startup(BrokeredOutputStartupReconcileRequest::new(Vec::new())?)
         .await?;

@@ -1357,7 +1357,7 @@ fn digest_identity(value: &str) -> Result<SecurityDigest, SandboxRuntimeError> {
         .map_err(|_| backend_unavailable())
 }
 
-fn verify_cli_authority(
+pub fn verify_cli_authority(
     config: &DockerSandboxProfileConfig,
 ) -> Result<SecurityDigest, SandboxRuntimeError> {
     let path = Path::new(&config.control.cli_path);
@@ -2089,10 +2089,7 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         }
         Ok(attached)
     }
-    pub async fn probe(
-        &self,
-        required: &CapabilitySet,
-    ) -> Result<SandboxAttestation, SandboxRuntimeError> {
+    pub(crate) async fn inspect_engine(&self) -> Result<DockerVersionIdentity, SandboxRuntimeError> {
         let version = self.invoke(DockerOperation::Version).await?;
         let mut version = parse_docker_version_identity(&version.stdout)?;
         version.storage_driver =
@@ -2110,6 +2107,12 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         {
             return Err(backend_unavailable());
         }
+        Ok(version)
+    }
+
+    pub(crate) async fn inspect_pinned_image(
+        &self,
+    ) -> Result<(DockerImageIdentity, Vec<u8>), SandboxRuntimeError> {
         let image = self.invoke_raw(DockerOperation::ImageInspect).await?;
         if image.exit_code != 0 {
             return Err(SandboxRuntimeError::from_code(
@@ -2121,6 +2124,15 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
             64 * 1024,
         )?;
         let image_identity = parse_docker_image_identity(&image.stdout, &manifest, &self.config)?;
+        Ok((image_identity, manifest))
+    }
+
+    pub async fn probe(
+        &self,
+        required: &CapabilitySet,
+    ) -> Result<SandboxAttestation, SandboxRuntimeError> {
+        let version = self.inspect_engine().await?;
+        let (image_identity, manifest) = self.inspect_pinned_image().await?;
         let canary_identity = super::DockerCreateRecoveryIdentity::canary(
             &self.service_instance,
             self.generation.value(),

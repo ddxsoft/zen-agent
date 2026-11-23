@@ -1129,6 +1129,77 @@ async fn bridge_is_installed_only_after_empty_startup_recovery() {
 }
 
 #[tokio::test]
+async fn bridge_install_recovers_all_pages_before_admission() {
+    use crate::sandbox_execution::tests::support::{fixture_with_execution, StoreCall};
+    use zen_agent_domain::{ExecutionIdentity, StartupRecoveryEntry};
+
+    let candidates: Vec<_> = (0..257)
+        .map(|_| fixture_with_execution(ExecutionIdentity::new(), CancellationToken::new()).intent)
+        .collect();
+    let first = candidates[..256].to_vec();
+    let second = candidates[256..].to_vec();
+    let advances = candidates
+        .iter()
+        .cloned()
+        .map(|mut candidate| {
+            candidate.state = ExecutionAuditState::Aborted;
+            candidate.state_revision += 1;
+            candidate.final_reason_code = Some("approval.execution_recovered_aborted".into());
+            Script::Value(AdvanceExecutionOutcome::Advanced(candidate))
+        })
+        .collect();
+    let healthy = snapshot(AuditBreakerHealth::Closed, 0);
+    let store = RecordingApprovalAuthorityStore::new(Vec::new(), Vec::new(), advances, Vec::new())
+        .with_startup_recovery(
+            (0..2).map(|_| Script::Value(healthy.clone())).collect(),
+            (0..2)
+                .map(|_| Script::Value(BreakerMutationOutcome::AlreadyApplied(healthy.clone())))
+                .collect(),
+            vec![
+                Script::Value(first.clone()),
+                Script::Value(second.clone()),
+                Script::Value(second.clone()),
+                Script::Value(Vec::new()),
+            ],
+            Vec::new(),
+        );
+    let reports = [first, second]
+        .into_iter()
+        .map(|records| {
+            let request = SandboxStartupReconcileRequest::new(
+                records
+                    .into_iter()
+                    .map(|record| StartupRecoveryEntry::intent(record.execution_id))
+                    .collect(),
+            )
+            .unwrap();
+            Ok(SandboxStartupReconcileReport::new(&request, Vec::new(), 0, 0, 0, 0).unwrap())
+        })
+        .collect();
+    let runtime = ScriptedSandboxRuntime::new(Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        .with_startup_reconcile(reports);
+    let output = ScriptedOutputBroker::new(Vec::new());
+    let bridge = install_recovered_bridge(store.clone(), runtime.clone(), output.clone())
+        .await
+        .unwrap();
+
+    assert!(bridge.is_ready());
+    assert_eq!(
+        runtime.calls(),
+        [RuntimeCall::ReconcileStartup, RuntimeCall::ReconcileStartup]
+    );
+    assert_eq!(output.calls(), [OutputCall::Reconcile; 2]);
+    assert_eq!(
+        store
+            .calls()
+            .iter()
+            .filter(|call| matches!(call, StoreCall::Advance(_)))
+            .count(),
+        257
+    );
+}
+
+#[tokio::test]
 async fn startup_recovery_more_work_keeps_bridge_uninstalled() {
     let candidate = fixture(CancellationToken::new()).intent;
     let store =

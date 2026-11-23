@@ -370,6 +370,9 @@ pub async fn reconcile_docker_startup<C: DockerRecoveryControl>(
             if claimed_executions.contains(&observed_execution) {
                 return Err(reconcile_failed());
             }
+            if !request.sweep_unclaimed() {
+                continue;
+            }
             disposed_unclaimed_container_ids.insert(container_id.clone());
         }
         control
@@ -391,23 +394,26 @@ pub async fn reconcile_docker_startup<C: DockerRecoveryControl>(
         if claimed_executions.contains(execution_id) {
             claimed_filesystem_execution_ids.insert(execution_id.clone());
             removed_claims.insert(execution_id.clone());
-        } else {
+        } else if request.sweep_unclaimed() {
             disposed_unclaimed_filesystem_ids.insert(execution_id.clone());
+        } else {
+            continue;
         }
         snapshots
             .discard_reconciled_execution(execution_id)
             .map_err(|_| reconcile_failed())?;
     }
 
-    if !control
-        .discover(service_instance)
-        .await
-        .map_err(|_| reconcile_failed())?
-        .is_empty()
-        || !snapshots
-            .discover_owned_execution_roots(service_instance, expected_generation)
+    if request.sweep_unclaimed()
+        && (!control
+            .discover(service_instance)
+            .await
             .map_err(|_| reconcile_failed())?
             .is_empty()
+            || !snapshots
+                .discover_owned_execution_roots(service_instance, expected_generation)
+                .map_err(|_| reconcile_failed())?
+                .is_empty())
     {
         return Err(reconcile_failed());
     }

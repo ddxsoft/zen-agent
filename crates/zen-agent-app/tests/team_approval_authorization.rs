@@ -193,6 +193,7 @@ async fn team_execution_requires_current_owner_through_once_and_resume() -> Resu
     let claim = store
         .claim_due_background_jobs(BackgroundJobClaimRequest {
             holder_id: "scheduler".into(),
+            due_before: now,
             now,
             limit: 1,
             max_attempts: 3,

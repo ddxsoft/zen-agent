@@ -488,6 +488,7 @@ impl BrokeredOutputStartupCandidate {
 pub struct BrokeredOutputStartupReconcileRequest {
     candidates: Vec<BrokeredOutputStartupCandidate>,
     pending_approvals: Vec<BrokeredOutputCandidateEvidence>,
+    sweep_unclaimed: bool,
 }
 
 impl BrokeredOutputStartupReconcileRequest {
@@ -511,7 +512,18 @@ impl BrokeredOutputStartupReconcileRequest {
         Ok(Self {
             candidates,
             pending_approvals,
+            sweep_unclaimed: true,
         })
+    }
+
+    /// Preserve candidates outside a partial recovery page.
+    pub fn claims_only(mut self) -> Self {
+        self.sweep_unclaimed = false;
+        self
+    }
+
+    pub fn sweep_unclaimed(&self) -> bool {
+        self.sweep_unclaimed
     }
 
     pub fn candidates(&self) -> &[BrokeredOutputStartupCandidate] {

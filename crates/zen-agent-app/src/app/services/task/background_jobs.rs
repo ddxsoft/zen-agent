@@ -125,12 +125,14 @@ impl TaskService {
         let mut remaining = worker.batch_limit;
         while remaining > 0 {
             let slice = remaining.min(worker.max_concurrency);
+            let claim_at = now.max(OffsetDateTime::now_utc());
             let claims = self
                 .deps
                 .background_jobs
                 .claim_due_background_jobs(BackgroundJobClaimRequest {
                     holder_id: holder_id.to_owned(),
-                    now,
+                    due_before: now,
+                    now: claim_at,
                     limit: slice,
                     max_attempts: retry.max_attempts,
                     lease_ttl: worker.lease_ttl,
@@ -154,6 +156,7 @@ impl TaskService {
                     run_with_lease_heartbeat(
                         lease_ttl,
                         move |heartbeat_now| {
+                            let heartbeat_now = heartbeat_now.max(claim_at);
                             let store = store.clone();
                             let claim = renew_claim.clone();
                             async move {
@@ -177,7 +180,12 @@ impl TaskService {
                                 stale_fence_count: 0,
                             };
                             service
-                                .execute_claimed_background_job(claimed, now, &retry, &mut result)
+                                .execute_claimed_background_job(
+                                    claimed,
+                                    claim_at,
+                                    &retry,
+                                    &mut result,
+                                )
                                 .await;
                             Ok(SchedulerClaimOutcome {
                                 executed_count: result.executed_job_count,

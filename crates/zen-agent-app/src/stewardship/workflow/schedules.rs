@@ -240,11 +240,13 @@ pub(crate) async fn execute_configured_scheduled_automation_runs(
     };
     let mut remaining = request.worker.batch_limit;
     while remaining > 0 {
+        let claim_at = request.now.max(OffsetDateTime::now_utc());
         let mut claimed = store
             .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
                 workspace_id: request.workspace_id.clone(),
                 holder_id: request.holder_id.clone(),
-                now: request.now,
+                due_before: request.now,
+                now: claim_at,
                 limit: 1,
                 max_attempts: request.retry.max_attempts,
                 lease_ttl: request.worker.lease_ttl,
@@ -284,8 +286,9 @@ pub(crate) async fn execute_configured_scheduled_automation_runs(
         } else {
             None
         };
+        let started_at = claim_at.max(OffsetDateTime::now_utc());
         if store
-            .begin_scheduled_automation_action(claimed.claim.clone(), request.now)
+            .begin_scheduled_automation_action(claimed.claim.clone(), started_at)
             .await?
             != SchedulerMutationOutcome::Applied
         {
@@ -314,14 +317,14 @@ pub(crate) async fn execute_configured_scheduled_automation_runs(
                 );
                 outcome.blocked_reason = blocked_reason.clone();
                 outcome.degraded_reason = blocked_reason;
-                outcome.updated_at = request.now;
+                outcome.updated_at = started_at;
                 Ok(outcome)
             } else if let Some(reason) = dependency_error {
                 let mut outcome = claimed.run.clone();
                 outcome.state = ScheduledAutomationRunState::Blocked;
                 outcome.blocked_reason = reason.to_owned();
                 outcome.autonomy_decision_kind = "BLOCKED".to_owned();
-                outcome.updated_at = request.now;
+                outcome.updated_at = started_at;
                 Ok(outcome)
             } else {
                 let follow_up = follow_up.expect("checked follow-up");
@@ -341,7 +344,7 @@ pub(crate) async fn execute_configured_scheduled_automation_runs(
                             ScheduledAutomationRunState::Observed
                         };
                         outcome.autonomy_decision_kind = "OBSERVE_ONLY".to_owned();
-                        outcome.updated_at = request.now;
+                        outcome.updated_at = started_at;
                         Ok(outcome)
                     }
                     ScheduledAutomationRunKind::DraftOnly => {
@@ -362,7 +365,7 @@ pub(crate) async fn execute_configured_scheduled_automation_runs(
                             .await?;
                         let mut outcome = claimed.run.clone();
                         outcome.autonomy_decision_kind = draft.autonomy_decision_kind;
-                        outcome.updated_at = request.now;
+                        outcome.updated_at = started_at;
                         if draft.status == "DRAFT_CREATED" {
                             outcome.state = ScheduledAutomationRunState::DraftCreated;
                             outcome.draft_task_id = Some(draft.draft_task_id);
@@ -380,14 +383,14 @@ pub(crate) async fn execute_configured_scheduled_automation_runs(
                                 &trigger,
                                 schedule_intent.as_ref(),
                                 &context,
-                                request.now,
+                                started_at,
                             )
                             .await?;
                         let mut outcome = claimed.run.clone();
                         outcome.state = ScheduledAutomationRunState::ApprovalPending;
                         outcome.autonomy_decision_kind = "REQUIRES_APPROVAL".to_owned();
                         outcome.approval_request_id = Some(approval_request_id);
-                        outcome.updated_at = request.now;
+                        outcome.updated_at = started_at;
                         Ok(outcome)
                     }
                     ScheduledAutomationRunKind::ScopedChannelSend => {
@@ -398,7 +401,7 @@ pub(crate) async fn execute_configured_scheduled_automation_runs(
                                 &trigger,
                                 schedule_intent.as_ref().expect("checked schedule intent"),
                                 &context,
-                                request.now,
+                                started_at,
                             )
                             .await
                     }
@@ -410,7 +413,7 @@ pub(crate) async fn execute_configured_scheduled_automation_runs(
                                 &trigger,
                                 schedule_intent.as_ref().expect("checked schedule intent"),
                                 &context,
-                                request.now,
+                                started_at,
                             )
                             .await
                     }
@@ -422,6 +425,7 @@ pub(crate) async fn execute_configured_scheduled_automation_runs(
         let dispatched = match run_with_lease_heartbeat(
             lease_ttl,
             move |heartbeat_now| {
+                let heartbeat_now = heartbeat_now.max(started_at);
                 let claim = heartbeat_claim.clone();
                 async move {
                     store
@@ -446,15 +450,17 @@ pub(crate) async fn execute_configured_scheduled_automation_runs(
             LeaseBoundWorkOutcome::HeartbeatFailed(error) => Err(error),
         };
 
+        let finished_at = started_at.max(OffsetDateTime::now_utc());
         match dispatched {
             Ok(mut outcome) => {
                 outcome.scheduled_automation_run_id = context.run_id.clone();
                 outcome.dedupe_key = claimed.run.dedupe_key.clone();
                 outcome.trigger_run_count = claimed.run.trigger_run_count;
+                outcome.updated_at = finished_at;
                 let mutation = store
                     .complete_scheduled_automation_run(ScheduledAutomationCompletionRequest {
                         claim: context.claim.clone(),
-                        completed_at: request.now,
+                        completed_at: finished_at,
                         outcome: outcome.clone(),
                     })
                     .await?;
@@ -477,7 +483,7 @@ pub(crate) async fn execute_configured_scheduled_automation_runs(
                 let mutation = store
                     .fail_scheduled_automation_run(ScheduledAutomationFailureRequest {
                         claim: context.claim.clone(),
-                        failed_at: request.now,
+                        failed_at: finished_at,
                         retry_policy: schedule_intent
                             .as_ref()
                             .map(|intent| intent.retry_policy)
@@ -498,7 +504,7 @@ pub(crate) async fn execute_configured_scheduled_automation_runs(
                             .then(|| retry_due_at_for_uuid(
                                 &claimed.run.scheduled_automation_run_id.0,
                                 context.claim.attempt_no,
-                                request.now,
+                                finished_at,
                                 &request.retry,
                             )),
                         recovery_note: is_tool.then(|| {

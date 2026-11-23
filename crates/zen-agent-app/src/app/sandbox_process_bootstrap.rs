@@ -2,7 +2,8 @@ use std::{fs, io::Write, path::Path, sync::Arc};
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use zen_agent_domain::{BackendGeneration, SecurityDigest};
+use tokio::time::{timeout_at, Instant};
+use zen_agent_domain::{BackendGeneration, SecurityDigest, MAX_STARTUP_RECONCILE_ENTRIES};
 use zen_agent_ports::{ApprovalAuthorityStorePort, SandboxRuntimePort, WorkspaceOutputApplyPort};
 
 use super::sandbox_process_bridge::SandboxProcessBridge;
@@ -10,6 +11,7 @@ use crate::sandbox_execution::EffectAdmissionGate;
 
 const SERVICE_IDENTITY_FILE: &str = "service-instance-v1.json";
 const MAX_SERVICE_IDENTITY_BYTES: u64 = 4096;
+const STARTUP_RECOVERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 pub(crate) async fn install_recovered_bridge(
     authority: Arc<dyn ApprovalAuthorityStorePort>,
@@ -19,12 +21,42 @@ pub(crate) async fn install_recovered_bridge(
     let gate = Arc::new(EffectAdmissionGate::new());
     let bridge =
         Arc::new(SandboxProcessBridge::new(authority, runtime, gate).with_output_broker(output));
-    let summary = bridge.recover_startup(256).await?;
-    if !summary.startup_complete || summary.more_work || summary.breaker_open || !bridge.is_ready()
-    {
-        bail!("sandbox startup recovery did not establish process admission");
+    let deadline = Instant::now() + STARTUP_RECOVERY_TIMEOUT;
+    let mut pages = 0;
+    let mut recovered = 0;
+    loop {
+        if Instant::now() >= deadline {
+            bail!("sandbox startup recovery timed out after {pages} pages ({recovered} recovered)");
+        }
+        let summary = timeout_at(
+            deadline,
+            bridge.recover_startup(MAX_STARTUP_RECONCILE_ENTRIES),
+        )
+        .await
+        .with_context(|| {
+            format!("sandbox startup recovery timed out after {pages} pages ({recovered} recovered)")
+        })?
+        .with_context(|| {
+            format!("sandbox startup recovery failed after {pages} pages ({recovered} recovered)")
+        })?;
+        pages += 1;
+        recovered += summary.recovered;
+        tracing::debug!(
+            pages,
+            recovered,
+            more_work = summary.more_work,
+            "sandbox startup recovery progress"
+        );
+        if summary.breaker_open {
+            bail!("sandbox startup recovery left the audit breaker open");
+        }
+        if summary.startup_complete && !summary.more_work && bridge.is_ready() {
+            return Ok(bridge);
+        }
+        if !summary.more_work || summary.recovered == 0 {
+            bail!("sandbox startup recovery stalled after {pages} pages ({recovered} recovered)");
+        }
     }
-    Ok(bridge)
 }
 
 #[derive(Deserialize, Serialize)]

@@ -819,6 +819,7 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
         let lease_expires_at = request.now + request.lease_ttl;
         let execution_timeout_at = request.now + request.execution_timeout;
         let now = format_timestamp(request.now)?;
+        let due_before = format_timestamp(request.due_before.min(request.now))?;
         let lease_expires_at = format_lease_timestamp(lease_expires_at)?;
         let execution_timeout_at = format_lease_timestamp(execution_timeout_at)?;
         let max_attempts = i64::from(request.max_attempts);
@@ -843,7 +844,7 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
                 WHERE workspace_id = ?6
                   AND execution_state IN ('READY', 'RETRY_SCHEDULED')
                   AND attempt_count < max_attempts
-                  AND COALESCE(next_attempt_at, created_at) <= ?2
+                  AND COALESCE(next_attempt_at, created_at) <= ?8
                 ORDER BY COALESCE(next_attempt_at, created_at), created_at,
                          scheduled_automation_run_id
                 LIMIT ?7
@@ -859,6 +860,7 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
             .bind(max_attempts)
             .bind(workspace_id)
             .bind(limit)
+            .bind(&due_before)
             .fetch_all(&self.pool)
             .await?
         } else {
@@ -880,7 +882,7 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
                 FROM scheduled_automation_runs
                 WHERE execution_state IN ('READY', 'RETRY_SCHEDULED')
                   AND attempt_count < max_attempts
-                  AND COALESCE(next_attempt_at, created_at) <= ?2
+                  AND COALESCE(next_attempt_at, created_at) <= ?7
                 ORDER BY COALESCE(next_attempt_at, created_at), created_at,
                          scheduled_automation_run_id
                 LIMIT ?6
@@ -895,6 +897,7 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
             .bind(&execution_timeout_at)
             .bind(max_attempts)
             .bind(limit)
+            .bind(&due_before)
             .fetch_all(&self.pool)
             .await?
         };

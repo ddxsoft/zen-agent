@@ -323,6 +323,7 @@ async fn configured_attempt_budget_is_frozen_on_first_claim() -> Result<()> {
 fn claim_request(holder_id: &str, now: OffsetDateTime, limit: usize) -> BackgroundJobClaimRequest {
     BackgroundJobClaimRequest {
         holder_id: holder_id.to_owned(),
+        due_before: now,
         now,
         limit,
         max_attempts: 3,

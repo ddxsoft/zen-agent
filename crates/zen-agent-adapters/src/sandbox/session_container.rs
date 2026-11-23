@@ -1,8 +1,7 @@
 //! Long-lived private Session containers. The existing one-shot sandbox is unchanged.
 use super::docker::{
-    parse_docker_image_identity, DockerActivationEnvironmentProvider, DockerCliTransport,
-    DockerControlPlane, DockerOperation, DockerSandboxRuntime, DockerServiceRootPolicy,
-    EmptyProductionDockerActivationEnvironmentProvider,
+    DockerActivationEnvironmentProvider, DockerCliTransport, DockerControlPlane, DockerOperation,
+    DockerSandboxRuntime, DockerServiceRootPolicy, EmptyProductionDockerActivationEnvironmentProvider,
 };
 use anyhow::{ensure, Result};
 use async_trait::async_trait;
@@ -77,14 +76,27 @@ impl<T: DockerCliTransport + 'static> DockerSessionContainers<T> {
 
     async fn image(&self) -> Result<()> {
         let version = self.control.invoke(DockerOperation::Version).await?;
+        let version = super::docker::parse_docker_version_identity(&version.stdout)?;
+        self.require_platform(&version)?;
+        self.check_deployment_image().await
+    }
+
+    /// Check the local engine with the production version, storage and platform policies.
+    pub async fn check_deployment_engine(&self) -> Result<()> {
+        self.require_platform(&self.control.inspect_engine().await?)
+    }
+
+    /// Verify the local image and its sealed metadata through the production control plane.
+    pub async fn check_deployment_image(&self) -> Result<()> {
+        self.control.inspect_pinned_image().await?;
+        Ok(())
+    }
+
+    fn require_platform(&self, version: &super::docker::DockerVersionIdentity) -> Result<()> {
         ensure!(
-            super::docker::parse_docker_version_identity(&version.stdout)?.platform()
-                == self.config.image_identity.platform,
+            version.platform() == self.config.image_identity.platform,
             "session.container_unavailable"
         );
-        let output = self.control.invoke(DockerOperation::ImageInspect).await?;
-        let manifest = std::fs::read(&self.config.image_identity.metadata_path)?;
-        parse_docker_image_identity(&output.stdout, &manifest, &self.config)?;
         Ok(())
     }
 

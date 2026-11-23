@@ -62,6 +62,49 @@ async fn configured_runner_honors_batch_limit_and_attempt_budget() -> Result<()>
 }
 
 #[tokio::test]
+async fn delayed_tick_gives_each_claim_a_fresh_lease_without_moving_the_due_cutoff() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = format!("sqlite://{}", dir.path().join("state.db").display()).replace('\\', "/");
+    let app = build_app(&url).await?;
+    let session = app.session().start_session().await?;
+    let mut tasks = Vec::new();
+    for index in 0..3 {
+        tasks.push(
+            app.session()
+                .submit_prompt(
+                    session.session_id.clone(),
+                    format!("background:echo {index}"),
+                )
+                .await?,
+        );
+    }
+
+    let cutoff = OffsetDateTime::now_utc() - Duration::minutes(2);
+    let pool = sqlx::SqlitePool::connect(&url).await?;
+    for task in &tasks[..2] {
+        sqlx::query("UPDATE background_jobs SET due_at=?1 WHERE task_id=?2")
+            .bind("2020-01-01T00:00:00Z")
+            .bind(&task.task_id)
+            .execute(&pool)
+            .await?;
+    }
+
+    let mut runtime = SchedulerRuntimeConfig::manual_background_defaults();
+    runtime.background_jobs.batch_limit = 3;
+    runtime.background_jobs.max_concurrency = 1;
+    let summary = app
+        .run_scheduler_worker_once(SchedulerWorkerKind::BackgroundJob, &runtime, cutoff)
+        .await?;
+    assert_eq!(summary.claimed_count, 2);
+    assert_eq!(summary.stale_fence_count, 0);
+    for (task, expected) in tasks.into_iter().zip(["SUCCEEDED", "SUCCEEDED", "PENDING"]) {
+        let jobs = app.task().list_task_background_jobs(task.task_id).await?;
+        assert_eq!(jobs[0].lifecycle_state, expected);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn two_runtimes_share_database_and_execute_one_job_once() -> Result<()> {
     let db_url = temp_sqlite_database_url("app-two-runtimes");
     let first = build_app(&db_url).await?;
@@ -409,6 +452,7 @@ fn short_claim(holder_id: &str, now: OffsetDateTime) -> BackgroundJobClaimReques
 fn claim_request(holder_id: &str, now: OffsetDateTime) -> BackgroundJobClaimRequest {
     BackgroundJobClaimRequest {
         holder_id: holder_id.to_owned(),
+        due_before: now,
         now,
         limit: 1,
         max_attempts: 3,

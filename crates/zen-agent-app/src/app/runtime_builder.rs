@@ -1069,7 +1069,10 @@ impl RuntimeBuilder {
                     .blocking_reasons
                     .push("readiness.sandbox.startup_recovery_incomplete".to_owned());
                 readiness_provider.replace(readiness);
-                tracing::warn!(reason_code = %error, "sandbox startup recovery blocked admission");
+                tracing::warn!(
+                    reason_code = %format_args!("{error:#}"),
+                    "sandbox startup recovery blocked admission"
+                );
                 return Ok(runtime_options);
             }
         };

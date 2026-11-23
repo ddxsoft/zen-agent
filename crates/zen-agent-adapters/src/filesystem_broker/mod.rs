@@ -447,7 +447,7 @@ impl WorkspaceOutputApplyPort for FilesystemWorkspaceOutputBroker {
             }
         }
         let docker_root = self.service_root.join("sandbox").join("docker");
-        if docker_root.exists() {
+        if request.sweep_unclaimed() && docker_root.exists() {
             for entry in std::fs::read_dir(&docker_root).map_err(|_| unavailable())? {
                 let entry = entry.map_err(|_| unavailable())?;
                 let name = entry.file_name().to_string_lossy().to_string();

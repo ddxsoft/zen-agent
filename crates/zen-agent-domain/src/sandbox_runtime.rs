@@ -1768,6 +1768,7 @@ impl StartupRecoveryEntry {
 #[derive(Clone)]
 pub struct SandboxStartupReconcileRequest {
     entries: Vec<StartupRecoveryEntry>,
+    sweep_unclaimed: bool,
 }
 
 impl fmt::Debug for SandboxStartupReconcileRequest {
@@ -1775,6 +1776,7 @@ impl fmt::Debug for SandboxStartupReconcileRequest {
         formatter
             .debug_struct("SandboxStartupReconcileRequest")
             .field("entries", &self.entries)
+            .field("sweep_unclaimed", &self.sweep_unclaimed)
             .finish()
     }
 }
@@ -1800,7 +1802,17 @@ impl SandboxStartupReconcileRequest {
                 }
             }
         }
-        Ok(Self { entries })
+        Ok(Self { entries, sweep_unclaimed: true })
+    }
+
+    /// A partial inventory authorizes reconciliation of its claims only.
+    pub fn claims_only(mut self) -> Self {
+        self.sweep_unclaimed = false;
+        self
+    }
+
+    pub fn sweep_unclaimed(&self) -> bool {
+        self.sweep_unclaimed
     }
 
     pub fn entries(&self) -> &[StartupRecoveryEntry] {
@@ -1877,6 +1889,7 @@ impl SandboxStartupReconcileReport {
             || total_disposed.is_none()
             || disposed_unclaimed_container_count > discovered_container_count
             || disposed_unclaimed_filesystem_count > discovered_filesystem_count
+            || (!request.sweep_unclaimed && total_disposed != Some(0))
         {
             return Err(reconcile_contract_error());
         }
