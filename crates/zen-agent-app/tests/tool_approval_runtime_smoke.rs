@@ -6,7 +6,9 @@ use zen_agent_app::{
     ActivateScheduleIntentRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
     ExecuteScheduledAutomationRunsRequest, GrantDelegationScopeRequest,
 };
-use zen_agent_ports::{McpClientPort, McpToolDescriptor, StewardshipStorePort};
+use zen_agent_ports::{
+    ApprovalRequestStorePort, McpClientPort, McpToolDescriptor, StewardshipStorePort,
+};
 
 fn assert_legacy_redacted_public_approval(approval: &zen_agent_app::ApprovalRequestSnapshot) {
     assert_eq!(approval.requested_action, "legacy approval");
@@ -955,21 +957,29 @@ async fn unconfigured_shell_cannot_create_a_remembered_approval() -> Result<()> 
 #[tokio::test]
 async fn unconfigured_shell_remembered_collision_cannot_enable_execution() -> Result<()> {
     let workspace = unique_workspace("remembered-collision")?;
+    let state = tempfile::tempdir()?;
+    let database_url = format!("sqlite://{}", state.path().join("state.db").display());
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(database_url.clone())
         .with_workspace_root(workspace)
         .build_app()
         .await?;
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
     let pattern_key =
         "profile:local|tool:native.shell.run|sandbox:WORKSPACE_SHELL|command:echo hello|path:"
             .to_owned();
-    service
-        .task()
-        .remember_approval_decision_for_test(pattern_key.clone(), "approved-1".to_owned())
-        .await?;
-    service
-        .task()
-        .remember_approval_decision_for_test(pattern_key, "approved-2".to_owned())
-        .await?;
+    for note in ["approved-1", "approved-2"] {
+        store
+            .remember_approval_decision(zen_agent_domain::RememberedApprovalDecision {
+                remembered_approval_id: uuid::Uuid::new_v4().to_string(),
+                profile_id: "local".to_owned(),
+                pattern_key: pattern_key.clone(),
+                decision: "APPROVED".to_owned(),
+                note: note.to_owned(),
+                created_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+    }
 
     let started = service.session().start_session().await?;
     let err = service

@@ -5,12 +5,9 @@ use crate::{
     session::{
         api::{
             AdmitSubmitPromptProbe, CancelTurnInput, CancelTurnResult, InterruptSessionResult,
-            ResumeSessionResult, StartSessionInput, SubmitPromptInput, SubmitPromptResult,
+            SubmitPromptInput, SubmitPromptResult,
         },
         service::SessionAppRuntimeBoundary,
-        snapshot::{
-            RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot,
-        },
     },
 };
 use time::OffsetDateTime;
@@ -21,17 +18,6 @@ use super::RuntimeArchitecture;
 
 #[async_trait]
 impl SessionAppRuntimeBoundary for RuntimeArchitecture {
-    async fn start_session(&self) -> anyhow::Result<SessionRuntimeSnapshot> {
-        self.session_service().start_session().await
-    }
-
-    async fn start_session_with_input(
-        &self,
-        input: StartSessionInput,
-    ) -> anyhow::Result<SessionRuntimeSnapshot> {
-        self.session_service().start_session_with_input(input).await
-    }
-
     async fn submit_prompt_with_input(
         &self,
         executor: &dyn PromptSubmitExecutor,
@@ -166,40 +152,6 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
                 }
             }
         }
-    }
-
-    async fn resume_session(&self, session_id: String) -> anyhow::Result<ResumeSessionResult> {
-        RuntimeArchitecture::resume_session(self, session_id).await
-    }
-
-    async fn get_session_transcript(
-        &self,
-        session_id: String,
-    ) -> anyhow::Result<SessionTranscriptSnapshot> {
-        self.session_service()
-            .get_session_transcript(session_id)
-            .await
-    }
-
-    async fn list_runtime_events_after(
-        &self,
-        session_id: String,
-        after_sequence_no: i64,
-    ) -> anyhow::Result<Vec<RuntimeEventDeltaSnapshot>> {
-        self.session_service()
-            .list_runtime_events_after(session_id, after_sequence_no)
-            .await
-    }
-
-    async fn list_runtime_events_after_bounded(
-        &self,
-        session_id: String,
-        after_sequence_no: i64,
-        limit: usize,
-    ) -> anyhow::Result<Vec<RuntimeEventDeltaSnapshot>> {
-        self.session_service()
-            .list_runtime_events_after_bounded(session_id, after_sequence_no, limit)
-            .await
     }
 
     async fn get_session_budget_usage(

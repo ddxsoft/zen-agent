@@ -3,24 +3,29 @@ use super::*;
 
 impl RuntimeServices {
     pub(crate) fn build(
-        handles: &RuntimeDependencyHandles,
+        repos: &StorageRepos,
+        adapters: &RuntimeAdapters,
+        service_ports: &RuntimeServicePorts,
         options: &RuntimeOptions,
         skill_attachment_policy_source: SkillAttachmentPolicySource,
         workspace_root: PathBuf,
         session_tool_budget_limit: PersonalBudgetLimit,
     ) -> Self {
+        let session_skill_state = Arc::new(SessionSkillStateService::new(
+            service_ports.session_skills.store.clone(),
+        ));
         let session = Arc::new(
             SessionService::new(SessionServiceDeps {
                 authorization_root: workspace_root.clone(),
-                sessions: handles.sessions.clone(),
-                runtime_events: handles.runtime_events.clone(),
-                context_projections: handles.context_projections.clone(),
-                context_guard: handles.context_guard.clone(),
-                tasks: handles.tasks.clone(),
-                approvals: handles.approvals.clone(),
+                sessions: repos.core.sessions.clone(),
+                runtime_events: repos.core.runtime_events.clone(),
+                context_projections: repos.memory_and_context.context_projections.clone(),
+                context_guard: repos.memory_and_context.context_guard.clone(),
+                tasks: repos.core.tasks.clone(),
+                approvals: repos.core.approvals.clone(),
                 scoped_approvals: options.scoped_approval_handoff.clone(),
-                background_jobs: handles.background_jobs.clone(),
-                session_skill_states: handles.session_skill_states.clone(),
+                background_jobs: repos.core.background_jobs.clone(),
+                session_skills: session_skill_state.clone(),
             })
             .with_team_identity_store(
                 options
@@ -30,11 +35,6 @@ impl RuntimeServices {
             )
             .with_session_workspace(options.session_workspace.clone()),
         );
-        let session_skill_state = Arc::new(SessionSkillStateService::new(
-            handles.skill_attachment_proposals.clone(),
-            handles.session_skill_states.clone(),
-            handles.session_skill_confirmations.clone(),
-        ));
         let mut knowledge_deps = options
             .knowledge
             .clone()
@@ -57,18 +57,18 @@ impl RuntimeServices {
             sessions: session.clone(),
             registry: knowledge_deps.registry,
             coordinator: knowledge_deps.coordinator,
-            prompt_guard: handles.prompt_guard.clone(),
+            prompt_guard: adapters.prompt_guard.clone(),
             allowed_backend_ids: knowledge_deps.allowed_backend_ids,
             operator: knowledge_deps.operator,
         }));
         let mut prompt_context = PromptContextService::new_with_policies(
             PromptContextServiceDeps {
-                memories: handles.memories.clone(),
-                memory_deposition: handles.memory_deposition.clone(),
-                evidence: handles.memory_evidence.clone(),
-                profiles: handles.profiles.clone(),
-                skill_registry: handles.skill_registry.clone(),
-                vector_index: handles.memory_vector_index.clone(),
+                memories: repos.memory_and_context.memories.clone(),
+                memory_deposition: repos.memory_and_context.memory_deposition.clone(),
+                evidence: repos.memory_and_context.memory_evidence.clone(),
+                profiles: repos.learning_and_skills.profiles.clone(),
+                skill_registry: repos.learning_and_skills.skill_registry.clone(),
+                vector_index: service_ports.memory_vector_index.clone(),
                 hybrid_triage_evidence: options.hybrid_recall_triage_evidence.clone(),
                 knowledge: Some(knowledge.clone()),
             },
@@ -78,28 +78,28 @@ impl RuntimeServices {
         prompt_context.set_semantic_memory(options.semantic_memory.clone());
         let prompt_context = Arc::new(prompt_context);
         let task = Arc::new(TaskService::new(TaskServiceDeps {
-            memory_evidence: handles.memory_evidence.clone(),
-            tasks: handles.tasks.clone(),
-            task_events: handles.task_events.clone(),
-            approvals: handles.approvals.clone(),
+            memory_evidence: repos.memory_and_context.memory_evidence.clone(),
+            tasks: repos.core.tasks.clone(),
+            task_events: repos.core.task_events.clone(),
+            approvals: repos.core.approvals.clone(),
             scoped_approvals: options.scoped_approval_handoff.clone(),
             policy_tool_approvals: options.policy_tool_approval_handoff.clone(),
             sandbox_process_bridge: options.sandbox_process_bridge.clone(),
-            tool_calls: handles.tool_calls.clone(),
-            sessions: handles.sessions.clone(),
-            background_jobs: handles.background_jobs.clone(),
+            tool_calls: repos.core.tool_calls.clone(),
+            sessions: repos.core.sessions.clone(),
+            background_jobs: repos.core.background_jobs.clone(),
             journal: session.clone(),
-            memories: handles.memories.clone(),
-            memory_deposition: handles.memory_deposition.clone(),
-            learning_intents: handles.learning_intents.clone(),
+            memories: repos.memory_and_context.memories.clone(),
+            memory_deposition: repos.memory_and_context.memory_deposition.clone(),
+            learning_intents: repos.learning_and_skills.learning_intents.clone(),
             memory_deposition_policy: options.memory_deposition_policy.clone(),
             workspace_root: workspace_root.clone(),
             local_approval_profile_id: "local".to_owned(),
         }));
         let channel_delivery_source_authorization =
             Arc::new(RuntimeChannelDeliverySourceAuthorization::new(
-                handles.stewardship.clone(),
-                handles.autonomy.clone(),
+                repos.channel_and_stewardship.stewardship.clone(),
+                repos.channel_and_stewardship.autonomy.clone(),
             ));
         let channel = Arc::new(ChannelService::new(ChannelServiceDeps {
             team_identity: if options.team_enforced || options.team_feishu.is_some() {
@@ -111,45 +111,48 @@ impl RuntimeServices {
                 None
             },
             team_feishu: options.team_feishu.clone(),
-            gateway_bindings: handles.gateway_bindings.clone(),
-            channels: handles.channels.clone(),
-            channel_pairings: handles.channel_pairings.clone(),
-            channel_traces: handles.channel_traces.clone(),
-            delivery_governance: handles.channel_delivery_governance.clone(),
+            gateway_bindings: repos.channel_and_stewardship.gateway_bindings.clone(),
+            channels: repos.channel_and_stewardship.channels.clone(),
+            channel_pairings: repos.channel_and_stewardship.channel_pairings.clone(),
+            channel_traces: repos.channel_and_stewardship.channel_traces.clone(),
+            delivery_governance: repos
+                .channel_and_stewardship
+                .channel_delivery_governance
+                .clone(),
             delivery_source_authorization: channel_delivery_source_authorization,
             credential_pool: options.credential_pool.clone(),
             sessions: session.clone(),
             control_sessions: session.clone(),
             tasks: task.clone(),
-            extension_catalog: handles.extensions.clone(),
-            transport_registry: handles.channel_transport_registry.clone(),
+            extension_catalog: adapters.extensions.clone(),
+            transport_registry: service_ports.channel_transport_registry.clone(),
         }));
         let autonomy = Arc::new(AutonomyService::new(AutonomyServiceDeps {
-            autonomy: handles.autonomy.clone(),
-            policy: handles.policy.clone(),
+            autonomy: repos.channel_and_stewardship.autonomy.clone(),
+            policy: adapters.policy.clone(),
         }));
         let stewardship = Arc::new(StewardshipService::new(StewardshipServiceDeps {
-            stewardship: handles.stewardship.clone(),
+            stewardship: repos.channel_and_stewardship.stewardship.clone(),
             sessions: session.clone(),
             channels: channel.clone(),
             autonomy: autonomy.clone(),
-            prompt_guard: handles.prompt_guard.clone(),
+            prompt_guard: adapters.prompt_guard.clone(),
             tasks: task.clone(),
-            experiences: handles.experiences.clone(),
-            profiles: handles.profiles.clone(),
-            skill_registry: handles.skill_registry.clone(),
+            experiences: repos.learning_and_skills.experiences.clone(),
+            profiles: repos.learning_and_skills.profiles.clone(),
+            skill_registry: repos.learning_and_skills.skill_registry.clone(),
         }));
         let memory = Arc::new(MemoryService::new(MemoryServiceDeps {
             prompt_context: prompt_context.clone(),
-            memories: handles.memories.clone(),
-            evidence: handles.memory_evidence.clone(),
-            deposition: handles.memory_deposition.clone(),
+            memories: repos.memory_and_context.memories.clone(),
+            evidence: repos.memory_and_context.memory_evidence.clone(),
+            deposition: repos.memory_and_context.memory_deposition.clone(),
             sessions: session.clone(),
             goals: stewardship.clone(),
             goal_links: stewardship.clone(),
             journal: session.clone(),
-            background_jobs: handles.background_jobs.clone(),
-            learning_intents: handles.learning_intents.clone(),
+            background_jobs: repos.core.background_jobs.clone(),
+            learning_intents: repos.learning_and_skills.learning_intents.clone(),
             deposition_policy: options.memory_deposition_policy.clone(),
         }));
         let skill_catalog_cache = Arc::new(SkillCatalogProjectionCache::new(
@@ -158,27 +161,30 @@ impl RuntimeServices {
         ));
         let skill_effectiveness = Arc::new(
             crate::SkillEffectivenessLearningService::with_skill_sources(
-                handles.skill_effectiveness_feedback.clone(),
-                handles.extensions.clone(),
-                handles.skill_registry.clone(),
+                repos
+                    .learning_and_skills
+                    .skill_effectiveness_feedback
+                    .clone(),
+                adapters.extensions.clone(),
+                repos.learning_and_skills.skill_registry.clone(),
             ),
         );
         let extensions = Arc::new(ExtensionService::new(ExtensionServiceDeps {
-            catalog: handles.extensions.clone(),
-            package_state: handles.skill_package_state.clone(),
-            skill_registry: handles.skill_registry.clone(),
+            catalog: adapters.extensions.clone(),
+            package_state: repos.learning_and_skills.skill_package_state.clone(),
+            skill_registry: repos.learning_and_skills.skill_registry.clone(),
             skill_catalog_cache: skill_catalog_cache.clone(),
             authoring: Arc::new(crate::SkillAuthoringService::new_with_tools(
                 workspace_root.clone(),
                 Arc::new(zen_agent_adapters::FilesystemSkillPackageWriter::default()),
-                handles.extensions.clone(),
-                handles.tool_registry.clone(),
+                adapters.extensions.clone(),
+                adapters.tool_registry.clone(),
             )),
-            tools: handles.tool_registry.clone(),
-            model_supports_tools: handles.chat_model.supports_tools(),
-            runtime_events: handles.runtime_events.clone(),
-            tasks: handles.tasks.clone(),
-            task_graphs: handles.task_graphs.clone(),
+            tools: adapters.tool_registry.clone(),
+            model_supports_tools: adapters.chat_model.supports_tools(),
+            runtime_events: repos.core.runtime_events.clone(),
+            tasks: repos.core.tasks.clone(),
+            task_graphs: repos.core.task_graphs.clone(),
             workspace_root: workspace_root.clone(),
             mcp_client: options.mcp_client.clone(),
             mcp_operator_store: options.mcp_operator_store.clone(),
@@ -206,16 +212,16 @@ impl RuntimeServices {
             sandbox_process_bridge: options.sandbox_process_bridge.clone(),
         }));
         let learning = Arc::new(LearningService::new(LearningServiceDeps {
-            experiences: handles.experiences.clone(),
-            learning_intents: handles.learning_intents.clone(),
-            profiles: handles.profiles.clone(),
-            skill_candidates: handles.skill_candidates.clone(),
-            skill_registry: handles.skill_registry.clone(),
+            experiences: repos.learning_and_skills.experiences.clone(),
+            learning_intents: repos.learning_and_skills.learning_intents.clone(),
+            profiles: repos.learning_and_skills.profiles.clone(),
+            skill_candidates: repos.learning_and_skills.skill_candidates.clone(),
+            skill_registry: repos.learning_and_skills.skill_registry.clone(),
             skill_catalog_cache: skill_catalog_cache.clone(),
             tasks: task.clone(),
             memory_evidence: memory.clone(),
             goal_links: stewardship.clone(),
-            extension_catalog: handles.extensions.clone(),
+            extension_catalog: adapters.extensions.clone(),
             journal: session.clone(),
             terminal_projection: stewardship.clone(),
             skill_effectiveness,
@@ -232,30 +238,30 @@ impl RuntimeServices {
                 retrieval: Arc::new(
                     crate::retrieval::runtime::RetrievalRuntime::new(
                         knowledge.clone(),
-                        handles.prompt_guard.clone(),
+                        adapters.prompt_guard.clone(),
                     )
                     .with_state(options.retrieval_state.clone().unwrap_or_default())
                     .with_web_deps(options.web_retrieval.clone())
                     .with_knowledge_use_tracker(options.knowledge_use_tracker.clone())
                     .with_knowledge_feedback(options.knowledge_feedback.clone())
-                    .with_history(options.history_deps.clone(), handles.sessions.clone()),
+                    .with_history(options.history_deps.clone(), repos.core.sessions.clone()),
                 ),
-                registry: handles.tool_registry.clone(),
-                executor: handles.tool_executor.clone(),
+                registry: adapters.tool_registry.clone(),
+                executor: adapters.tool_executor.clone(),
                 memory_recall: memory.clone(),
                 skill_discovery: extensions.clone(),
-                tool_calls: handles.tool_calls.clone(),
-                sessions: handles.sessions.clone(),
-                policy: handles.policy.clone(),
-                sandbox_profiles: handles.sandbox_profiles.clone(),
-                budget: handles.budget.clone(),
-                output_compactor: handles.tool_output_compactor.clone(),
-                approval_requests: handles.approvals.clone(),
+                tool_calls: repos.core.tool_calls.clone(),
+                sessions: repos.core.sessions.clone(),
+                policy: adapters.policy.clone(),
+                sandbox_profiles: adapters.sandbox_profiles.clone(),
+                budget: repos.core.budget.clone(),
+                output_compactor: adapters.tool_output_compactor.clone(),
+                approval_requests: repos.core.approvals.clone(),
                 mcp_tool_grants: options.mcp_tool_grant_store.clone(),
                 workspace_root: workspace_root.clone(),
                 local_approval_profile_id: "local".to_owned(),
                 session_tool_budget_limit: session_tool_budget_limit.clone(),
-                model_supports_tools: handles.chat_model.supports_tools(),
+                model_supports_tools: adapters.chat_model.supports_tools(),
                 journal: session.clone(),
                 approvals: task.clone(),
                 diagnostics_evidence: extensions.clone(),
@@ -268,17 +274,17 @@ impl RuntimeServices {
             .with_session_workspace(options.session_workspace.clone()),
         );
         let turn = Arc::new(TurnService::new(TurnServiceDeps {
-            chat_model: handles.chat_model.clone(),
-            prompt_guard: handles.prompt_guard.clone(),
-            context_projections: handles.context_projections.clone(),
-            runtime_events: handles.runtime_events.clone(),
-            memories: handles.memories.clone(),
-            memory_evidence: handles.memory_evidence.clone(),
-            profiles: handles.profiles.clone(),
-            extension_catalog: handles.extensions.clone(),
+            chat_model: adapters.chat_model.clone(),
+            prompt_guard: adapters.prompt_guard.clone(),
+            context_projections: repos.memory_and_context.context_projections.clone(),
+            runtime_events: repos.core.runtime_events.clone(),
+            memories: repos.memory_and_context.memories.clone(),
+            memory_evidence: repos.memory_and_context.memory_evidence.clone(),
+            profiles: repos.learning_and_skills.profiles.clone(),
+            extension_catalog: adapters.extensions.clone(),
             extensions: extensions.clone(),
             tool: tool.clone(),
-            stewardship: handles.stewardship.clone(),
+            stewardship: repos.channel_and_stewardship.stewardship.clone(),
             context_sources: Some(prompt_context.clone()),
             provider_cost_estimator: options.provider_cost_estimator.clone(),
             llm_compaction_policy: options.llm_compaction_policy.clone(),
@@ -303,7 +309,7 @@ impl RuntimeServices {
             learning_reader: learning.clone(),
             prompt_context_reader: turn.clone(),
             knowledge: knowledge.clone(),
-            session_skill_operations: handles.session_skill_operations.clone(),
+            session_skill_operations: service_ports.session_skills.operations_store.clone(),
             session_skill_stores_configured: options.session_skill_deps.is_some(),
             options: options.clone(),
             workspace_root: workspace_root.clone(),
@@ -322,13 +328,14 @@ impl RuntimeServices {
             autonomy_reader: autonomy.clone(),
         }));
         let session_skill_maintenance = crate::SessionSkillMaintenanceRunner::new(
-            handles.session_skill_operations.clone(),
-            handles.runtime_events.clone(),
+            service_ports.session_skills.operations_store.clone(),
+            repos.core.runtime_events.clone(),
             options.session_skill_maintenance_policy.clone(),
         )
         .expect("runtime session skill maintenance policy must be validated");
-        let session_skill_metrics =
-            crate::SessionSkillMetricsInspector::new(handles.session_skill_operations.clone());
+        let session_skill_metrics = crate::SessionSkillMetricsInspector::new(
+            service_ports.session_skills.operations_store.clone(),
+        );
 
         Self {
             session,
@@ -372,36 +379,6 @@ impl RuntimeServices {
             self.diagnostics.service_name(),
         ]
     }
-
-    pub(crate) fn dependency_counts(&self) -> Vec<(String, usize)> {
-        vec![
-            ("session".to_owned(), self.session.dependency_count()),
-            (
-                "session_skill_state".to_owned(),
-                self.session_skill_state.dependency_count(),
-            ),
-            ("turn".to_owned(), self.turn.dependency_count()),
-            ("task".to_owned(), self.task.dependency_count()),
-            ("tool".to_owned(), self.tool.dependency_count()),
-            (
-                "prompt_execution".to_owned(),
-                self.prompt_execution.dependency_count(),
-            ),
-            ("memory".to_owned(), self.memory.dependency_count()),
-            ("knowledge".to_owned(), self.knowledge.dependency_count()),
-            (
-                "prompt_context".to_owned(),
-                self.prompt_context.dependency_count(),
-            ),
-            ("learning".to_owned(), self.learning.dependency_count()),
-            ("channel".to_owned(), self.channel.dependency_count()),
-            (
-                "stewardship".to_owned(),
-                self.stewardship.dependency_count(),
-            ),
-            ("autonomy".to_owned(), self.autonomy.dependency_count()),
-        ]
-    }
 }
 
 #[cfg(test)]
@@ -410,12 +387,14 @@ mod metadata_tests {
     async fn service_metadata_does_not_read_extension_configuration() -> anyhow::Result<()> {
         let app = crate::RuntimeTestBuilder::sqlite().build_app().await?;
         let before = app.runtime_architecture_snapshot_for_test();
-        app.architecture().services.extensions.poison_mcp_catalog_for_metadata_test();
+        app.architecture()
+            .services
+            .extensions
+            .poison_mcp_catalog_for_metadata_test();
         let after = app.runtime_architecture_snapshot_for_test();
         assert_eq!(after.service_names, before.service_names);
         assert!(after.service_names.iter().any(|name| name == "extensions"));
         assert_eq!(after.service_count, before.service_count);
-        assert_eq!(after.dependency_counts, before.dependency_counts);
         assert_eq!(after.dependency_identity, before.dependency_identity);
         assert_eq!(after.topology_identity, before.topology_identity);
         Ok(())
@@ -424,61 +403,134 @@ mod metadata_tests {
 
 #[cfg(test)]
 mod reader_tests {
-    use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
-    use crate::app::contracts::{ReadinessSessionReader, ReadinessSessionResolution, ToolDiagnosticsReader, SessionToolEcosystemDiagnosticsInput};
-    use crate::session::snapshot::BudgetUsageAppSnapshot;
+    use crate::app::contracts::{
+        ReadinessSessionReader, ReadinessSessionResolution, SessionToolEcosystemDiagnosticsInput,
+        ToolDiagnosticsReader,
+    };
     use crate::mcp::diagnostics::McpRuntimeDiagnosticsInput;
+    use crate::session::snapshot::BudgetUsageAppSnapshot;
     use crate::task::snapshot::ToolDiagnosticsSnapshot;
+    use std::sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc,
+    };
 
     #[derive(Default)]
-    struct SessionReader { calls: AtomicUsize, fail: AtomicBool }
+    struct SessionReader {
+        calls: AtomicUsize,
+        fail: AtomicBool,
+    }
     #[async_trait::async_trait]
     impl ReadinessSessionReader for SessionReader {
-        async fn resolve_readiness_session(&self, _: Option<&str>) -> anyhow::Result<ReadinessSessionResolution> {
+        async fn resolve_readiness_session(
+            &self,
+            _: Option<&str>,
+        ) -> anyhow::Result<ReadinessSessionResolution> {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            anyhow::ensure!(!self.fail.load(Ordering::SeqCst), "fixture.session_reader_failed");
-            Ok(ReadinessSessionResolution { session: None, workspace_id: "default".into(), session_found: None })
+            anyhow::ensure!(
+                !self.fail.load(Ordering::SeqCst),
+                "fixture.session_reader_failed"
+            );
+            Ok(ReadinessSessionResolution {
+                session: None,
+                workspace_id: "default".into(),
+                session_found: None,
+            })
         }
     }
 
-    struct ToolReader { calls: AtomicUsize, fail: AtomicBool, answer: ToolDiagnosticsSnapshot }
+    struct ToolReader {
+        calls: AtomicUsize,
+        fail: AtomicBool,
+        answer: ToolDiagnosticsSnapshot,
+    }
     #[async_trait::async_trait]
     impl ToolDiagnosticsReader for ToolReader {
-        async fn read_session_budget_usage(&self, _: &str) -> anyhow::Result<BudgetUsageAppSnapshot> { anyhow::bail!("unexpected budget reader") }
+        async fn read_session_budget_usage(
+            &self,
+            _: &str,
+        ) -> anyhow::Result<BudgetUsageAppSnapshot> {
+            anyhow::bail!("unexpected budget reader")
+        }
         async fn inspect_tool_diagnostics(&self) -> anyhow::Result<ToolDiagnosticsSnapshot> {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            anyhow::ensure!(!self.fail.load(Ordering::SeqCst), "fixture.tool_reader_failed");
+            anyhow::ensure!(
+                !self.fail.load(Ordering::SeqCst),
+                "fixture.tool_reader_failed"
+            );
             Ok(self.answer.clone())
         }
-        async fn inspect_tool_diagnostics_with_mcp_evidence(&self, _: McpRuntimeDiagnosticsInput) -> anyhow::Result<ToolDiagnosticsSnapshot> { anyhow::bail!("unexpected MCP reader") }
-        async fn inspect_session_tool_ecosystem_diagnostics(&self, _: McpRuntimeDiagnosticsInput) -> anyhow::Result<SessionToolEcosystemDiagnosticsInput> { anyhow::bail!("unexpected ecosystem reader") }
+        async fn inspect_tool_diagnostics_with_mcp_evidence(
+            &self,
+            _: McpRuntimeDiagnosticsInput,
+        ) -> anyhow::Result<ToolDiagnosticsSnapshot> {
+            anyhow::bail!("unexpected MCP reader")
+        }
+        async fn inspect_session_tool_ecosystem_diagnostics(
+            &self,
+            _: McpRuntimeDiagnosticsInput,
+        ) -> anyhow::Result<SessionToolEcosystemDiagnosticsInput> {
+            anyhow::bail!("unexpected ecosystem reader")
+        }
     }
 
     #[tokio::test]
     async fn readiness_session_reader_delegates_once_and_preserves_errors() -> anyhow::Result<()> {
         let app = crate::RuntimeTestBuilder::sqlite().build_app().await?;
         let reader = Arc::new(SessionReader::default());
-        let service = app.architecture().services.readiness.with_session_reader_for_test(reader.clone());
-        let snapshot = service.get_readiness(crate::ReadinessRequest::default()).await?;
+        let service = app
+            .architecture()
+            .services
+            .readiness
+            .with_session_reader_for_test(reader.clone());
+        let snapshot = service
+            .get_readiness(crate::ReadinessRequest::default())
+            .await?;
         assert_eq!(reader.calls.load(Ordering::SeqCst), 1);
         assert_eq!(snapshot.side_effects, "none");
-        assert!(snapshot.checks.iter().any(|check| check.check_id == "provider.capabilities"));
+        assert!(snapshot
+            .checks
+            .iter()
+            .any(|check| check.check_id == "provider.capabilities"));
         reader.fail.store(true, Ordering::SeqCst);
-        assert_eq!(service.get_readiness(crate::ReadinessRequest::default()).await.unwrap_err().to_string(), "fixture.session_reader_failed");
+        assert_eq!(
+            service
+                .get_readiness(crate::ReadinessRequest::default())
+                .await
+                .unwrap_err()
+                .to_string(),
+            "fixture.session_reader_failed"
+        );
         assert_eq!(reader.calls.load(Ordering::SeqCst), 2);
         Ok(())
     }
 
     #[tokio::test]
-    async fn diagnostics_tool_reader_delegates_once_and_preserves_payload_and_errors() -> anyhow::Result<()> {
+    async fn diagnostics_tool_reader_delegates_once_and_preserves_payload_and_errors(
+    ) -> anyhow::Result<()> {
         let app = crate::RuntimeTestBuilder::sqlite().build_app().await?;
         let answer = app.diagnostics().inspect_tool_diagnostics().await?;
-        let reader = Arc::new(ToolReader { calls: AtomicUsize::new(0), fail: AtomicBool::new(false), answer: answer.clone() });
-        let service = app.architecture().services.diagnostics.with_tool_reader_for_test(reader.clone());
+        let reader = Arc::new(ToolReader {
+            calls: AtomicUsize::new(0),
+            fail: AtomicBool::new(false),
+            answer: answer.clone(),
+        });
+        let service = app
+            .architecture()
+            .services
+            .diagnostics
+            .with_tool_reader_for_test(reader.clone());
         assert_eq!(service.inspect_tool_diagnostics().await?, answer);
         assert_eq!(reader.calls.load(Ordering::SeqCst), 1);
         reader.fail.store(true, Ordering::SeqCst);
-        assert_eq!(service.inspect_tool_diagnostics().await.unwrap_err().to_string(), "fixture.tool_reader_failed");
+        assert_eq!(
+            service
+                .inspect_tool_diagnostics()
+                .await
+                .unwrap_err()
+                .to_string(),
+            "fixture.tool_reader_failed"
+        );
         assert_eq!(reader.calls.load(Ordering::SeqCst), 2);
         Ok(())
     }

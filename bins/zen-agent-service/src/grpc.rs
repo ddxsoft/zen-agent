@@ -32,13 +32,15 @@ use zen_agent_adapters::{
     McpRoute, McpServerConfig, McpSseClient, McpSseServerConfig, OpenAiCompatibleChatModel,
     SqliteRuntimeStateStore, StaticCompatibilityCatalog, StubChatModel,
 };
+#[cfg(feature = "test-support")]
+use zen_agent_app::ConstrainedProcessDescriptorRegistrationForTest;
 use zen_agent_app::{
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
     ChannelIngressRequest, ChannelPairingAction, CompatibilityAppService,
-    ConstrainedProcessDescriptorRegistrationForTest, McpOperatorConfigCatalogInput,
-    McpOperatorConfigErrorInput, McpOperatorConfigInput, McpOperatorOAuthRegistrationSummary,
-    ProviderCheckRequest as AppProviderCheckRequest, ProviderCheckRunInput, ProviderCheckRunOutput,
-    ProviderCheckRunner, ProviderCheckSnapshot as AppProviderCheckSnapshot, RuntimeBuilder,
+    McpOperatorConfigCatalogInput, McpOperatorConfigErrorInput, McpOperatorConfigInput,
+    McpOperatorOAuthRegistrationSummary, ProviderCheckRequest as AppProviderCheckRequest,
+    ProviderCheckRunInput, ProviderCheckRunOutput, ProviderCheckRunner,
+    ProviderCheckSnapshot as AppProviderCheckSnapshot, RuntimeBuilder,
     SandboxRuntimeBootstrapConfig, SchedulerHealthState as AppSchedulerHealthState,
     SchedulerLeaseState as AppSchedulerLeaseState,
     SchedulerOperationSnapshot as AppSchedulerOperationSnapshot, SchedulerOperationsService,
@@ -322,9 +324,8 @@ use zen_agent_proto::control::{
     SchedulerWorkerStateValue as ProtoSchedulerWorkerStateValue,
 };
 
-
-mod chat_model;
 mod channel_stewardship_control;
+mod chat_model;
 mod diagnostics_ecosystem_mappers;
 mod ecosystem_event_mappers;
 mod ingress_skill_mappers;
@@ -332,15 +333,15 @@ mod runtime_extension_control;
 mod session_skill_control;
 mod task_knowledge_diagnostics_control;
 
-#[allow(unused_imports)]
-pub use chat_model::{ConfiguredChatModel, SwitchableChatModel};
 pub(crate) use chat_model::sqlite_database_path;
 #[allow(unused_imports)]
 use chat_model::*;
 #[allow(unused_imports)]
-use diagnostics_ecosystem_mappers::*;
+pub use chat_model::{ConfiguredChatModel, SwitchableChatModel};
 #[allow(unused_imports)]
 pub use diagnostics_ecosystem_mappers::map_context_control_evidence_v2;
+#[allow(unused_imports)]
+use diagnostics_ecosystem_mappers::*;
 #[allow(unused_imports)]
 use ecosystem_event_mappers::*;
 #[allow(unused_imports)]
@@ -376,11 +377,23 @@ pub struct ControlPlaneGrpc {
 struct RetrievalFixtureChatModel(Arc<dyn ChatModelPort>);
 #[tonic::async_trait]
 impl ChatModelPort for RetrievalFixtureChatModel {
-    fn supports_bounded_attempts(&self) -> bool { self.0.supports_bounded_attempts() }
-    async fn complete_bounded_attempt(&self, request: ChatCompletionRequest, attempt: &ModelAttemptContext, cap: u32) -> Result<ChatCompletionWithUsage> {
+    fn supports_bounded_attempts(&self) -> bool {
+        self.0.supports_bounded_attempts()
+    }
+    async fn complete_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        cap: u32,
+    ) -> Result<ChatCompletionWithUsage> {
         self.0.complete_bounded_attempt(request, attempt, cap).await
     }
-    async fn stream_bounded_attempt(&self, request: ChatCompletionRequest, attempt: &ModelAttemptContext, cap: u32) -> Result<ChatModelStream> {
+    async fn stream_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        cap: u32,
+    ) -> Result<ChatModelStream> {
         self.0.stream_bounded_attempt(request, attempt, cap).await
     }
 
@@ -526,7 +539,14 @@ impl ControlPlaneGrpc {
     }
 
     pub async fn new(config: &ResolvedServiceConfig) -> Result<Self> {
-        Self::new_with_test_overrides(config, None, None, None).await
+        Self::new_with_test_overrides(
+            config,
+            None,
+            #[cfg(feature = "test-support")]
+            None,
+            None,
+        )
+        .await
     }
 
     #[doc(hidden)]
@@ -535,7 +555,14 @@ impl ControlPlaneGrpc {
         web: Option<zen_agent_app::RuntimeWebRetrievalDeps>,
         model: Arc<dyn ChatModelPort>,
     ) -> Result<Self> {
-        Self::new_with_test_overrides(config, None, None, Some((web, model))).await
+        Self::new_with_test_overrides(
+            config,
+            None,
+            #[cfg(feature = "test-support")]
+            None,
+            Some((web, model)),
+        )
+        .await
     }
 
     #[doc(hidden)]
@@ -560,7 +587,9 @@ impl ControlPlaneGrpc {
     pub(crate) async fn new_with_test_overrides(
         config: &ResolvedServiceConfig,
         feishu_transport_override: Option<Arc<dyn FeishuOutboundTransportPort + Send + Sync>>,
-        constrained_descriptor: Option<ConstrainedProcessDescriptorRegistrationForTest>,
+        #[cfg(feature = "test-support")] constrained_descriptor: Option<
+            ConstrainedProcessDescriptorRegistrationForTest,
+        >,
         retrieval_fixture: Option<(
             Option<zen_agent_app::RuntimeWebRetrievalDeps>,
             Arc<dyn ChatModelPort>,
@@ -791,7 +820,10 @@ impl ControlPlaneGrpc {
         )?;
         let mut app_builder = RuntimeBuilder::sqlite_defaults()
             .with_team_enforced(team_ingress.team_enforced())
-            .with_team_model_max_output_tokens(crate::config::single_request_output_tokens()?.unwrap_or(zen_agent_app::team_tokens::DEFAULT_TEAM_MAX_OUTPUT_TOKENS))
+            .with_team_model_max_output_tokens(
+                crate::config::single_request_output_tokens()?
+                    .unwrap_or(zen_agent_app::team_tokens::DEFAULT_TEAM_MAX_OUTPUT_TOKENS),
+            )
             .with_team_risk_policy_path(config.profile_dir.join("risk-policy.toml"))
             .with_database_url(&config.database_url)
             .with_sqlite_runtime_state_store(provider_profiles.clone())
@@ -869,6 +901,7 @@ impl ControlPlaneGrpc {
         if let Some((Some(deps), _)) = &retrieval_fixture {
             app_builder = app_builder.with_web_retrieval_deps(deps.clone());
         }
+        #[cfg(feature = "test-support")]
         if let Some(registration) = constrained_descriptor {
             app_builder = app_builder.with_constrained_process_descriptor_for_test(registration);
         }
@@ -890,22 +923,23 @@ impl ControlPlaneGrpc {
             config.profile_dir.join("skills"),
             config.workspace_root.join("skills"),
         );
-        let app = match retrieval_fixture {
-            Some((_, model)) => {
-                Box::pin(app_builder.build_with_chat_model_and_extension_catalog(
-                    RetrievalFixtureChatModel(model),
-                    catalog,
-                ))
-                .await?
-            }
-            None => {
-                Box::pin(app_builder.build_with_chat_model_and_extension_catalog(
-                    provider_state.clone(),
-                    catalog,
-                ))
-                .await?
-            }
-        };
+        let app =
+            match retrieval_fixture {
+                Some((_, model)) => {
+                    Box::pin(app_builder.build_with_chat_model_and_extension_catalog(
+                        RetrievalFixtureChatModel(model),
+                        catalog,
+                    ))
+                    .await?
+                }
+                None => {
+                    Box::pin(app_builder.build_with_chat_model_and_extension_catalog(
+                        provider_state.clone(),
+                        catalog,
+                    ))
+                    .await?
+                }
+            };
 
         let team_ingress = team_ingress.with_governance_app(app.clone());
         Ok(Self {
@@ -1145,7 +1179,6 @@ impl ControlPlaneGrpc {
     }
 }
 
-
 pub async fn serve_with_listener_shutdown_and_config<F>(
     listener: TcpListener,
     config: ResolvedServiceConfig,
@@ -1154,8 +1187,15 @@ pub async fn serve_with_listener_shutdown_and_config<F>(
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    serve_with_listener_shutdown_config_and_test_overrides(listener, config, None, None, shutdown)
-        .await
+    serve_with_listener_shutdown_config_and_test_overrides(
+        listener,
+        config,
+        None,
+        #[cfg(feature = "test-support")]
+        None,
+        shutdown,
+    )
+    .await
 }
 
 #[doc(hidden)]
@@ -1172,6 +1212,7 @@ where
         listener,
         config,
         Some(transport),
+        #[cfg(feature = "test-support")]
         None,
         shutdown,
     )
@@ -1179,6 +1220,7 @@ where
 }
 
 #[doc(hidden)]
+#[cfg(feature = "test-support")]
 pub async fn serve_with_listener_shutdown_config_and_constrained_descriptor_for_test<F>(
     listener: TcpListener,
     config: ResolvedServiceConfig,
@@ -1202,7 +1244,9 @@ async fn serve_with_listener_shutdown_config_and_test_overrides<F>(
     listener: TcpListener,
     config: ResolvedServiceConfig,
     feishu_transport_override: Option<Arc<dyn FeishuOutboundTransportPort + Send + Sync>>,
-    constrained_descriptor: Option<ConstrainedProcessDescriptorRegistrationForTest>,
+    #[cfg(feature = "test-support")] constrained_descriptor: Option<
+        ConstrainedProcessDescriptorRegistrationForTest,
+    >,
     shutdown: F,
 ) -> Result<()>
 where
@@ -1213,6 +1257,7 @@ where
     let mut grpc = Box::pin(ControlPlaneGrpc::new_with_test_overrides(
         &config,
         feishu_transport_override,
+        #[cfg(feature = "test-support")]
         constrained_descriptor,
         None,
     ))
@@ -1516,7 +1561,6 @@ async fn run_channel_delivery_tick_once(
     }
 }
 
-
 #[cfg(test)]
 #[path = "web_credential_tests.rs"]
 mod v0221_web_credentials;
@@ -1524,4 +1568,3 @@ mod v0221_web_credentials;
 #[cfg(test)]
 #[path = "zenkb_credential_tests.rs"]
 mod m4_zenkb_credentials;
-

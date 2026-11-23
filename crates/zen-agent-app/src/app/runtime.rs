@@ -66,7 +66,7 @@ impl ZenAgentApp {
     pub fn session(&self) -> SessionAppService<'_, dyn ChatModelPort + '_> {
         SessionAppService::new(
             self.architecture(),
-            self.architecture().session_service().queries(),
+            self.architecture().session_service(),
             self.architecture(),
             self.architecture.skill_attachment_policy_source(),
             self.architecture.chat_model(),
@@ -104,7 +104,9 @@ impl ZenAgentApp {
             return Ok(SchedulerTickSummary::default());
         }
         match kind {
-            SchedulerWorkerKind::Maintenance => self.run_maintenance_worker(runtime, now, None).await,
+            SchedulerWorkerKind::Maintenance => {
+                self.run_maintenance_worker(runtime, now, None).await
+            }
             SchedulerWorkerKind::BackgroundJob => {
                 self.architecture()
                     .task_service()
@@ -173,7 +175,8 @@ impl ZenAgentApp {
     pub fn task(&self) -> TaskAppService<'_, dyn TaskGraphRuntimeStore + '_> {
         TaskAppService::new(
             self.architecture(),
-            self.architecture().task_service().queries(),
+            self.architecture().task_service(),
+            self.architecture().tool_service(),
             self.architecture().task_graph_store(),
             self.architecture(),
             self.architecture(),
@@ -189,11 +192,16 @@ impl ZenAgentApp {
     }
 
     pub fn channel(&self) -> ChannelAppService<'_> {
-        ChannelAppService::new(self.architecture(), self.architecture())
+        ChannelAppService::new(
+            self.architecture().channel_service(),
+            self.architecture(),
+            self.architecture(),
+        )
     }
 
     pub fn stewardship(&self) -> StewardshipAppService<'_> {
         StewardshipAppService::new(
+            self.architecture().stewardship_service(),
             self.architecture(),
             self.architecture(),
             self.architecture(),
@@ -205,7 +213,10 @@ impl ZenAgentApp {
     }
 
     pub fn extensions(&self) -> ExtensionsAppService<'_> {
-        ExtensionsAppService::new(self.architecture())
+        ExtensionsAppService::new(
+            self.architecture().extensions_service(),
+            self.architecture(),
+        )
     }
 
     pub fn mcp_authorization(&self) -> McpAuthorizationAppService<'_> {
@@ -275,10 +286,21 @@ impl ZenAgentApp {
         self.architecture().options().maintenance.is_some()
     }
 
-    pub(crate) async fn run_maintenance_worker(&self, runtime: &SchedulerRuntimeConfig, now: time::OffsetDateTime, stop: Option<tokio::sync::watch::Receiver<bool>>) -> anyhow::Result<SchedulerTickSummary> {
+    pub(crate) async fn run_maintenance_worker(
+        &self,
+        runtime: &SchedulerRuntimeConfig,
+        now: time::OffsetDateTime,
+        stop: Option<tokio::sync::watch::Receiver<bool>>,
+    ) -> anyhow::Result<SchedulerTickSummary> {
         runtime.validate()?;
-        if !runtime.enabled || !runtime.maintenance.enabled { return Ok(SchedulerTickSummary::default()); }
-        let service = self.architecture().options().maintenance.as_ref()
+        if !runtime.enabled || !runtime.maintenance.enabled {
+            return Ok(SchedulerTickSummary::default());
+        }
+        let service = self
+            .architecture()
+            .options()
+            .maintenance
+            .as_ref()
             .ok_or_else(|| anyhow::anyhow!("maintenance.backend_unavailable"))?;
         service.run_once(runtime, now, stop).await
     }
@@ -541,19 +563,28 @@ impl ZenAgentApp {
         &self,
         query: zen_agent_ports::ToolSpecQuery,
     ) -> anyhow::Result<Vec<zen_agent_domain::ToolSpec>> {
-        self.architecture().tool_service().list_registered_tools(query).await
+        self.architecture()
+            .tool_service()
+            .list_registered_tools(query)
+            .await
     }
 
     pub async fn list_visible_tools_for_model(
         &self,
     ) -> anyhow::Result<Vec<zen_agent_domain::ToolSpec>> {
-        self.architecture().tool_service().list_visible_tools_for_model().await
+        self.architecture()
+            .tool_service()
+            .list_visible_tools_for_model()
+            .await
     }
 
     pub async fn list_tool_registry_conflicts(
         &self,
     ) -> anyhow::Result<Vec<zen_agent_ports::ToolRegistryConflict>> {
-        self.architecture().tool_service().list_registry_conflicts().await
+        self.architecture()
+            .tool_service()
+            .list_registry_conflicts()
+            .await
     }
 
     pub async fn list_tool_output_projections_for_test(

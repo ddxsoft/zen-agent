@@ -104,9 +104,8 @@ pub use approval_request_store::{
 pub use autonomy_store::AutonomyStorePort;
 pub use background_job_store::{
     BackgroundJobClaimRequest, BackgroundJobCompletionRequest, BackgroundJobFailureRequest,
-    BackgroundJobPublication,
-    BackgroundJobLeaseRenewRequest, BackgroundJobRecoveryRequest, BackgroundJobRecoverySummary,
-    BackgroundJobStorePort, ClaimedBackgroundJob,
+    BackgroundJobLeaseRenewRequest, BackgroundJobPublication, BackgroundJobRecoveryRequest,
+    BackgroundJobRecoverySummary, BackgroundJobStorePort, ClaimedBackgroundJob,
 };
 pub use budget::{BudgetLedgerPort, BudgetUsageQuery};
 pub use calibration_store::{
@@ -274,8 +273,8 @@ pub use session_skill_store::{
     InsertPendingSkillProposalRequest, ResolveSkillProposalOutcome, ResolveSkillProposalRequest,
     SessionSkillConfirmationStorePort, SessionSkillMetricReasonCount, SessionSkillMetricsQuery,
     SessionSkillMetricsRollup, SessionSkillOperationsStorePort, SessionSkillStateStorePort,
-    SessionSkillStoreCounts, SkillAttachmentProposalStorePort, MAX_SESSION_SKILL_METRIC_EVENTS,
-    MAX_SESSION_SKILL_REASON_BUCKETS,
+    SessionSkillStoreCounts, SessionSkillStorePort, SkillAttachmentProposalStorePort,
+    MAX_SESSION_SKILL_METRIC_EVENTS, MAX_SESSION_SKILL_REASON_BUCKETS,
 };
 pub use session_store::{SessionListQuery, SessionStorePort, SESSION_LIST_LIMIT_MAX};
 pub use skill_candidate_store::SkillCandidateStorePort;
@@ -304,9 +303,9 @@ pub use task_store::TaskStorePort;
 pub mod im_approval_card;
 pub use im_approval_card::*;
 pub use team_iam::{
-    IdentityProviderPort, LoginRequestSummary, StoredLoginPoll, TeamApiToken,
+    IdentityProviderPort, LoginRequestSummary, StoredLoginPoll, TeamApiToken, TeamGovernanceChange,
     TeamIdentityStorePort, TeamLoginRequest, TeamLoginStorePort, TeamProviderIdentity,
-    TeamGovernanceChange, TeamStopRequest,
+    TeamStopRequest,
 };
 pub use tool_call_store::ToolCallStorePort;
 pub use tool_executor::{

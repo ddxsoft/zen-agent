@@ -8,6 +8,7 @@ license.workspace = true
 default = ["local-embeddings"]
 local-embeddings = ["zen-agent-adapters/local-embeddings","zen-agent-app/local-embeddings"]
 stack-probe = []
+test-support = ["zen-agent-app/test-support"]
 
 [dependencies]
 tower.workspace = true
@@ -40,6 +41,7 @@ zen-agent-ports = { path = "../../crates/zen-agent-ports" }
 zen-agent-proto = { path = "../../crates/zen-agent-proto" }
 
 [dev-dependencies]
+zen-agent-service = { path = ".", features = ["test-support"] }
 prost.workspace = true
 prost-types = "0.13"
 reqwest.workspace = true

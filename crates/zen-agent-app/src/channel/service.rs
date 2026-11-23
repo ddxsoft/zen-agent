@@ -1,3 +1,4 @@
+use crate::app::services::channel::ChannelService;
 use std::fmt;
 
 use anyhow::Result;
@@ -8,8 +9,7 @@ use zen_agent_ports::FeishuCallbackVerifierPort;
 
 use crate::{
     app::services::channel::{
-        ChannelIngressPromptSubmit, ChannelIngressWorkflowStep, ChannelTransportPollWorkflow,
-        FeishuCallbackIngressWorkflowStep,
+        ChannelIngressPromptSubmit, ChannelIngressWorkflowStep, FeishuCallbackIngressWorkflowStep,
     },
     channel::api::{
         ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
@@ -65,54 +65,11 @@ pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
         prompt_text: String,
         skill_names: Vec<String>,
     ) -> Result<GatewaySubmitPromptResult>;
-    async fn ensure_builtin_channel_seeds(&self) -> Result<Vec<ChannelSnapshot>>;
-    async fn list_channels(&self) -> Result<Vec<ChannelSnapshot>>;
-    async fn inspect_channel_trace(&self, channel_trace_id: &str) -> Result<ChannelTraceSnapshot>;
-    async fn list_channel_traces(
-        &self,
-        adapter_id: Option<&str>,
-        limit: usize,
-    ) -> Result<Vec<ChannelTraceListItemSnapshot>>;
-    async fn set_channel_enabled_for_actor(
-        &self,
-        actor: &zen_agent_domain::ActorContext,
-        adapter_id: &str,
-        enabled: bool,
-    ) -> Result<ChannelSnapshot>;
-    async fn enable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot>;
-    async fn disable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot>;
-    async fn test_channel_transport(
-        &self,
-        adapter_id: &str,
-    ) -> Result<ChannelTransportTestSnapshot>;
-    async fn poll_channel_transport(
-        &self,
-        adapter_id: &str,
-        cursor: Option<String>,
-        limit: usize,
-    ) -> Result<ChannelTransportPollWorkflow>;
     #[allow(dead_code)] // channel governance control plane surface
     async fn configure_channel_delivery_governance(
         &self,
         request: ConfigureChannelDeliveryGovernanceRequest,
     ) -> Result<zen_agent_domain::ChannelDeliveryGovernancePolicy>;
-    async fn configure_channel_im_controls(
-        &self,
-        request: ConfigureChannelImControlsRequest,
-    ) -> Result<ChannelSnapshot>;
-    async fn configure_channel_pairing(
-        &self,
-        request: ConfigureChannelPairingRequest,
-    ) -> Result<ChannelSnapshot>;
-    async fn submit_channel_pairing(
-        &self,
-        request: SubmitChannelPairingRequest,
-    ) -> Result<ChannelPairingSnapshot>;
-    async fn list_channel_pairing_challenges(
-        &self,
-        adapter_id: Option<&str>,
-        limit: usize,
-    ) -> Result<Vec<ChannelPairingSnapshot>>;
     async fn submit_channel_ingress(
         &self,
         request: ChannelIngressRequest,
@@ -130,57 +87,6 @@ pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
         &self,
         request: FeishuTransportCheckRequest,
     ) -> Result<FeishuTransportCheckSnapshot>;
-    async fn list_channel_identity_bindings(
-        &self,
-        adapter_id: Option<&str>,
-    ) -> Result<Vec<ChannelIdentityBindingSnapshot>>;
-    async fn approve_channel_binding(
-        &self,
-        request: ChannelBindingReviewRequest,
-    ) -> Result<ChannelBindingDecisionSnapshot>;
-    async fn reject_channel_binding(
-        &self,
-        request: ChannelBindingReviewRequest,
-    ) -> Result<ChannelBindingDecisionSnapshot>;
-    async fn reset_channel_identity_binding(
-        &self,
-        binding_id: &str,
-        reason: String,
-        operator_id: String,
-    ) -> Result<Option<ChannelIdentityBindingSnapshot>>;
-    async fn reset_channel_thread_binding(
-        &self,
-        binding_id: &str,
-        reason: String,
-        operator_id: String,
-    ) -> Result<Option<ChannelThreadBindingSnapshot>>;
-    async fn rebind_channel_thread(
-        &self,
-        binding_id: &str,
-        session_id: &str,
-        workspace_id: String,
-        reason: String,
-        operator_id: String,
-    ) -> Result<Option<ChannelThreadBindingSnapshot>>;
-    async fn list_channel_thread_bindings(
-        &self,
-        adapter_id: Option<&str>,
-    ) -> Result<Vec<ChannelThreadBindingSnapshot>>;
-    async fn list_channel_binding_decisions(
-        &self,
-        adapter_id: Option<&str>,
-        limit: usize,
-    ) -> Result<Vec<ChannelBindingDecisionSnapshot>>;
-    async fn list_channel_ingress_diagnostics(
-        &self,
-        adapter_id: Option<&str>,
-        limit: usize,
-    ) -> Result<Vec<ChannelIngressDiagnosticSnapshot>>;
-    async fn queue_channel_assistant_response(
-        &self,
-        task_id: &str,
-        payload_json: String,
-    ) -> Result<QueuedChannelDeliverySnapshot>;
     async fn queue_delegated_channel_response(
         &self,
         session_id: &str,
@@ -188,58 +94,6 @@ pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
         delegation_scope_id: String,
         body_text: String,
     ) -> Result<QueuedChannelDeliverySnapshot>;
-    async fn queue_channel_assistant_response_for_thread(
-        &self,
-        thread_binding_id: &str,
-        payload_json: String,
-    ) -> Result<QueuedChannelDeliverySnapshot>;
-    async fn record_channel_stream_finalized_delivery(
-        &self,
-        task_id: TaskId,
-        evidence: ChannelPromptEvidenceRecordedPayload,
-        assistant_text: String,
-        adapter_payload_hash: String,
-    ) -> Result<Option<QueuedChannelDeliverySnapshot>>;
-    async fn queue_channel_task_completion_delivery(
-        &self,
-        task_id: TaskId,
-        evidence: ChannelPromptEvidenceRecordedPayload,
-        assistant_text: String,
-    ) -> Result<Option<QueuedChannelDeliverySnapshot>>;
-    async fn queue_channel_stream_fallback_delivery(
-        &self,
-        task_id: TaskId,
-        evidence: ChannelPromptEvidenceRecordedPayload,
-        assistant_text: String,
-        reason_code: String,
-    ) -> Result<Option<QueuedChannelDeliverySnapshot>>;
-    async fn run_channel_stream_supervisor(
-        &self,
-        input: stream_workflow::ChannelStreamSupervisorInput,
-    ) -> Result<stream_workflow::ChannelStreamSupervisorOutcome>;
-    async fn list_channel_delivery_attempts(
-        &self,
-        limit: usize,
-    ) -> Result<Vec<ChannelDeliveryAttemptSnapshot>>;
-    async fn tick_channel_delivery(&self, limit: usize) -> Result<ChannelDeliveryTickResult>;
-    async fn tick_channel_delivery_under_worker_lease(
-        &self,
-        holder_id: String,
-        ttl: Duration,
-        limit: usize,
-        adapter_ids: Vec<String>,
-    ) -> Result<ChannelDeliveryWorkerStatusSnapshot>;
-    async fn inspect_channel_delivery_worker_status(
-        &self,
-        enabled: bool,
-        holder_id: &str,
-    ) -> Result<ChannelDeliveryWorkerStatusSnapshot>;
-    async fn release_channel_delivery_worker_lease(&self, holder_id: String) -> Result<()>;
-    async fn tick_channel_transport_delivery(
-        &self,
-        adapter_id: &str,
-        limit: usize,
-    ) -> Result<ChannelDeliveryTickResult>;
     async fn tick_feishu_delivery(
         &self,
         adapter_id: &str,
@@ -257,16 +111,19 @@ pub(crate) trait ChannelIngressPromptSubmitRunner: Send + Sync {
 
 #[derive(Clone, Copy)]
 pub struct ChannelAppService<'a> {
+    service: &'a ChannelService,
     runtime: &'a dyn ChannelRuntimeBoundary,
     prompt_submit_runner: &'a dyn ChannelIngressPromptSubmitRunner,
 }
 
 impl<'a> ChannelAppService<'a> {
     pub(crate) fn new(
+        service: &'a ChannelService,
         runtime: &'a dyn ChannelRuntimeBoundary,
         prompt_submit_runner: &'a dyn ChannelIngressPromptSubmitRunner,
     ) -> Self {
         Self {
+            service,
             runtime,
             prompt_submit_runner,
         }
@@ -310,18 +167,18 @@ impl<'a> ChannelAppService<'a> {
     }
 
     pub async fn ensure_builtin_channel_seeds(&self) -> Result<Vec<ChannelSnapshot>> {
-        self.runtime.ensure_builtin_channel_seeds().await
+        self.service.ensure_builtin_channel_seeds().await
     }
 
     pub async fn list_channels(&self) -> Result<Vec<ChannelSnapshot>> {
-        self.runtime.list_channels().await
+        self.service.list_channels().await
     }
 
     pub async fn inspect_channel_trace(
         &self,
         channel_trace_id: &str,
     ) -> Result<ChannelTraceSnapshot> {
-        self.runtime.inspect_channel_trace(channel_trace_id).await
+        self.service.inspect_channel_trace(channel_trace_id).await
     }
 
     pub async fn list_channel_traces(
@@ -329,7 +186,7 @@ impl<'a> ChannelAppService<'a> {
         adapter_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<ChannelTraceListItemSnapshot>> {
-        self.runtime.list_channel_traces(adapter_id, limit).await
+        self.service.list_channel_traces(adapter_id, limit).await
     }
 
     pub async fn set_channel_enabled_for_actor(
@@ -338,24 +195,24 @@ impl<'a> ChannelAppService<'a> {
         adapter_id: &str,
         enabled: bool,
     ) -> Result<ChannelSnapshot> {
-        self.runtime
+        self.service
             .set_channel_enabled_for_actor(actor, adapter_id, enabled)
             .await
     }
 
     pub async fn enable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot> {
-        self.runtime.enable_channel_by_adapter_id(adapter_id).await
+        self.service.enable_channel_by_adapter_id(adapter_id).await
     }
 
     pub async fn disable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot> {
-        self.runtime.disable_channel_by_adapter_id(adapter_id).await
+        self.service.disable_channel_by_adapter_id(adapter_id).await
     }
 
     pub async fn test_channel_transport(
         &self,
         adapter_id: &str,
     ) -> Result<ChannelTransportTestSnapshot> {
-        self.runtime.test_channel_transport(adapter_id).await
+        self.service.test_channel_transport(adapter_id).await
     }
 
     pub async fn poll_channel_transport(
@@ -365,7 +222,7 @@ impl<'a> ChannelAppService<'a> {
         limit: usize,
     ) -> Result<ChannelTransportPollSnapshot> {
         let workflow = self
-            .runtime
+            .service
             .poll_channel_transport(adapter_id, cursor, limit)
             .await?;
         for prepared in workflow.prompt_submits {
@@ -381,21 +238,21 @@ impl<'a> ChannelAppService<'a> {
         &self,
         request: ConfigureChannelImControlsRequest,
     ) -> Result<ChannelSnapshot> {
-        self.runtime.configure_channel_im_controls(request).await
+        self.service.configure_channel_im_controls(request).await
     }
 
     pub async fn configure_channel_pairing(
         &self,
         request: ConfigureChannelPairingRequest,
     ) -> Result<ChannelSnapshot> {
-        self.runtime.configure_channel_pairing(request).await
+        self.service.configure_channel_pairing(request).await
     }
 
     pub async fn submit_channel_pairing(
         &self,
         request: SubmitChannelPairingRequest,
     ) -> Result<ChannelPairingSnapshot> {
-        self.runtime.submit_channel_pairing(request).await
+        self.service.submit_channel_pairing(request).await
     }
 
     pub async fn list_channel_pairing_challenges(
@@ -403,7 +260,7 @@ impl<'a> ChannelAppService<'a> {
         adapter_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<ChannelPairingSnapshot>> {
-        self.runtime
+        self.service
             .list_channel_pairing_challenges(adapter_id, limit)
             .await
     }
@@ -443,7 +300,9 @@ impl<'a> ChannelAppService<'a> {
             .await?
         {
             FeishuCallbackIngressWorkflowStep::Complete(result) => Ok(result),
-            FeishuCallbackIngressWorkflowStep::SubmitApproval(_, _) => Err(anyhow::anyhow!("approval.card.runtime_required")),
+            FeishuCallbackIngressWorkflowStep::SubmitApproval(_, _) => {
+                Err(anyhow::anyhow!("approval.card.runtime_required"))
+            }
             FeishuCallbackIngressWorkflowStep::SubmitPrompt(prepared) => {
                 let result = self
                     .prompt_submit_runner
@@ -486,7 +345,7 @@ impl<'a> ChannelAppService<'a> {
         &self,
         adapter_id: Option<&str>,
     ) -> Result<Vec<ChannelIdentityBindingSnapshot>> {
-        self.runtime
+        self.service
             .list_channel_identity_bindings(adapter_id)
             .await
     }
@@ -495,14 +354,14 @@ impl<'a> ChannelAppService<'a> {
         &self,
         request: ChannelBindingReviewRequest,
     ) -> Result<ChannelBindingDecisionSnapshot> {
-        self.runtime.approve_channel_binding(request).await
+        self.service.approve_channel_binding(request).await
     }
 
     pub async fn reject_channel_binding(
         &self,
         request: ChannelBindingReviewRequest,
     ) -> Result<ChannelBindingDecisionSnapshot> {
-        self.runtime.reject_channel_binding(request).await
+        self.service.reject_channel_binding(request).await
     }
 
     pub async fn reset_channel_identity_binding(
@@ -511,7 +370,7 @@ impl<'a> ChannelAppService<'a> {
         reason: String,
         operator_id: String,
     ) -> Result<Option<ChannelIdentityBindingSnapshot>> {
-        self.runtime
+        self.service
             .reset_channel_identity_binding(binding_id, reason, operator_id)
             .await
     }
@@ -522,7 +381,7 @@ impl<'a> ChannelAppService<'a> {
         reason: String,
         operator_id: String,
     ) -> Result<Option<ChannelThreadBindingSnapshot>> {
-        self.runtime
+        self.service
             .reset_channel_thread_binding(binding_id, reason, operator_id)
             .await
     }
@@ -535,7 +394,7 @@ impl<'a> ChannelAppService<'a> {
         reason: String,
         operator_id: String,
     ) -> Result<Option<ChannelThreadBindingSnapshot>> {
-        self.runtime
+        self.service
             .rebind_channel_thread(binding_id, session_id, workspace_id, reason, operator_id)
             .await
     }
@@ -544,7 +403,7 @@ impl<'a> ChannelAppService<'a> {
         &self,
         adapter_id: Option<&str>,
     ) -> Result<Vec<ChannelThreadBindingSnapshot>> {
-        self.runtime.list_channel_thread_bindings(adapter_id).await
+        self.service.list_channel_thread_bindings(adapter_id).await
     }
 
     pub async fn list_channel_binding_decisions(
@@ -552,7 +411,7 @@ impl<'a> ChannelAppService<'a> {
         adapter_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<ChannelBindingDecisionSnapshot>> {
-        self.runtime
+        self.service
             .list_channel_binding_decisions(adapter_id, limit)
             .await
     }
@@ -562,7 +421,7 @@ impl<'a> ChannelAppService<'a> {
         adapter_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<ChannelIngressDiagnosticSnapshot>> {
-        self.runtime
+        self.service
             .list_channel_ingress_diagnostics(adapter_id, limit)
             .await
     }
@@ -572,7 +431,7 @@ impl<'a> ChannelAppService<'a> {
         task_id: &str,
         payload_json: String,
     ) -> Result<QueuedChannelDeliverySnapshot> {
-        self.runtime
+        self.service
             .queue_channel_assistant_response(task_id, payload_json)
             .await
     }
@@ -598,7 +457,7 @@ impl<'a> ChannelAppService<'a> {
         thread_binding_id: &str,
         payload_json: String,
     ) -> Result<QueuedChannelDeliverySnapshot> {
-        self.runtime
+        self.service
             .queue_channel_assistant_response_for_thread(thread_binding_id, payload_json)
             .await
     }
@@ -610,7 +469,7 @@ impl<'a> ChannelAppService<'a> {
         assistant_text: String,
         adapter_payload_hash: String,
     ) -> Result<Option<QueuedChannelDeliverySnapshot>> {
-        self.runtime
+        self.service
             .record_channel_stream_finalized_delivery(
                 task_id,
                 evidence,
@@ -626,7 +485,7 @@ impl<'a> ChannelAppService<'a> {
         evidence: ChannelPromptEvidenceRecordedPayload,
         assistant_text: String,
     ) -> Result<Option<QueuedChannelDeliverySnapshot>> {
-        self.runtime
+        self.service
             .queue_channel_task_completion_delivery(task_id, evidence, assistant_text)
             .await
     }
@@ -638,7 +497,7 @@ impl<'a> ChannelAppService<'a> {
         assistant_text: String,
         reason_code: String,
     ) -> Result<Option<QueuedChannelDeliverySnapshot>> {
-        self.runtime
+        self.service
             .queue_channel_stream_fallback_delivery(task_id, evidence, assistant_text, reason_code)
             .await
     }
@@ -647,18 +506,18 @@ impl<'a> ChannelAppService<'a> {
         &self,
         input: stream_workflow::ChannelStreamSupervisorInput,
     ) -> Result<stream_workflow::ChannelStreamSupervisorOutcome> {
-        self.runtime.run_channel_stream_supervisor(input).await
+        self.service.run_channel_stream_supervisor(input).await
     }
 
     pub async fn list_channel_delivery_attempts(
         &self,
         limit: usize,
     ) -> Result<Vec<ChannelDeliveryAttemptSnapshot>> {
-        self.runtime.list_channel_delivery_attempts(limit).await
+        self.service.list_channel_delivery_attempts(limit).await
     }
 
     pub async fn tick_channel_delivery(&self, limit: usize) -> Result<ChannelDeliveryTickResult> {
-        self.runtime.tick_channel_delivery(limit).await
+        self.service.tick_channel_delivery(limit).await
     }
 
     pub async fn tick_channel_delivery_under_worker_lease(
@@ -668,7 +527,7 @@ impl<'a> ChannelAppService<'a> {
         limit: usize,
         adapter_ids: Vec<String>,
     ) -> Result<ChannelDeliveryWorkerStatusSnapshot> {
-        self.runtime
+        self.service
             .tick_channel_delivery_under_worker_lease(holder_id, ttl, limit, adapter_ids)
             .await
     }
@@ -678,13 +537,13 @@ impl<'a> ChannelAppService<'a> {
         enabled: bool,
         holder_id: &str,
     ) -> Result<ChannelDeliveryWorkerStatusSnapshot> {
-        self.runtime
+        self.service
             .inspect_channel_delivery_worker_status(enabled, holder_id)
             .await
     }
 
     pub async fn release_channel_delivery_worker_lease(&self, holder_id: String) -> Result<()> {
-        self.runtime
+        self.service
             .release_channel_delivery_worker_lease(holder_id)
             .await
     }
@@ -694,7 +553,7 @@ impl<'a> ChannelAppService<'a> {
         adapter_id: &str,
         limit: usize,
     ) -> Result<ChannelDeliveryTickResult> {
-        self.runtime
+        self.service
             .tick_channel_transport_delivery(adapter_id, limit)
             .await
     }

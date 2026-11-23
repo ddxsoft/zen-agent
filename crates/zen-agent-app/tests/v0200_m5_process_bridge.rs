@@ -84,15 +84,6 @@ fn bridge_is_carried_once_via_runtime_options() {
         3,
         "the same RuntimeOptions bridge must be passed to task, extension and tool services",
     );
-
-    let handles_start = composition
-        .find("pub(crate) struct RuntimeDependencyHandles")
-        .expect("RuntimeDependencyHandles");
-    let handles_end = composition[handles_start..]
-        .find("pub(crate) struct RuntimeServices")
-        .map(|offset| handles_start + offset)
-        .expect("RuntimeDependencyHandles end");
-    assert!(!composition[handles_start..handles_end].contains("sandbox_process_bridge"));
 }
 
 #[test]

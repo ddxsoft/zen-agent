@@ -95,6 +95,7 @@ jobs:
       - name: Test application behavior
         run: >-
           cargo test --locked -p zen-agent-app --no-fail-fast
+          --test business_crate_boundaries
           --test v024_m2_t6_approval_continuation_recovery
           --test v024_frontier_fact_retention_smoke
           --test v024_maintenance_runtime_smoke

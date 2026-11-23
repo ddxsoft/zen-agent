@@ -51,3 +51,10 @@ M0已从 `fa72497c` 建立执行证据，按用户要求在当前master顺序执
 每项任务须有真实命令/场景、环境、commit、结果和日志。21 项均有可审阅处置、阶段出口及适用平台/集成证据通过后，才能宣称本版完成；候选优化可凭证据保留现状，核心承诺未满足或环境未验证仍是缺口。发布另遵循既有流程，不由文档状态推导 release_ready。
 
 已执行的检查、测试和恢复演练见执行证据。Team 试点现场仍待验收，`implementation_complete=false`、`release_ready=false`。
+
+## P1 测试接口迁移
+
+- `RuntimeArchitectureSnapshot::dependency_counts` 已移除。枚举已装配服务时使用 `service_names`。跨 crate 的依赖方向由 CI 中的 `business_crate_boundaries` 检查，读取 Cargo 解析后的依赖图。
+- `TaskAppService::remember_approval_decision_for_test` 已移除。需要旧审批记录的测试，应通过与应用共用数据库的 `ApprovalRequestStorePort` 准备数据。现有用例给出了完整写法。 [审批回归测试](../../../crates/zen-agent-app/tests/tool_approval_runtime_smoke.rs)
+- 直接引用 `RuntimeTestBuilder`、内存审批覆盖或受限进程夹具的外部测试，应在开发依赖中为 `zen-agent-app` 启用 `test-support`。服务端受限进程夹具和 `integration_test` 数据准备模块通过 `zen-agent-service` 的同名 feature 提供。仓库内的相关集成测试由开发依赖自动启用。
+- `RuntimeBuilder::with_session_skill_deps` 仍接受分别注入的提案、状态、确认及运维端口。SQLite 默认装配通过 `SessionSkillStorePort` 共用一个端口，确认继续使用存储层的原子操作。

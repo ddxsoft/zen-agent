@@ -313,18 +313,6 @@ impl KnowledgeService {
         "knowledge"
     }
 
-    pub(crate) fn dependency_count(&self) -> usize {
-        let _ = (
-            &self.deps.sessions,
-            &self.deps.registry,
-            &self.deps.coordinator,
-            &self.deps.prompt_guard,
-            &self.deps.allowed_backend_ids,
-            &self.deps.operator,
-        );
-        6
-    }
-
     pub(crate) async fn search(
         &self,
         request: KnowledgeSearchRequest,

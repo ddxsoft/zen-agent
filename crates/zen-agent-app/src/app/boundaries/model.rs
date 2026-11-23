@@ -96,7 +96,7 @@ impl ModelChatRequestEventRecorderPort for RuntimeArchitecture {
 #[async_trait]
 impl ModelChatRequestRuntimePort for RuntimeArchitecture {
     fn model_supports_streaming(&self) -> bool {
-        self.handles.chat_model.supports_streaming()
+        self.adapters.chat_model.supports_streaming()
     }
 
     async fn complete_model_request(
@@ -104,7 +104,7 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
     ) -> anyhow::Result<ChatCompletionWithUsage> {
-        self.handles
+        self.adapters
             .chat_model
             .complete_attempt_with_usage(request, attempt)
             .await
@@ -115,7 +115,7 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
     ) -> anyhow::Result<ChatModelStream> {
-        self.handles
+        self.adapters
             .chat_model
             .stream_attempt(request, attempt)
             .await
@@ -195,7 +195,8 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
             return Ok(None);
         }
         let events = self
-            .handles
+            .repos
+            .core
             .runtime_events
             .list_session_events(session_id)
             .await?;
@@ -241,23 +242,23 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
 #[async_trait]
 impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
     fn model_cancellation_safety(&self) -> zen_agent_ports::ExecutionCancellationSafety {
-        self.handles.chat_model.cancellation_safety()
+        self.adapters.chat_model.cancellation_safety()
     }
 
     fn model_tool_name_policy(&self) -> zen_agent_domain::EffectiveToolNamePolicy {
-        self.handles.chat_model.tool_name_policy()
+        self.adapters.chat_model.tool_name_policy()
     }
 
     fn model_reliability_policy(&self) -> zen_agent_domain::ModelReliabilityPolicy {
-        self.handles.chat_model.reliability_policy()
+        self.adapters.chat_model.reliability_policy()
     }
 
     fn model_primary_route(&self) -> zen_agent_ports::ModelRouteDescriptor {
-        self.handles.chat_model.primary_route()
+        self.adapters.chat_model.primary_route()
     }
 
     fn model_fallback_routes(&self) -> Vec<zen_agent_ports::ModelRouteDescriptor> {
-        self.handles.chat_model.fallback_routes()
+        self.adapters.chat_model.fallback_routes()
     }
 
     fn calibration_rollout_mode(&self) -> zen_agent_domain::CalibrationRolloutMode {
@@ -277,7 +278,7 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
             estimator_revision,
         };
         let bucket = match self
-            .handles
+            .service_ports
             .calibration
             .get_calibration_state(&key, policy.policy_revision)
             .await
@@ -405,7 +406,7 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
     }
 
     async fn reload_task_events(&self, task_id: &TaskId) -> anyhow::Result<Vec<TaskEventRecord>> {
-        self.handles.task_events.list_task_events(task_id).await
+        self.repos.core.task_events.list_task_events(task_id).await
     }
 
     fn persist_completion_retry_terminal(
@@ -427,7 +428,8 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         &self,
         session: &SessionRecord,
     ) -> Option<CompactionCheckpointRecord> {
-        self.handles
+        self.repos
+            .memory_and_context
             .context_projections
             .get_latest_compaction_checkpoint(&session.session_id)
             .await
@@ -442,8 +444,8 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
             enabled: self.options.llm_compaction_policy.enabled,
             max_input_units: self.options.llm_compaction_policy.max_input_units,
             max_output_units: self.options.llm_compaction_policy.max_output_units,
-            provider_label: Some(self.handles.chat_model.provider_label()),
-            model_label: Some(self.handles.chat_model.model_label()),
+            provider_label: Some(self.adapters.chat_model.provider_label()),
+            model_label: Some(self.adapters.chat_model.model_label()),
         }
     }
 
@@ -457,7 +459,7 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
     ) -> anyhow::Result<String> {
         let summarizer = StubLlmCompactionSummarizer::new(stub_summarizer_output);
         let output = apply_llm_compaction_summary(
-            &*self.handles.context_projections,
+            &*self.repos.memory_and_context.context_projections,
             &summarizer,
             ApplyLlmCompactionInput {
                 session_id: session.session_id.clone(),
@@ -467,8 +469,8 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
                 summarizer_request,
                 policy: &self.options.llm_compaction_policy,
                 breaker_policy: &self.options.llm_compaction_breaker_policy,
-                provider_label: Some(self.handles.chat_model.provider_label()),
-                model_label: Some(self.handles.chat_model.model_label()),
+                provider_label: Some(self.adapters.chat_model.provider_label()),
+                model_label: Some(self.adapters.chat_model.model_label()),
                 now: time::OffsetDateTime::now_utc(),
             },
         )
@@ -481,7 +483,8 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         prepared_retry: &PreparedReactiveRetryCompaction,
     ) {
         let _ = self
-            .handles
+            .repos
+            .memory_and_context
             .context_projections
             .insert_compaction_checkpoint(prepared_retry.checkpoint.clone())
             .await;
@@ -543,7 +546,7 @@ impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture {
     }
 
     fn model_supports_streaming(&self) -> bool {
-        self.handles.chat_model.supports_streaming()
+        self.adapters.chat_model.supports_streaming()
     }
 
     async fn append_assistant_completion_runtime_event(
@@ -587,7 +590,8 @@ impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture {
             return;
         }
         let Ok(events) = self
-            .handles
+            .repos
+            .core
             .runtime_events
             .list_session_events(&completed_task.session_id)
             .await
@@ -602,7 +606,8 @@ impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture {
         };
         let payload = channel_prompt_evidence_payload_from_diagnostic(evidence);
         if self
-            .handles
+            .repos
+            .channel_and_stewardship
             .channels
             .get_task_delivery_link(
                 &completed_task.task_id,
@@ -692,8 +697,8 @@ impl ModelTurnLoopRuntimePort for RuntimeArchitecture {}
 impl ModelCallStartRuntimePort for RuntimeArchitecture {
     fn model_call_capabilities(&self) -> (ChatModelCapabilityMetadata, bool) {
         (
-            self.handles.chat_model.capability_metadata(),
-            self.handles.chat_model.supports_tools(),
+            self.adapters.chat_model.capability_metadata(),
+            self.adapters.chat_model.supports_tools(),
         )
     }
 
@@ -760,8 +765,8 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
             resolved,
             &session.session_id,
             &session.workspace_id,
-            self.handles.runtime_events.as_ref(),
-            self.handles.context_projections.as_ref(),
+            self.repos.core.runtime_events.as_ref(),
+            self.repos.memory_and_context.context_projections.as_ref(),
             &ContextCompressionPolicy::for_p4_m2(),
         )
         .await
@@ -772,7 +777,7 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
     }
 
     fn frontier_projection_store(&self) -> Arc<dyn ContextProjectionStorePort> {
-        self.handles.context_projections.clone()
+        self.repos.memory_and_context.context_projections.clone()
     }
 
     fn semantic_fold_runtime_dependencies(
@@ -790,7 +795,7 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
         &self,
         session: &SessionRecord,
     ) -> anyhow::Result<Vec<RuntimeEventRecord>> {
-        load_model_loop_events_from_store_for_test(self.handles.runtime_events.as_ref(), session)
+        load_model_loop_events_from_store_for_test(self.repos.core.runtime_events.as_ref(), session)
             .await
     }
 
@@ -816,7 +821,8 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
         &self,
         session_id: &SessionId,
     ) -> anyhow::Result<Option<zen_agent_domain::ContextGuardState>> {
-        self.handles
+        self.repos
+            .memory_and_context
             .context_guard
             .get_context_guard_state(session_id)
             .await
@@ -827,7 +833,8 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
         session_id: &SessionId,
     ) -> anyhow::Result<Vec<crate::session::reduction::SourceSequenceRange>> {
         let checkpoint = self
-            .handles
+            .repos
+            .memory_and_context
             .context_projections
             .get_latest_compaction_checkpoint(session_id)
             .await?;
@@ -845,19 +852,23 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
         &self,
         tool_call_id: &str,
     ) -> anyhow::Result<Option<zen_agent_domain::ToolOutputContextProjectionRecord>> {
-        self.handles
+        self.repos
+            .memory_and_context
             .context_projections
             .get_tool_output_projection(tool_call_id)
             .await
     }
 
     fn transcript_llm_projection_store(&self) -> Arc<dyn ContextProjectionStorePort> {
-        self.handles.context_projections.clone()
+        self.repos.memory_and_context.context_projections.clone()
     }
 
-    fn transcript_llm_summarizer(&self, owner: zen_agent_domain::UserId) -> Arc<dyn LlmCompactionSummarizer> {
+    fn transcript_llm_summarizer(
+        &self,
+        owner: zen_agent_domain::UserId,
+    ) -> Arc<dyn LlmCompactionSummarizer> {
         Arc::new(OwnedChatModelLlmCompactionSummarizer::for_owner(
-            self.handles.chat_model.clone(),
+            self.adapters.chat_model.clone(),
             owner,
         ))
     }
@@ -881,7 +892,8 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
         &self,
         state: zen_agent_domain::ContextGuardState,
     ) -> anyhow::Result<()> {
-        self.handles
+        self.repos
+            .memory_and_context
             .context_guard
             .upsert_context_guard_state(state)
             .await?;
@@ -892,7 +904,8 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
         &self,
         checkpoint: zen_agent_domain::CompactionCheckpointRecord,
     ) -> anyhow::Result<()> {
-        self.handles
+        self.repos
+            .memory_and_context
             .context_projections
             .insert_compaction_checkpoint(checkpoint)
             .await?;
@@ -963,7 +976,8 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         }
         let result = async {
             let task = self
-                .handles
+                .repos
+                .core
                 .tasks
                 .get_task(&prepared.planned_task.task_id)
                 .await?
@@ -985,7 +999,8 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
                 .await?
             };
             let mut next_sequence_no = self
-                .handles
+                .repos
+                .core
                 .runtime_events
                 .list_session_events(&failed_task.session_id)
                 .await?
@@ -1108,8 +1123,8 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
                 resolved_frontier,
                 &session.session_id,
                 &session.workspace_id,
-                &*self.handles.runtime_events,
-                &*self.handles.context_projections,
+                &*self.repos.core.runtime_events,
+                &*self.repos.memory_and_context.context_projections,
                 &ContextCompressionPolicy::for_p4_m2(),
             )
             .await?;

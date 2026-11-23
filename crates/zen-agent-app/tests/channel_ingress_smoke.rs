@@ -403,7 +403,7 @@ async fn duplicate_ingress_reuses_channel_trace() -> anyhow::Result<()> {
         .await?;
     let duplicate = service
         .channel()
-        .submit_channel_ingress(test_email_ingress("dup-msg", "second"))
+        .submit_channel_ingress(test_email_ingress("dup-msg", "first"))
         .await?;
 
     assert_eq!(first.task_id, duplicate.task_id);
@@ -413,6 +413,14 @@ async fn duplicate_ingress_reuses_channel_trace() -> anyhow::Result<()> {
         duplicate.duplicate_reason.as_deref(),
         Some("external_message_id already recorded")
     );
+    let conflict = service
+        .channel()
+        .submit_channel_ingress(test_email_ingress("dup-msg", "second"))
+        .await
+        .expect_err("the same message ID cannot replace the recorded payload");
+    assert!(conflict
+        .to_string()
+        .contains("channel.ingress.scope_or_payload_conflict"));
     let ready = service.stewardship().list_ready_follow_ups(10).await?;
     assert_eq!(ready.len(), 1);
     assert_eq!(ready[0].follow_up_task_id, follow_up.follow_up_task_id);

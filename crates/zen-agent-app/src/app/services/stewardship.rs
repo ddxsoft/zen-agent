@@ -178,21 +178,6 @@ impl StewardshipService {
         "stewardship"
     }
 
-    pub(crate) fn dependency_count(&self) -> usize {
-        let _ = (
-            &self.deps.stewardship,
-            &self.deps.sessions,
-            &self.deps.channels,
-            &self.deps.autonomy,
-            &self.deps.prompt_guard,
-            &self.deps.tasks,
-            &self.deps.experiences,
-            &self.deps.profiles,
-            &self.deps.skill_registry,
-        );
-        9
-    }
-
     pub(crate) async fn create_stewardship_goal(
         &self,
         request: CreateStewardshipGoalRequest,
@@ -796,7 +781,11 @@ mod t3_stewardship_convergence_tests {
             .cancel_follow_up(&Uuid::new_v4().to_string(), "missing".to_owned())
             .await
             .is_err());
-        assert!(app.stewardship().list_ready_follow_ups(10).await?.is_empty());
+        assert!(app
+            .stewardship()
+            .list_ready_follow_ups(10)
+            .await?
+            .is_empty());
 
         let before = app
             .autonomy()

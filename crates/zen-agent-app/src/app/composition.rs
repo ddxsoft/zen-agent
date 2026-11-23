@@ -1,3 +1,4 @@
+use super::runtime_builder::{RuntimeAdapters, StorageRepos};
 use crate::{
     app::{
         constrained_process_descriptor::ConstrainedProcessDescriptor,
@@ -20,7 +21,7 @@ use crate::{
             autonomy::{AutonomyService, AutonomyServiceDeps},
             channel::{
                 ChannelIngressWorkflowStep, ChannelService, ChannelServiceDeps,
-                ChannelTransportPollWorkflow, FeishuCallbackIngressWorkflowStep,
+                FeishuCallbackIngressWorkflowStep,
             },
             diagnostics::{DiagnosticsService, DiagnosticsServiceDeps},
             extensions::{ExtensionService, ExtensionServiceDeps},
@@ -42,11 +43,8 @@ use crate::{
     },
     autonomy::api::AutonomyDecisionRequest,
     channel::snapshot::{
-        ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
-        ChannelDeliveryWorkerStatusSnapshot, ChannelIdentityBindingSnapshot,
-        ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot, ChannelSnapshot,
-        ChannelThreadBindingSnapshot, ChannelTraceListItemSnapshot, ChannelTraceSnapshot,
-        ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot, QueuedChannelDeliverySnapshot,
+        ChannelDeliveryTickResult, ChannelPromptEvidenceSnapshot, FeishuTransportCheckSnapshot,
+        QueuedChannelDeliverySnapshot,
     },
     extensions::catalog_projection::SkillCatalogProjectionCache,
     mcp::{
@@ -55,8 +53,8 @@ use crate::{
     },
     readiness::snapshot::{ReadinessCheckSnapshot, ReadinessRequest, ReadinessSnapshot},
     session::{
-        api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},
-        session_skill_state::SessionSkillStateService,
+        api::{InterruptSessionResult, SubmitPromptResult},
+        session_skill_state::{SessionSkillRuntimePorts, SessionSkillStateService},
         workflow::{
             calibration::{
                 observe_prepared_calibration, prepare_calibration_usage,
@@ -79,7 +77,6 @@ use crate::{
             },
         },
     },
-    stewardship::snapshot::FollowUpTaskSnapshot,
     stewardship::workflow::schedules::build_scheduled_automation_run,
     task::diagnostics::build_task_diagnostics_snapshot,
     task::snapshot::{TaskDiagnosticsSnapshot, ToolDiagnosticsSnapshot},
@@ -97,42 +94,31 @@ use zen_agent_domain::{
     DeliveryAttemptId, ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FollowUpTask,
     GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy,
     LlmCompactionMode, LlmCompactionPolicy, McpAuthorizationState, McpServerCheckEvidence,
-    MemoryDepositionPolicy, MemoryEvidenceRetrievalScope,
-    MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall, PersonalBudgetLimit,
-    ProviderUsageActualEvidence, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    ScheduleIntent, ScheduleIntentId, ScheduleIntentState, ScheduledAutomationRun,
-    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
-    SemanticFoldRuntimeConfig, SessionId, SkillContextBlock, StewardshipGoal, StewardshipGoalId,
-    TaskEventRecord, TaskId, TaskLifecycleState, ToolCallCompletedPayload, ToolCallRecord,
-    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
-    WatchTrigger, WatchTriggerState,
+    MemoryDepositionPolicy, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
+    MemoryFailureCategory, ModelToolCall, PersonalBudgetLimit, ProviderUsageActualEvidence,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent, ScheduleIntentId,
+    ScheduleIntentState, ScheduledAutomationRun, ScheduledAutomationRunKind,
+    ScheduledAutomationRunState, SchedulerGatePolicy, SemanticFoldRuntimeConfig, SessionId,
+    SkillContextBlock, StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId,
+    TaskLifecycleState, ToolCallCompletedPayload, ToolCallRecord, ToolOutputCompactionEvidence,
+    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, WatchTrigger, WatchTriggerState,
 };
 use zen_agent_domain::{SessionRecord, TaskRecord};
 use zen_agent_ports::{
-    AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort, CalibrationStorePort,
-    CanaryPromotionStorePort, ChannelDeliveryGovernanceStatePort, ChannelPairingStorePort,
-    ChannelStorePort, ChannelTraceStorePort, ChannelTransportRegistryPort,
-    ChatModelCapabilityMetadata, ChatModelPort, ContextGuardStorePort, ContextProjectionStorePort,
-    CredentialPoolPort, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort,
-    GatewayBindingStorePort, HookLifecycleObservationRequest, HookLifecycleObserverPort,
-    HookRegistryPort, LearningIntentStorePort, LegacyApprovalHistoryReader,
-    McpAuthorizationStorePort, McpClientPort, McpConfigStorePort,
+    AutonomyStorePort, CalibrationStorePort, CanaryPromotionStorePort,
+    ChannelTransportRegistryPort, ChatModelCapabilityMetadata, ChatModelPort,
+    ContextGuardStorePort, ContextProjectionStorePort, CredentialPoolPort,
+    ExecutableSourceLifecycleStorePort, ExternalSourceTrustPolicyStorePort,
+    FeishuCallbackVerifierPort, HookLifecycleObservationRequest, HookLifecycleObserverPort,
+    HookRegistryPort, McpAuthorizationStorePort, McpClientPort, McpConfigStorePort,
     McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
     McpOAuthPkceCallbackSessionPort, McpOAuthTokenStorePort, McpOperatorStorePort,
-    McpRegistryStorePort, McpToolGrantStorePort, MemoryDepositionStorePort,
-    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    PromptGuardPort, PromptGuardRequest, ReductionMetricsStorePort, RemoteRegistryCatalogPort,
-    RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SemanticRendererPort, SessionSkillConfirmationStorePort,
-    SessionSkillOperationsStorePort, SessionSkillStateStorePort, SessionStorePort,
-    SkillAttachmentProposalStorePort, SkillCandidateStorePort, SkillEffectivenessFeedbackStorePort,
-    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
-    TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest, ToolOutputCompactorPort,
-    ToolRegistryPort, WorkspaceFrontierRuntimePolicyStorePort,
-    WorkspaceReductionPolicyStorePort,
+    McpRegistryStorePort, McpToolGrantStorePort, PromptGuardPort, PromptGuardRequest,
+    ReductionMetricsStorePort, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
+    RemoteRegistryReviewStorePort, SemanticRendererPort, SessionStorePort, StewardshipStorePort,
+    TaskDelegationPlanStorePort, TaskGraphStorePort, TaskStorePort, ToolOutputCompactionRequest,
+    WorkspaceFrontierRuntimePolicyStorePort, WorkspaceReductionPolicyStorePort,
 };
 
 #[path = "composition_helpers.rs"]
@@ -249,11 +235,10 @@ pub(crate) struct RuntimeOptions {
     pub knowledge_use_tracker: Option<Arc<crate::KnowledgeUseTracker>>,
     pub knowledge_feedback: Option<crate::RuntimeKnowledgeFeedbackDeps>,
     pub retrieval_state: Option<crate::retrieval::runtime::RetrievalState>,
-    pub session_skill_deps: Option<crate::RuntimeSessionSkillDeps>,
+    pub session_skill_deps: Option<SessionSkillRuntimePorts>,
     pub team_stores: Option<zen_agent_ports::TeamWorkspaceStoreBundle>,
     pub team_knowledge_store: Option<Arc<dyn zen_agent_ports::TeamKnowledgeStorePort>>,
     pub calibration_store: Option<Arc<dyn zen_agent_ports::CalibrationStorePort>>,
-    pub legacy_approval_store_for_test: Option<Arc<dyn zen_agent_ports::ApprovalRequestStorePort>>,
 }
 impl std::fmt::Debug for RuntimeOptions {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -411,54 +396,12 @@ fn autonomy_level_rank(level: &AutonomyLevel) -> u8 {
 }
 
 #[derive(Clone)]
-pub(crate) struct RuntimeDependencyHandles {
-    pub sessions: Arc<dyn SessionStorePort>,
-    pub skill_attachment_proposals: Arc<dyn SkillAttachmentProposalStorePort>,
-    pub session_skill_states: Arc<dyn SessionSkillStateStorePort>,
-    pub session_skill_confirmations: Arc<dyn SessionSkillConfirmationStorePort>,
-    pub session_skill_operations: Arc<dyn SessionSkillOperationsStorePort>,
-    pub runtime_events: Arc<dyn RuntimeEventStorePort>,
+pub(crate) struct RuntimeServicePorts {
+    pub session_skills: SessionSkillRuntimePorts,
     pub calibration: Arc<dyn CalibrationStorePort>,
-    pub tasks: Arc<dyn TaskStorePort>,
-    pub task_graphs: Arc<dyn TaskGraphRuntimeStore>,
-    pub task_events: Arc<dyn TaskEventStorePort>,
-    pub tool_calls: Arc<dyn ToolCallStorePort>,
-    pub approvals: Arc<dyn LegacyApprovalHistoryReader>,
-    pub background_jobs: Arc<dyn BackgroundJobStorePort>,
-    pub memories: Arc<dyn MemoryStorePort>,
-    pub memory_vector_index: Option<Arc<dyn zen_agent_ports::MemoryVectorIndexPort>>,
-    pub memory_evidence: Arc<dyn MemoryEvidenceStorePort>,
-    pub memory_deposition: Arc<dyn MemoryDepositionStorePort>,
-    pub context_guard: Arc<dyn ContextGuardStorePort>,
-    pub context_projections: Arc<dyn ContextProjectionStorePort>,
-    pub workspace_reduction_policy: Arc<dyn WorkspaceReductionPolicyStorePort>,
-    pub reduction_metrics: Arc<dyn ReductionMetricsStorePort>,
-    pub canary_promotion: Arc<dyn CanaryPromotionStorePort>,
     pub frontier_runtime_policy: Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>,
-    pub tool_registry: Arc<dyn ToolRegistryPort>,
-    pub tool_executor: Arc<dyn ToolExecutorPort>,
-    pub prompt_guard: Arc<dyn PromptGuardPort>,
-    pub tool_output_compactor: Arc<dyn ToolOutputCompactorPort>,
-    pub chat_model: Arc<dyn ChatModelPort>,
-    pub policy: Arc<dyn PolicyEvaluatorPort>,
-    pub budget: Arc<dyn BudgetLedgerPort>,
-    pub sandbox_profiles: Arc<dyn SandboxProfileCatalogPort>,
-    pub extensions: Arc<dyn ExtensionCatalogPort>,
-    pub experiences: Arc<dyn ExperienceRecordStorePort + Send + Sync>,
-    pub learning_intents: Arc<dyn LearningIntentStorePort + Send + Sync>,
-    pub profiles: Arc<dyn ProfileFactStorePort>,
-    pub skill_candidates: Arc<dyn SkillCandidateStorePort>,
-    pub skill_registry: Arc<dyn SkillRegistryStorePort>,
-    pub skill_effectiveness_feedback: Arc<dyn SkillEffectivenessFeedbackStorePort>,
-    pub skill_package_state: Arc<dyn SkillPackageStateStorePort>,
-    pub gateway_bindings: Arc<dyn GatewayBindingStorePort>,
-    pub channels: Arc<dyn ChannelStorePort>,
-    pub channel_pairings: Arc<dyn ChannelPairingStorePort>,
-    pub channel_traces: Arc<dyn ChannelTraceStorePort>,
-    pub channel_delivery_governance: Arc<dyn ChannelDeliveryGovernanceStatePort>,
+    pub memory_vector_index: Option<Arc<dyn zen_agent_ports::MemoryVectorIndexPort>>,
     pub channel_transport_registry: Arc<dyn ChannelTransportRegistryPort>,
-    pub stewardship: Arc<dyn StewardshipStorePort>,
-    pub autonomy: Arc<dyn AutonomyStorePort>,
 }
 #[derive(Clone)]
 pub(crate) struct RuntimeServices {
@@ -611,7 +554,6 @@ impl std::fmt::Debug for RuntimeServices {
 pub struct RuntimeArchitectureSnapshot {
     pub service_count: usize,
     pub service_names: Vec<String>,
-    pub dependency_counts: Vec<(String, usize)>,
     pub dependency_identity: String,
     pub topology_identity: String,
     /// Legacy diagnostics for the removed runtime coordinator.
@@ -624,7 +566,9 @@ pub struct RuntimeArchitectureSnapshot {
 pub(crate) struct RuntimeArchitecture {
     composition_id: Uuid,
     topology_id: Uuid,
-    handles: RuntimeDependencyHandles,
+    repos: StorageRepos,
+    adapters: RuntimeAdapters,
+    service_ports: RuntimeServicePorts,
     services: Arc<RuntimeServices>,
     options: RuntimeOptions,
     skill_attachment_policy_source: SkillAttachmentPolicySource,
@@ -659,41 +603,81 @@ mod team_risk_catalog_tests {
 
     #[tokio::test]
     async fn merged_catalog_uses_the_admission_policy_risk() -> anyhow::Result<()> {
-        use zen_agent_domain::{ToolBackend, ToolInputSchema, ToolPolicyRequest, ToolRiskClass, ToolSpec};
+        use zen_agent_domain::{
+            ToolBackend, ToolInputSchema, ToolPolicyRequest, ToolRiskClass, ToolSpec,
+        };
         let dir = tempfile::tempdir()?;
         let app = crate::RuntimeBuilder::sqlite_defaults()
-            .with_database_url(format!("sqlite://{}", dir.path().join("state.db").display()))
+            .with_database_url(format!(
+                "sqlite://{}",
+                dir.path().join("state.db").display()
+            ))
             .with_workspace_root(dir.path().join("workspace"))
-            .build().await?;
+            .build()
+            .await?;
         let original = app.architecture();
         // Inject a registry projection after the startup wrapper, as dynamic
         // MCP snapshots and Session tools do. Its backend still imposes R3.
-        let tool = ToolSpec::native("mcp.docs.search", "remote query", ToolInputSchema::object(vec![]))
-            .with_backend(ToolBackend::Mcp)
-            .with_risk_class(ToolRiskClass::ReadWorkspace);
+        let tool = ToolSpec::native(
+            "mcp.docs.search",
+            "remote query",
+            ToolInputSchema::object(vec![]),
+        )
+        .with_backend(ToolBackend::Mcp)
+        .with_risk_class(ToolRiskClass::ReadWorkspace);
         let source = format!("{}\n[tools.\"mcp.docs.search\"]\nrisk_class = \"sensitive_shared\"\ndecision = \"approve_maintainer\"\n",
             include_str!("../../../../packaging/policies/team-risk-policy.toml"));
-        let mut handles = original.handles.clone();
-        handles.policy = Arc::new(zen_agent_adapters::TomlRiskPolicyEvaluator::from_toml(&source, &[tool.clone()])?);
-        handles.tool_registry = Arc::new(zen_agent_adapters::CompositeToolRegistry::from_sources(vec![
-            zen_agent_adapters::ToolRegistrySource { source_name: "dynamic-test".into(), tools: vec![tool] },
-        ]));
-        let services = RuntimeServices::build(&handles, &original.options,
-            original.skill_attachment_policy_source.clone(), original.workspace_root.clone(),
-            original.session_tool_budget_limit.clone());
+        let mut adapters = original.adapters.clone();
+        adapters.policy = Arc::new(zen_agent_adapters::TomlRiskPolicyEvaluator::from_toml(
+            &source,
+            &[tool.clone()],
+        )?);
+        adapters.tool_registry = Arc::new(zen_agent_adapters::CompositeToolRegistry::from_sources(
+            vec![zen_agent_adapters::ToolRegistrySource {
+                source_name: "dynamic-test".into(),
+                tools: vec![tool],
+            }],
+        ));
+        let services = RuntimeServices::build(
+            &original.repos,
+            &adapters,
+            &original.service_ports,
+            &original.options,
+            original.skill_attachment_policy_source.clone(),
+            original.workspace_root.clone(),
+            original.session_tool_budget_limit.clone(),
+        );
         let started = app.session().start_session().await?;
-        let session = handles.sessions.get_session(&zen_agent_domain::SessionId(Uuid::parse_str(&started.session_id)?)).await?.unwrap();
+        let session = original
+            .repos
+            .core
+            .sessions
+            .get_session(&zen_agent_domain::SessionId(Uuid::parse_str(
+                &started.session_id,
+            )?))
+            .await?
+            .unwrap();
         for tools in [
             services
                 .tool
                 .list_registered_tools(zen_agent_ports::ToolSpecQuery::all())
                 .await?,
-            services.tool.registered_tools_for_session(&session, None).await?,
+            services
+                .tool
+                .registered_tools_for_session(&session, None)
+                .await?,
         ] {
-            let projected = tools.iter().find(|tool| tool.name == "mcp.docs.search").unwrap();
+            let projected = tools
+                .iter()
+                .find(|tool| tool.name == "mcp.docs.search")
+                .unwrap();
             assert_eq!(projected.risk_class, Some(ToolRiskClass::SensitiveShared));
-            let decision = handles.policy.evaluate_tool_request(
-                ToolPolicyRequest::test_tool(&projected.name).with_registered_tool(projected)).await?;
+            let decision = adapters
+                .policy
+                .evaluate_tool_request(
+                    ToolPolicyRequest::test_tool(&projected.name).with_registered_tool(projected),
+                )
+                .await?;
             assert_eq!(projected.risk_class, decision.risk_class);
         }
         Ok(())

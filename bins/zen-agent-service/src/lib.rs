@@ -5,6 +5,7 @@ pub mod feishu_callback_bridge;
 pub mod grpc;
 pub mod history_evidence;
 pub mod http;
+#[cfg(feature = "test-support")]
 pub mod integration_test;
 pub mod knowledge_feedback;
 mod knowledge_feedback_rpc;
@@ -17,10 +18,10 @@ pub mod team_auth;
 pub mod team_deployment;
 pub mod team_governance;
 mod team_management;
-mod team_sessions;
-mod team_web;
 #[cfg(test)]
 mod team_management_tests;
+mod team_sessions;
+mod team_web;
 #[cfg(test)]
 mod team_web_tests;
 mod web_retrieval;

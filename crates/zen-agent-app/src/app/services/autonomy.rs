@@ -74,11 +74,6 @@ impl AutonomyService {
         "autonomy"
     }
 
-    pub(crate) fn dependency_count(&self) -> usize {
-        let _ = (&self.deps.autonomy, &self.deps.policy);
-        2
-    }
-
     pub(crate) async fn set_workspace_autonomy_level(
         &self,
         workspace_id: &str,
