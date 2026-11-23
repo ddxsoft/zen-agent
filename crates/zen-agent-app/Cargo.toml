@@ -6,6 +6,7 @@ license.workspace = true
 
 [features]
 local-embeddings = ["zen-agent-adapters/local-embeddings"]
+test-support = []
 web-test-fixture = ["zen-agent-adapters/web-test-fixture"]
 
 [lints.clippy]
@@ -47,6 +48,7 @@ zen-agent-scheduler = { path = "../zen-agent-scheduler" }
 zen-agent-sandbox-init = { path = "../../bins/zen-agent-sandbox-init" }
 
 [dev-dependencies]
+zen-agent-app = { path = ".", features = ["test-support"] }
 zen-agent-adapters = { path = "../zen-agent-adapters", features = ["web-test-fixture"] }
 sqlx.workspace = true
 anyhow.workspace = true

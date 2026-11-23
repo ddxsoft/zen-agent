@@ -91,26 +91,6 @@ impl TurnService {
         "turn"
     }
 
-    pub(crate) fn dependency_count(&self) -> usize {
-        let _ = (
-            &self.deps.chat_model,
-            &self.deps.prompt_guard,
-            &self.deps.context_projections,
-            &self.deps.runtime_events,
-            &self.deps.memories,
-            &self.deps.memory_evidence,
-            &self.deps.profiles,
-            &self.deps.extension_catalog,
-            &self.deps.stewardship,
-            &self.deps.context_sources,
-            &self.deps.provider_cost_estimator,
-            &self.deps.llm_compaction_policy,
-            &self.deps.llm_compaction_breaker_policy,
-            &self.deps.side_effects,
-        );
-        14
-    }
-
     #[allow(dead_code)]
     pub(crate) async fn load_prompt_context(
         &self,

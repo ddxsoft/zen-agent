@@ -20,6 +20,7 @@ zen-agent-domain = { path = "../zen-agent-domain" }
 zen-agent-ports = { path = "../zen-agent-ports" }
 
 [dev-dependencies]
+zen-agent-app = { path = "../zen-agent-app", features = ["test-support"] }
 anyhow.workspace = true
 async-trait.workspace = true
 futures.workspace = true

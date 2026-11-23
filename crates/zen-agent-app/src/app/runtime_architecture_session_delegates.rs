@@ -1,7 +1,8 @@
 impl RuntimeArchitecture {
     pub(crate) async fn remote_event_head(&self, id: &str) -> anyhow::Result<i64> {
         Ok(self
-            .handles
+            .repos
+            .core
             .runtime_events
             .summarize_session_events(&zen_agent_domain::SessionId(uuid::Uuid::parse_str(id)?))
             .await?
@@ -13,7 +14,8 @@ impl RuntimeArchitecture {
         id: &str,
         after: i64,
     ) -> anyhow::Result<Vec<zen_agent_domain::RuntimeEventRecord>> {
-        self.handles
+        self.repos
+            .core
             .runtime_events
             .list_session_events_after_bounded(
                 &zen_agent_domain::SessionId(uuid::Uuid::parse_str(id)?),
@@ -111,12 +113,4 @@ impl RuntimeArchitecture {
         }
         self.services.session.interrupt_session(session_id).await
     }
-
-    pub(crate) async fn resume_session(
-        &self,
-        session_id: String,
-    ) -> anyhow::Result<ResumeSessionResult> {
-        self.services.session.resume_session(session_id).await
-    }
-
 }

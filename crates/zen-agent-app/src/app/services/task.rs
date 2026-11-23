@@ -11,23 +11,23 @@ use uuid::Uuid;
 use zen_agent_domain::{
     evaluate_memory_archivist_threshold, ApprovalRequestId, ApprovalRequestRecord,
     ApprovalRequestState, ApprovalRequiredPayload, ApprovalResolvedPayload, ApprovalSafetyContext,
-    AssistantTurnCompletedPayload, BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, BackgroundJobScheduledPayload,
-    BackgroundJobStartedPayload, ContextSignalEmittedPayload, MemoryArchivistMode,
-    MemoryArchivistPreset, MemoryArchivistThresholdInput, MemoryDepositionDegradedReason,
-    MemoryDepositionPolicy, MemoryDepositionRunSummary, RuntimeEventKind, RuntimeEventRecord,
-    SchedulerFailureClass, SchedulerMutationOutcome, SchedulerRetryDisposition,
-    ScopedApprovalRequestRecord, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord,
-    TaskId, TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
-    ToolCallCompletedPayload, ToolCallLifecycleState, ToolCallRequestedPayload,
-    ToolRuntimeContractKind, ToolRuntimeOutcome,
+    AssistantTurnCompletedPayload, BackgroundJobId, BackgroundJobLifecycleState,
+    BackgroundJobRecord, BackgroundJobScheduledPayload, BackgroundJobStartedPayload,
+    ContextSignalEmittedPayload, MemoryArchivistMode, MemoryArchivistPreset,
+    MemoryArchivistThresholdInput, MemoryDepositionDegradedReason, MemoryDepositionPolicy,
+    MemoryDepositionRunSummary, RuntimeEventKind, RuntimeEventRecord, SchedulerFailureClass,
+    SchedulerMutationOutcome, SchedulerRetryDisposition, ScopedApprovalRequestRecord,
+    TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState,
+    TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload,
+    ToolCallLifecycleState, ToolCallRequestedPayload, ToolRuntimeContractKind, ToolRuntimeOutcome,
 };
 use zen_agent_ports::{
     ApprovalDecision, BackgroundJobClaimRequest, BackgroundJobCompletionRequest,
     BackgroundJobFailureRequest, BackgroundJobLeaseRenewRequest, BackgroundJobPublication,
-    BackgroundJobRecoveryRequest, BackgroundJobStorePort, ClaimedBackgroundJob, ConsumePolicyToolOutcome,
-    DecideScopedApprovalOutcome, LearningIntentStorePort, LegacyApprovalHistoryReader,
-    MemoryDepositionStorePort, MemoryStorePort, SessionStorePort, TaskEventStorePort,
-    TaskStorePort, ToolCallStorePort,
+    BackgroundJobRecoveryRequest, BackgroundJobStorePort, ClaimedBackgroundJob,
+    ConsumePolicyToolOutcome, DecideScopedApprovalOutcome, LearningIntentStorePort,
+    LegacyApprovalHistoryReader, MemoryDepositionStorePort, MemoryStorePort, SessionStorePort,
+    TaskEventStorePort, TaskStorePort, ToolCallStorePort,
 };
 
 use zen_agent_runtime_query::{TaskQueries, TaskQueryPorts};
@@ -40,9 +40,9 @@ use crate::{
         },
         core_types::{
             ApprovalPolicyToolAction, ApprovalResponseResolution, ApprovalResponseResolutionInput,
-            ApprovedToolContinuationPreparation,
-            PolicyToolApprovalOutcome, PolicyToolApprovalRequest,
-            RuntimeTaskTransitionOutcome, TaskExecutionState, TaskTransitionInput,
+            ApprovedToolContinuationPreparation, PolicyToolApprovalOutcome,
+            PolicyToolApprovalRequest, RuntimeTaskTransitionOutcome, TaskExecutionState,
+            TaskTransitionInput,
         },
         policy_tool_approval_handoff::PolicyToolApprovalHandoff,
         sandbox_process_bridge::SandboxProcessBridge,
@@ -65,8 +65,8 @@ use crate::{
         api::{ApprovalExpirySweepResult, ExpirePendingApprovalsInput, SchedulerTickResult},
         diagnostics::build_latest_stuck_reason,
         snapshot::{
-            ApprovalRequestSnapshot, BackgroundJobSnapshot,
-            RememberedApprovalDecisionSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot,
+            ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
+            TaskEventDeltaSnapshot, TaskRuntimeSnapshot,
         },
         workflow::approvals::{build_approval_request_snapshot, parse_policy_tool_approval_action},
         workflow::background_jobs::{
@@ -144,25 +144,6 @@ impl TaskService {
 
     pub(crate) const fn service_name(&self) -> &'static str {
         "task"
-    }
-
-    pub(crate) fn dependency_count(&self) -> usize {
-        let _ = (
-            &self.deps.tasks,
-            &self.deps.task_events,
-            &self.deps.approvals,
-            &self.deps.scoped_approvals,
-            &self.deps.sessions,
-            &self.deps.background_jobs,
-            &self.deps.journal,
-            &self.deps.memories,
-            &self.deps.memory_deposition,
-            &self.deps.learning_intents,
-            &self.deps.memory_deposition_policy,
-            &self.deps.workspace_root,
-            &self.deps.local_approval_profile_id,
-        );
-        13
     }
 
     pub(crate) async fn get_task_record(&self, task_id: &TaskId) -> Result<Option<TaskRecord>> {
@@ -735,7 +716,10 @@ impl LearningTaskReader for TaskService {
 
 #[async_trait]
 impl ChannelTaskReader for TaskService {
-    async fn get_channel_task(&self, task_id: &zen_agent_domain::TaskId) -> Result<Option<TaskRecord>> {
+    async fn get_channel_task(
+        &self,
+        task_id: &zen_agent_domain::TaskId,
+    ) -> Result<Option<TaskRecord>> {
         self.deps.tasks.get_task(task_id).await
     }
     async fn latest_channel_task_for_session(
@@ -1163,9 +1147,9 @@ mod pending_output_process_tests {
     };
     use zen_agent_domain::{
         ApprovalPresentationV1, ApprovalRequestLifecycle, ApprovalScope, ApprovalTtlPolicy,
-        BackendKind, ExecutionOrigin, RiskClass,
-        ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest, SessionId,
-        SessionLifecycleState, SessionRecord, ToolCallId, ToolCallRecord,
+        BackendKind, ExecutionOrigin, RiskClass, ScopedApprovalRequestId,
+        ScopedApprovalRequestRecord, SecurityDigest, SessionId, SessionLifecycleState,
+        SessionRecord, ToolCallId, ToolCallRecord,
     };
     use zen_agent_ports::{ApprovalAuthorityStorePort, PendingBrokeredOutputBinding};
 
@@ -1480,14 +1464,32 @@ mod pending_output_process_tests {
             .as_ref()
             .unwrap();
         let first = policy.admit(input.clone()).await?.record;
-        let changed = policy.as_ref().clone().with_policy_revision(&format!("sha256:{}", "f".repeat(64)));
-        let error = changed.decide_for_actor(
-            None, &first, ApprovalDecision::Approve, zen_agent_domain::ApprovalScope::Once,
-            "operator".into(), String::new(), OffsetDateTime::now_utc(),
-        ).await.unwrap_err();
+        let changed = policy
+            .as_ref()
+            .clone()
+            .with_policy_revision(&format!("sha256:{}", "f".repeat(64)));
+        let error = changed
+            .decide_for_actor(
+                None,
+                &first,
+                ApprovalDecision::Approve,
+                zen_agent_domain::ApprovalScope::Once,
+                "operator".into(),
+                String::new(),
+                OffsetDateTime::now_utc(),
+            )
+            .await
+            .unwrap_err();
         assert!(error.to_string().contains("policy_changed"));
-        let error = changed.consume(&first.request_id, first.updated_at, OffsetDateTime::now_utc())
-            .await.err().expect("old policy cannot consume");
+        let error = changed
+            .consume(
+                &first.request_id,
+                first.updated_at,
+                OffsetDateTime::now_utc(),
+            )
+            .await
+            .err()
+            .expect("old policy cannot consume");
         assert!(error.to_string().contains("policy_changed"));
         let retried = policy.admit(input.clone()).await?.record;
         assert_eq!(first.request_id, retried.request_id);

@@ -14,19 +14,24 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use time::{Duration, OffsetDateTime};
+#[cfg(any(test, feature = "test-support"))]
+use zen_agent_domain::ResourceIdentity;
 use zen_agent_domain::{
     ApprovalMode, ApprovalScope, ApprovalTtlPolicy, BackendKind, EnvironmentPolicy,
     ExecutionIdentity, ExecutionMode, ExecutionOrigin, GrantCoverageRequest, GrantScope,
     GrantScopeInput, MountAccess, MountRule, NetworkMode, ProcessOperationKind, ProcessPolicy,
-    ResourceBinding, ResourceIdentity, ResourceLimits, RiskAssessment, RiskClass,
-    SandboxAttestation, SandboxExecRequest, SandboxExecutionPlan, SandboxExecutionPlanInput,
-    SandboxRequestIdentity, SecurityDigest, ToolAvailability, ToolBackend, ToolCategory,
-    ToolExecutionMode, ToolInputSchema, ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
+    ResourceBinding, ResourceLimits, RiskAssessment, RiskClass, SandboxAttestation,
+    SandboxExecRequest, SandboxExecutionPlan, SandboxExecutionPlanInput, SandboxRequestIdentity,
+    SecurityDigest, ToolAvailability, ToolBackend, ToolCategory, ToolExecutionMode,
+    ToolInputSchema, ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
 };
 
+#[cfg(any(test, feature = "test-support"))]
 const DESCRIPTOR_SCHEMA: &str = "v0.20.0-m6-constrained-descriptor-v1";
 const TOOL_NAME: &str = "constrained.snapshot.test";
+#[cfg(any(test, feature = "test-support"))]
 const OPERATION: &str = "constrained_snapshot_test";
+#[cfg(any(test, feature = "test-support"))]
 const ARGV_CONTRACT_REVISION: &str = "constrained-snapshot-argv-v1";
 const POLICY_REVISION: &str = "v0.20.0-m6-constrained-policy-v1";
 
@@ -60,6 +65,7 @@ pub fn constrained_process_tool_spec_for_test() -> ToolSpec {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone)]
 pub struct ConstrainedProcessDescriptorRegistration {
     pub descriptor_file: PathBuf,
@@ -108,6 +114,7 @@ pub struct ConstrainedProcessDescriptor {
     executable_digest: SecurityDigest,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DescriptorFile {
@@ -134,6 +141,7 @@ struct ConstrainedInput {
 }
 
 impl ConstrainedProcessDescriptor {
+    #[cfg(any(test, feature = "test-support"))]
     pub fn register(input: ConstrainedProcessDescriptorRegistration) -> Result<Self> {
         let bytes = std::fs::read(&input.descriptor_file).context("read constrained descriptor")?;
         ensure!(bytes.len() <= 16 * 1024, "constrained descriptor too large");
@@ -513,6 +521,7 @@ impl ConstrainedProcessDescriptor {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn validate_token(label: &str, value: &str, max: usize) -> Result<()> {
     if value.is_empty()
         || value.len() > max
@@ -524,6 +533,7 @@ fn validate_token(label: &str, value: &str, max: usize) -> Result<()> {
     Ok(())
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn validate_relative_file_name(value: &str) -> Result<()> {
     validate_token("entry", value, 128)?;
     let path = Path::new(value);
@@ -534,6 +544,7 @@ fn validate_relative_file_name(value: &str) -> Result<()> {
     Ok(())
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn canonical_plain_directory(path: &Path) -> Result<PathBuf> {
     let canonical = path.canonicalize()?;
     let metadata = std::fs::symlink_metadata(&canonical)?;
@@ -549,6 +560,7 @@ fn plain_regular_file(path: &Path) -> Result<bool> {
     Ok(metadata.is_file() && !metadata.file_type().is_symlink())
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn snapshot_binding(path: &Path, digest: SecurityDigest) -> Result<ResourceBinding> {
     ResourceBinding::new(
         path.to_string_lossy()
@@ -742,8 +754,8 @@ mod tests {
         )?);
         assert_ne!(grant.covers(&drift, now, false), GrantCoverage::Covered);
 
-        let wrong_hash = ConstrainedProcessDescriptor::register(
-            ConstrainedProcessDescriptorRegistration {
+        let wrong_hash =
+            ConstrainedProcessDescriptor::register(ConstrainedProcessDescriptorRegistration {
                 descriptor_file: fixture.descriptor.clone(),
                 authorization_root: fixture.root.clone(),
                 source_root: fixture.source.clone(),
@@ -753,8 +765,7 @@ mod tests {
                     "5".repeat(64)
                 ))?,
                 image_platform: "linux/amd64".to_owned(),
-            },
-        );
+            });
         assert!(wrong_hash.is_err());
         Ok(())
     }

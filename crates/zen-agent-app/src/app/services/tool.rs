@@ -3,34 +3,29 @@ use std::{path::PathBuf, sync::Arc};
 use anyhow::Result;
 use async_trait::async_trait;
 use time::OffsetDateTime;
-use zen_agent_domain::{
-    McpApprovalBindingDigest, PersonalBudgetLimit,
-    PolicyDecisionOutcome,
-};
+use zen_agent_domain::{McpApprovalBindingDigest, PersonalBudgetLimit, PolicyDecisionOutcome};
 use zen_agent_ports::{
-    BudgetLedgerPort, LegacyApprovalHistoryReader,
-    McpToolGrantStorePort, PolicyEvaluatorPort, SandboxProfileCatalogPort, SessionStorePort,
-    ToolCallStorePort,
-    ToolExecutorPort, ToolOutputCompactorPort, ToolRegistryPort,
+    BudgetLedgerPort, LegacyApprovalHistoryReader, McpToolGrantStorePort, PolicyEvaluatorPort,
+    SandboxProfileCatalogPort, SessionStorePort, ToolCallStorePort, ToolExecutorPort,
+    ToolOutputCompactorPort, ToolRegistryPort,
 };
 
 use crate::{
     app::{
         constrained_process_descriptor::ConstrainedProcessDescriptor,
         contracts::{
-            ApprovalCommands, McpCatalogRegistryReader, MemoryRecallToolRuntime, RuntimeEventJournal, RuntimeSideEffects, SkillDiscoveryToolRuntime,
+            ApprovalCommands, McpCatalogRegistryReader, MemoryRecallToolRuntime,
+            RuntimeEventJournal, RuntimeSideEffects, SkillDiscoveryToolRuntime,
             ToolDiagnosticsEvidenceReader, ToolRuntime,
         },
         core_types::{
-            ApprovedToolContinuationInput, ExecuteToolCallInput, PromptExecutionMode, RegisteredToolExecutionResult, ToolCallExecutionOutcome,
+            ApprovedToolContinuationInput, ExecuteToolCallInput, PromptExecutionMode,
+            RegisteredToolExecutionResult, ToolCallExecutionOutcome,
         },
         sandbox_process_bridge::SandboxProcessBridge,
         scoped_approval_handoff::ScopedApprovalHandoff,
     },
-    task::workflow::{
-            tool_calls::ParsedToolPrompt,
-            visible_tools::VisibleToolResolution,
-        },
+    task::workflow::{tool_calls::ParsedToolPrompt, visible_tools::VisibleToolResolution},
 };
 
 mod admission_gate;
@@ -109,35 +104,6 @@ impl ToolService {
 
     pub(crate) const fn service_name(&self) -> &'static str {
         "tool"
-    }
-
-    pub(crate) fn dependency_count(&self) -> usize {
-        let _ = (
-            &self.deps.registry,
-            &self.deps.executor,
-            &self.deps.memory_recall,
-            &self.deps.skill_discovery,
-            &self.deps.tool_calls,
-            &self.deps.sessions,
-            &self.deps.policy,
-            &self.deps.sandbox_profiles,
-            &self.deps.budget,
-            &self.deps.output_compactor,
-            &self.deps.approval_requests,
-            &self.deps.workspace_root,
-            &self.deps.local_approval_profile_id,
-            &self.deps.session_tool_budget_limit,
-            &self.deps.model_supports_tools,
-            &self.deps.journal,
-            &self.deps.approvals,
-            &self.deps.diagnostics_evidence,
-            &self.deps.mcp_catalog_registry,
-            &self.deps.side_effects,
-            &self.deps.sandbox_process_bridge,
-            &self.deps.scoped_approval_handoff,
-            &self.deps.constrained_process_descriptor,
-        );
-        23
     }
 }
 

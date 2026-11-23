@@ -101,17 +101,6 @@ impl PromptContextService {
         "prompt_context"
     }
 
-    pub(crate) fn dependency_count(&self) -> usize {
-        let _ = (
-            &self.deps.memories,
-            &self.deps.evidence,
-            &self.deps.profiles,
-            &self.deps.skill_registry,
-            &self.deps.vector_index,
-        );
-        5
-    }
-
     pub(crate) fn set_semantic_memory(&mut self, deps: Option<crate::RuntimeSemanticMemoryDeps>) {
         if deps.is_some() {
             self.context_policy.hybrid_recall_enabled = true;

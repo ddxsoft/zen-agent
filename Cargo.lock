@@ -6092,6 +6092,7 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "zen-agent-adapters",
+ "zen-agent-app",
  "zen-agent-channel-composition",
  "zen-agent-context",
  "zen-agent-core",
@@ -6441,6 +6442,7 @@ dependencies = [
  "zen-agent-llm-bridge",
  "zen-agent-ports",
  "zen-agent-proto",
+ "zen-agent-service",
 ]
 
 [[package]]

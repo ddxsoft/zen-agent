@@ -244,3 +244,17 @@ pub trait SessionSkillConfirmationStorePort: Send + Sync {
         request: ConfirmSessionSkillAttachmentRequest,
     ) -> Result<ConfirmSessionSkillAttachmentOutcome>;
 }
+
+/// Store capability used by the session skill workflow. Confirmation updates
+/// the proposal and the attached state in the store's atomic operation.
+pub trait SessionSkillStorePort:
+    SkillAttachmentProposalStorePort + SessionSkillStateStorePort + SessionSkillConfirmationStorePort
+{
+}
+
+impl<T> SessionSkillStorePort for T where
+    T: SkillAttachmentProposalStorePort
+        + SessionSkillStateStorePort
+        + SessionSkillConfirmationStorePort
+{
+}

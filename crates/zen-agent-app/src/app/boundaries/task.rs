@@ -31,13 +31,10 @@ use crate::{
         submit_prompt::{PromptAssemblyTrace, PromptPressureInput},
     },
     task::{
-        api::{ApprovalResponseResult, SchedulerTickResult},
+        api::ApprovalResponseResult,
         graph_service::TaskGraphService,
         service::{ApprovedToolContinuationRunner, TaskAppRuntimePort, TaskTerminalObserver},
-        snapshot::{
-            ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
-            TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
-        },
+        snapshot::{TaskDiagnosticsSnapshot, TaskRuntimeSnapshot},
     },
 };
 
@@ -104,23 +101,6 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
             .await
     }
 
-    async fn list_task_events(
-        &self,
-        task_id: String,
-    ) -> anyhow::Result<Vec<TaskEventDeltaSnapshot>> {
-        self.task_service().list_task_events(task_id).await
-    }
-
-    async fn list_task_events_after(
-        &self,
-        task_id: String,
-        after_sequence_no: i64,
-    ) -> anyhow::Result<Vec<TaskEventDeltaSnapshot>> {
-        self.task_service()
-            .list_task_events_after(task_id, after_sequence_no)
-            .await
-    }
-
     async fn inspect_task(
         &self,
         task_id: String,
@@ -130,10 +110,6 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
         RuntimeArchitecture::inspect_task(self, task_id, after_sequence_no, limit).await
     }
 
-    async fn list_task_tool_calls(&self, task_id: String) -> anyhow::Result<Vec<ToolCallSnapshot>> {
-        self.tool_service().list_task_tool_calls(task_id).await
-    }
-
     async fn get_tool_output_projection(
         &self,
         tool_call_id: String,
@@ -141,127 +117,11 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
         RuntimeArchitecture::get_tool_output_projection(self, &tool_call_id).await
     }
 
-    async fn get_background_job(
-        &self,
-        background_job_id: String,
-    ) -> anyhow::Result<Option<BackgroundJobSnapshot>> {
-        self.task_service().get_background_job(background_job_id).await
-    }
-
-    async fn list_task_background_jobs(
-        &self,
-        task_id: String,
-    ) -> anyhow::Result<Vec<BackgroundJobSnapshot>> {
-        self.task_service().list_task_background_jobs(task_id).await
-    }
-
-    async fn run_due_background_jobs_once(
-        &self,
-        now: time::OffsetDateTime,
-    ) -> anyhow::Result<SchedulerTickResult> {
-        self.task_service().run_due_background_jobs_once(now).await
-    }
-
-    async fn enqueue_memory_archivist_for_test(
-        &self,
-        session_id: String,
-        workspace_id: String,
-    ) -> anyhow::Result<BackgroundJobSnapshot> {
-        self.task_service()
-            .enqueue_memory_archivist_for_test(session_id, workspace_id)
-            .await
-    }
-
-    async fn get_approval_request(
-        &self,
-        approval_request_id: String,
-    ) -> anyhow::Result<Option<ApprovalRequestSnapshot>> {
-        self.task_service()
-            .get_approval_request(approval_request_id)
-            .await
-    }
-
-    async fn get_approval_decision_summary(
-        &self,
-        approval_request_id: String,
-        actor: zen_agent_domain::ActorContext,
-    ) -> anyhow::Result<crate::ApprovalDecisionSummary> {
-        self.task_service()
-            .get_approval_decision_summary(approval_request_id, actor)
-            .await
-    }
-
-    async fn remember_approval_decision_for_test(
-        &self,
-        pattern_key: String,
-        note: String,
-    ) -> anyhow::Result<()> {
-        RuntimeArchitecture::remember_approval_decision_for_test(self, pattern_key, note).await
-    }
-
-    async fn list_remembered_approvals(
-        &self,
-    ) -> anyhow::Result<Vec<RememberedApprovalDecisionSnapshot>> {
-        self.task_service().list_remembered_approvals().await
-    }
-
-    async fn revoke_remembered_approval(
-        &self,
-        remembered_approval_id: String,
-    ) -> anyhow::Result<bool> {
-        self.task_service()
-            .revoke_remembered_approval(remembered_approval_id)
-            .await
-    }
-
-    async fn cancel_task_for_owner(
-        &self,
-        owner: zen_agent_domain::UserId,
-        task_id: String,
-        note: String,
-    ) -> anyhow::Result<TaskRuntimeSnapshot> {
-        self.task_service()
-            .cancel_task_for_owner(owner, task_id, note)
-            .await
-    }
-    async fn cancel_task(
-        &self,
-        task_id: String,
-        note: String,
-    ) -> anyhow::Result<TaskRuntimeSnapshot> {
-        self.task_service().cancel_task(task_id, note).await
-    }
-
     async fn resolve_approval_response(
         &self,
         input: ApprovalResponseResolutionInput,
     ) -> anyhow::Result<ApprovalResponseResolution> {
         RuntimeArchitecture::resolve_approval_response(self, input).await
-    }
-
-    async fn complete_resolved_approval_without_tool_continuation(
-        &self,
-        resolution: ApprovalResponseResolution,
-    ) -> anyhow::Result<TaskRecord> {
-        self.task_service()
-            .complete_resolved_approval_without_tool_continuation(resolution)
-            .await
-    }
-
-    async fn expire_pending_approvals(
-        &self,
-        input: crate::task::api::ExpirePendingApprovalsInput,
-    ) -> anyhow::Result<crate::task::api::ApprovalExpirySweepResult> {
-        self.task_service().expire_pending_approvals(input).await
-    }
-
-    async fn reconcile_fail_closed_approvals(
-        &self,
-        input: crate::task::api::ExpirePendingApprovalsInput,
-    ) -> anyhow::Result<crate::task::api::ApprovalExpirySweepResult> {
-        self.task_service()
-            .reconcile_fail_closed_approvals(input)
-            .await
     }
 }
 
@@ -280,7 +140,8 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
         &self,
         session_id: &SessionId,
     ) -> anyhow::Result<SessionRecord> {
-        self.handles
+        self.repos
+            .core
             .sessions
             .get_session(session_id)
             .await?
@@ -426,8 +287,8 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
         load_or_rebuild_session_prompt_context(
             &session.session_id,
             &session.workspace_id,
-            &*self.handles.runtime_events,
-            &*self.handles.context_projections,
+            &*self.repos.core.runtime_events,
+            &*self.repos.memory_and_context.context_projections,
             &ContextCompressionPolicy::for_p4_m2(),
         )
         .await
@@ -438,7 +299,8 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
         session: &SessionRecord,
     ) -> ApprovedToolMemoryContext {
         match self
-            .handles
+            .repos
+            .memory_and_context
             .memories
             .list_memories_for_context(&session.workspace_id, Some(&session.session_id))
             .await
@@ -471,7 +333,8 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
         session: &SessionRecord,
     ) -> ApprovedToolProfileContext {
         match self
-            .handles
+            .repos
+            .learning_and_skills
             .profiles
             .list_active_profile_facts_for_context(&session.workspace_id, 16)
             .await

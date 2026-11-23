@@ -40,7 +40,8 @@ impl RuntimeArchitecture {
             return Ok(());
         }
         let summary = self
-            .handles
+            .repos
+            .core
             .runtime_events
             .summarize_session_events(session_id)
             .await
@@ -214,9 +215,9 @@ impl RuntimeArchitecture {
         &self,
         session_id: SessionId,
     ) -> anyhow::Result<Option<zen_agent_domain::SessionSkillState>> {
-        self.handles
-            .session_skill_states
-            .get_session_skill_state(&session_id)
+        self.services
+            .session_skill_state
+            .read_persisted_state(&session_id)
             .await
     }
 
@@ -441,31 +442,6 @@ impl RuntimeArchitecture {
             }
         };
         Ok(TaskExecutionState { task })
-    }
-
-    pub(crate) async fn remember_approval_decision_for_test(
-        &self,
-        pattern_key: String,
-        note: String,
-    ) -> anyhow::Result<()> {
-        let store = self
-            .options()
-            .legacy_approval_store_for_test
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("legacy fixture store unavailable"))?;
-        zen_agent_ports::ApprovalRequestStorePort::remember_approval_decision(
-            store,
-            zen_agent_domain::RememberedApprovalDecision {
-                remembered_approval_id: Uuid::new_v4().to_string(),
-                profile_id: "local".to_owned(),
-                pattern_key,
-                decision: "APPROVED".to_owned(),
-                note,
-                created_at: time::OffsetDateTime::now_utc(),
-            },
-        )
-        .await?;
-        Ok(())
     }
 
     pub(crate) async fn resolve_approval_response(

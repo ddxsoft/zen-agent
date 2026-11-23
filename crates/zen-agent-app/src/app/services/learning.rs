@@ -135,23 +135,6 @@ impl LearningService {
         self.deps.skill_effectiveness.diagnostics()
     }
 
-    pub(crate) fn dependency_count(&self) -> usize {
-        let _ = (
-            &self.deps.experiences,
-            &self.deps.learning_intents,
-            &self.deps.profiles,
-            &self.deps.skill_candidates,
-            &self.deps.skill_registry,
-            &self.deps.tasks,
-            &self.deps.memory_evidence,
-            &self.deps.goal_links,
-            &self.deps.extension_catalog,
-            &self.deps.journal,
-            &self.deps.terminal_projection,
-        );
-        11
-    }
-
     pub(crate) async fn get_experience_record_for_task(
         &self,
         task_id: String,
@@ -291,7 +274,9 @@ impl LearningService {
                 target: LearningIntentRouteTarget::DeferredReview,
                 target_id: None,
                 status: "DEFERRED".to_owned(),
-                degraded_reason: Some("learning.route.manual_review_required:memory_note".to_owned()),
+                degraded_reason: Some(
+                    "learning.route.manual_review_required:memory_note".to_owned(),
+                ),
             },
             LearningIntentKind::ScheduleLearningFeedback => LearningIntentRouteResult {
                 target: LearningIntentRouteTarget::DeferredReview,
@@ -1180,7 +1165,10 @@ impl LearningDiagnosticsReader for LearningService {
         events: &[RuntimeEventRecord],
         active_skill_version_count: u32,
     ) -> SessionSkillContextEventDiagnosticsInput {
-        self.inspect_session_skill_context_event_diagnostics_impl(events, active_skill_version_count)
+        self.inspect_session_skill_context_event_diagnostics_impl(
+            events,
+            active_skill_version_count,
+        )
     }
 }
 
@@ -1708,7 +1696,8 @@ mod tests {
                             svc.deps.learning_intents = Arc::new(RecordingLearningIntentStore {
                                 intent: std::sync::Mutex::new(intent.clone()),
                             });
-                            svc.deps.memory_evidence = Arc::new(RecordingEvidenceRecorder::default());
+                            svc.deps.memory_evidence =
+                                Arc::new(RecordingEvidenceRecorder::default());
                             svc.deps.goal_links = Arc::new(RecordingGoalLinkRecorder::default());
                             let routed = svc
                                 .route_learning_intent(

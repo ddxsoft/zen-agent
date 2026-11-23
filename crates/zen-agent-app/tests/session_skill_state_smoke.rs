@@ -281,9 +281,6 @@ async fn runtime_builder_injects_session_skill_dependencies_without_prompt_activ
         .service_names
         .windows(2)
         .any(|names| names == ["session", "session_skill_state"]));
-    assert!(snapshot
-        .dependency_counts
-        .contains(&("session_skill_state".to_owned(), 3)));
     assert_eq!(proposal_store.calls.load(Ordering::SeqCst), 0);
     assert_eq!(state_store.calls.load(Ordering::SeqCst), 0);
     assert_eq!(operations_store.calls.load(Ordering::SeqCst), 0);

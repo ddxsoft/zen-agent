@@ -9,14 +9,14 @@ mod external_source_trust;
 mod history;
 mod hook;
 mod knowledge;
+mod team_approval_cards;
+mod team_audit;
 pub mod team_auth;
 pub mod team_execution;
-pub mod team_tokens;
 pub mod team_iam;
-mod team_audit;
-mod team_approval_cards;
 pub mod team_resources;
 pub mod team_retrieval;
+pub mod team_tokens;
 pub mod workspace;
 pub use knowledge::KnowledgeFeedbackService;
 pub use knowledge::RuntimeKnowledgeFeedbackDeps;
@@ -29,6 +29,7 @@ pub use memory::semantic::{
 };
 pub use memory::semantic::{frozen_semantic_calibration, RuntimeSemanticMemoryDeps};
 pub use memory::semantic::{SemanticBuildStatus, SemanticIndexBuilder};
+mod maintenance;
 mod provider_check;
 mod provider_profile;
 pub mod readiness;
@@ -37,7 +38,6 @@ mod retrieval;
 pub mod retrieval_test_support;
 pub mod sandbox_execution;
 mod scheduler;
-mod maintenance;
 pub use maintenance::service::RuntimeMaintenanceDeps;
 mod service_shell;
 mod session;
@@ -64,12 +64,12 @@ pub use app::calibration_rollout::{
     CalibrationRuntimeDecision, ResolvedAttemptCalibration,
 };
 
-pub use session::workflow::replay::project_transcript;
 #[doc(hidden)]
 pub use session::workflow::calibration::{
     observe_prepared_calibration, prepare_calibration_usage, CalibrationObservationOutcome,
     CalibrationUsagePreparation,
 };
+pub use session::workflow::replay::project_transcript;
 
 #[doc(hidden)]
 pub use session::workflow::frontier_commit::{
@@ -81,8 +81,7 @@ pub use session::workflow::frontier_commit::{
 #[doc(hidden)]
 pub use crate::session::context_planning::candidate::{
     context_candidates_from_messages_for_test, context_candidates_from_sections_for_test,
-    context_candidates_from_tools_for_test,
-    ContextCandidateSectionTestInput,
+    context_candidates_from_tools_for_test, ContextCandidateSectionTestInput,
 };
 pub use crate::session::context_planning::estimator::ContextUnitEstimate;
 #[doc(hidden)]
@@ -90,9 +89,7 @@ pub use crate::session::context_planning::estimator::{
     calibrate_optional_candidate_units, CalibratedContextUnitEstimator, ContextUnitEstimator,
 };
 pub use crate::session::context_planning::planner::plan_context;
-pub use crate::session::context_planning::renderer::{
-    render_context_plan,
-};
+pub use crate::session::context_planning::renderer::render_context_plan;
 
 #[doc(hidden)]
 pub struct ProviderAttemptPreparationTestInput {
@@ -285,6 +282,7 @@ pub fn estimate_messages_units_for_test(messages: &[zen_agent_domain::ModelMessa
 
 pub use app::composition::boundaries::model::load_model_loop_events_from_store_for_test;
 pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
+#[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use app::constrained_process_descriptor::{
     constrained_process_tool_spec_for_test,
@@ -313,19 +311,17 @@ pub use app::services::knowledge::{
     KnowledgeSearchResponse, KnowledgeServiceError, KnowledgeServiceErrorKind,
 };
 pub use app::services::memory::{HybridRecallGateDecision, HybridRecallTriageEvidenceInput};
-pub use app::services::model_loop_context::{
-    ensure_tool_loop_active_chain as ensure_tool_loop_active_chain_for_test,
-};
+pub use app::services::model_loop_context::ensure_tool_loop_active_chain as ensure_tool_loop_active_chain_for_test;
+#[cfg(any(test, feature = "test-support"))]
 pub use app::test_support::{
-    build_skill_package_catalog_service_for_test,
-    combined_system_message_content, http_mcp_trust_policy_for_test, sse_mcp_trust_policy_for_test,
-    stdio_mcp_trust_policy_for_test, submit_prompt_and_wait_for_terminal,
-    AutonomyAuditWriteFailingTestAppService, FaultInjectingAutonomyStore,
-    FaultInjectingMemoryStore, FaultInjectingProfileFactStore, FullHistorySpyMode,
-    MemoryAwareRecordingApp, MemoryAwareZenAgentApp, ProfileRecallFailingTestAppService,
-    ProjectionReadSpyRuntimeEventStore, ProjectionReadTestAppService, RecallFailingTestAppService,
-    ReplayReadSpySnapshot, RuntimeTestBuilder, RuntimeTestContext, SkillPackageCatalogService,
-    WriteFailingTestAppService,
+    build_skill_package_catalog_service_for_test, combined_system_message_content,
+    http_mcp_trust_policy_for_test, sse_mcp_trust_policy_for_test, stdio_mcp_trust_policy_for_test,
+    submit_prompt_and_wait_for_terminal, AutonomyAuditWriteFailingTestAppService,
+    FaultInjectingAutonomyStore, FaultInjectingMemoryStore, FaultInjectingProfileFactStore,
+    FullHistorySpyMode, MemoryAwareRecordingApp, MemoryAwareZenAgentApp,
+    ProfileRecallFailingTestAppService, ProjectionReadSpyRuntimeEventStore,
+    ProjectionReadTestAppService, RecallFailingTestAppService, ReplayReadSpySnapshot,
+    RuntimeTestBuilder, RuntimeTestContext, SkillPackageCatalogService, WriteFailingTestAppService,
 };
 pub use app::wiring::{
     build_sqlite_zen_agent_app, build_sqlite_zen_agent_app_with_database_url,
@@ -647,7 +643,6 @@ pub use session::diagnostics::{
 pub use session::reduction::{
     adapt_stage_error_for_test, adapt_transcript_stage_metadata_for_test,
     final_pressure_recheck_for_test, final_pressure_recheck_trace_for_test,
-    production_reduction_context_from_prompt_trace_for_test,
     production_reduction_stage_order_for_test,
     reduce_messages_with_production_context_and_events_for_test,
     reduce_messages_with_production_context_for_test,
@@ -656,10 +651,15 @@ pub use session::reduction::{
     reduce_tool_loop_recheck_messages_for_test, run_composable_reduction_pipeline_for_test,
     run_composable_reduction_pipeline_with_request_view_for_test,
     run_tool_projection_reload_stage_for_test, run_transcript_llm_autocompact_stage_for_test,
-    summarize_tool_output_with_optional_llm_for_test, OptionalLlmToolSummaryTestOutcome,
-    ProductionReductionTestOutcome, StageAdapterTestOutcome, ToolLoopRecheckReductionTestOutcome,
+    OptionalLlmToolSummaryTestOutcome, ProductionReductionTestOutcome, StageAdapterTestOutcome,
+    ToolLoopRecheckReductionTestOutcome,
 };
 pub use session::reduction::{evaluate_final_hard_limit_for_test, FinalGuardTestOutcome};
+#[cfg(any(test, feature = "test-support"))]
+pub use session::reduction::{
+    production_reduction_context_from_prompt_trace_for_test,
+    summarize_tool_output_with_optional_llm_for_test,
+};
 pub use session::snapshot::{
     BudgetUsageAppSnapshot, ContextStatsSnapshot, RuntimeEventDeltaSnapshot,
     SessionDiagnosticsSnapshot, SessionListItemSnapshot, SessionListSnapshot,
@@ -715,15 +715,15 @@ pub use session::workflow::replay_projection::{
 pub use session::workflow::replay_window_loader::StoreReplayWindowLoader;
 #[doc(hidden)]
 pub use session::workflow::semantic_fold::{
-    extract_semantic_render_input as extract_semantic_render_input_for_test,
-    semantic_attempt_telemetry as semantic_attempt_telemetry_for_test,
-    ChatModelSemanticRenderer, SemanticAttemptTelemetry,
-};
-#[doc(hidden)]
-pub use session::workflow::semantic_fold::{
     assemble_semantic_candidate as assemble_semantic_candidate_for_test,
     execute_semantic_fold as execute_semantic_fold_for_test, SemanticAttemptRegistry,
     SemanticCandidateAssembly as SemanticCandidateAssemblyForTest, SemanticFoldExecutionResult,
+};
+#[doc(hidden)]
+pub use session::workflow::semantic_fold::{
+    extract_semantic_render_input as extract_semantic_render_input_for_test,
+    semantic_attempt_telemetry as semantic_attempt_telemetry_for_test, ChatModelSemanticRenderer,
+    SemanticAttemptTelemetry,
 };
 pub use session::workflow::submit_prompt::ensure_submit_current_user_once as ensure_submit_current_user_once_for_test;
 pub use session::workflow::submit_prompt::{
@@ -758,8 +758,8 @@ pub fn recurrence_next_after_for_test(
     scheduler::recurrence::RecurrenceCalculator.next_after(recurrence, timezone, after)
 }
 pub use task::api::{
-    ApprovalDecisionSummary, ApprovalExpirySweepResult, ApprovalResponseResult, ExpirePendingApprovalsInput,
-    RespondApprovalOptions, SchedulerTickResult,
+    ApprovalDecisionSummary, ApprovalExpirySweepResult, ApprovalResponseResult,
+    ExpirePendingApprovalsInput, RespondApprovalOptions, SchedulerTickResult,
 };
 pub use task::snapshot::{
     ApprovalRequestSnapshot, BackgroundJobSnapshot, DelegatedTaskPlanSnapshot,

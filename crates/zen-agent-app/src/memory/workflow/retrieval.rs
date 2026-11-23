@@ -1,14 +1,18 @@
+#[cfg(any(test, feature = "test-support"))]
 use async_trait::async_trait;
 use std::collections::{BTreeSet, HashMap};
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::{Arc, Mutex};
+#[cfg(any(test, feature = "test-support"))]
+use zen_agent_domain::{ChatCompletionOutcome, ChatCompletionResult};
 use zen_agent_domain::{
-    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, MemoryEvidenceChunk,
-    MemoryRecallAdapterPath, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
-    MemoryRecallReason, MemoryRecallResult, MemoryRecallScoreBreakdown,
-    MemoryRecallZeroMatchBucket, MemoryRecord, MemoryVectorCandidate, ModelMessage,
-    RecallDecisionReason, RecallFusionShadowReport, RecallSelectionOutput,
+    ChatCompletionRequest, MemoryEvidenceChunk, MemoryRecallAdapterPath, MemoryRecallDiagnostics,
+    MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult,
+    MemoryRecallScoreBreakdown, MemoryRecallZeroMatchBucket, MemoryRecord, MemoryVectorCandidate,
+    ModelMessage, RecallDecisionReason, RecallFusionShadowReport, RecallSelectionOutput,
     RECALL_SCORING_REVISION_V1,
 };
+#[cfg(any(test, feature = "test-support"))]
 use zen_agent_ports::ChatModelPort;
 
 use crate::HybridRecallGateDecision;
@@ -283,6 +287,7 @@ pub trait CapturedMessagesPort {
     fn captured_requests(&self) -> Vec<ChatCompletionRequest>;
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, Default)]
 pub struct RecordingChatModel {
     last_messages: Arc<Mutex<Vec<ModelMessage>>>,
@@ -290,6 +295,7 @@ pub struct RecordingChatModel {
     max_context_units: Option<u32>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl RecordingChatModel {
     pub fn with_max_context_units(max_context_units: Option<u32>) -> Self {
         Self {
@@ -299,6 +305,7 @@ impl RecordingChatModel {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[async_trait]
 impl ChatModelPort for RecordingChatModel {
     async fn complete(
@@ -434,6 +441,7 @@ impl ChatModelPort for RecordingChatModel {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl CapturedMessagesPort for RecordingChatModel {
     fn captured_messages(&self) -> Vec<ModelMessage> {
         self.last_messages

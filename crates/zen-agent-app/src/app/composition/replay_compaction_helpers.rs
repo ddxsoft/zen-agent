@@ -115,7 +115,8 @@ impl RuntimeArchitecture {
     ) -> anyhow::Result<TaskRecord> {
         let updated = self.transition_task_record(task, next, reason).await?;
         *task_events = self
-            .handles
+            .repos
+            .core
             .task_events
             .list_task_events(&updated.task_id)
             .await?;
@@ -269,7 +270,7 @@ impl RuntimeArchitecture {
         };
 
         match self
-            .handles
+            .adapters
             .tool_output_compactor
             .compact_tool_output(request)
             .await
@@ -292,7 +293,8 @@ impl RuntimeArchitecture {
                     compacted.compacted_output_json.clone(),
                     compacted.evidence,
                 )?;
-                self.handles
+                self.repos
+                    .memory_and_context
                     .context_projections
                     .insert_tool_output_projection(projection)
                     .await?;
@@ -348,7 +350,8 @@ impl RuntimeArchitecture {
                     compacted_output_json.clone(),
                     evidence,
                 )?;
-                self.handles
+                self.repos
+                    .memory_and_context
                     .context_projections
                     .insert_tool_output_projection(projection)
                     .await?;
@@ -396,7 +399,8 @@ impl RuntimeArchitecture {
             return Ok(compacted);
         }
         if let Some(guard) = self
-            .handles
+            .repos
+            .memory_and_context
             .context_guard
             .get_context_guard_state(&session.session_id)
             .await?
@@ -421,13 +425,13 @@ impl RuntimeArchitecture {
             dropped_policy: "drop_raw_tool_output_from_optional_llm_prompt".to_owned(),
             max_input_units,
             max_output_units: (max_input_units / 2).max(1),
-            provider_label: Some(self.handles.chat_model.provider_label()),
+            provider_label: Some(self.adapters.chat_model.provider_label()),
             model_label: reduction_policy.tool_summarizer_model.clone(),
         };
-        let summarizer = ChatModelLlmCompactionSummarizer::new(self.handles.chat_model.as_ref());
+        let summarizer = ChatModelLlmCompactionSummarizer::new(self.adapters.chat_model.as_ref());
         let now = time::OffsetDateTime::now_utc();
         let output = apply_llm_compaction_summary(
-            &*self.handles.context_projections,
+            &*self.repos.memory_and_context.context_projections,
             &summarizer,
             ApplyLlmCompactionInput {
                 session_id: session.session_id.clone(),
@@ -443,7 +447,7 @@ impl RuntimeArchitecture {
                     ..LlmCompactionPolicy::default()
                 },
                 breaker_policy: &self.options.llm_compaction_breaker_policy,
-                provider_label: Some(self.handles.chat_model.provider_label()),
+                provider_label: Some(self.adapters.chat_model.provider_label()),
                 model_label: reduction_policy.tool_summarizer_model.clone(),
                 now,
             },
@@ -468,7 +472,8 @@ impl RuntimeArchitecture {
         outcome: &mut RegisteredToolExecutionOutcome,
     ) -> anyhow::Result<()> {
         let tool_call = self
-            .handles
+            .repos
+            .core
             .tool_calls
             .list_task_tool_calls(&outcome.task.task_id)
             .await?
@@ -511,7 +516,8 @@ impl RuntimeArchitecture {
 
             let mut payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;
             let Some(projection) = self
-                .handles
+                .repos
+                .memory_and_context
                 .context_projections
                 .get_tool_output_projection(&payload.tool_call_id)
                 .await?
@@ -543,7 +549,8 @@ impl RuntimeArchitecture {
     ) -> anyhow::Result<SkillAttachmentResolution> {
         let mut policy = self.skill_attachment_policy_source.snapshot();
         for disabled in self
-            .handles
+            .repos
+            .learning_and_skills
             .skill_package_state
             .list_disabled_skill_names(&zen_agent_domain::WorkspaceId(workspace_id.to_owned()))
             .await?
@@ -558,12 +565,12 @@ impl RuntimeArchitecture {
         }
         let visible_tools = self.tool_service().list_visible_tools_for_model().await?;
         let env =
-            build_skill_runtime_environment_from_tools(visible_tools, &*self.handles.extensions)
+            build_skill_runtime_environment_from_tools(visible_tools, &*self.adapters.extensions)
                 .await?;
         let resolution = resolve_skill_attachments_with_environment(
             skill_names,
-            &*self.handles.extensions,
-            &*self.handles.skill_registry,
+            &*self.adapters.extensions,
+            &*self.repos.learning_and_skills.skill_registry,
             policy,
             env,
         )
@@ -634,7 +641,8 @@ impl RuntimeArchitecture {
             return Ok(());
         }
         if let Some(guard) = self
-            .handles
+            .repos
+            .memory_and_context
             .context_guard
             .get_context_guard_state(&session.session_id)
             .await?
@@ -644,7 +652,7 @@ impl RuntimeArchitecture {
             }
         }
         let effective_policy = self.options.llm_compaction_policy.clone();
-        let effective_model_label = Some(self.handles.chat_model.model_label());
+        let effective_model_label = Some(self.adapters.chat_model.model_label());
         if effective_policy.mode != LlmCompactionMode::LlmAssisted {
             return Ok(());
         }
@@ -652,7 +660,8 @@ impl RuntimeArchitecture {
             return Ok(());
         };
         let runtime_events = self
-            .handles
+            .repos
+            .core
             .runtime_events
             .list_session_events(&session.session_id)
             .await?;
@@ -678,7 +687,8 @@ impl RuntimeArchitecture {
             .and_then(compression_layer_from_str)
             .unwrap_or(CompressionLayer::SessionMemoryCheckpoint);
         let latest_checkpoint = self
-            .handles
+            .repos
+            .memory_and_context
             .context_projections
             .get_latest_compaction_checkpoint(&session.session_id)
             .await?;
@@ -691,13 +701,13 @@ impl RuntimeArchitecture {
             dropped_policy: "drop_redundant_prompt_context".to_owned(),
             max_input_units: effective_policy.max_input_units,
             max_output_units: effective_policy.max_output_units,
-            provider_label: Some(self.handles.chat_model.provider_label()),
+            provider_label: Some(self.adapters.chat_model.provider_label()),
             model_label: effective_model_label.clone(),
         };
-        let summarizer = ChatModelLlmCompactionSummarizer::new(self.handles.chat_model.as_ref());
+        let summarizer = ChatModelLlmCompactionSummarizer::new(self.adapters.chat_model.as_ref());
         let now = time::OffsetDateTime::now_utc();
         let output = apply_llm_compaction_summary(
-            &*self.handles.context_projections,
+            &*self.repos.memory_and_context.context_projections,
             &summarizer,
             ApplyLlmCompactionInput {
                 session_id: session.session_id.clone(),
@@ -709,7 +719,7 @@ impl RuntimeArchitecture {
                 summarizer_request: request,
                 policy: &effective_policy,
                 breaker_policy: &self.options.llm_compaction_breaker_policy,
-                provider_label: Some(self.handles.chat_model.provider_label()),
+                provider_label: Some(self.adapters.chat_model.provider_label()),
                 model_label: effective_model_label,
                 now,
             },
@@ -734,7 +744,8 @@ impl RuntimeArchitecture {
         now: time::OffsetDateTime,
     ) -> anyhow::Result<()> {
         let existing = self
-            .handles
+            .repos
+            .memory_and_context
             .context_guard
             .get_context_guard_state(session_id)
             .await?;
@@ -751,7 +762,8 @@ impl RuntimeArchitecture {
         } else {
             state.record_observation(utilization, now)
         };
-        self.handles
+        self.repos
+            .memory_and_context
             .context_guard
             .upsert_context_guard_state(next)
             .await?;
@@ -767,7 +779,7 @@ impl RuntimeArchitecture {
         next_sequence_no: &mut i64,
     ) -> anyhow::Result<zen_agent_domain::PromptGuardVerdict> {
         let verdict = self
-            .handles
+            .adapters
             .prompt_guard
             .evaluate_prompt(PromptGuardRequest {
                 workspace_id: session.workspace_id.clone(),
@@ -804,7 +816,8 @@ impl RuntimeArchitecture {
         recorded_at: time::OffsetDateTime,
     ) -> anyhow::Result<Option<ChannelPromptEvidenceSnapshot>> {
         if let Some(gateway_ingress) = gateway_ingress {
-            self.handles
+            self.repos
+                .core
                 .runtime_events
                 .append_event(RuntimeEventRecord {
                     event_id: RuntimeEventId(Uuid::new_v4()),
@@ -833,7 +846,8 @@ impl RuntimeArchitecture {
             })
             .transpose()?;
         if let Some(channel_evidence) = channel_evidence_snapshot.as_ref() {
-            self.handles
+            self.repos
+                .core
                 .runtime_events
                 .append_event(RuntimeEventRecord {
                     event_id: RuntimeEventId(Uuid::new_v4()),
@@ -861,22 +875,22 @@ impl RuntimeArchitecture {
                     .unwrap_or(planned_task.task_id.0);
                 self.stewardship_service()
                     .record_goal_memory_link(
-                    goal.goal_id,
-                    GoalMemoryLinkKind::ChannelEvidence,
-                    source_id.to_string(),
-                    format!(
-                        "Channel evidence from {} external message {} on thread {}",
-                        channel_evidence.adapter_id,
-                        channel_evidence.external_message_id,
-                        channel_evidence.external_thread_id
-                    ),
-                    format!(
-                        "CHANNEL_EVIDENCE:{}:{}",
-                        channel_evidence.adapter_id, channel_evidence.external_message_id
-                    ),
-                    80,
-                )
-                .await?;
+                        goal.goal_id,
+                        GoalMemoryLinkKind::ChannelEvidence,
+                        source_id.to_string(),
+                        format!(
+                            "Channel evidence from {} external message {} on thread {}",
+                            channel_evidence.adapter_id,
+                            channel_evidence.external_message_id,
+                            channel_evidence.external_thread_id
+                        ),
+                        format!(
+                            "CHANNEL_EVIDENCE:{}:{}",
+                            channel_evidence.adapter_id, channel_evidence.external_message_id
+                        ),
+                        80,
+                    )
+                    .await?;
             }
             *next_sequence_no += 1;
         }
@@ -893,7 +907,8 @@ impl RuntimeArchitecture {
         next_sequence_no: &mut i64,
         recorded_at: time::OffsetDateTime,
     ) -> anyhow::Result<()> {
-        self.handles
+        self.repos
+            .core
             .runtime_events
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),

@@ -397,12 +397,36 @@ Blocked.
         .inspect_skill_package_readiness()
         .await?;
 
-    assert!(readiness.total_count >= 4);
+    assert_eq!(readiness.total_count as usize, readiness.packages.len());
     assert_eq!(readiness.workspace_source_count, 4);
     assert_eq!(readiness.disabled_count, 1);
     assert_eq!(readiness.setup_needed_count, 1);
     assert_eq!(readiness.script_warning_count, 1);
-    assert_eq!(readiness.blocked_count, 1);
+    let workspace_blocked: Vec<_> = readiness
+        .packages
+        .iter()
+        .filter(|package| package.source == "Workspace" && package.scan_verdict == "Block")
+        .collect();
+    assert_eq!(workspace_blocked.len(), 1);
+    assert_eq!(
+        workspace_blocked[0].reason_code,
+        "skill.package.blocked_scan"
+    );
+    assert_eq!(workspace_blocked[0].attach_decision, "skipped");
+    let blocked_count = readiness
+        .packages
+        .iter()
+        .filter(|package| {
+            matches!(
+                package.reason_code.as_str(),
+                "skill.package.blocked_scan"
+                    | "skill.package.not_attachable"
+                    | "skill.package.unsafe_linked_file"
+                    | "skill.package.oversized_linked_file"
+            )
+        })
+        .count();
+    assert_eq!(readiness.blocked_count as usize, blocked_count);
     assert!(readiness
         .reason_codes
         .contains(&"skill.package.disabled".to_owned()));

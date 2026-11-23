@@ -148,7 +148,10 @@ pub(crate) struct ChannelTransportPollWorkflow {
 
 #[derive(Debug, Clone)]
 pub(crate) enum FeishuCallbackIngressWorkflowStep {
-    SubmitApproval(zen_agent_domain::FeishuCallbackNormalizedCardAction, zen_agent_domain::FeishuCallbackReceipt),
+    SubmitApproval(
+        zen_agent_domain::FeishuCallbackNormalizedCardAction,
+        zen_agent_domain::FeishuCallbackReceipt,
+    ),
     Complete(FeishuCallbackIngressResult),
     SubmitPrompt(ChannelIngressPromptSubmit),
     SubmitIngress(ChannelIngressRequest),
@@ -166,24 +169,6 @@ impl ChannelService {
 
     pub(crate) const fn service_name(&self) -> &'static str {
         "channel"
-    }
-
-    pub(crate) fn dependency_count(&self) -> usize {
-        let _ = (
-            &self.deps.gateway_bindings,
-            &self.deps.channels,
-            &self.deps.channel_pairings,
-            &self.deps.channel_traces,
-            &self.deps.delivery_governance,
-            &self.deps.delivery_source_authorization,
-            &self.deps.credential_pool,
-            &self.deps.sessions,
-            &self.deps.control_sessions,
-            &self.deps.tasks,
-            &self.deps.extension_catalog,
-            &self.deps.transport_registry,
-        );
-        12
     }
 
     pub(crate) async fn inspect_channel_trace(
@@ -754,9 +739,12 @@ impl ChannelService {
         )
         .await?
         {
-            feishu_callback_workflow::FeishuCallbackWorkflowStep::SubmitApproval(event, receipt) => {
-                Ok(FeishuCallbackIngressWorkflowStep::SubmitApproval(event, receipt))
-            }
+            feishu_callback_workflow::FeishuCallbackWorkflowStep::SubmitApproval(
+                event,
+                receipt,
+            ) => Ok(FeishuCallbackIngressWorkflowStep::SubmitApproval(
+                event, receipt,
+            )),
             feishu_callback_workflow::FeishuCallbackWorkflowStep::Complete(result) => {
                 Ok(FeishuCallbackIngressWorkflowStep::Complete(result))
             }

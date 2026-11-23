@@ -32,7 +32,8 @@ impl DraftFollowUpResumeExecutionPort for RuntimeArchitecture {
         session_id: &SessionId,
     ) -> anyhow::Result<Option<ChannelPromptEvidenceSnapshot>> {
         let events = self
-            .handles
+            .repos
+            .core
             .runtime_events
             .list_session_events(session_id)
             .await?;
@@ -47,7 +48,8 @@ impl DraftFollowUpResumeExecutionPort for RuntimeArchitecture {
     ) -> anyhow::Result<Option<DelegationScope>> {
         let now = time::OffsetDateTime::now_utc();
         let level = self
-            .handles
+            .repos
+            .channel_and_stewardship
             .autonomy
             .get_workspace_autonomy_level(workspace_id)
             .await?;
@@ -55,7 +57,8 @@ impl DraftFollowUpResumeExecutionPort for RuntimeArchitecture {
             return Ok(None);
         }
         let scopes = self
-            .handles
+            .repos
+            .channel_and_stewardship
             .autonomy
             .list_active_delegations_for_goal(goal_id, now)
             .await?;
@@ -90,7 +93,8 @@ impl DraftFollowUpResumeExecutionPort for RuntimeArchitecture {
         payload_json: String,
     ) -> anyhow::Result<()> {
         let events = self
-            .handles
+            .repos
+            .core
             .runtime_events
             .list_session_events(session_id)
             .await?;

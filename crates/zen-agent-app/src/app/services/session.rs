@@ -12,8 +12,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     BackgroundJobStorePort, ContextGuardStorePort, ContextProjectionStorePort,
-    LegacyApprovalHistoryReader, RuntimeEventStorePort,
-    SessionSkillStateStorePort, SessionStorePort, TaskStorePort,
+    LegacyApprovalHistoryReader, RuntimeEventStorePort, SessionStorePort, TaskStorePort,
 };
 
 use zen_agent_runtime_query::{build_session_snapshot, SessionQueries, SessionQueryPorts};
@@ -31,9 +30,10 @@ use crate::{
     memory::workflow::retrieval::CapturedMessagesPort,
     session::{
         api::{InterruptSessionResult, ResumeSessionResult, StartSessionInput},
+        session_skill_state::SessionSkillStateService,
         snapshot::{
-            RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot,
-            SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
+            RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptItemSnapshot,
+            SessionTranscriptSnapshot,
         },
         workflow::{replay::project_transcript, resume_interrupt::build_interrupt_snapshot},
     },
@@ -50,7 +50,7 @@ pub(crate) struct SessionServiceDeps {
     pub approvals: Arc<dyn LegacyApprovalHistoryReader>,
     pub scoped_approvals: Option<Arc<ScopedApprovalHandoff>>,
     pub background_jobs: Arc<dyn BackgroundJobStorePort>,
-    pub session_skill_states: Arc<dyn SessionSkillStateStorePort>,
+    pub session_skills: Arc<SessionSkillStateService>,
 }
 
 #[derive(Clone)]
@@ -124,20 +124,6 @@ impl SessionService {
 
     pub(crate) const fn service_name(&self) -> &'static str {
         "session"
-    }
-
-    pub(crate) fn dependency_count(&self) -> usize {
-        let _ = (
-            &self.deps.sessions,
-            &self.deps.runtime_events,
-            &self.deps.context_projections,
-            &self.deps.context_guard,
-            &self.deps.tasks,
-            &self.deps.approvals,
-            &self.deps.background_jobs,
-            &self.deps.session_skill_states,
-        );
-        7
     }
 
     pub(crate) async fn start_session(&self) -> Result<SessionRuntimeSnapshot> {
@@ -444,8 +430,8 @@ impl SessionService {
         events.push(event);
         if let Some(state) = self
             .deps
-            .session_skill_states
-            .get_session_skill_state(&session.session_id)
+            .session_skills
+            .read_persisted_state(&session.session_id)
             .await?
             .filter(|state| !state.active_attachments.is_empty())
         {
@@ -574,7 +560,8 @@ impl SessionDiagnosticsReader for SessionService {
     ) -> Result<SessionDiagnosticsBaseInput> {
         let session_id_value = SessionId(Uuid::parse_str(session_id)?);
         let session = self
-            .queries.get_session(session_id.to_owned())
+            .queries
+            .get_session(session_id.to_owned())
             .await?
             .ok_or_else(|| anyhow!("session not found"))?;
         let session_record = self
@@ -864,7 +851,10 @@ mod tests {
     use zen_agent_ports::{RuntimeEventStorePort, SessionStorePort};
 
     use super::{SessionService, SessionServiceDeps};
-    use crate::app::test_support::{FullHistorySpyMode, ProjectionReadSpyRuntimeEventStore};
+    use crate::{
+        app::test_support::{FullHistorySpyMode, ProjectionReadSpyRuntimeEventStore},
+        session::session_skill_state::SessionSkillStateService,
+    };
 
     #[tokio::test]
     async fn list_sessions_uses_one_batch_call_per_runtime_projection() -> Result<()> {
@@ -912,19 +902,20 @@ mod tests {
 
         let runtime_events =
             ProjectionReadSpyRuntimeEventStore::new(store.clone(), FullHistorySpyMode::Observing);
+        let store = Arc::new(store);
         let service = SessionService::new(SessionServiceDeps {
             authorization_root: std::env::temp_dir(),
-            sessions: Arc::new(store.clone()),
+            sessions: store.clone(),
             runtime_events: Arc::new(runtime_events.clone()),
-            context_projections: Arc::new(store.clone()),
-            context_guard: Arc::new(store.clone()),
-            tasks: Arc::new(store.clone()),
+            context_projections: store.clone(),
+            context_guard: store.clone(),
+            tasks: store.clone(),
             approvals: Arc::new(zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(
                 &store,
             )),
             scoped_approvals: None,
-            background_jobs: Arc::new(store.clone()),
-            session_skill_states: Arc::new(store),
+            background_jobs: store.clone(),
+            session_skills: Arc::new(SessionSkillStateService::new(store)),
         });
 
         let listed = service.queries().list_sessions(10, None).await?;
@@ -945,7 +936,12 @@ mod tests {
         let missing = Uuid::new_v4().to_string();
         assert!(app.session().get_session(missing.clone()).await?.is_none());
         assert!(app.session().get_session_transcript(missing).await.is_err());
-        assert!(app.session().list_sessions(10, None).await?.items.is_empty());
+        assert!(app
+            .session()
+            .list_sessions(10, None)
+            .await?
+            .items
+            .is_empty());
 
         let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let accessors = std::fs::read_to_string(

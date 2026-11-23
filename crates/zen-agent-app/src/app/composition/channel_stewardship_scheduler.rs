@@ -3,79 +3,6 @@ use super::*;
 
 #[allow(dead_code)]
 impl RuntimeArchitecture {
-    pub(crate) async fn ensure_builtin_channel_seeds(
-        &self,
-    ) -> anyhow::Result<Vec<ChannelSnapshot>> {
-        self.services.channel.ensure_builtin_channel_seeds().await
-    }
-
-    pub(crate) async fn list_channels(&self) -> anyhow::Result<Vec<ChannelSnapshot>> {
-        self.services.channel.list_channels().await
-    }
-
-    pub(crate) async fn inspect_channel_trace(
-        &self,
-        channel_trace_id: &str,
-    ) -> anyhow::Result<ChannelTraceSnapshot> {
-        self.services
-            .channel
-            .inspect_channel_trace(channel_trace_id)
-            .await
-    }
-
-    pub(crate) async fn list_channel_traces(
-        &self,
-        adapter_id: Option<&str>,
-        limit: usize,
-    ) -> anyhow::Result<Vec<ChannelTraceListItemSnapshot>> {
-        self.services
-            .channel
-            .list_channel_traces(adapter_id, limit)
-            .await
-    }
-
-    pub(crate) async fn set_channel_enabled_for_actor(
-        &self,
-        actor: &zen_agent_domain::ActorContext,
-        adapter_id: &str,
-        enabled: bool,
-    ) -> anyhow::Result<ChannelSnapshot> {
-        self.services
-            .channel
-            .set_channel_enabled_for_actor(actor, adapter_id, enabled)
-            .await
-    }
-
-    pub(crate) async fn enable_channel_by_adapter_id(
-        &self,
-        adapter_id: &str,
-    ) -> anyhow::Result<ChannelSnapshot> {
-        self.services
-            .channel
-            .enable_channel_by_adapter_id(adapter_id)
-            .await
-    }
-
-    pub(crate) async fn disable_channel_by_adapter_id(
-        &self,
-        adapter_id: &str,
-    ) -> anyhow::Result<ChannelSnapshot> {
-        self.services
-            .channel
-            .disable_channel_by_adapter_id(adapter_id)
-            .await
-    }
-
-    pub(crate) async fn test_channel_transport(
-        &self,
-        adapter_id: &str,
-    ) -> anyhow::Result<ChannelTransportTestSnapshot> {
-        self.services
-            .channel
-            .test_channel_transport(adapter_id)
-            .await
-    }
-
     pub(crate) async fn submit_gateway_prompt(
         &self,
         gateway_name: String,
@@ -105,61 +32,11 @@ impl RuntimeArchitecture {
             .await
     }
 
-    pub(crate) async fn configure_channel_im_controls(
-        &self,
-        request: crate::channel::api::ConfigureChannelImControlsRequest,
-    ) -> anyhow::Result<crate::channel::snapshot::ChannelSnapshot> {
-        self.services
-            .channel
-            .configure_channel_im_controls(request)
-            .await
-    }
-
-    pub(crate) async fn configure_channel_pairing(
-        &self,
-        request: crate::channel::api::ConfigureChannelPairingRequest,
-    ) -> anyhow::Result<crate::channel::snapshot::ChannelSnapshot> {
-        self.services
-            .channel
-            .configure_channel_pairing(request)
-            .await
-    }
-
-    pub(crate) async fn submit_channel_pairing(
-        &self,
-        request: crate::channel::api::SubmitChannelPairingRequest,
-    ) -> anyhow::Result<crate::channel::snapshot::ChannelPairingSnapshot> {
-        self.services.channel.submit_channel_pairing(request).await
-    }
-
-    pub(crate) async fn list_channel_pairing_challenges(
-        &self,
-        adapter_id: Option<&str>,
-        limit: usize,
-    ) -> anyhow::Result<Vec<crate::channel::snapshot::ChannelPairingSnapshot>> {
-        self.services
-            .channel
-            .list_channel_pairing_challenges(adapter_id, limit)
-            .await
-    }
-
     pub(crate) async fn submit_channel_ingress(
         &self,
         request: crate::channel::api::ChannelIngressRequest,
     ) -> anyhow::Result<ChannelIngressWorkflowStep> {
         self.services.channel.submit_channel_ingress(request).await
-    }
-
-    pub(crate) async fn poll_channel_transport(
-        &self,
-        adapter_id: &str,
-        cursor: Option<String>,
-        limit: usize,
-    ) -> anyhow::Result<ChannelTransportPollWorkflow> {
-        self.services
-            .channel
-            .poll_channel_transport(adapter_id, cursor, limit)
-            .await
     }
 
     pub(crate) async fn submit_feishu_callback_ingress<V>(
@@ -266,54 +143,6 @@ impl RuntimeArchitecture {
             .await
     }
 
-    pub(crate) async fn list_channel_identity_bindings(
-        &self,
-        adapter_id: Option<&str>,
-    ) -> anyhow::Result<Vec<ChannelIdentityBindingSnapshot>> {
-        self.services
-            .channel
-            .list_channel_identity_bindings(adapter_id)
-            .await
-    }
-
-    pub(crate) async fn reject_channel_binding(
-        &self,
-        request: crate::channel::api::ChannelBindingReviewRequest,
-    ) -> anyhow::Result<ChannelBindingDecisionSnapshot> {
-        self.services.channel.reject_channel_binding(request).await
-    }
-
-    pub(crate) async fn approve_channel_binding(
-        &self,
-        request: crate::channel::api::ChannelBindingReviewRequest,
-    ) -> anyhow::Result<ChannelBindingDecisionSnapshot> {
-        self.services.channel.approve_channel_binding(request).await
-    }
-
-    pub(crate) async fn reset_channel_identity_binding(
-        &self,
-        binding_id: &str,
-        reason: String,
-        operator_id: String,
-    ) -> anyhow::Result<Option<ChannelIdentityBindingSnapshot>> {
-        self.services
-            .channel
-            .reset_channel_identity_binding(binding_id, reason, operator_id)
-            .await
-    }
-
-    pub(crate) async fn reset_channel_thread_binding(
-        &self,
-        binding_id: &str,
-        reason: String,
-        operator_id: String,
-    ) -> anyhow::Result<Option<ChannelThreadBindingSnapshot>> {
-        self.services
-            .channel
-            .reset_channel_thread_binding(binding_id, reason, operator_id)
-            .await
-    }
-
     pub(crate) async fn get_readiness(
         &self,
         request: ReadinessRequest,
@@ -417,8 +246,8 @@ impl RuntimeArchitecture {
                 resolved_frontier,
                 &session.session_id,
                 &session.workspace_id,
-                &*self.handles.runtime_events,
-                &*self.handles.context_projections,
+                &*self.repos.core.runtime_events,
+                &*self.repos.memory_and_context.context_projections,
                 &zen_agent_core::ContextCompressionPolicy::for_p4_m2(),
             )
             .await?;
@@ -447,7 +276,8 @@ impl RuntimeArchitecture {
         &self,
         tool_call_id: &str,
     ) -> anyhow::Result<Option<ToolOutputContextProjectionRecord>> {
-        self.handles
+        self.repos
+            .memory_and_context
             .context_projections
             .get_tool_output_projection(tool_call_id)
             .await
@@ -577,63 +407,6 @@ impl RuntimeArchitecture {
             .await
     }
 
-    pub(crate) async fn rebind_channel_thread(
-        &self,
-        binding_id: &str,
-        session_id: &str,
-        workspace_id: String,
-        reason: String,
-        operator_id: String,
-    ) -> anyhow::Result<Option<ChannelThreadBindingSnapshot>> {
-        self.services
-            .channel
-            .rebind_channel_thread(binding_id, session_id, workspace_id, reason, operator_id)
-            .await
-    }
-
-    pub(crate) async fn list_channel_thread_bindings(
-        &self,
-        adapter_id: Option<&str>,
-    ) -> anyhow::Result<Vec<ChannelThreadBindingSnapshot>> {
-        self.services
-            .channel
-            .list_channel_thread_bindings(adapter_id)
-            .await
-    }
-
-    pub(crate) async fn list_channel_binding_decisions(
-        &self,
-        adapter_id: Option<&str>,
-        limit: usize,
-    ) -> anyhow::Result<Vec<ChannelBindingDecisionSnapshot>> {
-        self.services
-            .channel
-            .list_channel_binding_decisions(adapter_id, limit)
-            .await
-    }
-
-    pub(crate) async fn list_channel_ingress_diagnostics(
-        &self,
-        adapter_id: Option<&str>,
-        limit: usize,
-    ) -> anyhow::Result<Vec<ChannelIngressDiagnosticSnapshot>> {
-        self.services
-            .channel
-            .list_channel_ingress_diagnostics(adapter_id, limit)
-            .await
-    }
-
-    pub(crate) async fn queue_channel_assistant_response(
-        &self,
-        session_id: &str,
-        body_text: String,
-    ) -> anyhow::Result<QueuedChannelDeliverySnapshot> {
-        self.services
-            .channel
-            .queue_channel_assistant_response(session_id, body_text)
-            .await
-    }
-
     pub(crate) async fn queue_delegated_channel_response(
         &self,
         session_id: &str,
@@ -651,35 +424,6 @@ impl RuntimeArchitecture {
             )
             .await
     }
-    pub(crate) async fn queue_channel_assistant_response_for_thread(
-        &self,
-        thread_binding_id: &str,
-        body_text: String,
-    ) -> anyhow::Result<QueuedChannelDeliverySnapshot> {
-        self.services
-            .channel
-            .queue_channel_assistant_response_for_thread(thread_binding_id, body_text)
-            .await
-    }
-
-    pub(crate) async fn record_channel_stream_finalized_delivery(
-        &self,
-        task_id: TaskId,
-        evidence: ChannelPromptEvidenceRecordedPayload,
-        assistant_text: String,
-        adapter_payload_hash: String,
-    ) -> anyhow::Result<Option<QueuedChannelDeliverySnapshot>> {
-        self.services
-            .channel
-            .record_channel_stream_finalized_delivery(
-                task_id,
-                evidence,
-                assistant_text,
-                adapter_payload_hash,
-            )
-            .await
-    }
-
     pub(crate) async fn queue_channel_task_completion_delivery(
         &self,
         task_id: TaskId,
@@ -692,91 +436,6 @@ impl RuntimeArchitecture {
             .await
     }
 
-    pub(crate) async fn queue_channel_stream_fallback_delivery(
-        &self,
-        task_id: TaskId,
-        evidence: ChannelPromptEvidenceRecordedPayload,
-        assistant_text: String,
-        reason_code: String,
-    ) -> anyhow::Result<Option<QueuedChannelDeliverySnapshot>> {
-        self.services
-            .channel
-            .queue_channel_stream_fallback_delivery(task_id, evidence, assistant_text, reason_code)
-            .await
-    }
-
-    pub(crate) async fn run_channel_stream_supervisor(
-        &self,
-        input: crate::channel::workflow::stream::ChannelStreamSupervisorInput,
-    ) -> anyhow::Result<crate::channel::workflow::stream::ChannelStreamSupervisorOutcome> {
-        self.services
-            .channel
-            .run_channel_stream_supervisor(input)
-            .await
-    }
-
-    pub(crate) async fn list_channel_delivery_attempts(
-        &self,
-        limit: usize,
-    ) -> anyhow::Result<Vec<ChannelDeliveryAttemptSnapshot>> {
-        self.services
-            .channel
-            .list_channel_delivery_attempts(limit)
-            .await
-    }
-
-    pub(crate) async fn tick_channel_delivery(
-        &self,
-        limit: usize,
-    ) -> anyhow::Result<ChannelDeliveryTickResult> {
-        self.services.channel.tick_channel_delivery(limit).await
-    }
-
-    pub(crate) async fn tick_channel_delivery_under_worker_lease(
-        &self,
-        holder_id: String,
-        ttl: time::Duration,
-        limit: usize,
-        adapter_ids: Vec<String>,
-    ) -> anyhow::Result<ChannelDeliveryWorkerStatusSnapshot> {
-        self.services
-            .channel
-            .tick_channel_delivery_under_worker_lease(holder_id, ttl, limit, adapter_ids)
-            .await
-    }
-
-    pub(crate) async fn inspect_channel_delivery_worker_status(
-        &self,
-        enabled: bool,
-        holder_id: &str,
-    ) -> anyhow::Result<ChannelDeliveryWorkerStatusSnapshot> {
-        self.services
-            .channel
-            .inspect_channel_delivery_worker_status(enabled, holder_id)
-            .await
-    }
-
-    pub(crate) async fn release_channel_delivery_worker_lease(
-        &self,
-        holder_id: String,
-    ) -> anyhow::Result<()> {
-        self.services
-            .channel
-            .release_channel_delivery_worker_lease(holder_id)
-            .await
-    }
-
-    pub(crate) async fn tick_channel_transport_delivery(
-        &self,
-        adapter_id: &str,
-        limit: usize,
-    ) -> anyhow::Result<ChannelDeliveryTickResult> {
-        self.services
-            .channel
-            .tick_channel_transport_delivery(adapter_id, limit)
-            .await
-    }
-
     pub(crate) async fn tick_feishu_delivery(
         &self,
         adapter_id: &str,
@@ -785,16 +444,6 @@ impl RuntimeArchitecture {
         self.services
             .channel
             .tick_feishu_delivery(adapter_id, limit)
-            .await
-    }
-
-    pub(crate) async fn execute_scheduled_automation_runs(
-        &self,
-        handoff: &dyn crate::stewardship::workflow::schedules::ScheduledAutomationHandoff,
-        request: crate::stewardship::api::ExecuteScheduledAutomationRunsRequest,
-    ) -> anyhow::Result<crate::stewardship::snapshot::ScheduledAutomationTickResult> {
-        self.stewardship_service()
-            .execute_scheduled_automation_runs(handoff, request)
             .await
     }
 
@@ -837,7 +486,7 @@ impl RuntimeArchitecture {
         }
         let prompt = build_scheduled_automation_prompt(goal, follow_up, trigger, schedule_intent);
         let guard_verdict = self
-            .handles
+            .adapters
             .prompt_guard
             .evaluate_prompt(PromptGuardRequest {
                 workspace_id: schedule_intent.workspace_id.clone(),
@@ -979,15 +628,17 @@ impl RuntimeArchitecture {
             "allowed_tools": schedule_intent.map(|i| i.allowed_tools.clone()).unwrap_or_default(),
         }).to_string();
         let session = self
-            .handles
+            .repos
+            .core
             .sessions
             .get_session(&follow_up.session_id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("scheduled approval session missing"))?;
-        let task = match self.handles.tasks.get_task(&task_id).await? {
+        let task = match self.repos.core.tasks.get_task(&task_id).await? {
             Some(task) => task,
             None => {
-                self.handles
+                self.repos
+                    .core
                     .tasks
                     .create_task(TaskRecord {
                         task_id,
@@ -1175,36 +826,6 @@ impl RuntimeArchitecture {
                 now,
             )),
         }
-    }
-
-    pub(crate) async fn manual_resume_follow_up(
-        &self,
-        follow_up_task_id: &str,
-        reason: String,
-    ) -> anyhow::Result<FollowUpTaskSnapshot> {
-        self.stewardship_service()
-            .manual_resume_follow_up(follow_up_task_id, reason)
-            .await
-    }
-
-    pub(crate) async fn draft_resume_follow_up(
-        &self,
-        handoff: &dyn crate::stewardship::workflow::schedules::DraftFollowUpResumeHandoff,
-        request: crate::stewardship::api::DraftFollowUpResumeRequest,
-    ) -> anyhow::Result<crate::stewardship::snapshot::DraftFollowUpResumeSnapshot> {
-        self.stewardship_service()
-            .draft_resume_follow_up(handoff, request)
-            .await
-    }
-
-    pub(crate) async fn evaluate_follow_up_triggers(
-        &self,
-        now: time::OffsetDateTime,
-        limit: usize,
-    ) -> anyhow::Result<crate::stewardship::snapshot::FollowUpSchedulerTickResult> {
-        self.stewardship_service()
-            .evaluate_follow_up_triggers(now, limit)
-            .await
     }
 
     pub(crate) async fn fire_channel_message_watch_triggers(

@@ -20,6 +20,8 @@ pub(crate) mod policy_tool_approval_handoff;
 mod sandbox_process_bridge_tests;
 pub(crate) mod scoped_approval_handoff;
 pub(crate) mod services;
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_builders;
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod wiring;

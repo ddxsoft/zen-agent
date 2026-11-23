@@ -4,7 +4,7 @@ use super::*;
 #[allow(dead_code)]
 impl RuntimeArchitecture {
     pub(crate) fn feedback_sessions(&self) -> Arc<dyn SessionStorePort> {
-        self.handles.sessions.clone()
+        self.repos.core.sessions.clone()
     }
     pub(crate) fn retrieval_state(&self) -> crate::retrieval::runtime::RetrievalState {
         self.options.retrieval_state.clone().unwrap_or_default()
@@ -13,11 +13,13 @@ impl RuntimeArchitecture {
         self.services.knowledge.clone()
     }
     pub(crate) fn retrieval_prompt_guard(&self) -> Arc<dyn PromptGuardPort> {
-        self.handles.prompt_guard.clone()
+        self.adapters.prompt_guard.clone()
     }
 
     pub(crate) fn new(
-        mut handles: RuntimeDependencyHandles,
+        repos: StorageRepos,
+        mut adapters: RuntimeAdapters,
+        service_ports: RuntimeServicePorts,
         mut options: RuntimeOptions,
         skill_attachment_policy_source: SkillAttachmentPolicySource,
         workspace_root: PathBuf,
@@ -26,18 +28,25 @@ impl RuntimeArchitecture {
         options.retrieval_state = Some(options.retrieval_state.unwrap_or_default());
         if options.team_enforced || options.team_feishu.is_some() {
             if let Some(semantic) = &options.semantic_memory {
-                semantic.enable_team_budget(handles.budget.clone());
+                semantic.enable_team_budget(repos.core.budget.clone());
             }
-            handles.chat_model = Arc::new(crate::team_tokens::TeamBudgetChatModel::new(
-                handles.chat_model.clone(), handles.budget.clone(),
-                options.team_model_max_output_tokens.unwrap_or(crate::team_tokens::DEFAULT_TEAM_MAX_OUTPUT_TOKENS),
+            adapters.chat_model = Arc::new(crate::team_tokens::TeamBudgetChatModel::new(
+                adapters.chat_model.clone(),
+                repos.core.budget.clone(),
+                options
+                    .team_model_max_output_tokens
+                    .unwrap_or(crate::team_tokens::DEFAULT_TEAM_MAX_OUTPUT_TOKENS),
             ));
             if options.semantic_fold_runtime_config.enabled {
-                options.semantic_renderer = Some(Arc::new(crate::ChatModelSemanticRenderer::new(handles.chat_model.clone())));
+                options.semantic_renderer = Some(Arc::new(crate::ChatModelSemanticRenderer::new(
+                    adapters.chat_model.clone(),
+                )));
             }
         }
         let services = Arc::new(RuntimeServices::build(
-            &handles,
+            &repos,
+            &adapters,
+            &service_ports,
             &options,
             skill_attachment_policy_source.clone(),
             workspace_root.clone(),
@@ -46,7 +55,9 @@ impl RuntimeArchitecture {
         Self {
             composition_id: Uuid::new_v4(),
             topology_id: Uuid::new_v4(),
-            handles,
+            repos,
+            adapters,
+            service_ports,
             services,
             options,
             skill_attachment_policy_source,
@@ -64,7 +75,7 @@ impl RuntimeArchitecture {
     }
 
     pub(crate) fn team_policy_summary(&self) -> Option<zen_agent_domain::TeamPolicySummary> {
-        self.handles.policy.team_policy_summary()
+        self.adapters.policy.team_policy_summary()
     }
 
     pub(crate) fn skill_attachment_policy_source(&self) -> &SkillAttachmentPolicySource {
@@ -76,42 +87,45 @@ impl RuntimeArchitecture {
     }
 
     pub(crate) fn task_store(&self) -> &dyn TaskStorePort {
-        self.handles.tasks.as_ref()
+        self.repos.core.tasks.as_ref()
     }
     pub(crate) fn task_store_handle(&self) -> Arc<dyn TaskStorePort> {
-        self.handles.tasks.clone()
+        self.repos.core.tasks.clone()
     }
 
     pub(crate) fn task_graph_store(&self) -> &dyn TaskGraphRuntimeStore {
-        self.handles.task_graphs.as_ref()
+        self.repos.core.task_graphs.as_ref()
     }
 
     pub(crate) fn context_guard_store(&self) -> &dyn ContextGuardStorePort {
-        self.handles.context_guard.as_ref()
+        self.repos.memory_and_context.context_guard.as_ref()
     }
 
     pub(crate) fn context_projection_store(&self) -> &dyn ContextProjectionStorePort {
-        self.handles.context_projections.as_ref()
+        self.repos.memory_and_context.context_projections.as_ref()
     }
 
     pub(crate) fn workspace_reduction_policy_store(
         &self,
     ) -> &dyn WorkspaceReductionPolicyStorePort {
-        self.handles.workspace_reduction_policy.as_ref()
+        self.repos
+            .memory_and_context
+            .workspace_reduction_policy
+            .as_ref()
     }
 
     pub(crate) fn reduction_metrics_store(&self) -> &dyn ReductionMetricsStorePort {
-        self.handles.reduction_metrics.as_ref()
+        self.repos.memory_and_context.reduction_metrics.as_ref()
     }
 
     pub(crate) fn canary_promotion_store(&self) -> &dyn CanaryPromotionStorePort {
-        self.handles.canary_promotion.as_ref()
+        self.repos.memory_and_context.canary_promotion.as_ref()
     }
 
     pub(crate) fn frontier_runtime_policy_store(
         &self,
     ) -> &dyn WorkspaceFrontierRuntimePolicyStorePort {
-        self.handles.frontier_runtime_policy.as_ref()
+        self.service_ports.frontier_runtime_policy.as_ref()
     }
 
     pub(crate) async fn resolved_context_reduction_policy_for_workspace(
@@ -153,7 +167,7 @@ impl RuntimeArchitecture {
     }
 
     pub(crate) fn chat_model(&self) -> &dyn ChatModelPort {
-        self.handles.chat_model.as_ref()
+        self.adapters.chat_model.as_ref()
     }
 
     pub(crate) fn memory_service(&self) -> &MemoryService {
@@ -265,7 +279,6 @@ impl RuntimeArchitecture {
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
-            dependency_counts: self.services.dependency_counts(),
             dependency_identity: self.composition_id.to_string(),
             topology_identity: self.topology_id.to_string(),
             coordinator_initialized: false,
@@ -276,7 +289,9 @@ impl RuntimeArchitecture {
     pub(crate) fn rebuild_with_options(&mut self, mut options: RuntimeOptions) {
         options.retrieval_state = self.options.retrieval_state.clone();
         let services = Arc::new(RuntimeServices::build(
-            &self.handles,
+            &self.repos,
+            &self.adapters,
+            &self.service_ports,
             &options,
             self.skill_attachment_policy_source.clone(),
             self.workspace_root.clone(),

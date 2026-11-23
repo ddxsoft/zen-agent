@@ -15,7 +15,8 @@ impl RuntimeArchitecture {
             .iter()
             .filter(|_| skill_section_selected.is_none())
         {
-            self.handles
+            self.repos
+                .core
                 .runtime_events
                 .append_event(RuntimeEventRecord {
                     event_id: RuntimeEventId(Uuid::new_v4()),
@@ -40,7 +41,8 @@ impl RuntimeArchitecture {
             .filter(|_| skill_section_selected.is_some())
         {
             let selected = skill_section_selected.unwrap_or(false);
-            self.handles
+            self.repos
+                .core
                 .runtime_events
                 .append_event(RuntimeEventRecord {
                     event_id: RuntimeEventId(Uuid::new_v4()),
@@ -79,17 +81,17 @@ impl RuntimeArchitecture {
                     let skill_version_uuid = Uuid::parse_str(skill_version_id)?;
                     self.stewardship_service()
                         .record_goal_memory_link(
-                        goal.goal_id,
-                        GoalMemoryLinkKind::SkillVersion,
-                        skill_version_uuid.to_string(),
-                        format!(
-                            "Skill version {skill_version_id} attached to session {}",
-                            session.session_id.0
-                        ),
-                        format!("SKILL_VERSION:{skill_version_id}"),
-                        80,
-                    )
-                    .await?;
+                            goal.goal_id,
+                            GoalMemoryLinkKind::SkillVersion,
+                            skill_version_uuid.to_string(),
+                            format!(
+                                "Skill version {skill_version_id} attached to session {}",
+                                session.session_id.0
+                            ),
+                            format!("SKILL_VERSION:{skill_version_id}"),
+                            80,
+                        )
+                        .await?;
                 }
             }
             *next_sequence_no += 1;
@@ -363,9 +365,9 @@ impl RuntimeArchitecture {
             guard_state,
             replay_baseline_ranges,
             snapshot.replay_events.clone(),
-            Some(self.handles.context_projections.clone()),
+            Some(self.repos.memory_and_context.context_projections.clone()),
             Some(Arc::new(OwnedChatModelLlmCompactionSummarizer::for_owner(
-                self.handles.chat_model.clone(),
+                self.adapters.chat_model.clone(),
                 session.owner_id,
             ))),
             self.options.llm_compaction_breaker_policy.clone(),
@@ -600,7 +602,7 @@ impl RuntimeArchitecture {
         events: &[RuntimeEventRecord],
         projection_through_sequence_no: Option<i64>,
     ) -> PromptPressureInput {
-        let metadata = self.handles.chat_model.capability_metadata();
+        let metadata = self.adapters.chat_model.capability_metadata();
         let latest_usage = latest_provider_usage_record(events);
         let policy_digest =
             crate::session::workflow::context_pressure::digest_context_budget_policy(
@@ -673,7 +675,7 @@ impl RuntimeArchitecture {
         let (resolved_policy, policy_digest) = self
             .resolved_context_reduction_policy_with_digest_for_workspace(&session.workspace_id)
             .await?;
-        let metadata = self.handles.chat_model.capability_metadata();
+        let metadata = self.adapters.chat_model.capability_metadata();
         let Some(sample) = build_reduction_metric_sample(
             session.workspace_id.clone(),
             session.session_id.0.to_string(),
@@ -708,7 +710,8 @@ impl RuntimeArchitecture {
             return Ok(sample);
         }
         let latest_attempt = self
-            .handles
+            .repos
+            .memory_and_context
             .context_projections
             .get_latest_llm_compaction_attempt(session_id)
             .await?;
@@ -792,7 +795,7 @@ impl RuntimeArchitecture {
         .await?;
 
         if let CalibrationObservationOutcome::Degraded { reason } = observe_prepared_calibration(
-            self.handles.calibration.as_ref(),
+            self.service_ports.calibration.as_ref(),
             &policy,
             &prepared,
             time::OffsetDateTime::now_utc(),

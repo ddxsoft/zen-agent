@@ -3,10 +3,9 @@ use std::sync::Arc;
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{ChatCompletionRequest, ModelMessage};
-use zen_agent_runtime_query::SessionQueries;
 
 use crate::{
-    app::contracts::PromptSubmitExecutor,
+    app::{contracts::PromptSubmitExecutor, services::session::SessionService},
     memory::workflow::retrieval::CapturedMessagesPort,
     session::{
         api::{
@@ -23,13 +22,6 @@ use crate::{
 
 #[async_trait]
 pub(crate) trait SessionAppRuntimeBoundary: Send + Sync {
-    async fn start_session(&self) -> Result<SessionRuntimeSnapshot>;
-
-    async fn start_session_with_input(
-        &self,
-        input: StartSessionInput,
-    ) -> Result<SessionRuntimeSnapshot>;
-
     async fn submit_prompt_with_input(
         &self,
         executor: &dyn PromptSubmitExecutor,
@@ -58,24 +50,6 @@ pub(crate) trait SessionAppRuntimeBoundary: Send + Sync {
     async fn interrupt_session(&self, session_id: String) -> Result<InterruptSessionResult>;
 
     async fn cancel_turn(&self, input: CancelTurnInput) -> Result<CancelTurnResult>;
-
-    async fn resume_session(&self, session_id: String) -> Result<ResumeSessionResult>;
-
-    async fn get_session_transcript(&self, session_id: String)
-        -> Result<SessionTranscriptSnapshot>;
-
-    async fn list_runtime_events_after(
-        &self,
-        session_id: String,
-        after_sequence_no: i64,
-    ) -> Result<Vec<RuntimeEventDeltaSnapshot>>;
-
-    async fn list_runtime_events_after_bounded(
-        &self,
-        session_id: String,
-        after_sequence_no: i64,
-        limit: usize,
-    ) -> Result<Vec<RuntimeEventDeltaSnapshot>>;
 
     async fn get_session_budget_usage(&self, session_id: String) -> Result<BudgetUsageAppSnapshot>;
 
@@ -154,7 +128,7 @@ impl SessionEventWatchRunner {
 
 pub struct SessionAppService<'a, C: ?Sized> {
     runtime: &'a dyn SessionAppRuntimeBoundary,
-    queries: &'a SessionQueries,
+    session: &'a SessionService,
     executor: &'a dyn PromptSubmitExecutor,
     skill_attachment_policy_source: &'a SkillAttachmentPolicySource,
     capture_model: &'a C,
@@ -163,14 +137,14 @@ pub struct SessionAppService<'a, C: ?Sized> {
 impl<'a, C: ?Sized> SessionAppService<'a, C> {
     pub(crate) fn new(
         runtime: &'a dyn SessionAppRuntimeBoundary,
-        queries: &'a SessionQueries,
+        session: &'a SessionService,
         executor: &'a dyn PromptSubmitExecutor,
         skill_attachment_policy_source: &'a SkillAttachmentPolicySource,
         capture_model: &'a C,
     ) -> Self {
         Self {
             runtime,
-            queries,
+            session,
             executor,
             skill_attachment_policy_source,
             capture_model,
@@ -178,18 +152,18 @@ impl<'a, C: ?Sized> SessionAppService<'a, C> {
     }
 
     pub async fn start_session(&self) -> Result<SessionRuntimeSnapshot> {
-        self.runtime.start_session().await
+        self.session.start_session().await
     }
 
     pub async fn start_session_with_input(
         &self,
         input: StartSessionInput,
     ) -> Result<SessionRuntimeSnapshot> {
-        self.runtime.start_session_with_input(input).await
+        self.session.start_session_with_input(input).await
     }
 
     pub async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>> {
-        self.queries.get_session(session_id).await
+        self.session.queries().get_session(session_id).await
     }
 
     pub async fn submit_prompt(
@@ -267,14 +241,14 @@ impl<'a, C: ?Sized> SessionAppService<'a, C> {
     }
 
     pub async fn resume_session(&self, session_id: String) -> Result<ResumeSessionResult> {
-        self.runtime.resume_session(session_id).await
+        self.session.resume_session(session_id).await
     }
 
     pub async fn get_session_transcript(
         &self,
         session_id: String,
     ) -> Result<SessionTranscriptSnapshot> {
-        self.runtime.get_session_transcript(session_id).await
+        self.session.get_session_transcript(session_id).await
     }
 
     pub async fn list_sessions(
@@ -282,7 +256,10 @@ impl<'a, C: ?Sized> SessionAppService<'a, C> {
         limit: usize,
         status_filter: Option<String>,
     ) -> Result<SessionListSnapshot> {
-        self.queries.list_sessions(limit, status_filter).await
+        self.session
+            .queries()
+            .list_sessions(limit, status_filter)
+            .await
     }
 
     pub async fn list_runtime_events_after(
@@ -290,7 +267,7 @@ impl<'a, C: ?Sized> SessionAppService<'a, C> {
         session_id: String,
         after_sequence_no: i64,
     ) -> Result<Vec<RuntimeEventDeltaSnapshot>> {
-        self.runtime
+        self.session
             .list_runtime_events_after(session_id, after_sequence_no)
             .await
     }
@@ -301,7 +278,7 @@ impl<'a, C: ?Sized> SessionAppService<'a, C> {
         after_sequence_no: i64,
         limit: usize,
     ) -> Result<Vec<RuntimeEventDeltaSnapshot>> {
-        self.runtime
+        self.session
             .list_runtime_events_after_bounded(session_id, after_sequence_no, limit)
             .await
     }
@@ -330,7 +307,6 @@ impl<'a, C: ?Sized> SessionAppService<'a, C> {
     ) -> Result<SessionDiagnosticsSnapshot> {
         self.runtime.inspect_session_diagnostics(session_id).await
     }
-
 }
 
 impl<C: CapturedMessagesPort + ?Sized> SessionAppService<'_, C> {

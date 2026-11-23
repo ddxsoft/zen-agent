@@ -15,16 +15,103 @@ use zen_agent_ports::{
     ConfirmSessionSkillAttachmentOutcome, ConfirmSessionSkillAttachmentRequest,
     InsertPendingSkillProposalOutcome, InsertPendingSkillProposalRequest,
     ResolveSkillProposalOutcome, ResolveSkillProposalRequest, SessionSkillConfirmationStorePort,
-    SessionSkillStateStorePort, SkillAttachmentProposalStorePort,
+    SessionSkillOperationsStorePort, SessionSkillStateStorePort, SessionSkillStorePort,
+    SkillAttachmentProposalStorePort,
 };
 
 const MAX_PROPOSAL_CREATE_ATTEMPTS: usize = 3;
 
 #[derive(Clone)]
+pub(crate) struct SessionSkillRuntimePorts {
+    pub store: Arc<dyn SessionSkillStorePort>,
+    pub operations_store: Arc<dyn SessionSkillOperationsStorePort>,
+}
+
+impl SessionSkillRuntimePorts {
+    pub(crate) fn from_store<T>(store: Arc<T>) -> Self
+    where
+        T: SessionSkillStorePort + SessionSkillOperationsStorePort + 'static,
+    {
+        Self {
+            store: store.clone(),
+            operations_store: store,
+        }
+    }
+}
+
+/// Adapts the original public builder input with separately supplied stores.
+pub(crate) struct SplitSessionSkillStore {
+    pub proposals: Arc<dyn SkillAttachmentProposalStorePort>,
+    pub states: Arc<dyn SessionSkillStateStorePort>,
+    pub confirmations: Arc<dyn SessionSkillConfirmationStorePort>,
+}
+
+#[async_trait::async_trait]
+impl SkillAttachmentProposalStorePort for SplitSessionSkillStore {
+    async fn get_proposal(
+        &self,
+        session_id: &SessionId,
+        proposal_id: &SkillAttachmentProposalId,
+    ) -> anyhow::Result<Option<SkillAttachmentProposal>> {
+        self.proposals.get_proposal(session_id, proposal_id).await
+    }
+
+    async fn list_pending_proposals(
+        &self,
+        session_id: &SessionId,
+    ) -> anyhow::Result<Vec<SkillAttachmentProposal>> {
+        self.proposals.list_pending_proposals(session_id).await
+    }
+
+    async fn insert_pending_proposal(
+        &self,
+        request: InsertPendingSkillProposalRequest,
+    ) -> anyhow::Result<InsertPendingSkillProposalOutcome> {
+        self.proposals.insert_pending_proposal(request).await
+    }
+
+    async fn resolve_proposal(
+        &self,
+        request: ResolveSkillProposalRequest,
+    ) -> anyhow::Result<ResolveSkillProposalOutcome> {
+        self.proposals.resolve_proposal(request).await
+    }
+}
+
+#[async_trait::async_trait]
+impl SessionSkillStateStorePort for SplitSessionSkillStore {
+    async fn get_session_skill_state(
+        &self,
+        session_id: &SessionId,
+    ) -> anyhow::Result<Option<SessionSkillState>> {
+        self.states.get_session_skill_state(session_id).await
+    }
+
+    async fn compare_and_swap_session_skill_state(
+        &self,
+        request: CompareAndSwapSessionSkillStateRequest,
+    ) -> anyhow::Result<CompareAndSwapSessionSkillStateOutcome> {
+        self.states
+            .compare_and_swap_session_skill_state(request)
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl SessionSkillConfirmationStorePort for SplitSessionSkillStore {
+    async fn confirm_session_skill_attachment(
+        &self,
+        request: ConfirmSessionSkillAttachmentRequest,
+    ) -> anyhow::Result<ConfirmSessionSkillAttachmentOutcome> {
+        self.confirmations
+            .confirm_session_skill_attachment(request)
+            .await
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct SessionSkillStateService {
-    proposal_store: Arc<dyn SkillAttachmentProposalStorePort>,
-    state_store: Arc<dyn SessionSkillStateStorePort>,
-    confirmation_store: Arc<dyn SessionSkillConfirmationStorePort>,
+    store: Arc<dyn SessionSkillStorePort>,
     proposal_ttl: Duration,
 }
 
@@ -165,34 +252,10 @@ impl SessionSkillStateService {
         "session_skill_state"
     }
 
-    pub(crate) fn dependency_count(&self) -> usize {
-        3
-    }
-
-    pub(crate) fn new(
-        proposal_store: Arc<dyn SkillAttachmentProposalStorePort>,
-        state_store: Arc<dyn SessionSkillStateStorePort>,
-        confirmation_store: Arc<dyn SessionSkillConfirmationStorePort>,
-    ) -> Self {
-        Self::with_proposal_ttl(
-            proposal_store,
-            state_store,
-            confirmation_store,
-            Duration::from_secs(DEFAULT_SKILL_ATTACHMENT_PROPOSAL_TTL_SECONDS as u64),
-        )
-    }
-
-    fn with_proposal_ttl(
-        proposal_store: Arc<dyn SkillAttachmentProposalStorePort>,
-        state_store: Arc<dyn SessionSkillStateStorePort>,
-        confirmation_store: Arc<dyn SessionSkillConfirmationStorePort>,
-        proposal_ttl: Duration,
-    ) -> Self {
+    pub(crate) fn new(store: Arc<dyn SessionSkillStorePort>) -> Self {
         Self {
-            proposal_store,
-            state_store,
-            confirmation_store,
-            proposal_ttl,
+            store,
+            proposal_ttl: Duration::from_secs(DEFAULT_SKILL_ATTACHMENT_PROPOSAL_TTL_SECONDS as u64),
         }
     }
 
@@ -235,7 +298,7 @@ impl SessionSkillStateService {
                 .map(|proposal| proposal.proposal_id.clone())
                 .collect();
             let outcome = self
-                .proposal_store
+                .store
                 .insert_pending_proposal(InsertPendingSkillProposalRequest {
                     proposal: candidate,
                     expected_pending_ids,
@@ -265,7 +328,7 @@ impl SessionSkillStateService {
         session_id: &SessionId,
         proposal_id: &SkillAttachmentProposalId,
     ) -> Result<Option<SkillAttachmentProposal>, SessionSkillStateServiceError> {
-        self.proposal_store
+        self.store
             .get_proposal(session_id, proposal_id)
             .await
             .map_err(|_| self.persistence_error(session_id))
@@ -333,7 +396,7 @@ impl SessionSkillStateService {
                 )
             })?;
         match self
-            .proposal_store
+            .store
             .resolve_proposal(ResolveSkillProposalRequest {
                 proposal_id: input.proposal_id.clone(),
                 session_id: input.session_id.clone(),
@@ -366,11 +429,17 @@ impl SessionSkillStateService {
         now: OffsetDateTime,
     ) -> Result<SessionSkillState, SessionSkillStateServiceError> {
         Ok(self
-            .state_store
-            .get_session_skill_state(session_id)
+            .read_persisted_state(session_id)
             .await
             .map_err(|_| self.persistence_error(session_id))?
             .unwrap_or_else(|| SessionSkillState::empty(session_id.clone(), now)))
+    }
+
+    pub(crate) async fn read_persisted_state(
+        &self,
+        session_id: &SessionId,
+    ) -> anyhow::Result<Option<SessionSkillState>> {
+        self.store.get_session_skill_state(session_id).await
     }
 
     pub(crate) async fn confirm_validated_proposal(
@@ -462,7 +531,7 @@ impl SessionSkillStateService {
                 )
             })?;
         match self
-            .confirmation_store
+            .store
             .confirm_session_skill_attachment(ConfirmSessionSkillAttachmentRequest {
                 session_id: session_id.clone(),
                 proposal_id: input.proposal.proposal_id,
@@ -556,7 +625,7 @@ impl SessionSkillStateService {
             )
         })?;
         match self
-            .state_store
+            .store
             .compare_and_swap_session_skill_state(CompareAndSwapSessionSkillStateRequest {
                 session_id: input.session_id.clone(),
                 expected_revision,
@@ -624,7 +693,7 @@ impl SessionSkillStateService {
             )
         })?;
         match self
-            .state_store
+            .store
             .compare_and_swap_session_skill_state(CompareAndSwapSessionSkillStateRequest {
                 session_id: session_id.clone(),
                 expected_revision,
@@ -674,7 +743,7 @@ impl SessionSkillStateService {
         &self,
         session_id: &SessionId,
     ) -> Result<Vec<SkillAttachmentProposal>, SessionSkillStateServiceError> {
-        self.proposal_store
+        self.store
             .list_pending_proposals(session_id)
             .await
             .map_err(|_| self.persistence_error(session_id))
@@ -736,13 +805,16 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
-    struct FakeProposalStore {
+    struct FakeSessionSkillStore {
         proposals: Mutex<Vec<SkillAttachmentProposal>>,
         insert_count: Mutex<usize>,
         conflicts_remaining: Mutex<usize>,
+        state: Mutex<Option<SessionSkillState>>,
+        write_count: Mutex<usize>,
+        force_conflict: Mutex<bool>,
     }
 
-    impl FakeProposalStore {
+    impl FakeSessionSkillStore {
         fn insert_count(&self) -> usize {
             *self.insert_count.lock().expect("insert count lock")
         }
@@ -753,7 +825,7 @@ mod tests {
     }
 
     #[async_trait]
-    impl SkillAttachmentProposalStorePort for FakeProposalStore {
+    impl SkillAttachmentProposalStorePort for FakeSessionSkillStore {
         async fn get_proposal(
             &self,
             session_id: &SessionId,
@@ -888,14 +960,7 @@ mod tests {
         }
     }
 
-    #[derive(Default)]
-    struct FakeStateStore {
-        state: Mutex<Option<SessionSkillState>>,
-        write_count: Mutex<usize>,
-        force_conflict: Mutex<bool>,
-    }
-
-    impl FakeStateStore {
+    impl FakeSessionSkillStore {
         fn write_count(&self) -> usize {
             *self.write_count.lock().expect("write count lock")
         }
@@ -906,7 +971,7 @@ mod tests {
     }
 
     #[async_trait]
-    impl SessionSkillStateStorePort for FakeStateStore {
+    impl SessionSkillStateStorePort for FakeSessionSkillStore {
         async fn get_session_skill_state(
             &self,
             session_id: &SessionId,
@@ -944,25 +1009,20 @@ mod tests {
         }
     }
 
-    struct FakeConfirmationStore {
-        proposals: Arc<FakeProposalStore>,
-        states: Arc<FakeStateStore>,
-    }
-
     #[async_trait]
-    impl SessionSkillConfirmationStorePort for FakeConfirmationStore {
+    impl SessionSkillConfirmationStorePort for FakeSessionSkillStore {
         async fn confirm_session_skill_attachment(
             &self,
             request: ConfirmSessionSkillAttachmentRequest,
         ) -> Result<ConfirmSessionSkillAttachmentOutcome> {
-            let mut proposals = self.proposals.proposals.lock().expect("proposal lock");
+            let mut proposals = self.proposals.lock().expect("proposal lock");
             let Some(current) = proposals.iter_mut().find(|proposal| {
                 proposal.session_id == request.session_id
                     && proposal.proposal_id == request.proposal_id
             }) else {
                 return Ok(ConfirmSessionSkillAttachmentOutcome::ProposalNotFound);
             };
-            let mut state = self.states.state.lock().expect("state lock");
+            let mut state = self.state.lock().expect("state lock");
             if current.status == SkillAttachmentProposalStatus::Accepted
                 && state.as_ref().is_some_and(|state| {
                     state.active_attachments.iter().any(|attachment| {
@@ -995,26 +1055,6 @@ mod tests {
                 state: request.replacement_state,
             })
         }
-    }
-
-    fn service(store: Arc<FakeProposalStore>) -> SessionSkillStateService {
-        let states = Arc::new(FakeStateStore::default());
-        let confirmations = Arc::new(FakeConfirmationStore {
-            proposals: store.clone(),
-            states: states.clone(),
-        });
-        SessionSkillStateService::new(store, states, confirmations)
-    }
-
-    fn service_with_state(
-        proposal_store: Arc<FakeProposalStore>,
-        state_store: Arc<FakeStateStore>,
-    ) -> SessionSkillStateService {
-        let confirmations = Arc::new(FakeConfirmationStore {
-            proposals: proposal_store.clone(),
-            states: state_store.clone(),
-        });
-        SessionSkillStateService::new(proposal_store, state_store, confirmations)
     }
 
     fn identity(name: &str, hash: &str) -> Result<SkillAttachmentContentIdentity> {
@@ -1080,8 +1120,8 @@ mod tests {
 
     #[tokio::test]
     async fn proposal_creation_reuses_and_enforces_pending_limit() -> Result<()> {
-        let store = Arc::new(FakeProposalStore::default());
-        let service = service(store.clone());
+        let store = Arc::new(FakeSessionSkillStore::default());
+        let service = SessionSkillStateService::new(store.clone());
         let session_id = SessionId(Uuid::new_v4());
         let now = OffsetDateTime::now_utc();
         let repeated = input(&session_id, "docs", "sha256:docs", now)?;
@@ -1127,8 +1167,8 @@ mod tests {
 
     #[tokio::test]
     async fn proposal_resolution_is_idempotent_and_accept_fails_closed() -> Result<()> {
-        let store = Arc::new(FakeProposalStore::default());
-        let service = service(store.clone());
+        let store = Arc::new(FakeSessionSkillStore::default());
+        let service = SessionSkillStateService::new(store.clone());
         let session_id = SessionId(Uuid::new_v4());
         let now = OffsetDateTime::now_utc();
         let created = service
@@ -1210,8 +1250,8 @@ mod tests {
 
     #[tokio::test]
     async fn pending_expiry_boundary_and_conflict_retries_are_bounded() -> Result<()> {
-        let store = Arc::new(FakeProposalStore::default());
-        let service = service(store.clone());
+        let store = Arc::new(FakeSessionSkillStore::default());
+        let service = SessionSkillStateService::new(store.clone());
         let session_id = SessionId(Uuid::new_v4());
         let now = OffsetDateTime::now_utc();
         let created = service
@@ -1293,9 +1333,8 @@ mod tests {
 
     #[tokio::test]
     async fn attach_detach_are_bounded_idempotent_and_revision_checked() -> Result<()> {
-        let proposal_store = Arc::new(FakeProposalStore::default());
-        let state_store = Arc::new(FakeStateStore::default());
-        let service = service_with_state(proposal_store, state_store.clone());
+        let state_store = Arc::new(FakeSessionSkillStore::default());
+        let service = SessionSkillStateService::new(state_store.clone());
         let session_id = SessionId(Uuid::new_v4());
         let now = OffsetDateTime::now_utc();
         let state = service.get_state(&session_id, now).await?;
@@ -1405,8 +1444,8 @@ mod tests {
 
     #[tokio::test]
     async fn atomic_confirmation_accepts_validated_pending_proposal() -> Result<()> {
-        let store = Arc::new(FakeProposalStore::default());
-        let service = service(store);
+        let store = Arc::new(FakeSessionSkillStore::default());
+        let service = SessionSkillStateService::new(store);
         let session_id = SessionId(Uuid::new_v4());
         let now = OffsetDateTime::now_utc();
         let created = service

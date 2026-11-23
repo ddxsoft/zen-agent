@@ -79,11 +79,6 @@ impl PromptExecutionEngine {
         "prompt_execution"
     }
 
-    pub(crate) fn dependency_count(&self) -> usize {
-        let _ = &self.deps;
-        0
-    }
-
     pub(crate) async fn execute_submit_inline(
         &self,
         executor: &dyn PromptSubmitExecutor,

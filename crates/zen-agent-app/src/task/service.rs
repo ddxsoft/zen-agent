@@ -8,10 +8,12 @@ use zen_agent_domain::{
     TaskGraphPropagationPolicy, TaskId, TaskLifecycleState, ToolOutputContextProjectionRecord,
 };
 use zen_agent_ports::{TaskDelegationPlanStorePort, TaskGraphStorePort, TaskStorePort};
-use zen_agent_runtime_query::TaskQueries;
 
 use crate::{
-    app::core_types::{ApprovalResponseResolution, ApprovalResponseResolutionInput},
+    app::{
+        core_types::{ApprovalResponseResolution, ApprovalResponseResolutionInput},
+        services::{task::TaskService, tool::ToolService},
+    },
     task::{
         api::{
             ApprovalExpirySweepResult, ApprovalResponseResult, ExpirePendingApprovalsInput,
@@ -76,14 +78,6 @@ pub(crate) trait TaskAppRuntimePort: Sync {
         lifecycle_state: TaskLifecycleState,
     ) -> Result<TaskRuntimeSnapshot>;
 
-    async fn list_task_events(&self, task_id: String) -> Result<Vec<TaskEventDeltaSnapshot>>;
-
-    async fn list_task_events_after(
-        &self,
-        task_id: String,
-        after_sequence_no: i64,
-    ) -> Result<Vec<TaskEventDeltaSnapshot>>;
-
     async fn inspect_task(
         &self,
         task_id: String,
@@ -91,82 +85,15 @@ pub(crate) trait TaskAppRuntimePort: Sync {
         limit: usize,
     ) -> Result<TaskDiagnosticsSnapshot>;
 
-    async fn list_task_tool_calls(&self, task_id: String) -> Result<Vec<ToolCallSnapshot>>;
-
     async fn get_tool_output_projection(
         &self,
         tool_call_id: String,
     ) -> Result<Option<ToolOutputContextProjectionRecord>>;
 
-    async fn get_background_job(
-        &self,
-        background_job_id: String,
-    ) -> Result<Option<BackgroundJobSnapshot>>;
-
-    async fn list_task_background_jobs(
-        &self,
-        task_id: String,
-    ) -> Result<Vec<BackgroundJobSnapshot>>;
-
-    async fn run_due_background_jobs_once(
-        &self,
-        now: OffsetDateTime,
-    ) -> Result<SchedulerTickResult>;
-
-    async fn enqueue_memory_archivist_for_test(
-        &self,
-        session_id: String,
-        workspace_id: String,
-    ) -> Result<BackgroundJobSnapshot>;
-
-    async fn get_approval_request(
-        &self,
-        approval_request_id: String,
-    ) -> Result<Option<ApprovalRequestSnapshot>>;
-
-    async fn get_approval_decision_summary(
-        &self,
-        approval_request_id: String,
-        actor: zen_agent_domain::ActorContext,
-    ) -> Result<crate::ApprovalDecisionSummary>;
-
-    async fn remember_approval_decision_for_test(
-        &self,
-        pattern_key: String,
-        note: String,
-    ) -> Result<()>;
-
-    async fn list_remembered_approvals(&self) -> Result<Vec<RememberedApprovalDecisionSnapshot>>;
-
-    async fn revoke_remembered_approval(&self, remembered_approval_id: String) -> Result<bool>;
-
-    async fn cancel_task_for_owner(
-        &self,
-        owner: zen_agent_domain::UserId,
-        task_id: String,
-        note: String,
-    ) -> Result<TaskRuntimeSnapshot>;
-    async fn cancel_task(&self, task_id: String, note: String) -> Result<TaskRuntimeSnapshot>;
-
     async fn resolve_approval_response(
         &self,
         input: ApprovalResponseResolutionInput,
     ) -> Result<ApprovalResponseResolution>;
-
-    async fn complete_resolved_approval_without_tool_continuation(
-        &self,
-        resolution: ApprovalResponseResolution,
-    ) -> Result<zen_agent_domain::TaskRecord>;
-
-    async fn expire_pending_approvals(
-        &self,
-        input: ExpirePendingApprovalsInput,
-    ) -> Result<ApprovalExpirySweepResult>;
-
-    async fn reconcile_fail_closed_approvals(
-        &self,
-        input: ExpirePendingApprovalsInput,
-    ) -> Result<ApprovalExpirySweepResult>;
 }
 
 #[async_trait]
@@ -254,7 +181,8 @@ impl BackgroundSchedulerRunner {
 #[derive(Clone, Copy)]
 pub struct TaskAppService<'a, T: ?Sized> {
     runtime: &'a dyn TaskAppRuntimePort,
-    queries: &'a TaskQueries,
+    task: &'a TaskService,
+    tools: &'a ToolService,
     task_store: &'a T,
     approved_tool_continuation_runner: &'a dyn ApprovedToolContinuationRunner,
     terminal_observer: &'a dyn TaskTerminalObserver,
@@ -266,14 +194,16 @@ where
 {
     pub(crate) fn new(
         runtime: &'a dyn TaskAppRuntimePort,
-        queries: &'a TaskQueries,
+        task: &'a TaskService,
+        tools: &'a ToolService,
         task_store: &'a T,
         approved_tool_continuation_runner: &'a dyn ApprovedToolContinuationRunner,
         terminal_observer: &'a dyn TaskTerminalObserver,
     ) -> Self {
         Self {
             runtime,
-            queries,
+            task,
+            tools,
             task_store,
             approved_tool_continuation_runner,
             terminal_observer,
@@ -281,11 +211,11 @@ where
     }
 
     pub async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>> {
-        self.queries.get_task(task_id).await
+        self.task.queries().get_task(task_id).await
     }
 
     pub async fn list_tasks(&self) -> Result<Vec<TaskRuntimeSnapshot>> {
-        self.queries.list_tasks().await
+        self.task.queries().list_tasks().await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -370,11 +300,11 @@ where
     }
 
     pub async fn list_session_tasks(&self, session_id: String) -> Result<Vec<TaskRuntimeSnapshot>> {
-        self.queries.list_session_tasks(session_id).await
+        self.task.queries().list_session_tasks(session_id).await
     }
 
     pub async fn list_task_events(&self, task_id: String) -> Result<Vec<TaskEventDeltaSnapshot>> {
-        self.runtime.list_task_events(task_id).await
+        self.task.list_task_events(task_id).await
     }
 
     pub async fn list_task_events_after(
@@ -382,7 +312,7 @@ where
         task_id: String,
         after_sequence_no: i64,
     ) -> Result<Vec<TaskEventDeltaSnapshot>> {
-        self.runtime
+        self.task
             .list_task_events_after(task_id, after_sequence_no)
             .await
     }
@@ -399,7 +329,7 @@ where
     }
 
     pub async fn list_task_tool_calls(&self, task_id: String) -> Result<Vec<ToolCallSnapshot>> {
-        self.runtime.list_task_tool_calls(task_id).await
+        self.tools.list_task_tool_calls(task_id).await
     }
 
     pub async fn get_tool_output_projection(
@@ -413,21 +343,21 @@ where
         &self,
         background_job_id: String,
     ) -> Result<Option<BackgroundJobSnapshot>> {
-        self.runtime.get_background_job(background_job_id).await
+        self.task.get_background_job(background_job_id).await
     }
 
     pub async fn list_task_background_jobs(
         &self,
         task_id: String,
     ) -> Result<Vec<BackgroundJobSnapshot>> {
-        self.runtime.list_task_background_jobs(task_id).await
+        self.task.list_task_background_jobs(task_id).await
     }
 
     pub async fn run_due_background_jobs_once(
         &self,
         now: OffsetDateTime,
     ) -> Result<SchedulerTickResult> {
-        self.runtime.run_due_background_jobs_once(now).await
+        self.task.run_due_background_jobs_once(now).await
     }
 
     pub async fn enqueue_memory_archivist_for_test(
@@ -435,7 +365,7 @@ where
         session_id: String,
         workspace_id: String,
     ) -> Result<BackgroundJobSnapshot> {
-        self.runtime
+        self.task
             .enqueue_memory_archivist_for_test(session_id, workspace_id)
             .await
     }
@@ -444,7 +374,7 @@ where
         &self,
         approval_request_id: String,
     ) -> Result<Option<ApprovalRequestSnapshot>> {
-        self.runtime.get_approval_request(approval_request_id).await
+        self.task.get_approval_request(approval_request_id).await
     }
 
     pub async fn get_approval_decision_summary(
@@ -452,27 +382,19 @@ where
         approval_request_id: String,
         actor: zen_agent_domain::ActorContext,
     ) -> Result<crate::ApprovalDecisionSummary> {
-        self.runtime.get_approval_decision_summary(approval_request_id, actor).await
-    }
-
-    pub async fn remember_approval_decision_for_test(
-        &self,
-        pattern_key: String,
-        note: String,
-    ) -> Result<()> {
-        self.runtime
-            .remember_approval_decision_for_test(pattern_key, note)
+        self.task
+            .get_approval_decision_summary(approval_request_id, actor)
             .await
     }
 
     pub async fn list_remembered_approvals(
         &self,
     ) -> Result<Vec<RememberedApprovalDecisionSnapshot>> {
-        self.runtime.list_remembered_approvals().await
+        self.task.list_remembered_approvals().await
     }
 
     pub async fn revoke_remembered_approval(&self, remembered_approval_id: String) -> Result<bool> {
-        self.runtime
+        self.task
             .revoke_remembered_approval(remembered_approval_id)
             .await
     }
@@ -483,12 +405,10 @@ where
         task_id: String,
         note: String,
     ) -> Result<TaskRuntimeSnapshot> {
-        self.runtime
-            .cancel_task_for_owner(owner, task_id, note)
-            .await
+        self.task.cancel_task_for_owner(owner, task_id, note).await
     }
     pub async fn cancel_task(&self, task_id: String, note: String) -> Result<TaskRuntimeSnapshot> {
-        self.runtime.cancel_task(task_id, note).await
+        self.task.cancel_task(task_id, note).await
     }
 
     pub async fn respond_approval(
@@ -552,9 +472,12 @@ where
             approval_request_id: resolution.approval_request_id.clone(),
             approval_state: resolution.approval_state.clone(),
             effective_scope: resolution.effective_scope,
-            task_id: String::new(), task_lifecycle_state: String::new(),
-            session_id: String::new(), turn_id: String::new(),
-            tool_call_id: String::new(), request_id: resolution.request_id.clone(),
+            task_id: String::new(),
+            task_lifecycle_state: String::new(),
+            session_id: String::new(),
+            turn_id: String::new(),
+            tool_call_id: String::new(),
+            request_id: resolution.request_id.clone(),
         });
         if resolution.document_export {
             return Ok(approval_response_result(&resolution, &resolution.task));
@@ -579,11 +502,13 @@ where
         }
 
         let task = self
-            .runtime
+            .task
             .complete_resolved_approval_without_tool_continuation(resolution.clone())
             .await;
         if task.is_err() {
-            if let Some(reply) = decision_reply { return Ok(reply) }
+            if let Some(reply) = decision_reply {
+                return Ok(reply);
+            }
         }
         let task = task?;
         if is_terminal_task_state(&task.lifecycle_state) {
@@ -599,14 +524,14 @@ where
         &self,
         input: ExpirePendingApprovalsInput,
     ) -> Result<ApprovalExpirySweepResult> {
-        self.runtime.expire_pending_approvals(input).await
+        self.task.expire_pending_approvals(input).await
     }
 
     pub async fn reconcile_fail_closed_approvals(
         &self,
         input: ExpirePendingApprovalsInput,
     ) -> Result<ApprovalExpirySweepResult> {
-        self.runtime.reconcile_fail_closed_approvals(input).await
+        self.task.reconcile_fail_closed_approvals(input).await
     }
 }
 
@@ -706,7 +631,7 @@ where
             .get_task_graph_edge_by_child(&parsed_child_task_id)
             .await?
             .ok_or_else(|| anyhow!("child task graph edge not found: {}", child_task_id))?;
-        self.runtime.cancel_task(child_task_id, note).await?;
+        self.task.cancel_task(child_task_id, note).await?;
         self.inspect_task_graph_diagnostics(incoming_edge.parent_task_id.0.to_string())
             .await
     }
@@ -744,7 +669,7 @@ where
             ) {
                 continue;
             }
-            self.runtime
+            self.task
                 .cancel_task(child.task_id.0.to_string(), format!("graph cancel: {note}"))
                 .await?;
         }

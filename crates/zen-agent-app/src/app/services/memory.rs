@@ -93,22 +93,6 @@ impl MemoryService {
         "memory"
     }
 
-    pub(crate) fn dependency_count(&self) -> usize {
-        let _ = (
-            &self.deps.memories,
-            &self.deps.evidence,
-            &self.deps.deposition,
-            &self.deps.sessions,
-            &self.deps.goals,
-            &self.deps.goal_links,
-            &self.deps.journal,
-            &self.deps.background_jobs,
-            &self.deps.learning_intents,
-            &self.deps.deposition_policy,
-        );
-        10
-    }
-
     pub(crate) async fn recall_memory_on_demand(
         &self,
         input: MemoryOnDemandRecallInput,
@@ -715,15 +699,12 @@ mod quality_tests {
 
     #[test]
     fn hybrid_recall_gate_requires_policy_candidate_ready_and_triage() -> Result<()> {
-        let candidate_ready = crate::memory_quality_snapshot_for_readiness_test(
-            60, 100, 0.20, 0.25, 0.20, 0.20, 1,
-        )?;
-        let insufficient = crate::memory_quality_snapshot_for_readiness_test(
-            49, 100, 0.20, 0.25, 0.20, 0.20, 1,
-        )?;
-        let observe = crate::memory_quality_snapshot_for_readiness_test(
-            60, 100, 0.20, 0.25, 0.05, 0.05, 1,
-        )?;
+        let candidate_ready =
+            crate::memory_quality_snapshot_for_readiness_test(60, 100, 0.20, 0.25, 0.20, 0.20, 1)?;
+        let insufficient =
+            crate::memory_quality_snapshot_for_readiness_test(49, 100, 0.20, 0.25, 0.20, 0.20, 1)?;
+        let observe =
+            crate::memory_quality_snapshot_for_readiness_test(60, 100, 0.20, 0.25, 0.05, 0.05, 1)?;
         let triage = HybridRecallTriageEvidenceInput {
             workspace_id: "default".to_owned(),
             readiness_snapshot_ref: Some("memory-quality:default:epoch".to_owned()),

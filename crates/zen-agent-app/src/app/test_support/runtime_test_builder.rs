@@ -3,10 +3,10 @@ use std::{collections::BTreeMap, ops::Deref, path::PathBuf, sync::Arc};
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    CalibrationRolloutPolicy, ChatCompletionRequest, ContextBudgetPolicy,
-    ContextReductionPolicy, ExternalSourceTrustPolicy, FrontierRuntimeMode, LlmCompactionPolicy,
-    ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode, MemoryDepositionPolicy,
-    ModelMessage, RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
+    CalibrationRolloutPolicy, ChatCompletionRequest, ContextBudgetPolicy, ContextReductionPolicy,
+    ExternalSourceTrustPolicy, FrontierRuntimeMode, LlmCompactionPolicy, ManagedRuntimeConfig,
+    ManagedRuntimeKind, ManagedRuntimeReasonCode, MemoryDepositionPolicy, ModelMessage,
+    RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
     RuntimeSideEffectMode, SemanticFoldRuntimeConfig,
 };
 use zen_agent_ports::{
@@ -718,7 +718,10 @@ Use this fixture only for runtime setup-needed smoke tests.
         // the supplied runtime store intentionally does not own authority tables.
         let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
         let authority = Arc::new(
-            zen_agent_adapters::SqliteApprovalAuthorityStore::connect_in_memory_for_test(ttl.clone()).await?,
+            zen_agent_adapters::SqliteApprovalAuthorityStore::connect_in_memory_for_test(
+                ttl.clone(),
+            )
+            .await?,
         );
         Self::build_with_tooling(
             store,
@@ -733,10 +736,15 @@ Use this fixture only for runtime setup-needed smoke tests.
             RuntimeOptions {
                 mcp_client: Some(mcp_client),
                 scoped_approval_handoff: Some(Arc::new(
-                    crate::app::scoped_approval_handoff::ScopedApprovalHandoff::new(authority.clone(), ttl.clone()),
+                    crate::app::scoped_approval_handoff::ScopedApprovalHandoff::new(
+                        authority.clone(),
+                        ttl.clone(),
+                    ),
                 )),
                 policy_tool_approval_handoff: Some(Arc::new(
-                    crate::app::policy_tool_approval_handoff::PolicyToolApprovalHandoff::new(authority, ttl),
+                    crate::app::policy_tool_approval_handoff::PolicyToolApprovalHandoff::new(
+                        authority, ttl,
+                    ),
                 )),
                 ..RuntimeOptions::default()
             },
@@ -933,12 +941,11 @@ Use this fixture only for runtime setup-needed smoke tests.
     ) -> RuntimeOptions {
         let shared = Arc::new(store.clone());
         RuntimeOptions {
-            session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
-                proposal_store: shared.clone(),
-                state_store: shared.clone(),
-                confirmation_store: shared.clone(),
-                operations_store: shared.clone(),
-            }),
+            session_skill_deps: Some(
+                crate::session::session_skill_state::SessionSkillRuntimePorts::from_store(
+                    shared.clone(),
+                ),
+            ),
             external_source_trust_policy_store: Some(shared.clone()),
             executable_source_lifecycle_store: Some(shared.clone()),
             mcp_operator_store: Some(shared),
@@ -968,7 +975,9 @@ Use this fixture only for runtime setup-needed smoke tests.
     ) -> RuntimeBootstrapContext {
         RuntimeBootstrapContext {
             workspace_root,
-            session_tool_budget_limit: zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
+            session_tool_budget_limit: zen_agent_domain::PersonalBudgetLimit::session_tool_units(
+                16,
+            ),
             skill_attachment_policy_source:
                 crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
             runtime_options,
@@ -981,8 +990,9 @@ Use this fixture only for runtime setup-needed smoke tests.
         std::fs::create_dir_all(&workspace_root)?;
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
         let mut repos = StorageRepos::from_sqlite_store(&store);
-        repos.learning_and_skills.profiles =
-            Arc::new(super::FaultInjectingProfileFactStore::recall_failing(store.clone()));
+        repos.learning_and_skills.profiles = Arc::new(
+            super::FaultInjectingProfileFactStore::recall_failing(store.clone()),
+        );
         let architecture = build_runtime_architecture(
             repos,
             Self::fault_test_adapters(Arc::new(zen_agent_adapters::StubChatModel)),
@@ -1001,8 +1011,9 @@ Use this fixture only for runtime setup-needed smoke tests.
         let (database_url, workspace_root) = self.fixture_locations();
         std::fs::create_dir_all(&workspace_root)?;
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
-        let memory_store =
-            Arc::new(super::FaultInjectingMemoryStore::recall_failing(store.clone()));
+        let memory_store = Arc::new(super::FaultInjectingMemoryStore::recall_failing(
+            store.clone(),
+        ));
         let chat_model = RecordingChatModel::default();
         let mut repos = StorageRepos::from_sqlite_store(&store);
         repos.memory_and_context.memories = memory_store.clone();
@@ -1056,7 +1067,9 @@ Use this fixture only for runtime setup-needed smoke tests.
         let (database_url, workspace_root) = self.fixture_locations();
         std::fs::create_dir_all(&workspace_root)?;
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
-        let memory_store = Arc::new(super::FaultInjectingMemoryStore::write_failing(store.clone()));
+        let memory_store = Arc::new(super::FaultInjectingMemoryStore::write_failing(
+            store.clone(),
+        ));
         let mut repos = StorageRepos::from_sqlite_store(&store);
         repos.memory_and_context.memories = memory_store.clone();
         repos.memory_and_context.memory_evidence = memory_store.clone();

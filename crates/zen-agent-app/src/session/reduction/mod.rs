@@ -9,23 +9,25 @@ use anyhow::Result;
 use std::sync::Arc;
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    ChatCompletionRequest, CompressionLayer, ContextBudgetEnvelope, ContextBudgetPolicy,
-    ContextGuardState, ContextPressureSource, ContextReductionPolicy, ContextReductionStats,
-    LlmCompactionBreakerPolicy, LlmCompactionMode, LlmCompactionPolicy, ModelMessage,
-    PromptAssemblyPlan, ReductionInvocation, ReductionOutcome, RuntimeEventId, RuntimeEventKind,
-    RuntimeEventRecord, SessionId,
+    ChatCompletionRequest, ContextBudgetEnvelope, ContextBudgetPolicy, ContextGuardState,
+    ContextPressureSource, ContextReductionPolicy, ContextReductionStats,
+    LlmCompactionBreakerPolicy, ModelMessage, PromptAssemblyPlan, ReductionInvocation,
+    ReductionOutcome, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId,
 };
+#[cfg(any(test, feature = "test-support"))]
+use zen_agent_domain::{CompressionLayer, LlmCompactionMode, LlmCompactionPolicy};
 
+use crate::session::workflow::llm_compaction_integration::LlmCompactionSummarizer;
+#[cfg(any(test, feature = "test-support"))]
 use crate::session::workflow::{
     compression::{deterministic_compaction_summary, CompactionSummarizerRequest},
     llm_compaction_integration::{
-        apply_llm_compaction_summary, ApplyLlmCompactionInput, LlmCompactionSummarizer,
-        StubLlmCompactionSummarizer,
+        apply_llm_compaction_summary, ApplyLlmCompactionInput, StubLlmCompactionSummarizer,
     },
 };
 
-pub use guard::{evaluate_final_hard_limit_for_test, FinalGuardTestOutcome};
 pub(crate) use guard::{evaluate_final_hard_limit, FinalGuardInput};
+pub use guard::{evaluate_final_hard_limit_for_test, FinalGuardTestOutcome};
 pub(crate) use orchestrator::{
     ContextReductionOrchestrator, ProductionContextReductionOrchestrator,
     ProductionReductionContext, ReductionInput, ReductionRequestView, SourceSequenceRange,
@@ -63,6 +65,7 @@ pub struct OptionalLlmToolSummaryTestOutcome {
     pub public_diagnostics: String,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProductionReductionContextTestOutcome {
     pub session_id: SessionId,
@@ -227,6 +230,7 @@ fn pressure_controller_decision_for_rechecked_state(
     .to_owned()
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub async fn summarize_tool_output_with_optional_llm_for_test(
     service: &crate::app::test_support::MemoryAwareZenAgentApp,
     session_id: SessionId,
@@ -780,6 +784,7 @@ fn production_context_from_trace(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub async fn production_reduction_context_from_prompt_trace_for_test(
     service: &crate::app::test_support::MemoryAwareZenAgentApp,
     session_id: SessionId,
