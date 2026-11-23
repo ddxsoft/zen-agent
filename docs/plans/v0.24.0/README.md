@@ -21,6 +21,7 @@ M2 当前执行见 [可实施计划](2026-11-19-v0.24.0-m2-implementation-plan.m
 | 文档 | 用途 |
 |---|---|
 | [整体架构审评](../../architecture/2026-11-17-zen-agent-architecture-overdesign-and-overlap-review.md) | 统一规模口径、生产消费者取证、风险边界及优化优先级 |
+| [Linux 小团队部署评审](../../architecture/2026-11-23-zen-agent-linux-team-deployment-review.md) | 小团队试点缺陷、修复顺序、实机验收和原生后端立项条件 |
 | [重构设计方案](../../architecture/v0.24/v0.24.0/2026-11-17-zen-agent-v0.24.0-architecture-convergence-design.md) | RD01–RD09 修订决策、保留职责、候选优化与迁移约束 |
 | [里程碑与任务台账](../../architecture/v0.24/v0.24.0/2026-11-17-zen-agent-v0.24.0-development-milestones.md) | M0–M3 出口、21 项任务依赖、验收矩阵和真实执行记录 |
 | [实施计划](2026-11-17-v0.24.0-architecture-convergence-implementation-plan.md) | 每项文件范围、契约、步骤、验证命令、回退与旧任务映射 |
