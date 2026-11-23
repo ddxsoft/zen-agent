@@ -6,9 +6,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{RuntimeEventReplayMetadata, RuntimeEventStorePort};
 
-use crate::session::context_planning::estimator::{
-    CharFallbackContextUnitEstimator, ContextUnitEstimator,
-};
+use crate::context_planning::estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator};
 
 use super::replay_loader_contract::{
     ReplayLoadStopReason, ReplaySequenceGap, ReplayWindowLoadOutput, ReplayWindowLoadRequest,

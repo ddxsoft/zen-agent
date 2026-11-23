@@ -9,8 +9,7 @@ use crate::{
         },
         service::SessionAppRuntimeBoundary,
         snapshot::{
-            RuntimeEventDeltaSnapshot, SessionListSnapshot, SessionRuntimeSnapshot,
-            SessionTranscriptSnapshot,
+            RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot,
         },
     },
 };
@@ -23,47 +22,14 @@ use super::RuntimeArchitecture;
 #[async_trait]
 impl SessionAppRuntimeBoundary for RuntimeArchitecture {
     async fn start_session(&self) -> anyhow::Result<SessionRuntimeSnapshot> {
-        RuntimeArchitecture::start_session(self).await
+        self.session_service().start_session().await
     }
 
     async fn start_session_with_input(
         &self,
         input: StartSessionInput,
     ) -> anyhow::Result<SessionRuntimeSnapshot> {
-        RuntimeArchitecture::start_session_with_input(self, input).await
-    }
-
-    async fn get_session(
-        &self,
-        session_id: String,
-    ) -> anyhow::Result<Option<SessionRuntimeSnapshot>> {
-        self.session_service().get_session(session_id).await
-    }
-
-    async fn submit_prompt(
-        &self,
-        executor: &dyn PromptSubmitExecutor,
-        session_id: String,
-        prompt_text: String,
-    ) -> anyhow::Result<SubmitPromptResult> {
-        RuntimeArchitecture::submit_prompt(self, executor, session_id, prompt_text).await
-    }
-
-    async fn submit_prompt_with_skills(
-        &self,
-        executor: &dyn PromptSubmitExecutor,
-        session_id: String,
-        prompt_text: String,
-        skill_names: Vec<String>,
-    ) -> anyhow::Result<SubmitPromptResult> {
-        RuntimeArchitecture::submit_prompt_with_skills(
-            self,
-            executor,
-            session_id,
-            prompt_text,
-            skill_names,
-        )
-        .await
+        self.session_service().start_session_with_input(input).await
     }
 
     async fn submit_prompt_with_input(
@@ -212,16 +178,6 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
     ) -> anyhow::Result<SessionTranscriptSnapshot> {
         self.session_service()
             .get_session_transcript(session_id)
-            .await
-    }
-
-    async fn list_sessions(
-        &self,
-        limit: usize,
-        status_filter: Option<String>,
-    ) -> anyhow::Result<SessionListSnapshot> {
-        self.session_service()
-            .list_sessions(limit, status_filter)
             .await
     }
 

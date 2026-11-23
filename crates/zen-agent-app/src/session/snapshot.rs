@@ -6,8 +6,7 @@ use crate::task::snapshot::{
     ApprovalRequestSnapshot, BackgroundJobSnapshot, TaskRuntimeSnapshot, ToolDiagnosticsSnapshot,
 };
 use zen_agent_domain::{
-    ApprovalRequestRecord, BackgroundJobRecord, ContextGuardState, ContextSignalEmittedPayload,
-    LocalEcosystemSnapshot, RuntimeEventRecord, SessionRecord, TaskRecord,
+    ContextGuardState, ContextSignalEmittedPayload, LocalEcosystemSnapshot, RuntimeEventRecord,
 };
 
 #[derive(Debug, Clone)]
@@ -392,41 +391,6 @@ fn merge_legacy(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionRuntimeSnapshot {
-    pub session_id: String,
-    pub lifecycle_state: String,
-    pub workspace_id: String,
-    pub authorization_root: PathBuf,
-    pub working_directory: PathBuf,
-    pub runtime_event_count: usize,
-    pub last_event_type: Option<String>,
-    pub latest_task_id: Option<String>,
-    pub latest_task_lifecycle_state: Option<String>,
-    pub latest_approval_request_id: Option<String>,
-    pub latest_approval_request_state: Option<String>,
-    pub latest_background_job_id: Option<String>,
-    pub latest_background_job_state: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionListItemSnapshot {
-    pub session_id: String,
-    pub lifecycle_state: String,
-    pub workspace_id: String,
-    pub authorization_root: PathBuf,
-    pub working_directory: PathBuf,
-    pub runtime_event_count: usize,
-    pub last_event_type: Option<String>,
-    pub last_activity_at: String,
-    pub title_summary: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionListSnapshot {
-    pub items: Vec<SessionListItemSnapshot>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionTranscriptItemSnapshot {
     pub sequence_no: i64,
     pub role: String,
@@ -510,58 +474,6 @@ pub(crate) fn build_context_stats_snapshot(
             .clone()
             .filter(|reason| !reason.is_empty()),
     })
-}
-
-pub(crate) fn build_session_snapshot(
-    session: &SessionRecord,
-    events: &[RuntimeEventRecord],
-    latest_task: Option<&TaskRecord>,
-    latest_approval: Option<&ApprovalRequestRecord>,
-    latest_background_job: Option<&BackgroundJobRecord>,
-) -> SessionRuntimeSnapshot {
-    build_session_snapshot_from_summary(
-        session,
-        &zen_agent_ports::SessionRuntimeEventSummary {
-            event_count: events.len(),
-            last_sequence_no: events.last().map(|event| event.sequence_no),
-            last_event_kind: events
-                .last()
-                .map(|event| event.event_kind.as_str().to_owned()),
-            last_recorded_at: events.last().map(|event| event.recorded_at),
-        },
-        latest_task,
-        latest_approval,
-        latest_background_job,
-    )
-}
-
-pub(crate) fn build_session_snapshot_from_summary(
-    session: &SessionRecord,
-    summary: &zen_agent_ports::SessionRuntimeEventSummary,
-    latest_task: Option<&TaskRecord>,
-    latest_approval: Option<&ApprovalRequestRecord>,
-    latest_background_job: Option<&BackgroundJobRecord>,
-) -> SessionRuntimeSnapshot {
-    SessionRuntimeSnapshot {
-        session_id: session.session_id.0.to_string(),
-        lifecycle_state: session.lifecycle_state.as_str().to_owned(),
-        workspace_id: session.workspace_id.clone(),
-        authorization_root: session.authorization_root.clone(),
-        working_directory: session.working_directory.clone(),
-        runtime_event_count: summary.event_count,
-        last_event_type: summary.last_event_kind.clone(),
-        latest_task_id: latest_task.map(|task| task.task_id.0.to_string()),
-        latest_task_lifecycle_state: latest_task
-            .map(|task| task.lifecycle_state.as_str().to_owned()),
-        latest_approval_request_id: latest_approval
-            .map(|approval| approval.approval_request_id.0.to_string()),
-        latest_approval_request_state: latest_approval
-            .map(|approval| approval.approval_state.as_str().to_owned()),
-        latest_background_job_id: latest_background_job
-            .map(|background_job| background_job.background_job_id.0.to_string()),
-        latest_background_job_state: latest_background_job
-            .map(|background_job| background_job.lifecycle_state.as_str().to_owned()),
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -744,7 +656,9 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_channel_thread_id: Option<String>,
     pub latest_channel_delivery_state: Option<String>,
 }
-use std::path::PathBuf;
+pub use zen_agent_runtime_query::{
+    SessionListItemSnapshot, SessionListSnapshot, SessionRuntimeSnapshot,
+};
 
 #[cfg(test)]
 mod t5_wire_snapshot_tests {

@@ -295,7 +295,7 @@ fn session_skill_foundation_is_not_connected_to_prompt_or_tool_execution() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for relative in [
         "session/workflow/submit_prompt.rs",
-        "session/workflow/replay.rs",
+        "../../zen-agent-context/src/workflow/replay.rs",
         "app/services/tool.rs",
     ] {
         let source = std::fs::read_to_string(root.join(relative)).expect("application source");

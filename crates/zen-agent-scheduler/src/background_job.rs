@@ -3,7 +3,7 @@ use zen_agent_domain::{BackgroundJobId, SchedulerFailureClass, SchedulerRetryDis
 
 use super::config::SchedulerRetryConfig;
 
-pub(crate) fn retry_disposition(
+pub fn retry_disposition(
     failure: SchedulerFailureClass,
     attempt_no: u32,
     max_attempts: u32,
@@ -19,7 +19,7 @@ pub(crate) fn retry_disposition(
     }
 }
 
-pub(crate) fn retry_due_at(
+pub fn retry_due_at(
     job_id: &BackgroundJobId,
     attempt_no: u32,
     now: OffsetDateTime,
@@ -28,7 +28,7 @@ pub(crate) fn retry_due_at(
     retry_due_at_for_uuid(&job_id.0, attempt_no, now, retry)
 }
 
-pub(crate) fn retry_due_at_for_uuid(
+pub fn retry_due_at_for_uuid(
     id: &uuid::Uuid,
     attempt_no: u32,
     now: OffsetDateTime,
@@ -48,7 +48,7 @@ pub(crate) fn retry_due_at_for_uuid(
     now + delay + Duration::milliseconds(jitter_ms)
 }
 
-pub(crate) fn sanitize_scheduler_error(value: &str) -> String {
+pub fn sanitize_scheduler_error(value: &str) -> String {
     let mut end = value.len().min(256);
     while !value.is_char_boundary(end) {
         end -= 1;

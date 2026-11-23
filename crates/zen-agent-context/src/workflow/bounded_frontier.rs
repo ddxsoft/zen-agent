@@ -54,7 +54,7 @@ pub struct FrontierOwnedPlanInput {
 }
 
 impl FrontierOwnedPlanInput {
-    pub(crate) fn borrowed(&self) -> FrontierPlanInput<'_> {
+    pub fn borrowed(&self) -> FrontierPlanInput<'_> {
         FrontierPlanInput {
             base: self.base.clone(),
             projection: self.projection.clone(),

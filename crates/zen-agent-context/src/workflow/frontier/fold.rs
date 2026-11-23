@@ -7,9 +7,7 @@ use zen_agent_domain::{
     FRONTIER_SUMMARY_SCHEMA_VERSION,
 };
 
-use crate::session::context_planning::estimator::{
-    CharFallbackContextUnitEstimator, ContextUnitEstimator,
-};
+use crate::context_planning::estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator};
 
 #[derive(Debug, Clone)]
 #[doc(hidden)]

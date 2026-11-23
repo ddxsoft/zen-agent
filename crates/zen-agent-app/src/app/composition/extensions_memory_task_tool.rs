@@ -319,6 +319,7 @@ impl RuntimeArchitecture {
     ) -> anyhow::Result<TaskDiagnosticsSnapshot> {
         let task = self
             .task_service()
+            .queries()
             .get_task(task_id.clone())
             .await?
             .ok_or_else(|| anyhow!("task not found"))?;

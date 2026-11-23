@@ -85,12 +85,14 @@ fn v0134_terminal_attribution_is_single_skill_and_automatic_hooks_are_best_effor
 }
 
 #[tokio::test]
-async fn runtime_coordinator_registers_migrated_session_commands() -> anyhow::Result<()> {
+async fn runtime_session_commands_are_available_after_coordinator_removal() -> anyhow::Result<()> {
     let service = zen_agent_app::build_sqlite_zen_agent_app().await?;
     let snapshot = service.runtime_architecture_snapshot_for_test();
 
-    assert!(snapshot.coordinator_initialized);
-    assert_eq!(snapshot.business_command_count, 9);
+    assert!(!snapshot.coordinator_initialized);
+    assert_eq!(snapshot.business_command_count, 0);
+    let opened = service.session().start_session().await?;
+    assert!(service.session().get_session(opened.session_id).await?.is_some());
     Ok(())
 }
 
@@ -140,21 +142,6 @@ fn new_runtime_services_do_not_depend_on_legacy_runtime_or_full_container() {
             "{file} must not depend on full service graph"
         );
     }
-}
-
-#[test]
-fn coordinator_does_not_import_external_store_ports() {
-    let source = app_source("app/coordinator.rs");
-    assert!(!source.contains("zen_agent_ports"));
-    assert!(!source.contains("StorePort"));
-    assert!(!source.contains("_store"));
-}
-
-#[test]
-fn coordinator_does_not_import_store_ports() {
-    let source = app_source("app/coordinator.rs");
-    assert!(!source.contains("StorePort"));
-    assert!(!source.contains("zen_agent_ports"));
 }
 
 #[test]
@@ -975,14 +962,6 @@ fn m4_dependency_direction_does_not_point_back_to_facade() {
         }
     }
 
-    let coordinator = app_source("app/coordinator.rs");
-    for token in ["StorePort", "zen_agent_ports", "_store"] {
-        assert!(
-            !coordinator.contains(token),
-            "app/coordinator.rs must not depend on store port token: {token}"
-        );
-    }
-
     let prompt_execution = app_source("app/services/prompt_execution.rs");
     for token in ["StorePort", "zen_agent_ports"] {
         assert!(
@@ -1387,12 +1366,10 @@ fn scheduled_automation_uses_stewardship_service_and_narrow_handoff() {
         "compatibility runtime must not own scheduled automation workflow"
     );
 
-    let coordinator = app_source("app/coordinator.rs");
+    let composition = app_source("app/composition.rs");
     assert!(
-        coordinator.contains("async fn execute_scheduled_automation_runs")
-            && coordinator.contains(".stewardship")
-            && coordinator.contains(".execute_scheduled_automation_runs(handoff, request)"),
-        "RuntimeCoordinator must represent the scheduled automation handoff"
+        composition.contains(".execute_scheduled_automation_runs(handoff, request)"),
+        "composition must wire the scheduled automation handoff to its service"
     );
 }
 
@@ -2958,11 +2935,12 @@ fn prompt_execution_engine_is_wired_through_bounded_service_contracts() {
         "RuntimeServices must carry a shared prompt execution engine handle"
     );
 
-    let coordinator = app_source("app/coordinator.rs");
+    let delegates = app_source("app/runtime_architecture_session_delegates.rs");
     assert!(
-        !coordinator.contains("execute_model_turn_loop")
-            && !coordinator.contains("submit_prompt_for_session"),
-        "RuntimeCoordinator must not own model/tool loop implementation"
+        delegates.contains(".admit_submit_from_ingress(self, input, ingress)")
+            && delegates.contains("ModeAwarePromptContinuationScheduler")
+            && !delegates.contains("execute_model_turn_loop"),
+        "runtime must route admitted prompt work through the prompt engine and scheduler"
     );
 
     let engine = app_source("app/services/prompt_execution.rs");
@@ -3144,72 +3122,6 @@ fn runtime_architecture_routes_tool_execution_through_prompt_execution_engine() 
             && !composition
                 .contains("ToolService as crate::app::contracts::ToolRuntime>::execute_approved"),
         "RuntimeArchitecture must not bypass PromptExecutionEngine for tool execution"
-    );
-}
-
-#[test]
-fn coordinator_submit_flow_is_routed_through_prompt_execution_engine() {
-    if legacy_facade_deleted() {
-        return;
-    }
-    let coordinator = app_source("app/coordinator.rs");
-    assert!(
-        coordinator.contains("pub(crate) async fn submit_prompt("),
-        "RuntimeCoordinator must expose the default submit entrypoint"
-    );
-    assert!(
-        coordinator.contains("pub(crate) async fn submit_prompt_with_skills("),
-        "RuntimeCoordinator must expose the skill-aware submit entrypoint"
-    );
-    assert!(
-        coordinator.contains(".prompt_execution")
-            && coordinator.contains(".execute_submit(")
-            && coordinator.contains(".execute_submit_with_skills("),
-        "RuntimeCoordinator submit methods must delegate to PromptExecutionEngine"
-    );
-
-    let engine = app_source("app/services/prompt_execution.rs");
-    assert!(
-        engine.contains("pub(crate) async fn execute_submit("),
-        "PromptExecutionEngine must expose the default submit executor"
-    );
-    assert!(
-        engine.contains("pub(crate) async fn execute_submit_with_skills("),
-        "PromptExecutionEngine must expose the skill-aware submit executor"
-    );
-
-    let composition = app_source("app/composition.rs");
-    assert!(
-        composition.contains("self.coordinator")
-            && composition.contains(".submit_prompt(executor, session_id, prompt_text)")
-            && composition.contains(
-                ".submit_prompt_with_skills(executor, session_id, prompt_text, skill_names)"
-            ),
-        "RuntimeArchitecture must route public submit calls through RuntimeCoordinator"
-    );
-
-    let runtime = runtime_impl_source();
-    let public_submit_body = runtime
-        .split("pub async fn submit_prompt(")
-        .nth(1)
-        .and_then(|tail| tail.split("pub async fn submit_prompt_with_skills").next())
-        .expect("public submit prompt body");
-    assert!(
-        runtime_body_uses_architecture(public_submit_body)
-            && public_submit_body.contains(".submit_prompt(")
-            && public_submit_body.contains("session_id")
-            && public_submit_body.contains("prompt_text"),
-        "SessionRuntimeAppService::submit_prompt must forward through RuntimeArchitecture"
-    );
-    let public_submit_with_skills_body = runtime
-        .split("pub async fn submit_prompt_with_skills(")
-        .nth(1)
-        .and_then(|tail| tail.split("pub async fn submit_gateway_prompt").next())
-        .expect("public skill-aware submit body");
-    assert!(
-        runtime_body_uses_architecture(public_submit_with_skills_body)
-            && public_submit_with_skills_body.contains(".submit_prompt_with_skills("),
-        "SessionRuntimeAppService::submit_prompt_with_skills must forward through RuntimeArchitecture"
     );
 }
 
@@ -10417,8 +10329,8 @@ fn context_planning_preparation_owns_shared_plan_render_and_shadow_assembly() {
 
 #[test]
 fn v0191_m2_frontier_planner_and_materializer_keep_pure_boundaries() {
-    let planner = include_str!("../src/session/workflow/frontier/planner.rs");
-    let materialize = include_str!("../src/session/workflow/frontier/materialize.rs");
+    let planner = include_str!("../../zen-agent-context/src/workflow/frontier/planner.rs");
+    let materialize = include_str!("../../zen-agent-context/src/workflow/frontier/materialize.rs");
     for forbidden in [
         "ContextProjectionStorePort",
         ".await",
@@ -10436,7 +10348,7 @@ fn v0191_m2_frontier_planner_and_materializer_keep_pure_boundaries() {
 
 #[test]
 fn v0191_m3_frontier_commit_keeps_bounded_deterministic_coordination() {
-    let coordinator = include_str!("../src/session/workflow/frontier_commit.rs");
+    let coordinator = include_str!("../../zen-agent-context/src/workflow/frontier_commit.rs");
     for forbidden in ["Uuid::new_v4", "now_utc", "ModelProviderPort"] {
         assert!(!coordinator.contains(forbidden));
     }

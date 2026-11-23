@@ -7,9 +7,7 @@ use zen_agent_domain::{
     MessageIndexSpan, ModelMessage, ReplayFrame, SourceSequenceRange,
 };
 
-use crate::session::context_planning::estimator::{
-    CharFallbackContextUnitEstimator, ContextUnitEstimator,
-};
+use crate::context_planning::estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator};
 
 use super::validation::{
     validate_frontier_candidate, FrontierCandidateValidationDecision,
@@ -268,7 +266,7 @@ fn without_rebuild(decision: FrontierPlanDecision) -> FrontierPlanWithRebuildCon
     }
 }
 
-pub(crate) fn deterministic_draft_digest(draft: &FrontierCandidateDraft) -> Result<String> {
+pub fn deterministic_draft_digest(draft: &FrontierCandidateDraft) -> Result<String> {
     Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(draft)?)))
 }
 
@@ -360,7 +358,7 @@ fn fact_range_is_contiguously_durable(
     false
 }
 
-pub(crate) fn replace_selected_prefix(
+pub fn replace_selected_prefix(
     messages: &[ModelMessage],
     selected_span: zen_agent_domain::MessageIndexSpan,
     encoded_projection: &str,

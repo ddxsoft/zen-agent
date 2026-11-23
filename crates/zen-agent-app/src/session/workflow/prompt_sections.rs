@@ -9,44 +9,15 @@ use crate::{
     session::workflow::context_pressure::{
         ContextPressureController, ContextPressureControllerInput, ContextPressureDecisionKind,
     },
-    session::workflow::{
-        prompt_sanitization::sanitize_prompt_text,
-        skill_context::{render_available_skill_index, render_skill_context, SkillIndexEntry},
+    session::workflow::skill_context::{
+        render_available_skill_index, render_skill_context, SkillIndexEntry,
     },
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum PromptSectionKind {
-    Workspace,
-    ToolRules,
-    Memory,
-    Knowledge,
-    Profile,
-    Skill,
-    SkillIndex,
-    ChannelEvidence,
-    MemoryEvidence,
-    Compression,
-    Checkpoint,
-    SelfImprovementPolicy,
-    Recovery,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PromptSectionEvidenceClass {
-    Instruction,
-    SourceRecord,
-    PromptProjection,
-    AuditEvidence,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PromptSection {
-    pub kind: PromptSectionKind,
-    pub evidence_class: PromptSectionEvidenceClass,
-    pub content: String,
-    pub origin: ContextOrigin,
-}
+use zen_agent_context::prompt_sections::{normalize_prompt_sections, prompt_section_kind_for_test};
+pub(crate) use zen_agent_context::prompt_sections::{
+    PromptSection, PromptSectionEvidenceClass, PromptSectionKind,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptSectionSnapshot {
@@ -194,102 +165,6 @@ fn compose_from_pressure_output(
     }
 }
 
-pub(crate) fn normalize_prompt_sections(mut sections: Vec<PromptSection>) -> Vec<PromptSection> {
-    sections.sort_by_key(|section| section.kind);
-    sections
-        .into_iter()
-        .filter(|section| !section.content.is_empty())
-        .map(|mut section| {
-            section.content = sanitize_prompt_text(&section.content);
-            if section.kind == PromptSectionKind::Checkpoint {
-                section.content = bounded_prompt_block(section.content, 2 * 1024);
-            }
-            section
-        })
-        .collect::<Vec<_>>()
-}
-
-impl PromptSection {
-    pub(crate) fn has_frontier_payload(&self) -> bool {
-        self.kind == PromptSectionKind::Compression
-            && self
-                .content
-                .trim()
-                .strip_prefix("ZEN_AGENT_DETERMINISTIC_FRONTIER_V1\n")
-                .and_then(|body| {
-                    serde_json::from_str::<zen_agent_domain::FrontierProjectionPayloadV1>(body).ok()
-                })
-                .is_some_and(|payload| payload.validate().is_ok())
-    }
-}
-
-impl PromptSectionKind {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Workspace => "workspace",
-            Self::ToolRules => "tool_rules",
-            Self::Memory => "memory",
-            Self::Knowledge => "knowledge",
-            Self::Profile => "profile",
-            Self::Skill => "skill",
-            Self::SkillIndex => "skill_index",
-            Self::ChannelEvidence => "channel_evidence",
-            Self::MemoryEvidence => "memory_evidence",
-            Self::Compression => "compression",
-            Self::Checkpoint => "checkpoint",
-            Self::SelfImprovementPolicy => "self_improvement_policy",
-            Self::Recovery => "recovery",
-        }
-    }
-
-    pub(crate) fn m1_priority(self) -> ContextSectionPriority {
-        match self {
-            Self::Workspace | Self::SelfImprovementPolicy => ContextSectionPriority::Critical,
-            Self::Compression | Self::Checkpoint | Self::Recovery | Self::ToolRules => {
-                ContextSectionPriority::High
-            }
-            Self::Memory | Self::Knowledge | Self::Profile | Self::Skill | Self::SkillIndex => {
-                ContextSectionPriority::Medium
-            }
-            Self::MemoryEvidence | Self::ChannelEvidence => ContextSectionPriority::Low,
-        }
-    }
-
-    pub(crate) fn m1_budget_source(self) -> ContextSectionBudgetSource {
-        match self {
-            Self::Workspace | Self::SelfImprovementPolicy => {
-                ContextSectionBudgetSource::CriticalUncapped
-            }
-            Self::ToolRules | Self::Memory | Self::Profile | Self::Skill | Self::MemoryEvidence => {
-                ContextSectionBudgetSource::FlatPolicy
-            }
-            Self::Compression
-            | Self::Checkpoint
-            | Self::Recovery
-            | Self::Knowledge
-            | Self::SkillIndex
-            | Self::ChannelEvidence => ContextSectionBudgetSource::ReleaseDefault,
-        }
-    }
-
-    pub(crate) fn m1_budget_rendered_bytes(self, policy: &ContextBudgetPolicy) -> Option<usize> {
-        match self {
-            Self::ToolRules => Some(policy.tool_rule_prompt_char_cap),
-            Self::Memory => Some(policy.memory_recall_char_budget),
-            Self::MemoryEvidence => Some(2_048),
-            Self::Profile => Some(1_024),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn m1_has_flat_policy_budget(self) -> bool {
-        matches!(
-            self,
-            Self::ToolRules | Self::Memory | Self::MemoryEvidence | Self::Profile
-        )
-    }
-}
-
 fn context_section_priority_as_str(priority: ContextSectionPriority) -> &'static str {
     match priority {
         ContextSectionPriority::Critical => "critical",
@@ -313,17 +188,6 @@ fn context_section_plan_state_as_str(state: ContextSectionPlanState) -> &'static
         ContextSectionPlanState::Selected => "selected",
         ContextSectionPlanState::Truncated => "truncated",
         ContextSectionPlanState::Dropped => "dropped",
-    }
-}
-
-impl PromptSectionEvidenceClass {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Instruction => "instruction",
-            Self::SourceRecord => "source_record",
-            Self::PromptProjection => "prompt_projection",
-            Self::AuditEvidence => "audit_evidence",
-        }
     }
 }
 
@@ -578,18 +442,6 @@ fn render_checkpoint_context(context: CompressionPromptContext<'_>) -> String {
     format!("\n\n{rendered}")
 }
 
-fn bounded_prompt_block(block: String, max_bytes: usize) -> String {
-    if block.len() <= max_bytes {
-        return block;
-    }
-
-    let mut end = max_bytes;
-    while !block.is_char_boundary(end) {
-        end -= 1;
-    }
-    block[..end].to_owned()
-}
-
 fn render_recovery_inputs(inputs: &RecoveryPromptInputs<'_>) -> String {
     match (
         inputs.projection_through_sequence_no,
@@ -666,25 +518,6 @@ pub fn compose_prompt_sections_contract_for_test(
         composed.snapshots,
         composed.dropped_sections,
     )
-}
-
-pub(crate) fn prompt_section_kind_for_test(kind: &str) -> PromptSectionKind {
-    match kind {
-        "workspace" => PromptSectionKind::Workspace,
-        "tool_rules" => PromptSectionKind::ToolRules,
-        "memory" => PromptSectionKind::Memory,
-        "knowledge" => PromptSectionKind::Knowledge,
-        "profile" => PromptSectionKind::Profile,
-        "skill" => PromptSectionKind::Skill,
-        "skill_index" => PromptSectionKind::SkillIndex,
-        "channel_evidence" => PromptSectionKind::ChannelEvidence,
-        "memory_evidence" => PromptSectionKind::MemoryEvidence,
-        "compression" => PromptSectionKind::Compression,
-        "checkpoint" => PromptSectionKind::Checkpoint,
-        "self_improvement_policy" => PromptSectionKind::SelfImprovementPolicy,
-        "recovery" => PromptSectionKind::Recovery,
-        other => panic!("unknown prompt section kind `{other}`"),
-    }
 }
 
 #[cfg(test)]

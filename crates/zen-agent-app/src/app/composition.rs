@@ -7,7 +7,6 @@ use crate::{
             ReadinessSessionResolution, ReadinessSkillReader, RuntimeEventJournal,
             RuntimeSideEffects, SessionDiagnosticsReader,
         },
-        coordinator::RuntimeCoordinator,
         core_types::{
             ExecuteToolCallInput, PromptContextSourceData, PromptContextSourceRequest,
             ProviderCostEstimate, ProviderCostEstimateRequest, ProviderCostEstimator,
@@ -58,7 +57,6 @@ use crate::{
     session::{
         api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},
         session_skill_state::SessionSkillStateService,
-        snapshot::SessionRuntimeSnapshot,
         workflow::{
             calibration::{
                 observe_prepared_calibration, prepare_calibration_usage,
@@ -616,7 +614,9 @@ pub struct RuntimeArchitectureSnapshot {
     pub dependency_counts: Vec<(String, usize)>,
     pub dependency_identity: String,
     pub topology_identity: String,
+    /// Legacy diagnostics for the removed runtime coordinator.
     pub coordinator_initialized: bool,
+    /// Number of commands registered with the legacy coordinator.
     pub business_command_count: usize,
 }
 
@@ -626,7 +626,6 @@ pub(crate) struct RuntimeArchitecture {
     topology_id: Uuid,
     handles: RuntimeDependencyHandles,
     services: Arc<RuntimeServices>,
-    coordinator: RuntimeCoordinator,
     options: RuntimeOptions,
     skill_attachment_policy_source: SkillAttachmentPolicySource,
     workspace_root: PathBuf,

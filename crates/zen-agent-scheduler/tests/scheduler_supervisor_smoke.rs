@@ -9,7 +9,7 @@ use std::{
 use anyhow::Result;
 use async_trait::async_trait;
 use time::OffsetDateTime;
-use zen_agent_app::{
+use zen_agent_scheduler::{
     SchedulerRuntimeConfig, SchedulerShutdownOutcome, SchedulerSupervisor, SchedulerTickSummary,
     SchedulerWorkerKind, SchedulerWorkerRuntime, SchedulerWorkerState,
 };
@@ -324,7 +324,10 @@ async fn wait_for_calls(calls: &AtomicUsize, expected: usize) {
     panic!("worker did not start");
 }
 
-async fn advance_until_multiplier(handle: &zen_agent_app::SchedulerSupervisorHandle, expected: u8) {
+async fn advance_until_multiplier(
+    handle: &zen_agent_scheduler::SchedulerSupervisorHandle,
+    expected: u8,
+) {
     for _ in 0..20 {
         tokio::time::advance(std::time::Duration::from_secs(1)).await;
         tokio::task::yield_now().await;

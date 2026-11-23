@@ -6073,9 +6073,6 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
- "chrono",
- "chrono-tz",
- "croner",
  "ed25519-dalek",
  "futures",
  "getrandom 0.4.2",
@@ -6096,10 +6093,13 @@ dependencies = [
  "windows-sys 0.61.2",
  "zen-agent-adapters",
  "zen-agent-channel-composition",
+ "zen-agent-context",
  "zen-agent-core",
  "zen-agent-domain",
  "zen-agent-ports",
+ "zen-agent-runtime-query",
  "zen-agent-sandbox-init",
+ "zen-agent-scheduler",
 ]
 
 [[package]]
@@ -6199,6 +6199,22 @@ dependencies = [
  "tracing",
  "url",
  "zen-agent-proto",
+]
+
+[[package]]
+name = "zen-agent-context"
+version = "0.20.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "serde",
+ "serde_json",
+ "sha2",
+ "time",
+ "uuid",
+ "zen-agent-core",
+ "zen-agent-domain",
+ "zen-agent-ports",
 ]
 
 [[package]]
@@ -6331,6 +6347,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "zen-agent-runtime-query"
+version = "0.20.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "time",
+ "uuid",
+ "zen-agent-domain",
+ "zen-agent-ports",
+]
+
+[[package]]
 name = "zen-agent-sandbox-init"
 version = "0.20.0-alpha.1"
 dependencies = [
@@ -6351,6 +6379,22 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+]
+
+[[package]]
+name = "zen-agent-scheduler"
+version = "0.20.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "chrono",
+ "chrono-tz",
+ "croner",
+ "time",
+ "tokio",
+ "uuid",
+ "zen-agent-domain",
+ "zen-agent-ports",
 ]
 
 [[package]]

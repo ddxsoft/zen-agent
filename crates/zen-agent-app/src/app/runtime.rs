@@ -66,6 +66,7 @@ impl ZenAgentApp {
     pub fn session(&self) -> SessionAppService<'_, dyn ChatModelPort + '_> {
         SessionAppService::new(
             self.architecture(),
+            self.architecture().session_service().queries(),
             self.architecture(),
             self.architecture.skill_attachment_policy_source(),
             self.architecture.chat_model(),
@@ -172,6 +173,7 @@ impl ZenAgentApp {
     pub fn task(&self) -> TaskAppService<'_, dyn TaskGraphRuntimeStore + '_> {
         TaskAppService::new(
             self.architecture(),
+            self.architecture().task_service().queries(),
             self.architecture().task_graph_store(),
             self.architecture(),
             self.architecture(),

@@ -6,7 +6,7 @@ use zen_agent_domain::{
 use super::renderer::ContextPlanRemeasurement;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ContextPlanningShadowState {
+pub enum ContextPlanningShadowState {
     Disabled,
     PlannedMatch,
     PlannedDiverged,
@@ -17,7 +17,7 @@ pub(crate) enum ContextPlanningShadowState {
 }
 
 impl ContextPlanningShadowState {
-    pub(crate) fn canonical_name(self) -> &'static str {
+    pub fn canonical_name(self) -> &'static str {
         match self {
             Self::Disabled => "disabled",
             Self::PlannedMatch => "planned_match",
@@ -29,7 +29,7 @@ impl ContextPlanningShadowState {
     }
 }
 
-pub(crate) struct ContextPlanningShadowTrace {
+pub struct ContextPlanningShadowTrace {
     pub state: ContextPlanningShadowState,
     #[allow(dead_code)]
     pub plan: Option<PromptAssemblyPlan>,
@@ -45,7 +45,7 @@ pub(crate) struct ContextPlanningShadowTrace {
 }
 
 impl ContextPlanningShadowTrace {
-    pub(crate) fn disabled(legacy_estimated_input_units: u32) -> Self {
+    pub fn disabled(legacy_estimated_input_units: u32) -> Self {
         Self {
             state: ContextPlanningShadowState::Disabled,
             plan: None,
@@ -60,7 +60,7 @@ impl ContextPlanningShadowTrace {
         }
     }
 
-    pub(crate) fn planner_rejected(
+    pub fn planner_rejected(
         legacy_estimated_input_units: u32,
         error: &ContextPlanningError,
     ) -> Self {
@@ -76,7 +76,7 @@ impl ContextPlanningShadowTrace {
         trace
     }
 
-    pub(crate) fn render_failed(legacy_estimated_input_units: u32) -> Self {
+    pub fn render_failed(legacy_estimated_input_units: u32) -> Self {
         Self::degraded(
             ContextPlanningShadowState::RenderFailed,
             legacy_estimated_input_units,
@@ -103,7 +103,7 @@ impl ContextPlanningShadowTrace {
         }
     }
 
-    pub(crate) fn planned(
+    pub fn planned(
         plan: PromptAssemblyPlan,
         remeasurement: ContextPlanRemeasurement,
         shadow_request: &ChatCompletionRequest,

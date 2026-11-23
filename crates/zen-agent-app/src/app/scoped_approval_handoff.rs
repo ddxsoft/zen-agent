@@ -29,6 +29,8 @@ use zen_agent_ports::{
     TransitionScopedRequestCommand, TransitionScopedRequestOutcome,
 };
 
+pub(crate) use zen_agent_runtime_query::scoped_approval_state_label as lifecycle_label;
+
 use crate::sandbox_execution::{
     brokered_output_tool_descriptor_digest, BrokeredOutputApplyRequest,
     PreparedBrokeredOutputApproval, BROKERED_OUTPUT_POLICY_REVISION, BROKERED_OUTPUT_TOOL_NAME,
@@ -186,6 +188,10 @@ pub(crate) struct ScopedApprovalRequestSnapshot {
 }
 
 impl ScopedApprovalHandoff {
+    pub(crate) fn authority_handle(&self) -> Arc<dyn ApprovalAuthorityStorePort> {
+        self.authority.clone()
+    }
+
     pub(crate) fn new(
         authority: Arc<dyn ApprovalAuthorityStorePort>,
         ttl_policy: ApprovalTtlPolicy,
@@ -1199,18 +1205,6 @@ impl ScopedApprovalHandoff {
             .await
     }
 
-    pub(crate) async fn latest_projection_for_task(
-        &self,
-        task_id: &TaskId,
-    ) -> Result<Option<ApprovalRequestSnapshot>> {
-        Ok(self
-            .authority
-            .get_latest_scoped_request_for_task(task_id)
-            .await?
-            .as_ref()
-            .map(scoped_compatibility_projection))
-    }
-
     pub(crate) async fn approval_required_projection(
         &self,
         request_id: &str,
@@ -1679,18 +1673,6 @@ pub(crate) fn with_operator_shell_command(
     };
     event.command = Some(command);
     event
-}
-
-pub(crate) const fn lifecycle_label(state: ApprovalRequestLifecycle) -> &'static str {
-    match state {
-        ApprovalRequestLifecycle::Pending => "PENDING",
-        ApprovalRequestLifecycle::Approved => "APPROVED",
-        ApprovalRequestLifecycle::Denied => "DENIED",
-        ApprovalRequestLifecycle::Expired => "EXPIRED",
-        ApprovalRequestLifecycle::Stale => "STALE",
-        ApprovalRequestLifecycle::Orphaned => "ORPHANED",
-        ApprovalRequestLifecycle::Consumed => "CONSUMED",
-    }
 }
 
 const PROMPT_REQUEST_ID_NAMESPACE: Uuid = Uuid::from_u128(0x2f7c6b41_8d59_5e04_9c1a_7b3e5d2f8a96);

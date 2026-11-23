@@ -3,7 +3,7 @@ use zen_agent_domain::{
     FrontierSkipReason, FrontierTerminalReason, MessageIndexSpan, ReplayFrame, SourceSequenceRange,
 };
 
-use crate::session::workflow::replay_frames::validate_frontier_prefix;
+use crate::workflow::replay_frames::validate_frontier_prefix;
 
 #[derive(Debug, Clone, Copy)]
 #[doc(hidden)]

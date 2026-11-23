@@ -111,7 +111,7 @@ pub fn render_context_plan(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ContextPlanRemeasurement {
+pub struct ContextPlanRemeasurement {
     pub planned_input_units: u32,
     pub rendered_input_units: u32,
     pub drift_units: i64,
@@ -120,7 +120,7 @@ pub(crate) struct ContextPlanRemeasurement {
     pub estimate: ContextUnitEstimate,
 }
 
-pub(crate) fn remeasure_context_plan(
+pub fn remeasure_context_plan(
     plan: &PromptAssemblyPlan,
     request: &ChatCompletionRequest,
     envelope: &ContextBudgetEnvelope,

@@ -5684,8 +5684,8 @@ fn v0_14_0_boundary_audit_freezes_scheduler_authority_privacy_and_false_claims()
     let client = read_workspace_file("crates/zen-agent-client/src/scheduler.rs");
     let cli_args = read_workspace_file("bins/zen-agent-cli/src/args/mod.rs");
     let cli_lib = read_workspace_file("bins/zen-agent-cli/src/lib.rs");
-    let app_service = read_workspace_file("crates/zen-agent-app/src/scheduler/service.rs");
-    let app_snapshot = read_workspace_file("crates/zen-agent-app/src/scheduler/snapshot.rs");
+    let app_service = read_workspace_file("crates/zen-agent-scheduler/src/service.rs");
+    let app_snapshot = read_workspace_file("crates/zen-agent-scheduler/src/snapshot.rs");
     let closure = read_workspace_file(
         "docs/architecture/v0.14/v0.14.0/2026-07-15-zen-agent-v0.14.0-release-closure.md",
     );

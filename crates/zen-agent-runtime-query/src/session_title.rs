@@ -1,11 +1,11 @@
-use crate::session::workflow::prompt_sanitization::sanitize_prompt_text;
+use zen_agent_domain::redact_credential_text;
 
 const TITLE_PROMPT_CHAR_LIMIT: usize = 40;
 
 pub(crate) fn format_session_list_title(session_id: &str, first_prompt: Option<&str>) -> String {
     let session_code: String = session_id.chars().take(8).collect();
     let label = first_prompt
-        .map(sanitize_prompt_text)
+        .map(redact_credential_text)
         .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|text| !text.is_empty())
         .map(truncate_title_prompt)

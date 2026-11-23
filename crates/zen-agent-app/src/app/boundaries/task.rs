@@ -45,14 +45,6 @@ use super::RuntimeArchitecture;
 
 #[async_trait]
 impl TaskAppRuntimePort for RuntimeArchitecture {
-    async fn get_task(&self, task_id: String) -> anyhow::Result<Option<TaskRuntimeSnapshot>> {
-        self.task_service().get_task(task_id).await
-    }
-
-    async fn list_tasks(&self) -> anyhow::Result<Vec<TaskRuntimeSnapshot>> {
-        self.task_service().list_tasks().await
-    }
-
     async fn create_delegated_task_plan_for_test(
         &self,
         parent_task_id: String,
@@ -110,13 +102,6 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
         TaskGraphService::new(self.task_graph_store())
             .set_task_lifecycle_for_test(task_id, lifecycle_state)
             .await
-    }
-
-    async fn list_session_tasks(
-        &self,
-        session_id: String,
-    ) -> anyhow::Result<Vec<TaskRuntimeSnapshot>> {
-        self.task_service().list_session_tasks(session_id).await
     }
 
     async fn list_task_events(

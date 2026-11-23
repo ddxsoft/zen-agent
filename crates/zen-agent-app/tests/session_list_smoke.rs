@@ -45,7 +45,7 @@ async fn app_session_list_summarizes_dense_runtime_history() -> Result<()> {
         .await?;
     let started = app.session().start_session().await?;
     let session_id = SessionId(Uuid::parse_str(&started.session_id)?);
-    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let store = open_runtime_store(&database_url).await?;
     for sequence_no in 2..=2_500 {
         store
             .append_event(RuntimeEventRecord {
@@ -87,7 +87,7 @@ async fn app_session_list_title_uses_first_user_prompt() -> Result<()> {
         .await?;
     let started = app.session().start_session().await?;
     let session_id = SessionId(Uuid::parse_str(&started.session_id)?);
-    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let store = open_runtime_store(&database_url).await?;
     store
         .append_event(RuntimeEventRecord {
             event_id: RuntimeEventId(Uuid::new_v4()),
@@ -113,6 +113,14 @@ async fn app_session_list_title_uses_first_user_prompt() -> Result<()> {
     let prefix: String = started.session_id.chars().take(8).collect();
     assert_eq!(listed.items[0].title_summary, format!("你好 · {prefix}"));
     Ok(())
+}
+
+async fn open_runtime_store(database_url: &str) -> Result<SqliteRuntimeStateStore> {
+    let configured_path = database_url
+        .strip_prefix("sqlite://")
+        .expect("test SQLite URL");
+    let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+    SqliteRuntimeStateStore::connect_v0200_fenced(std::path::Path::new(configured_path), ttl).await
 }
 
 fn temp_sqlite_database_url(name: &str) -> String {

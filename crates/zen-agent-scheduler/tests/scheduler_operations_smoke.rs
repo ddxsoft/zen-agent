@@ -3,16 +3,16 @@ use std::sync::Arc;
 use anyhow::Result;
 use async_trait::async_trait;
 use time::{macros::datetime, OffsetDateTime};
-use zen_agent_app::{
-    SchedulerHealthState, SchedulerOperationsService, SchedulerRuntimeConfig,
-    SchedulerRuntimeSnapshot, SchedulerSupervisorSnapshotReader, SchedulerWorkerKind,
-    SchedulerWorkerSnapshot, SchedulerWorkerState,
-};
 use zen_agent_domain::{SchedulerOperationResultCode, SchedulerWorkRef};
 use zen_agent_ports::{
     SchedulerMutationRequest, SchedulerMutationResult, SchedulerOperationalRecord,
     SchedulerOperationsStorePort, SchedulerQueueMetricsRecord, SchedulerQueueQuery,
     SchedulerRecoveryPreviewCandidate, SchedulerRecoveryPreviewRequest,
+};
+use zen_agent_scheduler::{
+    SchedulerHealthState, SchedulerOperationsService, SchedulerRuntimeConfig,
+    SchedulerRuntimeSnapshot, SchedulerSupervisorSnapshotReader, SchedulerWorkerKind,
+    SchedulerWorkerSnapshot, SchedulerWorkerState,
 };
 
 #[derive(Clone)]
@@ -166,7 +166,7 @@ async fn status(
     snapshot: SchedulerRuntimeSnapshot,
     metrics: SchedulerQueueMetricsRecord,
     now: OffsetDateTime,
-) -> Result<zen_agent_app::SchedulerStatusSnapshot> {
+) -> Result<zen_agent_scheduler::SchedulerStatusSnapshot> {
     SchedulerOperationsService::new(
         config,
         SchedulerSupervisorSnapshotReader::from_snapshot(snapshot),

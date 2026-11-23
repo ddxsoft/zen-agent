@@ -96,7 +96,7 @@ fn compatibility_projection_is_safe_and_legacy_resolution_is_read_only() {
         .split("pub(crate) fn scoped_compatibility_projection")
         .nth(1)
         .unwrap()
-        .split("pub(crate) const fn lifecycle_label")
+        .split("pub(crate) fn with_operator_shell_command")
         .next()
         .unwrap();
     assert!(projection.contains("sandbox_approval: Some(SandboxApprovalProtocolSnapshot"));
@@ -119,7 +119,8 @@ fn compatibility_projection_is_safe_and_legacy_resolution_is_read_only() {
     let task = app_source("src/app/services/task.rs");
     assert!(task.contains("scoped.get_scoped_request(&approval_request_id)"));
     assert!(task.contains("scoped_compatibility_projection(&record)"));
-    assert!(task.contains("latest_projection_for_task(&task.task_id)"));
+    let query = include_str!("../../zen-agent-runtime-query/src/task.rs");
+    assert!(query.contains("latest_approval_status(scoped.as_ref(), &task.task_id)"));
     assert!(task.contains("approval.legacy_authority_read_only_v0200"));
     assert!(task.contains(".decide_with_scope("));
     assert!(!task.contains("selected_scope: ApprovalScope::Session"));

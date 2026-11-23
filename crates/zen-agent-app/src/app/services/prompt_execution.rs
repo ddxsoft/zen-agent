@@ -5,7 +5,6 @@ use zen_agent_domain::{ApprovalSource, SessionId, TaskLifecycleState, TaskRecord
 
 use super::super::contracts::PromptSubmitExecutor;
 use super::model_call_start::{ModelCallStartInput, ModelCallStartService};
-use super::prompt_continuation::{InlinePromptContinuationScheduler, PromptContinuationScheduler};
 use crate::app::core_types::{
     ApprovedToolContinuationInput, ExecuteToolCallInput, PreparedBackgroundPromptSubmit,
     PreparedInlinePromptSubmit, PreparedModelCompletionAttempt,
@@ -85,47 +84,18 @@ impl PromptExecutionEngine {
         0
     }
 
-    pub(crate) async fn execute_submit(
-        &self,
-        executor: &dyn PromptSubmitExecutor,
-        session_id: String,
-        prompt_text: String,
-    ) -> Result<crate::session::api::SubmitPromptResult> {
-        self.execute_submit_with_skills(executor, session_id, prompt_text, Vec::new())
-            .await
-    }
-
-    pub(crate) async fn execute_submit_with_skills(
-        &self,
-        executor: &dyn PromptSubmitExecutor,
-        session_id: String,
-        prompt_text: String,
-        skill_names: Vec<String>,
-    ) -> Result<crate::session::api::SubmitPromptResult> {
-        self.execute_submit_with_input(
-            executor,
-            crate::session::api::SubmitPromptInput {
-                session_id,
-                turn_id: None,
-                prompt_text,
-                skill_names,
-            },
-        )
-        .await
-    }
-
-    pub(crate) async fn execute_submit_with_input(
+    pub(crate) async fn execute_submit_inline(
         &self,
         executor: &dyn PromptSubmitExecutor,
         input: crate::session::api::SubmitPromptInput,
     ) -> Result<crate::session::api::SubmitPromptResult> {
-        let admitted = match self.admit_submit_through_skills(executor, input).await? {
-            AdmitSubmitOutcome::Background(result) => return Ok(result),
-            AdmitSubmitOutcome::Foreground(admitted) => admitted,
-        };
-        InlinePromptContinuationScheduler
-            .dispatch_after_admit(executor, self, admitted)
-            .await
+        match self.admit_submit_through_skills(executor, input).await? {
+            AdmitSubmitOutcome::Background(result) => Ok(result),
+            AdmitSubmitOutcome::Foreground(admitted) => {
+                self.execute_prepared_task_submit_for_scheduler(executor, admitted.prepared)
+                    .await
+            }
+        }
     }
 
     pub(crate) async fn admit_foreground_submit(

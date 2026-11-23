@@ -5,13 +5,13 @@ use time::OffsetDateTime;
 use zen_agent_domain::SchedulerMutationOutcome;
 
 #[derive(Debug)]
-pub(crate) enum LeaseBoundWorkOutcome<T> {
+pub enum LeaseBoundWorkOutcome<T> {
     Completed(Result<T>),
     LeaseLost,
     HeartbeatFailed(anyhow::Error),
 }
 
-pub(crate) async fn run_with_lease_heartbeat<T, F, R, RFut>(
+pub async fn run_with_lease_heartbeat<T, F, R, RFut>(
     lease_ttl: time::Duration,
     mut renew: R,
     work: F,
@@ -78,7 +78,7 @@ pub struct SchedulerTickSummary {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct SchedulerClaimOutcome {
+pub struct SchedulerClaimOutcome {
     pub executed_count: usize,
     pub failed_count: usize,
     pub retry_scheduled_count: usize,
@@ -88,7 +88,7 @@ pub(crate) struct SchedulerClaimOutcome {
 }
 
 impl SchedulerTickSummary {
-    pub(crate) fn fold_claim(&mut self, outcome: SchedulerClaimOutcome) {
+    pub fn fold_claim(&mut self, outcome: SchedulerClaimOutcome) {
         self.executed_count += outcome.executed_count;
         self.failed_count += outcome.failed_count;
         self.retry_scheduled_count += outcome.retry_scheduled_count;

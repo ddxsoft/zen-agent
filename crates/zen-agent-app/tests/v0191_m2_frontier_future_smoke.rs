@@ -8,7 +8,7 @@ fn m3_atomic_compare_and_advance_port_exists() {
 
 #[test]
 fn m4_submit_and_tool_loop_are_frontier_wired() {
-    let shared = include_str!("../src/session/workflow/bounded_frontier.rs");
+    let shared = include_str!("../../zen-agent-context/src/workflow/bounded_frontier.rs");
     let submit = include_str!("../src/session/workflow/submit_prompt.rs");
     let tool_loop = include_str!("../src/app/services/model_loop_context.rs");
     assert!(shared.contains("plan_frontier("));

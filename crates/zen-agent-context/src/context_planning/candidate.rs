@@ -9,13 +9,13 @@ use zen_agent_domain::{
 };
 
 use super::estimator::ContextUnitEstimator;
-use crate::session::workflow::prompt_sections::{
+use crate::prompt_sections::{
     normalize_prompt_sections, prompt_section_kind_for_test, PromptSection,
     PromptSectionEvidenceClass, PromptSectionKind,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ContextPlanningSeed {
+pub struct ContextPlanningSeed {
     pub mode: ContextPlanningRuntimeMode,
     pub shadow_enabled: bool,
     pub pipeline_enabled: bool,
@@ -27,13 +27,13 @@ pub(crate) struct ContextPlanningSeed {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ContextPlanningEnvelopeInput {
+pub struct ContextPlanningEnvelopeInput {
     pub policy_max_context_units: Option<u32>,
     pub compaction_trigger_percent: u8,
     pub hard_limit_percent: u8,
 }
 
-pub(crate) fn seed_from_prompt_sections_and_messages(
+pub fn seed_from_prompt_sections_and_messages(
     sections: &[PromptSection],
     messages: &[ModelMessage],
     policy: &ContextBudgetPolicy,
@@ -61,7 +61,7 @@ pub(crate) fn seed_from_prompt_sections_and_messages(
     }
 }
 
-pub(crate) fn refresh_seed_for_messages(
+pub fn refresh_seed_for_messages(
     seed: &ContextPlanningSeed,
     messages: &[ModelMessage],
     estimator: &dyn ContextUnitEstimator,
@@ -139,7 +139,7 @@ fn frontier_tail_candidates(
     candidates
 }
 
-pub(crate) fn disabled_seed_for_messages(
+pub fn disabled_seed_for_messages(
     messages: &[ModelMessage],
     estimator: &dyn ContextUnitEstimator,
 ) -> ContextPlanningSeed {
@@ -159,7 +159,7 @@ pub(crate) fn disabled_seed_for_messages(
     }
 }
 
-pub(crate) fn candidate_from_system_note(
+pub fn candidate_from_system_note(
     content: &str,
     estimator: &dyn ContextUnitEstimator,
 ) -> ContextCandidate {
@@ -283,7 +283,7 @@ fn active_tool_chain_start(messages: &[ModelMessage]) -> usize {
     active_start
 }
 
-pub(crate) fn active_tool_schema_names(messages: &[ModelMessage]) -> BTreeSet<String> {
+pub fn active_tool_schema_names(messages: &[ModelMessage]) -> BTreeSet<String> {
     let active_start = active_tool_chain_start(messages);
     let mut names = BTreeSet::new();
     for message in &messages[active_start..] {
@@ -371,7 +371,7 @@ pub(crate) fn candidates_from_messages(
         .collect()
 }
 
-pub(crate) fn candidates_from_tools(
+pub fn candidates_from_tools(
     tools: &[ToolSpec],
     estimator: &dyn ContextUnitEstimator,
     active_tool_names: &BTreeSet<String>,
@@ -572,7 +572,7 @@ fn context_candidates_from_tools_with_active_names_for_test(
 #[cfg(test)]
 mod v024_t12_frontier_tail_tests {
     use super::*;
-    use crate::session::context_planning::{
+    use crate::context_planning::{
         estimator::CharFallbackContextUnitEstimator, planner::plan_context,
         renderer::render_context_plan,
     };
@@ -714,12 +714,33 @@ mod adapter_tests {
         context_candidates_from_tools_with_active_names_for_test, source_render_rank,
         ContextCandidateSectionTestInput,
     };
-    use crate::{estimate_messages_units_for_test, estimate_request_units_for_test};
+    use crate::context_planning::estimator::{
+        CharFallbackContextUnitEstimator, ContextUnitEstimate, ContextUnitEstimator,
+    };
     use std::collections::BTreeSet;
+    use zen_agent_domain::ChatCompletionRequest;
     use zen_agent_domain::{
         ContextBudgetPolicy, ContextSectionBudget, ContextSectionPriority, ContextSourceKind,
         ContextTrimStrategy, ModelMessage, ModelToolCall, ToolInputSchema, ToolSpec,
     };
+
+    fn estimate_request_units_for_test(
+        request: &ChatCompletionRequest,
+        protocol_overhead_units: u32,
+    ) -> ContextUnitEstimate {
+        CharFallbackContextUnitEstimator.estimate_request(request, protocol_overhead_units)
+    }
+
+    fn estimate_messages_units_for_test(messages: &[ModelMessage]) -> u32 {
+        let request = ChatCompletionRequest {
+            messages: messages.to_vec(),
+            tools: Vec::new(),
+        };
+        CharFallbackContextUnitEstimator
+            .estimate_request(&request, 0)
+            .message_units
+    }
+
     fn section(kind: &str, content: &str) -> ContextCandidateSectionTestInput {
         ContextCandidateSectionTestInput {
             kind: kind.to_owned(),

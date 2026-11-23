@@ -6,7 +6,7 @@ use zen_agent_ports::ModelRouteDescriptor;
 
 use super::{candidate::ContextPlanningSeed, estimator::ContextUnitEstimator};
 
-pub(crate) fn resolve_provider_request_envelope(
+pub fn resolve_provider_request_envelope(
     seed: &ContextPlanningSeed,
     route: &ModelRouteDescriptor,
     request: &ChatCompletionRequest,

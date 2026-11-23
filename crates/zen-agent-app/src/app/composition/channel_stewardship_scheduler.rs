@@ -793,7 +793,7 @@ impl RuntimeArchitecture {
         handoff: &dyn crate::stewardship::workflow::schedules::ScheduledAutomationHandoff,
         request: crate::stewardship::api::ExecuteScheduledAutomationRunsRequest,
     ) -> anyhow::Result<crate::stewardship::snapshot::ScheduledAutomationTickResult> {
-        self.coordinator
+        self.stewardship_service()
             .execute_scheduled_automation_runs(handoff, request)
             .await
     }
@@ -1065,11 +1065,16 @@ impl RuntimeArchitecture {
         match decision.decision_kind.as_str() {
             "ALLOWED" => {
                 let result = self
-                    .coordinator
-                    .submit_prompt(
+                    .services
+                    .prompt_execution
+                    .execute_submit_inline(
                         executor,
-                        follow_up.session_id.0.to_string(),
-                        scheduled_tool_prompt(tool_name),
+                        crate::session::api::SubmitPromptInput {
+                            session_id: follow_up.session_id.0.to_string(),
+                            turn_id: None,
+                            prompt_text: scheduled_tool_prompt(tool_name),
+                            skill_names: Vec::new(),
+                        },
                     )
                     .await?;
                 let tool_call_id = self
@@ -1177,7 +1182,7 @@ impl RuntimeArchitecture {
         follow_up_task_id: &str,
         reason: String,
     ) -> anyhow::Result<FollowUpTaskSnapshot> {
-        self.coordinator
+        self.stewardship_service()
             .manual_resume_follow_up(follow_up_task_id, reason)
             .await
     }
@@ -1187,7 +1192,7 @@ impl RuntimeArchitecture {
         handoff: &dyn crate::stewardship::workflow::schedules::DraftFollowUpResumeHandoff,
         request: crate::stewardship::api::DraftFollowUpResumeRequest,
     ) -> anyhow::Result<crate::stewardship::snapshot::DraftFollowUpResumeSnapshot> {
-        self.coordinator
+        self.stewardship_service()
             .draft_resume_follow_up(handoff, request)
             .await
     }
@@ -1197,7 +1202,7 @@ impl RuntimeArchitecture {
         now: time::OffsetDateTime,
         limit: usize,
     ) -> anyhow::Result<crate::stewardship::snapshot::FollowUpSchedulerTickResult> {
-        self.coordinator
+        self.stewardship_service()
             .evaluate_follow_up_triggers(now, limit)
             .await
     }
@@ -1209,7 +1214,7 @@ impl RuntimeArchitecture {
         external_message_id: &str,
         now: time::OffsetDateTime,
     ) -> anyhow::Result<crate::stewardship::api::NonTimeTriggerFireResult> {
-        self.coordinator
+        self.stewardship_service()
             .fire_channel_message_watch_triggers(
                 channel_adapter_id,
                 external_thread_id,
@@ -1225,7 +1230,7 @@ impl RuntimeArchitecture {
         task_state: &zen_agent_domain::TaskLifecycleState,
         now: time::OffsetDateTime,
     ) -> anyhow::Result<crate::stewardship::api::NonTimeTriggerFireResult> {
-        self.coordinator
+        self.stewardship_service()
             .fire_task_outcome_watch_triggers(task_id, task_state, now)
             .await
     }

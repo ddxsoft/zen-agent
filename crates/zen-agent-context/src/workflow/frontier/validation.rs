@@ -5,7 +5,7 @@ use zen_agent_domain::{
     ModelMessage, ModelMessageRole,
 };
 
-use crate::session::{
+use crate::{
     context_planning::{
         candidate::{
             active_tool_schema_names, candidates_from_tools, refresh_seed_for_messages,
@@ -15,7 +15,7 @@ use crate::session::{
         planner::plan_context_with_estimator,
         renderer::{remeasure_context_plan, render_context_plan},
     },
-    reduction::guard::{evaluate_final_hard_limit, FinalGuardInput},
+    final_guard::{evaluate_final_hard_limit, FinalGuardInput},
 };
 
 use super::request_rendered_bytes;
@@ -175,7 +175,7 @@ mod private_tests {
         validate_frontier_candidate, FrontierCandidateValidationDecision,
         FrontierCandidateValidationInput,
     };
-    use crate::session::context_planning::estimator::{
+    use crate::context_planning::estimator::{
         CharFallbackContextUnitEstimator, ContextUnitEstimator,
     };
     use anyhow::Result;
