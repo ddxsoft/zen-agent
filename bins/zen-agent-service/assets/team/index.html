@@ -10,7 +10,7 @@
 <body>
   <aside>
     <a class="brand" href="/team/">ZEN<span>团队工作台</span></a>
-    <p class="eyebrow">TEAM / v0.23</p>
+    <p class="eyebrow">TEAM / v0.25</p>
     <nav id="navigation" aria-label="工作台导航"></nav>
     <div class="sidebar-bottom"><p id="identity">尚未登录</p><button id="logout" hidden>退出登录</button></div>
   </aside>
@@ -18,10 +18,19 @@
     <header><p class="eyebrow">日常工作，有序进行</p><h1 id="title">欢迎回到工作台</h1></header>
     <p id="notice" role="status" aria-live="polite"></p>
     <section id="login" class="panel login-panel">
-      <span class="index">01 / 身份确认</span><h2>使用飞书身份登录</h2>
-      <p>在确认页输入本次设备代码，并核对设备信息。登录仅保留在当前页面，刷新后需重新登录。</p>
-      <button id="start-login" class="primary">开始登录</button>
-      <div id="device" hidden><p>本次设备代码</p><strong id="user-code" class="device-code"></strong><p><a id="verification" target="_blank" rel="noopener noreferrer">打开设备确认页 ↗</a></p><p id="login-state">等待确认…</p></div>
+      <span class="index">01 / 身份确认</span><h2>使用一次性配对码登录</h2>
+      <p>输入管理员签发的一次性配对码。验证通过后由服务端 HttpOnly 会话 Cookie 保持登录，刷新页面不掉线。</p>
+      <form id="pairing-form">
+        <label>一次性配对码<input id="pairing-code" name="pairing_code" autocomplete="one-time-code" placeholder="zen_pair_..." required></label>
+        <label>设备备注（可选）<input id="pairing-label" name="label" value="团队工作台" maxlength="128"></label>
+        <button id="redeem-login" type="submit" class="primary">验证并登录</button>
+      </form>
+      <details id="feishu-login">
+        <summary>使用飞书身份登录（可选）</summary>
+        <p>仅当管理员启用了飞书登录时可用。</p>
+        <button id="start-login" type="button">开始飞书登录</button>
+        <div id="device" hidden><p>本次设备代码</p><strong id="user-code" class="device-code"></strong><p><a id="verification" target="_blank" rel="noopener noreferrer">打开设备确认页 ↗</a></p><p id="login-state">等待确认…</p></div>
+      </details>
     </section>
     <div id="content" hidden></div>
     <footer>ZEN / 团队协作 · 私人资源按本人权限访问</footer>

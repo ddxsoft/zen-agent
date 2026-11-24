@@ -132,10 +132,21 @@ fn team_web_assets_stay_vanilla_csp_safe_and_within_line_budget() {
         "/prompts",
         "/decide",
         "/artifacts/",
+        "/auth/pairing/redeem",
+        "X-Zen-Requested-With",
+        "same-origin",
+        "/pairing-codes",
     ] {
         assert!(
             app_js.contains(required),
-            "app.js missing S2 collaboration endpoint `{required}`"
+            "app.js missing required endpoint or cookie-auth marker `{required}`"
         );
     }
+    assert!(
+        !app_js.contains("Bearer ${token}"),
+        "app.js must rely on HttpOnly cookies instead of JS-held bearer tokens"
+    );
+    let index_html = include_str!("../assets/team/index.html");
+    assert!(index_html.contains("TEAM / v0.25"));
+    assert!(index_html.contains("id=\"pairing-code\""));
 }

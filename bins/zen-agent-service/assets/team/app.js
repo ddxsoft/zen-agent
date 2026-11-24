@@ -1,8 +1,8 @@
-/* Same-origin workbench. Credentials live only in this lexical scope. */
+/* Same-origin workbench. Session credentials live in HttpOnly cookies. */
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
-  let token = null, me = null, epoch = 0, page = 'overview', view = 0;
+  let me = null, epoch = 0, page = 'overview', view = 0;
   const controllers = new Set();
   function el(tag, text, className) {
     const node = document.createElement(tag);
@@ -12,7 +12,7 @@
   }
   function notice(text = '', error = false) { $('notice').textContent = text; $('notice').classList.toggle('error', error); }
   function clearLogin(message = '') {
-    token = null; me = null; epoch++; view++;
+    me = null; epoch++; view++;
     for (const controller of controllers) controller.abort();
     controllers.clear(); $('content').replaceChildren(); $('content').hidden = true;
     $('navigation').replaceChildren(); $('login').hidden = false; $('device').hidden = true;
@@ -26,17 +26,14 @@
     const generation = epoch, controller = new AbortController();
     controllers.add(controller);
     const timer = setTimeout(() => controller.abort(), 120000);
+    const method = (options.method || 'GET').toUpperCase();
     const headers = new Headers(options.headers);
-    if (!publicRequest) {
-      if (!token) { clearTimeout(timer); controllers.delete(controller); throw Error('请先登录'); }
-      headers.set('Authorization', `Bearer ${token}`);
-    }
+    if (method !== 'GET' && method !== 'HEAD') headers.set('X-Zen-Requested-With', 'web');
     try {
-      const response = await fetch(url, {...options, headers, signal:controller.signal, credentials:'omit', redirect:'error', cache:'no-store'});
+      const response = await fetch(url, {...options, method, headers, signal:controller.signal, credentials:'same-origin', redirect:'error', cache:'no-store'});
       if (generation !== epoch) throw Error('操作已取消');
-      if (response.status === 401) { clearLogin('登录已失效，请重新登录'); throw Error('登录已失效'); }
-      if (!response.ok) { const error=Error(({400:'输入无效或状态已过期',403:'当前身份无权执行此操作',404:'资源不存在或当前不可访问',409:'版本冲突，请刷新后决定是否更新',413:'文件超过大小或配额限制',503:'服务暂不可用，请联系管理员'})[response.status] || `操作失败（${response.status}）`); error.status=response.status; throw error; }
-      // Consume while cancellation and the bounded timeout are still active.
+      if (response.status === 401) { if (!publicRequest) clearLogin('登录已失效，请重新登录'); throw Error('登录已失效'); }
+      if (!response.ok) { const error=Error(({400:'输入无效或状态已过期',403:'当前身份无权执行此操作',404:'资源不存在或当前不可访问',409:'版本或配额冲突，请刷新后重试',413:'文件超过大小或配额限制',503:'服务暂不可用，请联系管理员'})[response.status] || `操作失败（${response.status}）`); error.status=response.status; throw error; }
       const value = options.consume ? await options.consume(response) : response.status === 204 ? null : await response.json();
       if (generation !== epoch) throw Error('操作已取消');
       return value;
@@ -352,16 +349,21 @@
     } catch(error) { if(root.isConnected) repo.append(el('p',error.message,'muted')); }
   }
   async function members(root) {
-    const usersPanel = panel(root, '团队成员', '新增成员默认为 Member。飞书身份关联由主机管理员使用 team-admin link-feishu-identity 完成。');
+    const usersPanel = panel(root, '团队成员', '新增成员默认为 Member。管理员可直接为启用成员生成一次性配对码（用于 Web、手机 App 或 CLI 登录）。');
+    const pairingBox = el('div');
     form(usersPanel, '创建成员', f => ({name:field(f,'显示名称')}), async v => { await api('/api/v1/team/users','POST',{display_name:v.name.value}); await show('members'); });
     await pager(usersPanel, '/api/v1/team/users', (host, items) => table(host,['姓名 / ID','角色','状态','操作'],items.map(user => {
       const name = el('div', user.display_name); name.append(el('div',user.user_id,'mono'));
-      return [name,user.org_role,user.enabled ? '启用' : '停用',button(user.enabled ? '停用' : '启用', async () => {
-        if (user.enabled && !confirm(`停用成员“${user.display_name}”？现有授权将被撤销。`)) return;
+      const ops = el('div', undefined, 'actions');
+      if (user.enabled) ops.append(button('配对码', () => userPairings(pairingBox, user)));
+      ops.append(button(user.enabled ? '停用' : '启用', async () => {
+        if (user.enabled && !confirm(`停用成员“${user.display_name}”？现有授权与未用配对码将被撤销。`)) return;
         const result = await api(`/api/v1/team/users/${user.user_id}`,'PATCH',{enabled:!user.enabled});
         await show('members'); notice(result.stops_pending ? '已更新，停止可能仍在处理' : '成员状态已更新');
-      },user.enabled ? 'danger' : '')];
+      },user.enabled ? 'danger' : ''));
+      return [name,user.org_role,user.enabled ? '启用' : '停用',ops];
     })));
+    usersPanel.append(pairingBox);
     const projects = panel(root,'项目','项目无需绑定 Git 仓库。成员可担任 Developer 或 Maintainer。');
     form(projects,'创建项目',f => ({name:field(f,'项目名称')}),async v => { await api('/api/v1/team/projects','POST',{name:v.name.value}); await show('members'); });
     const detail = el('div');
@@ -429,6 +431,36 @@
     if (generation !== epoch) throw Error('操作已取消');
     const url=URL.createObjectURL(blob), a=el('a'); a.href=url; a.download=filename; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url),1000);
   }
+  async function userPairings(host, user) {
+    host.replaceChildren();
+    const p = panel(host, `一次性配对码 · ${user.display_name}`, '明文仅在签发时展示一次，默认 10 分钟有效。');
+    const issuedBox = el('div'), listHost = el('div'); p.append(issuedBox, listHost);
+    form(p, '生成配对码', f => ({kind:select(f,'限定设备类型',[['','不限'],['web','Web 工作台'],['mobile','手机 App'],['cli','CLI']]), label:field(f,'默认备注','text',`${user.display_name} 设备`)}), async v => {
+      const body = {label:v.label.value}; if (v.kind.value) body.device_kind = v.kind.value;
+      const res = await api(`/api/v1/team/users/${user.user_id}/pairing-codes`, 'POST', body);
+      issuedBox.replaceChildren(el('p', `请复制并在 ${res.expires_in} 秒内发给成员（仅显示一次）：`), el('pre', res.pairing_code, 'mono'), button('复制配对码', async () => { await navigator.clipboard.writeText(res.pairing_code); notice('配对码已复制'); }));
+      await renderList();
+    });
+    async function renderList() {
+      const data = await api(`/api/v1/team/users/${user.user_id}/pairing-codes?limit=20`); if (!listHost.isConnected) return;
+      listHost.replaceChildren();
+      table(listHost, ['设备类型','备注','状态','操作'], data.items.map(it => {
+        const st = it.revoked_at ? '已撤销' : it.redeemed_at ? '已使用' : (it.expires_at * 1000 <= Date.now() ? '已过期' : '待兑换');
+        return [it.allowed_device_kind || '不限', it.label || '—', st, st === '待兑换' ? button('撤销', async () => { await api(`/api/v1/team/pairing-codes/${it.pairing_id}`, 'DELETE'); await renderList(); notice('配对码已撤销'); }, 'danger') : '—'];
+      }));
+    }
+    await renderList();
+  }
+  async function enterWorkspace(generation) {
+    me = await api('/api/v1/me'); if (generation !== epoch) return;
+    $('login').hidden = true; $('device').hidden = true; $('user-code').textContent = ''; $('verification').removeAttribute('href');
+    $('content').hidden = false; $('logout').hidden = false; $('identity').textContent = me.display_name; await show('overview');
+  }
+  $('pairing-form').addEventListener('submit', event => { event.preventDefault(); return perform($('redeem-login'), async () => {
+    const generation = epoch;
+    await request('/auth/pairing/redeem', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({pairing_code:$('pairing-code').value.trim(), device_kind:'web', label:$('pairing-label').value.trim()})}, true);
+    if (generation !== epoch) return; $('pairing-code').value = ''; await enterWorkspace(generation);
+  }); });
   $('start-login').addEventListener('click',() => {
     clearLogin();
     return perform($('start-login'),async () => {
@@ -444,18 +476,14 @@
       const result=await request('/auth/device/poll',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device_secret:login.device_secret})},true);
       if (generation!==epoch) return;
       if (result.status==='slow_down') interval=Math.max(interval,Number(result.interval)||5);
-      else if (result.status==='complete') {
-        token=result.token; me=await api('/api/v1/me'); if (generation!==epoch) return;
-        $('login').hidden=true; $('device').hidden=true; $('user-code').textContent=''; $('verification').removeAttribute('href');
-        $('content').hidden=false; $('logout').hidden=false; $('identity').textContent=me.display_name;
-        await show('overview'); return;
-      } else if (result.status!=='authorization_pending') throw Error('登录状态无效，请重新开始');
+      else if (result.status==='complete') { notice('飞书设备登录已签发令牌，推荐使用一次性配对码登录 Web'); return; }
+      else if (result.status!=='authorization_pending') throw Error('登录状态无效，请重新开始');
     }
     if (generation===epoch) throw Error('设备代码已过期，请重新开始登录');
     });
   });
   $('logout').addEventListener('click',() => perform($('logout'),async () => {
-    // Revoke before clearing the only in-memory bearer. On failure keep it so logout can be retried.
     await api('/auth/token/revoke','POST'); clearLogin('已退出登录');
   }));
+  (async () => { try { await enterWorkspace(epoch); } catch (_) { clearLogin(); } })();
 })();
