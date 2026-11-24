@@ -1,6 +1,8 @@
-# Team Feishu-Independent Pairing Code Auth Implementation Plan
+# v0.25.0 Team Feishu-Independent Pairing Code Auth Implementation Plan
 
 > **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
+
+**Target Version:** `v0.25.0` (`workspace.package.version = "0.25.0-alpha.1"`; tag `v0.25.0-alpha.1` / `v0.25.0` only after all 8 tasks pass verification)
 
 **Goal:** Enable `TeamEnforced` Linux nodes to operate without Feishu by adding administrator-issued one-time device pairing codes (via host CLI and admin HTTP/Web), 1-step atomic redemption into existing `team_api_tokens`, and `HttpOnly` cookie sessions with CSRF protection for Team Web while keeping Bearer tokens for future mobile app and CLI clients.
 
@@ -570,6 +572,7 @@ Expected: FAIL (until `index.html` and `app.js` are updated).
 **Step 3: Write minimal implementation**
 
 1. Update `bins/zen-agent-service/assets/team/index.html`:
+   - Update sidebar version badge from `TEAM / v0.23` to `TEAM / v0.25`.
    - Primary login section (`id="login"`): heading `使用一次性配对码登录`, form with pairing code input (`id="pairing-code"`, `autocomplete="one-time-code"`), optional device label input (`id="pairing-label"`, default `团队工作台`), submit button `验证并登录`.
    - Optional secondary `<details id="feishu-login">` block wrapping the existing `#start-login` and `#device` elements so Feishu OAuth remains accessible when configured.
 2. Update `bins/zen-agent-service/assets/team/app.js`:

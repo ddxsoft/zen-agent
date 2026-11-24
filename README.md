@@ -14,11 +14,10 @@ v0.24 的开发顺序是先修复已承诺能力，再收敛架构。优先验�
 
 `zen-agent-app` 负责运行时构建、适配器装配和应用入口。会话与任务查询、调度、上下文规划分别落在 [`zen-agent-runtime-query`](crates/zen-agent-runtime-query)、[`zen-agent-scheduler`](crates/zen-agent-scheduler) 和 [`zen-agent-context`](crates/zen-agent-context)。改变调用链时，以真实入口行为、授权范围、持久化语义和故障恢复为验收依据。隔离后端不可用时拒绝执行，效果未知的作业进入恢复或人工核对。 [应用 crate 拆分设计](docs/superpowers/specs/2026-11-23-app-crate-boundaries-design.md)
 
-## v0.24 当前状态
+## 当前状态（v0.25.0 启动）
 
-- `v0.24.0` 是开发基线。Cargo 工作区版本为 `0.20.0-alpha.1`，暂未正式发布。
-- M0、M2、M3 已通过阶段出口，M1 按条件收尾。全版完成 **20/21** 项，延期项 M1-T4.4 涉及渠道在 Linux 和真实 Team 容器环境中的现场验证。整版仍为 `implementation_complete=false`、`release_ready=false`。 [v0.24 开发台账](docs/plans/v0.24.0/README.md)
+- Cargo 工作区版本已同步至 `0.25.0-alpha.1`，当前主线聚焦 **10–20 人小团队 Linux 纯内网单机节点**（含无飞书一次性设备配对码登录、Web `HttpOnly` 会话及面向未来小团队手机 App 的统一 HTTP 入口）。 [v0.25.0 配对登录设计](docs/plans/2026-11-24-team-pairing-auth-design.md) · [v0.25.0 实现计划](docs/plans/2026-11-24-team-pairing-auth.md)
+- 上一阶段 `v0.24.0` 架构收敛已完成 **20/21** 项（M0、M2、M3 出口通过，M1 按 M1-T4.4 延期条件收尾），历史台账见 [v0.24 开发台账](docs/plans/v0.24.0/README.md)。
 - 当前数据和配套客户端以 `5c72a0ec` 为起点。回退演练以保全恢复点后的写入和撤销状态为要求，效果未知的操作保持阻塞。 [恢复与回退证据](docs/plans/v0.24.0/evidence/m0/12-new-project-recovery.md)
-- 待本版收口后，再推进 [日常编程代理](docs/plans/v0.22.4/README.md) 等独立立项的新能力。
 
 启动服务、配置客户端和使用终端入口，请参阅 [操作指南](docs/operations/README.md)。
