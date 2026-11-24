@@ -170,22 +170,47 @@ pub(super) async fn owned_workspaces(
     limit: usize,
 ) -> Result<OwnedWorkspacePage> {
     let (after, count) = bounds(after, limit)?;
-    let mut tx = store.pool.begin_with("BEGIN IMMEDIATE").await?;
-    current_role(&mut tx, actor).await?;
-    let id = WorkspaceId(uuid::Uuid::new_v4().to_string());
-    let created = sqlx::query("INSERT INTO team_workspaces(workspace_id,owner_id,name,is_default,created_at,updated_at) VALUES(?,?,'Default',1,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(owner_id) WHERE is_default=1 DO NOTHING")
-        .bind(&id.0).bind(actor.user_id().0.to_string()).execute(&mut *tx).await?.rows_affected() == 1;
-    if created {
-        workspace_audit(&mut tx, actor, &id, None).await?;
-    }
-    let default: Option<String> = sqlx::query_scalar("SELECT workspace_id FROM team_workspaces WHERE owner_id=? AND is_default=1 AND archived=0 AND project_id IS NULL")
-        .bind(actor.user_id().0.to_string()).fetch_optional(&mut *tx).await?;
-    let default_workspace_id =
-        WorkspaceId(default.ok_or_else(|| anyhow::anyhow!("team.management.default_unavailable"))?);
+    let owner_id = actor.user_id().0.to_string();
+
+    // Fast path: read-only WAL pool avoids acquiring the global SQLite write lock on
+    // every `GET /api/v1/workspaces` once the user's default workspace exists.
+    let role: Option<String> = sqlx::query_scalar(
+        "SELECT org_role FROM team_users WHERE user_id=? AND enabled=1 AND user_id!='00000000-0000-0000-0000-000000000000'",
+    )
+    .bind(&owner_id)
+    .fetch_optional(&store.read_pool)
+    .await?;
+    ensure!(role.is_some(), "team.management.forbidden");
+
+    let existing_default: Option<String> = sqlx::query_scalar(
+        "SELECT workspace_id FROM team_workspaces WHERE owner_id=? AND is_default=1 AND archived=0 AND project_id IS NULL",
+    )
+    .bind(&owner_id)
+    .fetch_optional(&store.read_pool)
+    .await?;
+
+    let default_workspace_id = if let Some(default_id) = existing_default {
+        WorkspaceId(default_id)
+    } else {
+        // Cold path (first-ever workspace list for this user): acquire write lock once
+        // to idempotently create and audit the default workspace.
+        let mut tx = store.pool.begin_with("BEGIN IMMEDIATE").await?;
+        current_role(&mut tx, actor).await?;
+        let id = WorkspaceId(uuid::Uuid::new_v4().to_string());
+        let created = sqlx::query("INSERT INTO team_workspaces(workspace_id,owner_id,name,is_default,created_at,updated_at) VALUES(?,?,'Default',1,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(owner_id) WHERE is_default=1 DO NOTHING")
+            .bind(&id.0).bind(&owner_id).execute(&mut *tx).await?.rows_affected() == 1;
+        if created {
+            workspace_audit(&mut tx, actor, &id, None).await?;
+        }
+        let default: Option<String> = sqlx::query_scalar("SELECT workspace_id FROM team_workspaces WHERE owner_id=? AND is_default=1 AND archived=0 AND project_id IS NULL")
+            .bind(&owner_id).fetch_optional(&mut *tx).await?;
+        tx.commit().await?;
+        WorkspaceId(default.ok_or_else(|| anyhow::anyhow!("team.management.default_unavailable"))?)
+    };
+
     let rows = sqlx::query("SELECT w.* FROM team_workspaces w WHERE w.owner_id=? AND w.archived=0 AND w.workspace_id>? AND (w.project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=w.project_id AND p.enabled=1 AND m.user_id=w.owner_id)) ORDER BY w.workspace_id LIMIT ?")
-        .bind(actor.user_id().0.to_string()).bind(after).bind(count).fetch_all(&mut *tx).await?;
+        .bind(&owner_id).bind(after).bind(count).fetch_all(&store.read_pool).await?;
     let items = rows.iter().map(workspace).collect::<Result<Vec<_>>>()?;
-    tx.commit().await?;
     Ok(OwnedWorkspacePage {
         default_workspace_id,
         page: page(items, limit, |w| w.workspace_id.0.clone()),

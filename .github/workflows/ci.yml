@@ -123,6 +123,7 @@ jobs:
           --test sqlite_memory_runtime_smoke
           --test sqlite_scheduler_claim_smoke
           --test sqlite_profile_store_smoke
+          --test sqlite_dual_pool_concurrency_smoke
           --test encrypted_secret_backend_smoke
 
       - name: Test cross-user profile prompt isolation

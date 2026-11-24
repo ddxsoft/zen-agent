@@ -201,6 +201,18 @@ pub(super) async fn apply(
     audit.execution_status = Some("updated".into());
     super::append_team_audit_in_tx(&mut tx, &audit).await?;
     tx.commit().await?;
+    match change {
+        TeamGovernanceChange::UserEnabled {
+            user_id,
+            enabled: false,
+        } => {
+            store.notify_revocation(super::RevocationNotice::User { user_id: *user_id });
+        }
+        TeamGovernanceChange::ProjectMember { .. } => {
+            store.notify_revocation(super::RevocationNotice::Governance);
+        }
+        _ => {}
+    }
     Ok(())
 }
 

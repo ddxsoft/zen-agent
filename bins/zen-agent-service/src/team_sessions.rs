@@ -353,22 +353,16 @@ async fn list_sessions(
         }
 
         let now = OffsetDateTime::now_utc();
-        let ttl_policy = max_ttl_policy()?;
+        let session_ids: Vec<SessionId> = records
+            .iter()
+            .map(|record| record.session_id.clone())
+            .collect();
+        let summaries = store
+            .summarize_sessions_for_owner(&actor.user_id(), &session_ids, now)
+            .await?;
         let mut items = Vec::with_capacity(records.len());
         for record in &records {
-            let tasks = store
-                .list_session_tasks_for_owner(&actor.user_id(), &record.session_id, 1)
-                .await?;
-            let latest_task = tasks.first();
-            let pending = store
-                .list_pending_approvals_for_session_owner(
-                    &actor.user_id(),
-                    &record.session_id,
-                    50,
-                    now,
-                    &ttl_policy,
-                )
-                .await?;
+            let summary = summaries.get(&record.session_id);
             items.push(SessionSummaryView {
                 session_id: record.session_id.0.to_string(),
                 workspace_id: record.workspace_id.clone(),
@@ -376,11 +370,12 @@ async fn list_sessions(
                 lifecycle_state: record.lifecycle_state.as_str().to_owned(),
                 created_at: rfc3339(record.created_at)?,
                 updated_at: rfc3339(record.updated_at)?,
-                latest_task_state: latest_task.map(|t| t.lifecycle_state.as_str().to_owned()),
-                title_summary: latest_task
-                    .map(|t| truncate_preview(&t.input_text))
+                latest_task_state: summary.and_then(|s| s.latest_task_state.clone()),
+                title_summary: summary
+                    .and_then(|s| s.latest_task_input_text.as_deref())
+                    .map(truncate_preview)
                     .filter(|s| !s.is_empty()),
-                pending_approval_count: pending.len(),
+                pending_approval_count: summary.map_or(0, |s| s.pending_approval_count),
             });
         }
         let next_cursor = if has_more {

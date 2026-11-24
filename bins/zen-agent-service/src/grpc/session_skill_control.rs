@@ -1229,6 +1229,11 @@ impl SessionControl for ControlPlaneGrpc {
         }
 
         let runner = self.app.session_event_watch_runner();
+        let mut event_rx = self.provider_profiles.subscribe_runtime_events();
+        let mut revocation_rx = self.provider_profiles.subscribe_revocations();
+        let watched_session_id = uuid::Uuid::parse_str(&session_id)
+            .ok()
+            .map(zen_agent_domain::SessionId);
         let (tx, rx) = mpsc::channel(16);
 
         tokio::spawn(async move {
@@ -1367,7 +1372,28 @@ impl SessionControl for ControlPlaneGrpc {
                     }
                 }
 
-                sleep(Duration::from_millis(100)).await;
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+                loop {
+                    tokio::select! {
+                        _ = tx.closed() => return,
+                        _ = tokio::time::sleep_until(deadline) => break,
+                        rev = revocation_rx.recv() => {
+                            match rev {
+                                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                            }
+                        }
+                        notice = event_rx.recv() => {
+                            match notice {
+                                Ok(zen_agent_adapters::RuntimeEventNotice::Session(sid))
+                                    if watched_session_id.as_ref() == Some(&sid) => break,
+                                Ok(_) => continue,
+                                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                            }
+                        }
+                    }
+                }
             }
         });
 

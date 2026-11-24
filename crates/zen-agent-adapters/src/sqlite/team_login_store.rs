@@ -42,7 +42,7 @@ impl TeamLoginStorePort for SqliteRuntimeStateStore {
         )
         .bind(code)
         .bind(now)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
         Ok(row.map(|row| zen_agent_ports::LoginRequestSummary {
             device_kind: row.get("device_kind"),
@@ -114,8 +114,8 @@ impl TeamLoginStorePort for SqliteRuntimeStateStore {
         Ok(StoredLoginPoll::Issued(UserId(Uuid::parse_str(&user)?)))
     }
     async fn token_user(&self, hash: &str, now: i64) -> Result<Option<UserId>> {
-        // Validity is checked on every call; only the usage stamp is throttled. The pool has a
-        // single connection, so writing on every request would serialize all authenticated traffic.
+        // Validity is checked on every call via the read-only WAL pool; only the throttled
+        // `last_used_at` stamp acquires the single writer connection.
         let row = sqlx::query(
             "SELECT t.user_id,t.last_used_at FROM team_api_tokens t \
              JOIN team_users u ON u.user_id=t.user_id \
@@ -123,7 +123,7 @@ impl TeamLoginStorePort for SqliteRuntimeStateStore {
         )
         .bind(hash)
         .bind(now)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
         let Some(row) = row else {
             return Ok(None);
@@ -148,6 +148,9 @@ impl TeamLoginStorePort for SqliteRuntimeStateStore {
         .bind(hash)
         .execute(&self.pool)
         .await?;
+        self.notify_revocation(super::RevocationNotice::Token {
+            token_hash: hash.to_owned(),
+        });
         Ok(())
     }
 

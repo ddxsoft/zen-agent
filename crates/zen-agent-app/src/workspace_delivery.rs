@@ -62,6 +62,30 @@ impl WorkspaceService {
         .await
     }
 
+    /// Opens an authorized artifact blob for bounded-memory streaming download.
+    pub async fn open_artifact_stream(
+        &self,
+        actor: &ActorContext,
+        id: &str,
+    ) -> Result<zen_agent_adapters::workspace_storage::OpenedWorkspaceBlob> {
+        let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "artifact.download")?;
+        event.artifact_id = uuid::Uuid::parse_str(id).ok().map(|v| v.to_string());
+        crate::team_audit::observe(
+            self.store.audit.as_ref(),
+            event,
+            Box::pin(async {
+                let file = self.artifact_metadata(actor, id).await?;
+                let blob = zen_agent_adapters::workspace_storage::WorkspaceFileStorage::new(
+                    &self.data_root.join("file-bytes"),
+                )?
+                .open_stream(&file.blob_id, file.size, &file.sha256)?;
+                self.artifact_metadata(actor, id).await?;
+                Ok(blob)
+            }),
+        )
+        .await
+    }
+
     async fn export_artifact(
         &self,
         actor: &ActorContext,
@@ -418,6 +442,34 @@ impl WorkspaceService {
                 .read(&file.blob_id, file.size, &file.sha256)?;
                 self.check_project_reader(actor, project).await?;
                 Ok(bytes)
+            }),
+        )
+        .await
+    }
+
+    /// Opens an authorized project document version for bounded-memory streaming download.
+    pub async fn open_project_document_stream(
+        &self,
+        actor: &ActorContext,
+        project: &ProjectId,
+        document: &str,
+        version: u64,
+    ) -> Result<zen_agent_adapters::workspace_storage::OpenedWorkspaceBlob> {
+        let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "document.download")?;
+        event.project_id = Some(project.0.to_string());
+        crate::team_audit::observe(
+            self.store.audit.as_ref(),
+            event,
+            Box::pin(async {
+                let file = self
+                    .project_document_version(actor, project, document, version)
+                    .await?;
+                let blob = zen_agent_adapters::workspace_storage::WorkspaceFileStorage::new(
+                    &self.data_root.join("file-bytes"),
+                )?
+                .open_stream(&file.blob_id, file.size, &file.sha256)?;
+                self.check_project_reader(actor, project).await?;
+                Ok(blob)
             }),
         )
         .await

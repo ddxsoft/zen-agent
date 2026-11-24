@@ -147,7 +147,9 @@ impl KnowledgeControl for ControlPlaneGrpc {
     }
 }
 
-pub(super) fn map_knowledge_service_error(error: zen_agent_app::KnowledgeServiceError) -> tonic::Status {
+pub(super) fn map_knowledge_service_error(
+    error: zen_agent_app::KnowledgeServiceError,
+) -> tonic::Status {
     let message = error.reason_code.as_str();
     match error.kind {
         zen_agent_app::KnowledgeServiceErrorKind::InvalidArgument => {
@@ -274,7 +276,9 @@ pub(super) fn map_knowledge_check_evidence(
     }
 }
 
-pub(super) fn map_knowledge_hit_snapshot(hit: zen_agent_domain::KnowledgeHit) -> KnowledgeHitSnapshot {
+pub(super) fn map_knowledge_hit_snapshot(
+    hit: zen_agent_domain::KnowledgeHit,
+) -> KnowledgeHitSnapshot {
     KnowledgeHitSnapshot {
         citation: Some(KnowledgeCitationSnapshot {
             reference: Some(KnowledgeReferenceSnapshot {
@@ -344,7 +348,9 @@ pub(super) fn map_knowledge_search_diagnostics(
     }
 }
 
-pub(super) fn knowledge_search_state(state: zen_agent_domain::KnowledgeSearchState) -> &'static str {
+pub(super) fn knowledge_search_state(
+    state: zen_agent_domain::KnowledgeSearchState,
+) -> &'static str {
     match state {
         zen_agent_domain::KnowledgeSearchState::Ready => "ready",
         zen_agent_domain::KnowledgeSearchState::ZeroMatch => "zero_match",
@@ -354,7 +360,9 @@ pub(super) fn knowledge_search_state(state: zen_agent_domain::KnowledgeSearchSta
     }
 }
 
-pub(super) fn knowledge_latency_bucket(bucket: zen_agent_app::KnowledgeLatencyBucket) -> &'static str {
+pub(super) fn knowledge_latency_bucket(
+    bucket: zen_agent_app::KnowledgeLatencyBucket,
+) -> &'static str {
     match bucket {
         zen_agent_app::KnowledgeLatencyBucket::Under10Ms => "under_10_ms",
         zen_agent_app::KnowledgeLatencyBucket::Under50Ms => "under_50_ms",
@@ -624,6 +632,10 @@ impl TaskControl for ControlPlaneGrpc {
             .ok_or_else(|| tonic::Status::not_found("task not found"))?;
 
         let runner = self.app.task_event_watch_runner();
+        let mut event_rx = self.provider_profiles.subscribe_runtime_events();
+        let watched_task_id = uuid::Uuid::parse_str(&task_id)
+            .ok()
+            .map(zen_agent_domain::TaskId);
         let (tx, rx) = mpsc::channel(16);
 
         tokio::spawn(async move {
@@ -658,7 +670,22 @@ impl TaskControl for ControlPlaneGrpc {
                     }
                 }
 
-                sleep(Duration::from_millis(100)).await;
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+                loop {
+                    tokio::select! {
+                        _ = tx.closed() => return,
+                        _ = tokio::time::sleep_until(deadline) => break,
+                        notice = event_rx.recv() => {
+                            match notice {
+                                Ok(zen_agent_adapters::RuntimeEventNotice::Task(tid))
+                                    if watched_task_id.as_ref() == Some(&tid) => break,
+                                Ok(_) => continue,
+                                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                            }
+                        }
+                    }
+                }
             }
         });
 
@@ -1690,7 +1717,9 @@ pub(super) fn map_scheduler_execution_state(
     }
 }
 
-pub(super) fn map_scheduler_lease_state(value: AppSchedulerLeaseState) -> ProtoSchedulerLeaseStateValue {
+pub(super) fn map_scheduler_lease_state(
+    value: AppSchedulerLeaseState,
+) -> ProtoSchedulerLeaseStateValue {
     let (proto, code) = match value {
         AppSchedulerLeaseState::None => (ProtoSchedulerLeaseState::None, "NONE"),
         AppSchedulerLeaseState::Active => (ProtoSchedulerLeaseState::Active, "ACTIVE"),
@@ -1743,7 +1772,9 @@ pub(super) fn map_scheduler_worker_state(
 ) -> (ProtoSchedulerWorkerState, &'static str) {
     match value {
         AppSchedulerWorkerState::Disabled => (ProtoSchedulerWorkerState::Disabled, "DISABLED"),
-        AppSchedulerWorkerState::Unavailable => (ProtoSchedulerWorkerState::Unavailable, "UNAVAILABLE"),
+        AppSchedulerWorkerState::Unavailable => {
+            (ProtoSchedulerWorkerState::Unavailable, "UNAVAILABLE")
+        }
         AppSchedulerWorkerState::Starting => (ProtoSchedulerWorkerState::Starting, "STARTING"),
         AppSchedulerWorkerState::Idle => (ProtoSchedulerWorkerState::Idle, "IDLE"),
         AppSchedulerWorkerState::Running => (ProtoSchedulerWorkerState::Running, "RUNNING"),

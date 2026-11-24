@@ -664,10 +664,24 @@ async fn writable_pool(path: &Path) -> Result<SqlitePool> {
         .create_if_missing(true)
         .foreign_keys(true)
         .journal_mode(SqliteJournalMode::Wal)
-        .synchronous(SqliteSynchronous::Full)
+        .synchronous(SqliteSynchronous::Normal)
         .busy_timeout(Duration::from_secs(30));
     Ok(SqlitePoolOptions::new()
         .max_connections(1)
+        .acquire_timeout(Duration::from_secs(30))
+        .connect_with(options)
+        .await?)
+}
+
+pub(crate) async fn read_only_pool(path: &Path, max_connections: u32) -> Result<SqlitePool> {
+    let options = SqliteConnectOptions::from_str(&sqlite_url(path))?
+        .create_if_missing(false)
+        .read_only(true)
+        .foreign_keys(true)
+        .busy_timeout(Duration::from_secs(15));
+    Ok(SqlitePoolOptions::new()
+        .max_connections(max_connections.clamp(1, 16))
+        .acquire_timeout(Duration::from_secs(15))
         .connect_with(options)
         .await?)
 }

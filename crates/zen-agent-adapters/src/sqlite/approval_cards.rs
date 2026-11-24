@@ -75,7 +75,7 @@ impl SqliteRuntimeStateStore {
         let has_table: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='scoped_approval_requests_v1')",
         )
-        .fetch_one(&self.pool)
+        .fetch_one(&self.read_pool)
         .await?;
         if !has_table {
             return Ok(Vec::new());
@@ -99,7 +99,7 @@ impl SqliteRuntimeStateStore {
         .bind(owner.0.to_string())
         .bind(session_id.0.to_string())
         .bind(limit.clamp(1, 100) as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await?;
         rows.into_iter()
             .map(|row| super::approval_authority_store::map_scoped_request_row(row, ttl_policy))

@@ -10,7 +10,6 @@ use zen_agent_domain::{
     ActorContext, SessionId, SessionLifecycleState, SessionRecord, Workspace, WorkspaceId,
 };
 
-
 #[derive(Clone)]
 pub struct WorkspaceService {
     store: zen_agent_ports::TeamWorkspaceStoreBundle,
@@ -22,12 +21,12 @@ pub struct WorkspaceService {
 mod command;
 #[path = "workspace_delivery.rs"]
 mod delivery;
-mod session;
-mod storage;
 #[path = "team_governance.rs"]
 mod governance;
 #[path = "repository_publish.rs"]
 mod repository_publish;
+mod session;
+mod storage;
 
 impl WorkspaceService {
     pub fn file_limits(&self) -> zen_agent_domain::WorkspaceFileLimits {
@@ -194,11 +193,18 @@ impl WorkspaceService {
     }
 
     pub async fn file_versions(
-        &self, actor: &ActorContext, workspace: &WorkspaceId, file: &str,
-        cursor: Option<u64>, limit: usize,
+        &self,
+        actor: &ActorContext,
+        workspace: &WorkspaceId,
+        file: &str,
+        cursor: Option<u64>,
+        limit: usize,
     ) -> Result<zen_agent_domain::TeamPage<zen_agent_domain::WorkspaceFileVersionSummary>> {
         self.check_file_workspace(actor, workspace).await?;
-        self.store.workspace_files.workspace_file_versions(&actor.user_id(), workspace, file, cursor, limit).await
+        self.store
+            .workspace_files
+            .workspace_file_versions(&actor.user_id(), workspace, file, cursor, limit)
+            .await
     }
 
     pub async fn read_file_version(
@@ -232,6 +238,38 @@ impl WorkspaceService {
         .await
     }
 
+    /// Opens an authorized workspace file version for bounded-memory streaming download.
+    pub async fn open_file_version_stream(
+        &self,
+        actor: &ActorContext,
+        workspace: &WorkspaceId,
+        file: &str,
+        version: u64,
+    ) -> Result<zen_agent_adapters::workspace_storage::OpenedWorkspaceBlob> {
+        let mut event = zen_agent_domain::TeamAuditEvent::new(Some(actor), "file.download")?;
+        event.workspace_id = Some(workspace.0.clone());
+        crate::team_audit::observe(
+            self.store.audit.as_ref(),
+            event,
+            Box::pin(async {
+                self.check_file_workspace(actor, workspace).await?;
+                let file = self
+                    .store
+                    .workspace_files
+                    .get_file_version(&actor.user_id(), workspace, file, version)
+                    .await?
+                    .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
+                let blob = zen_agent_adapters::workspace_storage::WorkspaceFileStorage::new(
+                    &self.data_root.join("file-bytes"),
+                )?
+                .open_stream(&file.blob_id, file.size, &file.sha256)?;
+                self.check_file_workspace(actor, workspace).await?;
+                Ok(blob)
+            }),
+        )
+        .await
+    }
+
     /// Service startup only: call before accepting uploads or running tools.
     pub async fn recover_file_storage(&self) -> Result<usize> {
         let event = zen_agent_domain::TeamAuditEvent::new(None, "file.recovery")?;
@@ -242,7 +280,11 @@ impl WorkspaceService {
                 let storage = zen_agent_adapters::workspace_storage::WorkspaceFileStorage::new(
                     &self.data_root.join("file-bytes"),
                 )?;
-                let visible = self.store.workspace_files.recover_workspace_file_storage().await?;
+                let visible = self
+                    .store
+                    .workspace_files
+                    .recover_workspace_file_storage()
+                    .await?;
                 storage.recover(&visible)
             }),
         )
@@ -420,7 +462,10 @@ impl WorkspaceService {
 }
 impl WorkspaceService {
     /// `data_root` is control-plane configuration, never a client path.
-    pub fn new(store: impl Into<zen_agent_ports::TeamWorkspaceStoreBundle>, data_root: PathBuf) -> Result<Self> {
+    pub fn new(
+        store: impl Into<zen_agent_ports::TeamWorkspaceStoreBundle>,
+        data_root: PathBuf,
+    ) -> Result<Self> {
         std::fs::create_dir_all(&data_root)?;
         Ok(Self {
             store: store.into(),
@@ -489,16 +534,34 @@ impl WorkspaceService {
 
     pub async fn ensure_default(&self, actor: &ActorContext) -> Result<Workspace> {
         self.check_actor(actor).await?;
-        self.store.workspaces.ensure_default_workspace(&actor.user_id()).await
+        self.store
+            .workspaces
+            .ensure_default_workspace(&actor.user_id())
+            .await
     }
 
-    pub async fn owned_workspace_page(&self, actor: &ActorContext, after: Option<&str>, limit: usize)
-        -> Result<zen_agent_domain::OwnedWorkspacePage> {
-        self.store.workspaces.owned_workspace_page(actor, after, limit).await
+    pub async fn owned_workspace_page(
+        &self,
+        actor: &ActorContext,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<zen_agent_domain::OwnedWorkspacePage> {
+        self.store
+            .workspaces
+            .owned_workspace_page(actor, after, limit)
+            .await
     }
 
-    pub async fn create_owned_workspace(&self, actor: &ActorContext, name: &str, project: Option<&zen_agent_domain::ProjectId>) -> Result<Workspace> {
-        self.store.workspaces.create_owned_workspace(actor, name, project).await
+    pub async fn create_owned_workspace(
+        &self,
+        actor: &ActorContext,
+        name: &str,
+        project: Option<&zen_agent_domain::ProjectId>,
+    ) -> Result<Workspace> {
+        self.store
+            .workspaces
+            .create_owned_workspace(actor, name, project)
+            .await
     }
 
     pub async fn create_session(

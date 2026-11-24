@@ -10,10 +10,6 @@ pub use approval_request_store::SqliteLegacyApprovalHistory;
 mod autonomy_store;
 mod background_job_store;
 mod budget_ledger;
-mod team_tokens;
-mod team_storage;
-mod team_quotas;
-mod team_governance;
 mod calibration_store;
 mod canary_promotion_store;
 mod channel_delivery_governance_store;
@@ -25,6 +21,10 @@ mod context_projection_store;
 mod executable_lifecycle_store;
 mod external_source_trust_store;
 mod frontier_store;
+mod team_governance;
+mod team_quotas;
+mod team_storage;
+mod team_tokens;
 pub use frontier_store::SqliteFrontierFaultPoint;
 mod frontier_runtime_policy_store;
 mod gateway_binding_store;
@@ -78,35 +78,97 @@ mod task_delegation_plan_store;
 mod task_event_store;
 mod task_graph_store;
 mod task_store;
-mod team_execution;
 mod team_audit;
+mod team_execution;
 pub use team_audit::append_team_audit_in_tx;
 mod approval_cards;
 mod team_open_gate;
 pub use team_open_gate::{TeamOpenGateIssue, TeamOpenGateReport};
 mod team_login_store;
+mod team_management;
 mod team_schema;
 mod team_store;
-mod team_management;
 mod tool_call_store;
 mod workspace_files;
 mod workspace_reduction_policy_store;
 
 use anyhow::Result;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
-use sqlx::Row;
+use sqlx::{QueryBuilder, Row, Sqlite};
+use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::{atomic::AtomicU8, Arc};
 use std::time::Duration;
-use time::OffsetDateTime;
-use zen_agent_domain::ApprovalTtlPolicy;
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+use tokio::sync::broadcast;
+use uuid::Uuid;
+use zen_agent_domain::{ApprovalTtlPolicy, SessionId, TaskId, UserId};
+
+const DEFAULT_SQLITE_READ_CONNECTIONS: u32 = 6;
+const ENV_SQLITE_READ_CONNECTIONS: &str = "ZEN_AGENT_SQLITE_READ_CONNECTIONS";
+const REVOCATION_BUS_CAPACITY: usize = 256;
+const RUNTIME_EVENT_BUS_CAPACITY: usize = 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RevocationNotice {
+    Token { token_hash: String },
+    User { user_id: UserId },
+    Governance,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RuntimeEventNotice {
+    Session(SessionId),
+    Task(TaskId),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionSummaryMeta {
+    pub latest_task_state: Option<String>,
+    pub latest_task_input_text: Option<String>,
+    pub pending_approval_count: usize,
+}
+
+fn configured_read_pool_connections() -> u32 {
+    std::env::var(ENV_SQLITE_READ_CONNECTIONS)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u32>().ok())
+        .map(|n| n.clamp(2, 16))
+        .unwrap_or(DEFAULT_SQLITE_READ_CONNECTIONS)
+}
+
+fn is_in_memory_sqlite_url(url: &str) -> bool {
+    url.contains(":memory:") || url.contains("mode=memory")
+}
+
+async fn open_read_pool_for_url(
+    database_url: &str,
+    writer_pool: &sqlx::SqlitePool,
+) -> Result<sqlx::SqlitePool> {
+    if is_in_memory_sqlite_url(database_url) {
+        return Ok(writer_pool.clone());
+    }
+    let options = SqliteConnectOptions::from_str(database_url)?
+        .create_if_missing(false)
+        .read_only(true)
+        .foreign_keys(true)
+        .busy_timeout(Duration::from_secs(15));
+    Ok(SqlitePoolOptions::new()
+        .max_connections(configured_read_pool_connections())
+        .acquire_timeout(Duration::from_secs(15))
+        .connect_with(options)
+        .await?)
+}
 
 #[derive(Debug, Clone)]
 pub struct SqliteRuntimeStateStore {
     pub(crate) pool: sqlx::SqlitePool,
+    pub(crate) read_pool: sqlx::SqlitePool,
     pub(crate) fts_recall_enabled: bool,
     pub(crate) frontier_fault: Arc<AtomicU8>,
     pub(crate) fts_readiness: Arc<memory_fts_v2::FtsReadinessCache>,
+    pub(crate) revocation_tx: broadcast::Sender<RevocationNotice>,
+    pub(crate) runtime_events_tx: broadcast::Sender<RuntimeEventNotice>,
 }
 
 impl SqliteRuntimeStateStore {
@@ -114,7 +176,7 @@ impl SqliteRuntimeStateStore {
         configured_path: &std::path::Path,
         ttl_policy: ApprovalTtlPolicy,
     ) -> Result<Self> {
-        approval_migration::migrate_approval_authority_v0200(configured_path).await?;
+        let outcome = approval_migration::migrate_approval_authority_v0200(configured_path).await?;
         let authority =
             SqliteApprovalAuthorityStore::connect_v0200_fenced(configured_path, ttl_policy).await?;
         let backup =
@@ -122,11 +184,21 @@ impl SqliteRuntimeStateStore {
         memory_migration::migrate_memory_reliability_v1(&authority.pool, backup).await?;
         schema::apply_schema(&authority.pool).await?;
         memory_migration::migrate_memory_reliability_v1(&authority.pool, None).await?;
+        let read_pool = approval_migration::read_only_pool(
+            &outcome.database_path,
+            configured_read_pool_connections(),
+        )
+        .await?;
+        let (revocation_tx, _) = broadcast::channel(REVOCATION_BUS_CAPACITY);
+        let (runtime_events_tx, _) = broadcast::channel(RUNTIME_EVENT_BUS_CAPACITY);
         let store = Self {
             pool: authority.pool.clone(),
+            read_pool,
             fts_recall_enabled: true,
             frontier_fault: Arc::new(AtomicU8::new(0)),
             fts_readiness: Arc::new(memory_fts_v2::FtsReadinessCache::default()),
+            revocation_tx,
+            runtime_events_tx,
         };
         store.ensure_memory_fts_backfill_scheduled().await?;
         team_audit::recover_unfinished(&store.pool).await?;
@@ -136,11 +208,16 @@ impl SqliteRuntimeStateStore {
     /// Fresh in-memory runtime and authority sharing the same SQLite pool.
     pub async fn connect_in_memory_with_authority(ttl: ApprovalTtlPolicy) -> Result<Self> {
         let authority = SqliteApprovalAuthorityStore::connect_in_memory(ttl).await?;
+        let (revocation_tx, _) = broadcast::channel(REVOCATION_BUS_CAPACITY);
+        let (runtime_events_tx, _) = broadcast::channel(RUNTIME_EVENT_BUS_CAPACITY);
         let store = Self {
             pool: authority.pool.clone(),
+            read_pool: authority.pool.clone(),
             fts_recall_enabled: true,
             frontier_fault: Arc::new(AtomicU8::new(0)),
             fts_readiness: Arc::new(memory_fts_v2::FtsReadinessCache::default()),
+            revocation_tx,
+            runtime_events_tx,
         };
         store.ensure_memory_fts_backfill_scheduled().await?;
         Ok(store)
@@ -195,14 +272,134 @@ impl SqliteRuntimeStateStore {
         memory_migration::migrate_memory_reliability_v1(&pool, backup).await?;
         schema::apply_schema(&pool).await?;
         memory_migration::migrate_memory_reliability_v1(&pool, None).await?;
+        let read_pool = open_read_pool_for_url(database_url, &pool).await?;
+        let (revocation_tx, _) = broadcast::channel(REVOCATION_BUS_CAPACITY);
+        let (runtime_events_tx, _) = broadcast::channel(RUNTIME_EVENT_BUS_CAPACITY);
         let store = Self {
             pool,
+            read_pool,
             fts_recall_enabled,
             frontier_fault: Arc::new(AtomicU8::new(0)),
             fts_readiness: Arc::new(memory_fts_v2::FtsReadinessCache::default()),
+            revocation_tx,
+            runtime_events_tx,
         };
         store.ensure_memory_fts_backfill_scheduled().await?;
         Ok(store)
+    }
+
+    /// Configured max connections on the dedicated read-only WAL pool.
+    pub fn read_pool_max_connections(&self) -> u32 {
+        self.read_pool.options().get_max_connections()
+    }
+
+    /// Subscribe to in-process token/governance revocation notices.
+    pub fn subscribe_revocations(&self) -> broadcast::Receiver<RevocationNotice> {
+        self.revocation_tx.subscribe()
+    }
+
+    /// Broadcast a revocation notice to active downloads and live streams.
+    pub fn notify_revocation(&self, notice: RevocationNotice) {
+        let _ = self.revocation_tx.send(notice);
+    }
+
+    /// Subscribe to in-process runtime/task event notifications.
+    pub fn subscribe_runtime_events(&self) -> broadcast::Receiver<RuntimeEventNotice> {
+        self.runtime_events_tx.subscribe()
+    }
+
+    /// Broadcast a runtime/task event notice to waiting gRPC/SSE watchers.
+    pub fn notify_runtime_event(&self, notice: RuntimeEventNotice) {
+        let _ = self.runtime_events_tx.send(notice);
+    }
+
+    /// Batched session summary read (latest task state/input + pending approval count)
+    /// replacing N+1 per-session queries in Team session listing.
+    pub async fn summarize_sessions_for_owner(
+        &self,
+        owner: &UserId,
+        session_ids: &[SessionId],
+        now: OffsetDateTime,
+    ) -> Result<HashMap<SessionId, SessionSummaryMeta>> {
+        let mut summaries = HashMap::with_capacity(session_ids.len());
+        if session_ids.is_empty() {
+            return Ok(summaries);
+        }
+        let owner_str = owner.0.to_string();
+        let id_strings: Vec<String> = session_ids.iter().map(|id| id.0.to_string()).collect();
+
+        // Query 1: latest task per session via SQLite window function on read_pool.
+        let mut task_qb: QueryBuilder<'_, Sqlite> = QueryBuilder::new(
+            "SELECT session_id, lifecycle_state, input_text FROM (\
+             SELECT t.session_id, t.lifecycle_state, t.input_text, \
+             ROW_NUMBER() OVER (PARTITION BY t.session_id ORDER BY t.updated_at DESC, t.task_id DESC) AS rn \
+             FROM tasks t \
+             JOIN sessions s ON s.session_id = t.session_id AND s.owner_id = t.owner_id \
+             WHERE t.owner_id = ",
+        );
+        task_qb.push_bind(&owner_str);
+        task_qb.push(" AND t.session_id IN (");
+        let mut separated = task_qb.separated(", ");
+        for id in &id_strings {
+            separated.push_bind(id);
+        }
+        separated.push_unseparated(")) WHERE rn = 1");
+        let task_rows = task_qb.build().fetch_all(&self.read_pool).await?;
+        for row in task_rows {
+            let sid = SessionId(Uuid::parse_str(row.try_get::<&str, _>("session_id")?)?);
+            let entry = summaries
+                .entry(sid)
+                .or_insert_with(SessionSummaryMeta::default);
+            entry.latest_task_state = Some(row.try_get("lifecycle_state")?);
+            entry.latest_task_input_text = Some(row.try_get("input_text")?);
+        }
+
+        // Query 2: pending non-expired approval counts per session on read_pool.
+        let has_approvals_table: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='scoped_approval_requests_v1')",
+        )
+        .fetch_one(&self.read_pool)
+        .await?;
+        if has_approvals_table {
+            let now_rfc3339 = now.format(&Rfc3339)?;
+            let mut app_qb: QueryBuilder<'_, Sqlite> = QueryBuilder::new(
+                "SELECT r.session_id, COUNT(*) AS pending_count \
+                 FROM scoped_approval_requests_v1 r \
+                 JOIN team_users owner ON owner.user_id = r.owner_id AND owner.enabled = 1 \
+                 JOIN tasks t ON t.task_id = r.task_id AND t.owner_id = r.owner_id \
+                   AND t.session_id = r.session_id AND t.turn_id = r.turn_id AND t.project_id IS r.project_id \
+                 JOIN sessions s ON s.session_id = t.session_id AND s.owner_id = t.owner_id \
+                   AND s.workspace_id = t.workspace_id AND s.project_id IS t.project_id \
+                 WHERE r.lifecycle_state = 'PENDING' AND julianday(r.expires_at) > julianday(",
+            );
+            app_qb.push_bind(now_rfc3339);
+            app_qb.push(
+                ") AND s.governance_stop_required = 0 \
+                 AND r.owner_id != '00000000-0000-0000-0000-000000000000' \
+                 AND (t.project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p \
+                   JOIN team_project_members m ON m.project_id = p.project_id \
+                   WHERE p.project_id = t.project_id AND p.enabled = 1 AND m.user_id = t.owner_id)) \
+                 AND r.owner_id = ",
+            );
+            app_qb.push_bind(&owner_str);
+            app_qb.push(" AND r.session_id IN (");
+            let mut separated = app_qb.separated(", ");
+            for id in &id_strings {
+                separated.push_bind(id);
+            }
+            separated.push_unseparated(") GROUP BY r.session_id");
+            let app_rows = app_qb.build().fetch_all(&self.read_pool).await?;
+            for row in app_rows {
+                let sid = SessionId(Uuid::parse_str(row.try_get::<&str, _>("session_id")?)?);
+                let count: i64 = row.try_get("pending_count")?;
+                let entry = summaries
+                    .entry(sid)
+                    .or_insert_with(SessionSummaryMeta::default);
+                entry.pending_approval_count = usize::try_from(count.max(0)).unwrap_or(0);
+            }
+        }
+
+        Ok(summaries)
     }
 
     pub fn is_fts_recall_enabled_for_test(&self) -> bool {

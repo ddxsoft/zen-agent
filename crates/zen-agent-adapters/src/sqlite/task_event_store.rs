@@ -33,6 +33,7 @@ impl TaskEventStorePort for SqliteRuntimeStateStore {
         .execute(&self.pool)
         .await?;
 
+        self.notify_runtime_event(super::RuntimeEventNotice::Task(event.task_id.clone()));
         Ok(event)
     }
 
@@ -46,7 +47,7 @@ impl TaskEventStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(task_id.0.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await?;
 
         rows.into_iter().map(map_task_event_row).collect()
@@ -67,7 +68,7 @@ impl TaskEventStorePort for SqliteRuntimeStateStore {
         )
         .bind(task_id.0.to_string())
         .bind(after_sequence_no)
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await?;
 
         rows.into_iter().map(map_task_event_row).collect()

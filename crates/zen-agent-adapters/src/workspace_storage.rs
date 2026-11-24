@@ -6,6 +6,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub struct OpenedWorkspaceBlob {
+    pub file: tokio::fs::File,
+    pub size: u64,
+    pub expected_sha256: String,
+}
+
 pub struct WorkspaceFileStorage {
     root: PathBuf,
 }
@@ -89,6 +95,23 @@ impl WorkspaceFileStorage {
             "workspace.file_corrupt"
         );
         Ok(bytes)
+    }
+
+    /// Opens an immutable blob for bounded-memory async streaming without loading it into RAM.
+    /// Callers must verify the accumulated byte count and SHA-256 digest at EOF.
+    pub fn open_stream(&self, id: &str, size: u64, hash: &str) -> Result<OpenedWorkspaceBlob> {
+        ensure!(size <= 100 * 1024 * 1024, "workspace.file_too_large");
+        let file = crate::sandbox::docker::open_regular_file_no_follow(&self.path(id)?)?;
+        let meta = file.metadata()?;
+        ensure!(
+            meta.is_file() && meta.len() == size,
+            "workspace.file_corrupt"
+        );
+        Ok(OpenedWorkspaceBlob {
+            file: tokio::fs::File::from_std(file),
+            size,
+            expected_sha256: hash.to_owned(),
+        })
     }
     pub fn discard(&self, id: &str) -> Result<()> {
         std::fs::remove_file(self.path(id)?)?;
