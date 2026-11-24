@@ -6,9 +6,32 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use zen_agent_domain::{ActorContext, ExecutionOrigin, UserId};
 use zen_agent_ports::{
-    IdentityProviderPort, StoredLoginPoll, TeamApiToken, TeamIdentityStorePort, TeamLoginRequest,
-    TeamLoginStorePort,
+    IdentityProviderPort, NewTeamPairingCode, StoredLoginPoll, TeamApiToken,
+    TeamIdentityStorePort, TeamLoginRequest, TeamLoginStorePort, TeamPairingCodeSummary,
 };
+
+pub const DEFAULT_PAIRING_TTL_SECS: u32 = 600;
+const MIN_PAIRING_TTL_SECS: u32 = 60;
+const MAX_PAIRING_TTL_SECS: u32 = 3600;
+const MAX_ACTIVE_PAIRINGS_PER_USER: usize = 5;
+const PAIRING_CODE_PREFIX: &str = "zen_pair_";
+
+pub struct IssuedPairingCode {
+    pub pairing_id: String,
+    pub pairing_code: String,
+    pub user_id: UserId,
+    pub allowed_device_kind: Option<String>,
+    pub label: String,
+    pub expires_at: i64,
+    pub expires_in: u32,
+}
+
+pub struct RedeemedDeviceToken {
+    pub pairing_id: String,
+    pub token: String,
+    pub user_id: UserId,
+    pub expires_in: u32,
+}
 
 pub struct DeviceLogin {
     pub device_secret: String,
@@ -38,10 +61,19 @@ pub struct TeamAuthService {
 pub fn credential_hash(value: &str) -> String {
     format!("{:x}", Sha256::digest(value.as_bytes()))
 }
-fn random_secret() -> Result<String> {
-    let mut bytes = [0u8; 32];
+fn random_hex(len_bytes: usize) -> Result<String> {
+    let mut bytes = vec![0u8; len_bytes];
     getrandom::fill(&mut bytes).map_err(|_| anyhow::anyhow!("team.auth.random_failed"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+fn random_secret() -> Result<String> {
+    random_hex(32)
+}
+fn valid_device_kind(kind: &str) -> bool {
+    matches!(kind, "cli" | "tui" | "acp" | "web" | "mobile")
+}
+fn valid_label(label: &str) -> bool {
+    label.len() <= 128 && !label.chars().any(char::is_control)
 }
 fn now() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
@@ -62,15 +94,25 @@ impl TeamAuthService {
             browser_key: key,
         })
     }
+    /// Side-effect-free constructor for host CLI pairing operations; never invalidates in-flight logins.
+    pub fn for_pairing_admin(
+        store: Arc<dyn TeamLoginStorePort>,
+        members: Arc<dyn TeamIdentityStorePort>,
+    ) -> Self {
+        Self {
+            store,
+            members,
+            provider: None,
+            browser_key: [0u8; 32],
+        }
+    }
     pub fn has_oauth_provider(&self) -> bool {
         self.provider.is_some()
     }
     pub async fn start(&self, kind: &str, label: &str) -> Result<DeviceLogin> {
         ensure!(self.provider.is_some(), "team.login.not_configured");
         ensure!(
-            matches!(kind, "cli" | "tui" | "acp" | "web")
-                && label.len() <= 128
-                && !label.chars().any(char::is_control),
+            valid_device_kind(kind) && valid_label(label),
             "team.login.invalid_input"
         );
         for _ in 0..4 {
@@ -232,5 +274,115 @@ impl TeamAuthService {
         self.store
             .revoke_token(&credential_hash(token), now())
             .await
+    }
+    pub async fn issue_pairing_code(
+        &self,
+        target_user_id: UserId,
+        issued_by: Option<UserId>,
+        allowed_device_kind: Option<&str>,
+        label: &str,
+        ttl_secs: Option<u32>,
+    ) -> Result<IssuedPairingCode> {
+        let ttl = ttl_secs.unwrap_or(DEFAULT_PAIRING_TTL_SECS);
+        ensure!(
+            (MIN_PAIRING_TTL_SECS..=MAX_PAIRING_TTL_SECS).contains(&ttl),
+            "team.pairing.invalid_ttl"
+        );
+        if let Some(kind) = allowed_device_kind {
+            ensure!(valid_device_kind(kind), "team.pairing.invalid_device_kind");
+        }
+        ensure!(valid_label(label), "team.pairing.invalid_label");
+
+        let created_at = now();
+        let expires_at = created_at + i64::from(ttl);
+        let pairing_id = uuid::Uuid::new_v4().to_string();
+        let pairing_code = format!("{PAIRING_CODE_PREFIX}{}", random_hex(16)?);
+        let trimmed_label = label.trim().to_owned();
+        let record = NewTeamPairingCode {
+            pairing_id: pairing_id.clone(),
+            code_hash: credential_hash(&pairing_code),
+            user_id: target_user_id,
+            issued_by,
+            allowed_device_kind: allowed_device_kind.map(str::to_owned),
+            label: trimmed_label.clone(),
+            expires_at,
+            created_at,
+        };
+        self.store
+            .insert_pairing_code(&record, MAX_ACTIVE_PAIRINGS_PER_USER, created_at)
+            .await?;
+        Ok(IssuedPairingCode {
+            pairing_id,
+            pairing_code,
+            user_id: target_user_id,
+            allowed_device_kind: record.allowed_device_kind,
+            label: trimmed_label,
+            expires_at,
+            expires_in: ttl,
+        })
+    }
+    pub async fn list_pairing_codes(
+        &self,
+        target_user_id: UserId,
+        limit: usize,
+    ) -> Result<Vec<TeamPairingCodeSummary>> {
+        self.store
+            .list_pairing_codes(&target_user_id, limit.clamp(1, 50))
+            .await
+    }
+    pub async fn revoke_pairing_code(
+        &self,
+        pairing_id: &str,
+        actor_user_id: Option<UserId>,
+    ) -> Result<bool> {
+        ensure!(
+            uuid::Uuid::parse_str(pairing_id).is_ok(),
+            "team.pairing.invalid_id"
+        );
+        self.store
+            .revoke_pairing_code(pairing_id, actor_user_id, now())
+            .await
+    }
+    pub async fn redeem_pairing_code(
+        &self,
+        pairing_code: &str,
+        device_kind: &str,
+        label: &str,
+    ) -> Result<RedeemedDeviceToken> {
+        ensure!(valid_device_kind(device_kind), "team.pairing.invalid_code");
+        ensure!(valid_label(label), "team.pairing.invalid_code");
+        let trimmed = pairing_code.trim();
+        let hex = trimmed
+            .strip_prefix(PAIRING_CODE_PREFIX)
+            .ok_or_else(|| anyhow::anyhow!("team.pairing.invalid_code"))?;
+        ensure!(
+            hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit()),
+            "team.pairing.invalid_code"
+        );
+        let normalized = format!("{PAIRING_CODE_PREFIX}{}", hex.to_ascii_lowercase());
+        let token = format!("zen_{}", random_secret()?);
+        let expires_in = 30 * 86400;
+        let current = now();
+        let record = TeamApiToken {
+            token_hash: credential_hash(&token),
+            expires_at: current + i64::from(expires_in),
+        };
+        let redeemed = self
+            .store
+            .redeem_pairing_code(
+                &credential_hash(&normalized),
+                device_kind,
+                label.trim(),
+                &record,
+                current,
+            )
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("team.pairing.invalid_code"))?;
+        Ok(RedeemedDeviceToken {
+            pairing_id: redeemed.pairing_id,
+            token,
+            user_id: redeemed.user_id,
+            expires_in,
+        })
     }
 }
