@@ -6,8 +6,8 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use zen_agent_domain::{ActorContext, ExecutionOrigin, UserId};
 use zen_agent_ports::{
-    IdentityProviderPort, NewTeamPairingCode, StoredLoginPoll, TeamApiToken,
-    TeamIdentityStorePort, TeamLoginRequest, TeamLoginStorePort, TeamPairingCodeSummary,
+    IdentityProviderPort, NewTeamPairingCode, StoredLoginPoll, TeamApiToken, TeamIdentityStorePort,
+    TeamLoginRequest, TeamLoginStorePort, TeamPairingCodeSummary,
 };
 
 pub const DEFAULT_PAIRING_TTL_SECS: u32 = 600;

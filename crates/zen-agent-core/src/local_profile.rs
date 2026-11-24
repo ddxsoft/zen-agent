@@ -171,7 +171,7 @@ pub struct AuthProfileConfig {
     pub public_origin: Option<String>,
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all="snake_case")]
+#[serde(rename_all = "snake_case")]
 pub enum AuthMode {
     #[default]
     TeamEnforced,
@@ -216,7 +216,9 @@ pub fn validate_public_origin(raw: &str) -> Result<String> {
     );
     Ok(url.origin().ascii_serialization())
 }
-fn default_auth_listen() -> String {"127.0.0.1:8089".into()}
+fn default_auth_listen() -> String {
+    "127.0.0.1:8089".into()
+}
 fn default_feishu_webhook_listen() -> String {
     "127.0.0.1:8088".into()
 }
@@ -610,20 +612,33 @@ pub enum ResolvedApprovalEnablement {
 impl ServiceProfileConfig {
     pub fn validate_security(&self) -> Result<()> {
         if let Some(auth) = &self.auth {
-            let listen:std::net::SocketAddr=auth.listen_address.parse().map_err(|_|anyhow::anyhow!("auth.listen_address is invalid"))?;
-            anyhow::ensure!(listen.ip().is_loopback(),"auth.listen_address must be loopback behind the HTTPS proxy");
+            let listen: std::net::SocketAddr = auth
+                .listen_address
+                .parse()
+                .map_err(|_| anyhow::anyhow!("auth.listen_address is invalid"))?;
+            anyhow::ensure!(
+                listen.ip().is_loopback(),
+                "auth.listen_address must be loopback behind the HTTPS proxy"
+            );
             let configured_origin = auth.validated_public_origin()?;
-            if auth.mode==AuthMode::LocalDevSingleUser {
-                anyhow::ensure!(self.feishu.is_none(),"local_dev_single_user cannot enable Feishu team ingress");
-                let bind:std::net::SocketAddr=self.bind_address.parse()?;
-                anyhow::ensure!(bind.ip().is_loopback(),"local_dev_single_user requires loopback");
+            if auth.mode == AuthMode::LocalDevSingleUser {
+                anyhow::ensure!(
+                    self.feishu.is_none(),
+                    "local_dev_single_user cannot enable Feishu team ingress"
+                );
+                let bind: std::net::SocketAddr = self.bind_address.parse()?;
+                anyhow::ensure!(
+                    bind.ip().is_loopback(),
+                    "local_dev_single_user requires loopback"
+                );
             }
             if let (Some(origin), Some(login)) = (
                 configured_origin.as_deref(),
                 self.feishu.as_ref().and_then(|f| f.login.as_ref()),
             ) {
-                let redirect_url = url::Url::parse(&login.redirect_uri)
-                    .map_err(|_| anyhow::anyhow!("feishu.login.redirect_uri must be a valid URL"))?;
+                let redirect_url = url::Url::parse(&login.redirect_uri).map_err(|_| {
+                    anyhow::anyhow!("feishu.login.redirect_uri must be a valid URL")
+                })?;
                 anyhow::ensure!(
                     redirect_url.origin().ascii_serialization() == origin,
                     "auth.public_origin must match feishu.login.redirect_uri origin"
@@ -1403,8 +1418,12 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
             background_scheduler: None,
             scheduler: Some(SchedulerProfileConfig {
                 maintenance: SchedulerWorkerProfileConfig {
-                    enabled: Some(true), interval_ms: Some(1_000), batch_limit: Some(10),
-                    max_concurrency: Some(1), lease_ttl_ms: Some(30_000), execution_timeout_ms: Some(300_000),
+                    enabled: Some(true),
+                    interval_ms: Some(1_000),
+                    batch_limit: Some(10),
+                    max_concurrency: Some(1),
+                    lease_ttl_ms: Some(30_000),
+                    execution_timeout_ms: Some(300_000),
                 },
                 enabled: Some(true),
                 holder_id: None,

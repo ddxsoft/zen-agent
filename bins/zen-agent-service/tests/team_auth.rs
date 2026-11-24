@@ -1442,11 +1442,17 @@ fn m3_t51_startup_mode_matrix_rejects_unsupported_combinations() -> Result<()> {
 
 #[tokio::test]
 async fn team_ingress_uses_public_origin_without_feishu_config() -> Result<()> {
-    use axum::{body::Body, http::{Request, StatusCode}};
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
     use tower::ServiceExt;
 
     let temp = tempfile::tempdir()?;
-    let url = format!("sqlite://{}?mode=rwc", temp.path().join("auth.db").display());
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        temp.path().join("auth.db").display()
+    );
     let store = Arc::new(SqliteRuntimeStateStore::connect(&url).await?);
     let ingress = zen_agent_service::team_auth::TeamIngress::authentication_only_with_origin(
         None,
@@ -1545,7 +1551,10 @@ async fn team_admin_issue_and_revoke_pairing_code() -> Result<()> {
 
 #[tokio::test]
 async fn admin_pairing_code_endpoints_enforce_role_and_manage_lifecycle() -> Result<()> {
-    use axum::{body::{to_bytes, Body}, http::{Request, StatusCode}};
+    use axum::{
+        body::{to_bytes, Body},
+        http::{Request, StatusCode},
+    };
     use tower::ServiceExt;
 
     let temp = tempfile::tempdir()?;
@@ -1602,7 +1611,10 @@ async fn admin_pairing_code_endpoints_enforce_role_and_manage_lifecycle() -> Res
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri(format!("/api/v1/team/users/{}/pairing-codes", member.user_id.0))
+                .uri(format!(
+                    "/api/v1/team/users/{}/pairing-codes",
+                    member.user_id.0
+                ))
                 .header("host", "zen.internal.example.com")
                 .header("authorization", format!("Bearer {member_token}"))
                 .header("content-type", "application/json")
@@ -1616,7 +1628,10 @@ async fn admin_pairing_code_endpoints_enforce_role_and_manage_lifecycle() -> Res
         .oneshot(
             Request::builder()
                 .method("GET")
-                .uri(format!("/api/v1/team/users/{}/pairing-codes", member.user_id.0))
+                .uri(format!(
+                    "/api/v1/team/users/{}/pairing-codes",
+                    member.user_id.0
+                ))
                 .header("host", "zen.internal.example.com")
                 .header("authorization", format!("Bearer {member_token}"))
                 .body(Body::empty())?,
@@ -1630,7 +1645,10 @@ async fn admin_pairing_code_endpoints_enforce_role_and_manage_lifecycle() -> Res
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri(format!("/api/v1/team/users/{}/pairing-codes", member.user_id.0))
+                .uri(format!(
+                    "/api/v1/team/users/{}/pairing-codes",
+                    member.user_id.0
+                ))
                 .header("host", "zen.internal.example.com")
                 .header("authorization", format!("Bearer {admin_token}"))
                 .header("content-type", "application/json")
@@ -1661,7 +1679,10 @@ async fn admin_pairing_code_endpoints_enforce_role_and_manage_lifecycle() -> Res
         .oneshot(
             Request::builder()
                 .method("GET")
-                .uri(format!("/api/v1/team/users/{}/pairing-codes", member.user_id.0))
+                .uri(format!(
+                    "/api/v1/team/users/{}/pairing-codes",
+                    member.user_id.0
+                ))
                 .header("host", "zen.internal.example.com")
                 .header("authorization", format!("Bearer {admin_token}"))
                 .body(Body::empty())?,
@@ -1670,7 +1691,10 @@ async fn admin_pairing_code_endpoints_enforce_role_and_manage_lifecycle() -> Res
     assert_eq!(list_resp.status(), StatusCode::OK);
     let list_bytes = to_bytes(list_resp.into_body(), 65536).await?;
     let list_text = String::from_utf8_lossy(&list_bytes);
-    assert!(!list_text.contains(&pairing_code), "list endpoint must never expose raw pairing code");
+    assert!(
+        !list_text.contains(&pairing_code),
+        "list endpoint must never expose raw pairing code"
+    );
     let list_json: serde_json::Value = serde_json::from_slice(&list_bytes)?;
     let items = list_json["items"].as_array().unwrap();
     assert!(items.iter().any(|item| item["pairing_id"] == pairing_id));
@@ -1708,7 +1732,10 @@ async fn admin_pairing_code_endpoints_enforce_role_and_manage_lifecycle() -> Res
         .oneshot(
             Request::builder()
                 .method("GET")
-                .uri(format!("/api/v1/team/users/{}/pairing-codes", member.user_id.0))
+                .uri(format!(
+                    "/api/v1/team/users/{}/pairing-codes",
+                    member.user_id.0
+                ))
                 .header("host", "zen.internal.example.com")
                 .header("authorization", format!("Bearer {admin_token}"))
                 .body(Body::empty())?,
@@ -1728,12 +1755,19 @@ async fn admin_pairing_code_endpoints_enforce_role_and_manage_lifecycle() -> Res
 }
 
 #[tokio::test]
-async fn pairing_redeem_web_sets_httponly_cookie_and_authenticates_subsequent_requests() -> Result<()> {
-    use axum::{body::{to_bytes, Body}, http::{Request, StatusCode}};
+async fn pairing_redeem_web_sets_httponly_cookie_and_authenticates_subsequent_requests(
+) -> Result<()> {
+    use axum::{
+        body::{to_bytes, Body},
+        http::{Request, StatusCode},
+    };
     use tower::ServiceExt;
 
     let temp = tempfile::tempdir()?;
-    let url = format!("sqlite://{}?mode=rwc", temp.path().join("web_cookie.db").display());
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        temp.path().join("web_cookie.db").display()
+    );
     let store = Arc::new(SqliteRuntimeStateStore::connect(&url).await?);
     let admin = store
         .create_user(&TeamUser {
@@ -1789,8 +1823,14 @@ async fn pairing_redeem_web_sets_httponly_cookie_and_authenticates_subsequent_re
     let body_bytes = to_bytes(redeemed.into_body(), 65536).await?;
     let body: serde_json::Value = serde_json::from_slice(&body_bytes)?;
     assert_eq!(body["auth_mode"].as_str(), Some("cookie"));
-    assert_eq!(body["user_id"].as_str(), Some(admin.user_id.0.to_string().as_str()));
-    assert!(body.get("token").is_none(), "web redeem must never expose raw token in JSON");
+    assert_eq!(
+        body["user_id"].as_str(),
+        Some(admin.user_id.0.to_string().as_str())
+    );
+    assert!(
+        body.get("token").is_none(),
+        "web redeem must never expose raw token in JSON"
+    );
 
     let cookie_pair = set_cookie.split(';').next().unwrap().to_owned();
 
@@ -1807,8 +1847,12 @@ async fn pairing_redeem_web_sets_httponly_cookie_and_authenticates_subsequent_re
         )
         .await?;
     assert_eq!(me.status(), StatusCode::OK);
-    let me_json: serde_json::Value = serde_json::from_slice(&to_bytes(me.into_body(), 65536).await?)?;
-    assert_eq!(me_json["user_id"].as_str(), Some(admin.user_id.0.to_string().as_str()));
+    let me_json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(me.into_body(), 65536).await?)?;
+    assert_eq!(
+        me_json["user_id"].as_str(),
+        Some(admin.user_id.0.to_string().as_str())
+    );
     assert_eq!(me_json["org_role"].as_str(), Some("admin"));
 
     // Cookie-authenticated POST succeeds with Origin + X-Zen-Requested-With: web
@@ -1831,11 +1875,17 @@ async fn pairing_redeem_web_sets_httponly_cookie_and_authenticates_subsequent_re
 
 #[tokio::test]
 async fn cookie_csrf_and_smuggling_defenses_block_unsafe_requests() -> Result<()> {
-    use axum::{body::{to_bytes, Body}, http::{Request, StatusCode}};
+    use axum::{
+        body::{to_bytes, Body},
+        http::{Request, StatusCode},
+    };
     use tower::ServiceExt;
 
     let temp = tempfile::tempdir()?;
-    let url = format!("sqlite://{}?mode=rwc", temp.path().join("csrf.db").display());
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        temp.path().join("csrf.db").display()
+    );
     let store = Arc::new(SqliteRuntimeStateStore::connect(&url).await?);
     let admin = store
         .create_user(&TeamUser {
@@ -1941,7 +1991,8 @@ async fn cookie_csrf_and_smuggling_defenses_block_unsafe_requests() -> Result<()
         )
         .await?;
     assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
-    let replay_text = String::from_utf8_lossy(&to_bytes(replay.into_body(), 65536).await?).into_owned();
+    let replay_text =
+        String::from_utf8_lossy(&to_bytes(replay.into_body(), 65536).await?).into_owned();
     assert!(!replay_text.contains(&issued.pairing_code));
     assert!(replay_text.contains("invalid_pairing_code"));
 
@@ -1994,11 +2045,17 @@ async fn cookie_csrf_and_smuggling_defenses_block_unsafe_requests() -> Result<()
 
 #[tokio::test]
 async fn cookie_logout_revokes_token_and_clears_cookie() -> Result<()> {
-    use axum::{body::Body, http::{Request, StatusCode}};
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
     use tower::ServiceExt;
 
     let temp = tempfile::tempdir()?;
-    let url = format!("sqlite://{}?mode=rwc", temp.path().join("logout.db").display());
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        temp.path().join("logout.db").display()
+    );
     let store = Arc::new(SqliteRuntimeStateStore::connect(&url).await?);
     let user = store
         .create_user(&TeamUser {
@@ -2087,11 +2144,17 @@ async fn cookie_logout_revokes_token_and_clears_cookie() -> Result<()> {
 
 #[tokio::test]
 async fn pairing_redeem_mobile_and_cli_returns_bearer_without_cookie() -> Result<()> {
-    use axum::{body::{to_bytes, Body}, http::{Request, StatusCode}};
+    use axum::{
+        body::{to_bytes, Body},
+        http::{Request, StatusCode},
+    };
     use tower::ServiceExt;
 
     let temp = tempfile::tempdir()?;
-    let url = format!("sqlite://{}?mode=rwc", temp.path().join("mobile_redeem.db").display());
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        temp.path().join("mobile_redeem.db").display()
+    );
     let store = Arc::new(SqliteRuntimeStateStore::connect(&url).await?);
     let member = store
         .create_user(&TeamUser {
@@ -2103,7 +2166,13 @@ async fn pairing_redeem_mobile_and_cli_returns_bearer_without_cookie() -> Result
         .await?;
     let bootstrap = TeamAuthService::for_pairing_admin(store.clone(), store.clone());
     let issued = bootstrap
-        .issue_pairing_code(member.user_id, None, Some("mobile"), "Member Phone", Some(600))
+        .issue_pairing_code(
+            member.user_id,
+            None,
+            Some("mobile"),
+            "Member Phone",
+            Some(600),
+        )
         .await?;
 
     let ingress = zen_agent_service::team_auth::TeamIngress::authentication_only_with_origin(

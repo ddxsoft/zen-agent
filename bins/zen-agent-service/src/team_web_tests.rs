@@ -120,7 +120,14 @@ fn team_web_assets_stay_vanilla_csp_safe_and_within_line_budget() {
         line_count <= 500,
         "embedded team web app.js must stay <= 500 lines without build toolchain, found {line_count}"
     );
-    for forbidden in ["innerHTML", "outerHTML", "insertAdjacentHTML", "eval(", "http://", "https://"] {
+    for forbidden in [
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "eval(",
+        "http://",
+        "https://",
+    ] {
         assert!(
             !app_js.contains(forbidden),
             "app.js must remain CSP/XSS clean without `{forbidden}`"

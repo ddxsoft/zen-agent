@@ -180,7 +180,13 @@ pub async fn run(database_url: &str, command: TeamAdminCommand) -> Result<()> {
             let store = Arc::new(store);
             let auth = TeamAuthService::for_pairing_admin(store.clone(), store);
             let issued = auth
-                .issue_pairing_code(user_id, None, device_kind.as_deref(), &label, Some(ttl_secs))
+                .issue_pairing_code(
+                    user_id,
+                    None,
+                    device_kind.as_deref(),
+                    &label,
+                    Some(ttl_secs),
+                )
                 .await?;
             println!("pairing_id: {}", issued.pairing_id);
             println!("user_id: {}", issued.user_id.0);

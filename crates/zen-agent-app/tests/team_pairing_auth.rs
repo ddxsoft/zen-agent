@@ -5,7 +5,12 @@ use zen_agent_app::team_auth::TeamAuthService;
 use zen_agent_domain::{ExecutionOrigin, OrgRole, TeamUser, UserId};
 use zen_agent_ports::{TeamIdentityStorePort, TeamLoginStorePort};
 
-async fn setup() -> Result<(tempfile::TempDir, Arc<SqliteRuntimeStateStore>, TeamUser, TeamUser)> {
+async fn setup() -> Result<(
+    tempfile::TempDir,
+    Arc<SqliteRuntimeStateStore>,
+    TeamUser,
+    TeamUser,
+)> {
     let dir = tempfile::tempdir()?;
     let url = format!(
         "sqlite://{}?mode=rwc",
@@ -173,7 +178,11 @@ async fn for_pairing_admin_preserves_in_flight_login_requests_and_revokes_codes(
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].pairing_id, issued.pairing_id);
 
-    assert!(admin_auth.revoke_pairing_code(&issued.pairing_id, None).await?);
+    assert!(
+        admin_auth
+            .revoke_pairing_code(&issued.pairing_id, None)
+            .await?
+    );
     assert!(admin_auth
         .redeem_pairing_code(&issued.pairing_code, "web", "Bootstrap")
         .await

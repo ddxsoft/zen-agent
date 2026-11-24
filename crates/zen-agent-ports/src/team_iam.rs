@@ -10,10 +10,23 @@ pub struct TeamProviderIdentity {
 /// Trusted management commands. HTTP must construct these from strict bodies.
 #[derive(Debug, Clone)]
 pub enum TeamGovernanceChange {
-    CreateUser { user_id: UserId, display_name: String },
-    CreateProject { project_id: ProjectId, name: String },
-    UserEnabled { user_id: UserId, enabled: bool },
-    ProjectMember { project_id: ProjectId, user_id: UserId, role: Option<ProjectRole> },
+    CreateUser {
+        user_id: UserId,
+        display_name: String,
+    },
+    CreateProject {
+        project_id: ProjectId,
+        name: String,
+    },
+    UserEnabled {
+        user_id: UserId,
+        enabled: bool,
+    },
+    ProjectMember {
+        project_id: ProjectId,
+        user_id: UserId,
+        role: Option<ProjectRole>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -26,21 +39,37 @@ pub struct TeamStopRequest {
 /// `zen-agent-domain`; this port only defines behavior.
 #[async_trait]
 pub trait TeamIdentityStorePort: Send + Sync {
-    async fn managed_users(&self, _actor: &zen_agent_domain::ActorContext, _after: Option<&str>, _limit: usize)
-        -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamUserSummary>> {
+    async fn managed_users(
+        &self,
+        _actor: &zen_agent_domain::ActorContext,
+        _after: Option<&str>,
+        _limit: usize,
+    ) -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamUserSummary>> {
         anyhow::bail!("team.management.unavailable")
     }
-    async fn managed_projects(&self, _actor: &zen_agent_domain::ActorContext, _after: Option<&str>, _limit: usize)
-        -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamProjectSummary>> {
+    async fn managed_projects(
+        &self,
+        _actor: &zen_agent_domain::ActorContext,
+        _after: Option<&str>,
+        _limit: usize,
+    ) -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamProjectSummary>> {
         anyhow::bail!("team.management.unavailable")
     }
-    async fn managed_project_members(&self, _actor: &zen_agent_domain::ActorContext, _project: &ProjectId, _after: Option<&str>, _limit: usize)
-        -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamMemberSummary>> {
+    async fn managed_project_members(
+        &self,
+        _actor: &zen_agent_domain::ActorContext,
+        _project: &ProjectId,
+        _after: Option<&str>,
+        _limit: usize,
+    ) -> Result<zen_agent_domain::TeamPage<zen_agent_domain::TeamMemberSummary>> {
         anyhow::bail!("team.management.unavailable")
     }
     /// Authority changes, approval invalidation, stop markers and audit commit together.
-    async fn apply_team_governance(&self, _actor: &zen_agent_domain::ActorContext,
-        _change: &TeamGovernanceChange) -> Result<()> {
+    async fn apply_team_governance(
+        &self,
+        _actor: &zen_agent_domain::ActorContext,
+        _change: &TeamGovernanceChange,
+    ) -> Result<()> {
         anyhow::bail!("team.governance.unavailable")
     }
     async fn pending_team_stops(&self, _limit: usize) -> Result<Vec<TeamStopRequest>> {
@@ -49,20 +78,38 @@ pub trait TeamIdentityStorePort: Send + Sync {
     async fn finish_team_stop(&self, _request: &TeamStopRequest, _stopped: bool) -> Result<()> {
         anyhow::bail!("team.governance.unavailable")
     }
-    async fn user_quotas(&self, _actor: &zen_agent_domain::ActorContext, _user: &UserId,
-        _platform_limit: u64) -> Result<zen_agent_domain::TeamUserQuotas> {
+    async fn user_quotas(
+        &self,
+        _actor: &zen_agent_domain::ActorContext,
+        _user: &UserId,
+        _platform_limit: u64,
+    ) -> Result<zen_agent_domain::TeamUserQuotas> {
         anyhow::bail!("team.quota.unavailable")
     }
-    async fn set_user_quotas(&self, _actor: &zen_agent_domain::ActorContext, _user: &UserId,
-        _patch: &zen_agent_domain::TeamUserQuotaPatch, _platform_limit: u64) -> Result<zen_agent_domain::TeamUserQuotas> {
+    async fn set_user_quotas(
+        &self,
+        _actor: &zen_agent_domain::ActorContext,
+        _user: &UserId,
+        _patch: &zen_agent_domain::TeamUserQuotaPatch,
+        _platform_limit: u64,
+    ) -> Result<zen_agent_domain::TeamUserQuotas> {
         anyhow::bail!("team.quota.unavailable")
     }
-    async fn project_quotas(&self, _actor: &zen_agent_domain::ActorContext, _project: &ProjectId,
-        _platform_limit: u64) -> Result<zen_agent_domain::TeamProjectQuotas> {
+    async fn project_quotas(
+        &self,
+        _actor: &zen_agent_domain::ActorContext,
+        _project: &ProjectId,
+        _platform_limit: u64,
+    ) -> Result<zen_agent_domain::TeamProjectQuotas> {
         anyhow::bail!("team.quota.unavailable")
     }
-    async fn set_project_quotas(&self, _actor: &zen_agent_domain::ActorContext, _project: &ProjectId,
-        _patch: &zen_agent_domain::TeamProjectQuotaPatch, _platform_limit: u64) -> Result<zen_agent_domain::TeamProjectQuotas> {
+    async fn set_project_quotas(
+        &self,
+        _actor: &zen_agent_domain::ActorContext,
+        _project: &ProjectId,
+        _patch: &zen_agent_domain::TeamProjectQuotaPatch,
+        _platform_limit: u64,
+    ) -> Result<zen_agent_domain::TeamProjectQuotas> {
         anyhow::bail!("team.quota.unavailable")
     }
     async fn create_user(&self, user: &TeamUser) -> Result<TeamUser>;
@@ -72,10 +119,14 @@ pub trait TeamIdentityStorePort: Send + Sync {
     async fn list_users(&self) -> Result<Vec<TeamUser>>;
 
     /// Current enabled maintainers of the enabled target project.
-    async fn list_enabled_project_maintainers(&self, project_id: &ProjectId) -> Result<Vec<TeamUser>>;
+    async fn list_enabled_project_maintainers(
+        &self,
+        project_id: &ProjectId,
+    ) -> Result<Vec<TeamUser>>;
 
     /// Provider destinations remain server-side; callers must not expose them in cards.
-    async fn list_provider_identities(&self, user_id: &UserId) -> Result<Vec<TeamProviderIdentity>>;
+    async fn list_provider_identities(&self, user_id: &UserId)
+        -> Result<Vec<TeamProviderIdentity>>;
 
     /// Resolves the canonical user for a verified external identity.
     async fn find_user_by_identity(

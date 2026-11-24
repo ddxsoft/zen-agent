@@ -269,7 +269,10 @@ impl TeamIngress {
         let store = Arc::new(store);
         let mut ingress = Self::authentication_only_with_origin(
             config.feishu.as_ref(),
-            config.auth.as_ref().and_then(|a| a.public_origin.as_deref()),
+            config
+                .auth
+                .as_ref()
+                .and_then(|a| a.public_origin.as_deref()),
             store.clone(),
             config
                 .auth
@@ -605,14 +608,8 @@ fn session_cookie(headers: &HeaderMap) -> Option<&str> {
     named_cookie(headers, SESSION_COOKIE)
 }
 fn has_valid_web_csrf(headers: &HeaderMap, origin: &str) -> bool {
-    headers
-        .get("origin")
-        .and_then(|v| v.to_str().ok())
-        == Some(origin)
-        && headers
-            .get(WEB_CSRF_HEADER)
-            .and_then(|v| v.to_str().ok())
-            == Some("web")
+    headers.get("origin").and_then(|v| v.to_str().ok()) == Some(origin)
+        && headers.get(WEB_CSRF_HEADER).and_then(|v| v.to_str().ok()) == Some("web")
 }
 fn session_cookie_header(origin: &str, value: &str, max_age: u32) -> http::HeaderValue {
     let secure = if origin.starts_with("https://") {

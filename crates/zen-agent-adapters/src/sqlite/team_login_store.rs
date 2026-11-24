@@ -136,7 +136,9 @@ impl TeamLoginStorePort for SqliteRuntimeStateStore {
                 .execute(&self.pool)
                 .await?;
         }
-        Ok(Some(UserId(Uuid::parse_str(&row.get::<String, _>("user_id"))?)))
+        Ok(Some(UserId(Uuid::parse_str(
+            &row.get::<String, _>("user_id"),
+        )?)))
     }
     async fn revoke_token(&self, hash: &str, now: i64) -> Result<()> {
         sqlx::query(

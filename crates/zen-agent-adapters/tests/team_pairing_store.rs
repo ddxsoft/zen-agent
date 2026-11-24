@@ -8,7 +8,10 @@ use zen_agent_ports::{
 
 async fn setup_store() -> Result<(tempfile::TempDir, String, Arc<SqliteRuntimeStateStore>)> {
     let dir = tempfile::tempdir()?;
-    let url = format!("sqlite://{}?mode=rwc", dir.path().join("pairing.db").display());
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        dir.path().join("pairing.db").display()
+    );
     let store = Arc::new(SqliteRuntimeStateStore::connect(&url).await?);
     Ok((dir, url, store))
 }
@@ -221,12 +224,16 @@ async fn pairing_code_enforces_expiry_device_kind_revocation_and_max_active_limi
     assert!(expired.is_none());
 
     // Revoked rejected
-    assert!(store
-        .revoke_pairing_code(&ids[1], Some(admin.user_id), now + 25)
-        .await?);
-    assert!(!store
-        .revoke_pairing_code(&ids[1], Some(admin.user_id), now + 26)
-        .await?);
+    assert!(
+        store
+            .revoke_pairing_code(&ids[1], Some(admin.user_id), now + 25)
+            .await?
+    );
+    assert!(
+        !store
+            .revoke_pairing_code(&ids[1], Some(admin.user_id), now + 26)
+            .await?
+    );
     let revoked = store
         .redeem_pairing_code(
             &hashes[1],
