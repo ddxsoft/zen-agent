@@ -96,7 +96,7 @@
     $('navigation').replaceChildren(...tabs.map(([id, name]) => { const b = button(name, () => show(id)); b.setAttribute('aria-current', page === id ? 'page' : 'false'); return b; }));
   }
   async function show(id) {
-    if (!me || !token) return;
+    if (!me) return;
     page = id; const current = ++view, generation = epoch; navigation(); notice();
     const root = el('div'); $('content').replaceChildren(root);
     $('title').textContent = ({overview:'工作文件',approvals:'待办审批',members:'成员与项目',quotas:'用量与配额',policy:'策略与审计'})[id];
@@ -465,7 +465,8 @@
     clearLogin();
     return perform($('start-login'),async () => {
     const generation=epoch;
-    const login=await request('/auth/device/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device_kind:'web',label:'团队工作台'})},true);
+    const login = await request('/auth/device/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({device_kind:'web', label:'团队工作台'})}, true)
+      .catch(error => { if (error.status === 503) throw Error('当前节点未启用飞书登录，请使用管理员签发的一次性配对码登录'); throw error; });
     if (generation !== epoch) return;
     const verification=new URL(login.verification_uri);
     if (verification.origin !== location.origin || verification.pathname !== '/auth/device' || verification.search || verification.hash) throw Error('设备确认地址无效');
@@ -476,7 +477,7 @@
       const result=await request('/auth/device/poll',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device_secret:login.device_secret})},true);
       if (generation!==epoch) return;
       if (result.status==='slow_down') interval=Math.max(interval,Number(result.interval)||5);
-      else if (result.status==='complete') { notice('飞书设备登录已签发令牌，推荐使用一次性配对码登录 Web'); return; }
+      else if (result.status==='complete') { clearLogin('飞书设备登录仅签发 CLI/App Bearer 令牌；Web 工作台请使用管理员一次性配对码登录'); return; }
       else if (result.status!=='authorization_pending') throw Error('登录状态无效，请重新开始');
     }
     if (generation===epoch) throw Error('设备代码已过期，请重新开始登录');

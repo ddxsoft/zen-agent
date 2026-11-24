@@ -905,6 +905,7 @@ impl PromptContextSources for PromptContextService {
             .deps
             .profiles
             .list_active_profile_facts_for_context(
+                &input.owner_id,
                 &input.workspace_id,
                 self.context_policy.profile_fact_limit,
             )
@@ -3423,17 +3424,23 @@ mod tests {
 
         async fn get_profile_fact(
             &self,
+            _owner_id: &zen_agent_domain::UserId,
             _profile_fact_id: &ProfileFactId,
         ) -> Result<Option<ProfileFact>> {
             Ok(None)
         }
 
-        async fn get_profile_fact_by_key(&self, _profile_key: &str) -> Result<Option<ProfileFact>> {
+        async fn get_profile_fact_by_key(
+            &self,
+            _owner_id: &zen_agent_domain::UserId,
+            _profile_key: &str,
+        ) -> Result<Option<ProfileFact>> {
             Ok(None)
         }
 
         async fn list_profile_facts(
             &self,
+            _owner_id: &zen_agent_domain::UserId,
             _state: Option<ProfileFactState>,
             _limit: usize,
         ) -> Result<Vec<ProfileFact>> {
@@ -3442,6 +3449,7 @@ mod tests {
 
         async fn list_active_profile_facts_for_context(
             &self,
+            _owner_id: &zen_agent_domain::UserId,
             workspace_id: &str,
             limit: usize,
         ) -> Result<Vec<ProfileFact>> {
@@ -3452,13 +3460,14 @@ mod tests {
 
         async fn disable_profile_fact(
             &self,
+            _owner_id: &zen_agent_domain::UserId,
             _profile_fact_id: &ProfileFactId,
             _reason: String,
         ) -> Result<Option<ProfileFact>> {
             Ok(None)
         }
 
-        async fn reset_profile_facts(&self) -> Result<u64> {
+        async fn reset_profile_facts(&self, _owner_id: &zen_agent_domain::UserId) -> Result<u64> {
             Ok(0)
         }
     }
@@ -3617,6 +3626,7 @@ mod tests {
     fn profile_fact(workspace_id: &str) -> ProfileFact {
         ProfileFact {
             profile_fact_id: ProfileFactId(Uuid::new_v4()),
+            owner_id: zen_agent_domain::UserId::local_single_user(),
             profile_key: "workspace.response_style".to_string(),
             workspace_id: Some(workspace_id.to_string()),
             kind: ProfileFactKind::Workspace,

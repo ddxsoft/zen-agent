@@ -76,6 +76,7 @@ pub async fn check(profile_dir: PathBuf) -> DeploymentReport {
     report.record("profile", CheckOutcome::Passed);
     #[cfg(target_os = "linux")]
     {
+        linux::check_secret_backend(&mut report, &config);
         linux::check_workspace(&mut report, &config.workspace_root);
         linux::check_workspace_volume(&mut report, &config);
         linux::check_docker(&mut report, &config).await;
@@ -105,6 +106,43 @@ mod linux {
     };
 
     const TEAM_WORKSPACE_GID: u32 = 65532;
+
+    pub(super) fn check_secret_backend(
+        report: &mut DeploymentReport,
+        config: &ResolvedServiceConfig,
+    ) {
+        use zen_agent_adapters::{EncryptedFileSecretBackend, SecretBackendPreflightError};
+
+        let secret_config =
+            crate::secret_backend::encrypted_config_for_profile_dir(&config.profile_dir);
+        let backend = EncryptedFileSecretBackend::new(secret_config);
+        match backend.preflight() {
+            Ok(()) => report.record("secret_backend", CheckOutcome::Passed),
+            Err(error) => {
+                let action = match error {
+                    SecretBackendPreflightError::KekUnavailable => {
+                        "Provision a 32-byte KEK via systemd LoadCredentialEncrypted=zen-secret-kek or a 0600 file at <profile_dir>/secret.kek or /etc/zen-agent/secret.kek."
+                    }
+                    SecretBackendPreflightError::KekInsecureOwner => {
+                        "Change the KEK file owner to the zen-agent service account UID."
+                    }
+                    SecretBackendPreflightError::KekInsecurePermissions => {
+                        "Restrict KEK file permissions to 0600 (no group/other bits) and ensure it is a regular file."
+                    }
+                    SecretBackendPreflightError::KekInvalidFormat => {
+                        "Provide a valid 32-byte raw, 64-char hex, or base64-encoded 32-byte KEK."
+                    }
+                    SecretBackendPreflightError::StoreInsecurePermissions => {
+                        "Restrict secrets.enc.json permissions to 0600 and ensure it is not a symlink."
+                    }
+                    SecretBackendPreflightError::StoreUnwritable => {
+                        "Ensure the encrypted secret store parent directory exists and is writable by the service account."
+                    }
+                };
+                report.fail("secret_backend", error.code(), action);
+            }
+        }
+    }
 
     pub(super) fn check_workspace(report: &mut DeploymentReport, root: &Path) {
         let probe = std::fs::canonicalize(root).and_then(|root| {

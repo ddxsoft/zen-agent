@@ -74,6 +74,22 @@ class TeamInitializerTests(unittest.TestCase):
         _, _, config, _ = self.initialize()
         self.assertEqual(config["sandbox"]["docker"]["control"]["endpoint"], "unix:///run/docker.sock")
 
+    def test_default_is_no_feishu_with_public_origin_kek_and_no_windows_fields(self):
+        profile, _, config, _ = self.initialize(DOCKER_CLI_VERSION="28.1.0")
+        self.assertEqual(config["auth"]["public_origin"], "https://review.internal.example")
+        self.assertNotIn("feishu", config)
+        self.assertEqual(
+            config["database_url"],
+            f"sqlite://{profile.as_posix()}/runtime-v0200.sqlite3",
+        )
+        control = config["sandbox"]["docker"]["control"]
+        self.assertNotIn("windows_pipe_servers", control)
+        self.assertEqual(control["allowed_cli_versions"], ["28.1.0"])
+        kek = profile / "secret.kek"
+        self.assertTrue(kek.is_file())
+        if os.name != "nt":
+            self.assertEqual(kek.stat().st_mode & 0o777, 0o600)
+
     def test_port_permutations_keep_distinct_listeners_and_matching_upstreams(self):
         for index, ports in enumerate(((50051, 50052, 8088), (8088, 8089, 50051), (50051, 8088, 8089))):
             with self.subTest(ports=ports):
@@ -83,8 +99,10 @@ class TeamInitializerTests(unittest.TestCase):
                     TEAM_HTTP_PORT=str(http),
                     TEAM_GRPC_PORT=str(grpc),
                     FEISHU_WEBHOOK_PORT=str(webhook),
+                    ENABLE_FEISHU="1",
                 )
                 self.assertEqual(config["auth"]["listen_address"], f"127.0.0.1:{http}")
+                self.assertEqual(config["auth"]["public_origin"], "https://review.internal.example")
                 self.assertEqual(config["bind_address"], f"127.0.0.1:{grpc}")
                 self.assertEqual(config["feishu"]["webhook_listen_addr"], f"127.0.0.1:{webhook}")
                 for directive, port in (("proxy_pass http", http), ("grpc_pass grpc", grpc), ("proxy_pass http", webhook)):

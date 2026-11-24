@@ -2223,3 +2223,354 @@ async fn pairing_redeem_mobile_and_cli_returns_bearer_without_cookie() -> Result
     assert_eq!(me.status(), StatusCode::OK);
     Ok(())
 }
+
+#[tokio::test]
+async fn team_ingress_loopback_http_origin_and_cookie_secure_flag_alignment() -> Result<()> {
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        temp.path().join("loopback.db").display()
+    );
+    let store = Arc::new(SqliteRuntimeStateStore::connect(&url).await?);
+    let member = store
+        .create_user(&TeamUser {
+            user_id: UserId(uuid::Uuid::new_v4()),
+            display_name: "Loopback Member".into(),
+            org_role: OrgRole::Member,
+            enabled: true,
+        })
+        .await?;
+    let auth = Arc::new(TeamAuthService::new(store.clone(), store.clone(), None).await?);
+
+    for valid in [
+        "http://127.0.0.1:8089",
+        "http://localhost:8089",
+        "http://[::1]:8089",
+        "https://zen.internal.example",
+    ] {
+        assert!(
+            zen_agent_service::team_auth::TeamIngress::new(auth.clone(), valid, None).is_ok(),
+            "expected valid public_origin {valid}"
+        );
+    }
+    for invalid in [
+        "http://zen.internal.example",
+        "https://zen.internal.example/path",
+        "https://zen.internal.example/",
+    ] {
+        assert!(
+            zen_agent_service::team_auth::TeamIngress::new(auth.clone(), invalid, None).is_err(),
+            "expected invalid public_origin {invalid}"
+        );
+    }
+
+    let issued = auth
+        .issue_pairing_code(
+            member.user_id,
+            None,
+            Some("web"),
+            "Local Browser",
+            Some(600),
+        )
+        .await?;
+    let ingress =
+        zen_agent_service::team_auth::TeamIngress::new(auth, "http://127.0.0.1:8089", None)?;
+    let app = zen_agent_service::team_auth::router(ingress);
+    let redeemed = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auth/pairing/redeem")
+                .header("host", "127.0.0.1:8089")
+                .header("origin", "http://127.0.0.1:8089")
+                .header("x-zen-requested-with", "web")
+                .header("content-type", "application/json")
+                .body(Body::from(format!(
+                    r#"{{"pairing_code":"{}","device_kind":"web","label":"Local Browser"}}"#,
+                    issued.pairing_code
+                )))?,
+        )
+        .await?;
+    assert_eq!(redeemed.status(), StatusCode::OK);
+    let cookie = redeemed
+        .headers()
+        .get("set-cookie")
+        .expect("loopback web redeem must set session cookie")
+        .to_str()?;
+    assert!(cookie.contains("HttpOnly"));
+    assert!(cookie.contains("SameSite=Strict"));
+    assert!(
+        !cookie.contains("Secure"),
+        "loopback http origin must not attach Secure attribute: {cookie}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn team_service_starts_http_server_and_pairing_flow_without_feishu_config() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    let workspace_root = temp.path().join("workspaces");
+    std::fs::create_dir_all(&workspace_root)?;
+    let sandbox_root = layout.profile_dir.join("sandbox-runtime");
+    std::fs::create_dir_all(&sandbox_root)?;
+    let session_metadata = sandbox_root.join("session-image.json");
+    std::fs::write(&session_metadata, br#"{"schema":"v1"}"#)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&sandbox_root, std::fs::Permissions::from_mode(0o700))?;
+        std::fs::set_permissions(&session_metadata, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::write(
+        layout.profile_dir.join("risk-policy.toml"),
+        include_str!("../../../packaging/policies/team-risk-policy.toml"),
+    )?;
+    let cli_path = std::env::current_exe()?;
+    let http_probe = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let http_address = http_probe.local_addr()?.to_string();
+    drop(http_probe);
+    let public_origin = format!("http://{http_address}");
+
+    let mut config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    config.scheduler.enabled = false;
+    config.channel_delivery_ticker_enabled = false;
+    config.workspace_root = workspace_root;
+    config.auth = Some(zen_agent_core::AuthProfileConfig {
+        mode: zen_agent_core::AuthMode::TeamEnforced,
+        channel_bridge_secret_ref: String::new(),
+        listen_address: http_address.clone(),
+        public_origin: Some(public_origin.clone()),
+    });
+    config.feishu = None;
+    config.sandbox = Some(zen_agent_core::SandboxProfileConfig {
+        enabled: true,
+        security_schema_revision: Some("v0.20.0-m2".into()),
+        fallback: zen_agent_core::SandboxFallbackProfile::Deny,
+        routing: zen_agent_core::SandboxRoutingProfileConfig {
+            local_interactive: zen_agent_core::SandboxRouteProfile::DockerRequired,
+            acp: zen_agent_core::SandboxRouteProfile::DockerRequired,
+            channel: zen_agent_core::SandboxRouteProfile::DockerRequired,
+            scheduler: zen_agent_core::SandboxRouteProfile::DockerRequired,
+            untrusted_extension: zen_agent_core::SandboxRouteProfile::DockerRequired,
+            local_executable: zen_agent_core::SandboxRouteProfile::DockerRequired,
+            mcp_stdio: zen_agent_core::SandboxRouteProfile::DockerRequired,
+        },
+        docker: Some(zen_agent_core::DockerSandboxProfileConfig {
+            enabled: true,
+            image: format!("agentos/runner@sha256:{}", "a".repeat(64)),
+            pull_policy: zen_agent_core::DockerPullPolicyProfile::Never,
+            daemon: zen_agent_core::DockerDaemonProfile::LocalOnly,
+            workspace_mount: zen_agent_core::WorkspaceMountProfile::Policy,
+            read_only_rootfs: true,
+            network: zen_agent_core::NetworkProfile::None,
+            memory_mb: 512,
+            cpu_millis: 1000,
+            pids_limit: 32,
+            tmpfs_mb: 64,
+            writable_layer_mb: 64,
+            scratch_mb: 512,
+            output_mb: 64,
+            timeout_seconds: 120,
+            max_input_bytes: 1_048_576,
+            max_output_bytes: 65_536,
+            cap_drop_all: true,
+            no_new_privileges: true,
+            run_as_non_root: true,
+            control: zen_agent_core::DockerControlProfileConfig {
+                cli_path: cli_path.to_string_lossy().into_owned(),
+                cli_trust_root: cli_path.parent().unwrap().to_string_lossy().into_owned(),
+                allowed_cli_owners: std::collections::BTreeSet::from(["service-owner".into()]),
+                allowed_cli_write_principals: std::collections::BTreeSet::from([
+                    "service-owner".into()
+                ]),
+                allowed_cli_versions: std::collections::BTreeSet::from(["27.3.1".into()]),
+                cli_sha256: None,
+                endpoint: "unix:///var/run/docker.sock".into(),
+                allowed_endpoint_owners: std::collections::BTreeSet::from(["service-owner".into()]),
+                windows_pipe_servers: Vec::new(),
+                control_timeout_seconds: 15,
+            },
+            image_identity: zen_agent_core::DockerImageIdentityProfileConfig {
+                platform: "linux/amd64".into(),
+                index_digest: None,
+                manifest_digest: format!("sha256:{}", "a".repeat(64)),
+                config_digest: format!("sha256:{}", "c".repeat(64)),
+                metadata_path: session_metadata.to_string_lossy().into_owned(),
+                metadata_sha256: "d".repeat(64),
+            },
+            container_identity: zen_agent_core::DockerContainerIdentityProfileConfig {
+                uid: 65532,
+                gid: 65532,
+            },
+            inode_limits: zen_agent_core::DockerInodeLimitProfileConfig {
+                tmpfs: 4096,
+                scratch: 4096,
+                output: 1024,
+            },
+            snapshot_max_entries: 10_000,
+        }),
+        windows_native: None,
+        linux_native: None,
+        host_elevation: None,
+    });
+    config.approval = Some(serde_json::from_value(serde_json::json!({
+        "enabled": true,
+        "preset": "supervised",
+        "request_ttl_seconds": 600,
+        "default_decision_on_timeout": "deny",
+        "allowed_scopes": ["once", "session"],
+        "session_grant_ttl_seconds": 28800,
+        "exact_rule_grant_ttl_seconds": 86400,
+        "require_execution_audit": true,
+        "background_without_operator": "deny",
+        "risk_rules": {
+            "read": "allow",
+            "workspace_write": "approve",
+            "process_execute": "approve",
+            "network": "approve_once",
+            "install": "approve_once",
+            "destructive": "approve_once",
+            "credential_access": "deny",
+            "host_elevation": "approve_once"
+        }
+    }))?);
+
+    let store = Arc::new(
+        SqliteRuntimeStateStore::connect_v0200_fenced(
+            &layout.state_db_path,
+            zen_agent_domain::ApprovalTtlPolicy::new(600, 28800, 86400)?,
+        )
+        .await?,
+    );
+    let admin = TeamUser {
+        user_id: UserId(uuid::Uuid::new_v4()),
+        display_name: "NoFeishu Admin".into(),
+        org_role: OrgRole::Admin,
+        enabled: true,
+    };
+    store.create_user(&admin).await?;
+    let bootstrap = TeamAuthService::for_pairing_admin(store.clone(), store.clone());
+    let issued = bootstrap
+        .issue_pairing_code(admin.user_id, None, Some("web"), "Linux Browser", Some(600))
+        .await?;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(zen_agent_service::run_with_listener_config_shutdown(
+        listener,
+        config,
+        async {
+            let _ = stopped.await;
+        },
+    ));
+
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let ready: serde_json::Value = {
+        let mut last = None;
+        for _ in 0..40 {
+            match client
+                .get(format!("{public_origin}/health/ready"))
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status() == reqwest::StatusCode::OK => {
+                    last = Some(resp.json().await?);
+                    break;
+                }
+                _ => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+            }
+        }
+        last.expect("no-feishu team HTTP listener must become ready")
+    };
+    assert_eq!(ready["ready"], serde_json::json!(true));
+
+    for path in ["/", "/team"] {
+        let redirect = client.get(format!("{public_origin}{path}")).send().await?;
+        assert_eq!(redirect.status(), reqwest::StatusCode::FOUND, "{path}");
+        assert_eq!(
+            redirect
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok()),
+            Some("/team/")
+        );
+    }
+
+    let feishu = client
+        .post(format!("{public_origin}/auth/device/start"))
+        .json(&serde_json::json!({"device_kind":"web","label":"browser"}))
+        .send()
+        .await?;
+    assert_eq!(feishu.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+
+    let redeemed = client
+        .post(format!("{public_origin}/auth/pairing/redeem"))
+        .header("origin", &public_origin)
+        .header("x-zen-requested-with", "web")
+        .json(&serde_json::json!({
+            "pairing_code": issued.pairing_code,
+            "device_kind": "web",
+            "label": "Linux Browser"
+        }))
+        .send()
+        .await?;
+    assert_eq!(redeemed.status(), reqwest::StatusCode::OK);
+    let cookie_pair = redeemed
+        .headers()
+        .get("set-cookie")
+        .expect("session cookie")
+        .to_str()?
+        .split(';')
+        .next()
+        .expect("cookie kv")
+        .to_owned();
+
+    let me = client
+        .get(format!("{public_origin}/api/v1/me"))
+        .header("cookie", &cookie_pair)
+        .send()
+        .await?;
+    assert_eq!(me.status(), reqwest::StatusCode::OK);
+    let me_json: serde_json::Value = me.json().await?;
+    assert_eq!(me_json["display_name"], serde_json::json!("NoFeishu Admin"));
+
+    let workspaces = client
+        .get(format!("{public_origin}/api/v1/workspaces"))
+        .header("cookie", &cookie_pair)
+        .send()
+        .await?;
+    assert_eq!(workspaces.status(), reqwest::StatusCode::OK);
+
+    let revoked = client
+        .post(format!("{public_origin}/auth/token/revoke"))
+        .header("cookie", &cookie_pair)
+        .header("origin", &public_origin)
+        .header("x-zen-requested-with", "web")
+        .send()
+        .await?;
+    assert_eq!(revoked.status(), reqwest::StatusCode::NO_CONTENT);
+
+    let after = client
+        .get(format!("{public_origin}/api/v1/me"))
+        .header("cookie", &cookie_pair)
+        .send()
+        .await?;
+    assert_eq!(after.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    let _ = stop.send(());
+    task.await??;
+    Ok(())
+}

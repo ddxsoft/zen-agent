@@ -5,7 +5,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     ExperienceRecordId, ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope,
-    ProfileFactState,
+    ProfileFactState, UserId,
 };
 use zen_agent_ports::ProfileFactStorePort;
 
@@ -21,6 +21,7 @@ impl ProfileFactStorePort for SqliteRuntimeStateStore {
             r#"
             INSERT INTO profile_facts (
                 profile_fact_id,
+                owner_id,
                 profile_key,
                 workspace_id,
                 kind,
@@ -36,8 +37,8 @@ impl ProfileFactStorePort for SqliteRuntimeStateStore {
                 created_at,
                 updated_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
-            ON CONFLICT(profile_key) DO UPDATE SET
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+            ON CONFLICT(owner_id, profile_key) DO UPDATE SET
                 workspace_id = excluded.workspace_id,
                 kind = excluded.kind,
                 scope = excluded.scope,
@@ -53,6 +54,7 @@ impl ProfileFactStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(fact.profile_fact_id.0.to_string())
+        .bind(fact.owner_id.0.to_string())
         .bind(fact.profile_key.clone())
         .bind(fact.workspace_id.clone())
         .bind(fact.kind.as_str())
@@ -70,24 +72,26 @@ impl ProfileFactStorePort for SqliteRuntimeStateStore {
         .execute(&self.pool)
         .await?;
 
-        self.get_profile_fact_by_key(&fact.profile_key)
+        self.get_profile_fact_by_key(&fact.owner_id, &fact.profile_key)
             .await?
             .ok_or_else(|| anyhow!("profile fact missing after upsert"))
     }
 
     async fn get_profile_fact(
         &self,
+        owner_id: &UserId,
         profile_fact_id: &ProfileFactId,
     ) -> Result<Option<ProfileFact>> {
         let row = sqlx::query(
             r#"
-            SELECT profile_fact_id, profile_key, workspace_id, kind, scope, state, value,
+            SELECT profile_fact_id, owner_id, profile_key, workspace_id, kind, scope, state, value,
                    explanation, confidence, stable_evidence_count, source_experience_ids_json,
                    disabled_reason, reset_at, created_at, updated_at
             FROM profile_facts
-            WHERE profile_fact_id = ?1
+            WHERE owner_id = ?1 AND profile_fact_id = ?2
             "#,
         )
+        .bind(owner_id.0.to_string())
         .bind(profile_fact_id.0.to_string())
         .fetch_optional(&self.pool)
         .await?;
@@ -95,16 +99,21 @@ impl ProfileFactStorePort for SqliteRuntimeStateStore {
         row.map(map_profile_fact_row).transpose()
     }
 
-    async fn get_profile_fact_by_key(&self, profile_key: &str) -> Result<Option<ProfileFact>> {
+    async fn get_profile_fact_by_key(
+        &self,
+        owner_id: &UserId,
+        profile_key: &str,
+    ) -> Result<Option<ProfileFact>> {
         let row = sqlx::query(
             r#"
-            SELECT profile_fact_id, profile_key, workspace_id, kind, scope, state, value,
+            SELECT profile_fact_id, owner_id, profile_key, workspace_id, kind, scope, state, value,
                    explanation, confidence, stable_evidence_count, source_experience_ids_json,
                    disabled_reason, reset_at, created_at, updated_at
             FROM profile_facts
-            WHERE profile_key = ?1
+            WHERE owner_id = ?1 AND profile_key = ?2
             "#,
         )
+        .bind(owner_id.0.to_string())
         .bind(profile_key)
         .fetch_optional(&self.pool)
         .await?;
@@ -114,21 +123,23 @@ impl ProfileFactStorePort for SqliteRuntimeStateStore {
 
     async fn list_profile_facts(
         &self,
+        owner_id: &UserId,
         state: Option<ProfileFactState>,
         limit: usize,
     ) -> Result<Vec<ProfileFact>> {
         let rows = if let Some(state) = state {
             sqlx::query(
                 r#"
-                SELECT profile_fact_id, profile_key, workspace_id, kind, scope, state, value,
+                SELECT profile_fact_id, owner_id, profile_key, workspace_id, kind, scope, state, value,
                        explanation, confidence, stable_evidence_count, source_experience_ids_json,
                        disabled_reason, reset_at, created_at, updated_at
                 FROM profile_facts
-                WHERE state = ?1
+                WHERE owner_id = ?1 AND state = ?2
                 ORDER BY updated_at DESC, profile_fact_id DESC
-                LIMIT ?2
+                LIMIT ?3
                 "#,
             )
+            .bind(owner_id.0.to_string())
             .bind(state.as_str())
             .bind(limit as i64)
             .fetch_all(&self.pool)
@@ -136,14 +147,16 @@ impl ProfileFactStorePort for SqliteRuntimeStateStore {
         } else {
             sqlx::query(
                 r#"
-                SELECT profile_fact_id, profile_key, workspace_id, kind, scope, state, value,
+                SELECT profile_fact_id, owner_id, profile_key, workspace_id, kind, scope, state, value,
                        explanation, confidence, stable_evidence_count, source_experience_ids_json,
                        disabled_reason, reset_at, created_at, updated_at
                 FROM profile_facts
+                WHERE owner_id = ?1
                 ORDER BY updated_at DESC, profile_fact_id DESC
-                LIMIT ?1
+                LIMIT ?2
                 "#,
             )
+            .bind(owner_id.0.to_string())
             .bind(limit as i64)
             .fetch_all(&self.pool)
             .await?
@@ -154,20 +167,22 @@ impl ProfileFactStorePort for SqliteRuntimeStateStore {
 
     async fn list_active_profile_facts_for_context(
         &self,
+        owner_id: &UserId,
         workspace_id: &str,
         limit: usize,
     ) -> Result<Vec<ProfileFact>> {
         let rows = sqlx::query(
             r#"
-            SELECT profile_fact_id, profile_key, workspace_id, kind, scope, state, value,
+            SELECT profile_fact_id, owner_id, profile_key, workspace_id, kind, scope, state, value,
                    explanation, confidence, stable_evidence_count, source_experience_ids_json,
                    disabled_reason, reset_at, created_at, updated_at
             FROM profile_facts
             WHERE
-                state = 'ACTIVE'
+                owner_id = ?1
+                AND state = 'ACTIVE'
                 AND (
                     scope = 'USER'
-                    OR (scope = 'WORKSPACE' AND workspace_id = ?1)
+                    OR (scope = 'WORKSPACE' AND workspace_id = ?2)
                 )
             ORDER BY
                 CASE scope
@@ -177,9 +192,10 @@ impl ProfileFactStorePort for SqliteRuntimeStateStore {
                 END ASC,
                 updated_at DESC,
                 profile_fact_id DESC
-            LIMIT ?2
+            LIMIT ?3
             "#,
         )
+        .bind(owner_id.0.to_string())
         .bind(workspace_id)
         .bind(limit as i64)
         .fetch_all(&self.pool)
@@ -190,6 +206,7 @@ impl ProfileFactStorePort for SqliteRuntimeStateStore {
 
     async fn disable_profile_fact(
         &self,
+        owner_id: &UserId,
         profile_fact_id: &ProfileFactId,
         reason: String,
     ) -> Result<Option<ProfileFact>> {
@@ -198,31 +215,33 @@ impl ProfileFactStorePort for SqliteRuntimeStateStore {
             r#"
             UPDATE profile_facts
             SET state = 'DISABLED',
-                disabled_reason = ?2,
-                updated_at = ?3
-            WHERE profile_fact_id = ?1
+                disabled_reason = ?3,
+                updated_at = ?4
+            WHERE owner_id = ?1 AND profile_fact_id = ?2
             "#,
         )
+        .bind(owner_id.0.to_string())
         .bind(profile_fact_id.0.to_string())
         .bind(reason)
         .bind(format_timestamp(now)?)
         .execute(&self.pool)
         .await?;
 
-        self.get_profile_fact(profile_fact_id).await
+        self.get_profile_fact(owner_id, profile_fact_id).await
     }
 
-    async fn reset_profile_facts(&self) -> Result<u64> {
+    async fn reset_profile_facts(&self, owner_id: &UserId) -> Result<u64> {
         let now = OffsetDateTime::now_utc();
         let result = sqlx::query(
             r#"
             UPDATE profile_facts
             SET state = 'RESET',
-                reset_at = ?1,
-                updated_at = ?1
-            WHERE state <> 'RESET'
+                reset_at = ?2,
+                updated_at = ?2
+            WHERE owner_id = ?1 AND state <> 'RESET'
             "#,
         )
+        .bind(owner_id.0.to_string())
         .bind(format_timestamp(now)?)
         .execute(&self.pool)
         .await?;
@@ -234,6 +253,7 @@ impl ProfileFactStorePort for SqliteRuntimeStateStore {
 fn map_profile_fact_row(row: sqlx::sqlite::SqliteRow) -> Result<ProfileFact> {
     Ok(ProfileFact {
         profile_fact_id: ProfileFactId(Uuid::parse_str(row.get::<&str, _>("profile_fact_id"))?),
+        owner_id: UserId(Uuid::parse_str(row.get::<&str, _>("owner_id"))?),
         profile_key: row.get("profile_key"),
         workspace_id: row.get("workspace_id"),
         kind: parse_profile_fact_kind(row.get::<&str, _>("kind"))?,

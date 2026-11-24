@@ -15,6 +15,8 @@ enum Command {
     RepositoryCredential {
         #[arg(long)]
         database_url: String,
+        #[arg(long)]
+        profile_dir: Option<PathBuf>,
         #[command(subcommand)]
         command: zen_agent_service::repository::RepositoryCredentialCommand,
     },
@@ -60,6 +62,15 @@ enum Command {
         database_url: String,
         #[command(subcommand)]
         command: zen_agent_service::team_admin::TeamAdminCommand,
+    },
+    /// Zero-dependency HTTP liveness probe for container HEALTHCHECK.
+    Healthcheck {
+        #[arg(long, default_value = "127.0.0.1:8089")]
+        address: String,
+        #[arg(long, default_value = "/health/live")]
+        path: String,
+        #[arg(long)]
+        host: Option<String>,
     },
 }
 
@@ -191,12 +202,20 @@ fn main() -> Result<()> {
 
 #[tokio::main]
 async fn service_main() -> Result<()> {
-    tracing_subscriber::fmt().with_env_filter("info").init();
+    zen_agent_service::logging::init_tracing()?;
     match Cli::parse().command {
         Command::RepositoryCredential {
             database_url,
+            profile_dir,
             command,
-        } => zen_agent_service::repository::run_credential(&database_url, command).await,
+        } => {
+            zen_agent_service::repository::run_credential(
+                &database_url,
+                profile_dir.as_deref(),
+                command,
+            )
+            .await
+        }
         Command::CheckTeamOpenGate { database_url } => {
             let report = zen_agent_service::inspect_team_open_gate(&database_url).await?;
             println!(
@@ -252,5 +271,45 @@ async fn service_main() -> Result<()> {
             database_url,
             command,
         } => zen_agent_service::team_admin::run(&database_url, command).await,
+        Command::Healthcheck {
+            address,
+            path,
+            host,
+        } => run_healthcheck(&address, &path, host.as_deref()).await,
     }
+}
+
+async fn run_healthcheck(address: &str, path: &str, host: Option<&str>) -> Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let address = std::env::var("ZEN_AGENT_HEALTHCHECK_ADDRESS")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| address.to_owned());
+    let host_header = host
+        .map(str::to_owned)
+        .or_else(|| {
+            std::env::var("ZEN_AGENT_HEALTHCHECK_HOST")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+        })
+        .unwrap_or_else(|| address.clone());
+    let mut stream = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        tokio::net::TcpStream::connect(&address),
+    )
+    .await??;
+    let request =
+        format!("GET {path} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await?;
+    let mut buf = [0u8; 256];
+    let n =
+        tokio::time::timeout(std::time::Duration::from_secs(5), stream.read(&mut buf)).await??;
+    let head = std::str::from_utf8(&buf[..n]).unwrap_or("");
+    let status_line = head.lines().next().unwrap_or("");
+    anyhow::ensure!(
+        status_line.starts_with("HTTP/1.1 200") || status_line.starts_with("HTTP/1.0 200"),
+        "healthcheck failed: `{status_line}`"
+    );
+    Ok(())
 }

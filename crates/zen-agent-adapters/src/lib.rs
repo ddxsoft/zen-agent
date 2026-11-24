@@ -11,6 +11,8 @@ mod credential_pool;
 #[cfg(feature = "full")]
 mod dependency_preparation;
 #[cfg(feature = "full")]
+mod encrypted_secret_backend;
+#[cfg(feature = "full")]
 mod extensions;
 #[cfg(feature = "full")]
 mod filesystem_access;
@@ -86,8 +88,8 @@ pub struct InMemoryWorkspacePort;
 #[cfg(feature = "channels")]
 pub use channels::{
     BoundedFeishuHttpClient, EmailChannelAdapter, EnvFeishuOutboundSecretResolver,
-    FeishuCallbackSecretResolverPort, FeishuCallbackVerifier, FeishuChannelAdapter, FeishuApprovalCardTransport,
-    FeishuHttpFailure, FeishuHttpResponse, FeishuOutboundSecretResolverPort,
+    FeishuApprovalCardTransport, FeishuCallbackSecretResolverPort, FeishuCallbackVerifier,
+    FeishuChannelAdapter, FeishuHttpFailure, FeishuHttpResponse, FeishuOutboundSecretResolverPort,
     FeishuOutboundTransport, ScriptedFeishuHttpClient, StaticFeishuCallbackSecretResolver,
     StaticFeishuOutboundSecretResolver,
 };
@@ -97,6 +99,12 @@ pub use compatibility::StaticCompatibilityCatalog;
 pub use credential_pool::{CredentialDefinition, LocalCredentialPool};
 #[cfg(feature = "full")]
 pub use dependency_preparation::LocalDependencyPreparationInspector;
+#[cfg(feature = "full")]
+pub use encrypted_secret_backend::{
+    EncryptedFileSecretBackend, EncryptedFileSecretConfig, SecretBackendPreflightError,
+    DEFAULT_SYSTEM_KEK_PATH, DEFAULT_SYSTEM_SECRETS_PATH, ENV_SECRETS_FILE, ENV_SECRET_KEK_PATH,
+    SYSTEMD_KEK_CREDENTIAL_NAME,
+};
 #[cfg(feature = "full")]
 pub use extensions::{
     local_plugin_executable_tool_spec_from_manifest,
@@ -150,12 +158,12 @@ pub use mcp_oauth_credential_pool::{McpOAuthCredentialPool, McpOAuthCredentialSo
 pub use mcp_oauth_http::{
     McpOAuthDeviceCode, McpOAuthHttpClient, McpOAuthHttpDeviceAuthorizationStart,
 };
+#[cfg(feature = "full")]
+pub use mcp_oauth_token_store::McpOAuthProtectedTokenStore;
 #[cfg(feature = "protected-secrets")]
 pub use mcp_oauth_token_store::{
     InMemoryProtectedSecretBackend, KeyringProtectedSecretBackend, ProtectedSecretBackend,
 };
-#[cfg(feature = "full")]
-pub use mcp_oauth_token_store::McpOAuthProtectedTokenStore;
 #[cfg(feature = "full")]
 pub use mcp_pagination::CatalogPageBudget;
 #[cfg(feature = "full")]
@@ -199,13 +207,13 @@ pub use sandbox::docker::{
     parse_docker_version_identity, prepare_stopped_docker_container, reconcile_docker_artifact,
     reconcile_docker_startup, reject_hostile_docker_environment, terminate_attached_docker_session,
     terminate_prepared_docker_lease, verify_cli_authority, verify_cli_file_identity,
-    verify_docker_prepared_inspect,
-    verify_local_endpoint_identity, DockerActivationEnvironmentProvider, DockerArtifactState,
-    DockerAttachedProcess, DockerAttachedSession, DockerCanaryControl, DockerCanaryIdentity,
-    DockerCliTransport, DockerCommandOutput, DockerControlMount, DockerControlPlane,
-    DockerCreateRecoveryIdentity, DockerImageIdentity, DockerInvocation, DockerLifecycleControl,
-    DockerLocalBreaker, DockerOneShotProtocol, DockerOperation, DockerOutputCandidate,
-    DockerOutputLimits, DockerPrepareControl, DockerPreparedLease, DockerPreparedSpecInput,
+    verify_docker_prepared_inspect, verify_local_endpoint_identity,
+    DockerActivationEnvironmentProvider, DockerArtifactState, DockerAttachedProcess,
+    DockerAttachedSession, DockerCanaryControl, DockerCanaryIdentity, DockerCliTransport,
+    DockerCommandOutput, DockerControlMount, DockerControlPlane, DockerCreateRecoveryIdentity,
+    DockerImageIdentity, DockerInvocation, DockerLifecycleControl, DockerLocalBreaker,
+    DockerOneShotProtocol, DockerOperation, DockerOutputCandidate, DockerOutputLimits,
+    DockerPrepareControl, DockerPreparedLease, DockerPreparedSpecInput,
     DockerProcessSessionProtocol, DockerReconcileObservation, DockerRecoveryControl,
     DockerSandboxRuntime, DockerSealedSnapshot, DockerServiceRootPolicy, DockerSnapshotRequest,
     DockerSnapshotStore, DockerStartupReconcileResult, DockerSuccessfulOutputControl,
@@ -237,9 +245,9 @@ pub use tools::{
     NativeAndLegacyToolExecutor, NativeFsEditApplyContext, NativeFsEditInput,
     NativeFsPatchApplyContext, NativeFsPatchInput, NativeGitDiffInput, NativeGitLogInput,
     NativeGitShowInput, NativeGitStatusInput, NativeToolExecutor, ParsedNativeFsPatch,
-    PathSafetyClassification, ReadonlyGitPrivateDirectory, ReadonlyGitQueryRecord, ShellCommandClassification,
-    StaticNativeToolRegistry, StaticToolRegistry, StubToolExecutor, ToolRegistrySource,
-    READONLY_GIT_EXECUTION_VIEW_BYTES,
+    PathSafetyClassification, ReadonlyGitPrivateDirectory, ReadonlyGitQueryRecord,
+    ShellCommandClassification, StaticNativeToolRegistry, StaticToolRegistry, StubToolExecutor,
+    ToolRegistrySource, READONLY_GIT_EXECUTION_VIEW_BYTES,
 };
 
 #[cfg(feature = "full")]

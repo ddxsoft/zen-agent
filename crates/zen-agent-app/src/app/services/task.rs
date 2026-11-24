@@ -712,6 +712,18 @@ impl LearningTaskReader for TaskService {
     async fn get_learning_task(&self, task_id: &TaskId) -> Result<Option<TaskRecord>> {
         self.deps.tasks.get_task(task_id).await
     }
+
+    async fn get_learning_session_owner(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+    ) -> Result<Option<zen_agent_domain::UserId>> {
+        Ok(self
+            .deps
+            .sessions
+            .get_session(session_id)
+            .await?
+            .map(|session| session.owner_id))
+    }
 }
 
 #[async_trait]

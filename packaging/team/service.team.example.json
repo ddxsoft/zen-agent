@@ -5,18 +5,8 @@
   "auth": {
     "mode": "team_enforced",
     "channel_bridge_secret_ref": "env:ZEN_AGENT_CHANNEL_BRIDGE_SECRET",
-    "listen_address": "127.0.0.1:8089"
-  },
-  "feishu": {
-    "app_id": "cli_replace_with_feishu_app_id",
-    "tenant_key": "tenant_replace_with_feishu_tenant_key",
-    "app_secret_ref": "env:ZEN_AGENT_FEISHU_APP_SECRET",
-    "verification_token_ref": "env:ZEN_AGENT_FEISHU_VERIFICATION_TOKEN",
-    "callback_public_url": "https://zen.internal.example/webhook/feishu",
-    "webhook_listen_addr": "127.0.0.1:8088",
-    "login": {
-      "redirect_uri": "https://zen.internal.example/auth/feishu/callback"
-    }
+    "listen_address": "127.0.0.1:8089",
+    "public_origin": "https://zen.internal.example"
   },
   "sandbox": {
     "enabled": true,
@@ -57,11 +47,10 @@
         "cli_trust_root": "/usr/bin",
         "allowed_cli_owners": ["root"],
         "allowed_cli_write_principals": ["root"],
-        "allowed_cli_versions": ["27.3.1"],
+        "allowed_cli_versions": ["REPLACE_WITH_LOCAL_DOCKER_CLI_VERSION"],
         "cli_sha256": null,
         "endpoint": "unix:///run/docker.sock",
         "allowed_endpoint_owners": ["root"],
-        "windows_pipe_servers": [],
         "control_timeout_seconds": 15
       },
       "image_identity": {

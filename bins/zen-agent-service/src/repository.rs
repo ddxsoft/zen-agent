@@ -31,13 +31,14 @@ pub enum RepositoryCredentialCommand {
 }
 pub async fn run_credential(
     database_url: &str,
+    profile_dir: Option<&std::path::Path>,
     command: RepositoryCredentialCommand,
 ) -> Result<()> {
     let store = Arc::new(zen_agent_adapters::SqliteRuntimeStateStore::connect(database_url).await?);
     let service = zen_agent_app::repository::RepositoryService::new(
         store,
         Arc::new(zen_agent_adapters::RepositorySecrets::new(
-            zen_agent_adapters::KeyringProtectedSecretBackend,
+            crate::secret_backend::build_for_database_url(database_url, profile_dir)?,
         )),
         vec![],
     )?;
@@ -130,12 +131,18 @@ async fn read(
 ) -> Response {
     response(
         async {
-            let binding = service(&ingress)?.get_repository(&actor, &WorkspaceId(id)).await?;
+            let binding = service(&ingress)?
+                .get_repository(&actor, &WorkspaceId(id))
+                .await?;
             // Web/CLI GET needs status only; never expose credential identifiers.
-            Ok(binding.map(|b| serde_json::json!({
-                "remote_url": b.remote_url, "default_ref": b.default_ref,
-                "binding_version": b.binding_version, "publish_enabled": b.publish_enabled,
-            })).unwrap_or(serde_json::Value::Null))
+            Ok(binding
+                .map(|b| {
+                    serde_json::json!({
+                        "remote_url": b.remote_url, "default_ref": b.default_ref,
+                        "binding_version": b.binding_version, "publish_enabled": b.publish_enabled,
+                    })
+                })
+                .unwrap_or(serde_json::Value::Null))
         }
         .await,
     )

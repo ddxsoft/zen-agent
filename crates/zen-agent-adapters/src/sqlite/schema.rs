@@ -339,7 +339,8 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE TABLE IF NOT EXISTS profile_facts (
             profile_fact_id TEXT PRIMARY KEY,
-            profile_key TEXT NOT NULL UNIQUE,
+            owner_id TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
+            profile_key TEXT NOT NULL,
             workspace_id TEXT,
             kind TEXT NOT NULL,
             scope TEXT NOT NULL,
@@ -353,6 +354,7 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             reset_at TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
+            UNIQUE (owner_id, profile_key),
             CHECK (kind IN ('PREFERENCE', 'RISK', 'WORKSPACE')),
             CHECK (scope IN ('USER', 'WORKSPACE')),
             CHECK (state IN ('CANDIDATE', 'ACTIVE', 'DISABLED', 'RESET')),
@@ -367,6 +369,7 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     )
     .execute(pool)
     .await?;
+    ensure_profile_facts_owner_isolation(pool).await?;
 
     sqlx::query(
         r#"
@@ -2146,7 +2149,13 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     // upgrade. The store is not exposed until all fields/indexes are installed.
     ensure_column(pool, "maintenance_jobs", "claimed_by", "TEXT").await?;
     ensure_column(pool, "maintenance_jobs", "lease_expires_at", "TEXT").await?;
-    ensure_column(pool, "maintenance_jobs", "fencing_token", "INTEGER NOT NULL DEFAULT 0").await?;
+    ensure_column(
+        pool,
+        "maintenance_jobs",
+        "fencing_token",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
     sqlx::query("CREATE INDEX IF NOT EXISTS idx_maintenance_jobs_due ON maintenance_jobs(lifecycle_state, due_at, maintenance_job_id)").execute(pool).await?;
     sqlx::query("CREATE INDEX IF NOT EXISTS idx_maintenance_jobs_type_state ON maintenance_jobs(job_type, lifecycle_state)").execute(pool).await?;
 
@@ -3931,6 +3940,15 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE INDEX IF NOT EXISTS idx_profile_facts_owner_state_scope_updated
+        ON profile_facts(owner_id, state, scope, updated_at DESC, profile_fact_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE INDEX IF NOT EXISTS idx_skill_candidates_state_updated
         ON skill_candidates(state, updated_at DESC, skill_candidate_id DESC);
         "#,
@@ -4283,6 +4301,95 @@ pub(super) async fn ensure_column(
     Ok(())
 }
 
+async fn ensure_profile_facts_owner_isolation(pool: &SqlitePool) -> Result<()> {
+    use sqlx::Row;
+
+    let columns = sqlx::query("PRAGMA table_info(profile_facts)")
+        .fetch_all(pool)
+        .await?;
+    let has_owner_id = columns
+        .iter()
+        .any(|row| row.get::<&str, _>("name") == "owner_id");
+    let table_sql = sqlx::query_scalar::<_, String>(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'profile_facts'",
+    )
+    .fetch_optional(pool)
+    .await?
+    .unwrap_or_default();
+    let has_composite_unique = table_sql.contains("UNIQUE (owner_id, profile_key)")
+        || table_sql.contains("UNIQUE(owner_id, profile_key)");
+    if has_owner_id && has_composite_unique {
+        return Ok(());
+    }
+
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query("DROP TABLE IF EXISTS profile_facts_owner_migrated")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        r#"
+        CREATE TABLE profile_facts_owner_migrated (
+            profile_fact_id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
+            profile_key TEXT NOT NULL,
+            workspace_id TEXT,
+            kind TEXT NOT NULL,
+            scope TEXT NOT NULL,
+            state TEXT NOT NULL,
+            value TEXT NOT NULL,
+            explanation TEXT NOT NULL,
+            confidence INTEGER NOT NULL,
+            stable_evidence_count INTEGER NOT NULL,
+            source_experience_ids_json TEXT NOT NULL,
+            disabled_reason TEXT,
+            reset_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (owner_id, profile_key),
+            CHECK (kind IN ('PREFERENCE', 'RISK', 'WORKSPACE')),
+            CHECK (scope IN ('USER', 'WORKSPACE')),
+            CHECK (state IN ('CANDIDATE', 'ACTIVE', 'DISABLED', 'RESET')),
+            CHECK (confidence >= 0 AND confidence <= 100),
+            CHECK (stable_evidence_count >= 1),
+            CHECK (
+                (scope = 'USER' AND workspace_id IS NULL) OR
+                (scope = 'WORKSPACE' AND workspace_id IS NOT NULL)
+            )
+        );
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?;
+    let owner_expr = if has_owner_id {
+        "COALESCE(NULLIF(owner_id, ''), '00000000-0000-0000-0000-000000000000')"
+    } else {
+        "'00000000-0000-0000-0000-000000000000'"
+    };
+    sqlx::query(&format!(
+        r#"
+        INSERT INTO profile_facts_owner_migrated (
+            profile_fact_id, owner_id, profile_key, workspace_id, kind, scope, state, value,
+            explanation, confidence, stable_evidence_count, source_experience_ids_json,
+            disabled_reason, reset_at, created_at, updated_at
+        )
+        SELECT
+            profile_fact_id, {owner_expr}, profile_key, workspace_id, kind, scope, state, value,
+            explanation, confidence, stable_evidence_count, source_experience_ids_json,
+            disabled_reason, reset_at, created_at, updated_at
+        FROM profile_facts
+        "#
+    ))
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DROP TABLE profile_facts")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("ALTER TABLE profile_facts_owner_migrated RENAME TO profile_facts")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
 
 async fn normalize_scheduler_lease_timestamps(pool: &SqlitePool) -> Result<()> {
     use super::session_store::{format_lease_timestamp, parse_timestamp};

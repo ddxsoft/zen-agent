@@ -305,7 +305,10 @@ impl StewardshipService {
         if self
             .deps
             .profiles
-            .get_profile_fact(&profile_fact_id)
+            .get_profile_fact(
+                &zen_agent_domain::UserId::local_single_user(),
+                &profile_fact_id,
+            )
             .await?
             .is_none()
         {

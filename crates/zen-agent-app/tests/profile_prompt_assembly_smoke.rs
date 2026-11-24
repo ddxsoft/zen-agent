@@ -332,6 +332,120 @@ async fn visible_tool_resolution_does_not_remove_profile_context() -> Result<()>
     Ok(())
 }
 
+#[tokio::test]
+async fn cross_user_profile_facts_and_legacy_rows_never_leak_into_other_members_prompt(
+) -> Result<()> {
+    use time::OffsetDateTime;
+    use uuid::Uuid;
+    use zen_agent_adapters::SqliteRuntimeStateStore;
+    use zen_agent_domain::{
+        ExperienceRecordId, ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope,
+        ProfileFactState, SessionId, SessionLifecycleState, SessionRecord, UserId,
+    };
+    use zen_agent_ports::{ProfileFactStorePort, SessionStorePort, TeamIdentityStorePort};
+
+    let temp = tempfile::tempdir()?;
+    let db_url = format!(
+        "sqlite://{}?mode=rwc",
+        temp.path().join("cross-user-profile.sqlite3").display()
+    );
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_memory_aware()
+        .await?;
+
+    let member_a = UserId(Uuid::new_v4());
+    let member_b = UserId(Uuid::new_v4());
+    let now = OffsetDateTime::now_utc();
+    for (owner, value) in [
+        (UserId::local_single_user(), "LEGACY_LOCAL_FACT_DO_NOT_LEAK"),
+        (member_a, "SECRET_PREF_USER_A_DO_NOT_LEAK"),
+        (member_b, "OWN_PREF_USER_B_EXPECTED"),
+    ] {
+        store
+            .upsert_profile_fact(ProfileFact {
+                profile_fact_id: ProfileFactId(Uuid::new_v4()),
+                owner_id: owner,
+                profile_key: "preference.output.concise_plans".to_owned(),
+                workspace_id: None,
+                kind: ProfileFactKind::Preference,
+                scope: ProfileFactScope::User,
+                state: ProfileFactState::Active,
+                value: value.to_owned(),
+                explanation: "seed".to_owned(),
+                confidence: 90,
+                stable_evidence_count: 2,
+                source_experience_ids: vec![ExperienceRecordId(Uuid::new_v4())],
+                disabled_reason: None,
+                reset_at: None,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+    }
+
+    let session_b = SessionId(Uuid::new_v4());
+    store
+        .create_session(SessionRecord {
+            owner_id: member_b,
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
+            session_id: session_b.clone(),
+            workspace_id: "default".to_owned(),
+            authorization_root: temp.path().to_path_buf(),
+            working_directory: temp.path().to_path_buf(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+
+    let member_b_user = zen_agent_domain::TeamUser {
+        user_id: member_b,
+        display_name: "Member B".to_owned(),
+        org_role: zen_agent_domain::OrgRole::Member,
+        enabled: true,
+    };
+    store.create_user(&member_b_user).await?;
+    let ingress = zen_agent_app::TrustedIngressContext::remote_http().with_actor(
+        zen_agent_domain::ActorContext::from_verified(
+            &member_b_user,
+            zen_agent_domain::ExecutionOrigin::RemoteHttp,
+        ),
+    )?;
+    service
+        .session()
+        .submit_prompt_from_ingress(
+            zen_agent_app::SubmitPromptInput {
+                session_id: session_b.0.to_string(),
+                prompt_text: "check member b profile isolation".to_owned(),
+                turn_id: None,
+                skill_names: Vec::new(),
+            },
+            ingress,
+        )
+        .await?;
+
+    let system = captured_system_for_prompt(&service, "check member b profile isolation");
+    assert!(
+        system.contains("OWN_PREF_USER_B_EXPECTED"),
+        "member B must see own active profile fact:\n{system}"
+    );
+    assert!(
+        !system.contains("SECRET_PREF_USER_A_DO_NOT_LEAK"),
+        "member A profile fact leaked into member B prompt:\n{system}"
+    );
+    assert!(
+        !system.contains("LEGACY_LOCAL_FACT_DO_NOT_LEAK"),
+        "legacy local_single_user profile fact leaked into member B prompt:\n{system}"
+    );
+    Ok(())
+}
+
 fn captured_system_for_prompt(
     service: &zen_agent_app::MemoryAwareZenAgentApp,
     prompt: &str,

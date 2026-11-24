@@ -716,7 +716,9 @@ impl ControlPlaneGrpc {
         let mcp_authorization_store = Arc::new(provider_profiles.clone());
         let mcp_oauth_device_store = Arc::new(provider_profiles.clone());
         let mcp_oauth_pkce_store = Arc::new(provider_profiles.clone());
-        let mcp_oauth_token_store = Arc::new(McpOAuthProtectedTokenStore::production());
+        let mcp_oauth_token_store = Arc::new(McpOAuthProtectedTokenStore::new(
+            crate::secret_backend::build_for_profile_dir(&config.profile_dir)?,
+        ));
         let mcp_oauth_workflow = Arc::new(McpOAuthHttpClient::new(5, 10, 65536)?);
         let credential_pool = Arc::new(McpOAuthCredentialPool::new(
             Arc::new(credential_pool_from_config(config, &mcp_report.configs)?),
@@ -1356,10 +1358,11 @@ where
     let history_for_shutdown = grpc.history_evidence.clone();
     let feedback_for_shutdown = grpc.knowledge_feedback.clone();
     let stopping = tokio_util::sync::CancellationToken::new();
-    let mut http_task = if grpc.team_ingress.team_enforced()
-        && config.feishu.as_ref().is_some_and(|f| f.login.is_some())
-    {
-        let auth = config.auth.as_ref().expect("team authentication config");
+    let mut http_task = if grpc.team_ingress.team_enforced() {
+        let auth = config
+            .auth
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("team.auth.not_configured"))?;
         let http_listener = TcpListener::bind(&auth.listen_address).await?;
         let router = crate::team_auth::router(grpc.team_ingress.clone());
         let stop = stopping.clone();

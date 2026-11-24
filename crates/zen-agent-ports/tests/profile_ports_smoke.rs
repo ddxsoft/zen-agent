@@ -1,6 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{ProfileFact, ProfileFactId, ProfileFactState};
+use zen_agent_domain::{ProfileFact, ProfileFactId, ProfileFactState, UserId};
 use zen_agent_ports::ProfileFactStorePort;
 
 struct InMemoryProfileStore;
@@ -13,17 +13,23 @@ impl ProfileFactStorePort for InMemoryProfileStore {
 
     async fn get_profile_fact(
         &self,
+        _owner_id: &UserId,
         _profile_fact_id: &ProfileFactId,
     ) -> Result<Option<ProfileFact>> {
         Ok(None)
     }
 
-    async fn get_profile_fact_by_key(&self, _profile_key: &str) -> Result<Option<ProfileFact>> {
+    async fn get_profile_fact_by_key(
+        &self,
+        _owner_id: &UserId,
+        _profile_key: &str,
+    ) -> Result<Option<ProfileFact>> {
         Ok(None)
     }
 
     async fn list_profile_facts(
         &self,
+        _owner_id: &UserId,
         _state: Option<ProfileFactState>,
         _limit: usize,
     ) -> Result<Vec<ProfileFact>> {
@@ -32,6 +38,7 @@ impl ProfileFactStorePort for InMemoryProfileStore {
 
     async fn list_active_profile_facts_for_context(
         &self,
+        _owner_id: &UserId,
         _workspace_id: &str,
         _limit: usize,
     ) -> Result<Vec<ProfileFact>> {
@@ -40,13 +47,14 @@ impl ProfileFactStorePort for InMemoryProfileStore {
 
     async fn disable_profile_fact(
         &self,
+        _owner_id: &UserId,
         _profile_fact_id: &ProfileFactId,
         _reason: String,
     ) -> Result<Option<ProfileFact>> {
         Ok(None)
     }
 
-    async fn reset_profile_facts(&self) -> Result<u64> {
+    async fn reset_profile_facts(&self, _owner_id: &UserId) -> Result<u64> {
         Ok(0)
     }
 }
@@ -54,11 +62,12 @@ impl ProfileFactStorePort for InMemoryProfileStore {
 #[tokio::test]
 async fn profile_store_port_exposes_operator_and_prompt_queries() -> Result<()> {
     let store = InMemoryProfileStore;
-    assert!(store.list_profile_facts(None, 16).await?.is_empty());
+    let owner = UserId::local_single_user();
+    assert!(store.list_profile_facts(&owner, None, 16).await?.is_empty());
     assert!(store
-        .list_active_profile_facts_for_context("default", 16)
+        .list_active_profile_facts_for_context(&owner, "default", 16)
         .await?
         .is_empty());
-    assert_eq!(store.reset_profile_facts().await?, 0);
+    assert_eq!(store.reset_profile_facts(&owner).await?, 0);
     Ok(())
 }

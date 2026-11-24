@@ -220,3 +220,186 @@ test('a prompt completing after navigation does not refresh the detached view', 
   h.resolvePrompt(); await pending;
   assert.equal(h.calls.length, before);
 });
+
+function createFullAppHarness({ initialAuthed = false } = {}) {
+  const byId = new Map();
+  class DomNode {
+    constructor(tag, id = '') {
+      this.tag = tag;
+      this.id = id;
+      this.textContent = '';
+      this.value = '';
+      this.hidden = false;
+      this.disabled = false;
+      this.readOnly = false;
+      this.required = false;
+      this.className = '';
+      this.children = [];
+      this.parent = null;
+      this.listeners = new Map();
+      this.attributes = new Map();
+      this.classes = new Set();
+      this.classList = {
+        toggle: (name, flag) => (flag ? this.classes.add(name) : this.classes.delete(name)),
+        contains: name => this.classes.has(name),
+      };
+    }
+    get isConnected() { return this.root || !!this.parent?.isConnected; }
+    append(...items) {
+      for (const item of items) {
+        if (item instanceof DomNode) {
+          item.remove();
+          item.parent = this;
+        }
+        this.children.push(item);
+      }
+    }
+    remove() {
+      if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this);
+      this.parent = null;
+    }
+    replaceChildren(...items) {
+      for (const c of this.children) if (c instanceof DomNode) c.parent = null;
+      this.children = [];
+      this.append(...items);
+    }
+    addEventListener(name, fn) {
+      const list = this.listeners.get(name) || [];
+      list.push(fn);
+      this.listeners.set(name, list);
+    }
+    setAttribute(k, v) { this.attributes.set(k, String(v)); }
+    removeAttribute(k) { this.attributes.delete(k); }
+    async dispatch(name, event = { preventDefault() {} }) {
+      for (const fn of this.listeners.get(name) || []) await fn(event);
+    }
+    findAll(pred, out = []) {
+      if (pred(this)) out.push(this);
+      for (const c of this.children) if (c instanceof DomNode) c.findAll(pred, out);
+      return out;
+    }
+  }
+
+  for (const id of [
+    'navigation', 'identity', 'logout', 'title', 'notice', 'login',
+    'pairing-form', 'pairing-code', 'pairing-label', 'redeem-login',
+    'start-login', 'device', 'user-code', 'verification', 'content',
+  ]) {
+    const node = new DomNode('div', id);
+    node.root = true;
+    byId.set(id, node);
+  }
+  byId.get('pairing-label').value = '团队工作台';
+
+  let authed = initialAuthed;
+  const requests = [];
+  const fetchImpl = async (url, init = {}) => {
+    const pathname = new URL(url).pathname;
+    const method = (init.method || 'GET').toUpperCase();
+    const headers = init.headers instanceof Headers ? Object.fromEntries(init.headers.entries()) : {};
+    requests.push({ method, pathname, headers, credentials: init.credentials, body: init.body });
+    const jsonResp = (status, payload) => ({
+      ok: status >= 200 && status < 300,
+      status,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => payload,
+    });
+    if (pathname === '/auth/pairing/redeem' && method === 'POST') {
+      assert.equal(headers['x-zen-requested-with'], 'web');
+      assert.equal(init.credentials, 'same-origin');
+      const body = JSON.parse(init.body);
+      if (body.pairing_code !== 'zen_pair_valid') return jsonResp(400, { error: 'invalid_pairing_code' });
+      authed = true;
+      return jsonResp(200, { user_id: 'u-1', expires_in: 2592000, auth_mode: 'cookie' });
+    }
+    if (pathname === '/auth/token/revoke' && method === 'POST') {
+      assert.equal(headers['x-zen-requested-with'], 'web');
+      authed = false;
+      return jsonResp(200, { revoked: true });
+    }
+    if (pathname === '/auth/device/start' && method === 'POST') {
+      return jsonResp(503, { error: 'login_not_configured' });
+    }
+    if (!authed) return jsonResp(401, { error: 'invalid_token' });
+    if (pathname === '/api/v1/me') {
+      return jsonResp(200, { user_id: 'u-1', display_name: 'Admin Alice', org_role: 'admin' });
+    }
+    if (pathname.startsWith('/api/v1/workspaces') && pathname.endsWith('/files')) return jsonResp(200, []);
+    if (pathname.startsWith('/api/v1/workspaces')) {
+      return jsonResp(200, { items: [{ workspace_id: 'ws-1', name: 'Default WS', is_default: true }], next_cursor: null });
+    }
+    if (pathname.startsWith('/api/v1/team/projects')) return jsonResp(200, { items: [], next_cursor: null });
+    if (pathname.startsWith('/api/v1/approvals/pending')) return jsonResp(200, { items: [] });
+    if (pathname.startsWith('/api/v1/sessions')) return jsonResp(200, { items: [], next_cursor: null });
+    throw new Error(`unexpected full-app request: ${method} ${pathname}`);
+  };
+
+  const sandbox = {
+    document: {
+      getElementById: id => byId.get(id),
+      createElement: tag => new DomNode(tag),
+      body: new DomNode('body'),
+    },
+    location: { origin: 'http://127.0.0.1:8089' },
+    fetch: fetchImpl,
+    Headers,
+    URL,
+    URLSearchParams,
+    AbortController,
+    Blob,
+    Node: DomNode,
+    crypto: webcrypto,
+    navigator: { clipboard: { writeText: async () => {} } },
+    confirm: () => true,
+    setTimeout,
+    clearTimeout,
+  };
+  Function(...Object.keys(sandbox), source)(...Object.values(sandbox));
+  const settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
+  return { byId, requests, settle, getAuthed: () => authed };
+}
+
+test('full app.js boots unauthenticated, redeems pairing code, enters workspace, switches tabs, refreshes, and logs out', async () => {
+  const h = createFullAppHarness({ initialAuthed: false });
+  await h.settle();
+  assert.equal(h.byId.get('login').hidden, false, 'initial unauthenticated boot must show login panel');
+  assert.equal(h.byId.get('content').hidden, true);
+
+  // Trigger optional Feishu button when server has no Feishu configured -> friendly 503 message
+  await h.byId.get('start-login').dispatch('click');
+  await h.settle();
+  assert.match(h.byId.get('notice').textContent, /未启用飞书登录/);
+
+  // Redeem pairing code -> enters workspace without ReferenceError on removed `token`
+  h.byId.get('pairing-code').value = 'zen_pair_valid';
+  await h.byId.get('pairing-form').dispatch('submit');
+  await h.settle();
+  assert.equal(h.getAuthed(), true);
+  assert.equal(h.byId.get('login').hidden, true, 'login panel must hide after pairing redeem');
+  assert.equal(h.byId.get('content').hidden, false, 'workspace content must become visible');
+  assert.equal(h.byId.get('identity').textContent, 'Admin Alice');
+  assert.equal(h.byId.get('title').textContent, '工作文件');
+  assert.equal(h.byId.get('notice').textContent, '', 'entering workspace must not emit any runtime error');
+
+  // Switch tab to approvals
+  const approvalsBtn = h.byId.get('navigation').findAll(n => n.tag === 'button' && n.textContent === '待办审批')[0];
+  assert(approvalsBtn, 'approvals navigation button must render');
+  await approvalsBtn.dispatch('click');
+  await h.settle();
+  assert.equal(h.byId.get('title').textContent, '待办审批');
+
+  // Simulate page reload while HttpOnly cookie persists -> stays logged in
+  const reloaded = createFullAppHarness({ initialAuthed: true });
+  await reloaded.settle();
+  assert.equal(reloaded.byId.get('login').hidden, true, 'reload with valid cookie must stay logged in');
+  assert.equal(reloaded.byId.get('content').hidden, false);
+  assert.equal(reloaded.byId.get('title').textContent, '工作文件');
+
+  // Logout revokes token and returns to login panel
+  await reloaded.byId.get('logout').dispatch('click');
+  await reloaded.settle();
+  assert.equal(reloaded.getAuthed(), false);
+  assert.equal(reloaded.byId.get('login').hidden, false);
+  assert.equal(reloaded.byId.get('content').hidden, true);
+  assert.equal(reloaded.byId.get('notice').textContent, '已退出登录');
+});

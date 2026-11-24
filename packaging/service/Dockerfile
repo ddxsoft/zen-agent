@@ -6,7 +6,7 @@ FROM ${RUST_IMAGE} AS build-base
 RUN apt-get update && apt-get install -y --no-install-recommends python3 pkg-config && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
-ENV CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=1 CARGO_NET_GIT_FETCH_WITH_CLI=true
+ENV CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 CARGO_NET_GIT_FETCH_WITH_CLI=true
 FROM build-base AS deps-online
 FROM build-base AS deps-vendored
 COPY --from=cargo-vendor / /opt/cargo-vendor/
@@ -30,10 +30,13 @@ RUN --mount=type=secret,id=taiyi_git_config \
     chmod 0755 /out/zen-mcp-contract-probe && strip /out/zen-mcp-contract-probe
 FROM ${RUNTIME_IMAGE} AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libgcc-s1 && rm -rf /var/lib/apt/lists/* && \
-    groupadd -g 10001 zen && useradd -u 10001 -g 10001 -M -d /data/zen zen && mkdir -p /data/zen
+    groupadd -g 10001 zen && useradd -u 10001 -g 10001 -M -d /data/zen zen && \
+    mkdir -p /data/zen && chown 10001:10001 /data/zen
 COPY --from=builder /out/zen-agent-service /usr/local/bin/zen-agent-service
 USER 10001:10001
 WORKDIR /data/zen
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD ["/usr/local/bin/zen-agent-service", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/zen-agent-service"]
 FROM runtime AS interop
 COPY --from=probe-builder /out/zen-mcp-contract-probe /usr/local/libexec/zen-mcp-contract-probe

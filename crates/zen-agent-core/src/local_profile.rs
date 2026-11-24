@@ -498,6 +498,7 @@ pub struct DockerControlProfileConfig {
     pub endpoint: String,
     #[serde(deserialize_with = "deserialize_unique_string_set")]
     pub allowed_endpoint_owners: BTreeSet<String>,
+    #[serde(default)]
     pub windows_pipe_servers: Vec<DockerPipeServerProfileConfig>,
     pub control_timeout_seconds: u64,
 }

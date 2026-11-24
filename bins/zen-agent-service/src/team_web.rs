@@ -1,7 +1,7 @@
-//! Embedded same-origin workbench; only these exact GET assets are public.
+//! Embedded same-origin workbench; only these exact GET assets and entry redirects are public.
 use crate::team_auth::TeamIngress;
 use axum::{
-    http::{header, Method},
+    http::{header, Method, StatusCode},
     routing::get,
     Router,
 };
@@ -10,8 +10,18 @@ pub(crate) fn is_public_asset(method: &Method, path: &str) -> bool {
     method == Method::GET && matches!(path, "/team/" | "/team/app.js" | "/team/style.css")
 }
 
+pub(crate) fn is_public_redirect(method: &Method, path: &str) -> bool {
+    method == Method::GET && matches!(path, "/" | "/team")
+}
+
+async fn redirect_to_team() -> (StatusCode, [(header::HeaderName, &'static str); 1]) {
+    (StatusCode::FOUND, [(header::LOCATION, "/team/")])
+}
+
 pub(crate) fn router() -> Router<TeamIngress> {
     Router::new()
+        .route("/", get(redirect_to_team))
+        .route("/team", get(redirect_to_team))
         .route(
             "/team/",
             get(|| async {

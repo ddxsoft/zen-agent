@@ -107,18 +107,9 @@ impl TeamIngress {
         public_origin: &str,
         bridge_ref: Option<String>,
     ) -> Result<Self> {
-        let url = url::Url::parse(public_origin)?;
-        ensure!(
-            url.scheme() == "https"
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.host_str().is_some()
-                && url.query().is_none()
-                && url.fragment().is_none()
-                && url.path() == "/",
-            "team.auth.invalid_origin"
-        );
-        let origin = url.origin().ascii_serialization();
+        let origin = zen_agent_core::validate_public_origin(public_origin)
+            .map_err(|_| anyhow::anyhow!("team.auth.invalid_origin"))?;
+        let url = url::Url::parse(&origin)?;
         let authority = url[url::Position::BeforeHost..url::Position::AfterPort].to_owned();
         Ok(Self {
             governance_app: None,
@@ -165,7 +156,7 @@ impl TeamIngress {
         let repositories = Arc::new(zen_agent_app::repository::RepositoryService::new(
             runtime.clone(),
             Arc::new(zen_agent_adapters::RepositorySecrets::new(
-                zen_agent_adapters::KeyringProtectedSecretBackend,
+                crate::secret_backend::build_for_profile_dir(&root)?,
             )),
             crate::repository::origins_from_env()?,
         )?);
@@ -323,7 +314,7 @@ impl TeamIngress {
                 zen_agent_app::repository::RepositoryService::new(
                     store.clone(),
                     Arc::new(zen_agent_adapters::RepositorySecrets::new(
-                        zen_agent_adapters::KeyringProtectedSecretBackend,
+                        crate::secret_backend::build_for_profile_dir(&config.profile_dir)?,
                     )),
                     origins,
                 )?
@@ -699,6 +690,8 @@ async fn http_authorize(
     next: Next,
 ) -> Response {
     let is_team_web = crate::team_web::is_public_asset(request.method(), request.uri().path());
+    let is_team_web_redirect =
+        crate::team_web::is_public_redirect(request.method(), request.uri().path());
     let mut response = if zen_agent_http::validate_request_headers(
         request.headers(),
         request.uri(),
@@ -735,7 +728,7 @@ async fn http_authorize(
                 != Some(&ingress.origin)
         {
             failure(StatusCode::FORBIDDEN, "request_not_permitted")
-        } else if public || is_team_web {
+        } else if public || is_team_web || is_team_web_redirect {
             next.run(request).await
         } else {
             let credential = bearer(request.headers())

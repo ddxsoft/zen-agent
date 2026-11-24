@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# zen-agent v0.23.1 单机团队模式目录与配置初始化脚本（Linux）
+# zen-agent v0.25.0 单机团队模式目录与配置初始化脚本（Linux，默认无飞书配对码模式）
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -11,12 +11,18 @@ WORKSPACE_ROOT="${WORKSPACE_ROOT:-/var/lib/zen-agent/workspaces}"
 TEAM_HTTP_PORT="${TEAM_HTTP_PORT:-8089}"
 TEAM_GRPC_PORT="${TEAM_GRPC_PORT:-50051}"
 FEISHU_WEBHOOK_PORT="${FEISHU_WEBHOOK_PORT:-8088}"
+ENABLE_FEISHU="${ENABLE_FEISHU:-0}"
+DOCKER_CLI_VERSION="${DOCKER_CLI_VERSION:-}"
 GENERATE_SELF_SIGNED="${GENERATE_SELF_SIGNED:-0}"
 PYTHON="${PYTHON:-python3}"
 
 if [[ "${PROFILE_DIR}" == *'$'* ]]; then
   echo 'PROFILE_DIR must not contain $: Nginx interprets variables in certificate paths.' >&2
   exit 1
+fi
+
+if [[ -z "${DOCKER_CLI_VERSION}" ]] && command -v docker >/dev/null 2>&1; then
+  DOCKER_CLI_VERSION="$(docker version --format '{{.Client.Version}}' 2>/dev/null | head -n 1 || true)"
 fi
 
 # Python 3.9+ standard library provides JSON encoding and literal template values.
@@ -26,6 +32,12 @@ RENDER_ARGS=(
   --domain "${TEAM_DOMAIN}" --http-port "${TEAM_HTTP_PORT}"
   --grpc-port "${TEAM_GRPC_PORT}" --webhook-port "${FEISHU_WEBHOOK_PORT}"
 )
+if [[ "${ENABLE_FEISHU}" == "1" ]]; then
+  RENDER_ARGS+=(--enable-feishu)
+fi
+if [[ -n "${DOCKER_CLI_VERSION}" ]]; then
+  RENDER_ARGS+=(--docker-cli-version "${DOCKER_CLI_VERSION}")
+fi
 
 echo "[1/5] Preparing profile and workspace directories..."
 mkdir -p "${PROFILE_DIR}" "${PROFILE_DIR}/sandbox-runtime" "${WORKSPACE_ROOT}"
@@ -49,16 +61,25 @@ else
   echo "  kept existing ${SERVICE_DEST}"
 fi
 
-echo "[4/5] Generating bridge secret env template and Nginx config..."
+echo "[4/5] Generating KEK, bridge secret env template, and Nginx config..."
+KEK_DEST="${PROFILE_DIR}/secret.kek"
+if [[ ! -f "${KEK_DEST}" ]]; then
+  "${PYTHON}" -c 'import os, sys; sys.stdout.write(os.urandom(32).hex() + "\n")' > "${KEK_DEST}"
+  chmod 600 "${KEK_DEST}"
+else
+  echo "  kept existing ${KEK_DEST}"
+fi
 ENV_DEST="${PROFILE_DIR}/team.env.example"
 if [[ ! -f "${ENV_DEST}" ]]; then
   BRIDGE_SECRET="$(head -c 36 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 48)"
   cat > "${ENV_DEST}" <<EOF
 # Populate real secrets and chmod 600 before loading into systemd/shell:
+ZEN_LOG_FORMAT=json
 ZEN_AGENT_CHANNEL_BRIDGE_SECRET=${BRIDGE_SECRET}
-ZEN_AGENT_FEISHU_APP_SECRET=replace_with_feishu_app_secret
-ZEN_AGENT_FEISHU_VERIFICATION_TOKEN=replace_with_feishu_verification_token
 OPENAI_API_KEY=replace_with_model_api_key
+# Optional Feishu integration (only required if ENABLE_FEISHU=1):
+# ZEN_AGENT_FEISHU_APP_SECRET=replace_with_feishu_app_secret
+# ZEN_AGENT_FEISHU_VERIFICATION_TOKEN=replace_with_feishu_verification_token
 EOF
   chmod 600 "${ENV_DEST}"
 fi
@@ -81,20 +102,21 @@ NGINX_DEST="${PROFILE_DIR}/nginx-team.conf"
 echo "[5/5] Initialization complete. Next steps on this host:"
 cat <<EOF
   1. Edit ${SERVICE_DEST}:
-     - Fill real feishu.app_id / feishu.tenant_key
+     - Verify auth.public_origin (https://${TEAM_DOMAIN})
      - Fill real Docker session image digest & docker.control allowlists (see packaging/session/v0.23/README.md)
      - Fill chat_model provider / base_url / model
-  2. Fill ${ENV_DEST} (save as ${PROFILE_DIR}/team.env with chmod 600) and export env vars.
-  3. Install ${NGINX_DEST} into Nginx (/etc/nginx/conf.d/zen-team.conf), ensure valid TLS cert/key, then:
+  2. Verify ${KEK_DEST} (chmod 600, owned by service account) or configure systemd LoadCredentialEncrypted=zen-secret-kek.
+  3. Fill ${ENV_DEST} (save as ${PROFILE_DIR}/team.env with chmod 600) and export env vars.
+  4. Install ${NGINX_DEST} into Nginx (/etc/nginx/conf.d/zen-team.conf), ensure valid TLS cert/key, then:
        nginx -t && systemctl reload nginx
-  4. Initialize DB & first Admin + Feishu binding:
+  5. Initialize DB, first Admin, and one-time pairing code (no Feishu required):
        DB_URL="sqlite://${PROFILE_DIR}/runtime-v0200.sqlite3"
        zen-agent-service check-team-open-gate --database-url "\${DB_URL}" || true
        zen-agent-service team-admin --database-url "\${DB_URL}" create-user --display-name "管理员" --org-role admin
-       zen-agent-service team-admin --database-url "\${DB_URL}" link-feishu-identity --user-id <ADMIN_UUID> --app-id <APP_ID> --tenant-key <TENANT_KEY> --open-id <OPEN_ID>
-  5. Verify open gate & start team service:
+       zen-agent-service team-admin --database-url "\${DB_URL}" issue-pairing-code --user-id <ADMIN_UUID> --device-kind web --label "管理员浏览器"
+  6. Verify preflight & start team service:
        zen-agent-service check-team-deployment --profile-dir "${PROFILE_DIR}"
        zen-agent-service check-team-open-gate --database-url "\${DB_URL}"
        zen-agent-service serve --profile-dir "${PROFILE_DIR}"
-  6. Open https://${TEAM_DOMAIN}/team/ and verify https://${TEAM_DOMAIN}/health/ready -> {"ready":true,"data_ready":true}
+  7. Open https://${TEAM_DOMAIN}/ (redirects to /team/) and verify https://${TEAM_DOMAIN}/health/ready -> {"ready":true,"data_ready":true}
 EOF

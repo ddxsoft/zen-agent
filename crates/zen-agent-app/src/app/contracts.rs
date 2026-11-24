@@ -194,6 +194,10 @@ pub(crate) trait SkillDiscoveryToolRuntime: Send + Sync {
 #[async_trait]
 pub(crate) trait LearningTaskReader: Send + Sync {
     async fn get_learning_task(&self, task_id: &TaskId) -> Result<Option<TaskRecord>>;
+    async fn get_learning_session_owner(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<zen_agent_domain::UserId>>;
 }
 
 #[async_trait]

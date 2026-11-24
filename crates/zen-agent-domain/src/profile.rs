@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::ExperienceRecordId;
+use crate::{ExperienceRecordId, UserId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ProfileFactId(pub Uuid);
@@ -62,6 +62,8 @@ impl ProfileFactState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileFact {
     pub profile_fact_id: ProfileFactId,
+    #[serde(default = "UserId::local_single_user")]
+    pub owner_id: UserId,
     pub profile_key: String,
     pub workspace_id: Option<String>,
     pub kind: ProfileFactKind,

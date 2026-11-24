@@ -7,12 +7,13 @@
 1. 在 `service.json` 中配置 `auth.mode = "team_enforced"` 与 `auth.public_origin = "https://<你的内网域名>"`，无需配置 `feishu` 段，也无需启动 `zen-agent-channeld`。
 2. 在 Linux 宿主机执行冷启动，创建首个管理员并签发一次性配对码（默认 10 分钟有效）：
    ```bash
-   zen-agent-service team-admin --database-url sqlite:///var/lib/zen-agent/team/runtime.db \
+   zen-agent-service team-admin --database-url sqlite:///var/lib/zen-agent/team/runtime-v0200.sqlite3 \
      create-user --display-name "团队管理员" --org-role admin
-   zen-agent-service team-admin --database-url sqlite:///var/lib/zen-agent/team/runtime.db \
+   zen-agent-service team-admin --database-url sqlite:///var/lib/zen-agent/team/runtime-v0200.sqlite3 \
      issue-pairing-code --user-id <ADMIN_USER_ID> --device-kind web --label "管理员浏览器"
    ```
-3. 浏览器打开 `https://<你的内网域名>/team/`，输入配对码登录（服务端下发 `HttpOnly + Secure + SameSite=Strict` 会话 Cookie，刷新页面自动保持登录）。此后管理员可直接在 Web 后台“团队成员 → 配对码”中为成员生成一次性配对码（手机 App/CLI 调用 `POST /auth/pairing/redeem` 兑换长期 Bearer Token）。
+3. 浏览器打开 `https://<你的内网域名>/`（自动重定向至 `/team/`），输入配对码登录（服务端下发 `HttpOnly + Secure + SameSite=Strict` 会话 Cookie，刷新页面自动保持登录）。此后管理员可直接在 Web 后台“团队成员 → 配对码”中为成员生成一次性配对码（手机 App/CLI 调用 `POST /auth/pairing/redeem` 兑换长期 Bearer Token）。
+4. **无头 Linux 加密凭据后端（Git PAT / MCP OAuth）**：服务端默认使用 `EncryptedFileSecretBackend`，不再依赖桌面 D-Bus Keyring。启动与 `check-team-deployment` 均要求通过 systemd `LoadCredentialEncrypted=zen-secret-kek:...` 或权限严格为 `0600` 的 `<profile-dir>/secret.kek` / `/etc/zen-agent/secret.kek` 提供 32 字节主密钥（权限过宽或属主不匹配将 fail-closed 拒绝）。
 
 ## 文件清单
 

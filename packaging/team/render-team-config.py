@@ -16,9 +16,23 @@ def render_service(args):
     config["workspace_root"] = args.workspace_root
     config["bind_address"] = f"127.0.0.1:{args.grpc_port}"
     config["auth"]["listen_address"] = f"127.0.0.1:{args.http_port}"
-    config["feishu"]["webhook_listen_addr"] = f"127.0.0.1:{args.webhook_port}"
-    config["feishu"]["callback_public_url"] = f"https://{args.domain}/webhook/feishu"
-    config["feishu"]["login"]["redirect_uri"] = f"https://{args.domain}/auth/feishu/callback"
+    config["auth"]["public_origin"] = f"https://{args.domain}"
+    if args.enable_feishu:
+        config["feishu"] = {
+            "app_id": "cli_replace_with_feishu_app_id",
+            "tenant_key": "tenant_replace_with_feishu_tenant_key",
+            "app_secret_ref": "env:ZEN_AGENT_FEISHU_APP_SECRET",
+            "verification_token_ref": "env:ZEN_AGENT_FEISHU_VERIFICATION_TOKEN",
+            "callback_public_url": f"https://{args.domain}/webhook/feishu",
+            "webhook_listen_addr": f"127.0.0.1:{args.webhook_port}",
+            "login": {
+                "redirect_uri": f"https://{args.domain}/auth/feishu/callback",
+            },
+        }
+    else:
+        config.pop("feishu", None)
+    if args.docker_cli_version:
+        config["sandbox"]["docker"]["control"]["allowed_cli_versions"] = [args.docker_cli_version]
     metadata = config["sandbox"]["docker"]["image_identity"]["metadata_path"]
     config["sandbox"]["docker"]["image_identity"]["metadata_path"] = (
         args.profile_dir + metadata.removeprefix("/var/lib/zen-agent/team")
@@ -56,6 +70,8 @@ def main():
     parser.add_argument("--http-port", required=True)
     parser.add_argument("--grpc-port", required=True)
     parser.add_argument("--webhook-port", required=True)
+    parser.add_argument("--enable-feishu", action="store_true")
+    parser.add_argument("--docker-cli-version", default="")
     args = parser.parse_args()
     content = render_service(args) if args.kind == "service" else render_nginx(args)
     args.destination.write_text(content, encoding="utf-8")

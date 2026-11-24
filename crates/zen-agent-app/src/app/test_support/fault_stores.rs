@@ -724,25 +724,34 @@ impl ProfileFactStorePort for FaultInjectingProfileFactStore {
 
     async fn get_profile_fact(
         &self,
+        owner_id: &zen_agent_domain::UserId,
         profile_fact_id: &ProfileFactId,
     ) -> Result<Option<ProfileFact>> {
-        self.inner.get_profile_fact(profile_fact_id).await
+        self.inner.get_profile_fact(owner_id, profile_fact_id).await
     }
 
-    async fn get_profile_fact_by_key(&self, profile_key: &str) -> Result<Option<ProfileFact>> {
-        self.inner.get_profile_fact_by_key(profile_key).await
+    async fn get_profile_fact_by_key(
+        &self,
+        owner_id: &zen_agent_domain::UserId,
+        profile_key: &str,
+    ) -> Result<Option<ProfileFact>> {
+        self.inner
+            .get_profile_fact_by_key(owner_id, profile_key)
+            .await
     }
 
     async fn list_profile_facts(
         &self,
+        owner_id: &zen_agent_domain::UserId,
         state: Option<ProfileFactState>,
         limit: usize,
     ) -> Result<Vec<ProfileFact>> {
-        self.inner.list_profile_facts(state, limit).await
+        self.inner.list_profile_facts(owner_id, state, limit).await
     }
 
     async fn list_active_profile_facts_for_context(
         &self,
+        _owner_id: &zen_agent_domain::UserId,
         _workspace_id: &str,
         _limit: usize,
     ) -> Result<Vec<ProfileFact>> {
@@ -751,15 +760,16 @@ impl ProfileFactStorePort for FaultInjectingProfileFactStore {
 
     async fn disable_profile_fact(
         &self,
+        owner_id: &zen_agent_domain::UserId,
         profile_fact_id: &ProfileFactId,
         reason: String,
     ) -> Result<Option<ProfileFact>> {
         self.inner
-            .disable_profile_fact(profile_fact_id, reason)
+            .disable_profile_fact(owner_id, profile_fact_id, reason)
             .await
     }
 
-    async fn reset_profile_facts(&self) -> Result<u64> {
-        self.inner.reset_profile_facts().await
+    async fn reset_profile_facts(&self, owner_id: &zen_agent_domain::UserId) -> Result<u64> {
+        self.inner.reset_profile_facts(owner_id).await
     }
 }

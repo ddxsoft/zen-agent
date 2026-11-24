@@ -2,10 +2,11 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     ExperienceRecord, ExperienceRecordId, LearningSignalKind, ProfileFact, ProfileFactId,
-    ProfileFactKind, ProfileFactScope, ProfileFactState,
+    ProfileFactKind, ProfileFactScope, ProfileFactState, UserId,
 };
 
 pub(crate) fn derive_profile_fact_update(
+    owner_id: UserId,
     workspace_id: &str,
     existing: Option<ProfileFact>,
     experience: &ExperienceRecord,
@@ -90,6 +91,7 @@ pub(crate) fn derive_profile_fact_update(
         }
         None => Some(ProfileFact {
             profile_fact_id: ProfileFactId(Uuid::new_v4()),
+            owner_id,
             profile_key: profile_key.to_owned(),
             workspace_id,
             kind,

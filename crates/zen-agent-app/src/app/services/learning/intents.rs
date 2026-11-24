@@ -62,12 +62,24 @@ impl LearningService {
                 "profile intent profile key could not be derived",
             ));
         };
+        let Some(owner_id) = self
+            .deps
+            .tasks
+            .get_learning_session_owner(&task.session_id)
+            .await?
+        else {
+            return Ok(degraded_learning_route(
+                LearningIntentRouteTarget::ProfileFact,
+                "profile intent source session owner not found",
+            ));
+        };
         let existing = self
             .deps
             .profiles
-            .get_profile_fact_by_key(&profile_key)
+            .get_profile_fact_by_key(&owner_id, &profile_key)
             .await?;
         let Some(mut fact) = derive_profile_fact_update(
+            owner_id,
             &task.workspace_id,
             existing,
             &experience,
@@ -267,11 +279,23 @@ impl LearningService {
         &self,
         profile_fact_id: String,
     ) -> Result<Option<ProfileFactSnapshot>> {
+        self.get_profile_fact_for_owner(
+            &zen_agent_domain::UserId::local_single_user(),
+            profile_fact_id,
+        )
+        .await
+    }
+
+    pub(crate) async fn get_profile_fact_for_owner(
+        &self,
+        owner_id: &zen_agent_domain::UserId,
+        profile_fact_id: String,
+    ) -> Result<Option<ProfileFactSnapshot>> {
         let profile_fact_id = ProfileFactId(Uuid::parse_str(&profile_fact_id)?);
         Ok(self
             .deps
             .profiles
-            .get_profile_fact(&profile_fact_id)
+            .get_profile_fact(owner_id, &profile_fact_id)
             .await?
             .map(build_profile_fact_snapshot))
     }
@@ -280,8 +304,20 @@ impl LearningService {
         &self,
         profile_fact_id: String,
     ) -> Result<Option<String>> {
+        self.explain_profile_fact_for_owner(
+            &zen_agent_domain::UserId::local_single_user(),
+            profile_fact_id,
+        )
+        .await
+    }
+
+    pub(crate) async fn explain_profile_fact_for_owner(
+        &self,
+        owner_id: &zen_agent_domain::UserId,
+        profile_fact_id: String,
+    ) -> Result<Option<String>> {
         Ok(self
-            .get_profile_fact(profile_fact_id)
+            .get_profile_fact_for_owner(owner_id, profile_fact_id)
             .await?
             .map(|fact| fact.explanation))
     }
@@ -291,17 +327,39 @@ impl LearningService {
         profile_fact_id: String,
         reason: String,
     ) -> Result<Option<ProfileFactSnapshot>> {
+        self.disable_profile_fact_for_owner(
+            &zen_agent_domain::UserId::local_single_user(),
+            profile_fact_id,
+            reason,
+        )
+        .await
+    }
+
+    pub(crate) async fn disable_profile_fact_for_owner(
+        &self,
+        owner_id: &zen_agent_domain::UserId,
+        profile_fact_id: String,
+        reason: String,
+    ) -> Result<Option<ProfileFactSnapshot>> {
         let profile_fact_id = ProfileFactId(Uuid::parse_str(&profile_fact_id)?);
         Ok(self
             .deps
             .profiles
-            .disable_profile_fact(&profile_fact_id, reason)
+            .disable_profile_fact(owner_id, &profile_fact_id, reason)
             .await?
             .map(build_profile_fact_snapshot))
     }
 
     pub(crate) async fn reset_profile_facts(&self) -> Result<u64> {
-        self.deps.profiles.reset_profile_facts().await
+        self.reset_profile_facts_for_owner(&zen_agent_domain::UserId::local_single_user())
+            .await
+    }
+
+    pub(crate) async fn reset_profile_facts_for_owner(
+        &self,
+        owner_id: &zen_agent_domain::UserId,
+    ) -> Result<u64> {
+        self.deps.profiles.reset_profile_facts(owner_id).await
     }
 }
 

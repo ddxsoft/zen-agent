@@ -10,7 +10,10 @@ Type=exec
 User=zen-agent
 Group=zen-agent
 WorkingDirectory=/var/lib/zen-agent/team
+Environment=ZEN_LOG_FORMAT=json
 EnvironmentFile=/var/lib/zen-agent/team/team.env
+# Recommended headless KEK delivery (alternative to 0600 /etc/zen-agent/secret.kek):
+# LoadCredentialEncrypted=zen-secret-kek:/etc/zen-agent/secret.kek.cred
 ExecStart=/usr/local/bin/zen-agent-service serve --profile-dir /var/lib/zen-agent/team
 Restart=on-failure
 RestartSec=5s

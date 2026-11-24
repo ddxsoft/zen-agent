@@ -1,6 +1,5 @@
 [build]
-# Bound simultaneous compiler/linker jobs on development machines.
-jobs = 1
+# Let Cargo use available CPU parallelism by default (override locally with CARGO_BUILD_JOBS).
 # Keep Cargo artifacts in this checkout on every platform.
 target-dir = "target"
 

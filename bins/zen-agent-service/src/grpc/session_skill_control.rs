@@ -230,22 +230,31 @@ impl ApprovalControl for ControlPlaneGrpc {
     async fn get_approval_decision_summary(
         &self,
         request: tonic::Request<zen_agent_proto::control::GetApprovalDecisionSummaryRequest>,
-    ) -> Result<tonic::Response<zen_agent_proto::control::GetApprovalDecisionSummaryReply>, tonic::Status> {
-        let actor = self.resource_actor(&request)?
+    ) -> Result<
+        tonic::Response<zen_agent_proto::control::GetApprovalDecisionSummaryReply>,
+        tonic::Status,
+    > {
+        let actor = self
+            .resource_actor(&request)?
             .ok_or_else(|| tonic::Status::unauthenticated("team actor required"))?;
-        let summary = self.app.task().get_approval_decision_summary(
-            request.into_inner().approval_request_id, actor,
-        ).await.map_err(map_approval_error)?;
-        Ok(tonic::Response::new(zen_agent_proto::control::GetApprovalDecisionSummaryReply {
-            approval_request_id: summary.approval_request_id,
-            approval_state: summary.approval_state,
-            approver_route: summary.approver_route,
-            target_project_id: summary.target_project_id,
-            safe_action: summary.safe_action,
-            argument_shape_json: summary.argument_shape_json,
-            expires_at: summary.expires_at,
-            updated_at: summary.updated_at,
-        }))
+        let summary = self
+            .app
+            .task()
+            .get_approval_decision_summary(request.into_inner().approval_request_id, actor)
+            .await
+            .map_err(map_approval_error)?;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::GetApprovalDecisionSummaryReply {
+                approval_request_id: summary.approval_request_id,
+                approval_state: summary.approval_state,
+                approver_route: summary.approver_route,
+                target_project_id: summary.target_project_id,
+                safe_action: summary.safe_action,
+                argument_shape_json: summary.argument_shape_json,
+                expires_at: summary.expires_at,
+                updated_at: summary.updated_at,
+            },
+        ))
     }
 
     async fn respond_approval(
@@ -370,6 +379,10 @@ impl ProfileControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<ListProfileFactsRequest>,
     ) -> Result<tonic::Response<ListProfileFactsReply>, tonic::Status> {
+        let owner_id = self
+            .resource_actor(&request)?
+            .map(|actor| actor.user_id())
+            .unwrap_or_else(zen_agent_domain::UserId::local_single_user);
         let request = request.into_inner();
         let state = if request.state.is_empty() {
             None
@@ -379,7 +392,7 @@ impl ProfileControl for ControlPlaneGrpc {
         let facts = self
             .app
             .learning()
-            .list_profile_facts(state, request.limit as usize)
+            .list_profile_facts_for_owner(&owner_id, state, request.limit as usize)
             .await
             .map_err(internal_error)?;
         Ok(tonic::Response::new(ListProfileFactsReply {
@@ -391,10 +404,14 @@ impl ProfileControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<GetProfileFactRequest>,
     ) -> Result<tonic::Response<GetProfileFactReply>, tonic::Status> {
+        let owner_id = self
+            .resource_actor(&request)?
+            .map(|actor| actor.user_id())
+            .unwrap_or_else(zen_agent_domain::UserId::local_single_user);
         let fact = self
             .app
             .learning()
-            .get_profile_fact(request.into_inner().profile_fact_id)
+            .get_profile_fact_for_owner(&owner_id, request.into_inner().profile_fact_id)
             .await
             .map_err(internal_error)?;
         Ok(tonic::Response::new(GetProfileFactReply {
@@ -406,11 +423,15 @@ impl ProfileControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<ExplainProfileFactRequest>,
     ) -> Result<tonic::Response<ExplainProfileFactReply>, tonic::Status> {
+        let owner_id = self
+            .resource_actor(&request)?
+            .map(|actor| actor.user_id())
+            .unwrap_or_else(zen_agent_domain::UserId::local_single_user);
         let profile_fact_id = request.into_inner().profile_fact_id;
         let fact = self
             .app
             .learning()
-            .get_profile_fact(profile_fact_id.clone())
+            .get_profile_fact_for_owner(&owner_id, profile_fact_id.clone())
             .await
             .map_err(internal_error)?;
         let Some(fact) = fact else {
@@ -427,11 +448,15 @@ impl ProfileControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<DisableProfileFactRequest>,
     ) -> Result<tonic::Response<DisableProfileFactReply>, tonic::Status> {
+        let owner_id = self
+            .resource_actor(&request)?
+            .map(|actor| actor.user_id())
+            .unwrap_or_else(zen_agent_domain::UserId::local_single_user);
         let request = request.into_inner();
         let fact = self
             .app
             .learning()
-            .disable_profile_fact(request.profile_fact_id, request.reason)
+            .disable_profile_fact_for_owner(&owner_id, request.profile_fact_id, request.reason)
             .await
             .map_err(internal_error)?;
         Ok(tonic::Response::new(DisableProfileFactReply {
@@ -441,12 +466,16 @@ impl ProfileControl for ControlPlaneGrpc {
 
     async fn reset_profile_facts(
         &self,
-        _request: tonic::Request<ResetProfileFactsRequest>,
+        request: tonic::Request<ResetProfileFactsRequest>,
     ) -> Result<tonic::Response<ResetProfileFactsReply>, tonic::Status> {
+        let owner_id = self
+            .resource_actor(&request)?
+            .map(|actor| actor.user_id())
+            .unwrap_or_else(zen_agent_domain::UserId::local_single_user);
         let reset_count = self
             .app
             .learning()
-            .reset_profile_facts()
+            .reset_profile_facts_for_owner(&owner_id)
             .await
             .map_err(internal_error)?;
         Ok(tonic::Response::new(ResetProfileFactsReply { reset_count }))
@@ -1141,11 +1170,18 @@ impl SessionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<Self::WatchSessionEventsStream>, tonic::Status> {
         let actor = self.resource_actor(&request)?;
         let stream_token = if actor.is_some() {
-            let bearer = request.metadata().get("authorization").and_then(|v| v.to_str().ok())
+            let bearer = request
+                .metadata()
+                .get("authorization")
+                .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.strip_prefix("Bearer "))
                 .ok_or_else(|| tonic::Status::unauthenticated("invalid_token"))?;
-            Some(crate::team_auth::TeamTokenHash(zen_agent_app::team_auth::credential_hash(bearer)))
-        } else { None };
+            Some(crate::team_auth::TeamTokenHash(
+                zen_agent_app::team_auth::credential_hash(bearer),
+            ))
+        } else {
+            None
+        };
         if let Some(actor) = &actor {
             self.require_resource_session(actor, &request.get_ref().session_id)
                 .await?;
@@ -1202,8 +1238,10 @@ impl SessionControl for ControlPlaneGrpc {
             loop {
                 if let Some(actor) = &actor {
                     if let Some(token) = &stream_token {
-                        if token.require_current(&resource_store,actor).await.is_err() {
-                            let _ = tx.send(Err(tonic::Status::unauthenticated("invalid_token"))).await;
+                        if token.require_current(&resource_store, actor).await.is_err() {
+                            let _ = tx
+                                .send(Err(tonic::Status::unauthenticated("invalid_token")))
+                                .await;
                             return;
                         }
                     }
@@ -1284,27 +1322,40 @@ impl SessionControl for ControlPlaneGrpc {
                         for event in events {
                             last_seen = event.sequence_no;
                             let replay_kind = if caught_up_once { "LIVE" } else { "REPLAY" };
-                            let Ok(permit) = tx.reserve().await else { return; };
-                            if let (Some(actor),Some(token)) = (&actor,&stream_token) {
-                                let resources = zen_agent_app::team_resources::TeamResourceService::new(Arc::new(resource_store.clone()));
-                                let id = zen_agent_domain::SessionId(uuid::Uuid::parse_str(&session_id).expect("validated session"));
-                                if token.require_current(&resource_store,actor).await.is_err()
-                                    || !resources.get_session(actor,&id).await.is_ok_and(|s| s.is_some()) {
-                                    permit.send(Err(tonic::Status::permission_denied("resource not permitted")));
+                            let Ok(permit) = tx.reserve().await else {
+                                return;
+                            };
+                            if let (Some(actor), Some(token)) = (&actor, &stream_token) {
+                                let resources =
+                                    zen_agent_app::team_resources::TeamResourceService::new(
+                                        Arc::new(resource_store.clone()),
+                                    );
+                                let id = zen_agent_domain::SessionId(
+                                    uuid::Uuid::parse_str(&session_id).expect("validated session"),
+                                );
+                                if token.require_current(&resource_store, actor).await.is_err()
+                                    || !resources
+                                        .get_session(actor, &id)
+                                        .await
+                                        .is_ok_and(|s| s.is_some())
+                                {
+                                    permit.send(Err(tonic::Status::permission_denied(
+                                        "resource not permitted",
+                                    )));
                                     return;
                                 }
                             }
                             permit.send(Ok(WatchSessionEventsReply {
-                                    session_id: session_id.clone(),
-                                    sequence_no: event.sequence_no as u64,
-                                    event_type: event.event_kind,
-                                    payload_json: event.payload_json,
-                                    recorded_at: event.recorded_at,
-                                    requested_after_sequence_no,
-                                    latest_sequence_no,
-                                    replay_kind: replay_kind.to_owned(),
-                                    stream_terminal: false,
-                                }));
+                                session_id: session_id.clone(),
+                                sequence_no: event.sequence_no as u64,
+                                event_type: event.event_kind,
+                                payload_json: event.payload_json,
+                                recorded_at: event.recorded_at,
+                                requested_after_sequence_no,
+                                latest_sequence_no,
+                                replay_kind: replay_kind.to_owned(),
+                                stream_terminal: false,
+                            }));
                         }
                         if had_events && last_seen >= latest_sequence_no as i64 {
                             caught_up_once = true;
@@ -1569,4 +1620,3 @@ impl MemoryEvidenceControl for ControlPlaneGrpc {
         }))
     }
 }
-

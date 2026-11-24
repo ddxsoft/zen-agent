@@ -2,7 +2,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     ExperienceRecordId, ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope,
-    ProfileFactState,
+    ProfileFactState, UserId,
 };
 
 #[test]
@@ -23,6 +23,7 @@ fn profile_fact_validates_confidence_scope_and_explanation() {
     let now = OffsetDateTime::UNIX_EPOCH;
     let fact = ProfileFact {
         profile_fact_id: ProfileFactId(Uuid::new_v4()),
+        owner_id: UserId::local_single_user(),
         profile_key: "preference.output.concise_plans".to_owned(),
         workspace_id: None,
         kind: ProfileFactKind::Preference,
@@ -47,6 +48,7 @@ fn profile_fact_rejects_invalid_candidate() {
     let now = OffsetDateTime::UNIX_EPOCH;
     let fact = ProfileFact {
         profile_fact_id: ProfileFactId(Uuid::new_v4()),
+        owner_id: UserId::local_single_user(),
         profile_key: String::new(),
         workspace_id: Some("default".to_owned()),
         kind: ProfileFactKind::Risk,

@@ -2346,6 +2346,7 @@ mod t4_dependency_composition_tests {
 
         async fn get_profile_fact(
             &self,
+            _owner_id: &zen_agent_domain::UserId,
             _profile_fact_id: &zen_agent_domain::ProfileFactId,
         ) -> anyhow::Result<Option<zen_agent_domain::ProfileFact>> {
             Ok(None)
@@ -2353,6 +2354,7 @@ mod t4_dependency_composition_tests {
 
         async fn get_profile_fact_by_key(
             &self,
+            _owner_id: &zen_agent_domain::UserId,
             _profile_key: &str,
         ) -> anyhow::Result<Option<zen_agent_domain::ProfileFact>> {
             Ok(None)
@@ -2360,6 +2362,7 @@ mod t4_dependency_composition_tests {
 
         async fn list_profile_facts(
             &self,
+            _owner_id: &zen_agent_domain::UserId,
             _state: Option<zen_agent_domain::ProfileFactState>,
             _limit: usize,
         ) -> anyhow::Result<Vec<zen_agent_domain::ProfileFact>> {
@@ -2369,6 +2372,7 @@ mod t4_dependency_composition_tests {
 
         async fn list_active_profile_facts_for_context(
             &self,
+            _owner_id: &zen_agent_domain::UserId,
             _workspace_id: &str,
             _limit: usize,
         ) -> anyhow::Result<Vec<zen_agent_domain::ProfileFact>> {
@@ -2377,13 +2381,17 @@ mod t4_dependency_composition_tests {
 
         async fn disable_profile_fact(
             &self,
+            _owner_id: &zen_agent_domain::UserId,
             _profile_fact_id: &zen_agent_domain::ProfileFactId,
             _reason: String,
         ) -> anyhow::Result<Option<zen_agent_domain::ProfileFact>> {
             Ok(None)
         }
 
-        async fn reset_profile_facts(&self) -> anyhow::Result<u64> {
+        async fn reset_profile_facts(
+            &self,
+            _owner_id: &zen_agent_domain::UserId,
+        ) -> anyhow::Result<u64> {
             Ok(0)
         }
     }

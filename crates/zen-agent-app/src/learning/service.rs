@@ -107,11 +107,32 @@ impl<'a> LearningAppService<'a> {
         self.service.list_profile_facts(state, limit).await
     }
 
+    pub async fn list_profile_facts_for_owner(
+        &self,
+        owner_id: &zen_agent_domain::UserId,
+        state: Option<String>,
+        limit: usize,
+    ) -> Result<Vec<ProfileFactSnapshot>> {
+        self.service
+            .list_profile_facts_for_owner(owner_id, state, limit)
+            .await
+    }
+
     pub async fn get_profile_fact(
         &self,
         profile_fact_id: String,
     ) -> Result<Option<ProfileFactSnapshot>> {
         self.service.get_profile_fact(profile_fact_id).await
+    }
+
+    pub async fn get_profile_fact_for_owner(
+        &self,
+        owner_id: &zen_agent_domain::UserId,
+        profile_fact_id: String,
+    ) -> Result<Option<ProfileFactSnapshot>> {
+        self.service
+            .get_profile_fact_for_owner(owner_id, profile_fact_id)
+            .await
     }
 
     pub async fn explain_profile_fact(&self, profile_fact_id: String) -> Result<Option<String>> {
@@ -128,8 +149,26 @@ impl<'a> LearningAppService<'a> {
             .await
     }
 
+    pub async fn disable_profile_fact_for_owner(
+        &self,
+        owner_id: &zen_agent_domain::UserId,
+        profile_fact_id: String,
+        reason: String,
+    ) -> Result<Option<ProfileFactSnapshot>> {
+        self.service
+            .disable_profile_fact_for_owner(owner_id, profile_fact_id, reason)
+            .await
+    }
+
     pub async fn reset_profile_facts(&self) -> Result<u64> {
         self.service.reset_profile_facts().await
+    }
+
+    pub async fn reset_profile_facts_for_owner(
+        &self,
+        owner_id: &zen_agent_domain::UserId,
+    ) -> Result<u64> {
+        self.service.reset_profile_facts_for_owner(owner_id).await
     }
 
     pub async fn list_skill_candidates(

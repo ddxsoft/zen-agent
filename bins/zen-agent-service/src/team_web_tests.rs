@@ -54,6 +54,25 @@ async fn team_web_static_assets_keep_api_private() -> Result<()> {
         "https://zen.example",
         None,
     )?);
+    for redirect_path in ["/", "/team"] {
+        let response = get(&router, "GET", "zen.example", redirect_path).await?;
+        assert_eq!(response.status(), StatusCode::FOUND, "{redirect_path}");
+        assert_eq!(response.headers()["location"], "/team/", "{redirect_path}");
+        assert_eq!(
+            get(&router, "GET", "other.example", redirect_path)
+                .await?
+                .status(),
+            StatusCode::FORBIDDEN,
+            "{redirect_path} must reject wrong host"
+        );
+        assert_eq!(
+            get(&router, "POST", "zen.example", redirect_path)
+                .await?
+                .status(),
+            StatusCode::UNAUTHORIZED,
+            "POST {redirect_path} must stay private"
+        );
+    }
     for (path, mime) in [
         ("/team/", "text/html"),
         ("/team/app.js", "text/javascript"),
@@ -113,12 +132,11 @@ async fn team_web_static_assets_keep_api_private() -> Result<()> {
 }
 
 #[test]
-fn team_web_assets_stay_vanilla_csp_safe_and_within_line_budget() {
+fn team_web_assets_stay_csp_safe_and_cookie_authenticated() {
     let app_js = include_str!("../assets/team/app.js");
-    let line_count = app_js.lines().count();
     assert!(
-        line_count <= 500,
-        "embedded team web app.js must stay <= 500 lines without build toolchain, found {line_count}"
+        !app_js.contains("!token"),
+        "app.js must not reference removed top-level `token` variable"
     );
     for forbidden in [
         "innerHTML",

@@ -262,23 +262,26 @@ impl TurnService {
                 .unwrap_or_default(),
             None => Vec::new(),
         };
-        let (profile_facts, profile_context_state, profile_context_note) = match self
-            .deps
-            .profiles
-            .list_active_profile_facts_for_context(&input.workspace_id, 16)
-            .await
-        {
-            Ok(profile_facts) if profile_facts.is_empty() => (
-                profile_facts,
-                "skipped".to_owned(),
-                "no_profile_facts".to_owned(),
-            ),
-            Ok(profile_facts) => (profile_facts, "ok".to_owned(), "used".to_owned()),
-            Err(_) => (
-                Vec::new(),
-                "degraded".to_owned(),
-                "fallback_without_profile".to_owned(),
-            ),
+        let (profile_facts, profile_context_state, profile_context_note) = match session {
+            Some(session) => match self
+                .deps
+                .profiles
+                .list_active_profile_facts_for_context(&session.owner_id, &input.workspace_id, 16)
+                .await
+            {
+                Ok(profile_facts) if profile_facts.is_empty() => (
+                    profile_facts,
+                    "skipped".to_owned(),
+                    "no_profile_facts".to_owned(),
+                ),
+                Ok(profile_facts) => (profile_facts, "ok".to_owned(), "used".to_owned()),
+                Err(_) => (
+                    Vec::new(),
+                    "degraded".to_owned(),
+                    "fallback_without_profile".to_owned(),
+                ),
+            },
+            None => (Vec::new(), "skipped".to_owned(), "no_session".to_owned()),
         };
         let skill_blocks = input
             .skill_resolution

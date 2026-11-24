@@ -336,7 +336,7 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
             .repos
             .learning_and_skills
             .profiles
-            .list_active_profile_facts_for_context(&session.workspace_id, 16)
+            .list_active_profile_facts_for_context(&session.owner_id, &session.workspace_id, 16)
             .await
         {
             Ok(profile_facts) if profile_facts.is_empty() => ApprovedToolProfileContext {

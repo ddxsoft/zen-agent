@@ -338,6 +338,20 @@ impl LearningService {
         state: Option<String>,
         limit: usize,
     ) -> Result<Vec<ProfileFactSnapshot>> {
+        self.list_profile_facts_for_owner(
+            &zen_agent_domain::UserId::local_single_user(),
+            state,
+            limit,
+        )
+        .await
+    }
+
+    pub(crate) async fn list_profile_facts_for_owner(
+        &self,
+        owner_id: &zen_agent_domain::UserId,
+        state: Option<String>,
+        limit: usize,
+    ) -> Result<Vec<ProfileFactSnapshot>> {
         let parsed_state = state
             .as_deref()
             .filter(|value| !value.is_empty())
@@ -346,7 +360,7 @@ impl LearningService {
         let records = self
             .deps
             .profiles
-            .list_profile_facts(parsed_state, limit)
+            .list_profile_facts(owner_id, parsed_state, limit)
             .await?;
         Ok(records
             .into_iter()
@@ -967,17 +981,26 @@ impl LearningService {
         task: &TaskRecord,
         experience: &ExperienceRecord,
     ) -> Result<()> {
+        let Some(owner_id) = self
+            .deps
+            .tasks
+            .get_learning_session_owner(&task.session_id)
+            .await?
+        else {
+            return Ok(());
+        };
         let profile_key = derive_profile_key(experience, &task.input_text);
         let existing = match profile_key.as_deref() {
             Some(profile_key) => {
                 self.deps
                     .profiles
-                    .get_profile_fact_by_key(profile_key)
+                    .get_profile_fact_by_key(&owner_id, profile_key)
                     .await?
             }
             None => None,
         };
         let Some(update) = derive_profile_fact_update(
+            owner_id,
             &task.workspace_id,
             existing,
             experience,
@@ -1025,12 +1048,20 @@ impl LearningService {
             .skill_candidates
             .get_skill_candidate_by_dedupe_key(&dedupe_key)
             .await?;
-        let active_profile_facts = self
+        let active_profile_facts = match self
             .deps
-            .profiles
-            .list_active_profile_facts_for_context(&task.workspace_id, 16)
-            .await
-            .unwrap_or_default();
+            .tasks
+            .get_learning_session_owner(&task.session_id)
+            .await?
+        {
+            Some(owner_id) => self
+                .deps
+                .profiles
+                .list_active_profile_facts_for_context(&owner_id, &task.workspace_id, 16)
+                .await
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
         let Some(candidate) = derive_skill_candidate_update(
             existing,
             experience,
@@ -1197,15 +1228,21 @@ mod tests {
         }
         async fn get_profile_fact(
             &self,
+            _owner_id: &zen_agent_domain::UserId,
             _profile_fact_id: &ProfileFactId,
         ) -> Result<Option<ProfileFact>> {
             Ok(None)
         }
-        async fn get_profile_fact_by_key(&self, _profile_key: &str) -> Result<Option<ProfileFact>> {
+        async fn get_profile_fact_by_key(
+            &self,
+            _owner_id: &zen_agent_domain::UserId,
+            _profile_key: &str,
+        ) -> Result<Option<ProfileFact>> {
             Ok(None)
         }
         async fn list_profile_facts(
             &self,
+            _owner_id: &zen_agent_domain::UserId,
             _state: Option<ProfileFactState>,
             _limit: usize,
         ) -> Result<Vec<ProfileFact>> {
@@ -1213,6 +1250,7 @@ mod tests {
         }
         async fn list_active_profile_facts_for_context(
             &self,
+            _owner_id: &zen_agent_domain::UserId,
             _workspace_id: &str,
             _limit: usize,
         ) -> Result<Vec<ProfileFact>> {
@@ -1220,12 +1258,13 @@ mod tests {
         }
         async fn disable_profile_fact(
             &self,
+            _owner_id: &zen_agent_domain::UserId,
             _profile_fact_id: &ProfileFactId,
             _reason: String,
         ) -> Result<Option<ProfileFact>> {
             Ok(None)
         }
-        async fn reset_profile_facts(&self) -> Result<u64> {
+        async fn reset_profile_facts(&self, _owner_id: &zen_agent_domain::UserId) -> Result<u64> {
             self.reset_calls.fetch_add(1, Ordering::SeqCst);
             if self.fail_reset {
                 anyhow::bail!("learning.profile.injected_reset_failure");
