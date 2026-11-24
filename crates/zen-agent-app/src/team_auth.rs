@@ -62,6 +62,9 @@ impl TeamAuthService {
             browser_key: key,
         })
     }
+    pub fn has_oauth_provider(&self) -> bool {
+        self.provider.is_some()
+    }
     pub async fn start(&self, kind: &str, label: &str) -> Result<DeviceLogin> {
         ensure!(self.provider.is_some(), "team.login.not_configured");
         ensure!(

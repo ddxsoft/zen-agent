@@ -17,7 +17,7 @@ pub use deployment_ingress::{
 };
 pub use local_profile::{
     initialize_workspace_local_profile, load_client_profile_config, load_service_profile_config,
-    validate_env_secret_ref, ApprovalPresetProfile, ApprovalProfileConfig,
+    validate_env_secret_ref, validate_public_origin, ApprovalPresetProfile, ApprovalProfileConfig,
     ApprovalRiskRulesProfileConfig, AuthMode, AuthProfileConfig, BackgroundApprovalProfile,
     BackgroundSchedulerProfileConfig, CapabilityName, CapabilitySupportProfileConfig,
     CapabilitySupportState, ChannelDeliveryTickerProfileConfig, ChannelStreamingProfileConfig,

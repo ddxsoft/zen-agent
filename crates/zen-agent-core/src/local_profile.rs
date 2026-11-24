@@ -167,6 +167,8 @@ pub struct AuthProfileConfig {
     pub channel_bridge_secret_ref: String,
     #[serde(default = "default_auth_listen")]
     pub listen_address: String,
+    #[serde(default)]
+    pub public_origin: Option<String>,
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all="snake_case")]
@@ -176,7 +178,43 @@ pub enum AuthMode {
     LocalDevSingleUser,
 }
 impl AuthProfileConfig {
-    pub fn local_dev() -> Self {Self {mode:AuthMode::LocalDevSingleUser,channel_bridge_secret_ref:String::new(),listen_address:default_auth_listen()}}
+    pub fn local_dev() -> Self {
+        Self {
+            mode: AuthMode::LocalDevSingleUser,
+            channel_bridge_secret_ref: String::new(),
+            listen_address: default_auth_listen(),
+            public_origin: None,
+        }
+    }
+
+    pub fn validated_public_origin(&self) -> Result<Option<String>> {
+        self.public_origin
+            .as_deref()
+            .map(validate_public_origin)
+            .transpose()
+    }
+}
+
+pub fn validate_public_origin(raw: &str) -> Result<String> {
+    let url = url::Url::parse(raw)
+        .map_err(|_| anyhow::anyhow!("auth.public_origin must be a valid URL"))?;
+    let is_https = url.scheme() == "https";
+    let is_loopback_http = url.scheme() == "http"
+        && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+    anyhow::ensure!(
+        is_https || is_loopback_http,
+        "auth.public_origin must use https (or loopback http for development)"
+    );
+    anyhow::ensure!(
+        url.username().is_empty()
+            && url.password().is_none()
+            && (url.path().is_empty() || url.path() == "/")
+            && !raw.ends_with('/')
+            && url.query().is_none()
+            && url.fragment().is_none(),
+        "auth.public_origin must be a bare origin without path, query, fragment, or credentials"
+    );
+    Ok(url.origin().ascii_serialization())
 }
 fn default_auth_listen() -> String {"127.0.0.1:8089".into()}
 fn default_feishu_webhook_listen() -> String {
@@ -574,10 +612,22 @@ impl ServiceProfileConfig {
         if let Some(auth) = &self.auth {
             let listen:std::net::SocketAddr=auth.listen_address.parse().map_err(|_|anyhow::anyhow!("auth.listen_address is invalid"))?;
             anyhow::ensure!(listen.ip().is_loopback(),"auth.listen_address must be loopback behind the HTTPS proxy");
+            let configured_origin = auth.validated_public_origin()?;
             if auth.mode==AuthMode::LocalDevSingleUser {
                 anyhow::ensure!(self.feishu.is_none(),"local_dev_single_user cannot enable Feishu team ingress");
                 let bind:std::net::SocketAddr=self.bind_address.parse()?;
                 anyhow::ensure!(bind.ip().is_loopback(),"local_dev_single_user requires loopback");
+            }
+            if let (Some(origin), Some(login)) = (
+                configured_origin.as_deref(),
+                self.feishu.as_ref().and_then(|f| f.login.as_ref()),
+            ) {
+                let redirect_url = url::Url::parse(&login.redirect_uri)
+                    .map_err(|_| anyhow::anyhow!("feishu.login.redirect_uri must be a valid URL"))?;
+                anyhow::ensure!(
+                    redirect_url.origin().ascii_serialization() == origin,
+                    "auth.public_origin must match feishu.login.redirect_uri origin"
+                );
             }
         }
         if let Some(feishu) = &self.feishu {
@@ -1520,4 +1570,41 @@ pub struct FallbackRouteProfileConfig {
 
 fn default_client_rebuild_after_failures() -> Option<u32> {
     Some(2)
+}
+
+#[cfg(test)]
+mod auth_origin_tests {
+    use super::*;
+
+    #[test]
+    fn auth_public_origin_accepts_https_and_loopback_http_and_rejects_invalid() {
+        let mut auth = AuthProfileConfig::local_dev();
+        auth.public_origin = Some("https://zen.internal.example.com:8443".into());
+        assert_eq!(
+            auth.validated_public_origin().unwrap().as_deref(),
+            Some("https://zen.internal.example.com:8443")
+        );
+
+        auth.public_origin = Some("http://127.0.0.1:8089".into());
+        assert_eq!(
+            auth.validated_public_origin().unwrap().as_deref(),
+            Some("http://127.0.0.1:8089")
+        );
+
+        for bad in [
+            "http://zen.internal.example.com",
+            "https://zen.internal.example.com/team/",
+            "https://zen.internal.example.com/",
+            "https://zen.internal.example.com?a=1",
+            "https://zen.internal.example.com#frag",
+            "https://user:pass@zen.internal.example.com",
+            "not-a-url",
+        ] {
+            auth.public_origin = Some(bad.into());
+            assert!(
+                auth.validated_public_origin().is_err(),
+                "expected {bad} to be rejected"
+            );
+        }
+    }
 }

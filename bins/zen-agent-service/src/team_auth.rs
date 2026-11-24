@@ -194,8 +194,22 @@ impl TeamIngress {
         store: Arc<SqliteRuntimeStateStore>,
         bridge_ref: Option<String>,
     ) -> Result<Self> {
+        Self::authentication_only_with_origin(feishu, None, store, bridge_ref).await
+    }
+
+    pub async fn authentication_only_with_origin(
+        feishu: Option<&zen_agent_core::FeishuProfileConfig>,
+        public_origin: Option<&str>,
+        store: Arc<SqliteRuntimeStateStore>,
+        bridge_ref: Option<String>,
+    ) -> Result<Self> {
         let mut provider: Option<Arc<dyn IdentityProviderPort>> = None;
-        let mut origin = "https://localhost".to_owned();
+        let configured_origin = public_origin
+            .map(zen_agent_core::validate_public_origin)
+            .transpose()?;
+        let mut origin = configured_origin
+            .clone()
+            .unwrap_or_else(|| "https://localhost".to_owned());
         if let Some(feishu) = feishu {
             feishu.validate()?;
             if let Some(login) = &feishu.login {
@@ -204,7 +218,15 @@ impl TeamIngress {
                     url.path() == "/auth/feishu/callback",
                     "feishu.login.redirect_uri must end in /auth/feishu/callback"
                 );
-                origin = url.origin().ascii_serialization();
+                let feishu_origin = url.origin().ascii_serialization();
+                if let Some(expected) = configured_origin.as_deref() {
+                    ensure!(
+                        feishu_origin == expected,
+                        "auth.public_origin must match feishu.login.redirect_uri origin"
+                    );
+                } else {
+                    origin = feishu_origin;
+                }
                 let secret = crate::config::resolve_feishu_secret(&feishu.app_secret_ref)?;
                 provider = Some(Arc::new(FeishuIdentityProvider::new(
                     &feishu.app_id,
@@ -243,8 +265,9 @@ impl TeamIngress {
             .await?
             .require_ready()?;
         let store = Arc::new(store);
-        let mut ingress = Self::authentication_only(
+        let mut ingress = Self::authentication_only_with_origin(
             config.feishu.as_ref(),
+            config.auth.as_ref().and_then(|a| a.public_origin.as_deref()),
             store.clone(),
             config
                 .auth
@@ -370,6 +393,9 @@ impl TeamIngress {
     /// Production startup admits scoped business routes only after the ownership gate.
     pub fn team_enforced(&self) -> bool {
         self.auth.is_some()
+    }
+    pub fn origin(&self) -> &str {
+        &self.origin
     }
     async fn grpc_authorize(
         &self,
@@ -714,7 +740,7 @@ async fn http_authorize(
     response
 }
 async fn start(State(s): State<TeamIngress>, Json(input): Json<StartInput>) -> Response {
-    let Some(auth) = s.auth else {
+    let Some(auth) = s.auth.filter(|auth| auth.has_oauth_provider()) else {
         return failure(StatusCode::SERVICE_UNAVAILABLE, "login_not_configured");
     };
     match auth.start(&input.device_kind,&input.label).await{
@@ -723,7 +749,7 @@ async fn start(State(s): State<TeamIngress>, Json(input): Json<StartInput>) -> R
     }
 }
 async fn poll(State(s): State<TeamIngress>, Json(input): Json<PollInput>) -> Response {
-    let Some(auth) = s.auth else {
+    let Some(auth) = s.auth.filter(|auth| auth.has_oauth_provider()) else {
         return failure(StatusCode::SERVICE_UNAVAILABLE, "login_not_configured");
     };
     match auth.poll(&input.device_secret).await {
@@ -732,7 +758,7 @@ async fn poll(State(s): State<TeamIngress>, Json(input): Json<PollInput>) -> Res
     }
 }
 async fn confirm_page(State(s): State<TeamIngress>) -> Response {
-    let Some(auth) = s.auth else {
+    let Some(auth) = s.auth.filter(|auth| auth.has_oauth_provider()) else {
         return failure(StatusCode::SERVICE_UNAVAILABLE, "login_not_configured");
     };
     match auth.browser_binding() {

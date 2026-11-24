@@ -1399,6 +1399,7 @@ fn m3_t51_startup_mode_matrix_rejects_unsupported_combinations() -> Result<()> {
         mode: zen_agent_core::AuthMode::LocalDevSingleUser,
         channel_bridge_secret_ref: String::new(),
         listen_address: "127.0.0.1:8787".to_owned(),
+        public_origin: None,
     });
     single_user_feishu.feishu = Some(zen_agent_core::FeishuProfileConfig {
         app_id: "cli_test".to_owned(),
@@ -1423,6 +1424,7 @@ fn m3_t51_startup_mode_matrix_rejects_unsupported_combinations() -> Result<()> {
         mode: zen_agent_core::AuthMode::LocalDevSingleUser,
         channel_bridge_secret_ref: String::new(),
         listen_address: "127.0.0.1:8787".to_owned(),
+        public_origin: None,
     });
     single_user.feishu = None;
     assert!(!zen_agent_service::team_auth::team_mode(&single_user)?);
@@ -1432,7 +1434,63 @@ fn m3_t51_startup_mode_matrix_rejects_unsupported_combinations() -> Result<()> {
         mode: zen_agent_core::AuthMode::TeamEnforced,
         channel_bridge_secret_ref: String::new(),
         listen_address: "127.0.0.1:8787".to_owned(),
+        public_origin: None,
     });
     assert!(zen_agent_service::team_auth::team_mode(&team_enforced)?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn team_ingress_uses_public_origin_without_feishu_config() -> Result<()> {
+    use axum::{body::Body, http::{Request, StatusCode}};
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir()?;
+    let url = format!("sqlite://{}?mode=rwc", temp.path().join("auth.db").display());
+    let store = Arc::new(SqliteRuntimeStateStore::connect(&url).await?);
+    let ingress = zen_agent_service::team_auth::TeamIngress::authentication_only_with_origin(
+        None,
+        Some("https://zen.internal.example.com"),
+        store,
+        None,
+    )
+    .await?;
+    assert!(ingress.team_enforced());
+    assert_eq!(ingress.origin(), "https://zen.internal.example.com");
+
+    let app = zen_agent_service::team_auth::router(ingress);
+    let ok = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/health/live")
+                .header("host", "zen.internal.example.com")
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(ok.status(), StatusCode::OK);
+
+    let wrong_host = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/health/live")
+                .header("host", "localhost")
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(wrong_host.status(), StatusCode::FORBIDDEN);
+
+    let feishu = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auth/device/start")
+                .header("host", "zen.internal.example.com")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"device_kind":"web","label":"browser"}"#))?,
+        )
+        .await?;
+    assert_eq!(feishu.status(), StatusCode::SERVICE_UNAVAILABLE);
     Ok(())
 }
