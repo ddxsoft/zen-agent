@@ -3,8 +3,11 @@ use anyhow::{ensure, Result};
 use async_trait::async_trait;
 use sqlx::Row;
 use uuid::Uuid;
-use zen_agent_domain::UserId;
-use zen_agent_ports::{StoredLoginPoll, TeamApiToken, TeamLoginRequest, TeamLoginStorePort};
+use zen_agent_domain::{TeamAuditEvent, UserId};
+use zen_agent_ports::{
+    NewTeamPairingCode, RedeemedTeamPairing, StoredLoginPoll, TeamApiToken, TeamLoginRequest,
+    TeamLoginStorePort, TeamPairingCodeSummary,
+};
 
 /// Minimum gap between `last_used_at` writes; validity itself is never cached.
 const LAST_USED_REFRESH_SECS: i64 = 60;
@@ -144,5 +147,207 @@ impl TeamLoginStorePort for SqliteRuntimeStateStore {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    async fn insert_pairing_code(
+        &self,
+        code: &NewTeamPairingCode,
+        max_active_per_user: usize,
+        now: i64,
+    ) -> Result<()> {
+        ensure!(
+            code.user_id != UserId::local_single_user(),
+            "team.pairing.invalid_user"
+        );
+        let user_id_str = code.user_id.0.to_string();
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let enabled: Option<i64> =
+            sqlx::query_scalar("SELECT enabled FROM team_users WHERE user_id=?")
+                .bind(&user_id_str)
+                .fetch_optional(&mut *tx)
+                .await?;
+        match enabled {
+            None => anyhow::bail!("team.pairing.user_not_found"),
+            Some(0) => anyhow::bail!("team.pairing.user_disabled"),
+            _ => {}
+        }
+        let active: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM team_pairing_codes \
+             WHERE user_id=? AND redeemed_at IS NULL AND revoked_at IS NULL AND expires_at>?",
+        )
+        .bind(&user_id_str)
+        .bind(now)
+        .fetch_one(&mut *tx)
+        .await?;
+        ensure!(
+            (active as usize) < max_active_per_user,
+            "team.pairing.limit_reached"
+        );
+        sqlx::query(
+            "INSERT INTO team_pairing_codes(pairing_id,code_hash,user_id,issued_by,allowed_device_kind,label,expires_at,created_at) \
+             VALUES(?,?,?,?,?,?,?,?)",
+        )
+        .bind(&code.pairing_id)
+        .bind(&code.code_hash)
+        .bind(&user_id_str)
+        .bind(code.issued_by.map(|id| id.0.to_string()))
+        .bind(&code.allowed_device_kind)
+        .bind(&code.label)
+        .bind(code.expires_at)
+        .bind(code.created_at)
+        .execute(&mut *tx)
+        .await?;
+
+        let mut audit = TeamAuditEvent::new(None, "team.pairing.issued")?;
+        audit.actor_user_id = code.issued_by.map(|id| id.0.to_string());
+        audit.on_behalf_of_user_id = Some(user_id_str);
+        audit.origin = if code.issued_by.is_some() {
+            "user".into()
+        } else {
+            "cli".into()
+        };
+        audit.execution_status = Some("issued".into());
+        audit.dedup_key = Some(format!("pairing:{}:issued", code.pairing_id));
+        super::append_team_audit_in_tx(&mut tx, &audit).await?;
+
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn list_pairing_codes(
+        &self,
+        user_id: &UserId,
+        limit: usize,
+    ) -> Result<Vec<TeamPairingCodeSummary>> {
+        let rows = sqlx::query(
+            "SELECT pairing_id,user_id,issued_by,allowed_device_kind,label,created_at,expires_at,redeemed_at,revoked_at \
+             FROM team_pairing_codes WHERE user_id=? ORDER BY created_at DESC LIMIT ?",
+        )
+        .bind(user_id.0.to_string())
+        .bind(limit.clamp(1, 50) as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                let uid: String = row.get("user_id");
+                let issued_by: Option<String> = row.get("issued_by");
+                Ok(TeamPairingCodeSummary {
+                    pairing_id: row.get("pairing_id"),
+                    user_id: UserId(Uuid::parse_str(&uid)?),
+                    issued_by: issued_by
+                        .as_deref()
+                        .map(Uuid::parse_str)
+                        .transpose()?
+                        .map(UserId),
+                    allowed_device_kind: row.get("allowed_device_kind"),
+                    label: row.get("label"),
+                    created_at: row.get("created_at"),
+                    expires_at: row.get("expires_at"),
+                    redeemed_at: row.get("redeemed_at"),
+                    revoked_at: row.get("revoked_at"),
+                })
+            })
+            .collect()
+    }
+
+    async fn revoke_pairing_code(
+        &self,
+        pairing_id: &str,
+        actor_user_id: Option<UserId>,
+        now: i64,
+    ) -> Result<bool> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let row = sqlx::query(
+            "UPDATE team_pairing_codes SET revoked_at=? \
+             WHERE pairing_id=? AND redeemed_at IS NULL AND revoked_at IS NULL \
+             RETURNING user_id",
+        )
+        .bind(now)
+        .bind(pairing_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row else {
+            tx.commit().await?;
+            return Ok(false);
+        };
+        let target_user: String = row.get("user_id");
+        let mut audit = TeamAuditEvent::new(None, "team.pairing.revoked")?;
+        audit.actor_user_id = actor_user_id.map(|id| id.0.to_string());
+        audit.on_behalf_of_user_id = Some(target_user);
+        audit.origin = if actor_user_id.is_some() {
+            "user".into()
+        } else {
+            "cli".into()
+        };
+        audit.execution_status = Some("revoked".into());
+        audit.dedup_key = Some(format!("pairing:{pairing_id}:revoked"));
+        super::append_team_audit_in_tx(&mut tx, &audit).await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    async fn redeem_pairing_code(
+        &self,
+        code_hash: &str,
+        device_kind: &str,
+        label: &str,
+        token: &TeamApiToken,
+        now: i64,
+    ) -> Result<Option<RedeemedTeamPairing>> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let row = sqlx::query(
+            "UPDATE team_pairing_codes SET redeemed_at=? \
+             WHERE code_hash=? AND redeemed_at IS NULL AND revoked_at IS NULL AND expires_at>? \
+               AND (allowed_device_kind IS NULL OR allowed_device_kind=?) \
+               AND EXISTS(SELECT 1 FROM team_users WHERE user_id=team_pairing_codes.user_id AND enabled=1) \
+             RETURNING pairing_id,user_id,label",
+        )
+        .bind(now)
+        .bind(code_hash)
+        .bind(now)
+        .bind(device_kind)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row else {
+            tx.commit().await?;
+            return Ok(None);
+        };
+        let pairing_id: String = row.get("pairing_id");
+        let user_id_str: String = row.get("user_id");
+        let stored_label: String = row.get("label");
+        ensure!(
+            user_id_str != Uuid::nil().to_string(),
+            "team.pairing.invalid_user"
+        );
+        let final_label = if !label.trim().is_empty() {
+            label.trim()
+        } else if !stored_label.trim().is_empty() {
+            stored_label.trim()
+        } else {
+            device_kind
+        };
+        sqlx::query(
+            "INSERT INTO team_api_tokens(token_hash,user_id,label,device_kind,expires_at) VALUES(?,?,?,?,?)",
+        )
+        .bind(&token.token_hash)
+        .bind(&user_id_str)
+        .bind(final_label)
+        .bind(device_kind)
+        .bind(token.expires_at)
+        .execute(&mut *tx)
+        .await?;
+
+        let mut audit = TeamAuditEvent::new(None, "team.pairing.redeemed")?;
+        audit.actor_user_id = Some(user_id_str.clone());
+        audit.origin = "user".into();
+        audit.execution_status = Some("redeemed".into());
+        audit.dedup_key = Some(format!("pairing:{pairing_id}:redeemed"));
+        super::append_team_audit_in_tx(&mut tx, &audit).await?;
+
+        tx.commit().await?;
+        Ok(Some(RedeemedTeamPairing {
+            pairing_id,
+            user_id: UserId(Uuid::parse_str(&user_id_str)?),
+        }))
     }
 }

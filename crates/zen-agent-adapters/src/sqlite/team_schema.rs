@@ -128,6 +128,18 @@ pub async fn apply_team_schema(pool: &SqlitePool) -> Result<()> {
             last_used_at INTEGER,
             revoked_at INTEGER
         );
+        CREATE TABLE IF NOT EXISTS team_pairing_codes (
+            pairing_id TEXT PRIMARY KEY,
+            code_hash TEXT NOT NULL UNIQUE,
+            user_id TEXT NOT NULL REFERENCES team_users(user_id),
+            issued_by TEXT,
+            allowed_device_kind TEXT,
+            label TEXT NOT NULL DEFAULT '',
+            expires_at INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            redeemed_at INTEGER,
+            revoked_at INTEGER
+        );
     "#).execute(pool).await?;
     // SQLite serializes both the host and API account updates. A disable,
     // its device revocations, and any existing governance/audit triggers
@@ -138,6 +150,7 @@ pub async fn apply_team_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS team_api_tokens_by_user ON team_api_tokens(user_id);
         CREATE INDEX IF NOT EXISTS team_login_requests_by_user ON team_login_requests(user_id);
+        CREATE INDEX IF NOT EXISTS team_pairing_codes_by_user ON team_pairing_codes(user_id, created_at DESC);
         CREATE TRIGGER IF NOT EXISTS team_keep_last_enabled_admin
         BEFORE UPDATE OF enabled ON team_users
         WHEN OLD.enabled=1 AND NEW.enabled=0 AND OLD.org_role='admin'
@@ -158,10 +171,19 @@ pub async fn apply_team_schema(pool: &SqlitePool) -> Result<()> {
             UPDATE team_login_requests SET status='consumed'
                 WHERE user_id=NEW.user_id AND status='confirmed';
         END;
+        CREATE TRIGGER IF NOT EXISTS team_revoke_disabled_user_pairings
+        AFTER UPDATE OF enabled ON team_users WHEN NEW.enabled=0
+        BEGIN
+            UPDATE team_pairing_codes SET revoked_at=unixepoch()
+                WHERE user_id=NEW.user_id AND redeemed_at IS NULL AND revoked_at IS NULL;
+        END;
         UPDATE team_api_tokens SET revoked_at=unixepoch() WHERE revoked_at IS NULL
             AND user_id IN (SELECT user_id FROM team_users WHERE enabled=0);
         UPDATE team_login_requests SET status='consumed' WHERE status='confirmed'
             AND user_id IN (SELECT user_id FROM team_users WHERE enabled=0);
+        UPDATE team_pairing_codes SET revoked_at=unixepoch()
+            WHERE redeemed_at IS NULL AND revoked_at IS NULL
+              AND user_id IN (SELECT user_id FROM team_users WHERE enabled=0);
     "#,
     )
     .await?;
