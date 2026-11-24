@@ -144,6 +144,37 @@ pub enum StoredLoginPoll {
     Issued(UserId),
 }
 
+#[derive(Debug, Clone)]
+pub struct NewTeamPairingCode {
+    pub pairing_id: String,
+    pub code_hash: String,
+    pub user_id: UserId,
+    pub issued_by: Option<UserId>,
+    pub allowed_device_kind: Option<String>,
+    pub label: String,
+    pub expires_at: i64,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TeamPairingCodeSummary {
+    pub pairing_id: String,
+    pub user_id: UserId,
+    pub issued_by: Option<UserId>,
+    pub allowed_device_kind: Option<String>,
+    pub label: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub redeemed_at: Option<i64>,
+    pub revoked_at: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RedeemedTeamPairing {
+    pub pairing_id: String,
+    pub user_id: UserId,
+}
+
 /// Atomic login transitions and token persistence, sharing the canonical team database.
 #[async_trait]
 pub trait TeamLoginStorePort: Send + Sync {
@@ -178,4 +209,57 @@ pub trait TeamLoginStorePort: Send + Sync {
     ) -> Result<StoredLoginPoll>;
     async fn token_user(&self, token_hash: &str, now: i64) -> Result<Option<UserId>>;
     async fn revoke_token(&self, token_hash: &str, now: i64) -> Result<()>;
+    async fn insert_pairing_code(
+        &self,
+        _code: &NewTeamPairingCode,
+        _max_active_per_user: usize,
+        _now: i64,
+    ) -> Result<()> {
+        anyhow::bail!("team.pairing.unavailable")
+    }
+    async fn list_pairing_codes(
+        &self,
+        _user_id: &UserId,
+        _limit: usize,
+    ) -> Result<Vec<TeamPairingCodeSummary>> {
+        anyhow::bail!("team.pairing.unavailable")
+    }
+    async fn revoke_pairing_code(
+        &self,
+        _pairing_id: &str,
+        _actor_user_id: Option<UserId>,
+        _now: i64,
+    ) -> Result<bool> {
+        anyhow::bail!("team.pairing.unavailable")
+    }
+    async fn redeem_pairing_code(
+        &self,
+        _code_hash: &str,
+        _device_kind: &str,
+        _label: &str,
+        _token: &TeamApiToken,
+        _now: i64,
+    ) -> Result<Option<RedeemedTeamPairing>> {
+        anyhow::bail!("team.pairing.unavailable")
+    }
+}
+
+#[cfg(test)]
+mod pairing_port_tests {
+    use super::*;
+
+    #[test]
+    fn pairing_port_types_expose_expected_fields() {
+        let record = NewTeamPairingCode {
+            pairing_id: "pair-1".into(),
+            code_hash: "a".repeat(64),
+            user_id: UserId(uuid::Uuid::new_v4()),
+            issued_by: None,
+            allowed_device_kind: Some("mobile".into()),
+            label: "Phone".into(),
+            expires_at: 2000,
+            created_at: 1400,
+        };
+        assert_eq!(record.allowed_device_kind.as_deref(), Some("mobile"));
+    }
 }

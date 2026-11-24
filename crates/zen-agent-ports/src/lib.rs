@@ -303,9 +303,9 @@ pub use task_store::TaskStorePort;
 pub mod im_approval_card;
 pub use im_approval_card::*;
 pub use team_iam::{
-    IdentityProviderPort, LoginRequestSummary, StoredLoginPoll, TeamApiToken, TeamGovernanceChange,
-    TeamIdentityStorePort, TeamLoginRequest, TeamLoginStorePort, TeamProviderIdentity,
-    TeamStopRequest,
+    IdentityProviderPort, LoginRequestSummary, NewTeamPairingCode, RedeemedTeamPairing,
+    StoredLoginPoll, TeamApiToken, TeamGovernanceChange, TeamIdentityStorePort, TeamLoginRequest,
+    TeamLoginStorePort, TeamPairingCodeSummary, TeamProviderIdentity, TeamStopRequest,
 };
 pub use tool_call_store::ToolCallStorePort;
 pub use tool_executor::{
