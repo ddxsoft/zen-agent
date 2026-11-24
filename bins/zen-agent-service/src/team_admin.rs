@@ -3,6 +3,7 @@ use clap::Subcommand;
 use std::sync::Arc;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
+use zen_agent_app::team_auth::TeamAuthService;
 use zen_agent_app::team_iam::TeamIdentityService;
 use zen_agent_domain::{
     ExternalIdentity, OrgRole, ProjectId, ProjectRole, TeamProject, TeamUser, UserId,
@@ -56,6 +57,22 @@ pub enum TeamAdminCommand {
         user_id: String,
         #[arg(long, default_value = "developer")]
         role: String,
+    },
+    /// Issue a short-lived one-time pairing code for host bootstrap or recovery.
+    IssuePairingCode {
+        #[arg(long)]
+        user_id: String,
+        #[arg(long)]
+        device_kind: Option<String>,
+        #[arg(long, default_value = "")]
+        label: String,
+        #[arg(long, default_value_t = 600)]
+        ttl_secs: u32,
+    },
+    /// Revoke an unredeemed one-time pairing code.
+    RevokePairingCode {
+        #[arg(long)]
+        pairing_id: String,
     },
 }
 
@@ -152,6 +169,34 @@ pub async fn run(database_url: &str, command: TeamAdminCommand) -> Result<()> {
                 user_id.0,
                 role.as_str()
             );
+        }
+        TeamAdminCommand::IssuePairingCode {
+            user_id,
+            device_kind,
+            label,
+            ttl_secs,
+        } => {
+            let user_id = UserId(parse_uuid(Some(&user_id))?);
+            let store = Arc::new(store);
+            let auth = TeamAuthService::for_pairing_admin(store.clone(), store);
+            let issued = auth
+                .issue_pairing_code(user_id, None, device_kind.as_deref(), &label, Some(ttl_secs))
+                .await?;
+            println!("pairing_id: {}", issued.pairing_id);
+            println!("user_id: {}", issued.user_id.0);
+            println!("pairing_code: {}", issued.pairing_code);
+            println!(
+                "allowed_device_kind: {}",
+                issued.allowed_device_kind.as_deref().unwrap_or("any")
+            );
+            println!("expires_at: {}", issued.expires_at);
+            println!("expires_in: {}", issued.expires_in);
+        }
+        TeamAdminCommand::RevokePairingCode { pairing_id } => {
+            let store = Arc::new(store);
+            let auth = TeamAuthService::for_pairing_admin(store.clone(), store);
+            let revoked = auth.revoke_pairing_code(&pairing_id, None).await?;
+            println!("pairing_id: {} revoked: {}", pairing_id, revoked);
         }
     }
     Ok(())

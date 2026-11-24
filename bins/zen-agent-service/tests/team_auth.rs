@@ -1494,3 +1494,51 @@ async fn team_ingress_uses_public_origin_without_feishu_config() -> Result<()> {
     assert_eq!(feishu.status(), StatusCode::SERVICE_UNAVAILABLE);
     Ok(())
 }
+
+#[tokio::test]
+async fn team_admin_issue_and_revoke_pairing_code() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        temp.path().join("admin_pairing.db").display()
+    );
+    let store = Arc::new(SqliteRuntimeStateStore::connect(&url).await?);
+    let admin = store
+        .create_user(&TeamUser {
+            user_id: UserId(uuid::Uuid::new_v4()),
+            display_name: "Root Admin".into(),
+            org_role: OrgRole::Admin,
+            enabled: true,
+        })
+        .await?;
+
+    zen_agent_service::team_admin::run(
+        &url,
+        zen_agent_service::team_admin::TeamAdminCommand::IssuePairingCode {
+            user_id: admin.user_id.0.to_string(),
+            device_kind: Some("web".into()),
+            label: "Bootstrap Browser".into(),
+            ttl_secs: 600,
+        },
+    )
+    .await?;
+
+    let auth = TeamAuthService::for_pairing_admin(store.clone(), store.clone());
+    let listed = auth.list_pairing_codes(admin.user_id, 10).await?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].allowed_device_kind.as_deref(), Some("web"));
+    assert_eq!(listed[0].label, "Bootstrap Browser");
+    assert!(listed[0].revoked_at.is_none());
+
+    zen_agent_service::team_admin::run(
+        &url,
+        zen_agent_service::team_admin::TeamAdminCommand::RevokePairingCode {
+            pairing_id: listed[0].pairing_id.clone(),
+        },
+    )
+    .await?;
+
+    let after = auth.list_pairing_codes(admin.user_id, 10).await?;
+    assert!(after[0].revoked_at.is_some());
+    Ok(())
+}
