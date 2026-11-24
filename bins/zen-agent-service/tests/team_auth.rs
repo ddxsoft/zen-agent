@@ -1726,3 +1726,431 @@ async fn admin_pairing_code_endpoints_enforce_role_and_manage_lifecycle() -> Res
     assert!(item["revoked_at"].is_i64());
     Ok(())
 }
+
+#[tokio::test]
+async fn pairing_redeem_web_sets_httponly_cookie_and_authenticates_subsequent_requests() -> Result<()> {
+    use axum::{body::{to_bytes, Body}, http::{Request, StatusCode}};
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir()?;
+    let url = format!("sqlite://{}?mode=rwc", temp.path().join("web_cookie.db").display());
+    let store = Arc::new(SqliteRuntimeStateStore::connect(&url).await?);
+    let admin = store
+        .create_user(&TeamUser {
+            user_id: UserId(uuid::Uuid::new_v4()),
+            display_name: "Web Admin".into(),
+            org_role: OrgRole::Admin,
+            enabled: true,
+        })
+        .await?;
+    let bootstrap = TeamAuthService::for_pairing_admin(store.clone(), store.clone());
+    let issued = bootstrap
+        .issue_pairing_code(admin.user_id, None, Some("web"), "Admin Browser", Some(600))
+        .await?;
+
+    let ingress = zen_agent_service::team_auth::TeamIngress::authentication_only_with_origin(
+        None,
+        Some("https://zen.internal.example.com"),
+        store,
+        None,
+    )
+    .await?;
+    let app = zen_agent_service::team_auth::router(ingress);
+
+    let redeemed = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auth/pairing/redeem")
+                .header("host", "zen.internal.example.com")
+                .header("origin", "https://zen.internal.example.com")
+                .header("x-zen-requested-with", "web")
+                .header("content-type", "application/json")
+                .body(Body::from(format!(
+                    r#"{{"pairing_code":"{}","device_kind":"web","label":"Workstation"}}"#,
+                    issued.pairing_code
+                )))?,
+        )
+        .await?;
+    assert_eq!(redeemed.status(), StatusCode::OK);
+    let set_cookie = redeemed
+        .headers()
+        .get("set-cookie")
+        .expect("web redeem must set session cookie")
+        .to_str()?
+        .to_owned();
+    assert!(set_cookie.starts_with("zen_team_session=zen_"));
+    assert!(set_cookie.contains("HttpOnly"));
+    assert!(set_cookie.contains("SameSite=Strict"));
+    assert!(set_cookie.contains("Secure"));
+    assert!(set_cookie.contains("Path=/"));
+
+    let body_bytes = to_bytes(redeemed.into_body(), 65536).await?;
+    let body: serde_json::Value = serde_json::from_slice(&body_bytes)?;
+    assert_eq!(body["auth_mode"].as_str(), Some("cookie"));
+    assert_eq!(body["user_id"].as_str(), Some(admin.user_id.0.to_string().as_str()));
+    assert!(body.get("token").is_none(), "web redeem must never expose raw token in JSON");
+
+    let cookie_pair = set_cookie.split(';').next().unwrap().to_owned();
+
+    // GET /api/v1/me authenticated via HttpOnly cookie
+    let me = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/v1/me")
+                .header("host", "zen.internal.example.com")
+                .header("cookie", &cookie_pair)
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(me.status(), StatusCode::OK);
+    let me_json: serde_json::Value = serde_json::from_slice(&to_bytes(me.into_body(), 65536).await?)?;
+    assert_eq!(me_json["user_id"].as_str(), Some(admin.user_id.0.to_string().as_str()));
+    assert_eq!(me_json["org_role"].as_str(), Some("admin"));
+
+    // Cookie-authenticated POST succeeds with Origin + X-Zen-Requested-With: web
+    let created = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/team/users")
+                .header("host", "zen.internal.example.com")
+                .header("origin", "https://zen.internal.example.com")
+                .header("x-zen-requested-with", "web")
+                .header("cookie", &cookie_pair)
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"display_name":"New Member"}"#))?,
+        )
+        .await?;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    Ok(())
+}
+
+#[tokio::test]
+async fn cookie_csrf_and_smuggling_defenses_block_unsafe_requests() -> Result<()> {
+    use axum::{body::{to_bytes, Body}, http::{Request, StatusCode}};
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir()?;
+    let url = format!("sqlite://{}?mode=rwc", temp.path().join("csrf.db").display());
+    let store = Arc::new(SqliteRuntimeStateStore::connect(&url).await?);
+    let admin = store
+        .create_user(&TeamUser {
+            user_id: UserId(uuid::Uuid::new_v4()),
+            display_name: "Admin".into(),
+            org_role: OrgRole::Admin,
+            enabled: true,
+        })
+        .await?;
+    let bootstrap = TeamAuthService::for_pairing_admin(store.clone(), store.clone());
+    let issued = bootstrap
+        .issue_pairing_code(admin.user_id, None, None, "Browser", Some(600))
+        .await?;
+
+    let ingress = zen_agent_service::team_auth::TeamIngress::authentication_only_with_origin(
+        None,
+        Some("https://zen.internal.example.com"),
+        store,
+        None,
+    )
+    .await?;
+    let app = zen_agent_service::team_auth::router(ingress);
+
+    // Login CSRF: web redeem missing Origin -> 403
+    let no_origin_redeem = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auth/pairing/redeem")
+                .header("host", "zen.internal.example.com")
+                .header("x-zen-requested-with", "web")
+                .header("content-type", "application/json")
+                .body(Body::from(format!(
+                    r#"{{"pairing_code":"{}","device_kind":"web"}}"#,
+                    issued.pairing_code
+                )))?,
+        )
+        .await?;
+    assert_eq!(no_origin_redeem.status(), StatusCode::FORBIDDEN);
+
+    // Login CSRF: web redeem missing X-Zen-Requested-With -> 403
+    let no_xhr_redeem = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auth/pairing/redeem")
+                .header("host", "zen.internal.example.com")
+                .header("origin", "https://zen.internal.example.com")
+                .header("content-type", "application/json")
+                .body(Body::from(format!(
+                    r#"{{"pairing_code":"{}","device_kind":"web"}}"#,
+                    issued.pairing_code
+                )))?,
+        )
+        .await?;
+    assert_eq!(no_xhr_redeem.status(), StatusCode::FORBIDDEN);
+
+    // Legitimate web redeem still works (code wasn't consumed by rejected CSRF attempts)
+    let redeemed = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auth/pairing/redeem")
+                .header("host", "zen.internal.example.com")
+                .header("origin", "https://zen.internal.example.com")
+                .header("x-zen-requested-with", "web")
+                .header("content-type", "application/json")
+                .body(Body::from(format!(
+                    r#"{{"pairing_code":"{}","device_kind":"web"}}"#,
+                    issued.pairing_code
+                )))?,
+        )
+        .await?;
+    assert_eq!(redeemed.status(), StatusCode::OK);
+    let cookie_pair = redeemed
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()?
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+
+    // Replay returns 400 invalid_pairing_code without echoing submitted code
+    let replay = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auth/pairing/redeem")
+                .header("host", "zen.internal.example.com")
+                .header("origin", "https://zen.internal.example.com")
+                .header("x-zen-requested-with", "web")
+                .header("content-type", "application/json")
+                .body(Body::from(format!(
+                    r#"{{"pairing_code":"{}","device_kind":"web"}}"#,
+                    issued.pairing_code
+                )))?,
+        )
+        .await?;
+    assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
+    let replay_text = String::from_utf8_lossy(&to_bytes(replay.into_body(), 65536).await?).into_owned();
+    assert!(!replay_text.contains(&issued.pairing_code));
+    assert!(replay_text.contains("invalid_pairing_code"));
+
+    // Cookie POST missing Origin -> 403
+    let missing_origin = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/team/users")
+                .header("host", "zen.internal.example.com")
+                .header("x-zen-requested-with", "web")
+                .header("cookie", &cookie_pair)
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"display_name":"Blocked"}"#))?,
+        )
+        .await?;
+    assert_eq!(missing_origin.status(), StatusCode::FORBIDDEN);
+
+    // Cookie POST missing X-Zen-Requested-With -> 403
+    let missing_xhr = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/team/users")
+                .header("host", "zen.internal.example.com")
+                .header("origin", "https://zen.internal.example.com")
+                .header("cookie", &cookie_pair)
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"display_name":"Blocked"}"#))?,
+        )
+        .await?;
+    assert_eq!(missing_xhr.status(), StatusCode::FORBIDDEN);
+
+    // Duplicate session cookie smuggling -> 401
+    let smuggled = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/v1/me")
+                .header("host", "zen.internal.example.com")
+                .header("cookie", format!("{cookie_pair}; {cookie_pair}"))
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(smuggled.status(), StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
+#[tokio::test]
+async fn cookie_logout_revokes_token_and_clears_cookie() -> Result<()> {
+    use axum::{body::Body, http::{Request, StatusCode}};
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir()?;
+    let url = format!("sqlite://{}?mode=rwc", temp.path().join("logout.db").display());
+    let store = Arc::new(SqliteRuntimeStateStore::connect(&url).await?);
+    let user = store
+        .create_user(&TeamUser {
+            user_id: UserId(uuid::Uuid::new_v4()),
+            display_name: "Logout User".into(),
+            org_role: OrgRole::Member,
+            enabled: true,
+        })
+        .await?;
+    let bootstrap = TeamAuthService::for_pairing_admin(store.clone(), store.clone());
+    let issued = bootstrap
+        .issue_pairing_code(user.user_id, None, Some("web"), "Browser", Some(600))
+        .await?;
+
+    let ingress = zen_agent_service::team_auth::TeamIngress::authentication_only_with_origin(
+        None,
+        Some("https://zen.internal.example.com"),
+        store,
+        None,
+    )
+    .await?;
+    let app = zen_agent_service::team_auth::router(ingress);
+
+    let redeemed = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auth/pairing/redeem")
+                .header("host", "zen.internal.example.com")
+                .header("origin", "https://zen.internal.example.com")
+                .header("x-zen-requested-with", "web")
+                .header("content-type", "application/json")
+                .body(Body::from(format!(
+                    r#"{{"pairing_code":"{}","device_kind":"web"}}"#,
+                    issued.pairing_code
+                )))?,
+        )
+        .await?;
+    let cookie_pair = redeemed
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()?
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+
+    let logout = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auth/token/revoke")
+                .header("host", "zen.internal.example.com")
+                .header("origin", "https://zen.internal.example.com")
+                .header("x-zen-requested-with", "web")
+                .header("cookie", &cookie_pair)
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(logout.status(), StatusCode::NO_CONTENT);
+    let cleared = logout
+        .headers()
+        .get("set-cookie")
+        .expect("logout must clear session cookie")
+        .to_str()?;
+    assert!(cleared.starts_with("zen_team_session=;"));
+    assert!(cleared.contains("Max-Age=0"));
+
+    // Reusing old cookie must now be unauthorized
+    let after = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/v1/me")
+                .header("host", "zen.internal.example.com")
+                .header("cookie", &cookie_pair)
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(after.status(), StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
+#[tokio::test]
+async fn pairing_redeem_mobile_and_cli_returns_bearer_without_cookie() -> Result<()> {
+    use axum::{body::{to_bytes, Body}, http::{Request, StatusCode}};
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir()?;
+    let url = format!("sqlite://{}?mode=rwc", temp.path().join("mobile_redeem.db").display());
+    let store = Arc::new(SqliteRuntimeStateStore::connect(&url).await?);
+    let member = store
+        .create_user(&TeamUser {
+            user_id: UserId(uuid::Uuid::new_v4()),
+            display_name: "Mobile Member".into(),
+            org_role: OrgRole::Member,
+            enabled: true,
+        })
+        .await?;
+    let bootstrap = TeamAuthService::for_pairing_admin(store.clone(), store.clone());
+    let issued = bootstrap
+        .issue_pairing_code(member.user_id, None, Some("mobile"), "Member Phone", Some(600))
+        .await?;
+
+    let ingress = zen_agent_service::team_auth::TeamIngress::authentication_only_with_origin(
+        None,
+        Some("https://zen.internal.example.com"),
+        store,
+        None,
+    )
+    .await?;
+    let app = zen_agent_service::team_auth::router(ingress);
+
+    // Mobile client calls without browser Origin / X-Zen-Requested-With headers
+    let redeemed = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auth/pairing/redeem")
+                .header("host", "zen.internal.example.com")
+                .header("content-type", "application/json")
+                .body(Body::from(format!(
+                    r#"{{"pairing_code":"{}","device_kind":"mobile","label":"iPhone 16"}}"#,
+                    issued.pairing_code
+                )))?,
+        )
+        .await?;
+    assert_eq!(redeemed.status(), StatusCode::OK);
+    assert!(
+        redeemed.headers().get("set-cookie").is_none(),
+        "mobile redeem must not emit browser cookies"
+    );
+    let body: serde_json::Value =
+        serde_json::from_slice(&to_bytes(redeemed.into_body(), 65536).await?)?;
+    assert_eq!(body["auth_mode"].as_str(), Some("bearer"));
+    let token = body["token"].as_str().expect("mobile bearer token");
+    assert!(token.starts_with("zen_"));
+
+    let me = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/v1/me")
+                .header("host", "zen.internal.example.com")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(me.status(), StatusCode::OK);
+    Ok(())
+}

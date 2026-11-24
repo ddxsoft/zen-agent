@@ -55,6 +55,8 @@ const BRIDGE_ROUTES: &[&str] = &[
     "/zenagent.control.v1.ChannelControl/SubmitChannelIngress",
 ];
 const COOKIE: &str = "__Host-zen-login";
+const SESSION_COOKIE: &str = "zen_team_session";
+const WEB_CSRF_HEADER: &str = "x-zen-requested-with";
 
 /// Only a hash is retained by long-lived responses; never the bearer secret.
 #[derive(Clone)]
@@ -569,15 +571,23 @@ struct CallbackInput {
     state: String,
     code: String,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RedeemPairingInput {
+    pairing_code: String,
+    device_kind: String,
+    #[serde(default)]
+    label: String,
+}
 fn failure(status: StatusCode, code: &str) -> Response {
     (status, Json(json!({"error":code}))).into_response()
 }
-fn cookie(headers: &HeaderMap) -> Option<&str> {
+fn named_cookie<'a>(headers: &'a HeaderMap, target: &str) -> Option<&'a str> {
     let mut found = None;
     for header in headers.get_all("cookie") {
         for part in header.to_str().ok()?.split(';') {
             if let Some((name, value)) = part.trim().split_once('=') {
-                if name == COOKIE {
+                if name == target {
                     if found.is_some() {
                         return None;
                     }
@@ -587,6 +597,34 @@ fn cookie(headers: &HeaderMap) -> Option<&str> {
         }
     }
     found
+}
+fn cookie(headers: &HeaderMap) -> Option<&str> {
+    named_cookie(headers, COOKIE)
+}
+fn session_cookie(headers: &HeaderMap) -> Option<&str> {
+    named_cookie(headers, SESSION_COOKIE)
+}
+fn has_valid_web_csrf(headers: &HeaderMap, origin: &str) -> bool {
+    headers
+        .get("origin")
+        .and_then(|v| v.to_str().ok())
+        == Some(origin)
+        && headers
+            .get(WEB_CSRF_HEADER)
+            .and_then(|v| v.to_str().ok())
+            == Some("web")
+}
+fn session_cookie_header(origin: &str, value: &str, max_age: u32) -> http::HeaderValue {
+    let secure = if origin.starts_with("https://") {
+        "; Secure"
+    } else {
+        ""
+    };
+    format!(
+        "{SESSION_COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict{secure}; Max-Age={max_age}"
+    )
+    .parse()
+    .expect("valid session cookie header")
 }
 fn poll_json(value: LoginPoll) -> Value {
     match value {
@@ -613,6 +651,7 @@ pub fn router(ingress: TeamIngress) -> Router {
         .route("/auth/device/poll", post(poll))
         .route("/auth/device", get(confirm_page).post(confirm))
         .route("/auth/feishu/callback", get(callback))
+        .route("/auth/pairing/redeem", post(redeem_pairing))
         .route("/api/v1/me", get(me))
         .route("/api/v1/team/:kind/:id", get(stored_resource))
         .route("/api/v1/team/document_exports/:id/pdf", get(document_pdf))
@@ -677,7 +716,10 @@ async fn http_authorize(
             (request.method().as_str(), request.uri().path()),
             (
                 "POST",
-                "/auth/device/start" | "/auth/device/poll" | "/auth/device"
+                "/auth/device/start"
+                    | "/auth/device/poll"
+                    | "/auth/device"
+                    | "/auth/pairing/redeem"
             ) | (
                 "GET",
                 "/auth/device"
@@ -698,19 +740,31 @@ async fn http_authorize(
             failure(StatusCode::FORBIDDEN, "request_not_permitted")
         } else if public || is_team_web {
             next.run(request).await
-        } else if let (Some(auth), Some(token)) = (&ingress.auth, bearer(request.headers())) {
-            match auth.authenticate(token, ExecutionOrigin::RemoteHttp).await {
-                Ok(actor) => {
-                    let token_hash =
-                        TeamTokenHash(zen_agent_app::team_auth::credential_hash(token));
-                    request.extensions_mut().insert(token_hash);
-                    request.extensions_mut().insert(actor);
-                    next.run(request).await
-                }
-                Err(_) => failure(StatusCode::UNAUTHORIZED, "invalid_token"),
-            }
         } else {
-            failure(StatusCode::UNAUTHORIZED, "invalid_token")
+            let credential = bearer(request.headers())
+                .map(|t| (t, false))
+                .or_else(|| session_cookie(request.headers()).map(|t| (t, true)));
+            if let (Some(auth), Some((token, via_cookie))) = (&ingress.auth, credential) {
+                if via_cookie
+                    && !matches!(request.method(), &http::Method::GET | &http::Method::HEAD)
+                    && !has_valid_web_csrf(request.headers(), &ingress.origin)
+                {
+                    failure(StatusCode::FORBIDDEN, "request_not_permitted")
+                } else {
+                    match auth.authenticate(token, ExecutionOrigin::RemoteHttp).await {
+                        Ok(actor) => {
+                            let token_hash =
+                                TeamTokenHash(zen_agent_app::team_auth::credential_hash(token));
+                            request.extensions_mut().insert(token_hash);
+                            request.extensions_mut().insert(actor);
+                            next.run(request).await
+                        }
+                        Err(_) => failure(StatusCode::UNAUTHORIZED, "invalid_token"),
+                    }
+                }
+            } else {
+                failure(StatusCode::UNAUTHORIZED, "invalid_token")
+            }
         }
     };
     // Extractor failures are redacted as well: never return submitted code/cookie/token text.
@@ -859,10 +913,62 @@ async fn me(axum::Extension(actor): axum::Extension<ActorContext>) -> Json<Value
         json!({"user_id":actor.user_id().0.to_string(),"display_name":actor.display_name(),"org_role":actor.org_role().as_str()}),
     )
 }
+async fn redeem_pairing(
+    State(s): State<TeamIngress>,
+    headers: HeaderMap,
+    Json(input): Json<RedeemPairingInput>,
+) -> Response {
+    let Some(auth) = &s.auth else {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "login_not_configured");
+    };
+    if input.device_kind == "web" && !has_valid_web_csrf(&headers, &s.origin) {
+        return failure(StatusCode::FORBIDDEN, "request_not_permitted");
+    }
+    let redeemed = match auth
+        .redeem_pairing_code(&input.pairing_code, &input.device_kind, &input.label)
+        .await
+    {
+        Ok(redeemed) => redeemed,
+        Err(_) => return failure(StatusCode::BAD_REQUEST, "invalid_pairing_code"),
+    };
+    if input.device_kind == "web" {
+        let mut response = Json(json!({
+            "user_id": redeemed.user_id.0.to_string(),
+            "expires_in": redeemed.expires_in,
+            "auth_mode": "cookie",
+        }))
+        .into_response();
+        response.headers_mut().insert(
+            http::header::SET_COOKIE,
+            session_cookie_header(&s.origin, &redeemed.token, redeemed.expires_in),
+        );
+        response
+    } else {
+        Json(json!({
+            "token": redeemed.token,
+            "user_id": redeemed.user_id.0.to_string(),
+            "expires_in": redeemed.expires_in,
+            "auth_mode": "bearer",
+        }))
+        .into_response()
+    }
+}
 async fn revoke(State(s): State<TeamIngress>, headers: HeaderMap) -> Response {
-    match (s.auth, bearer(&headers)) {
-        (Some(auth), Some(token)) => match auth.revoke(token).await {
-            Ok(()) => StatusCode::NO_CONTENT.into_response(),
+    let credential = bearer(&headers)
+        .map(|t| (t, false))
+        .or_else(|| session_cookie(&headers).map(|t| (t, true)));
+    match (&s.auth, credential) {
+        (Some(auth), Some((token, via_cookie))) => match auth.revoke(token).await {
+            Ok(()) => {
+                let mut response = StatusCode::NO_CONTENT.into_response();
+                if via_cookie {
+                    response.headers_mut().insert(
+                        http::header::SET_COOKIE,
+                        session_cookie_header(&s.origin, "", 0),
+                    );
+                }
+                response
+            }
             Err(_) => failure(StatusCode::UNAUTHORIZED, "invalid_token"),
         },
         _ => failure(StatusCode::UNAUTHORIZED, "invalid_token"),
