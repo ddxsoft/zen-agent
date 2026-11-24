@@ -394,6 +394,9 @@ impl TeamIngress {
     pub fn team_enforced(&self) -> bool {
         self.auth.is_some()
     }
+    pub(crate) fn auth(&self) -> Option<&Arc<TeamAuthService>> {
+        self.auth.as_ref()
+    }
     pub fn origin(&self) -> &str {
         &self.origin
     }

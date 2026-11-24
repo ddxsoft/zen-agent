@@ -1542,3 +1542,187 @@ async fn team_admin_issue_and_revoke_pairing_code() -> Result<()> {
     assert!(after[0].revoked_at.is_some());
     Ok(())
 }
+
+#[tokio::test]
+async fn admin_pairing_code_endpoints_enforce_role_and_manage_lifecycle() -> Result<()> {
+    use axum::{body::{to_bytes, Body}, http::{Request, StatusCode}};
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        temp.path().join("admin_http_pairing.db").display()
+    );
+    let store = Arc::new(SqliteRuntimeStateStore::connect(&url).await?);
+    let admin = store
+        .create_user(&TeamUser {
+            user_id: UserId(uuid::Uuid::new_v4()),
+            display_name: "Admin".into(),
+            org_role: OrgRole::Admin,
+            enabled: true,
+        })
+        .await?;
+    let member = store
+        .create_user(&TeamUser {
+            user_id: UserId(uuid::Uuid::new_v4()),
+            display_name: "Member".into(),
+            org_role: OrgRole::Member,
+            enabled: true,
+        })
+        .await?;
+
+    let bootstrap = TeamAuthService::for_pairing_admin(store.clone(), store.clone());
+    let admin_seed = bootstrap
+        .issue_pairing_code(admin.user_id, None, Some("cli"), "admin-cli", Some(300))
+        .await?;
+    let admin_token = bootstrap
+        .redeem_pairing_code(&admin_seed.pairing_code, "cli", "admin-cli")
+        .await?
+        .token;
+    let member_seed = bootstrap
+        .issue_pairing_code(member.user_id, None, Some("cli"), "member-cli", Some(300))
+        .await?;
+    let member_token = bootstrap
+        .redeem_pairing_code(&member_seed.pairing_code, "cli", "member-cli")
+        .await?
+        .token;
+
+    let ingress = zen_agent_service::team_auth::TeamIngress::authentication_only_with_origin(
+        None,
+        Some("https://zen.internal.example.com"),
+        store,
+        None,
+    )
+    .await?;
+    let app = zen_agent_service::team_auth::router(ingress);
+
+    // Non-admin member must be forbidden from issuing or listing pairing codes
+    let forbidden_post = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/team/users/{}/pairing-codes", member.user_id.0))
+                .header("host", "zen.internal.example.com")
+                .header("authorization", format!("Bearer {member_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"device_kind":"mobile","label":"My Phone"}"#))?,
+        )
+        .await?;
+    assert_eq!(forbidden_post.status(), StatusCode::FORBIDDEN);
+
+    let forbidden_get = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/api/v1/team/users/{}/pairing-codes", member.user_id.0))
+                .header("host", "zen.internal.example.com")
+                .header("authorization", format!("Bearer {member_token}"))
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(forbidden_get.status(), StatusCode::FORBIDDEN);
+
+    // Admin issues pairing code -> 201 with code and qr_payload
+    let created = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/team/users/{}/pairing-codes", member.user_id.0))
+                .header("host", "zen.internal.example.com")
+                .header("authorization", format!("Bearer {admin_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"device_kind":"mobile","label":"Member Phone","ttl_secs":600}"#,
+                ))?,
+        )
+        .await?;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let body: serde_json::Value =
+        serde_json::from_slice(&to_bytes(created.into_body(), 65536).await?)?;
+    let pairing_id = body["pairing_id"].as_str().unwrap().to_owned();
+    let pairing_code = body["pairing_code"].as_str().unwrap().to_owned();
+    assert!(pairing_code.starts_with("zen_pair_"));
+    assert_eq!(body["expires_in"].as_u64(), Some(600));
+    assert_eq!(
+        body["qr_payload"]["origin"].as_str(),
+        Some("https://zen.internal.example.com")
+    );
+    assert_eq!(
+        body["qr_payload"]["pairing_code"].as_str(),
+        Some(pairing_code.as_str())
+    );
+
+    // Admin lists pairing codes -> includes metadata, NEVER raw pairing_code
+    let list_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/api/v1/team/users/{}/pairing-codes", member.user_id.0))
+                .header("host", "zen.internal.example.com")
+                .header("authorization", format!("Bearer {admin_token}"))
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(list_resp.status(), StatusCode::OK);
+    let list_bytes = to_bytes(list_resp.into_body(), 65536).await?;
+    let list_text = String::from_utf8_lossy(&list_bytes);
+    assert!(!list_text.contains(&pairing_code), "list endpoint must never expose raw pairing code");
+    let list_json: serde_json::Value = serde_json::from_slice(&list_bytes)?;
+    let items = list_json["items"].as_array().unwrap();
+    assert!(items.iter().any(|item| item["pairing_id"] == pairing_id));
+
+    // Non-admin member cannot revoke pairing code
+    let forbidden_del = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/v1/team/pairing-codes/{pairing_id}"))
+                .header("host", "zen.internal.example.com")
+                .header("authorization", format!("Bearer {member_token}"))
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(forbidden_del.status(), StatusCode::FORBIDDEN);
+
+    // Admin revokes pairing code -> 204
+    let revoked = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/v1/team/pairing-codes/{pairing_id}"))
+                .header("host", "zen.internal.example.com")
+                .header("authorization", format!("Bearer {admin_token}"))
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(revoked.status(), StatusCode::NO_CONTENT);
+
+    // Listed item now has revoked_at populated
+    let after_resp = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/api/v1/team/users/{}/pairing-codes", member.user_id.0))
+                .header("host", "zen.internal.example.com")
+                .header("authorization", format!("Bearer {admin_token}"))
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(after_resp.status(), StatusCode::OK);
+    let after_json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(after_resp.into_body(), 65536).await?)?;
+    let item = after_json["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["pairing_id"] == pairing_id)
+        .unwrap();
+    assert!(item["revoked_at"].is_i64());
+    Ok(())
+}

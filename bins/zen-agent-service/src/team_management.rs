@@ -15,6 +15,14 @@ use zen_agent_ports::TeamIdentityStorePort;
 pub(crate) fn router() -> Router<TeamIngress> {
     Router::new()
         .route("/api/v1/team/users", get(users).post(create_user))
+        .route(
+            "/api/v1/team/users/:user_id/pairing-codes",
+            get(list_pairing_codes).post(issue_pairing_code),
+        )
+        .route(
+            "/api/v1/team/pairing-codes/:pairing_id",
+            axum::routing::delete(revoke_pairing_code),
+        )
         .route("/api/v1/team/projects", get(projects).post(create_project))
         .route("/api/v1/team/projects/:project_id/members", get(members))
         .route("/api/v1/team/policy", get(policy))
@@ -49,8 +57,16 @@ fn response<T: Serialize>(result: Result<T>, success: StatusCode) -> Response {
                 | "team.governance.forbidden"
                 | "team.admin.required"
                 | "team.resource.denied" => StatusCode::FORBIDDEN,
-                "team.management.not_found" => StatusCode::NOT_FOUND,
-                _ if code.starts_with("team.management.invalid_") => StatusCode::BAD_REQUEST,
+                "team.management.not_found"
+                | "team.pairing.user_not_found"
+                | "team.pairing.not_found" => StatusCode::NOT_FOUND,
+                "team.pairing.limit_reached" => StatusCode::CONFLICT,
+                "team.pairing.user_disabled" => StatusCode::BAD_REQUEST,
+                _ if code.starts_with("team.management.invalid_")
+                    || code.starts_with("team.pairing.invalid_") =>
+                {
+                    StatusCode::BAD_REQUEST
+                }
                 _ => StatusCode::SERVICE_UNAVAILABLE,
             };
             let code = if status == StatusCode::SERVICE_UNAVAILABLE {
@@ -240,4 +256,102 @@ async fn policy(
         .await,
         StatusCode::OK,
     )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IssuePairingCodeInput {
+    device_kind: Option<String>,
+    #[serde(default)]
+    label: String,
+    ttl_secs: Option<u32>,
+}
+
+async fn require_admin_auth<'a>(
+    s: &'a TeamIngress,
+    actor: &ActorContext,
+) -> Result<&'a std::sync::Arc<zen_agent_app::team_auth::TeamAuthService>> {
+    let runtime = s
+        .team_audit
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("team.management.unavailable"))?;
+    zen_agent_app::team_resources::TeamResourceService::new(runtime.clone())
+        .require_admin(actor)
+        .await?;
+    s.auth()
+        .ok_or_else(|| anyhow::anyhow!("team.management.unavailable"))
+}
+
+async fn issue_pairing_code(
+    State(s): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path(user_id): Path<uuid::Uuid>,
+    Json(input): Json<IssuePairingCodeInput>,
+) -> Response {
+    response(
+        async {
+            let auth = require_admin_auth(&s, &actor).await?;
+            let issued = auth
+                .issue_pairing_code(
+                    UserId(user_id),
+                    Some(actor.user_id()),
+                    input.device_kind.as_deref(),
+                    &input.label,
+                    input.ttl_secs,
+                )
+                .await?;
+            Ok(serde_json::json!({
+                "pairing_id": issued.pairing_id,
+                "user_id": issued.user_id.0.to_string(),
+                "pairing_code": issued.pairing_code,
+                "allowed_device_kind": issued.allowed_device_kind,
+                "label": issued.label,
+                "expires_at": issued.expires_at,
+                "expires_in": issued.expires_in,
+                "qr_payload": {
+                    "origin": s.origin(),
+                    "pairing_code": issued.pairing_code,
+                }
+            }))
+        }
+        .await,
+        StatusCode::CREATED,
+    )
+}
+
+async fn list_pairing_codes(
+    State(s): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path(user_id): Path<uuid::Uuid>,
+    Query(q): Query<PageQuery>,
+) -> Response {
+    response(
+        async {
+            let auth = require_admin_auth(&s, &actor).await?;
+            let items = auth.list_pairing_codes(UserId(user_id), q.limit()).await?;
+            Ok(serde_json::json!({ "items": items }))
+        }
+        .await,
+        StatusCode::OK,
+    )
+}
+
+async fn revoke_pairing_code(
+    State(s): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path(pairing_id): Path<uuid::Uuid>,
+) -> Response {
+    let result: Result<()> = async {
+        let auth = require_admin_auth(&s, &actor).await?;
+        let revoked = auth
+            .revoke_pairing_code(&pairing_id.to_string(), Some(actor.user_id()))
+            .await?;
+        anyhow::ensure!(revoked, "team.pairing.not_found");
+        Ok(())
+    }
+    .await;
+    match result {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => response::<()>(Err(error), StatusCode::NO_CONTENT),
+    }
 }
