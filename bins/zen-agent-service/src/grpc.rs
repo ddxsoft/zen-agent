@@ -1371,16 +1371,23 @@ where
                 .with_graceful_shutdown(stop.cancelled_owned())
                 .await
         }))
-    } else if let (Some(c), Some(state)) = (&config.mobile_http, composition.state()) {
-        let http_listener = TcpListener::bind(c.listen_address).await?;
-        let stop = stopping.clone();
-        Some(tokio::spawn(async move {
-            axum::serve(http_listener, zen_agent_http::router(state))
-                .with_graceful_shutdown(stop.cancelled_owned())
-                .await
-        }))
     } else {
-        None
+        #[cfg(feature = "edition-personal")]
+        let personal_http_task =
+            if let (Some(c), Some(state)) = (&config.mobile_http, composition.state()) {
+                let http_listener = TcpListener::bind(c.listen_address).await?;
+                let stop = stopping.clone();
+                Some(tokio::spawn(async move {
+                    axum::serve(http_listener, zen_agent_http::router(state))
+                        .with_graceful_shutdown(stop.cancelled_owned())
+                        .await
+                }))
+            } else {
+                None
+            };
+        #[cfg(not(feature = "edition-personal"))]
+        let personal_http_task = None;
+        personal_http_task
     };
     composition.ready();
     let grpc_stopping = stopping.clone();

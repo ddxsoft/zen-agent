@@ -35,7 +35,7 @@ use zen_agent_domain::{
     SandboxRequestIdentity, SandboxRuntimeError, SecurityDigest,
 };
 use zen_agent_ports::SandboxRuntimePort;
-use zen_agent_sandbox_init::WorkloadBundleManifest;
+use zen_agent_sandbox_protocol::WorkloadBundleManifest;
 use zen_agent_sandbox_protocol::{
     activation_request_digest, ActivationMode, Frame, ProtocolLimits,
 };

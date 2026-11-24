@@ -571,11 +571,12 @@ mod tests {
         );
         let bundle =
             PathBuf::from(plan.authorization_root().display_path()).join(".zen-opaque-shell");
-        let manifest = zen_agent_sandbox_init::WorkloadBundleManifest::load_and_verify_linux_abi(
-            &bundle,
-            "linux/amd64",
-        )
-        .expect("opaque shell bundle");
+        let manifest =
+            zen_agent_sandbox_protocol::WorkloadBundleManifest::load_and_verify_linux_abi(
+                &bundle,
+                "linux/amd64",
+            )
+            .expect("opaque shell bundle");
         assert_eq!(manifest.entry, "zen-shell");
         assert!(manifest.interpreter.is_none());
         assert!(manifest.dependencies.is_empty());
@@ -675,7 +676,7 @@ mod tests {
             b"print(1)\n"
         );
         assert!(!projection.join("big.bin").exists());
-        zen_agent_sandbox_init::WorkloadBundleManifest::load_and_verify_linux_abi(
+        zen_agent_sandbox_protocol::WorkloadBundleManifest::load_and_verify_linux_abi(
             &projection.join(".zen-opaque-shell"),
             "linux/amd64",
         )

@@ -6,7 +6,9 @@ license.workspace = true
 
 [features]
 default = ["full"]
-protected-secrets = ["dep:anyhow", "dep:async-trait", "dep:keyring"]
+desktop-keyring = ["dep:keyring"]
+windows-platform = ["dep:windows-sys"]
+protected-secrets = ["dep:anyhow", "dep:async-trait"]
 local-embeddings = ["dep:ort", "dep:tokenizers", "dep:anyhow", "dep:serde", "dep:serde_json", "dep:sha2", "dep:async-trait", "dep:tokio", "dep:tokio-util", "dep:zen-agent-domain", "dep:zen-agent-ports"]
 web-test-fixture = ["full"]
 channels = [
@@ -24,7 +26,7 @@ channels = [
   "dep:zen-agent-domain",
   "dep:zen-agent-ports",
 ]
-full = [
+core-runtime = [
   "protected-secrets",
   "dep:tokio-util",
   "dep:hmac",
@@ -33,7 +35,6 @@ full = [
   "dep:url",
   "channels",
   "dep:ed25519-dalek",
-  "dep:keyring",
   "dep:libc",
   "dep:ring",
   "dep:serde",
@@ -45,9 +46,8 @@ full = [
   "dep:zeroize",
   "dep:zen-agent-core",
   "dep:zen-agent-sandbox-protocol",
-  "dep:zen-agent-sandbox-init",
-  "dep:windows-sys",
 ]
+full = ["core-runtime", "desktop-keyring", "windows-platform"]
 
 [dependencies]
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"], optional = true }
@@ -74,7 +74,7 @@ sha2 = { workspace = true, optional = true }
 sqlx = { workspace = true, optional = true }
 tar = { workspace = true, optional = true }
 time = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["io-std"], optional = true }
 toml = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
@@ -82,7 +82,6 @@ zen-agent-domain = { path = "../zen-agent-domain", optional = true }
 zen-agent-core = { path = "../zen-agent-core", optional = true }
 zen-agent-ports = { path = "../zen-agent-ports", optional = true }
 zen-agent-sandbox-protocol = { path = "../zen-agent-sandbox-protocol", optional = true }
-zen-agent-sandbox-init = { path = "../../bins/zen-agent-sandbox-init", optional = true }
 
 [dev-dependencies]
 tracing.workspace = true
@@ -105,13 +104,13 @@ windows-sys = { version = "0.61.2", optional = true, features = [
 
 [[bin]]
 name = "zen-agent-session-worker"
-required-features = ["full"]
+required-features = ["core-runtime"]
 path = "src/bin/session_worker.rs"
 test = false
 
 [[bin]]
 name = "mcp_stdio_fixture"
-required-features = ["full"]
+required-features = ["core-runtime"]
 path = "src/bin/mcp_stdio_fixture.rs"
 test = false
 

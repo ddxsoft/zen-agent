@@ -156,7 +156,7 @@ impl DockerPreparedSpecInput {
                 return Err(capability_mismatch());
             }
         }
-        zen_agent_sandbox_init::WorkloadBundleManifest::load_and_verify(bundle_root)
+        zen_agent_sandbox_protocol::WorkloadBundleManifest::load_and_verify(bundle_root)
             .map_err(|_| capability_mismatch())?;
         Ok(Self {
             execution_id,

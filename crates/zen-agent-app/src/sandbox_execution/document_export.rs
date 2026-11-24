@@ -192,9 +192,10 @@ fn binding(path: &Path, digest: SecurityDigest) -> Result<ResourceBinding> {
 }
 fn verify_abi(bundle: &Path, platform: &str) -> Result<()> {
     ensure!(platform == "linux/amd64", "document.setup_needed");
-    let manifest =
-        zen_agent_sandbox_init::WorkloadBundleManifest::load_and_verify_linux_abi(bundle, platform)
-            .map_err(|_| anyhow::anyhow!("document.setup_needed"))?;
+    let manifest = zen_agent_sandbox_protocol::WorkloadBundleManifest::load_and_verify_linux_abi(
+        bundle, platform,
+    )
+    .map_err(|_| anyhow::anyhow!("document.setup_needed"))?;
     ensure!(
         manifest.entry == "zen-agent-document-worker"
             && manifest.interpreter.is_none()

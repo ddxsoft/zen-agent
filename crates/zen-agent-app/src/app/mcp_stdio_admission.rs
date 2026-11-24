@@ -83,7 +83,7 @@ pub(crate) fn descriptor(
         "mcp.stdio.bundle_setup_needed"
     );
     let bundle = executable.parent().unwrap();
-    let manifest = zen_agent_sandbox_init::WorkloadBundleManifest::load_and_verify_linux_abi(
+    let manifest = zen_agent_sandbox_protocol::WorkloadBundleManifest::load_and_verify_linux_abi(
         bundle,
         "linux/amd64",
     )

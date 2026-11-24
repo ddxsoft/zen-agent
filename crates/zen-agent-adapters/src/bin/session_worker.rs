@@ -378,35 +378,74 @@ async fn git_query(request: ToolExecutionRequest) -> Result<ToolExecutionResult>
     })
 }
 fn prepare_repository_bundle_export(repo: &Path, export: &Path, sha: &str) -> Result<()> {
-    ensure!(zen_agent_domain::valid_repository_sha(sha), "repository.invalid_commit");
+    ensure!(
+        zen_agent_domain::valid_repository_sha(sha),
+        "repository.invalid_commit"
+    );
     std::fs::create_dir_all(export.join("objects/info"))?;
     std::fs::create_dir_all(export.join("refs/heads"))?;
     std::fs::write(export.join("HEAD"), b"ref: refs/heads/candidate\n")?;
     std::fs::write(export.join("refs/heads/candidate"), format!("{sha}\n"))?;
-    std::fs::write(export.join("objects/info/alternates"), format!("{}\n", repo.join(".git/objects").display()))?;
-    std::fs::write(export.join("config"), if sha.len() == 64 {
-        "[core]\nrepositoryformatversion = 1\nbare = true\n[extensions]\nobjectformat = sha256\n"
-    } else { "[core]\nrepositoryformatversion = 0\nbare = true\n" })?;
+    std::fs::write(
+        export.join("objects/info/alternates"),
+        format!("{}\n", repo.join(".git/objects").display()),
+    )?;
+    std::fs::write(
+        export.join("config"),
+        if sha.len() == 64 {
+            "[core]\nrepositoryformatversion = 1\nbare = true\n[extensions]\nobjectformat = sha256\n"
+        } else {
+            "[core]\nrepositoryformatversion = 0\nbare = true\n"
+        },
+    )?;
     Ok(())
 }
 
 fn configure_repository_bundle_environment(command: &mut tokio::process::Command) {
-    command.env_clear().env("PATH", "/usr/bin:/bin").env("HOME", "/tmp")
-        .env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_ATTR_NOSYSTEM", "1");
+    command
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", "/tmp")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_ATTR_NOSYSTEM", "1");
 }
 fn repository_bundle_command(export: &Path, temporary: &Path) -> tokio::process::Command {
     let mut command = tokio::process::Command::new("/usr/bin/git");
-    command.args(["--no-pager", "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.allow=never", "bundle", "create"])
-        .arg(temporary).arg("refs/heads/candidate").arg("--")
+    command
+        .args([
+            "--no-pager",
+            "--no-replace-objects",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "protocol.allow=never",
+            "bundle",
+            "create",
+        ])
+        .arg(temporary)
+        .arg("refs/heads/candidate")
+        .arg("--")
         .current_dir(export)
-        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).kill_on_drop(true);
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
     configure_repository_bundle_environment(&mut command);
     command
 }
 
 fn read_repository_bundle(path: &Path) -> Result<Vec<u8>> {
     let metadata = path.symlink_metadata()?;
-    ensure!(metadata.is_file() && !metadata.file_type().is_symlink() && metadata.len() > 0 && metadata.len() <= 16 * 1024 * 1024, "repository.bundle_limit");
+    ensure!(
+        metadata.is_file()
+            && !metadata.file_type().is_symlink()
+            && metadata.len() > 0
+            && metadata.len() <= 16 * 1024 * 1024,
+        "repository.bundle_limit"
+    );
     Ok(std::fs::read(path)?)
 }
 #[cfg(target_os = "linux")]
@@ -425,23 +464,33 @@ async fn repository_bundle(sha: &str) -> Result<()> {
     let temporary_root = Path::new("/tmp").join(format!("zen-candidate-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&temporary_root)?;
     let temporary = temporary_root.join("candidate.bundle");
-    let result=async {
+    let result = async {
         // Give the requested object a fixed ref in a throwaway bare directory.
         // This neither changes Session HEAD/refs nor includes unrelated refs.
-        let export=temporary_root.join("export.git");
+        let export = temporary_root.join("export.git");
         prepare_repository_bundle_export(repo, &export, sha)?;
         let mut command = repository_bundle_command(&export, &temporary);
         command.process_group(0);
-        unsafe { command.pre_exec(|| {
-            let limit=libc::rlimit {rlim_cur:16*1024*1024,rlim_max:16*1024*1024};
-            if libc::setrlimit(libc::RLIMIT_FSIZE,&limit)!=0 {return Err(std::io::Error::last_os_error());} Ok(())
-        }); }
-        let status=tokio::time::timeout(std::time::Duration::from_secs(40),command.status()).await??;
-        ensure!(status.success(),"repository.bundle_export_failed");
+        unsafe {
+            command.pre_exec(|| {
+                let limit = libc::rlimit {
+                    rlim_cur: 16 * 1024 * 1024,
+                    rlim_max: 16 * 1024 * 1024,
+                };
+                if libc::setrlimit(libc::RLIMIT_FSIZE, &limit) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let status =
+            tokio::time::timeout(std::time::Duration::from_secs(40), command.status()).await??;
+        ensure!(status.success(), "repository.bundle_export_failed");
         let bytes = read_repository_bundle(&temporary)?;
         std::io::stdout().write_all(&bytes)?;
         Ok(())
-    }.await;
+    }
+    .await;
     let _ = std::fs::remove_dir_all(&temporary_root);
     result
 }
@@ -449,13 +498,21 @@ async fn repository_bundle(sha: &str) -> Result<()> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     if std::env::args().skip(1).collect::<Vec<_>>() == ["--measure"] {
-        if !Path::new("/.dockerenv").is_file() { std::process::exit(70); }
-        let measured = zen_agent_adapters::workspace_meter::measure_workspace(Path::new("/workspace"));
-        if measured.and_then(|bytes| {
-            serde_json::to_writer(std::io::stdout(),
-                &zen_agent_adapters::workspace_meter::WorkspaceStorageMeasurement { bytes })?;
-            Ok(())
-        }).is_err() {
+        if !Path::new("/.dockerenv").is_file() {
+            std::process::exit(70);
+        }
+        let measured =
+            zen_agent_adapters::workspace_meter::measure_workspace(Path::new("/workspace"));
+        if measured
+            .and_then(|bytes| {
+                serde_json::to_writer(
+                    std::io::stdout(),
+                    &zen_agent_adapters::workspace_meter::WorkspaceStorageMeasurement { bytes },
+                )?;
+                Ok(())
+            })
+            .is_err()
+        {
             std::process::exit(70);
         }
         return;
@@ -492,7 +549,7 @@ async fn main() {
         let limits =
             zen_agent_sandbox_protocol::ProtocolLimits::new(65536, 1048576, 1048576, 16777216)
                 .unwrap();
-        if zen_agent_sandbox_init::run_image_bridge(
+        if zen_agent_sandbox_protocol::run_image_bridge(
             tokio::io::stdin(),
             tokio::io::stdout(),
             Path::new(&args[1]),
@@ -532,14 +589,35 @@ mod process_boundary_tests {
         let command = session_process_command(&argv, 65536).unwrap();
         let command = command.as_std();
         assert_eq!(command.get_program(), std::ffi::OsStr::new("/usr/bin/git"));
-        assert_eq!(command.get_args().collect::<Vec<_>>(), vec![std::ffi::OsStr::new("literal ; shell-like text")]);
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            vec![std::ffi::OsStr::new("literal ; shell-like text")]
+        );
         assert_eq!(command.get_current_dir(), Some(Path::new("/workspace")));
-        let environment = command.get_envs().map(|(k,v)| (k.to_string_lossy().into_owned(), v.unwrap().to_string_lossy().into_owned())).collect::<std::collections::BTreeMap<_,_>>();
-        assert_eq!(environment, [
-            ("PATH", "/usr/local/bin:/usr/bin:/bin"), ("HOME", "/tmp"), ("LANG", "C.UTF-8"),
-            ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_GLOBAL", "/dev/null"),
-            ("GIT_ATTR_NOSYSTEM", "1"), ("GIT_TERMINAL_PROMPT", "0"),
-        ].into_iter().map(|(k,v)| (k.to_owned(),v.to_owned())).collect());
+        let environment = command
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.unwrap().to_string_lossy().into_owned(),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(
+            environment,
+            [
+                ("PATH", "/usr/local/bin:/usr/bin:/bin"),
+                ("HOME", "/tmp"),
+                ("LANG", "C.UTF-8"),
+                ("GIT_CONFIG_NOSYSTEM", "1"),
+                ("GIT_CONFIG_GLOBAL", "/dev/null"),
+                ("GIT_ATTR_NOSYSTEM", "1"),
+                ("GIT_TERMINAL_PROMPT", "0"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect()
+        );
     }
 
     #[test]
@@ -555,7 +633,16 @@ mod process_boundary_tests {
 
     #[test]
     fn session_extension_paths_cannot_escape_the_verified_root() {
-        for path in ["", "/absolute", "../escape", "a/../escape", "a/./b", "a//b", "C:/escape", "a\\b"] {
+        for path in [
+            "",
+            "/absolute",
+            "../escape",
+            "a/../escape",
+            "a/./b",
+            "a//b",
+            "C:/escape",
+            "a\\b",
+        ] {
             assert!(plain_relative(path).is_err(), "{path}");
         }
         assert!(plain_relative("bin/tool").is_ok());
@@ -564,26 +651,49 @@ mod process_boundary_tests {
     #[cfg(not(target_os = "linux"))]
     #[tokio::test]
     async fn session_worker_refuses_host_before_reading_or_executing_request() {
-        assert_eq!(run().await.unwrap_err().to_string(), "session.worker_container_required");
+        assert_eq!(
+            run().await.unwrap_err().to_string(),
+            "session.worker_container_required"
+        );
     }
 
     #[tokio::test]
     async fn session_environment_clears_secrets_in_real_child() {
         let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
-        command.env("ZEN_SESSION_WORKER_SECRET", "must-not-inherit").env("GIT_CONFIG_COUNT", "99");
+        command
+            .env("ZEN_SESSION_WORKER_SECRET", "must-not-inherit")
+            .env("GIT_CONFIG_COUNT", "99");
         configure_session_environment(&mut command);
         command.env("ZEN_SESSION_WORKER_PROBE", "1");
-        let result = command.args(["--exact", "session_worker::process_boundary_tests::session_environment_child_probe", "--nocapture"]).output().await.unwrap();
-        assert!(result.status.success(), "{} stderr={}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+        let result = command
+            .args([
+                "--exact",
+                "session_worker::process_boundary_tests::session_environment_child_probe",
+                "--nocapture",
+            ])
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{} stderr={}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
         assert!(String::from_utf8_lossy(&result.stdout).contains("SESSION_ENVIRONMENT_VERIFIED"));
     }
 
     #[test]
     fn session_environment_child_probe() {
-        if std::env::var("ZEN_SESSION_WORKER_PROBE").as_deref() != Ok("1") { return; }
+        if std::env::var("ZEN_SESSION_WORKER_PROBE").as_deref() != Ok("1") {
+            return;
+        }
         assert!(std::env::var_os("ZEN_SESSION_WORKER_SECRET").is_none());
         assert!(std::env::var_os("GIT_CONFIG_COUNT").is_none());
-        assert_eq!(std::env::var("PATH").unwrap(), "/usr/local/bin:/usr/bin:/bin");
+        assert_eq!(
+            std::env::var("PATH").unwrap(),
+            "/usr/local/bin:/usr/bin:/bin"
+        );
         assert_eq!(std::env::var("HOME").unwrap(), "/tmp");
         assert_eq!(std::env::var("LANG").unwrap(), "C.UTF-8");
         println!("SESSION_ENVIRONMENT_VERIFIED");
@@ -595,12 +705,50 @@ mod process_boundary_tests {
         let command = repository_bundle_command(export, output);
         let command = command.as_std();
         assert_eq!(command.get_program(), std::ffi::OsStr::new("/usr/bin/git"));
-        let mut expected: Vec<std::ffi::OsString> = ["--no-pager", "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.allow=never", "bundle", "create"].into_iter().map(Into::into).collect();
-        expected.extend([output.as_os_str().to_owned(), "refs/heads/candidate".into(), "--".into()]);
-        assert_eq!(command.get_args().map(|a| a.to_owned()).collect::<Vec<_>>(), expected);
+        let mut expected: Vec<std::ffi::OsString> = [
+            "--no-pager",
+            "--no-replace-objects",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "protocol.allow=never",
+            "bundle",
+            "create",
+        ]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+        expected.extend([
+            output.as_os_str().to_owned(),
+            "refs/heads/candidate".into(),
+            "--".into(),
+        ]);
+        assert_eq!(
+            command.get_args().map(|a| a.to_owned()).collect::<Vec<_>>(),
+            expected
+        );
         assert_eq!(command.get_current_dir(), Some(export));
-        assert_eq!(command.get_envs().map(|(k,v)| (k.to_string_lossy().into_owned(),v.unwrap().to_string_lossy().into_owned())).collect::<std::collections::BTreeMap<_,_>>(),
-            [("PATH", "/usr/bin:/bin"), ("HOME", "/tmp"), ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_ATTR_NOSYSTEM", "1")].into_iter().map(|(k,v)| (k.to_owned(),v.to_owned())).collect());
+        assert_eq!(
+            command
+                .get_envs()
+                .map(|(k, v)| (
+                    k.to_string_lossy().into_owned(),
+                    v.unwrap().to_string_lossy().into_owned()
+                ))
+                .collect::<std::collections::BTreeMap<_, _>>(),
+            [
+                ("PATH", "/usr/bin:/bin"),
+                ("HOME", "/tmp"),
+                ("GIT_CONFIG_NOSYSTEM", "1"),
+                ("GIT_CONFIG_GLOBAL", "/dev/null"),
+                ("GIT_ATTR_NOSYSTEM", "1")
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect()
+        );
     }
 
     #[test]
@@ -614,20 +762,43 @@ mod process_boundary_tests {
             let sha = "a".repeat(length);
             let export = root.path().join(format!("export-{length}.git"));
             prepare_repository_bundle_export(&repo, &export, &sha).unwrap();
-            assert_eq!(std::fs::read_to_string(export.join("HEAD")).unwrap(), "ref: refs/heads/candidate\n");
-            assert_eq!(std::fs::read_to_string(export.join("refs/heads/candidate")).unwrap(), format!("{sha}\n"));
-            assert_eq!(std::fs::read_to_string(export.join("objects/info/alternates")).unwrap(), format!("{}\n", repo.join(".git/objects").display()));
+            assert_eq!(
+                std::fs::read_to_string(export.join("HEAD")).unwrap(),
+                "ref: refs/heads/candidate\n"
+            );
+            assert_eq!(
+                std::fs::read_to_string(export.join("refs/heads/candidate")).unwrap(),
+                format!("{sha}\n")
+            );
+            assert_eq!(
+                std::fs::read_to_string(export.join("objects/info/alternates")).unwrap(),
+                format!("{}\n", repo.join(".git/objects").display())
+            );
             let config = std::fs::read_to_string(export.join("config")).unwrap();
             assert_eq!(config.contains("objectformat = sha256"), length == 64);
-            assert_eq!(std::fs::read_to_string(repo.join(".git/HEAD")).unwrap(), "ref: refs/heads/original\n");
-            assert_eq!(std::fs::read_to_string(repo.join(".git/refs/heads/original")).unwrap(), "preserve\n");
+            assert_eq!(
+                std::fs::read_to_string(repo.join(".git/HEAD")).unwrap(),
+                "ref: refs/heads/original\n"
+            );
+            assert_eq!(
+                std::fs::read_to_string(repo.join(".git/refs/heads/original")).unwrap(),
+                "preserve\n"
+            );
         }
     }
 
     #[test]
     fn repository_bundle_staging_rejects_invalid_identity_before_writing() {
         let root = tempfile::tempdir().unwrap();
-        for sha in ["", "HEAD", "--all", "../escape", "a\nrefs/heads/extra", &"A".repeat(40), &"a".repeat(39)] {
+        for sha in [
+            "",
+            "HEAD",
+            "--all",
+            "../escape",
+            "a\nrefs/heads/extra",
+            &"A".repeat(40),
+            &"a".repeat(39),
+        ] {
             let export = root.path().join("must-not-exist");
             assert!(prepare_repository_bundle_export(root.path(), &export, sha).is_err());
             assert!(!export.exists());
@@ -662,20 +833,38 @@ mod process_boundary_tests {
     #[tokio::test]
     async fn repository_bundle_environment_clears_secrets_in_real_child() {
         let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
-        command.env("ZEN_REPOSITORY_BUNDLE_SECRET", "must-not-inherit").env("GIT_CONFIG_COUNT", "99");
+        command
+            .env("ZEN_REPOSITORY_BUNDLE_SECRET", "must-not-inherit")
+            .env("GIT_CONFIG_COUNT", "99");
         configure_repository_bundle_environment(&mut command);
         command.env("ZEN_REPOSITORY_ENV_PROBE", "1");
-        let result = command.args(["--exact", "session_worker::process_boundary_tests::repository_bundle_environment_child_probe", "--nocapture"]).output().await.unwrap();
-        assert!(result.status.success(), "{} stderr={}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+        let result = command
+            .args([
+                "--exact",
+                "session_worker::process_boundary_tests::repository_bundle_environment_child_probe",
+                "--nocapture",
+            ])
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{} stderr={}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
         assert!(String::from_utf8_lossy(&result.stdout).contains("REPOSITORY_ENVIRONMENT_VERIFIED"));
     }
 
     #[test]
     fn repository_bundle_environment_child_probe() {
-        if std::env::var("ZEN_REPOSITORY_ENV_PROBE").as_deref() != Ok("1") { return; }
+        if std::env::var("ZEN_REPOSITORY_ENV_PROBE").as_deref() != Ok("1") {
+            return;
+        }
         assert!(std::env::var_os("ZEN_REPOSITORY_BUNDLE_SECRET").is_none());
         assert!(std::env::var_os("GIT_CONFIG_COUNT").is_none());
         assert_eq!(std::env::var("PATH").unwrap(), "/usr/bin:/bin");
         assert_eq!(std::env::var("HOME").unwrap(), "/tmp");
         println!("REPOSITORY_ENVIRONMENT_VERIFIED");
-    }}
+    }
+}

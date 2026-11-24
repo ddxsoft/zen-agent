@@ -1,21 +1,51 @@
-//! Generic authenticated HTTP access over the existing Zen runtime.
+//! Edition-aware HTTP boundaries over the shared Zen runtime.
+//!
+//! - `shared`: always-compiled Host/Authority/Origin/query-token security guards.
+//! - `team` (`feature = "team-http"`): Team HTTP contract primitives for `zen-team`.
+//! - `personal` (`feature = "personal-http"`): Personal Mobile HTTP router for `zen-personal`.
+
+pub mod shared;
+pub use shared::validate_request_headers;
+
+#[cfg(feature = "team-http")]
+pub mod team;
+
+#[cfg(feature = "personal-http")]
 mod artifacts;
+#[cfg(feature = "personal-http")]
 mod auth;
+#[cfg(feature = "personal-http")]
 mod discovery;
+#[cfg(feature = "personal-http")]
 mod document_exports;
+#[cfg(feature = "personal-http")]
 mod error;
+#[cfg(feature = "personal-http")]
 mod json;
+#[cfg(feature = "personal-http")]
 mod outputs;
+#[cfg(feature = "personal-http")]
 mod sessions;
+#[cfg(feature = "personal-http")]
 mod state;
+#[cfg(feature = "personal-http")]
 mod tools;
-use axum::{
-    middleware,
-    routing::{get, post},
-    Router,
-};
+
+#[cfg(feature = "personal-http")]
 pub use state::HttpState;
-pub fn router(state: HttpState) -> Router {
+
+#[cfg(feature = "personal-http")]
+pub mod personal {
+    pub use crate::{router, HttpState};
+}
+
+#[cfg(feature = "personal-http")]
+pub fn router(state: HttpState) -> axum::Router {
+    use axum::{
+        middleware,
+        routing::{get, post},
+        Router,
+    };
     Router::new()
         .route("/api/v1/me", get(discovery::me))
         .route("/api/v1/capabilities", get(discovery::capabilities))
@@ -94,5 +124,3 @@ pub fn router(state: HttpState) -> Router {
             }),
         )
 }
-
-pub use auth::validate_request_headers;

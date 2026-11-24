@@ -6076,7 +6076,6 @@ dependencies = [
  "zen-agent-core",
  "zen-agent-domain",
  "zen-agent-ports",
- "zen-agent-sandbox-init",
  "zen-agent-sandbox-protocol",
  "zeroize",
 ]
@@ -6114,7 +6113,7 @@ dependencies = [
  "zen-agent-domain",
  "zen-agent-ports",
  "zen-agent-runtime-query",
- "zen-agent-sandbox-init",
+ "zen-agent-sandbox-protocol",
  "zen-agent-scheduler",
 ]
 
@@ -6378,8 +6377,6 @@ dependencies = [
 name = "zen-agent-sandbox-init"
 version = "0.25.0-alpha.1"
 dependencies = [
- "libc",
- "serde",
  "serde_json",
  "sha2",
  "tempfile",
@@ -6391,9 +6388,11 @@ dependencies = [
 name = "zen-agent-sandbox-protocol"
 version = "0.25.0-alpha.1"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "tokio",
 ]
 

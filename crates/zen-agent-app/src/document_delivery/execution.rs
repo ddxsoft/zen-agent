@@ -340,11 +340,12 @@ impl DocumentExecutionPort for DocumentExecutionRuntime {
             &self.registration.engine.worker_sha256,
         )
         .map_err(|_| setup_needed())?;
-        let manifest = zen_agent_sandbox_init::WorkloadBundleManifest::load_and_verify_linux_abi(
-            &self.registration.bundle_root,
-            &self.registration.image_platform,
-        )
-        .map_err(|_| setup_needed())?;
+        let manifest =
+            zen_agent_sandbox_protocol::WorkloadBundleManifest::load_and_verify_linux_abi(
+                &self.registration.bundle_root,
+                &self.registration.image_platform,
+            )
+            .map_err(|_| setup_needed())?;
         if self.manifest_sha256.as_ref() != Some(&digest)
             || self.registration.image_platform != "linux/amd64"
             || manifest.entry != "zen-agent-document-worker"

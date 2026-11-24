@@ -5,14 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-serde.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
 tokio = { workspace = true, features = ["io-util", "io-std"] }
 zen-agent-sandbox-protocol = { path = "../../crates/zen-agent-sandbox-protocol" }
 
-[target.'cfg(unix)'.dependencies]
-libc.workspace = true
-
 [dev-dependencies]
+serde_json.workspace = true
+sha2.workspace = true
 tempfile = "3"

@@ -7,24 +7,24 @@ use zen_agent_adapters::{
     EncryptedFileSecretBackend, EncryptedFileSecretConfig, DEFAULT_SYSTEM_SECRETS_PATH,
 };
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", not(feature = "edition-personal")))]
 pub type ServerSecretBackend = EncryptedFileSecretBackend;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(not(target_os = "linux"), feature = "edition-personal"))]
 pub type ServerSecretBackend = zen_agent_adapters::KeyringProtectedSecretBackend;
 
 pub fn encrypted_config_for_profile_dir(profile_dir: &Path) -> EncryptedFileSecretConfig {
     EncryptedFileSecretConfig::for_profile_dir(profile_dir)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", not(feature = "edition-personal")))]
 pub fn build_for_profile_dir(profile_dir: &Path) -> Result<ServerSecretBackend> {
     let backend = EncryptedFileSecretBackend::new(encrypted_config_for_profile_dir(profile_dir));
     backend.validate_existing_if_present()?;
     Ok(backend)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(not(target_os = "linux"), feature = "edition-personal"))]
 pub fn build_for_profile_dir(_profile_dir: &Path) -> Result<ServerSecretBackend> {
     Ok(zen_agent_adapters::KeyringProtectedSecretBackend)
 }

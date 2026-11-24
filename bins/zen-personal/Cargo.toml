@@ -12,7 +12,7 @@ local-embeddings = ["zen-agent-service/local-embeddings"]
 anyhow.workspace = true
 clap.workspace = true
 tokio.workspace = true
-zen-agent-service = { path = "../zen-agent-service", default-features = false }
+zen-agent-service = { path = "../zen-agent-service", default-features = false, features = ["edition-personal"] }
 
 [dev-dependencies]
 tempfile = "3"

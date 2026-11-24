@@ -26,6 +26,7 @@ use zen_agent_app::{
     CancelTurnInput,
 };
 use zen_agent_domain::mobile_access::OwnerKey;
+#[cfg(feature = "edition-personal")]
 use zen_agent_http::HttpState;
 use zen_agent_ports::document_delivery::DocumentExportStorePort;
 use zen_agent_ports::mobile_access::{AccessStorePort, BindingRegistryPort, OwnerStatusPort};
@@ -103,6 +104,7 @@ impl PreparedMobile {
 pub struct ServiceComposition {
     grpc: ControlPlaneGrpc,
     mobile: Option<Arc<MobileAccessService>>,
+    #[cfg(feature = "edition-personal")]
     state: Option<HttpState>,
     store: Option<Arc<SqliteAccessStore>>,
     owner: Option<OwnerKey>,
@@ -146,6 +148,7 @@ impl ServiceComposition {
         let mut result = Self {
             grpc,
             mobile: None,
+            #[cfg(feature = "edition-personal")]
             state: None,
             store: None,
             owner: None,
@@ -254,8 +257,12 @@ impl ServiceComposition {
             )
             .await;
             let mobile = Arc::new(mobile.with_documents(documents));
-            let state = HttpState::new(mobile.clone());
-            state.set_ready(false);
+            #[cfg(feature = "edition-personal")]
+            let state = {
+                let state = HttpState::new(mobile.clone());
+                state.set_ready(false);
+                state
+            };
             let cleanup_store = store.clone();
             let cleanup_owner = setup.owner.clone();
             result.cleanup = Some(tokio::spawn(async move {
@@ -269,7 +276,10 @@ impl ServiceComposition {
                 }
             }));
             result.mobile = Some(mobile);
-            result.state = Some(state);
+            #[cfg(feature = "edition-personal")]
+            {
+                result.state = Some(state);
+            }
             result.store = Some(store);
             result.owner = Some(setup.owner.clone());
             result.grace = Duration::from_secs(c.shutdown_grace_seconds);
@@ -282,10 +292,12 @@ impl ServiceComposition {
     pub fn mobile(&self) -> Option<&Arc<MobileAccessService>> {
         self.mobile.as_ref()
     }
+    #[cfg(feature = "edition-personal")]
     pub(crate) fn state(&self) -> Option<HttpState> {
         self.state.clone()
     }
     pub(crate) fn ready(&self) {
+        #[cfg(feature = "edition-personal")]
         if let Some(s) = &self.state {
             s.set_ready(true);
         }
@@ -295,6 +307,7 @@ impl ServiceComposition {
         if let Some(gate) = self.grpc.shared_app().tool_execution_gate() {
             gate.close();
         }
+        #[cfg(feature = "edition-personal")]
         if let Some(s) = &self.state {
             s.set_ready(false);
         }

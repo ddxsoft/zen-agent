@@ -153,6 +153,17 @@ jobs:
       - name: Test team packaging scripts
         run: python3 -m unittest discover -s packaging/team/tests -v
 
+      - name: Test personal packaging scripts
+        run: python3 -m unittest discover -s packaging/personal/tests -v
+
+      - name: Test shared core edition profiles, sandbox-protocol, and HTTP feature isolation
+        run: >-
+          cargo test --locked -p zen-agent-core --lib edition_profiles
+          && cargo test --locked -p zen-agent-sandbox-protocol --no-fail-fast
+          && cargo check --locked -p zen-agent-http --no-default-features --features team-http
+          && cargo check --locked -p zen-agent-http --no-default-features --features personal-http
+          && cargo test --locked -p zen-agent-http --lib
+
       - name: Test zen-team edition contract and dependency boundaries
         run: cargo test --locked -p zen-team --no-fail-fast
 

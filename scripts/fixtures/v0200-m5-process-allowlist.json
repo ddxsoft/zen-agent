@@ -50,7 +50,7 @@
       "dynamic_test": "v0200_m2_docker_control_contract"
     },
     {
-      "path": "bins/zen-agent-sandbox-init/src/lib.rs",
+      "path": "crates/zen-agent-sandbox-protocol/src/init_runtime.rs",
       "owner_type": "WorkloadBundleManifest",
       "enclosing_function": "WorkloadBundleManifest::command",
       "constructor": "tokio::process::Command",
@@ -62,7 +62,7 @@
       "dynamic_test": "v0200_m2_init_contract"
     },
     {
-      "path": "bins/zen-agent-sandbox-init/src/lib.rs",
+      "path": "crates/zen-agent-sandbox-protocol/src/init_runtime.rs",
       "owner_type": "module",
       "enclosing_function": "run_bridge_inner",
       "constructor": "tokio::process::Command::spawn",

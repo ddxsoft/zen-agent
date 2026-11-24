@@ -18,8 +18,8 @@ RUN --mount=type=secret,id=taiyi_git_config \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
     rustc --version && cargo --version && \
-    GIT_CONFIG_GLOBAL=/run/secrets/taiyi_git_config cargo build --locked --release -p zen-agent-service && \
-    mkdir -p /out && cp target/release/zen-agent-service /out/zen-agent-service && strip /out/zen-agent-service
+    GIT_CONFIG_GLOBAL=/run/secrets/taiyi_git_config cargo build --locked --release -p zen-team && \
+    mkdir -p /out && cp target/release/zen-team /out/zen-team && strip /out/zen-team
 FROM builder AS probe-builder
 RUN --mount=type=secret,id=taiyi_git_config \
     --mount=type=cache,target=/usr/local/cargo/registry \
@@ -32,11 +32,12 @@ FROM ${RUNTIME_IMAGE} AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libgcc-s1 && rm -rf /var/lib/apt/lists/* && \
     groupadd -g 10001 zen && useradd -u 10001 -g 10001 -M -d /data/zen zen && \
     mkdir -p /data/zen && chown 10001:10001 /data/zen
-COPY --from=builder /out/zen-agent-service /usr/local/bin/zen-agent-service
+COPY --from=builder /out/zen-team /usr/local/bin/zen-team
+RUN ln -s /usr/local/bin/zen-team /usr/local/bin/zen-agent-service
 USER 10001:10001
 WORKDIR /data/zen
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD ["/usr/local/bin/zen-agent-service", "healthcheck"]
-ENTRYPOINT ["/usr/local/bin/zen-agent-service"]
+    CMD ["/usr/local/bin/zen-team", "healthcheck"]
+ENTRYPOINT ["/usr/local/bin/zen-team"]
 FROM runtime AS interop
 COPY --from=probe-builder /out/zen-mcp-contract-probe /usr/local/libexec/zen-mcp-contract-probe

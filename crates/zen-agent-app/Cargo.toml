@@ -5,9 +5,11 @@ edition.workspace = true
 license.workspace = true
 
 [features]
+desktop-keyring = ["zen-agent-adapters/desktop-keyring"]
 local-embeddings = ["zen-agent-adapters/local-embeddings"]
 test-support = []
 web-test-fixture = ["zen-agent-adapters/web-test-fixture"]
+windows-platform = ["zen-agent-adapters/windows-platform"]
 
 [lints.clippy]
 # Runtime orchestration keeps explicit capability/state parameters and inline outcome payloads.
@@ -37,7 +39,7 @@ tokio-stream.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 uuid.workspace = true
-zen-agent-adapters = { path = "../zen-agent-adapters" }
+zen-agent-adapters = { path = "../zen-agent-adapters", default-features = false, features = ["core-runtime"] }
 zen-agent-channel-composition = { path = "../zen-agent-channel-composition" }
 zen-agent-context = { path = "../zen-agent-context" }
 zen-agent-core = { path = "../zen-agent-core" }
@@ -45,7 +47,7 @@ zen-agent-domain = { path = "../zen-agent-domain" }
 zen-agent-ports = { path = "../zen-agent-ports" }
 zen-agent-runtime-query = { path = "../zen-agent-runtime-query" }
 zen-agent-scheduler = { path = "../zen-agent-scheduler" }
-zen-agent-sandbox-init = { path = "../../bins/zen-agent-sandbox-init" }
+zen-agent-sandbox-protocol = { path = "../zen-agent-sandbox-protocol" }
 
 [dev-dependencies]
 zen-agent-app = { path = ".", features = ["test-support"] }

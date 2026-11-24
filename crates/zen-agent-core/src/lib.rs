@@ -1,6 +1,8 @@
 mod compression;
 mod deployment_ingress;
+mod edition_profiles;
 mod history_evidence_config;
+pub use edition_profiles::{personal_profile, team_profile};
 mod knowledge_feedback_config;
 pub use knowledge_feedback_config::KnowledgeFeedbackConfig;
 mod local_profile;

@@ -10,8 +10,8 @@
 
 ```bash
 DB_URL=sqlite:///var/lib/zen-agent/team/runtime-v0200.sqlite3
-sudo -u zen-agent zen-agent-service team-admin --database-url "$DB_URL" list-users
-sudo -u zen-agent zen-agent-service team-admin --database-url "$DB_URL" enable-user --user-id "$ADMIN_USER_ID"
+sudo -u zen-agent zen-team team-admin --database-url "$DB_URL" list-users
+sudo -u zen-agent zen-team team-admin --database-url "$DB_URL" enable-user --user-id "$ADMIN_USER_ID"
 ```
 
 管理员原飞书身份不可恢复时，用 `team-admin create-user --org-role admin` 建立已审查的新管理员，再用 `link-feishu-identity` 注册该飞书应用及租户中的新 `open_id`。验证新管理员登录和审计权限后停用应撤权的账号。

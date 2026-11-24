@@ -5,6 +5,7 @@ use std::process::Command;
 struct WorkspaceGraph {
     packages: HashMap<String, String>,
     workspace_by_name: HashMap<String, String>,
+    workspace_manifest_paths: HashMap<String, String>,
     prod_deps: HashMap<String, Vec<String>>,
 }
 
@@ -35,6 +36,21 @@ impl WorkspaceGraph {
             })
             .collect();
 
+        let manifest_by_id: HashMap<String, String> = metadata["packages"]
+            .as_array()
+            .expect("packages array")
+            .iter()
+            .map(|p| {
+                (
+                    p["id"].as_str().expect("package id").to_owned(),
+                    p["manifest_path"]
+                        .as_str()
+                        .expect("manifest_path")
+                        .replace('\\', "/"),
+                )
+            })
+            .collect();
+
         let workspace_by_name: HashMap<String, String> = metadata["workspace_members"]
             .as_array()
             .expect("workspace_members array")
@@ -44,6 +60,11 @@ impl WorkspaceGraph {
                 let name = packages[&id].clone();
                 (name, id)
             })
+            .collect();
+
+        let workspace_manifest_paths: HashMap<String, String> = workspace_by_name
+            .iter()
+            .map(|(name, id)| (name.clone(), manifest_by_id[id].clone()))
             .collect();
 
         let prod_deps: HashMap<String, Vec<String>> = metadata["resolve"]["nodes"]
@@ -72,6 +93,7 @@ impl WorkspaceGraph {
         Self {
             packages,
             workspace_by_name,
+            workspace_manifest_paths,
             prod_deps,
         }
     }
@@ -197,5 +219,80 @@ fn zen_personal_and_lightweight_clients_respect_edition_isolation() {
                 "lightweight personal client `{light_client}` must not depend on `{forbidden_backend}`"
             );
         }
+    }
+}
+
+#[test]
+fn no_library_crate_under_crates_depends_on_any_package_under_bins() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let graph = WorkspaceGraph::load(&workspace);
+
+    let bin_packages: HashSet<&str> = graph
+        .workspace_manifest_paths
+        .iter()
+        .filter(|(_, path)| path.contains("/bins/"))
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert!(!bin_packages.is_empty(), "expected workspace bins packages");
+
+    for (name, path) in &graph.workspace_manifest_paths {
+        if !path.contains("/crates/") {
+            continue;
+        }
+        let deps = graph.transitive_prod_dependencies(name);
+        for bin_pkg in &bin_packages {
+            assert!(
+                !deps.contains(bin_pkg),
+                "library crate `{name}` under crates/ must not depend on bin package `{bin_pkg}`"
+            );
+        }
+    }
+}
+
+#[test]
+fn zen_team_standalone_feature_tree_excludes_desktop_keyring_and_windows_sys() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new(env!("CARGO"))
+        .current_dir(&workspace)
+        .args([
+            "tree",
+            "--locked",
+            "-p",
+            "zen-team",
+            "--edges",
+            "normal,build",
+            "--prefix",
+            "none",
+            "--format",
+            "{p}",
+        ])
+        .output()
+        .expect("run cargo tree for zen-team");
+    assert!(
+        output.status.success(),
+        "cargo tree -p zen-team failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let tree = String::from_utf8_lossy(&output.stdout);
+    let pkg_names: HashSet<&str> = tree
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+
+    for forbidden in [
+        "keyring",
+        "zbus-secret-service-keyring-store",
+        "secret-service",
+        "windows-sys",
+        "ratatui",
+        "crossterm",
+        "syntect",
+        "portable-pty",
+        "agent-client-protocol",
+    ] {
+        assert!(
+            !pkg_names.contains(forbidden),
+            "zen-team standalone dependency tree must not include `{forbidden}`"
+        );
     }
 }

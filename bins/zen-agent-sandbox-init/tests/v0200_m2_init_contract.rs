@@ -292,7 +292,7 @@ fn init_binary_accepts_only_protocol_v1() {
 
 #[test]
 fn init_source_contains_no_docker_or_shell_spawn() {
-    let source = include_str!("../src/lib.rs");
+    let source = include_str!("../../../crates/zen-agent-sandbox-protocol/src/init_runtime.rs");
     assert!(!source.contains("docker"));
     assert!(!source.contains("sh -c"));
     assert!(!source.contains("cmd /c"));
@@ -300,7 +300,7 @@ fn init_source_contains_no_docker_or_shell_spawn() {
 
 #[test]
 fn one_shot_quiesces_descendants_before_exit_and_keeps_export_barrier_afterward() {
-    let source = include_str!("../src/lib.rs");
+    let source = include_str!("../../../crates/zen-agent-sandbox-protocol/src/init_runtime.rs");
     let one_shot = source
         .split_once("ActivationMode::OneShot => {")
         .expect("one-shot branch")

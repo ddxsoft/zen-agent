@@ -1,17 +1,18 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 use serde::Serialize;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 use zen_agent_domain::{McpOAuthTokenBinding, McpOAuthTokenMaterial};
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 use zen_agent_ports::{McpOAuthAccessToken, McpOAuthRefreshToken, McpOAuthTokenStorePort};
 
+#[cfg(feature = "desktop-keyring")]
 const SERVICE: &str = "zen-agent.mcp-oauth.v1";
 
 #[async_trait]
@@ -70,9 +71,11 @@ impl ProtectedSecretBackend for InMemoryProtectedSecretBackend {
     }
 }
 
+#[cfg(feature = "desktop-keyring")]
 #[derive(Clone, Debug, Default)]
 pub struct KeyringProtectedSecretBackend;
 
+#[cfg(feature = "desktop-keyring")]
 #[async_trait]
 impl ProtectedSecretBackend for KeyringProtectedSecretBackend {
     async fn set_secret(&self, account: &str, secret: &str) -> Result<()> {
@@ -100,7 +103,7 @@ impl ProtectedSecretBackend for KeyringProtectedSecretBackend {
     }
 }
 
-#[cfg(feature = "full")]
+#[cfg(all(feature = "core-runtime", feature = "desktop-keyring"))]
 #[derive(Clone, Debug)]
 pub struct McpOAuthProtectedTokenStore<B = KeyringProtectedSecretBackend>
 where
@@ -109,7 +112,16 @@ where
     backend: B,
 }
 
-#[cfg(feature = "full")]
+#[cfg(all(feature = "core-runtime", not(feature = "desktop-keyring")))]
+#[derive(Clone, Debug)]
+pub struct McpOAuthProtectedTokenStore<B>
+where
+    B: ProtectedSecretBackend,
+{
+    backend: B,
+}
+
+#[cfg(all(feature = "core-runtime", feature = "desktop-keyring"))]
 impl McpOAuthProtectedTokenStore<KeyringProtectedSecretBackend> {
     pub fn production() -> Self {
         Self {
@@ -118,7 +130,7 @@ impl McpOAuthProtectedTokenStore<KeyringProtectedSecretBackend> {
     }
 }
 
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 impl<B> McpOAuthProtectedTokenStore<B>
 where
     B: ProtectedSecretBackend,
@@ -128,7 +140,7 @@ where
     }
 }
 
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 #[async_trait]
 impl<B> McpOAuthTokenStorePort for McpOAuthProtectedTokenStore<B>
 where
@@ -191,7 +203,7 @@ where
     }
 }
 
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 fn account_name(binding: &McpOAuthTokenBinding, slot: &str) -> Result<String> {
     let digest = binding_digest(binding)?;
     Ok(format!(
@@ -203,7 +215,7 @@ fn account_name(binding: &McpOAuthTokenBinding, slot: &str) -> Result<String> {
     ))
 }
 
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 fn binding_digest(binding: &McpOAuthTokenBinding) -> Result<String> {
     #[derive(Serialize)]
     struct StableBinding<'a> {
@@ -230,24 +242,27 @@ fn binding_digest(binding: &McpOAuthTokenBinding) -> Result<String> {
     Ok(format!("{:x}", Sha256::digest(payload)))
 }
 
+#[cfg(feature = "desktop-keyring")]
 fn keyring_entry(account: &str) -> Result<keyring::Entry> {
     keyring::Entry::new(SERVICE, account).map_err(setup_needed_error)
 }
 
+#[cfg(feature = "desktop-keyring")]
 fn is_missing_secret(error: &keyring::Error) -> bool {
     matches!(error, keyring::Error::NoEntry)
 }
 
+#[cfg(feature = "desktop-keyring")]
 fn setup_needed_error(error: keyring::Error) -> anyhow::Error {
     anyhow!("credential.setup_needed: protected credential backend unavailable ({error})")
 }
 
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 fn redacted_setup_needed_error(_error: anyhow::Error) -> anyhow::Error {
     anyhow!("credential.setup_needed: protected credential backend unavailable")
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop-keyring"))]
 mod tests {
     use super::*;
 

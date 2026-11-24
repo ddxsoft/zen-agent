@@ -204,7 +204,7 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
             .map_err(|_| capability_mismatch())?;
         let bundle_root = snapshot.root().join(bundle_relative);
         let bundle_manifest =
-            zen_agent_sandbox_init::WorkloadBundleManifest::load_and_verify_linux_abi(
+            zen_agent_sandbox_protocol::WorkloadBundleManifest::load_and_verify_linux_abi(
                 &bundle_root,
                 &profile.image_identity.platform,
             )

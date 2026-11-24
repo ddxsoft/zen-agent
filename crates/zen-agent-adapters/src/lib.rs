@@ -4,86 +4,86 @@ mod channels;
 mod embedding;
 #[cfg(feature = "local-embeddings")]
 pub use embedding::{EmbeddingRuntimeStatus, LocalOnnxEmbedding};
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod compatibility;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod credential_pool;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod dependency_preparation;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod encrypted_secret_backend;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod extensions;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod filesystem_access;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod filesystem_broker;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod knowledge;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod llm;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod managed_runtime;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod mcp_auth;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod mcp_catalog;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod mcp_client_router;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod mcp_config;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod mcp_http;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod mcp_oauth_credential_pool;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod mcp_oauth_http;
 #[cfg(feature = "protected-secrets")]
 mod mcp_oauth_token_store;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod mcp_pagination;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod mcp_pkce_callback;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod mcp_protocol;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod mcp_sse;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod mcp_sse_parser;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod mcp_stdio;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod mcp_stdio_session;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod policy;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod sandbox;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use sandbox::session_container::DockerSessionContainers;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use sandbox::workspace_export;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use sandbox::workspace_meter;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod tools;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod web;
 #[cfg(feature = "web-test-fixture")]
 pub use web::test_support as web_test_support;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use web::{normalize_web_url, TavilyWebRetrieval, ValidatedWebConfig};
 
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 use zen_agent_domain::WorkspaceId;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 use zen_agent_ports::WorkspacePort;
 
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod sqlite;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use sqlite::append_team_audit_in_tx;
 
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub struct InMemoryWorkspacePort;
 #[cfg(feature = "channels")]
 pub use channels::{
@@ -93,19 +93,19 @@ pub use channels::{
     FeishuOutboundTransport, ScriptedFeishuHttpClient, StaticFeishuCallbackSecretResolver,
     StaticFeishuOutboundSecretResolver,
 };
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use compatibility::StaticCompatibilityCatalog;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use credential_pool::{CredentialDefinition, LocalCredentialPool};
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use dependency_preparation::LocalDependencyPreparationInspector;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use encrypted_secret_backend::{
     EncryptedFileSecretBackend, EncryptedFileSecretConfig, SecretBackendPreflightError,
     DEFAULT_SYSTEM_KEK_PATH, DEFAULT_SYSTEM_SECRETS_PATH, ENV_SECRETS_FILE, ENV_SECRET_KEK_PATH,
     SYSTEMD_KEK_CREDENTIAL_NAME,
 };
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use extensions::{
     local_plugin_executable_tool_spec_from_manifest,
     local_skill_executable_tool_spec_from_manifest, normalize_remote_registry_index,
@@ -115,9 +115,9 @@ pub use extensions::{
     NormalizedRemoteRegistryIndex, StaticExtensionCatalog, WorkspaceSkillTargetPlan,
     WorkspaceSkillTargetPolicy, WorkspaceSkillTargetPolicyError,
 };
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use filesystem_broker::FilesystemWorkspaceOutputBroker;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use knowledge::{
     filesystem_knowledge_capabilities, filesystem_knowledge_registration,
     load_knowledge_backend_configs, load_knowledge_backend_configs_with_dependencies,
@@ -133,44 +133,44 @@ pub use knowledge::{
     ZenKbSearchFilters, ZenKbSearchHit, ZenKbSearchRequest, ZenKbSearchResponse, ZenKbSearchStatus,
     ZenKbTransport, ZenKbWarning,
 };
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use llm::{AnthropicCompatibleChatModel, OpenAiCompatibleChatModel, StubChatModel};
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use managed_runtime::{
     LocalRuntimeBootstrapper, LocalRuntimeCacheLifecycle, LocalRuntimeResolver,
 };
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use mcp_catalog::{
     normalize_mcp_catalog, McpCatalogInput, NormalizedMcpCatalog, NormalizedMcpResource,
 };
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use mcp_client_router::{McpClientRouter, McpRoute};
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use mcp_config::{
     load_mcp_server_configs_from_dir, McpConfigError, McpConfigLoadReport, McpCredentialDefinition,
     McpHeaderBinding, McpServerConfig,
 };
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use mcp_http::{McpHttpClient, McpHttpServerConfig};
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use mcp_oauth_credential_pool::{McpOAuthCredentialPool, McpOAuthCredentialSource};
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use mcp_oauth_http::{
     McpOAuthDeviceCode, McpOAuthHttpClient, McpOAuthHttpDeviceAuthorizationStart,
 };
-#[cfg(feature = "full")]
+#[cfg(feature = "desktop-keyring")]
+pub use mcp_oauth_token_store::KeyringProtectedSecretBackend;
+#[cfg(feature = "core-runtime")]
 pub use mcp_oauth_token_store::McpOAuthProtectedTokenStore;
 #[cfg(feature = "protected-secrets")]
-pub use mcp_oauth_token_store::{
-    InMemoryProtectedSecretBackend, KeyringProtectedSecretBackend, ProtectedSecretBackend,
-};
-#[cfg(feature = "full")]
+pub use mcp_oauth_token_store::{InMemoryProtectedSecretBackend, ProtectedSecretBackend};
+#[cfg(feature = "core-runtime")]
 pub use mcp_pagination::CatalogPageBudget;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use mcp_pkce_callback::{
     McpPkceCallback, McpPkceLoopbackCallbackListener, McpPkceLoopbackCallbackListenerFactory,
 };
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use mcp_protocol::{
     bound_mcp_json_output, build_mcp_json_rpc_request as build_mcp_json_rpc_request_for_test,
     decode_mcp_stdio_message, encode_mcp_stdio_message,
@@ -181,21 +181,21 @@ pub use mcp_protocol::{
     map_mcp_tools_list_result as map_mcp_tools_list_result_for_test, mcp_initialize_params,
     negotiate_mcp_initialize, McpNegotiatedCapabilities,
 };
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use mcp_sse::{McpSseClient, McpSseServerConfig};
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use mcp_stdio::{
     mcp_stdio_command_args_for_test, FakeMcpResourceContent, FakeMcpToolOutput, McpStdioClient,
     McpStdioServerConfig,
 };
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use mcp_stdio_session::{McpStdioFramedRequest, McpStdioFraming};
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use policy::{
     BuiltinPromptInjectionGuard, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
     TomlRiskPolicyEvaluator,
 };
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use sandbox::docker::{
     activate_prepared_docker_one_shot, activate_prepared_docker_process_session,
     build_docker_create_invocation, build_docker_invocation, build_docker_start_invocation,
@@ -221,14 +221,14 @@ pub use sandbox::docker::{
     EmptyProductionDockerActivationEnvironmentProvider, ProcessDockerCliTransport,
     ResolvedActivationEnvironment, INIT_PATH,
 };
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use sqlite::{
     create_v0192_deauthorized_rollback_copy, migrate_approval_authority_v0200,
     ApprovalMigrationKind, ApprovalMigrationOutcome, FtsReadinessCounters,
     SqliteApprovalAuthorityStore, SqliteFrontierFaultPoint, SqliteRuntimeStateStore,
     TeamOpenGateIssue, TeamOpenGateReport,
 };
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use tools::{
     apply_native_fs_edit, apply_native_fs_patch, bounded_sanitized_tool_output_projection,
     build_mcp_mutation_preview, classify_glob_pattern as classify_glob_pattern_for_test,
@@ -250,31 +250,31 @@ pub use tools::{
     ToolRegistrySource, READONLY_GIT_EXECUTION_VIEW_BYTES,
 };
 
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 impl WorkspacePort for InMemoryWorkspacePort {
     fn current_workspace(&self) -> WorkspaceId {
         WorkspaceId("default".to_owned())
     }
 }
 
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub mod document_delivery;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub mod mobile_access;
 
 /// Read-only historical approvals for runtime composition.
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use sqlite::SqliteLegacyApprovalHistory;
 
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 mod repository_credentials;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub mod team_iam;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub mod workspace_storage;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use repository_credentials::RepositorySecrets;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub mod repository_transfer;
-#[cfg(feature = "full")]
+#[cfg(feature = "core-runtime")]
 pub use repository_transfer::RepositoryRemotePolicy;

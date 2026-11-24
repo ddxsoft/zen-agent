@@ -5,8 +5,14 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-default = ["local-embeddings"]
-local-embeddings = ["zen-agent-adapters/local-embeddings","zen-agent-app/local-embeddings"]
+default = ["edition-team", "edition-personal", "local-embeddings"]
+edition-team = ["zen-agent-http/team-http"]
+edition-personal = [
+  "zen-agent-adapters/desktop-keyring",
+  "zen-agent-adapters/windows-platform",
+  "zen-agent-http/personal-http",
+]
+local-embeddings = ["zen-agent-adapters/local-embeddings", "zen-agent-app/local-embeddings"]
 stack-probe = []
 test-support = ["zen-agent-app/test-support"]
 
@@ -18,7 +24,7 @@ url.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 tokio-util.workspace = true
-zen-agent-http = { path = "../../crates/zen-agent-http" }
+zen-agent-http = { path = "../../crates/zen-agent-http", default-features = false }
 anyhow.workspace = true
 clap.workspace = true
 serde_json.workspace = true
@@ -31,7 +37,7 @@ time.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
-zen-agent-adapters = { path = "../../crates/zen-agent-adapters" }
+zen-agent-adapters = { path = "../../crates/zen-agent-adapters", default-features = false, features = ["core-runtime"] }
 zen-agent-app = { path = "../../crates/zen-agent-app" }
 zen-agent-channel-composition = { path = "../../crates/zen-agent-channel-composition" }
 zen-agent-core = { path = "../../crates/zen-agent-core" }

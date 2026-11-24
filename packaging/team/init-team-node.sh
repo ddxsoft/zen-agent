@@ -111,12 +111,12 @@ cat <<EOF
        nginx -t && systemctl reload nginx
   5. Initialize DB, first Admin, and one-time pairing code (no Feishu required):
        DB_URL="sqlite://${PROFILE_DIR}/runtime-v0200.sqlite3"
-       zen-agent-service check-team-open-gate --database-url "\${DB_URL}" || true
-       zen-agent-service team-admin --database-url "\${DB_URL}" create-user --display-name "管理员" --org-role admin
-       zen-agent-service team-admin --database-url "\${DB_URL}" issue-pairing-code --user-id <ADMIN_UUID> --device-kind web --label "管理员浏览器"
+       zen-team check-team-open-gate --database-url "\${DB_URL}" || true
+       zen-team team-admin --database-url "\${DB_URL}" create-user --display-name "管理员" --org-role admin
+       zen-team team-admin --database-url "\${DB_URL}" issue-pairing-code --user-id <ADMIN_UUID> --device-kind web --label "管理员浏览器"
   6. Verify preflight & start team service:
-       zen-agent-service check-team-deployment --profile-dir "${PROFILE_DIR}"
-       zen-agent-service check-team-open-gate --database-url "\${DB_URL}"
-       zen-agent-service serve --profile-dir "${PROFILE_DIR}"
+       zen-team check-team-deployment --profile-dir "${PROFILE_DIR}"
+       zen-team check-team-open-gate --database-url "\${DB_URL}"
+       zen-team serve --profile-dir "${PROFILE_DIR}"
   7. Open https://${TEAM_DOMAIN}/ (redirects to /team/) and verify https://${TEAM_DOMAIN}/health/ready -> {"ready":true,"data_ready":true}
 EOF

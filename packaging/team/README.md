@@ -1,15 +1,15 @@
 # zen-agent 团队模式单机部署套件（v0.25.0）
 
-本目录提供 10–20 人团队在内网 Linux + Docker + SQLite WAL 节点部署 `zen-agent-service` 的最小标准配置套件。自 `v0.25.0` 起，团队模式**不再强制依赖飞书或 `zen-agent-channeld`**，支持纯内网通过管理员一次性配对码登录 Web、CLI 与手机 App。
+本目录提供 5–30 人小团队在内网/云端 Linux + Docker + SQLite WAL 节点部署 `zen-team`（过渡期容器内同时提供 `/usr/local/bin/zen-agent-service` 兼容软链）的最小标准配置套件。自 `v0.25.0` 起，团队模式**不再强制依赖飞书或 `zen-agent-channeld`**，支持纯内网通过管理员一次性配对码登录 Web、CLI 与手机 App。
 
 ## 无飞书纯内网启动（v0.25.0 推荐）
 
 1. 在 `service.json` 中配置 `auth.mode = "team_enforced"` 与 `auth.public_origin = "https://<你的内网域名>"`，无需配置 `feishu` 段，也无需启动 `zen-agent-channeld`。
 2. 在 Linux 宿主机执行冷启动，创建首个管理员并签发一次性配对码（默认 10 分钟有效）：
    ```bash
-   zen-agent-service team-admin --database-url sqlite:///var/lib/zen-agent/team/runtime-v0200.sqlite3 \
+   zen-team team-admin --database-url sqlite:///var/lib/zen-agent/team/runtime-v0200.sqlite3 \
      create-user --display-name "团队管理员" --org-role admin
-   zen-agent-service team-admin --database-url sqlite:///var/lib/zen-agent/team/runtime-v0200.sqlite3 \
+   zen-team team-admin --database-url sqlite:///var/lib/zen-agent/team/runtime-v0200.sqlite3 \
      issue-pairing-code --user-id <ADMIN_USER_ID> --device-kind web --label "管理员浏览器"
    ```
 3. 浏览器打开 `https://<你的内网域名>/`（自动重定向至 `/team/`），输入配对码登录（服务端下发 `HttpOnly + Secure + SameSite=Strict` 会话 Cookie，刷新页面自动保持登录）。此后管理员可直接在 Web 后台“团队成员 → 配对码”中为成员生成一次性配对码（手机 App/CLI 调用 `POST /auth/pairing/redeem` 兑换长期 Bearer Token）。
@@ -56,12 +56,12 @@ bash packaging/team/init-team-node.sh
 按脚本末尾打印的步骤补齐 `service.json` 和 `team.env`。以实际运行服务的 Linux 账号及环境执行部署预检：
 
 ```bash
-zen-agent-service check-team-deployment --profile-dir /var/lib/zen-agent/team
+zen-team check-team-deployment --profile-dir /var/lib/zen-agent/team
 ```
 
 命令输出 JSON。全部检查通过时 `ready` 为 `true`，退出码为 `0`。检查涵盖 Team profile、Workspace 写入与 GID `65532`、Docker CLI、socket、daemon 和已部署的固定镜像。Workspace 探测使用临时目录。Docker 检查可初始化私有的 `docker-control-config` 目录，调用范围为版本、引擎信息和本地镜像检查。
 
-运行 `team-admin` 注册首个管理员并绑定飞书 `open_id`，再用 `check-team-open-gate` 验证数据库归属。两个检查均退出 `0` 后，运行 `zen-agent-service serve --profile-dir /var/lib/zen-agent/team`。
+运行 `team-admin` 注册首个管理员并按需绑定飞书 `open_id`，再用 `check-team-open-gate` 验证数据库归属。两个检查均退出 `0` 后，运行 `zen-team serve --profile-dir /var/lib/zen-agent/team`。
 
 Linux 实机验收前请按[验收报告](../../docs/architecture/v0.23/v0.23.1/2026-11-16-zen-agent-v0.23.1-acceptance-report.md)准备独立测试镜像、两个 profile 环境变量和 HTTPS Git fixture，再运行 `bash packaging/team/verify-live.sh`。`team_auth` 始终使用模拟 Docker 身份，只提供授权与失败关闭验证。
 
@@ -93,7 +93,7 @@ cargo test --locked --offline -j1 -p zen-agent-service --target-dir "$M1_TARGET"
 
 ## Team Release 安装与现场签收
 
-从同一个 Release 获取与 Linux 节点架构对应的二进制，并核对发布方提供的 SHA-256。制作 Release 时，从对应版本标签运行 `cargo build --locked --release -p zen-agent-service -p zen-agent-channeld`，记录二进制摘要。主机管理员将 `zen-agent-service` 和可选的 `zen-agent-channeld` 以 `0755` 权限安装到 `/usr/local/bin`。
+从同一个 Release 获取与 Linux 节点架构对应的二进制，并核对发布方提供的 SHA-256。制作 Release 时，从对应版本标签运行 `bash packaging/editions/build-zen-team.sh --profile release`（核心命令为 `cargo build --locked --release -p zen-team` 及容器 helper），记录二进制摘要。主机管理员将 `zen-team`（及可选兼容软链 `zen-agent-service -> zen-team`）以 `0755` 权限安装到 `/usr/local/bin`。
 
 ```bash
 # 复用现有 GID 65532 对应的组名。

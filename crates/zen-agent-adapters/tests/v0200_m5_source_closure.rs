@@ -238,12 +238,14 @@ fn repository_process_sources_match_the_closed_allowlist() {
 
 #[test]
 fn standard_command_import_keeps_standard_spawn_identity() {
-    let entry = |constructor: &str, anchor: &str| serde_json::json!({
-        "path":"crates/x/src/lib.rs", "owner_type":"Root", "enclosing_function":"Root::run",
-        "constructor":constructor, "callsite_anchor":anchor, "expected_cardinality":1,
-        "boundary_kind":"fixture", "operation_or_control_kind":"fixture",
-        "contract_revision":"v1", "dynamic_test":"standard_command_import_keeps_standard_spawn_identity"
-    });
+    let entry = |constructor: &str, anchor: &str| {
+        serde_json::json!({
+            "path":"crates/x/src/lib.rs", "owner_type":"Root", "enclosing_function":"Root::run",
+            "constructor":constructor, "callsite_anchor":anchor, "expected_cardinality":1,
+            "boundary_kind":"fixture", "operation_or_control_kind":"fixture",
+            "contract_revision":"v1", "dynamic_test":"standard_command_import_keeps_standard_spawn_identity"
+        })
+    };
     let allowlist = serde_json::json!({"schema_revision":"v0.20.0-m5-process-allowlist-v1", "entries":[
         entry("std::process::Command", "Root::run::std::process::Command::new#1"),
         entry("std::process::Command::spawn", "Root::run::std::process::Command::spawn#1")
@@ -255,19 +257,45 @@ fn standard_command_import_keeps_standard_spawn_identity() {
 #[test]
 fn document_worker_process_calls_match_exact_registered_boundary() {
     const PATH: &str = "bins/zen-agent-document-worker/src/render.rs";
-    let mut allowlist: serde_json::Value = serde_json::from_str(include_str!("../../../scripts/fixtures/v0200-m5-process-allowlist.json")).unwrap();
-    allowlist["entries"].as_array_mut().unwrap().retain(|entry| entry["path"] == PATH);
+    let mut allowlist: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../scripts/fixtures/v0200-m5-process-allowlist.json"
+    ))
+    .unwrap();
+    allowlist["entries"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|entry| entry["path"] == PATH);
     assert_eq!(allowlist["entries"].as_array().unwrap().len(), 2);
-    scan_fixture(&[FixtureFile::new(PATH, include_str!("../../../bins/zen-agent-document-worker/src/render.rs"))], &allowlist.to_string()).unwrap();
+    scan_fixture(
+        &[FixtureFile::new(
+            PATH,
+            include_str!("../../../bins/zen-agent-document-worker/src/render.rs"),
+        )],
+        &allowlist.to_string(),
+    )
+    .unwrap();
 }
 
 #[test]
 fn sandbox_init_process_calls_match_exact_registered_boundary() {
-    const PATH: &str = "bins/zen-agent-sandbox-init/src/lib.rs";
-    let mut allowlist: serde_json::Value = serde_json::from_str(include_str!("../../../scripts/fixtures/v0200-m5-process-allowlist.json")).unwrap();
-    allowlist["entries"].as_array_mut().unwrap().retain(|entry| entry["path"] == PATH);
+    const PATH: &str = "crates/zen-agent-sandbox-protocol/src/init_runtime.rs";
+    let mut allowlist: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../scripts/fixtures/v0200-m5-process-allowlist.json"
+    ))
+    .unwrap();
+    allowlist["entries"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|entry| entry["path"] == PATH);
     assert_eq!(allowlist["entries"].as_array().unwrap().len(), 2);
-    scan_fixture(&[FixtureFile::new(PATH, include_str!("../../../bins/zen-agent-sandbox-init/src/lib.rs"))], &allowlist.to_string()).unwrap();
+    scan_fixture(
+        &[FixtureFile::new(
+            PATH,
+            include_str!("../../zen-agent-sandbox-protocol/src/init_runtime.rs"),
+        )],
+        &allowlist.to_string(),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -276,9 +304,24 @@ fn session_worker_common_process_calls_match_exact_registered_boundary() {
     let source = include_str!("../src/bin/session_worker.rs");
     // Scope only the common command/environment/process section; the full-repo
     // gate still checks the Linux repository_bundle function and must not be replaced.
-    let common = source.split_once("fn plain_relative(").expect("common section boundary").0;
-    let mut allowlist: serde_json::Value = serde_json::from_str(include_str!("../../../scripts/fixtures/v0200-m5-process-allowlist.json")).unwrap();
-    allowlist["entries"].as_array_mut().unwrap().retain(|entry| entry["path"] == PATH && matches!(entry["enclosing_function"].as_str(), Some("session_process_command" | "process")));
+    let common = source
+        .split_once("fn plain_relative(")
+        .expect("common section boundary")
+        .0;
+    let mut allowlist: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../scripts/fixtures/v0200-m5-process-allowlist.json"
+    ))
+    .unwrap();
+    allowlist["entries"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|entry| {
+            entry["path"] == PATH
+                && matches!(
+                    entry["enclosing_function"].as_str(),
+                    Some("session_process_command" | "process")
+                )
+        });
     assert_eq!(allowlist["entries"].as_array().unwrap().len(), 2);
     scan_fixture(&[FixtureFile::new(PATH, common)], &allowlist.to_string()).unwrap();
 }
@@ -286,33 +329,77 @@ fn session_worker_common_process_calls_match_exact_registered_boundary() {
 #[test]
 fn session_worker_all_process_calls_match_exact_registered_boundary() {
     const PATH: &str = "crates/zen-agent-adapters/src/bin/session_worker.rs";
-    let mut allowlist: serde_json::Value = serde_json::from_str(include_str!("../../../scripts/fixtures/v0200-m5-process-allowlist.json")).unwrap();
-    allowlist["entries"].as_array_mut().unwrap().retain(|entry| entry["path"] == PATH);
+    let mut allowlist: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../scripts/fixtures/v0200-m5-process-allowlist.json"
+    ))
+    .unwrap();
+    allowlist["entries"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|entry| entry["path"] == PATH);
     assert_eq!(allowlist["entries"].as_array().unwrap().len(), 3);
-    scan_fixture(&[FixtureFile::new(PATH, include_str!("../src/bin/session_worker.rs"))], &allowlist.to_string()).unwrap();
+    scan_fixture(
+        &[FixtureFile::new(
+            PATH,
+            include_str!("../src/bin/session_worker.rs"),
+        )],
+        &allowlist.to_string(),
+    )
+    .unwrap();
 }
 
 #[test]
 fn external_test_modules_inherit_exact_parent_cfg() {
-    scan_fixture(&[
-        FixtureFile::new("crates/x/src/lib.rs", "#[cfg(test)] mod tests;"),
-        FixtureFile::new("crates/x/src/tests.rs", "mod nested; fn helper(){std::process::Command::new(\"x\");}"),
-        FixtureFile::new("crates/x/src/tests/nested.rs", "fn helper(){std::process::Command::new(\"x\");}"),
-    ], EMPTY).unwrap();
-    scan_fixture(&[
-        FixtureFile::new("crates/x/src/lib.rs", "#[cfg(test)] #[path=\"fixtures.rs\"] mod helpers;"),
-        FixtureFile::new("crates/x/src/fixtures.rs", "fn helper(){std::process::Command::new(\"x\");}"),
-    ], EMPTY).unwrap();
+    scan_fixture(
+        &[
+            FixtureFile::new("crates/x/src/lib.rs", "#[cfg(test)] mod tests;"),
+            FixtureFile::new(
+                "crates/x/src/tests.rs",
+                "mod nested; fn helper(){std::process::Command::new(\"x\");}",
+            ),
+            FixtureFile::new(
+                "crates/x/src/tests/nested.rs",
+                "fn helper(){std::process::Command::new(\"x\");}",
+            ),
+        ],
+        EMPTY,
+    )
+    .unwrap();
+    scan_fixture(
+        &[
+            FixtureFile::new(
+                "crates/x/src/lib.rs",
+                "#[cfg(test)] #[path=\"fixtures.rs\"] mod helpers;",
+            ),
+            FixtureFile::new(
+                "crates/x/src/fixtures.rs",
+                "fn helper(){std::process::Command::new(\"x\");}",
+            ),
+        ],
+        EMPTY,
+    )
+    .unwrap();
 }
 
 #[test]
 fn test_filename_and_mixed_production_references_never_exempt_processes() {
     let child = "fn helper(){std::process::Command::new(\"x\");}";
-    for parent in ["mod tests;", "#[cfg(test)] mod tests; #[path=\"tests.rs\"] mod production;", "#[cfg(test)] mod tests; include!(\"tests.rs\");"] {
-        assert!(scan_fixture(&[
-            FixtureFile::new("crates/x/src/lib.rs", parent),
-            FixtureFile::new("crates/x/src/tests.rs", child),
-        ], EMPTY).is_err(), "{parent}");
+    for parent in [
+        "mod tests;",
+        "#[cfg(test)] mod tests; #[path=\"tests.rs\"] mod production;",
+        "#[cfg(test)] mod tests; include!(\"tests.rs\");",
+    ] {
+        assert!(
+            scan_fixture(
+                &[
+                    FixtureFile::new("crates/x/src/lib.rs", parent),
+                    FixtureFile::new("crates/x/src/tests.rs", child),
+                ],
+                EMPTY
+            )
+            .is_err(),
+            "{parent}"
+        );
     }
     assert!(scan_fixture(&[FixtureFile::new("crates/x/src/tests.rs", child)], EMPTY).is_err());
 }
@@ -320,15 +407,34 @@ fn test_filename_and_mixed_production_references_never_exempt_processes() {
 #[test]
 fn production_cfg_predicates_containing_test_are_not_excluded() {
     for cfg in ["not(test)", "any(test, unix)", "feature=\"test-fixtures\""] {
-        let source = format!("#[cfg({cfg})] mod production {{fn run(){{std::process::Command::new(\"x\");}}}}");
-        assert!(scan_fixture(&[FixtureFile::new("crates/x/src/lib.rs", source)], EMPTY).is_err(), "{cfg}");
+        let source = format!(
+            "#[cfg({cfg})] mod production {{fn run(){{std::process::Command::new(\"x\");}}}}"
+        );
+        assert!(
+            scan_fixture(&[FixtureFile::new("crates/x/src/lib.rs", source)], EMPTY).is_err(),
+            "{cfg}"
+        );
     }
 }
 
 #[test]
 fn file_level_test_cfg_excludes_only_test_enabled_source() {
-    scan_fixture(&[FixtureFile::new("crates/x/src/fixtures.rs", "#![cfg(test)] fn run(){std::process::Command::new(\"x\");}")], EMPTY).unwrap();
-    assert!(scan_fixture(&[FixtureFile::new("crates/x/src/lib.rs", "#![cfg(not(test))] fn run(){std::process::Command::new(\"x\");}")], EMPTY).is_err());
+    scan_fixture(
+        &[FixtureFile::new(
+            "crates/x/src/fixtures.rs",
+            "#![cfg(test)] fn run(){std::process::Command::new(\"x\");}",
+        )],
+        EMPTY,
+    )
+    .unwrap();
+    assert!(scan_fixture(
+        &[FixtureFile::new(
+            "crates/x/src/lib.rs",
+            "#![cfg(not(test))] fn run(){std::process::Command::new(\"x\");}"
+        )],
+        EMPTY
+    )
+    .is_err());
 }
 
 #[test]
@@ -346,42 +452,98 @@ fn conditional_path_and_manifest_include_keep_production_reference_visible() {
 
 #[test]
 fn external_paths_cannot_claim_a_repository_file_as_test_only() {
-    for path in ["/crates/x/src/tests.rs", "../../../../../crates/x/src/tests.rs"] {
+    for path in [
+        "/crates/x/src/tests.rs",
+        "../../../../../crates/x/src/tests.rs",
+    ] {
         let parent = format!("#[cfg(test)] #[path=\"{path}\"] mod tests;");
-        assert!(scan_fixture(&[
-            FixtureFile::new("crates/x/src/lib.rs", parent),
-            FixtureFile::new("crates/x/src/tests.rs", "fn run(){std::process::Command::new(\"x\");}"),
-        ], EMPTY).is_err());
+        assert!(scan_fixture(
+            &[
+                FixtureFile::new("crates/x/src/lib.rs", parent),
+                FixtureFile::new(
+                    "crates/x/src/tests.rs",
+                    "fn run(){std::process::Command::new(\"x\");}"
+                ),
+            ],
+            EMPTY
+        )
+        .is_err());
     }
 }
 
 #[test]
 fn nested_inline_and_conjunctive_test_cfg_are_resolved() {
-    scan_fixture(&[
-        FixtureFile::new("crates/x/src/lib.rs", "mod services { #[cfg(all(test,unix))] mod fixtures; }"),
-        FixtureFile::new("crates/x/src/services/fixtures.rs", "fn run(){std::process::Command::new(\"x\");}"),
-    ], EMPTY).unwrap();
+    scan_fixture(
+        &[
+            FixtureFile::new(
+                "crates/x/src/lib.rs",
+                "mod services { #[cfg(all(test,unix))] mod fixtures; }",
+            ),
+            FixtureFile::new(
+                "crates/x/src/services/fixtures.rs",
+                "fn run(){std::process::Command::new(\"x\");}",
+            ),
+        ],
+        EMPTY,
+    )
+    .unwrap();
 }
 
 #[test]
 fn explicit_path_does_not_exempt_default_directory_lookalikes() {
-    assert!(scan_fixture(&[
-        FixtureFile::new("crates/x/src/service.rs", "#[cfg(test)] #[path=\"fixtures.rs\"] mod tests;"),
-        FixtureFile::new("crates/x/src/fixtures.rs", "fn test_only(){std::process::Command::new(\"x\");}"),
-        FixtureFile::new("crates/x/src/service/fixtures.rs", "fn production(){std::process::Command::new(\"x\");}"),
-    ], EMPTY).is_err(), "only the explicit relative path may be exempted");
+    assert!(
+        scan_fixture(
+            &[
+                FixtureFile::new(
+                    "crates/x/src/service.rs",
+                    "#[cfg(test)] #[path=\"fixtures.rs\"] mod tests;"
+                ),
+                FixtureFile::new(
+                    "crates/x/src/fixtures.rs",
+                    "fn test_only(){std::process::Command::new(\"x\");}"
+                ),
+                FixtureFile::new(
+                    "crates/x/src/service/fixtures.rs",
+                    "fn production(){std::process::Command::new(\"x\");}"
+                ),
+            ],
+            EMPTY
+        )
+        .is_err(),
+        "only the explicit relative path may be exempted"
+    );
 }
 
 #[test]
 fn unresolved_module_paths_fail_closed() {
-    assert!(scan_fixture(&[
-        FixtureFile::new("crates/x/src/lib.rs", "#[cfg(test)] mod tests; #[path=concat!(\"tests\",\".rs\")] mod production;"),
-        FixtureFile::new("crates/x/src/tests.rs", "fn run(){std::process::Command::new(\"x\");}"),
-    ], EMPTY).unwrap_err().to_string().contains("unresolved_module_source"));
+    assert!(scan_fixture(
+        &[
+            FixtureFile::new(
+                "crates/x/src/lib.rs",
+                "#[cfg(test)] mod tests; #[path=concat!(\"tests\",\".rs\")] mod production;"
+            ),
+            FixtureFile::new(
+                "crates/x/src/tests.rs",
+                "fn run(){std::process::Command::new(\"x\");}"
+            ),
+        ],
+        EMPTY
+    )
+    .unwrap_err()
+    .to_string()
+    .contains("unresolved_module_source"));
 }
 
 #[test]
 fn unresolved_absolute_module_sources_fail_closed_even_without_local_child() {
-    assert!(scan_fixture(&[FixtureFile::new("crates/x/src/lib.rs", "#[path=\"/external/shared.rs\"] mod production;")], EMPTY)
-        .unwrap_err().to_string().contains("unresolved_module_source"));
+    assert!(scan_fixture(
+        &[FixtureFile::new(
+            "crates/x/src/lib.rs",
+            "#[path=\"/external/shared.rs\"] mod production;"
+        )],
+        EMPTY
+    )
+    .unwrap_err()
+    .to_string()
+    .contains("unresolved_module_source"));
 }
