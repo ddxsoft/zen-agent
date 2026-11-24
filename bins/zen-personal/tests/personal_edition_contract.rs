@@ -1,0 +1,182 @@
+use std::fs;
+use std::process::Command;
+use zen_agent_core::{AuthMode, AuthProfileConfig};
+use zen_agent_service::config::{self, ResolvedChatModelConfig, ResolvedServiceConfig};
+
+fn base_service_config(auth: Option<AuthProfileConfig>) -> ResolvedServiceConfig {
+    ResolvedServiceConfig {
+        feishu: None,
+        auth,
+        mobile_http: None,
+        web_retrieval: None,
+        bind_address: "127.0.0.1:50051".parse().expect("valid loopback addr"),
+        database_url: config::default_database_url(),
+        profile_dir: config::default_profile_dir(),
+        workspace_root: std::env::temp_dir(),
+        sandbox: None,
+        approval: None,
+        scheduler: config::default_scheduler_config(),
+        background_scheduler_enabled: config::default_background_scheduler_enabled(),
+        background_scheduler_tick_interval_ms:
+            config::default_background_scheduler_tick_interval_ms(),
+        channel_delivery_ticker_enabled: config::default_channel_delivery_ticker_enabled(),
+        channel_delivery_tick_interval_ms: config::default_channel_delivery_tick_interval_ms(),
+        channel_delivery_tick_batch_limit: config::default_channel_delivery_tick_batch_limit(),
+        channel_delivery_ticker_adapter_ids: config::default_channel_delivery_ticker_adapter_ids(),
+        channel_delivery_worker_lease_enabled:
+            config::default_channel_delivery_worker_lease_enabled(),
+        channel_delivery_worker_lease_ttl_ms: config::default_channel_delivery_worker_lease_ttl_ms(
+        ),
+        channel_delivery_worker_holder_id: config::default_channel_delivery_worker_holder_id(),
+        channel_streaming: config::ResolvedChannelStreamingConfig {
+            enabled: config::default_channel_streaming_enabled(),
+            stream_update_interval_ms: config::default_channel_stream_update_interval_ms(),
+            stream_min_chars_delta: config::default_channel_stream_min_chars_delta(),
+            edit_failure_threshold: config::default_channel_stream_edit_failure_threshold(),
+        },
+        memory_deposition_policy: Default::default(),
+        semantic_memory: Default::default(),
+        history_evidence: Default::default(),
+        knowledge_feedback: Default::default(),
+        max_model_tool_turns: config::default_max_model_tool_turns(),
+        session_tool_budget: None,
+        skill_discovery_tools_enabled: true,
+        skill_daily_use_ui_enabled: true,
+        skill_proposal_creation_enabled: true,
+        session_skill_prompt_inheritance_enabled: true,
+        session_skill_cleanup_enabled: true,
+        session_skill_cleanup_interval_secs: 60,
+        session_skill_proposal_retention_secs: 604_800,
+        session_skill_cleanup_batch_limit: 100,
+        llm_compaction_policy: Default::default(),
+        llm_compaction_breaker_policy: Default::default(),
+        calibration_rollout_policy: None,
+        semantic_fold_runtime_config: Default::default(),
+        chat_model: ResolvedChatModelConfig::stub_default(),
+    }
+}
+
+#[test]
+fn personal_serve_guard_accepts_local_dev_and_rejects_team_or_missing_auth() {
+    assert!(
+        zen_personal::validate_personal_serve_config(&base_service_config(Some(
+            AuthProfileConfig::local_dev()
+        )))
+        .is_ok()
+    );
+
+    let team_auth = AuthProfileConfig {
+        mode: AuthMode::TeamEnforced,
+        channel_bridge_secret_ref: String::new(),
+        listen_address: "127.0.0.1:8089".to_owned(),
+        public_origin: Some("https://zen.example.com".to_owned()),
+    };
+    let team_err =
+        zen_personal::validate_personal_serve_config(&base_service_config(Some(team_auth)))
+            .expect_err("zen-personal must reject team_enforced");
+    assert!(
+        team_err.to_string().contains("local_dev_single_user"),
+        "unexpected error: {team_err}"
+    );
+    assert!(
+        team_err.to_string().contains("zen-team"),
+        "error should direct users to zen-team: {team_err}"
+    );
+
+    assert!(
+        zen_personal::validate_personal_serve_config(&base_service_config(None)).is_err(),
+        "zen-personal must fail closed when auth config is absent"
+    );
+}
+
+#[test]
+fn personal_cli_exposes_only_personal_commands_and_rejects_team_commands() {
+    let bin = env!("CARGO_BIN_EXE_zen-personal");
+    let help = Command::new(bin)
+        .arg("--help")
+        .output()
+        .expect("run --help");
+    assert!(help.status.success());
+    let stdout = String::from_utf8_lossy(&help.stdout);
+    for expected in [
+        "serve",
+        "init-profile",
+        "approve-readonly-http-mcp",
+        "confirm-remote-stop",
+        "healthcheck",
+    ] {
+        assert!(
+            stdout.contains(expected),
+            "zen-personal --help missing `{expected}`:\n{stdout}"
+        );
+    }
+
+    for forbidden in [
+        "team-admin",
+        "check-team-deployment",
+        "check-team-open-gate",
+        "repository-credential",
+    ] {
+        let output = Command::new(bin)
+            .arg(forbidden)
+            .output()
+            .expect("invoke forbidden subcommand");
+        assert!(
+            !output.status.success(),
+            "zen-personal must not expose team subcommand `{forbidden}`"
+        );
+    }
+}
+
+#[test]
+fn personal_init_profile_creates_workspace_profile_and_serve_rejects_team_profile() {
+    let bin = env!("CARGO_BIN_EXE_zen-personal");
+    let temp = tempfile::tempdir().expect("tempdir");
+
+    let init_out = Command::new(bin)
+        .args(["init-profile", "--root-dir"])
+        .arg(temp.path())
+        .output()
+        .expect("run zen-personal init-profile");
+    assert!(
+        init_out.status.success(),
+        "init-profile failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&init_out.stdout),
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+    let profile_dir = temp.path().join(".zen-agent");
+    assert!(profile_dir.join("service.json").is_file());
+    assert!(profile_dir.join("client.json").is_file());
+
+    let team_profile_dir = temp.path().join("team-profile");
+    fs::create_dir_all(&team_profile_dir).expect("create team profile dir");
+    fs::write(
+        team_profile_dir.join("service.json"),
+        r#"{
+  "bind_address": "127.0.0.1:50051",
+  "auth": {
+    "mode": "team_enforced",
+    "public_origin": "https://zen.example.com"
+  },
+  "chat_model": {
+    "provider": "stub"
+  }
+}"#,
+    )
+    .expect("write team service.json");
+
+    let serve_out = Command::new(bin)
+        .args(["serve", "--profile-dir"])
+        .arg(&team_profile_dir)
+        .output()
+        .expect("run zen-personal serve");
+    assert!(
+        !serve_out.status.success(),
+        "zen-personal serve must exit non-zero for team_enforced profile"
+    );
+    let stderr = String::from_utf8_lossy(&serve_out.stderr);
+    assert!(
+        stderr.contains("local_dev_single_user") && stderr.contains("zen-team"),
+        "expected fail-closed edition error on stderr, got:\n{stderr}"
+    );
+}

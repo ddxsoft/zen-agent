@@ -170,8 +170,8 @@
 
 | 任务 ID | 实际 commit | 验证命令 | 实测结果 | 备注 |
 |---|---|---|---|---|
-| `E1-T1` | 待执行 | — | — | 等待方案确认后启动 |
-| `E1-T2` | 待执行 | — | — | 等待方案确认后启动 |
-| `E1-T3` | 待执行 | — | — | 等待方案确认后启动 |
-| `E1-T4` | 待执行 | — | — | 等待方案确认后启动 |
-| `E1-T5` | 待执行 | — | — | 等待方案确认后启动 |
+| `E1-T1` | Phase E1 提交（见本提交） | `cargo test --locked -p zen-agent-service --lib logging`、`--lib team_web` | PASS（2/2 + 2/2） | `run_on_service_thread` / `run_healthcheck` / `DEFAULT_SERVICE_STACK_BYTES` 已提升至 `zen-agent-service` lib |
+| `E1-T2` | Phase E1 提交（见本提交） | `cargo test --locked -p zen-team --test team_edition_contract` | PASS（3/3） | `bins/zen-team` 强制 `team_enforced`，CLI 与实测二进制拒绝 `local_dev_single_user` 及个人子命令 |
+| `E1-T3` | Phase E1 提交（见本提交） | `cargo test --locked -p zen-personal --test personal_edition_contract` | PASS（3/3） | `bins/zen-personal` 强制 `local_dev_single_user`，实测 `init-profile` 与拒绝 `team_enforced`/团队子命令 |
+| `E1-T4` | Phase E1 提交（见本提交） | `cargo test --locked -p zen-team --test edition_dependency_boundaries`、`cargo test --locked -p zen-agent-app --test business_crate_boundaries` | PASS（2/2 + 4/4） | `cargo metadata --locked` 实测 `zen-team` 零桌面/客户端生产依赖、轻量客户端零服务端依赖、双入口互不依赖 |
+| `E1-T5` | Phase E1 提交（见本提交） | `rustfmt --check`、`cargo check --locked --workspace --lib --bins`、`cargo clippy --locked --workspace --lib --bins --no-deps`、`cargo test --locked -p zen-agent-client --lib`、`bash -n packaging/editions/build-*.sh`、`node --test`、`packaging/team/tests/` | PASS（全 25 包 0 错误，client lib 51/51、JS 11/11、Python 15/15） | 新增 `packaging/editions/`、更新 `.github/workflows/ci.yml` 三层门禁与根 `README.md` |

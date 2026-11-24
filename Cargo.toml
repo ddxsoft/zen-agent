@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = [
+  "bins/zen-team",
+  "bins/zen-personal",
   "bins/zen-agent-service",
   "bins/zen-agent-tui",
   "bins/zen-agent-cli",

@@ -74,7 +74,7 @@ enum Command {
     },
 }
 
-const DEFAULT_EXPLICIT_STACK_BYTES: usize = 16 * 1024 * 1024;
+const DEFAULT_EXPLICIT_STACK_BYTES: usize = zen_agent_service::DEFAULT_SERVICE_STACK_BYTES;
 
 #[cfg(feature = "stack-probe")]
 mod stack_probe {
@@ -275,41 +275,6 @@ async fn service_main() -> Result<()> {
             address,
             path,
             host,
-        } => run_healthcheck(&address, &path, host.as_deref()).await,
+        } => zen_agent_service::run_healthcheck(&address, &path, host.as_deref()).await,
     }
-}
-
-async fn run_healthcheck(address: &str, path: &str, host: Option<&str>) -> Result<()> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    let address = std::env::var("ZEN_AGENT_HEALTHCHECK_ADDRESS")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| address.to_owned());
-    let host_header = host
-        .map(str::to_owned)
-        .or_else(|| {
-            std::env::var("ZEN_AGENT_HEALTHCHECK_HOST")
-                .ok()
-                .filter(|v| !v.trim().is_empty())
-        })
-        .unwrap_or_else(|| address.clone());
-    let mut stream = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        tokio::net::TcpStream::connect(&address),
-    )
-    .await??;
-    let request =
-        format!("GET {path} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n\r\n");
-    stream.write_all(request.as_bytes()).await?;
-    let mut buf = [0u8; 256];
-    let n =
-        tokio::time::timeout(std::time::Duration::from_secs(5), stream.read(&mut buf)).await??;
-    let head = std::str::from_utf8(&buf[..n]).unwrap_or("");
-    let status_line = head.lines().next().unwrap_or("");
-    anyhow::ensure!(
-        status_line.starts_with("HTTP/1.1 200") || status_line.starts_with("HTTP/1.0 200"),
-        "healthcheck failed: `{status_line}`"
-    );
-    Ok(())
 }

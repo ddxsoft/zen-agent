@@ -152,3 +152,14 @@ jobs:
 
       - name: Test team packaging scripts
         run: python3 -m unittest discover -s packaging/team/tests -v
+
+      - name: Test zen-team edition contract and dependency boundaries
+        run: cargo test --locked -p zen-team --no-fail-fast
+
+      - name: Test zen-personal edition contract and lightweight client
+        run: >-
+          cargo test --locked -p zen-personal --no-fail-fast
+          && cargo test --locked -p zen-agent-client --lib --no-fail-fast
+
+      - name: Check dual-edition build scripts
+        run: bash -n packaging/editions/build-zen-team.sh packaging/editions/build-zen-personal.sh

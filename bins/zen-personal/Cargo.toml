@@ -1,0 +1,19 @@
+[package]
+name = "zen-personal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["local-embeddings"]
+local-embeddings = ["zen-agent-service/local-embeddings"]
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+tokio.workspace = true
+zen-agent-service = { path = "../zen-agent-service", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"
+zen-agent-core = { path = "../../crates/zen-agent-core" }

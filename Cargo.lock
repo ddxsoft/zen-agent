@@ -6496,6 +6496,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "zen-personal"
+version = "0.25.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "tempfile",
+ "tokio",
+ "zen-agent-core",
+ "zen-agent-service",
+]
+
+[[package]]
+name = "zen-team"
+version = "0.25.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "zen-agent-core",
+ "zen-agent-service",
+]
+
+[[package]]
 name = "zerocopy"
 version = "0.8.50"
 source = "registry+https://github.com/rust-lang/crates.io-index"

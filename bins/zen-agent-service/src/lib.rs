@@ -276,3 +276,60 @@ where
     .await
 }
 pub mod repository;
+
+/// Default explicit stack size for service entrypoints so debug builds on
+/// Windows (1 MiB default main stack) never overflow while polling `serve`.
+pub const DEFAULT_SERVICE_STACK_BYTES: usize = 16 * 1024 * 1024;
+
+/// Runs a service entrypoint closure on a dedicated thread with
+/// [`DEFAULT_SERVICE_STACK_BYTES`] stack space.
+pub fn run_on_service_thread<F, T>(thread_name: &str, f: F) -> T
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    std::thread::Builder::new()
+        .name(thread_name.to_owned())
+        .stack_size(DEFAULT_SERVICE_STACK_BYTES)
+        .spawn(f)
+        .expect("service thread")
+        .join()
+        .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+}
+
+/// Zero-dependency HTTP liveness probe shared across service editions and
+/// container `HEALTHCHECK` commands.
+pub async fn run_healthcheck(address: &str, path: &str, host: Option<&str>) -> Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let address = std::env::var("ZEN_AGENT_HEALTHCHECK_ADDRESS")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| address.to_owned());
+    let host_header = host
+        .map(str::to_owned)
+        .or_else(|| {
+            std::env::var("ZEN_AGENT_HEALTHCHECK_HOST")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+        })
+        .unwrap_or_else(|| address.clone());
+    let mut stream = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        tokio::net::TcpStream::connect(&address),
+    )
+    .await??;
+    let request =
+        format!("GET {path} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await?;
+    let mut buf = [0u8; 256];
+    let n =
+        tokio::time::timeout(std::time::Duration::from_secs(5), stream.read(&mut buf)).await??;
+    let head = std::str::from_utf8(&buf[..n]).unwrap_or("");
+    let status_line = head.lines().next().unwrap_or("");
+    anyhow::ensure!(
+        status_line.starts_with("HTTP/1.1 200") || status_line.starts_with("HTTP/1.0 200"),
+        "healthcheck failed: `{status_line}`"
+    );
+    Ok(())
+}
