@@ -29,6 +29,8 @@ pub(crate) fn router() -> Router<TeamIngress> {
     Router::new()
         .route("/api/v1/sessions", get(list_sessions))
         .route("/api/v1/sessions/:id", get(session_detail))
+        .route("/api/v1/sessions/:id/events", get(session_events_sse))
+        .route("/api/v1/sessions/:id/cancel", post(cancel_session_turn))
         .route(
             "/api/v1/sessions/:id/prompts",
             post(submit_prompt).layer(DefaultBodyLimit::max(64 * 1024)),
@@ -393,10 +395,20 @@ async fn list_sessions(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SessionDetailQuery {
+    #[serde(default)]
+    message_limit: Option<u16>,
+    #[serde(default)]
+    before_seq: Option<i64>,
+}
+
 async fn session_detail(
     State(ingress): State<TeamIngress>,
     Extension(actor): Extension<ActorContext>,
     Path(id): Path<uuid::Uuid>,
+    Query(query): Query<SessionDetailQuery>,
 ) -> Response {
     let result = async {
         let store = store(&ingress)?;
@@ -409,11 +421,13 @@ async fn session_detail(
             .await?
             .ok_or_else(|| anyhow::anyhow!("session.not_found"))?;
 
+        let event_limit = usize::from(query.message_limit.unwrap_or(200).clamp(1, 500));
         let events = store
-            .list_session_transcript_events_for_owner(&actor.user_id(), &session_id, 200)
+            .list_session_transcript_events_for_owner(&actor.user_id(), &session_id, event_limit)
             .await?;
-        let messages = project_transcript(&events)?
+        let mut messages = project_transcript(&events)?
             .into_iter()
+            .filter(|item| query.before_seq.is_none_or(|seq| item.sequence_no < seq))
             .map(|item| {
                 Ok(SessionMessageView {
                     sequence_no: item.sequence_no,
@@ -424,6 +438,11 @@ async fn session_detail(
                 })
             })
             .collect::<Result<Vec<_>>>()?;
+        if let Some(limit) = query.message_limit.map(usize::from) {
+            if messages.len() > limit {
+                messages = messages.split_off(messages.len() - limit);
+            }
+        }
 
         let tasks = store
             .list_session_tasks_for_owner(&actor.user_id(), &session_id, 50)
@@ -467,9 +486,17 @@ async fn session_detail(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PendingApprovalsQuery {
+    #[serde(default)]
+    limit: Option<u16>,
+}
+
 async fn list_pending_approvals(
     State(ingress): State<TeamIngress>,
     Extension(actor): Extension<ActorContext>,
+    Query(query): Query<PendingApprovalsQuery>,
 ) -> Response {
     let result = async {
         let store = store(&ingress)?;
@@ -492,8 +519,9 @@ async fn list_pending_approvals(
             .map(|s| s.session_id)
             .collect();
 
+        let page_limit = usize::from(query.limit.unwrap_or(50).clamp(1, 100));
         let rows = store
-            .list_pending_approvals_for_decider(&actor.user_id(), 50, now, &ttl_policy)
+            .list_pending_approvals_for_decider(&actor.user_id(), page_limit, now, &ttl_policy)
             .await?;
         let mut items = Vec::with_capacity(rows.len());
         for req in rows {
@@ -519,6 +547,203 @@ async fn list_pending_approvals(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SessionEventsQuery {
+    #[serde(default)]
+    after_seq: Option<i64>,
+}
+
+async fn session_events_sse(
+    State(ingress): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path(id): Path<uuid::Uuid>,
+    Query(query): Query<SessionEventsQuery>,
+) -> Response {
+    let setup = async {
+        let store = store(&ingress)?.clone();
+        let resources = TeamResourceService::new(std::sync::Arc::new(store.clone()));
+        resources.check_actor(&actor).await?;
+        let session_id = SessionId(id);
+        resources
+            .get_session(&actor, &session_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("session.not_found"))?;
+        Ok::<_, anyhow::Error>((store, session_id))
+    }
+    .await;
+    let (store, session_id) = match setup {
+        Ok(value) => value,
+        Err(err) => return error_response(err),
+    };
+
+    let mut event_rx = store.subscribe_runtime_events();
+    let mut revocation_rx = store.subscribe_revocations();
+    let owner_id = actor.user_id();
+    let after_seq = query.after_seq.unwrap_or(0);
+    let (tx, rx) = tokio::sync::mpsc::channel::<
+        std::result::Result<axum::response::sse::Event, std::convert::Infallible>,
+    >(64);
+
+    tokio::spawn(async move {
+        let mut last_seq = after_seq;
+        let flush_new =
+            |last_seq: &mut i64,
+             tx: &tokio::sync::mpsc::Sender<
+                std::result::Result<axum::response::sse::Event, std::convert::Infallible>,
+            >,
+             events: Vec<zen_agent_domain::RuntimeEventRecord>| {
+                let mut outbound = Vec::new();
+                for event in events {
+                    if event.sequence_no <= *last_seq {
+                        continue;
+                    }
+                    *last_seq = event.sequence_no;
+                    let payload = serde_json::json!({
+                        "event_id": event.event_id.0.to_string(),
+                        "sequence_no": event.sequence_no,
+                        "event_type": event.event_kind.as_str(),
+                        "payload_json": event.payload_json,
+                        "recorded_at": rfc3339(event.recorded_at).unwrap_or_default(),
+                    });
+                    outbound.push(
+                        axum::response::sse::Event::default()
+                            .id(event.sequence_no.to_string())
+                            .event("runtime_event")
+                            .data(payload.to_string()),
+                    );
+                }
+                let _ = tx;
+                outbound
+            };
+
+        if let Ok(initial) = store
+            .list_session_transcript_events_for_owner(&owner_id, &session_id, 200)
+            .await
+        {
+            for sse_event in flush_new(&mut last_seq, &tx, initial) {
+                if tx.send(Ok(sse_event)).await.is_err() {
+                    return;
+                }
+            }
+        }
+
+        let mut fallback_tick = tokio::time::interval(std::time::Duration::from_secs(2));
+        fallback_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                _ = tx.closed() => break,
+                rev = revocation_rx.recv() => {
+                    match rev {
+                        Ok(zen_agent_adapters::RevocationNotice::User { user_id }) if user_id == owner_id => break,
+                        Ok(zen_agent_adapters::RevocationNotice::Governance) => {
+                            if store.get_user(&owner_id).await.ok().flatten().is_none_or(|u| !u.enabled) {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                notice = event_rx.recv() => {
+                    let relevant = match notice {
+                        Ok(zen_agent_adapters::RuntimeEventNotice::Session(sid)) => {
+                            sid == session_id
+                        }
+                        Ok(zen_agent_adapters::RuntimeEventNotice::Task(_)) => false,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => true,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    };
+                    if relevant {
+                        if let Ok(events) = store.list_session_transcript_events_for_owner(&owner_id, &session_id, 200).await {
+                            for sse_event in flush_new(&mut last_seq, &tx, events) {
+                                if tx.send(Ok(sse_event)).await.is_err() {
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+                _ = fallback_tick.tick() => {
+                    if let Ok(events) = store.list_session_transcript_events_for_owner(&owner_id, &session_id, 200).await {
+                        for sse_event in flush_new(&mut last_seq, &tx, events) {
+                            if tx.send(Ok(sse_event)).await.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    axum::response::sse::Sse::new(tokio_stream::wrappers::ReceiverStream::new(rx))
+        .keep_alive(
+            axum::response::sse::KeepAlive::new()
+                .interval(std::time::Duration::from_secs(15))
+                .text("ping"),
+        )
+        .into_response()
+}
+
+async fn cancel_session_turn(
+    State(ingress): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path(id): Path<uuid::Uuid>,
+) -> Response {
+    let result = async {
+        let store = store(&ingress)?;
+        let resources = TeamResourceService::new(std::sync::Arc::new(store.clone()));
+        resources.check_actor(&actor).await?;
+        let session_id = SessionId(id);
+        resources
+            .get_session(&actor, &session_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("session.not_found"))?;
+
+        let mut aborted_in_flight = false;
+        if let Some(handle) = ingress.active_prompt_tasks.lock().await.remove(&id) {
+            handle.abort();
+            aborted_in_flight = true;
+        }
+        let mut canceled_tasks = 0usize;
+        if let Some(app) = &ingress.governance_app {
+            let tasks = store
+                .list_session_tasks_for_owner(&actor.user_id(), &session_id, 20)
+                .await?;
+            for task in tasks {
+                if matches!(
+                    task.lifecycle_state,
+                    zen_agent_domain::TaskLifecycleState::Queued
+                        | zen_agent_domain::TaskLifecycleState::Planned
+                        | zen_agent_domain::TaskLifecycleState::WaitingApproval
+                ) && app
+                    .task()
+                    .cancel_task_for_owner(
+                        actor.user_id(),
+                        task.task_id.0.to_string(),
+                        "canceled by user via team web".into(),
+                    )
+                    .await
+                    .is_ok()
+                {
+                    canceled_tasks += 1;
+                }
+            }
+        }
+        Ok::<_, anyhow::Error>(serde_json::json!({
+            "session_id": id.to_string(),
+            "cancelled": aborted_in_flight || canceled_tasks > 0,
+            "aborted_in_flight": aborted_in_flight,
+            "canceled_tasks": canceled_tasks,
+        }))
+    }
+    .await;
+    match result {
+        Ok(value) => Json(value).into_response(),
+        Err(err) => error_response(err),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SubmitPromptBody {
     prompt_text: String,
     #[serde(default)]
@@ -527,6 +752,8 @@ struct SubmitPromptBody {
     skill_names: Vec<String>,
     #[serde(default)]
     model_profile_id: Option<String>,
+    #[serde(default)]
+    async_mode: bool,
 }
 
 async fn submit_prompt(
@@ -535,6 +762,7 @@ async fn submit_prompt(
     Path(id): Path<uuid::Uuid>,
     Json(body): Json<SubmitPromptBody>,
 ) -> Response {
+    let async_mode = body.async_mode;
     let result = async {
         anyhow::ensure!(
             !body.prompt_text.trim().is_empty() && body.prompt_text.len() <= 32 * 1024,
@@ -557,7 +785,8 @@ async fn submit_prompt(
         let turn_id = body
             .turn_id
             .map(|t| t.trim().to_owned())
-            .filter(|t| !t.is_empty());
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let skill_names = body.skill_names;
         let prompt_text = body.prompt_text;
         let session_str = session_id.0.to_string();
@@ -570,13 +799,16 @@ async fn submit_prompt(
                 .filter(|p| !p.is_empty()),
         };
 
-        let reply = tokio::spawn(async move {
+        let active_map = ingress.active_prompt_tasks.clone();
+        let turn_id_for_task = turn_id.clone();
+        let session_for_task = session_str.clone();
+        let handle = tokio::spawn(async move {
             let outcome = zen_agent_ports::with_model_route_scope(
                 route_scope,
                 app.session().submit_prompt_from_ingress(
                     SubmitPromptInput {
-                        session_id: session_str.clone(),
-                        turn_id,
+                        session_id: session_for_task.clone(),
+                        turn_id: Some(turn_id_for_task),
                         prompt_text,
                         skill_names,
                     },
@@ -584,34 +816,56 @@ async fn submit_prompt(
                 ),
             )
             .await;
+            active_map.lock().await.remove(&id);
             if let Err(ref err) = outcome {
                 tracing::warn!(
-                    session_id = %session_str,
+                    session_id = %session_for_task,
                     reason_code = "web.prompt.execution_failed",
                     error = %err,
                     "web prompt execution returned error"
                 );
             }
             outcome
-        })
-        .await
-        .map_err(|_| anyhow::anyhow!("session.unavailable"))??;
+        });
+        ingress
+            .active_prompt_tasks
+            .lock()
+            .await
+            .insert(id, handle.abort_handle());
 
-        Ok::<_, anyhow::Error>(serde_json::json!({
-            "session_id": reply.session_id,
-            "turn_id": reply.turn_id,
-            "task_id": reply.task_id,
-            "task_lifecycle_state": reply.task_lifecycle_state,
-            "lifecycle_state": reply.lifecycle_state,
-            "assistant_text": reply.assistant_text,
-            "approval_request_id": reply.approval_request_id,
-            "approval_request_state": reply.approval_request_state,
-        }))
+        if async_mode {
+            return Ok::<_, anyhow::Error>((
+                StatusCode::ACCEPTED,
+                serde_json::json!({
+                    "accepted": true,
+                    "session_id": session_str,
+                    "turn_id": turn_id,
+                }),
+            ));
+        }
+
+        let reply = handle
+            .await
+            .map_err(|_| anyhow::anyhow!("session.unavailable"))??;
+
+        Ok::<_, anyhow::Error>((
+            StatusCode::OK,
+            serde_json::json!({
+                "session_id": reply.session_id,
+                "turn_id": reply.turn_id,
+                "task_id": reply.task_id,
+                "task_lifecycle_state": reply.task_lifecycle_state,
+                "lifecycle_state": reply.lifecycle_state,
+                "assistant_text": reply.assistant_text,
+                "approval_request_id": reply.approval_request_id,
+                "approval_request_state": reply.approval_request_state,
+            }),
+        ))
     }
     .await;
 
     match result {
-        Ok(value) => Json(value).into_response(),
+        Ok((status, value)) => (status, Json(value)).into_response(),
         Err(err) => error_response(err),
     }
 }

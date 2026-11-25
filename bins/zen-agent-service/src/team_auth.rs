@@ -101,6 +101,8 @@ pub struct TeamIngress {
     grpc_authority: String,
     bridge_ref: Option<String>,
     pub(crate) workspace_files: Option<Arc<zen_agent_app::workspace::WorkspaceService>>,
+    pub(crate) active_prompt_tasks:
+        Arc<tokio::sync::Mutex<std::collections::HashMap<uuid::Uuid, tokio::task::AbortHandle>>>,
     #[cfg(feature = "edition-team")]
     rate_limiter: zen_agent_http::team::TeamRateLimiter,
     resources: Option<(
@@ -135,6 +137,7 @@ impl TeamIngress {
             bridge_ref,
             resources: None,
             workspace_files: None,
+            active_prompt_tasks: Default::default(),
             #[cfg(feature = "edition-team")]
             rate_limiter: zen_agent_http::team::TeamRateLimiter::new(),
         })
@@ -265,6 +268,7 @@ impl TeamIngress {
                 bridge_ref: None,
                 resources: None,
                 workspace_files: None,
+                active_prompt_tasks: Default::default(),
                 #[cfg(feature = "edition-team")]
                 rate_limiter: zen_agent_http::team::TeamRateLimiter::new(),
             });

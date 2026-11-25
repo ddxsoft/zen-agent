@@ -231,17 +231,49 @@ where
         let event_type = required_path_str(&payload, &["header", "event_type"])
             .or_else(|_| required_path_str(&payload, &["type"]))
             .unwrap_or_default();
+        if let Some(key) = encrypt_key.as_deref() {
+            if event_type != "url_verification"
+                && !valid_signature(&request.headers, key, &request.raw_body)
+            {
+                return Ok(rejected(
+                    &request,
+                    FeishuChannelReasonCode::CallbackSignatureRejected,
+                    "signature required",
+                    event_summary_from_payload(&payload),
+                    payload_hash_summary,
+                ));
+            }
+        }
         if event_type == "card.action.trigger" {
-            return Ok(match normalize_card_action(&request, &payload, &verification_token, encrypt_key.as_deref(), &payload_hash_summary) {
-                Ok((event, receipt)) => result(
-                    FeishuCallbackHandlerDisposition::AcceptedApproval(event),
-                    evidence(&request, FeishuChannelReadinessState::Ready,
-                        FeishuChannelReasonCode::ConfigReady, event_summary_from_payload(&payload),
-                        payload_hash_summary, Some("approval action accepted")), Some(receipt),
-                ),
-                Err(_) => rejected(&request, FeishuChannelReasonCode::CallbackInvalid,
-                    "invalid approval callback", event_summary_from_payload(&payload), payload_hash_summary),
-            });
+            return Ok(
+                match normalize_card_action(
+                    &request,
+                    &payload,
+                    &verification_token,
+                    encrypt_key.as_deref(),
+                    &payload_hash_summary,
+                ) {
+                    Ok((event, receipt)) => result(
+                        FeishuCallbackHandlerDisposition::AcceptedApproval(event),
+                        evidence(
+                            &request,
+                            FeishuChannelReadinessState::Ready,
+                            FeishuChannelReasonCode::ConfigReady,
+                            event_summary_from_payload(&payload),
+                            payload_hash_summary,
+                            Some("approval action accepted"),
+                        ),
+                        Some(receipt),
+                    ),
+                    Err(_) => rejected(
+                        &request,
+                        FeishuChannelReasonCode::CallbackInvalid,
+                        "invalid approval callback",
+                        event_summary_from_payload(&payload),
+                        payload_hash_summary,
+                    ),
+                },
+            );
         }
         if event_type != "im.message.receive_v1" {
             return Ok(skipped(
@@ -350,54 +382,100 @@ fn normalize_card_action(
     token: &str,
     encrypt_key: Option<&str>,
     payload_hash: &str,
-) -> Result<(zen_agent_domain::FeishuCallbackNormalizedCardAction, FeishuCallbackReceipt)> {
-    ensure!(payload.get("schema").and_then(Value::as_str) == Some("2.0")
-        && payload.pointer("/header/token").and_then(Value::as_str) == Some(token),
-        "approval.card.invalid_envelope");
+) -> Result<(
+    zen_agent_domain::FeishuCallbackNormalizedCardAction,
+    FeishuCallbackReceipt,
+)> {
+    ensure!(
+        payload.get("schema").and_then(Value::as_str) == Some("2.0")
+            && payload.pointer("/header/token").and_then(Value::as_str) == Some(token),
+        "approval.card.invalid_envelope"
+    );
     let app = required_path_str(payload, &["header", "app_id"])?;
     let tenant = required_path_str(payload, &["header", "tenant_key"])?;
-    ensure!(request.config.app_id.as_deref() == Some(app.as_str())
-        && request.config.tenant_key.as_deref() == Some(tenant.as_str())
-        && required_path_str(payload, &["event", "operator", "tenant_key"])? == tenant,
-        "approval.card.scope_mismatch");
+    ensure!(
+        request.config.app_id.as_deref() == Some(app.as_str())
+            && request.config.tenant_key.as_deref() == Some(tenant.as_str())
+            && required_path_str(payload, &["event", "operator", "tenant_key"])? == tenant,
+        "approval.card.scope_mismatch"
+    );
     if let Some(key) = encrypt_key {
-        ensure!([&request.headers.timestamp, &request.headers.nonce, &request.headers.signature]
-            .iter().all(|value| value.as_ref().is_some_and(|text| !text.is_empty()))
-            && valid_signature(&request.headers, key, &request.raw_body), "approval.card.signature_required");
+        ensure!(
+            [
+                &request.headers.timestamp,
+                &request.headers.nonce,
+                &request.headers.signature
+            ]
+            .iter()
+            .all(|value| value.as_ref().is_some_and(|text| !text.is_empty()))
+                && valid_signature(&request.headers, key, &request.raw_body),
+            "approval.card.signature_required"
+        );
     }
     let micros: i128 = required_path_str(payload, &["header", "create_time"])?.parse()?;
-    let event_timestamp = OffsetDateTime::from_unix_timestamp_nanos(micros.checked_mul(1000)
-        .ok_or_else(|| anyhow!("approval.card.invalid_timestamp"))?)?;
-    ensure!((event_timestamp-request.received_at).whole_seconds().abs() <= 300,
-        "approval.card.expired_event");
-    ensure!(required_path_str(payload, &["event", "action", "tag"])? == "button",
-        "approval.card.invalid_component");
+    let event_timestamp = OffsetDateTime::from_unix_timestamp_nanos(
+        micros
+            .checked_mul(1000)
+            .ok_or_else(|| anyhow!("approval.card.invalid_timestamp"))?,
+    )?;
+    ensure!(
+        (event_timestamp - request.received_at)
+            .whole_seconds()
+            .abs()
+            <= 300,
+        "approval.card.expired_event"
+    );
+    ensure!(
+        required_path_str(payload, &["event", "action", "tag"])? == "button",
+        "approval.card.invalid_component"
+    );
     let action: zen_agent_domain::ApprovalCardActionValue = serde_json::from_value(
-        payload.pointer("/event/action/value").cloned().ok_or_else(|| anyhow!("approval.card.action_missing"))?)?;
+        payload
+            .pointer("/event/action/value")
+            .cloned()
+            .ok_or_else(|| anyhow!("approval.card.action_missing"))?,
+    )?;
     action.validate()?;
     // Official v2 component examples include both envelope locations. If both
     // are present they must agree; neither can replace the persisted message binding.
-    let nested = payload.pointer("/event/context/open_message_id").and_then(Value::as_str);
-    let outer = payload.pointer("/context/open_message_id").and_then(Value::as_str);
-    ensure!(nested.is_none() || outer.is_none() || nested == outer, "approval.card.ambiguous_message");
-    let message = nested.or(outer).filter(|s| !s.is_empty() && s.len() <= 512)
+    let nested = payload
+        .pointer("/event/context/open_message_id")
+        .and_then(Value::as_str);
+    let outer = payload
+        .pointer("/context/open_message_id")
+        .and_then(Value::as_str);
+    ensure!(
+        nested.is_none() || outer.is_none() || nested == outer,
+        "approval.card.ambiguous_message"
+    );
+    let message = nested
+        .or(outer)
+        .filter(|s| !s.is_empty() && s.len() <= 512)
         .ok_or_else(|| anyhow!("approval.card.message_missing"))?;
     let event_id = required_path_str(payload, &["header", "event_id"])?;
     let event = zen_agent_domain::FeishuCallbackNormalizedCardAction {
-        app_id: app, tenant_key: tenant, event_id_summary: short_summary("evt", &event_id),
+        app_id: app,
+        tenant_key: tenant,
+        event_id_summary: short_summary("evt", &event_id),
         operator_open_id: required_path_str(payload, &["event", "operator", "open_id"])?,
-        open_message_id: message.to_owned(), action, event_timestamp,
+        open_message_id: message.to_owned(),
+        action,
+        event_timestamp,
         payload_hash_summary: payload_hash.to_owned(),
     };
     event.validate()?;
     let receipt = FeishuCallbackReceipt {
-        receipt_id: FeishuCallbackReceiptId(Uuid::new_v4()), adapter_id: request.adapter_id.clone(),
+        receipt_id: FeishuCallbackReceiptId(Uuid::new_v4()),
+        adapter_id: request.adapter_id.clone(),
         event_id_dedupe_key: sha256_key(event_id.as_bytes()),
         // Different clicks on one card are different deliveries, unlike text messages.
         message_id_dedupe_key: sha256_key(&serde_json::to_vec(&(event_id, message))?),
-        event_id_summary: event.event_id_summary.clone(), message_id_summary: short_summary("msg", message),
-        payload_hash_summary: payload_hash.to_owned(), reason_code: FeishuChannelReasonCode::ConfigReady,
-        redaction_marker: "redacted:feishu-callback:v1".into(), observed_at: request.received_at,
+        event_id_summary: event.event_id_summary.clone(),
+        message_id_summary: short_summary("msg", message),
+        payload_hash_summary: payload_hash.to_owned(),
+        reason_code: FeishuChannelReasonCode::ConfigReady,
+        redaction_marker: "redacted:feishu-callback:v1".into(),
+        observed_at: request.received_at,
     };
     receipt.validate()?;
     Ok((event, receipt))
@@ -551,7 +629,19 @@ fn valid_signature(headers: &FeishuCallbackHeaders, encrypt_key: &str, raw_body:
     ) else {
         return false;
     };
-    signature(timestamp, nonce, encrypt_key, raw_body).eq_ignore_ascii_case(expected)
+    let computed = signature(timestamp, nonce, encrypt_key, raw_body);
+    constant_time_eq_ascii_ignore_case(computed.as_bytes(), expected.as_bytes())
+}
+
+fn constant_time_eq_ascii_ignore_case(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0_u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x.to_ascii_lowercase() ^ y.to_ascii_lowercase();
+    }
+    diff == 0
 }
 
 fn has_signature_headers(headers: &FeishuCallbackHeaders) -> bool {

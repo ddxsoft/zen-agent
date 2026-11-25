@@ -33,7 +33,24 @@
       const response = await fetch(url, {...options, method, headers, signal:controller.signal, credentials:'same-origin', redirect:'error', cache:'no-store'});
       if (generation !== epoch) throw Error('操作已取消');
       if (response.status === 401) { if (!publicRequest) clearLogin('登录已失效，请重新登录'); throw Error('登录已失效'); }
-      if (!response.ok) { const error=Error(({400:'输入无效或状态已过期',403:'当前身份无权执行此操作',404:'资源不存在或当前不可访问',409:'版本或配额冲突，请刷新后重试',413:'文件超过大小或配额限制',503:'服务暂不可用，请联系管理员'})[response.status] || `操作失败（${response.status}）`); error.status=response.status; throw error; }
+      if (!response.ok) {
+        let code = '';
+        try { const body = await response.json(); if (body && typeof body.error === 'string') code = body.error; } catch (_) {}
+        const byCode = {
+          'team.rate_limited': '请求过于频繁，请稍后重试',
+          'session.container_capacity': '团队会话容器已达并发上限，请稍后再试',
+          'team.tokens.quota_exceeded': '今日 Token 配额已用尽，请联系管理员调整配额',
+          'team.governance.last_enabled_admin': '不能停用或降级最后一名启用的管理员',
+          'workspace.version_conflict': '文件版本冲突，请刷新后确认覆盖',
+          'team.pairing.invalid_code': '配对码无效、已使用或已过期',
+          'team.pairing.limit_reached': '该成员有效配对码数量已达上限',
+          'session.invalid_prompt': '请输入有效的消息内容（最多 32KiB）',
+          'approval.conflict': '审批状态已变化，请刷新后重试',
+        };
+        const byStatus = {400:'输入无效或状态已过期',403:'当前身份无权执行此操作',404:'资源不存在或当前不可访问',409:'版本或配额冲突，请刷新后重试',413:'文件超过大小或配额限制',429:'请求或并发已达上限，请稍后重试',503:'服务暂不可用，请联系管理员'};
+        const error = Error(byCode[code] || (code ? `${byStatus[response.status] || '操作失败'}（${code}）` : (byStatus[response.status] || `操作失败（${response.status}）`)));
+        error.status = response.status; error.code = code; throw error;
+      }
       const value = options.consume ? await options.consume(response) : response.status === 204 ? null : await response.json();
       if (generation !== epoch) throw Error('操作已取消');
       return value;
@@ -91,7 +108,7 @@
     input.placeholder = placeholder; label.append(input); parent.append(label); return input;
   }
   function navigation() {
-    const tabs = [['overview','工作文件'],['approvals','待办审批']];
+    const tabs = [['overview','工作文件'],['approvals','待办审批'],['devices','我的设备']];
     if (me.org_role === 'admin') tabs.push(['members','成员与项目'],['quotas','用量与配额'],['policy','策略与审计']);
     $('navigation').replaceChildren(...tabs.map(([id, name]) => { const b = button(name, () => show(id)); b.setAttribute('aria-current', page === id ? 'page' : 'false'); return b; }));
   }
@@ -99,14 +116,39 @@
     if (!me) return;
     page = id; const current = ++view, generation = epoch; navigation(); notice();
     const root = el('div'); $('content').replaceChildren(root);
-    $('title').textContent = ({overview:'工作文件',approvals:'待办审批',members:'成员与项目',quotas:'用量与配额',policy:'策略与审计'})[id];
+    $('title').textContent = ({overview:'工作文件',approvals:'待办审批',devices:'我的设备',members:'成员与项目',quotas:'用量与配额',policy:'策略与审计'})[id];
     try {
       if (id === 'overview') await workspaces(root);
       else if (id === 'approvals') await approvalsInbox(root);
+      else if (id === 'devices') await myDevices(root);
       else if (id === 'members') await members(root);
       else if (id === 'quotas') await quotas(root);
       else if (id === 'policy') await policy(root);
     } catch (error) { if (current === view && generation === epoch && error.name !== 'AbortError') notice(error.message, true); }
+  }
+  async function myDevices(root) {
+    const p = panel(root, '我的已登录设备', '可随时单独吊销丢失或不再使用的 Web / CLI / App 设备令牌，不影响其他设备。');
+    const host = el('div'); p.append(button('刷新设备', load), host);
+    async function load() {
+      const data = await api('/api/v1/me/tokens'); if (!host.isConnected) return;
+      host.replaceChildren();
+      table(host, ['设备标识','类型','备注','最近活跃','过期时间','状态','操作'], data.items.map(t => {
+        const active = !t.revoked_at && t.expires_at * 1000 > Date.now();
+        const st = t.revoked_at ? '已吊销' : (active ? '有效' : '已过期');
+        return [
+          el('span', t.token_id, 'mono'), t.device_kind, t.label || '—',
+          t.last_used_at ? new Date(t.last_used_at * 1000).toLocaleString() : '—',
+          new Date(t.expires_at * 1000).toLocaleString(),
+          el('span', st, 'badge'),
+          active ? button('吊销此设备', async () => {
+            if (!confirm(`吊销设备“${t.label || t.token_id}”？`)) return;
+            await api(`/api/v1/me/tokens/${encodeURIComponent(t.token_id)}`, 'DELETE');
+            await load(); notice('设备令牌已吊销');
+          }, 'danger') : '—'
+        ];
+      }));
+    }
+    await load();
   }
   function renderApprovalActions(box, item, afterDecide) {
     const actions = el('div', undefined, 'actions');
@@ -165,23 +207,32 @@
     const base=`/api/v1/workspaces/${encodeURIComponent(ws.workspace_id)}`, p=panel(root,ws.name,'当前文件与固定历史版本。删除为软删除，不会从已有会话输入中移除引用。');
     const filesArea=el('div'), history=el('div'), picked=el('div'), inputs=new Map();
     let current=[], target, versionNote, conflict=false;
-    const uploadPanel=panel(root,'上传文件','上传更新使用当前版本号。冲突时保留已选择的文件，需再次确认后提交。单文件最多 100MiB，实际配额由服务端校验。');
+    const uploadPanel=panel(root,'上传文件','支持拖拽或点击选择文件。更新使用当前版本号；冲突时保留已选择的文件，需再次确认后提交。单文件最多 100MiB，实际配额由服务端校验。');
     const uploadForm=el('form'); uploadPanel.append(uploadForm);
+    const dropZone=el('div','将文件拖拽到此处，或使用下方文件选择器','drop-zone'); uploadForm.append(dropZone);
     target=select(uploadForm,'上传目标',[['','新文件']]);
     const logical=field(uploadForm,'逻辑路径（例如 input/notes.txt）'), file=field(uploadForm,'选择文件','file'); file.required=true; logical.required=true;
+    let droppedFile=null;
+    dropZone.addEventListener('dragover',event => { event.preventDefault(); dropZone.classList?.add('dragging'); });
+    dropZone.addEventListener('dragleave',() => { dropZone.classList?.remove('dragging'); });
+    dropZone.addEventListener('drop',event => {
+      event.preventDefault(); dropZone.classList?.remove('dragging');
+      const f=event.dataTransfer?.files?.[0];
+      if (f) { droppedFile=f; file.required=false; if (!target.value && !logical.value) logical.value=f.name; dropZone.textContent=`已拖入：${f.name}（${f.size} 字节）`; }
+    });
     versionNote=el('p','','mono'); uploadForm.append(versionNote);
     function updateTarget() { const item=current.find(x => x.file_id===target.value); if(item) logical.value=item.logical_path; versionNote.textContent=item ? `更新依据 / v${item.version}` : '新建文件 / 无预期版本'; logical.readOnly=!!item; }
     target.addEventListener('change',updateTarget);
-    file.addEventListener('change',() => { if (!target.value && !logical.value && file.files[0]) logical.value=file.files[0].name; });
+    file.addEventListener('change',() => { droppedFile=null; if (!target.value && !logical.value && file.files[0]) logical.value=file.files[0].name; });
     const upload=el('button','上传','primary'); upload.type='submit'; uploadForm.append(upload);
     uploadForm.addEventListener('submit',event => { event.preventDefault(); perform(upload,async () => {
-      const data=file.files[0]; if(!data) throw Error('请选择文件'); if(data.size>100*1024*1024) throw Error('单文件不能超过 100MiB');
+      const data=file.files?.[0] || droppedFile; if(!data) throw Error('请选择文件'); if(data.size>100*1024*1024) throw Error('单文件不能超过 100MiB');
       if(conflict && !confirm('当前版本已经刷新。确认使用新版本号更新此文件？')) return;
       const item=current.find(x => x.file_id===target.value), q=new URLSearchParams({logical_path:logical.value}); if(item) q.set('expected_version',String(item.version));
       try {
         // A File body lets the browser generate Content-Length; never set the forbidden header.
         await request(`${base}/files?${q}`,{method:'POST',body:data}); if(!root.isConnected) return;
-        file.value=''; conflict=false; await refreshFiles(); notice('文件已上传');
+        file.value=''; droppedFile=null; dropZone.textContent='将文件拖拽到此处，或使用下方文件选择器'; conflict=false; await refreshFiles(); notice('文件已上传');
       } catch(error) {
         if(error.status===409 && root.isConnected) { conflict=true; await refreshFiles(); notice('版本冲突：已保留待上传文件并刷新版本。请核对目标后再次点击上传并确认。',true); }
         else throw error;
@@ -218,19 +269,82 @@
     sessionsPanel.append(button('刷新会话',() => refreshSessions(null)),sessionsArea,moreSessions); root.append(sessionsPanel,activeSession);
     async function openSession(sid) {
       activeSession.replaceChildren();
-      const sPanel=panel(activeSession,`会话 · ${sid.slice(0,8)}`,'支持轮询最新对话状态、处理待决审批并下载或保存产物回当前 Workspace。');
+      const sPanel=panel(activeSession,`会话 · ${sid.slice(0,8)}`,'支持 SSE 实时流式同步与断线轮询回退、停止生成、审批工具执行与产物保存。');
       const headerRow=el('div',undefined,'actions'), approvalsBox=el('div'), msgBox=el('div'), tasksBox=el('div'), artifactsBox=el('div');
-      let timer=null, activeGen=epoch, posting=false, pollActive=false, detailRequest=null, retryPrompt=null;
+      let timer=null, activeGen=epoch, posting=false, pollActive=false, detailRequest=null, retryPrompt=null, sse=null;
       const artifactControls=new Map(); let artifactSignature=null;
+      function appendInlineMd(parent, line) {
+        const parts = String(line).split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
+        for (const part of parts) {
+          if (!part) continue;
+          if (part.startsWith('`') && part.endsWith('`') && part.length > 2) parent.append(el('code', part.slice(1, -1), 'inline-code'));
+          else if (part.startsWith('**') && part.endsWith('**') && part.length > 4) parent.append(el('strong', part.slice(2, -2)));
+          else parent.append(el('span', part));
+        }
+      }
+      function renderSafeMarkdown(text) {
+        const wrap = el('div', undefined, 'md-body');
+        const lines = String(text ?? '').split('\n');
+        let inCode = false, codeLang = '', codeLines = [], listEl = null;
+        const flushList = () => { if (listEl) { wrap.append(listEl); listEl = null; } };
+        for (const line of lines) {
+          if (line.startsWith('```')) {
+            flushList();
+            if (!inCode) { inCode = true; codeLang = line.slice(3).trim(); codeLines = []; }
+            else {
+              const codeWrap = el('div', undefined, 'code-block'), codeText = codeLines.join('\n');
+              const bar = el('div', undefined, 'code-bar');
+              bar.append(el('span', codeLang || 'code', 'mono'));
+              if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                bar.append(button('复制', async () => { await navigator.clipboard.writeText(codeText); notice('代码已复制'); }));
+              }
+              codeWrap.append(bar, el('pre', codeText)); wrap.append(codeWrap);
+              inCode = false; codeLang = ''; codeLines = [];
+            }
+            continue;
+          }
+          if (inCode) { codeLines.push(line); continue; }
+          if (/^#{1,3}\s+/.test(line)) {
+            flushList();
+            const level = Math.min(3, line.match(/^#+/)[0].length);
+            wrap.append(el(`h${level + 2}`, line.replace(/^#+\s+/, '')));
+          } else if (/^\s*[-*]\s+/.test(line)) {
+            if (!listEl) listEl = el('ul', undefined, 'md-list');
+            const li = el('li'); appendInlineMd(li, line.replace(/^\s*[-*]\s+/, '')); listEl.append(li);
+          } else if (!line.trim()) {
+            flushList();
+          } else {
+            flushList();
+            const pNode = el('p'); appendInlineMd(pNode, line); wrap.append(pNode);
+          }
+        }
+        flushList();
+        if (inCode && codeLines.length) wrap.append(el('pre', codeLines.join('\n')));
+        return wrap;
+      }
+      function closeSse() { if (sse) { try { sse.close(); } catch (_) {} sse = null; } }
+      function ensureSse() {
+        if (sse || typeof EventSource !== 'function' || !sPanel.isConnected || activeGen !== epoch) return;
+        try {
+          sse = new EventSource(`/api/v1/sessions/${encodeURIComponent(sid)}/events`);
+          sse.addEventListener('runtime_event', () => {
+            if (!sPanel.isConnected || activeGen !== epoch) { closeSse(); return; }
+            refreshDetail().catch(() => {});
+          });
+          sse.onerror = () => { if (!sPanel.isConnected || activeGen !== epoch) closeSse(); };
+        } catch (_) { closeSse(); }
+      }
       function scheduleRefresh() {
         clearTimeout(timer);
-        if (sPanel.isConnected && activeGen===epoch && (posting || pollActive)) {
+        if (!sPanel.isConnected || activeGen !== epoch) { closeSse(); return; }
+        if (posting || pollActive) {
+          ensureSse();
           timer=setTimeout(() => refreshDetail().catch(error => { if (sPanel.isConnected && activeGen===epoch) notice(error.message,true); }),2500);
         }
       }
       async function refreshDetail() {
         clearTimeout(timer);
-        if (!sPanel.isConnected || activeGen !== epoch) return;
+        if (!sPanel.isConnected || activeGen !== epoch) { closeSse(); return; }
         if (detailRequest) return detailRequest;
         detailRequest=loadDetail();
         try { await detailRequest; } finally { detailRequest=null; scheduleRefresh(); }
@@ -251,7 +365,16 @@
           for (const m of d.messages) {
             const box=el('div',undefined,`msg msg-${m.role}`), head=el('div',undefined,'msg-head');
             head.append(el('span',({user:'我',assistant:'助手',tool:'工具'})[m.role] || m.role),el('span',new Date(m.recorded_at).toLocaleTimeString()));
-            box.append(head,el('pre',m.text)); list.append(box);
+            if (m.role === 'tool') {
+              const details = el('details', undefined, 'tool-card');
+              details.append(el('summary', `工具输出 · ${m.source_event_type || 'tool'}（点击展开）`), el('pre', m.text));
+              box.append(head, details);
+            } else if (m.role === 'assistant') {
+              box.append(head, renderSafeMarkdown(m.text));
+            } else {
+              box.append(head, el('pre', m.text));
+            }
+            list.append(box);
           }
           msgBox.append(list); list.scrollTop=list.scrollHeight;
         }
@@ -285,7 +408,15 @@
         }
         pollActive=d.tasks.some(t => ['QUEUED','PLANNED','EXECUTING','WAITING_TOOL','WAITING_APPROVAL'].includes(t.lifecycle_state));
       }
-      headerRow.append(button('刷新对话',refreshDetail),el('span',`Session ID: ${sid}`,'mono'));
+      headerRow.append(
+        button('刷新对话',refreshDetail),
+        button('停止生成',async () => {
+          const res = await api(`/api/v1/sessions/${encodeURIComponent(sid)}/cancel`, 'POST');
+          notice(res.cancelled ? '已请求停止当前任务' : '当前没有可停止的运行中任务');
+          await refreshDetail(); await refreshSessions();
+        },'danger'),
+        el('span',`Session ID: ${sid}`,'mono')
+      );
       sPanel.append(headerRow,el('h3','待决审批'),approvalsBox,el('h3','对话记录'),msgBox);
       form(sPanel,'发送消息',f => ({prompt:textarea(f,'输入指令或消息','向助手发送工作指令…')}),async values => {
         const text=values.prompt.value.trim(); if (!text) throw Error('请输入消息内容');
@@ -349,13 +480,20 @@
     } catch(error) { if(root.isConnected) repo.append(el('p',error.message,'muted')); }
   }
   async function members(root) {
-    const usersPanel = panel(root, '团队成员', '新增成员默认为 Member。管理员可直接为启用成员生成一次性配对码（用于 Web、手机 App 或 CLI 登录）。');
+    const usersPanel = panel(root, '团队成员', '新增成员默认为 Member。管理员可签发配对码、升降组织角色、单独吊销设备令牌或停用成员。');
     const pairingBox = el('div');
     form(usersPanel, '创建成员', f => ({name:field(f,'显示名称')}), async v => { await api('/api/v1/team/users','POST',{display_name:v.name.value}); await show('members'); });
     await pager(usersPanel, '/api/v1/team/users', (host, items) => table(host,['姓名 / ID','角色','状态','操作'],items.map(user => {
       const name = el('div', user.display_name); name.append(el('div',user.user_id,'mono'));
       const ops = el('div', undefined, 'actions');
       if (user.enabled) ops.append(button('配对码', () => userPairings(pairingBox, user)));
+      ops.append(button('设备令牌', () => adminUserTokens(pairingBox, user)));
+      const nextRole = user.org_role === 'admin' ? 'member' : 'admin';
+      ops.append(button(nextRole === 'admin' ? '升为 Admin' : '降为 Member', async () => {
+        if (!confirm(`将“${user.display_name}”角色调整为 ${nextRole}？`)) return;
+        await api(`/api/v1/team/users/${user.user_id}`,'PATCH',{org_role:nextRole});
+        await show('members'); notice('组织角色已更新');
+      }));
       ops.append(button(user.enabled ? '停用' : '启用', async () => {
         if (user.enabled && !confirm(`停用成员“${user.display_name}”？现有授权与未用配对码将被撤销。`)) return;
         const result = await api(`/api/v1/team/users/${user.user_id}`,'PATCH',{enabled:!user.enabled});
@@ -364,11 +502,44 @@
       return [name,user.org_role,user.enabled ? '启用' : '停用',ops];
     })));
     usersPanel.append(pairingBox);
-    const projects = panel(root,'项目','项目无需绑定 Git 仓库。成员可担任 Developer 或 Maintainer。');
+    const projects = panel(root,'项目','项目无需绑定 Git 仓库。成员可担任 Developer 或 Maintainer，可按需启停项目。');
     form(projects,'创建项目',f => ({name:field(f,'项目名称')}),async v => { await api('/api/v1/team/projects','POST',{name:v.name.value}); await show('members'); });
     const detail = el('div');
-    await pager(projects,'/api/v1/team/projects',(host,items) => table(host,['项目','状态','成员'],items.map(project => [project.name,project.enabled ? '启用' : '停用',button('管理成员',() => projectMembers(detail,project))])));
+    await pager(projects,'/api/v1/team/projects',(host,items) => table(host,['项目','状态','操作'],items.map(project => {
+      const ops = el('div', undefined, 'actions');
+      ops.append(button('管理成员',() => projectMembers(detail,project)));
+      ops.append(button(project.enabled ? '停用项目' : '启用项目', async () => {
+        if (project.enabled && !confirm(`停用项目“${project.name}”？该项目下的会话权限将被回收。`)) return;
+        await api(`/api/v1/team/projects/${project.project_id}`,'PATCH',{enabled:!project.enabled});
+        await show('members'); notice('项目状态已更新');
+      }, project.enabled ? 'danger' : ''));
+      return [project.name,project.enabled ? '启用' : '停用',ops];
+    })));
     root.append(detail);
+  }
+  async function adminUserTokens(host, user) {
+    host.replaceChildren();
+    const p = panel(host, `设备令牌 · ${user.display_name}`, '按单个设备精确吊销，仅展示哈希前 16 位标识。');
+    const listHost = el('div'); p.append(listHost);
+    async function render() {
+      const data = await api(`/api/v1/team/users/${user.user_id}/tokens`); if (!listHost.isConnected) return;
+      listHost.replaceChildren();
+      table(listHost, ['设备标识','类型','备注','最近活跃','状态','操作'], data.items.map(t => {
+        const active = !t.revoked_at && t.expires_at * 1000 > Date.now();
+        const st = t.revoked_at ? '已吊销' : (active ? '有效' : '已过期');
+        return [
+          el('span', t.token_id, 'mono'), t.device_kind, t.label || '—',
+          t.last_used_at ? new Date(t.last_used_at * 1000).toLocaleString() : '—',
+          el('span', st, 'badge'),
+          active ? button('吊销', async () => {
+            if (!confirm(`吊销“${user.display_name}”的设备 ${t.label || t.token_id}？`)) return;
+            await api(`/api/v1/team/users/${user.user_id}/tokens/${encodeURIComponent(t.token_id)}`, 'DELETE');
+            await render(); notice('设备令牌已吊销');
+          }, 'danger') : '—'
+        ];
+      }));
+    }
+    await render();
   }
   async function projectMembers(host, project) {
     host.replaceChildren(); const p = panel(host,project.name,'添加成员或调整角色；移除将撤销该项目授权。');
@@ -382,6 +553,14 @@
     },'danger')])));
   }
   async function quotas(root) {
+    const usagePanel = panel(root, '今日成员 Token 用量', '按 UTC 日统计实际结算与预占 Token；上游 429/5xx 失败会自动退还预占配额。');
+    const usageHost = el('div'); usagePanel.append(usageHost);
+    try {
+      const usage = await api('/api/v1/team/usage');
+      if (usageHost.isConnected) {
+        table(usageHost, ['成员','UTC 日期','已结算 Token','预占中 Token','日配额上限'], usage.items.map(u => [u.display_name, u.date_utc, u.settled_tokens, u.reserved_tokens, u.daily_token_quota]));
+      }
+    } catch (error) { if (usageHost.isConnected) usageHost.append(el('p', error.message, 'muted')); }
     for (const [kind,title,idKey,nameKey] of [['users','用户配额','user_id','display_name'],['projects','项目配额','project_id','name']]) {
       const p = panel(root,title,'数值为原始 token / 会话数 / 字节数；实际生效上限由服务端决定。'), detail = el('div');
       await pager(p,`/api/v1/team/${kind}`,(area,items) => table(area,['对象','操作'],items.map(item => [item[nameKey],button('查看 / 修改',async () => {
