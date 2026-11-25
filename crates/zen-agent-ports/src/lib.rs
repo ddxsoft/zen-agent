@@ -214,10 +214,10 @@ pub use mcp_authorization::{
     McpOAuthTokenStorePort,
 };
 pub use mcp_client::{
-    McpClientPort, McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest,
-    McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest, McpReadResourceRequest,
-    McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
-    MCP_STDIO_SESSION_CONTEXT_REQUIRED,
+    current_mcp_session_scope, with_mcp_session_scope, McpClientPort, McpConnectionStatus,
+    McpInitializeRequest, McpInvokeToolRequest, McpInvokeToolResult, McpListResourcesRequest,
+    McpListToolsRequest, McpReadResourceRequest, McpReadResourceResult, McpResourceDescriptor,
+    McpSessionScope, McpToolDescriptor, MCP_STDIO_SESSION_CONTEXT_REQUIRED,
 };
 pub use mcp_config_store::{
     McpCompareAndSwapDraftOutcome, McpCompareAndSwapDraftRequest, McpConfigStorePort,

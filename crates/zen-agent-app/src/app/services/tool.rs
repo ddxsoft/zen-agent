@@ -78,9 +78,13 @@ pub(crate) struct ToolService {
 
 impl ToolService {
     pub(crate) fn new(deps: ToolServiceDeps) -> Self {
+        let session_mcp: Arc<
+            tokio::sync::Mutex<container_dispatcher::session_mcp::SessionMcpPool>,
+        > = Arc::new(Default::default());
+        container_dispatcher::session_mcp::spawn_periodic_eviction(&session_mcp);
         Self {
             deps,
-            session_mcp: Arc::new(Default::default()),
+            session_mcp,
             session_workspace: None,
         }
     }

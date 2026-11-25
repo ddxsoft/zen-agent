@@ -762,7 +762,15 @@ impl ControlPlaneGrpc {
             credential_pool.clone(),
             Arc::new(provider_profiles.clone()),
         )?;
-        let http_client = Arc::new(McpHttpClient::new(
+        let mcp_outbound_policy = if matches!(
+            config.auth.as_ref().map(|a| a.mode),
+            Some(zen_agent_core::AuthMode::TeamEnforced)
+        ) {
+            zen_agent_adapters::McpOutboundPolicy::team_enforced()
+        } else {
+            zen_agent_adapters::McpOutboundPolicy::default()
+        };
+        let http_client = Arc::new(McpHttpClient::new_with_policy(
             mcp_report
                 .configs
                 .iter()
@@ -777,8 +785,9 @@ impl ControlPlaneGrpc {
                 })
                 .collect(),
             credential_pool.clone(),
+            mcp_outbound_policy.clone(),
         )?);
-        let sse_client = Arc::new(McpSseClient::new_with_credentials(
+        let sse_client = Arc::new(McpSseClient::new_with_credentials_and_policy(
             mcp_report
                 .configs
                 .iter()
@@ -800,6 +809,7 @@ impl ControlPlaneGrpc {
                 .filter(|mcp| mcp.transport == "sse")
                 .map(|mcp| (mcp.server_id.clone(), mcp.header_bindings.clone()))
                 .collect(),
+            mcp_outbound_policy,
         )?);
         let mut routes = Vec::new();
         for config in &mcp_report.configs {

@@ -1,7 +1,42 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use std::future::Future;
 
 pub const MCP_STDIO_SESSION_CONTEXT_REQUIRED: &str = "mcp.stdio_session_context_required";
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct McpSessionScope {
+    pub user_id: String,
+    pub session_id: String,
+}
+
+impl McpSessionScope {
+    pub fn new(user_id: impl Into<String>, session_id: impl Into<String>) -> Self {
+        Self {
+            user_id: user_id.into(),
+            session_id: session_id.into(),
+        }
+    }
+
+    pub fn scoped_server_key(&self, server_id: &str) -> String {
+        format!("{}::{}::{}", self.user_id, self.session_id, server_id)
+    }
+}
+
+tokio::task_local! {
+    static MCP_SESSION_SCOPE: McpSessionScope;
+}
+
+pub async fn with_mcp_session_scope<F>(scope: McpSessionScope, fut: F) -> F::Output
+where
+    F: Future,
+{
+    MCP_SESSION_SCOPE.scope(scope, fut).await
+}
+
+pub fn current_mcp_session_scope() -> Option<McpSessionScope> {
+    MCP_SESSION_SCOPE.try_with(Clone::clone).ok()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpInitializeRequest {

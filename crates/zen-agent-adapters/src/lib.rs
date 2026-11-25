@@ -51,6 +51,8 @@ mod mcp_sse;
 #[cfg(feature = "core-runtime")]
 mod mcp_sse_parser;
 #[cfg(feature = "core-runtime")]
+mod mcp_ssrf;
+#[cfg(feature = "core-runtime")]
 mod mcp_stdio;
 #[cfg(feature = "core-runtime")]
 mod mcp_stdio_session;
@@ -183,6 +185,8 @@ pub use mcp_protocol::{
 };
 #[cfg(feature = "core-runtime")]
 pub use mcp_sse::{McpSseClient, McpSseServerConfig};
+#[cfg(feature = "core-runtime")]
+pub use mcp_ssrf::{McpOutboundPolicy, MCP_SSRF_BLOCKED_REASON};
 #[cfg(feature = "core-runtime")]
 pub use mcp_stdio::{
     mcp_stdio_command_args_for_test, FakeMcpResourceContent, FakeMcpToolOutput, McpStdioClient,

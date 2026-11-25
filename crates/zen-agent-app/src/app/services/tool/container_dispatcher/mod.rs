@@ -562,17 +562,20 @@ impl ToolService {
                 )
             } else {
                 let safety = self.deps.executor.cancellation_safety(&request);
+                let mcp_scope = zen_agent_ports::McpSessionScope::new(
+                    session.owner_id.0.clone(),
+                    session.session_id.0.to_string(),
+                );
+                let exec_fut = zen_agent_ports::with_mcp_session_scope(
+                    mcp_scope,
+                    self.deps.executor.execute_tool(request),
+                );
                 match &turn_context {
                     Some(context) => (
-                        await_tool_execution(
-                            context,
-                            safety,
-                            self.deps.executor.execute_tool(request),
-                        )
-                        .await,
+                        await_tool_execution(context, safety, exec_fut).await,
                         Vec::new(),
                     ),
-                    None => (self.deps.executor.execute_tool(request).await, Vec::new()),
+                    None => (exec_fut.await, Vec::new()),
                 }
             }
         };

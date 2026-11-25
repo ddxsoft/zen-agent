@@ -4,6 +4,10 @@ use crate::mcp_protocol::{
     map_mcp_tools_list_result, mcp_initialize_params, negotiate_mcp_initialize,
     McpNegotiatedCapabilities,
 };
+use crate::mcp_ssrf::{
+    error_contains_ssrf_block, validate_http_endpoint_with_policy, McpOutboundPolicy,
+    MCP_SSRF_BLOCKED_REASON,
+};
 use crate::{
     mcp_auth::resolve_mcp_request_headers, mcp_pagination::CatalogPageBudget,
     mcp_sse_parser::SseParser, McpHeaderBinding,
@@ -17,13 +21,16 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use zen_agent_ports::{
-    CredentialPoolPort, McpClientPort, McpConnectionStatus, McpInitializeRequest,
-    McpInvokeToolRequest, McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest,
-    McpReadResourceRequest, McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
+    current_mcp_session_scope, CredentialPoolPort, McpClientPort, McpConnectionStatus,
+    McpInitializeRequest, McpInvokeToolRequest, McpInvokeToolResult, McpListResourcesRequest,
+    McpListToolsRequest, McpReadResourceRequest, McpReadResourceResult, McpResourceDescriptor,
+    McpToolDescriptor,
 };
+
+const MAX_SCOPED_HTTP_SESSIONS: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpHttpServerConfig {
@@ -34,10 +41,20 @@ pub struct McpHttpServerConfig {
     pub request_timeout_secs: u64,
     pub max_response_bytes: u64,
 }
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct HttpSession {
     session_id: Option<String>,
     capabilities: Option<McpNegotiatedCapabilities>,
+    last_used: Instant,
+}
+impl Default for HttpSession {
+    fn default() -> Self {
+        Self {
+            session_id: None,
+            capabilities: None,
+            last_used: Instant::now(),
+        }
+    }
 }
 #[derive(Clone)]
 pub struct McpHttpClient {
@@ -45,7 +62,7 @@ pub struct McpHttpClient {
     clients: Arc<BTreeMap<String, reqwest::Client>>,
     statuses: Arc<Mutex<BTreeMap<String, McpConnectionStatus>>>,
     sessions: Arc<Mutex<BTreeMap<String, HttpSession>>>,
-    gates: Arc<BTreeMap<String, tokio::sync::RwLock<()>>>,
+    gates: Arc<Mutex<BTreeMap<String, Arc<tokio::sync::RwLock<()>>>>>,
     next_id: Arc<AtomicU64>,
     credential_pool: Arc<dyn CredentialPoolPort>,
 }
@@ -54,9 +71,17 @@ impl McpHttpClient {
         configs: Vec<McpHttpServerConfig>,
         credential_pool: Arc<dyn CredentialPoolPort>,
     ) -> Result<Self> {
+        Self::new_with_policy(configs, credential_pool, McpOutboundPolicy::default())
+    }
+    pub fn new_with_policy(
+        configs: Vec<McpHttpServerConfig>,
+        credential_pool: Arc<dyn CredentialPoolPort>,
+        policy: McpOutboundPolicy,
+    ) -> Result<Self> {
         let mut clients = BTreeMap::new();
         let mut gates = BTreeMap::new();
         let mut indexed = BTreeMap::new();
+        let resolver = policy.dns_resolver();
         for config in configs {
             ensure!(
                 config.connect_timeout_secs > 0
@@ -64,13 +89,18 @@ impl McpHttpClient {
                     && config.max_response_bytes > 0,
                 "mcp.config.invalid_timeout_or_bound"
             );
+            validate_http_endpoint_with_policy(&config.endpoint_url, &policy)?;
             let client = reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
+                .dns_resolver(resolver.clone())
                 .connect_timeout(Duration::from_secs(config.connect_timeout_secs))
                 .timeout(Duration::from_secs(config.request_timeout_secs))
                 .build()?;
             clients.insert(config.server_id.clone(), client);
-            gates.insert(config.server_id.clone(), tokio::sync::RwLock::new(()));
+            gates.insert(
+                config.server_id.clone(),
+                Arc::new(tokio::sync::RwLock::new(())),
+            );
             ensure!(
                 indexed.insert(config.server_id.clone(), config).is_none(),
                 "mcp.config.duplicate_server"
@@ -81,60 +111,98 @@ impl McpHttpClient {
             clients: Arc::new(clients),
             statuses: Arc::new(Mutex::new(BTreeMap::new())),
             sessions: Arc::new(Mutex::new(BTreeMap::new())),
-            gates: Arc::new(gates),
+            gates: Arc::new(Mutex::new(gates)),
             next_id: Arc::new(AtomicU64::new(1)),
             credential_pool,
         })
+    }
+    fn session_key(&self, server_id: &str) -> String {
+        match current_mcp_session_scope() {
+            Some(scope) => scope.scoped_server_key(server_id),
+            None => server_id.to_owned(),
+        }
     }
     fn config(&self, id: &str) -> Result<&McpHttpServerConfig> {
         self.configs
             .get(id)
             .ok_or_else(|| anyhow!("unknown MCP server: {id}"))
     }
-    fn gate(&self, id: &str) -> Result<&tokio::sync::RwLock<()>> {
-        self.gates
-            .get(id)
-            .ok_or_else(|| anyhow!("unknown MCP server: {id}"))
+    fn gate(&self, server_id: &str, session_key: &str) -> Result<Arc<tokio::sync::RwLock<()>>> {
+        self.config(server_id)?;
+        let mut gates = self.gates.lock().expect("mcp gates");
+        if let Some(gate) = gates.get(session_key) {
+            return Ok(gate.clone());
+        }
+        let gate = Arc::new(tokio::sync::RwLock::new(()));
+        gates.insert(session_key.to_owned(), gate.clone());
+        Ok(gate)
     }
-    fn configured_status(&self, id: &str) -> Result<McpConnectionStatus> {
-        self.config(id)?;
+    fn configured_status(&self, server_id: &str, session_key: &str) -> Result<McpConnectionStatus> {
+        self.config(server_id)?;
         Ok(self
             .statuses
             .lock()
             .expect("mcp status")
-            .get(id)
+            .get(session_key)
             .cloned()
             .unwrap_or_else(|| McpConnectionStatus {
-                server_id: id.into(),
+                server_id: server_id.into(),
                 state: "not_started".into(),
                 message: "not initialized".into(),
             }))
     }
-    fn set_status(&self, status: McpConnectionStatus) {
+    fn set_status(&self, session_key: &str, status: McpConnectionStatus) {
         self.statuses
             .lock()
             .expect("mcp status")
-            .insert(status.server_id.clone(), status);
+            .insert(session_key.to_owned(), status);
     }
-    fn capabilities(&self, id: &str) -> Result<McpNegotiatedCapabilities> {
-        self.config(id)?;
+    fn evict_excess_sessions(&self) {
+        let mut sessions = self.sessions.lock().expect("mcp sessions");
+        while sessions.len() > MAX_SCOPED_HTTP_SESSIONS {
+            let oldest = sessions
+                .iter()
+                .filter(|(k, _)| !self.configs.contains_key(*k))
+                .min_by_key(|(_, v)| v.last_used)
+                .map(|(k, _)| k.clone());
+            let Some(oldest_key) = oldest else {
+                break;
+            };
+            sessions.remove(&oldest_key);
+            self.statuses
+                .lock()
+                .expect("mcp status")
+                .remove(&oldest_key);
+            self.gates.lock().expect("mcp gates").remove(&oldest_key);
+        }
+    }
+    fn capabilities(
+        &self,
+        server_id: &str,
+        session_key: &str,
+    ) -> Result<McpNegotiatedCapabilities> {
+        self.config(server_id)?;
         ensure!(
-            self.configured_status(id)?.state == "ready",
+            self.configured_status(server_id, session_key)?.state == "ready",
             "MCP server is not initialized"
         );
-        self.sessions
-            .lock()
-            .expect("mcp sessions")
-            .get(id)
-            .and_then(|session| session.capabilities.clone())
+        let mut sessions = self.sessions.lock().expect("mcp sessions");
+        let session = sessions
+            .get_mut(session_key)
+            .ok_or_else(|| anyhow!("MCP server is not initialized"))?;
+        session.last_used = Instant::now();
+        session
+            .capabilities
+            .clone()
             .ok_or_else(|| anyhow!("MCP server is not initialized"))
     }
     async fn request_builder(
         &self,
-        id: &str,
+        server_id: &str,
+        session_key: &str,
         method: reqwest::Method,
     ) -> Result<reqwest::RequestBuilder> {
-        let config = self.config(id)?;
+        let config = self.config(server_id)?;
         let headers =
             resolve_mcp_request_headers(self.credential_pool.as_ref(), &config.header_bindings)
                 .await?;
@@ -142,10 +210,10 @@ impl McpHttpClient {
             .sessions
             .lock()
             .expect("mcp sessions")
-            .get(id)
+            .get(session_key)
             .cloned()
             .unwrap_or_default();
-        let mut builder = self.clients[id]
+        let mut builder = self.clients[server_id]
             .request(method, &config.endpoint_url)
             .headers(headers)
             .header(
@@ -160,13 +228,19 @@ impl McpHttpClient {
         }
         Ok(builder)
     }
-    async fn send_json_rpc(&self, id: &str, method: &str, params: Value) -> Result<Value> {
+    async fn send_json_rpc(
+        &self,
+        server_id: &str,
+        session_key: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Value> {
         let request_id = self
             .next_id
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
             .map_err(|_| anyhow!("mcp.operator.transport.protocol_invalid"))?;
         let mut response = self
-            .request_builder(id, reqwest::Method::POST)
+            .request_builder(server_id, session_key, reqwest::Method::POST)
             .await?
             .json(&build_mcp_json_rpc_request(request_id, method, params))
             .send()
@@ -184,15 +258,13 @@ impl McpHttpClient {
                         && value.bytes().all(|byte| (0x21..=0x7e).contains(&byte)),
                     "mcp.operator.transport.protocol_invalid"
                 );
-                self.sessions
-                    .lock()
-                    .expect("mcp sessions")
-                    .entry(id.into())
-                    .or_default()
-                    .session_id = Some(value.into());
+                let mut sessions = self.sessions.lock().expect("mcp sessions");
+                let entry = sessions.entry(session_key.to_owned()).or_default();
+                entry.session_id = Some(value.into());
+                entry.last_used = Instant::now();
             }
         }
-        let limit = self.config(id)?.max_response_bytes;
+        let limit = self.config(server_id)?.max_response_bytes;
         ensure!(
             !response.content_length().is_some_and(|size| size > limit),
             "mcp.operator.transport.response_too_large"
@@ -251,9 +323,9 @@ impl McpHttpClient {
             request_id,
         )
     }
-    async fn initialized_notification(&self, id: &str) -> Result<()> {
+    async fn initialized_notification(&self, server_id: &str, session_key: &str) -> Result<()> {
         let mut response = self
-            .request_builder(id, reqwest::Method::POST)
+            .request_builder(server_id, session_key, reqwest::Method::POST)
             .await?
             .json(&build_mcp_json_rpc_notification(
                 "notifications/initialized",
@@ -267,7 +339,7 @@ impl McpHttpClient {
         while let Some(chunk) = response.chunk().await.map_err(http_network_error)? {
             received += chunk.len() as u64;
             ensure!(
-                received <= self.config(id)?.max_response_bytes,
+                received <= self.config(server_id)?.max_response_bytes,
                 "mcp.operator.transport.response_too_large"
             );
             ensure!(
@@ -277,12 +349,20 @@ impl McpHttpClient {
         }
         Ok(())
     }
-    async fn list_pages(&self, id: &str, method: &str, field: &str) -> Result<Vec<Value>> {
+    async fn list_pages(
+        &self,
+        server_id: &str,
+        session_key: &str,
+        method: &str,
+        field: &str,
+    ) -> Result<Vec<Value>> {
         let mut budget = CatalogPageBudget::default();
         let mut values = vec![];
         let mut params = json!({});
         loop {
-            let result = self.send_json_rpc(id, method, params).await?;
+            let result = self
+                .send_json_rpc(server_id, session_key, method, params)
+                .await?;
             let page = result
                 .get(field)
                 .and_then(Value::as_array)
@@ -295,66 +375,94 @@ impl McpHttpClient {
             }
         }
     }
-}
-#[async_trait]
-impl McpClientPort for McpHttpClient {
-    async fn initialize(&self, request: McpInitializeRequest) -> Result<McpConnectionStatus> {
-        let id = &request.server_id;
-        let _guard = self.gate(id)?.write().await;
-        if self.capabilities(id).is_ok() {
-            return self.configured_status(id);
+    async fn initialize_key(
+        &self,
+        server_id: &str,
+        session_key: &str,
+    ) -> Result<McpConnectionStatus> {
+        if self.capabilities(server_id, session_key).is_ok() {
+            return self.configured_status(server_id, session_key);
         }
-        self.sessions.lock().expect("mcp sessions").remove(id);
+        self.sessions
+            .lock()
+            .expect("mcp sessions")
+            .remove(session_key);
         let result: Result<String> = async {
             let result = self
-                .send_json_rpc(id, "initialize", mcp_initialize_params("2025-06-18"))
+                .send_json_rpc(
+                    server_id,
+                    session_key,
+                    "initialize",
+                    mcp_initialize_params("2025-06-18"),
+                )
                 .await?;
             let caps = negotiate_mcp_initialize(&result)?;
             let selected_protocol = caps.protocol_version.clone();
-            self.sessions
-                .lock()
-                .expect("mcp sessions")
-                .entry(id.clone())
-                .or_default()
-                .capabilities = Some(caps);
-            self.initialized_notification(id).await?;
+            {
+                let mut sessions = self.sessions.lock().expect("mcp sessions");
+                let entry = sessions.entry(session_key.to_owned()).or_default();
+                entry.capabilities = Some(caps);
+                entry.last_used = Instant::now();
+            }
+            self.initialized_notification(server_id, session_key)
+                .await?;
             Ok(selected_protocol)
         }
         .await;
         let status = McpConnectionStatus {
-            server_id: id.clone(),
+            server_id: server_id.to_owned(),
             state: if result.is_ok() { "ready" } else { "degraded" }.into(),
             message: match &result {
                 Ok(selected) => format!("MCP HTTP server initialized; protocol_version={selected}"),
                 Err(error) => normalize_http_mcp_error(error).to_string(),
             },
         };
-        self.set_status(status.clone());
+        self.set_status(session_key, status.clone());
         if let Err(error) = result {
-            self.sessions.lock().expect("mcp sessions").remove(id);
+            self.sessions
+                .lock()
+                .expect("mcp sessions")
+                .remove(session_key);
             return Err(normalize_http_mcp_error(&error));
         }
+        self.evict_excess_sessions();
         Ok(status)
+    }
+}
+#[async_trait]
+impl McpClientPort for McpHttpClient {
+    async fn initialize(&self, request: McpInitializeRequest) -> Result<McpConnectionStatus> {
+        let id = &request.server_id;
+        let key = self.session_key(id);
+        let gate = self.gate(id, &key)?;
+        let _guard = gate.write().await;
+        self.initialize_key(id, &key).await
     }
     async fn list_tools(&self, request: McpListToolsRequest) -> Result<Vec<McpToolDescriptor>> {
         let id = &request.server_id;
-        let _guard = self.gate(id)?.write().await;
-        if !self.capabilities(id)?.tools {
+        let key = self.session_key(id);
+        let gate = self.gate(id, &key)?;
+        let _guard = gate.write().await;
+        if !self.capabilities(id, &key)?.tools {
             return Ok(vec![]);
         }
-        map_mcp_tools_list_result(json!({"tools":self.list_pages(id,"tools/list","tools").await?}))
+        map_mcp_tools_list_result(
+            json!({"tools":self.list_pages(id, &key, "tools/list", "tools").await?}),
+        )
     }
     async fn list_resources(
         &self,
         request: McpListResourcesRequest,
     ) -> Result<Vec<McpResourceDescriptor>> {
         let id = &request.server_id;
-        let _guard = self.gate(id)?.write().await;
-        if !self.capabilities(id)?.resources {
+        let key = self.session_key(id);
+        let gate = self.gate(id, &key)?;
+        let _guard = gate.write().await;
+        if !self.capabilities(id, &key)?.resources {
             return Ok(vec![]);
         }
         map_mcp_resources_list_result(
-            json!({"resources":self.list_pages(id,"resources/list","resources").await?}),
+            json!({"resources":self.list_pages(id, &key, "resources/list", "resources").await?}),
         )
     }
     async fn read_resource(
@@ -362,27 +470,48 @@ impl McpClientPort for McpHttpClient {
         request: McpReadResourceRequest,
     ) -> Result<McpReadResourceResult> {
         let id = &request.server_id;
-        let _guard = self.gate(id)?.write().await;
+        let key = self.session_key(id);
+        let gate = self.gate(id, &key)?;
+        let _guard = gate.write().await;
         ensure!(
-            self.capabilities(id)?.resources,
+            self.capabilities(id, &key)?.resources,
             "mcp.capability_not_supported"
         );
         map_mcp_resource_read_result(
-            self.send_json_rpc(id, "resources/read", json!({"uri":request.resource_uri}))
-                .await?,
+            self.send_json_rpc(
+                id,
+                &key,
+                "resources/read",
+                json!({"uri":request.resource_uri}),
+            )
+            .await?,
             &request,
         )
     }
     async fn invoke_tool(&self, request: McpInvokeToolRequest) -> Result<McpInvokeToolResult> {
         let id = &request.server_id;
-        // Tool requests share the initialized session and use unique atomic RPC IDs.
-        // Initialization, catalogs and close retain exclusive access.
-        let _guard = self.gate(id)?.read().await;
-        ensure!(self.capabilities(id)?.tools, "mcp.capability_not_supported");
+        let key = self.session_key(id);
+        let gate = self.gate(id, &key)?;
+        // When running under a multi-user (user_id, session_id) scope, lazily
+        // initialize a dedicated MCP session if the server was only initialized
+        // at operator startup (unscoped).
+        if key != *id && self.capabilities(id, &key).is_err() {
+            let _init_guard = gate.write().await;
+            if self.capabilities(id, &key).is_err() {
+                self.initialize_key(id, &key).await?;
+            }
+        }
+        // Tool requests within the same scoped session run concurrently with unique atomic RPC IDs.
+        let _guard = gate.read().await;
+        ensure!(
+            self.capabilities(id, &key)?.tools,
+            "mcp.capability_not_supported"
+        );
         let arguments: Value = serde_json::from_str(&request.input_json)?;
         map_mcp_tool_call_result(
             self.send_json_rpc(
                 id,
+                &key,
                 "tools/call",
                 json!({"name":request.raw_tool_name,"arguments":arguments}),
             )
@@ -391,15 +520,23 @@ impl McpClientPort for McpHttpClient {
         )
     }
     async fn connection_status(&self, id: &str) -> Result<McpConnectionStatus> {
-        self.configured_status(id)
+        let key = self.session_key(id);
+        self.configured_status(id, &key)
     }
     async fn close(&self, id: &str) -> Result<()> {
-        let _guard = self.gate(id)?.write().await;
-        let session = self.sessions.lock().expect("mcp sessions").get(id).cloned();
+        let key = self.session_key(id);
+        let gate = self.gate(id, &key)?;
+        let _guard = gate.write().await;
+        let session = self
+            .sessions
+            .lock()
+            .expect("mcp sessions")
+            .get(&key)
+            .cloned();
         let result = async {
             if session.is_some_and(|session| session.session_id.is_some()) {
                 let response = self
-                    .request_builder(id, reqwest::Method::DELETE)
+                    .request_builder(id, &key, reqwest::Method::DELETE)
                     .await?
                     .send()
                     .await
@@ -411,8 +548,8 @@ impl McpClientPort for McpHttpClient {
             Ok(())
         }
         .await;
-        self.sessions.lock().expect("mcp sessions").remove(id);
-        self.statuses.lock().expect("mcp status").remove(id);
+        self.sessions.lock().expect("mcp sessions").remove(&key);
+        self.statuses.lock().expect("mcp status").remove(&key);
         result
     }
 }
@@ -424,7 +561,9 @@ fn check_status(status: reqwest::StatusCode) -> Result<()> {
     Ok(())
 }
 fn http_network_error(error: reqwest::Error) -> anyhow::Error {
-    if error.is_timeout() {
+    if error_contains_ssrf_block(&error) {
+        anyhow!("{MCP_SSRF_BLOCKED_REASON}")
+    } else if error.is_timeout() {
         anyhow!("mcp.operator.transport.timeout")
     } else {
         normalize_http_mcp_error(&error.into())

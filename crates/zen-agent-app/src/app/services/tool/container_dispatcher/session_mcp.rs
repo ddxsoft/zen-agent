@@ -11,13 +11,64 @@ use zen_agent_domain::{ActorContext, SessionRecord};
 use zen_agent_ports::{SessionCommand, SessionProcessPort};
 
 pub(crate) type SessionMcpPool = BTreeMap<(Uuid, String), Arc<Mutex<Entry>>>;
+const SESSION_MCP_IDLE_TTL: Duration = Duration::from_secs(600);
+const SESSION_MCP_REAP_INTERVAL: Duration = Duration::from_secs(60);
+
 pub(crate) struct Entry {
     binding: String,
     expires: Instant,
+    last_used: Instant,
     process: Box<dyn SessionProcessPort>,
     framing: McpStdioFraming,
     pending: Vec<u8>,
     tools: Vec<ToolSpec>,
+}
+
+pub(crate) fn spawn_periodic_eviction(pool: &Arc<Mutex<SessionMcpPool>>) {
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let weak = Arc::downgrade(pool);
+    handle.spawn(async move {
+        let mut ticker = tokio::time::interval(SESSION_MCP_REAP_INTERVAL);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            let Some(pool) = weak.upgrade() else {
+                break;
+            };
+            let _ = evict_stale_entries(&pool).await;
+        }
+    });
+}
+
+async fn evict_stale_entries(pool: &Arc<Mutex<SessionMcpPool>>) -> usize {
+    let now = Instant::now();
+    let evicted: Vec<Arc<Mutex<Entry>>> = {
+        let mut guard = pool.lock().await;
+        let stale_keys: Vec<(Uuid, String)> = guard
+            .iter()
+            .filter_map(|(key, entry)| {
+                let locked = entry.try_lock().ok()?;
+                if locked.expires <= now
+                    || now.saturating_duration_since(locked.last_used) >= SESSION_MCP_IDLE_TTL
+                {
+                    Some(key.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        stale_keys
+            .into_iter()
+            .filter_map(|key| guard.remove(&key))
+            .collect()
+    };
+    let count = evicted.len();
+    // Dropping evicted entries closes attached stdio pipes so the bridge reaps child trees.
+    drop(evicted);
+    count
 }
 
 impl ToolService {
@@ -213,6 +264,7 @@ impl ToolService {
             let mut entry = Entry {
                 binding: self.mcp_image_binding(&config, &trust)?,
                 expires: Instant::now() + Duration::from_secs(1800),
+                last_used: Instant::now(),
                 process,
                 framing: McpStdioFraming::new(),
                 pending: Vec::new(),
@@ -312,6 +364,7 @@ impl ToolService {
                 .iter()
                 .map(|t| t.name.clone())
                 .collect::<Vec<_>>();
+            let _ = evict_stale_entries(&self.session_mcp).await;
             let mut pool = self.session_mcp.lock().await;
             ensure_mcp(
                 pool.len() < 80
@@ -335,12 +388,15 @@ impl ToolService {
             .cloned()
             .ok_or_else(|| anyhow!("mcp.stdio.connection_required"))?;
         let mut entry = entry.lock().await;
+        let now = Instant::now();
         ensure_mcp(
             entry.binding == self.mcp_image_binding(&config, &trust)?
-                && entry.expires > Instant::now()
+                && entry.expires > now
+                && now.saturating_duration_since(entry.last_used) < SESSION_MCP_IDLE_TTL
                 && entry.tools.iter().any(|t| t.name == tool.name),
             "mcp.stdio.binding_stale",
         )?;
+        entry.last_used = now;
         let arguments: serde_json::Value = serde_json::from_str(input)?;
         ensure_mcp(arguments.is_object(), "mcp.tool.input_invalid")?;
         let result = self

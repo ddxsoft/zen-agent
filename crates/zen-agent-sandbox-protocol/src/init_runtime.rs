@@ -639,7 +639,22 @@ where
                         .await
                         .map_err(|_| InitError::Io)?;
                     }
-                    Ok(Ok(Frame::Terminate)) | Ok(Err(_)) | Err(_) => {
+                    Ok(Ok(Frame::Terminate)) => {
+                        terminate_process_tree(&mut child, pid).await?;
+                        let status = child.wait().await.ok();
+                        quiesce_workload_tree(pid, Instant::now() + WORKLOAD_QUIESCE_TIMEOUT)
+                            .await?;
+                        let _ = write_frame(
+                            &mut output,
+                            &Frame::Exit {
+                                code: status.and_then(|s| s.code()).unwrap_or(0),
+                            },
+                            limits,
+                        )
+                        .await;
+                        return Ok(());
+                    }
+                    Ok(Err(_)) | Err(_) => {
                         terminate_process_tree(&mut child, pid).await?;
                         let _ = child.wait().await;
                         quiesce_workload_tree(pid, Instant::now() + WORKLOAD_QUIESCE_TIMEOUT)
