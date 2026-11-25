@@ -145,6 +145,20 @@ class TeamInitializerTests(unittest.TestCase):
         self.initialize()
         self.assertEqual((profile / "service.json").read_text(encoding="utf-8"), saved)
 
+    def test_hardened_nginx_and_caddy_templates_protect_health_and_rate_limit(self):
+        _, _, _, nginx = self.initialize()
+        self.assertIn("http2 on;", nginx)
+        self.assertNotIn("listen 443 ssl http2;", nginx)
+        self.assertIn("limit_req_zone $binary_remote_addr zone=zen_auth:10m rate=10r/m;", nginx)
+        self.assertIn("limit_req_zone $binary_remote_addr zone=zen_prompt:10m rate=60r/m;", nginx)
+        self.assertIn("location ^~ /health/", nginx)
+        self.assertIn("allow 127.0.0.1;", nginx)
+        self.assertIn("deny all;", nginx)
+        caddy = (TEAM / "Caddyfile.template").read_text(encoding="utf-8")
+        self.assertIn("Strict-Transport-Security", caddy)
+        self.assertIn("path /health/*", caddy)
+        self.assertIn("respond @public_health 403", caddy)
+
 
 if __name__ == "__main__":
     unittest.main()

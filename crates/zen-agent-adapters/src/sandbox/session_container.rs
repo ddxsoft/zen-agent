@@ -397,14 +397,21 @@ impl<T: DockerCliTransport + 'static> SessionContainerPort for DockerSessionCont
         })
     }
     async fn stop(&self, spec: &SessionContainerSpec) -> Result<()> {
-        if self.inspect(spec).await? == SessionContainerObservation::Running {
+        let state = self.inspect(spec).await?;
+        if state == SessionContainerObservation::Running {
             let output = self
                 .invoke(vec!["stop".into(), "--time=5".into(), self.name(spec)])
                 .await?;
             ensure!(output.exit_code == 0, "session.container_stop_failed");
         }
+        if state != SessionContainerObservation::Absent {
+            let output = self
+                .invoke(vec!["rm".into(), "-f".into(), self.name(spec)])
+                .await?;
+            ensure!(output.exit_code == 0, "session.container_remove_failed");
+        }
         ensure!(
-            self.inspect(spec).await? != SessionContainerObservation::Running,
+            self.inspect(spec).await? == SessionContainerObservation::Absent,
             "session.container_stop_failed"
         );
         Ok(())

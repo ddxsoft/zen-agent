@@ -1,0 +1,34 @@
+# zen-agent v0.25.0 云端 Linux VM 零配置 HTTPS 反向代理模板（Caddy v2）
+#
+# 使用前请替换：
+#   ${TEAM_DOMAIN}    -> 已解析到本机公网 IP 的域名（与 service.json 的 auth.public_origin 一致）
+#   ${TEAM_HTTP_PORT} -> service.json 中 auth.listen_address 端口（默认 8089）
+#
+# Caddy 自动签发并续期 Let's Encrypt TLS 证书，原生开启 HTTP/2 & HTTP/3。
+# 建议在云端安全组配合 Tailscale / WireGuard / 办公 IP 白名单访问 443。
+
+${TEAM_DOMAIN} {
+    request_body {
+        max_size 110MB
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        -Server
+    }
+
+    # 禁止外网访问 /health/* 探针，仅允许本机环回访问
+    @public_health {
+        path /health/*
+        not remote_ip 127.0.0.1 ::1
+    }
+    respond @public_health 403
+
+    reverse_proxy 127.0.0.1:${TEAM_HTTP_PORT} {
+        flush_interval -1
+        header_up Host {http.request.host}
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-Proto https
+    }
+}

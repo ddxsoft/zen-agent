@@ -101,6 +101,8 @@ pub struct TeamIngress {
     grpc_authority: String,
     bridge_ref: Option<String>,
     pub(crate) workspace_files: Option<Arc<zen_agent_app::workspace::WorkspaceService>>,
+    #[cfg(feature = "edition-team")]
+    rate_limiter: zen_agent_http::team::TeamRateLimiter,
     resources: Option<(
         Arc<SqliteRuntimeStateStore>,
         Arc<zen_agent_adapters::mobile_access::sqlite::SqliteAccessStore>,
@@ -133,6 +135,8 @@ impl TeamIngress {
             bridge_ref,
             resources: None,
             workspace_files: None,
+            #[cfg(feature = "edition-team")]
+            rate_limiter: zen_agent_http::team::TeamRateLimiter::new(),
         })
     }
     pub fn with_resources(
@@ -261,6 +265,8 @@ impl TeamIngress {
                 bridge_ref: None,
                 resources: None,
                 workspace_files: None,
+                #[cfg(feature = "edition-team")]
+                rate_limiter: zen_agent_http::team::TeamRateLimiter::new(),
             });
         }
         crate::inspect_team_open_gate(&config.database_url)
@@ -709,6 +715,15 @@ async fn http_authorize(
     mut request: Request,
     next: Next,
 ) -> Response {
+    #[cfg(feature = "edition-team")]
+    if let Some(bucket) =
+        zen_agent_http::team::TeamRateLimiter::classify(request.method(), request.uri().path())
+    {
+        let client_key = zen_agent_http::team::TeamRateLimiter::client_key(request.headers());
+        if let Err(retry_after) = ingress.rate_limiter.check(bucket, &client_key) {
+            return zen_agent_http::team::TeamRateLimiter::too_many_requests_response(retry_after);
+        }
+    }
     let is_team_web = crate::team_web::is_public_asset(request.method(), request.uri().path());
     let is_team_web_redirect =
         crate::team_web::is_public_redirect(request.method(), request.uri().path());
