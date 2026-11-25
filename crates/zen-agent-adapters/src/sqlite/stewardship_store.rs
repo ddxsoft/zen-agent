@@ -839,14 +839,64 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
                 fencing_token = fencing_token + 1,
                 updated_at = ?2
             WHERE scheduled_automation_run_id IN (
-                SELECT scheduled_automation_run_id
-                FROM scheduled_automation_runs
-                WHERE workspace_id = ?6
-                  AND execution_state IN ('READY', 'RETRY_SCHEDULED')
-                  AND attempt_count < max_attempts
-                  AND COALESCE(next_attempt_at, created_at) <= ?8
-                ORDER BY COALESCE(next_attempt_at, created_at), created_at,
-                         scheduled_automation_run_id
+                SELECT r.scheduled_automation_run_id
+                FROM scheduled_automation_runs r
+                WHERE r.workspace_id = ?6
+                  AND r.execution_state IN ('READY', 'RETRY_SCHEDULED')
+                  AND r.attempt_count < r.max_attempts
+                  AND COALESCE(r.next_attempt_at, r.created_at) <= ?8
+                  AND (
+                      r.follow_up_task_id IS NULL
+                      OR NOT EXISTS (
+                          SELECT 1
+                          FROM follow_up_tasks f
+                          JOIN sessions s ON s.session_id = f.session_id
+                          WHERE f.follow_up_task_id = r.follow_up_task_id
+                            AND s.owner_id != '00000000-0000-0000-0000-000000000000'
+                            AND (
+                                NOT EXISTS (
+                                    SELECT 1 FROM team_users u
+                                    WHERE u.user_id = s.owner_id AND u.enabled = 1
+                                )
+                                OR (
+                                    s.project_id IS NOT NULL
+                                    AND NOT EXISTS (
+                                        SELECT 1
+                                        FROM team_projects p
+                                        JOIN team_project_members m ON m.project_id = p.project_id
+                                        WHERE p.project_id = s.project_id
+                                          AND p.enabled = 1
+                                          AND m.user_id = s.owner_id
+                                    )
+                                )
+                            )
+                      )
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM team_workspaces w
+                      WHERE w.workspace_id = r.workspace_id
+                        AND (
+                            w.archived = 1
+                            OR NOT EXISTS (
+                                SELECT 1 FROM team_users u
+                                WHERE u.user_id = w.owner_id AND u.enabled = 1
+                            )
+                            OR (
+                                w.project_id IS NOT NULL
+                                AND NOT EXISTS (
+                                    SELECT 1
+                                    FROM team_projects p
+                                    JOIN team_project_members m ON m.project_id = p.project_id
+                                    WHERE p.project_id = w.project_id
+                                      AND p.enabled = 1
+                                      AND m.user_id = w.owner_id
+                                )
+                            )
+                        )
+                  )
+                ORDER BY COALESCE(r.next_attempt_at, r.created_at), r.created_at,
+                         r.scheduled_automation_run_id
                 LIMIT ?7
             )
               AND execution_state IN ('READY', 'RETRY_SCHEDULED')
@@ -878,13 +928,63 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
                 fencing_token = fencing_token + 1,
                 updated_at = ?2
             WHERE scheduled_automation_run_id IN (
-                SELECT scheduled_automation_run_id
-                FROM scheduled_automation_runs
-                WHERE execution_state IN ('READY', 'RETRY_SCHEDULED')
-                  AND attempt_count < max_attempts
-                  AND COALESCE(next_attempt_at, created_at) <= ?7
-                ORDER BY COALESCE(next_attempt_at, created_at), created_at,
-                         scheduled_automation_run_id
+                SELECT r.scheduled_automation_run_id
+                FROM scheduled_automation_runs r
+                WHERE r.execution_state IN ('READY', 'RETRY_SCHEDULED')
+                  AND r.attempt_count < r.max_attempts
+                  AND COALESCE(r.next_attempt_at, r.created_at) <= ?7
+                  AND (
+                      r.follow_up_task_id IS NULL
+                      OR NOT EXISTS (
+                          SELECT 1
+                          FROM follow_up_tasks f
+                          JOIN sessions s ON s.session_id = f.session_id
+                          WHERE f.follow_up_task_id = r.follow_up_task_id
+                            AND s.owner_id != '00000000-0000-0000-0000-000000000000'
+                            AND (
+                                NOT EXISTS (
+                                    SELECT 1 FROM team_users u
+                                    WHERE u.user_id = s.owner_id AND u.enabled = 1
+                                )
+                                OR (
+                                    s.project_id IS NOT NULL
+                                    AND NOT EXISTS (
+                                        SELECT 1
+                                        FROM team_projects p
+                                        JOIN team_project_members m ON m.project_id = p.project_id
+                                        WHERE p.project_id = s.project_id
+                                          AND p.enabled = 1
+                                          AND m.user_id = s.owner_id
+                                    )
+                                )
+                            )
+                      )
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM team_workspaces w
+                      WHERE w.workspace_id = r.workspace_id
+                        AND (
+                            w.archived = 1
+                            OR NOT EXISTS (
+                                SELECT 1 FROM team_users u
+                                WHERE u.user_id = w.owner_id AND u.enabled = 1
+                            )
+                            OR (
+                                w.project_id IS NOT NULL
+                                AND NOT EXISTS (
+                                    SELECT 1
+                                    FROM team_projects p
+                                    JOIN team_project_members m ON m.project_id = p.project_id
+                                    WHERE p.project_id = w.project_id
+                                      AND p.enabled = 1
+                                      AND m.user_id = w.owner_id
+                                )
+                            )
+                        )
+                  )
+                ORDER BY COALESCE(r.next_attempt_at, r.created_at), r.created_at,
+                         r.scheduled_automation_run_id
                 LIMIT ?6
             )
               AND execution_state IN ('READY', 'RETRY_SCHEDULED')
@@ -2119,13 +2219,12 @@ pub(super) fn scheduled_automation_recovery_decision(
     use zen_agent_domain::{
         evaluate_expired_lease_recovery, ExpiredLeaseRecoveryInput, SchedulerEffectIdempotency,
     };
-    let execution_state = if execution_state == SchedulerExecutionState::Claimed
-        && action_state != "RESERVED"
-    {
-        SchedulerExecutionState::Executing
-    } else {
-        execution_state
-    };
+    let execution_state =
+        if execution_state == SchedulerExecutionState::Claimed && action_state != "RESERVED" {
+            SchedulerExecutionState::Executing
+        } else {
+            execution_state
+        };
     let effect_idempotency = if kind == "SCOPED_TOOL_EXECUTION" {
         SchedulerEffectIdempotency::UnknownOrNonIdempotent
     } else {

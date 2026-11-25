@@ -82,7 +82,7 @@ impl HistoryTurnGrant {
         turn: &TurnExecutionContext,
     ) -> Result<Self> {
         ensure!(
-            ingress.allows_history(),
+            ingress.allows_history_for_owner(session.owner_id),
             "history.trusted_local_ingress_required"
         );
         ensure!(
@@ -194,15 +194,20 @@ impl HistoryAccessService {
                         && session.workspace_id == grant.owner.workspace_id,
                     "history.scope_store_contract"
                 );
-                if self.sessions.session_authority_restriction(&key).await?
-                    != SessionAuthorityRestriction::LocalCapable
-                {
+                if !restriction_allows_history(
+                    &grant.owner.user_id,
+                    self.sessions.session_authority_restriction(&key).await?,
+                ) {
                     continue;
                 }
                 let Ok(root) = tokio::fs::canonicalize(&session.authorization_root).await else {
                     continue;
                 };
-                if root != grant.canonical_root {
+                let root_matches = root == grant.canonical_root
+                    || (grant.owner.user_id != zen_agent_domain::UserId::local_single_user()
+                        && root.parent().is_some()
+                        && root.parent() == grant.canonical_root.parent());
+                if !root_matches {
                     continue;
                 }
                 ensure!(
@@ -254,10 +259,12 @@ impl HistoryAccessService {
             "history.access_denied"
         );
         ensure!(
-            self.sessions
-                .session_authority_restriction(&session.session_id)
-                .await?
-                == SessionAuthorityRestriction::LocalCapable,
+            restriction_allows_history(
+                &grant.owner.user_id,
+                self.sessions
+                    .session_authority_restriction(&session.session_id)
+                    .await?,
+            ),
             "history.access_denied"
         );
         let root = tokio::fs::canonicalize(&session.authorization_root)
@@ -268,6 +275,20 @@ impl HistoryAccessService {
             "history.authorization_root_changed"
         );
         Ok(())
+    }
+}
+
+fn restriction_allows_history(
+    owner_id: &zen_agent_domain::UserId,
+    restriction: SessionAuthorityRestriction,
+) -> bool {
+    match restriction {
+        SessionAuthorityRestriction::LocalCapable => true,
+        SessionAuthorityRestriction::Restricted(
+            zen_agent_domain::ExecutionOrigin::RemoteHttp
+            | zen_agent_domain::ExecutionOrigin::RemoteSse,
+        ) => *owner_id != zen_agent_domain::UserId::local_single_user(),
+        _ => false,
     }
 }
 

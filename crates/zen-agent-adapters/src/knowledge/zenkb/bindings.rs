@@ -274,6 +274,7 @@ mod tests {
                 end_line: 1,
                 page_start: None,
                 page_end: None,
+                generated_description: false,
             },
             version_uri: uri,
         };
@@ -419,9 +420,7 @@ mod tests {
             document_id: KnowledgeDocumentId::new(oversized(&document.to_string())).unwrap(),
             chunk_id: Some(KnowledgeChunkId::new(oversized(&chunk.to_string())).unwrap()),
             uri: Some(KnowledgeUri::new(oversized(&uri_text)).unwrap()),
-            content_digest: Some(
-                KnowledgeContentDigest::from_sha256_hex(&hash_text).unwrap(),
-            ),
+            content_digest: Some(KnowledgeContentDigest::from_sha256_hex(&hash_text).unwrap()),
         };
         let native = ZenKbCitation {
             reference: oversized("fixture.compact-token"),
@@ -440,6 +439,7 @@ mod tests {
                 end_line: 1,
                 page_start: None,
                 page_end: None,
+                generated_description: false,
             },
             version_uri: oversized(&uri_text),
         };

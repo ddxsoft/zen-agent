@@ -85,7 +85,7 @@ pub(super) async fn search(
         .push_bind(&generation)
         .push(" AND s.workspace_id=")
         .push_bind(&scope.owner.workspace_id)
-        .push(" AND s.ingress_authority_restriction='local_capable'");
+        .push(" AND (s.ingress_authority_restriction='local_capable' OR (s.owner_id!='00000000-0000-0000-0000-000000000000' AND s.ingress_authority_restriction IN ('restricted:remote_http','restricted:remote_sse')))");
     sql.push(" AND m.owner_id=")
         .push_bind(scope.owner.user_id.0.to_string())
         .push(" AND s.owner_id=")
@@ -209,7 +209,7 @@ pub(super) async fn session_authorized(
     scope: &HistoryAccessScope,
     id: &SessionId,
 ) -> Result<bool> {
-    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sessions s WHERE s.session_id=?1 AND s.workspace_id=?2 AND s.owner_id=?3 AND s.project_id IS ?4 AND s.ingress_authority_restriction='local_capable' AND (s.owner_id='00000000-0000-0000-0000-000000000000' OR EXISTS(SELECT 1 FROM team_users u WHERE u.user_id=s.owner_id AND u.enabled=1)) AND (s.project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)))").bind(id.0.to_string()).bind(&scope.owner.workspace_id).bind(scope.owner.user_id.0.to_string()).bind(scope.owner.project_id.map(|id|id.0.to_string())).fetch_one(conn).await?)
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sessions s WHERE s.session_id=?1 AND s.workspace_id=?2 AND s.owner_id=?3 AND s.project_id IS ?4 AND (s.ingress_authority_restriction='local_capable' OR (s.owner_id!='00000000-0000-0000-0000-000000000000' AND s.ingress_authority_restriction IN ('restricted:remote_http','restricted:remote_sse'))) AND (s.owner_id='00000000-0000-0000-0000-000000000000' OR EXISTS(SELECT 1 FROM team_users u WHERE u.user_id=s.owner_id AND u.enabled=1)) AND (s.project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)))").bind(id.0.to_string()).bind(&scope.owner.workspace_id).bind(scope.owner.user_id.0.to_string()).bind(scope.owner.project_id.map(|id|id.0.to_string())).fetch_one(conn).await?)
 }
 pub(super) fn validate_scope(scope: &HistoryAccessScope) -> Result<()> {
     ensure!(

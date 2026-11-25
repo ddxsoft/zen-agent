@@ -96,6 +96,23 @@ impl TrustedIngressContext {
             && self.origin == Some(zen_agent_domain::ExecutionOrigin::LocalInteractive)
     }
 
+    pub(crate) fn allows_history_for_owner(&self, owner_id: zen_agent_domain::UserId) -> bool {
+        if owner_id == zen_agent_domain::UserId::local_single_user() {
+            return self.allows_history();
+        }
+        self.actor
+            .as_ref()
+            .is_some_and(|actor| actor.user_id() == owner_id && actor.on_behalf_of().is_none())
+            && matches!(
+                self.origin,
+                Some(
+                    zen_agent_domain::ExecutionOrigin::LocalInteractive
+                        | zen_agent_domain::ExecutionOrigin::RemoteHttp
+                        | zen_agent_domain::ExecutionOrigin::RemoteSse
+                )
+            )
+    }
+
     pub(crate) fn with_session_restriction(
         mut self,
         restriction: zen_agent_domain::SessionAuthorityRestriction,

@@ -2485,18 +2485,59 @@ impl SqliteRuntimeStateStore {
     }
 }
 
+async fn resolve_memory_owner_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    memory: &MemoryRecord,
+    source_event_ids: &[String],
+) -> Result<zen_agent_domain::UserId> {
+    if let Some(session_id) = &memory.session_id {
+        if let Some(owner) =
+            sqlx::query_scalar::<_, String>("SELECT owner_id FROM sessions WHERE session_id = ?1")
+                .bind(session_id.0.to_string())
+                .fetch_optional(&mut **tx)
+                .await?
+        {
+            if let Ok(uuid) = Uuid::parse_str(&owner) {
+                return Ok(zen_agent_domain::UserId(uuid));
+            }
+        }
+    }
+    if let Some(first_event) = source_event_ids.first() {
+        if let Some(owner) = sqlx::query_scalar::<_, String>(
+            "SELECT s.owner_id FROM runtime_events e JOIN sessions s ON s.session_id = e.session_id WHERE e.event_id = ?1 LIMIT 1",
+        )
+        .bind(first_event)
+        .fetch_optional(&mut **tx)
+        .await?
+        {
+            if let Ok(uuid) = Uuid::parse_str(&owner) {
+                return Ok(zen_agent_domain::UserId(uuid));
+            }
+        }
+    }
+    if let Some(workspace_id) = memory.workspace_id.as_deref() {
+        if let Some(owner) = sqlx::query_scalar::<_, String>(
+            "SELECT owner_id FROM team_workspaces WHERE workspace_id = ?1 LIMIT 1",
+        )
+        .bind(workspace_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        {
+            if let Ok(uuid) = Uuid::parse_str(&owner) {
+                return Ok(zen_agent_domain::UserId(uuid));
+            }
+        }
+    }
+    Ok(zen_agent_domain::UserId::local_single_user())
+}
+
 async fn insert_memory_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     memory: &MemoryRecord,
     fts_readiness: &FtsReadinessCache,
 ) -> Result<()> {
-    insert_memory_tx_for_owner(
-        tx,
-        memory,
-        &zen_agent_domain::UserId::local_single_user(),
-        fts_readiness,
-    )
-    .await
+    let owner = resolve_memory_owner_tx(tx, memory, &[]).await?;
+    insert_memory_tx_for_owner(tx, memory, &owner, fts_readiness).await
 }
 async fn insert_memory_tx_for_owner(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
@@ -2680,7 +2721,8 @@ async fn admit_deposition_tx(
                 anyhow::bail!("accepted memory does not match deposition candidate");
             }
             memory.validate()?;
-            insert_memory_tx(tx, &memory, fts_readiness).await?;
+            let owner = resolve_memory_owner_tx(tx, &memory, &candidate.source_event_ids).await?;
+            insert_memory_tx_for_owner(tx, &memory, &owner, fts_readiness).await?;
             sqlx::query("UPDATE memory_deposition_candidates SET state='accepted', accepted_memory_id=?1 WHERE candidate_id=?2 AND state='proposed'")
                     .bind(memory.memory_id.0.to_string()).bind(candidate.candidate_id.0.to_string()).execute(&mut **tx).await?;
         }
