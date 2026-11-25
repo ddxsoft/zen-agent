@@ -356,3 +356,83 @@ impl TeamLoginStorePort for SqliteRuntimeStateStore {
         }))
     }
 }
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TeamDeviceTokenSummary {
+    pub token_id: String,
+    pub user_id: String,
+    pub label: String,
+    pub device_kind: String,
+    pub expires_at: i64,
+    pub last_used_at: Option<i64>,
+    pub revoked_at: Option<i64>,
+}
+
+impl SqliteRuntimeStateStore {
+    pub async fn list_user_device_tokens(
+        &self,
+        user_id: &UserId,
+        limit: usize,
+    ) -> Result<Vec<TeamDeviceTokenSummary>> {
+        let rows = sqlx::query(
+            "SELECT substr(token_hash, 1, 16) AS token_id, user_id, label, device_kind, \
+             expires_at, last_used_at, revoked_at \
+             FROM team_api_tokens WHERE user_id=?1 \
+             ORDER BY COALESCE(last_used_at, expires_at) DESC LIMIT ?2",
+        )
+        .bind(user_id.0.to_string())
+        .bind(limit.clamp(1, 100) as i64)
+        .fetch_all(&self.read_pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| TeamDeviceTokenSummary {
+                token_id: row.get("token_id"),
+                user_id: row.get("user_id"),
+                label: row.get("label"),
+                device_kind: row.get("device_kind"),
+                expires_at: row.get("expires_at"),
+                last_used_at: row.get("last_used_at"),
+                revoked_at: row.get("revoked_at"),
+            })
+            .collect())
+    }
+
+    pub async fn revoke_user_device_token(
+        &self,
+        user_id: &UserId,
+        token_id: &str,
+        actor_user_id: Option<UserId>,
+        now: i64,
+    ) -> Result<bool> {
+        ensure!(
+            token_id.len() == 16 && token_id.bytes().all(|b| b.is_ascii_hexdigit()),
+            "team.management.invalid_token_id"
+        );
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let token_hash: Option<String> = sqlx::query_scalar(
+            "UPDATE team_api_tokens SET revoked_at = COALESCE(revoked_at, ?1) \
+             WHERE user_id = ?2 AND substr(token_hash, 1, 16) = ?3 AND revoked_at IS NULL \
+             RETURNING token_hash",
+        )
+        .bind(now)
+        .bind(user_id.0.to_string())
+        .bind(token_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(token_hash) = token_hash else {
+            tx.commit().await?;
+            return Ok(false);
+        };
+        let mut audit = TeamAuditEvent::new(None, "team.token.revoked")?;
+        audit.actor_user_id = actor_user_id.map(|id| id.0.to_string());
+        audit.on_behalf_of_user_id = Some(user_id.0.to_string());
+        audit.origin = "user".into();
+        audit.execution_status = Some("revoked".into());
+        audit.dedup_key = Some(format!("token_revoke:{}:{now}", token_id));
+        super::append_team_audit_in_tx(&mut tx, &audit).await?;
+        tx.commit().await?;
+        self.notify_revocation(super::RevocationNotice::Token { token_hash });
+        Ok(true)
+    }
+}

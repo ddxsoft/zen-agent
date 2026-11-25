@@ -525,6 +525,8 @@ struct SubmitPromptBody {
     turn_id: Option<String>,
     #[serde(default)]
     skill_names: Vec<String>,
+    #[serde(default)]
+    model_profile_id: Option<String>,
 }
 
 async fn submit_prompt(
@@ -542,7 +544,7 @@ async fn submit_prompt(
         let resources = TeamResourceService::new(std::sync::Arc::new(store.clone()));
         resources.check_actor(&actor).await?;
         let session_id = SessionId(id);
-        resources
+        let session_record = resources
             .get_session(&actor, &session_id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("session.not_found"))?;
@@ -559,11 +561,19 @@ async fn submit_prompt(
         let skill_names = body.skill_names;
         let prompt_text = body.prompt_text;
         let session_str = session_id.0.to_string();
+        let route_scope = zen_agent_ports::ModelRouteScope {
+            session_id: Some(session_str.clone()),
+            project_id: session_record.project_id.map(|p| p.0.to_string()),
+            profile_id: body
+                .model_profile_id
+                .map(|p| p.trim().to_owned())
+                .filter(|p| !p.is_empty()),
+        };
 
         let reply = tokio::spawn(async move {
-            let outcome = app
-                .session()
-                .submit_prompt_from_ingress(
+            let outcome = zen_agent_ports::with_model_route_scope(
+                route_scope,
+                app.session().submit_prompt_from_ingress(
                     SubmitPromptInput {
                         session_id: session_str.clone(),
                         turn_id,
@@ -571,8 +581,9 @@ async fn submit_prompt(
                         skill_names,
                     },
                     trusted,
-                )
-                .await;
+                ),
+            )
+            .await;
             if let Err(ref err) = outcome {
                 tracing::warn!(
                     session_id = %session_str,

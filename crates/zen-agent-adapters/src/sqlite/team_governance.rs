@@ -166,6 +166,42 @@ pub(super) async fn apply(
                 },
             )
         }
+        TeamGovernanceChange::UserOrgRole { user_id, org_role } => {
+            if *org_role != zen_agent_domain::OrgRole::Admin {
+                let remaining_admins: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM team_users WHERE enabled=1 AND org_role='admin' AND user_id!=? AND user_id!='00000000-0000-0000-0000-000000000000'",
+                )
+                .bind(user_id.0.to_string())
+                .fetch_one(&mut *tx)
+                .await?;
+                ensure!(remaining_admins > 0, "team.governance.last_enabled_admin");
+            }
+            let result = sqlx::query("UPDATE team_users SET org_role=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id=?")
+                .bind(org_role.as_str()).bind(user_id.0.to_string()).execute(&mut *tx).await
+                .map_err(super::team_schema::account_update_error)?;
+            ensure!(result.rows_affected() == 1, "team.governance.not_found");
+            (*user_id, None, "team.user.role_updated")
+        }
+        TeamGovernanceChange::ProjectEnabled {
+            project_id,
+            enabled,
+        } => {
+            let result = sqlx::query("UPDATE team_projects SET enabled=? WHERE project_id=?")
+                .bind(enabled)
+                .bind(project_id.0.to_string())
+                .execute(&mut *tx)
+                .await?;
+            ensure!(result.rows_affected() == 1, "team.governance.not_found");
+            (
+                actor.user_id(),
+                Some(*project_id),
+                if *enabled {
+                    "team.project.enabled"
+                } else {
+                    "team.project.disabled"
+                },
+            )
+        }
         TeamGovernanceChange::ProjectMember {
             project_id,
             user_id,
@@ -208,7 +244,8 @@ pub(super) async fn apply(
         } => {
             store.notify_revocation(super::RevocationNotice::User { user_id: *user_id });
         }
-        TeamGovernanceChange::ProjectMember { .. } => {
+        TeamGovernanceChange::ProjectMember { .. }
+        | TeamGovernanceChange::ProjectEnabled { enabled: false, .. } => {
             store.notify_revocation(super::RevocationNotice::Governance);
         }
         _ => {}

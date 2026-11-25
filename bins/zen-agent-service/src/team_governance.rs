@@ -16,6 +16,7 @@ pub(crate) fn router() -> Router<TeamIngress> {
     Router::new()
         .route("/api/v1/team/audit", get(query))
         .route("/api/v1/team/audit/export", get(export))
+        .route("/api/v1/team/usage", get(team_usage))
         .route(
             "/api/v1/team/users/:user_id/quotas",
             get(user_quotas).patch(set_user_quotas),
@@ -26,17 +27,42 @@ pub(crate) fn router() -> Router<TeamIngress> {
         )
         .route(
             "/api/v1/team/users/:user_id",
-            axum::routing::patch(set_user_enabled),
+            axum::routing::patch(patch_user),
+        )
+        .route(
+            "/api/v1/team/projects/:project_id",
+            axum::routing::patch(set_project_enabled),
         )
         .route(
             "/api/v1/team/projects/:project_id/members/:user_id",
             axum::routing::put(set_project_member).delete(remove_project_member),
         )
+        .route(
+            "/api/v1/team/users/:user_id/tokens",
+            get(admin_list_user_tokens),
+        )
+        .route(
+            "/api/v1/team/users/:user_id/tokens/:token_id",
+            axum::routing::delete(admin_revoke_user_token),
+        )
+        .route("/api/v1/me/tokens", get(list_my_tokens))
+        .route(
+            "/api/v1/me/tokens/:token_id",
+            axum::routing::delete(revoke_my_token),
+        )
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct UserEnabledPatch {
+struct UserGovernancePatch {
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    org_role: Option<zen_agent_domain::OrgRole>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectEnabledPatch {
     enabled: bool,
 }
 #[derive(Deserialize)]
@@ -44,22 +70,204 @@ struct UserEnabledPatch {
 struct ProjectMemberPatch {
     role: zen_agent_domain::ProjectRole,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UsageQuery {
+    date: Option<String>,
+    limit: Option<u16>,
+}
 
-async fn set_user_enabled(
+async fn patch_user(
     State(state): State<TeamIngress>,
     Extension(actor): Extension<ActorContext>,
     Path(user): Path<uuid::Uuid>,
-    Json(patch): Json<UserEnabledPatch>,
+    Json(patch): Json<UserGovernancePatch>,
+) -> Response {
+    if patch.enabled.is_none() && patch.org_role.is_none() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error":"team.governance.empty_patch"})),
+        )
+            .into_response();
+    }
+    let user_id = zen_agent_domain::UserId(user);
+    if let Some(org_role) = patch.org_role {
+        let resp = govern(
+            state.clone(),
+            actor.clone(),
+            zen_agent_ports::TeamGovernanceChange::UserOrgRole { user_id, org_role },
+        )
+        .await;
+        if !resp.status().is_success() || patch.enabled.is_none() {
+            return resp;
+        }
+    }
+    if let Some(enabled) = patch.enabled {
+        return govern(
+            state,
+            actor,
+            zen_agent_ports::TeamGovernanceChange::UserEnabled { user_id, enabled },
+        )
+        .await;
+    }
+    StatusCode::ACCEPTED.into_response()
+}
+
+async fn set_project_enabled(
+    State(state): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path(project): Path<uuid::Uuid>,
+    Json(patch): Json<ProjectEnabledPatch>,
 ) -> Response {
     govern(
         state,
         actor,
-        zen_agent_ports::TeamGovernanceChange::UserEnabled {
-            user_id: zen_agent_domain::UserId(user),
+        zen_agent_ports::TeamGovernanceChange::ProjectEnabled {
+            project_id: zen_agent_domain::ProjectId(project),
             enabled: patch.enabled,
         },
     )
     .await
+}
+
+async fn team_usage(
+    State(state): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Query(query): Query<UsageQuery>,
+) -> Response {
+    let Some(store) = &state.team_audit else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    match store
+        .team_daily_usage_report(
+            &actor,
+            query.date.as_deref(),
+            usize::from(query.limit.unwrap_or(50)),
+        )
+        .await
+    {
+        Ok(items) => (StatusCode::OK, Json(serde_json::json!({ "items": items }))).into_response(),
+        Err(error) => {
+            let code = error.to_string();
+            let status = match code.as_str() {
+                "team.management.forbidden" => StatusCode::FORBIDDEN,
+                "team.tokens.invalid_query" => StatusCode::BAD_REQUEST,
+                _ => StatusCode::SERVICE_UNAVAILABLE,
+            };
+            (status, Json(serde_json::json!({"error": code}))).into_response()
+        }
+    }
+}
+
+async fn admin_list_user_tokens(
+    State(state): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path(user_id): Path<uuid::Uuid>,
+) -> Response {
+    let Some(store) = &state.team_audit else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    if zen_agent_app::team_resources::TeamResourceService::new(store.clone())
+        .require_admin(&actor)
+        .await
+        .is_err()
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error":"team.admin.required"})),
+        )
+            .into_response();
+    }
+    match store
+        .list_user_device_tokens(&zen_agent_domain::UserId(user_id), 100)
+        .await
+    {
+        Ok(items) => (StatusCode::OK, Json(serde_json::json!({ "items": items }))).into_response(),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+async fn admin_revoke_user_token(
+    State(state): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path((user_id, token_id)): Path<(uuid::Uuid, String)>,
+) -> Response {
+    let Some(store) = &state.team_audit else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    if zen_agent_app::team_resources::TeamResourceService::new(store.clone())
+        .require_admin(&actor)
+        .await
+        .is_err()
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error":"team.admin.required"})),
+        )
+            .into_response();
+    }
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    match store
+        .revoke_user_device_token(
+            &zen_agent_domain::UserId(user_id),
+            &token_id,
+            Some(actor.user_id()),
+            now,
+        )
+        .await
+    {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error":"team.token.not_found"})),
+        )
+            .into_response(),
+        Err(error) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": error.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+async fn list_my_tokens(
+    State(state): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+) -> Response {
+    let Some(store) = &state.team_audit else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    match store.list_user_device_tokens(&actor.user_id(), 100).await {
+        Ok(items) => (StatusCode::OK, Json(serde_json::json!({ "items": items }))).into_response(),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+async fn revoke_my_token(
+    State(state): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path(token_id): Path<String>,
+) -> Response {
+    let Some(store) = &state.team_audit else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    match store
+        .revoke_user_device_token(&actor.user_id(), &token_id, Some(actor.user_id()), now)
+        .await
+    {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error":"team.token.not_found"})),
+        )
+            .into_response(),
+        Err(error) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": error.to_string()})),
+        )
+            .into_response(),
+    }
 }
 async fn set_project_member(
     State(state): State<TeamIngress>,

@@ -1,10 +1,33 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use std::future::Future;
 use std::time::Duration;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
     EffectiveToolNamePolicy, ModelAttemptIdentity, ModelReliabilityPolicy,
 };
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModelRouteScope {
+    pub session_id: Option<String>,
+    pub project_id: Option<String>,
+    pub profile_id: Option<String>,
+}
+
+tokio::task_local! {
+    static MODEL_ROUTE_SCOPE: ModelRouteScope;
+}
+
+pub async fn with_model_route_scope<F>(scope: ModelRouteScope, fut: F) -> F::Output
+where
+    F: Future,
+{
+    MODEL_ROUTE_SCOPE.scope(scope, fut).await
+}
+
+pub fn current_model_route_scope() -> Option<ModelRouteScope> {
+    MODEL_ROUTE_SCOPE.try_with(Clone::clone).ok()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelRouteDescriptor {

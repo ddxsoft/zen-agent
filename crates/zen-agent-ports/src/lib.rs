@@ -147,11 +147,12 @@ pub use channel_worker_lease::{
     ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeaseAcquireResult, ChannelWorkerLeasePort,
     ChannelWorkerLeaseTickRecordRequest,
 };
-pub use chat_model::{ChatCompletionWithUsage, NormalizedProviderUsage};
 pub use chat_model::{
-    ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream, ExecutionCancellationSafety,
-    ModelAttemptContext, ModelRouteDescriptor,
+    current_model_route_scope, with_model_route_scope, ChatModelCapabilityMetadata, ChatModelPort,
+    ChatModelStream, ExecutionCancellationSafety, ModelAttemptContext, ModelRouteDescriptor,
+    ModelRouteScope,
 };
+pub use chat_model::{ChatCompletionWithUsage, NormalizedProviderUsage};
 pub use coder_tools::{
     ApplyApprovedMutationRequest, CoderMutationPort, ParsePatchRequest, PatchParserPort,
     PreviewEditRequest, PreviewPatchRequest, ReadonlyGitPort, ReadonlyGitRequest,

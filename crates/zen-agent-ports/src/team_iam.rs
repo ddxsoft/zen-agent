@@ -22,6 +22,14 @@ pub enum TeamGovernanceChange {
         user_id: UserId,
         enabled: bool,
     },
+    UserOrgRole {
+        user_id: UserId,
+        org_role: zen_agent_domain::OrgRole,
+    },
+    ProjectEnabled {
+        project_id: ProjectId,
+        enabled: bool,
+    },
     ProjectMember {
         project_id: ProjectId,
         user_id: UserId,

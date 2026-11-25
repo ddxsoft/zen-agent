@@ -105,12 +105,14 @@ impl TeamBudgetChatModel {
             self.model.supports_bounded_attempts(),
             "team.tokens.bounded_provider_required"
         );
-        // Conservative input estimate of the constructed messages/tool schemas;
+        // Conservative input estimate of the constructed messages/tool schemas
+        // (~3 bytes per token for mixed CJK/ASCII plus per-message framing overhead);
         // never use this estimate as settled provider usage.
         let bytes = serde_json::to_vec(&(&request.messages, &request.tools))?.len();
-        let estimate = u64::try_from(bytes)?
+        let content_tokens = u64::try_from(bytes)?.div_ceil(3).max(1);
+        let estimate = content_tokens
             .checked_add(
-                64_u64
+                16_u64
                     .checked_mul(request.messages.len() as u64 + 1)
                     .context("team.tokens.estimate_overflow")?,
             )
@@ -189,10 +191,25 @@ impl ChatModelPort for TeamBudgetChatModel {
         attempt: &ModelAttemptContext,
     ) -> Result<ChatCompletionWithUsage> {
         self.admit(&request, attempt).await?;
-        let result = self
+        let result = match self
             .model
             .complete_bounded_attempt(request, attempt, self.max_output_tokens)
-            .await?;
+            .await
+        {
+            Ok(result) => result,
+            Err(error) => {
+                if is_unbilled_provider_error(&error) {
+                    let _ = self
+                        .ledger
+                        .release_user_tokens(
+                            &attempt.identity.attempt_id,
+                            "provider_error_unbilled",
+                        )
+                        .await;
+                }
+                return Err(error);
+            }
+        };
         settle(
             self.ledger.as_ref(),
             &attempt.identity.attempt_id,
@@ -207,10 +224,25 @@ impl ChatModelPort for TeamBudgetChatModel {
         attempt: &ModelAttemptContext,
     ) -> Result<ChatModelStream> {
         self.admit(&request, attempt).await?;
-        let stream = self
+        let stream = match self
             .model
             .stream_bounded_attempt(request, attempt, self.max_output_tokens)
-            .await?;
+            .await
+        {
+            Ok(stream) => stream,
+            Err(error) => {
+                if is_unbilled_provider_error(&error) {
+                    let _ = self
+                        .ledger
+                        .release_user_tokens(
+                            &attempt.identity.attempt_id,
+                            "provider_error_unbilled",
+                        )
+                        .await;
+                }
+                return Err(error);
+            }
+        };
         let state = MeteredStream {
             stream,
             ledger: self.ledger.clone(),
@@ -307,4 +339,31 @@ impl ChatModelPort for TeamBudgetChatModel {
     fn fallback_routes(&self) -> Vec<zen_agent_ports::ModelRouteDescriptor> {
         self.model.fallback_routes()
     }
+}
+
+/// Returns true only when the provider call failed before producing billed output
+/// (e.g. HTTP 429 rate-limit, 5xx upstream outage, connection failure, or timeout),
+/// so the caller's daily token reservation may be released cleanly.
+pub(crate) fn is_unbilled_provider_error(error: &anyhow::Error) -> bool {
+    let message = error.to_string().to_ascii_lowercase();
+    [
+        "429",
+        "rate_limit",
+        "rate limit",
+        "too many requests",
+        "500",
+        "502",
+        "503",
+        "504",
+        "overloaded",
+        "service unavailable",
+        "timeout",
+        "timed out",
+        "connection refused",
+        "connect failed",
+        "dns",
+        "transport",
+    ]
+    .iter()
+    .any(|needle| message.contains(needle))
 }

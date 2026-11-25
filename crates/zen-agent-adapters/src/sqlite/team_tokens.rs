@@ -298,7 +298,10 @@ impl SqliteRuntimeStateStore {
     pub(super) async fn release_daily_tokens(&self, attempt_id: &str, reason: &str) -> Result<()> {
         ensure!(valid_id(attempt_id), "team.tokens.invalid_attempt");
         ensure!(
-            matches!(reason, "pre_send_failed" | "admission_cancelled"),
+            matches!(
+                reason,
+                "pre_send_failed" | "admission_cancelled" | "provider_error_unbilled"
+            ),
             "team.tokens.invalid_release_reason"
         );
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -309,7 +312,12 @@ impl SqliteRuntimeStateStore {
             tx.commit().await?;
             return Ok(());
         }
-        ensure!(state == "RESERVED", "team.tokens.release_requires_unsent");
+        let allowed_state = if reason == "provider_error_unbilled" {
+            matches!(state.as_str(), "RESERVED" | "NEEDS_REVIEW")
+        } else {
+            state == "RESERVED"
+        };
+        ensure!(allowed_state, "team.tokens.release_requires_unsent");
         ensure!(
             !attempt.get::<bool, _>("usage_recorded"),
             "team.tokens.release_requires_unsent"
@@ -360,6 +368,85 @@ impl SqliteRuntimeStateStore {
             settled_tokens: u64::try_from(row.get::<i64, _>("settled_tokens"))?,
         })
     }
+
+    pub async fn team_daily_usage_report(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        date_utc: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<TeamDailyUsageEntry>> {
+        let format = time::format_description::parse("[year]-[month]-[day]")?;
+        let day = match date_utc.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(day) => {
+                ensure!(
+                    day.len() == 10 && time::Date::parse(day, &format).is_ok(),
+                    "team.tokens.invalid_query"
+                );
+                day.to_owned()
+            }
+            None => OffsetDateTime::now_utc().date().format(&format)?,
+        };
+        let role: Option<String> = sqlx::query_scalar(
+            "SELECT org_role FROM team_users WHERE user_id=? AND enabled=1 AND user_id!='00000000-0000-0000-0000-000000000000'",
+        )
+        .bind(actor.user_id().0.to_string())
+        .fetch_optional(&self.read_pool)
+        .await?;
+        let Some(role) = role else {
+            anyhow::bail!("team.management.forbidden");
+        };
+        let is_admin = role == "admin";
+        let rows = if is_admin {
+            sqlx::query(
+                "SELECT u.user_id, u.display_name, u.daily_token_quota, \
+                 COALESCE(d.reserved_tokens, 0) AS reserved_tokens, \
+                 COALESCE(d.settled_tokens, 0) AS settled_tokens \
+                 FROM team_users u \
+                 LEFT JOIN team_user_daily_tokens d ON d.user_id = u.user_id AND d.date_utc = ?1 \
+                 WHERE u.user_id != '00000000-0000-0000-0000-000000000000' \
+                 ORDER BY settled_tokens DESC, u.user_id ASC LIMIT ?2",
+            )
+            .bind(&day)
+            .bind(limit.clamp(1, 200) as i64)
+            .fetch_all(&self.read_pool)
+            .await?
+        } else {
+            sqlx::query(
+                "SELECT u.user_id, u.display_name, u.daily_token_quota, \
+                 COALESCE(d.reserved_tokens, 0) AS reserved_tokens, \
+                 COALESCE(d.settled_tokens, 0) AS settled_tokens \
+                 FROM team_users u \
+                 LEFT JOIN team_user_daily_tokens d ON d.user_id = u.user_id AND d.date_utc = ?1 \
+                 WHERE u.user_id = ?2",
+            )
+            .bind(&day)
+            .bind(actor.user_id().0.to_string())
+            .fetch_all(&self.read_pool)
+            .await?
+        };
+        rows.into_iter()
+            .map(|row| {
+                Ok(TeamDailyUsageEntry {
+                    user_id: row.get("user_id"),
+                    display_name: row.get("display_name"),
+                    date_utc: day.clone(),
+                    daily_token_quota: u64::try_from(row.get::<i64, _>("daily_token_quota"))?,
+                    reserved_tokens: u64::try_from(row.get::<i64, _>("reserved_tokens"))?,
+                    settled_tokens: u64::try_from(row.get::<i64, _>("settled_tokens"))?,
+                })
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TeamDailyUsageEntry {
+    pub user_id: String,
+    pub display_name: String,
+    pub date_utc: String,
+    pub daily_token_quota: u64,
+    pub reserved_tokens: u64,
+    pub settled_tokens: u64,
 }
 
 #[async_trait::async_trait]

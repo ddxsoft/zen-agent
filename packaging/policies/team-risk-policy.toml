@@ -9,7 +9,7 @@ execute_process = "approve_session"
 external_mutation = "approve_once"
 sensitive_shared = "approve_maintainer"
 
-# Optional: require a different project maintainer for project publication.
-# [tools."workspace.publish_document"]
-# risk_class = "sensitive_shared"
-# decision = "approve_maintainer"
+# Require a different project maintainer for shared project publication.
+[tools."workspace.publish_document"]
+risk_class = "sensitive_shared"
+decision = "approve_maintainer"

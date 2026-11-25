@@ -24,6 +24,9 @@ pub struct SwitchableChatModel {
     pub(super) inner: Arc<RwLock<ConfiguredChatModel>>,
     pub(super) status: Arc<RwLock<ResolvedProviderStatus>>,
     pub(super) reliability: ResolvedModelReliabilityConfig,
+    pub(super) scoped_routes: Arc<
+        RwLock<std::collections::BTreeMap<String, (ConfiguredChatModel, ResolvedProviderStatus)>>,
+    >,
 }
 
 impl SwitchableChatModel {
@@ -36,10 +39,68 @@ impl SwitchableChatModel {
             inner: Arc::new(RwLock::new(inner)),
             status: Arc::new(RwLock::new(status)),
             reliability,
+            scoped_routes: Arc::new(RwLock::new(std::collections::BTreeMap::new())),
         }
     }
 
+    pub fn set_scoped_model(
+        &self,
+        scope_key: impl Into<String>,
+        model: ConfiguredChatModel,
+        status: ResolvedProviderStatus,
+    ) -> Result<()> {
+        let mut routes = self
+            .scoped_routes
+            .write()
+            .map_err(|_| anyhow::anyhow!("switchable chat model scoped routes lock poisoned"))?;
+        routes.insert(scope_key.into(), (model, status));
+        Ok(())
+    }
+
+    pub fn clear_scoped_model(&self, scope_key: &str) -> Result<bool> {
+        let mut routes = self
+            .scoped_routes
+            .write()
+            .map_err(|_| anyhow::anyhow!("switchable chat model scoped routes lock poisoned"))?;
+        Ok(routes.remove(scope_key).is_some())
+    }
+
+    fn resolve_scoped_model(&self) -> Result<Option<ConfiguredChatModel>> {
+        let Some(scope) = zen_agent_ports::current_model_route_scope() else {
+            return Ok(None);
+        };
+        let routes = self
+            .scoped_routes
+            .read()
+            .map_err(|_| anyhow::anyhow!("switchable chat model scoped routes lock poisoned"))?;
+        let candidates = [
+            scope
+                .profile_id
+                .as_deref()
+                .map(|id| format!("profile:{id}")),
+            scope
+                .session_id
+                .as_deref()
+                .map(|id| format!("session:{id}")),
+            scope
+                .project_id
+                .as_deref()
+                .map(|id| format!("project:{id}")),
+        ];
+        for key in candidates.into_iter().flatten() {
+            if let Some((model, _)) = routes.get(&key) {
+                return Ok(Some(model.clone()));
+            }
+        }
+        Ok(None)
+    }
+
     fn model_for_attempt(&self, attempt: &ModelAttemptContext) -> Result<ConfiguredChatModel> {
+        if attempt.fallback_route_index.is_none() {
+            if let Some(scoped) = self.resolve_scoped_model()? {
+                return Ok(scoped);
+            }
+        }
         if let Some(index) = attempt.fallback_route_index {
             let status = self
                 .reliability
@@ -73,7 +134,12 @@ impl ChatModelPort for ConfiguredChatModel {
             Self::Taiyi(m) => m.supports_bounded_attempts(),
         }
     }
-    async fn complete_bounded_attempt(&self, request: ChatCompletionRequest, attempt: &ModelAttemptContext, cap: u32) -> Result<ChatCompletionWithUsage> {
+    async fn complete_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        cap: u32,
+    ) -> Result<ChatCompletionWithUsage> {
         match self {
             Self::Stub(m) => m.complete_bounded_attempt(request, attempt, cap).await,
             Self::OpenAiCompatible(m) => m.complete_bounded_attempt(request, attempt, cap).await,
@@ -81,7 +147,12 @@ impl ChatModelPort for ConfiguredChatModel {
             Self::Taiyi(m) => m.complete_bounded_attempt(request, attempt, cap).await,
         }
     }
-    async fn stream_bounded_attempt(&self, request: ChatCompletionRequest, attempt: &ModelAttemptContext, cap: u32) -> Result<ChatModelStream> {
+    async fn stream_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        cap: u32,
+    ) -> Result<ChatModelStream> {
         match self {
             Self::Stub(m) => m.stream_bounded_attempt(request, attempt, cap).await,
             Self::OpenAiCompatible(m) => m.stream_bounded_attempt(request, attempt, cap).await,
@@ -145,16 +216,36 @@ impl ConfiguredChatModel {
 
 #[tonic::async_trait]
 impl ChatModelPort for SwitchableChatModel {
-    fn supports_bounded_attempts(&self) -> bool { true }
-    async fn complete_bounded_attempt(&self, request: ChatCompletionRequest, attempt: &ModelAttemptContext, cap: u32) -> Result<ChatCompletionWithUsage> {
-        let model = self.model_for_attempt(attempt)?;
-        tokio::time::timeout(attempt.request_timeout, model.complete_bounded_attempt(request, attempt, cap)).await
-            .map_err(|_| NormalizedProviderError::timeout("bounded model request timeout"))?
+    fn supports_bounded_attempts(&self) -> bool {
+        true
     }
-    async fn stream_bounded_attempt(&self, request: ChatCompletionRequest, attempt: &ModelAttemptContext, cap: u32) -> Result<ChatModelStream> {
+    async fn complete_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        cap: u32,
+    ) -> Result<ChatCompletionWithUsage> {
         let model = self.model_for_attempt(attempt)?;
-        tokio::time::timeout(attempt.request_timeout, model.stream_bounded_attempt(request, attempt, cap)).await
-            .map_err(|_| NormalizedProviderError::timeout("bounded model stream timeout"))?
+        tokio::time::timeout(
+            attempt.request_timeout,
+            model.complete_bounded_attempt(request, attempt, cap),
+        )
+        .await
+        .map_err(|_| NormalizedProviderError::timeout("bounded model request timeout"))?
+    }
+    async fn stream_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        cap: u32,
+    ) -> Result<ChatModelStream> {
+        let model = self.model_for_attempt(attempt)?;
+        tokio::time::timeout(
+            attempt.request_timeout,
+            model.stream_bounded_attempt(request, attempt, cap),
+        )
+        .await
+        .map_err(|_| NormalizedProviderError::timeout("bounded model stream timeout"))?
     }
 
     async fn complete(
@@ -338,7 +429,6 @@ impl ChatModelPort for SwitchableChatModel {
         }
     }
 }
-
 
 pub(super) fn provider_status_route(
     route_id: impl Into<String>,
@@ -613,7 +703,9 @@ pub(super) fn build_default_provider_profile_from_status_with_id(
     )
 }
 
-pub(super) async fn seed_default_provider_trust_policy(store: &SqliteRuntimeStateStore) -> Result<()> {
+pub(super) async fn seed_default_provider_trust_policy(
+    store: &SqliteRuntimeStateStore,
+) -> Result<()> {
     let source_id = ExternalSourceId::new("provider.default")?;
     if store
         .get_trust_policy_for_source(ExternalSourceKind::Provider, &source_id)
@@ -641,7 +733,9 @@ pub(super) async fn seed_default_provider_trust_policy(store: &SqliteRuntimeStat
     Ok(())
 }
 
-pub(super) fn resolved_status_from_provider_profile(profile: &ProviderProfile) -> ResolvedProviderStatus {
+pub(super) fn resolved_status_from_provider_profile(
+    profile: &ProviderProfile,
+) -> ResolvedProviderStatus {
     let active = profile.active_model_descriptor();
     ResolvedProviderStatus {
         provider: profile.provider.clone(),
@@ -770,7 +864,9 @@ pub(super) fn resolve_switched_provider_status(
     next
 }
 
-pub(super) fn provider_model_descriptor_from_resolved(entry: &ResolvedModelEntry) -> ProviderModelDescriptor {
+pub(super) fn provider_model_descriptor_from_resolved(
+    entry: &ResolvedModelEntry,
+) -> ProviderModelDescriptor {
     let mut descriptor = ProviderModelDescriptor::new(
         entry.model.clone(),
         entry.display_name.clone(),
@@ -1111,4 +1207,3 @@ pub(super) fn map_model_descriptor(model: ResolvedModelEntry) -> ModelDescriptor
         tool_calls_unsupported_reason: model.tool_calls_unsupported_reason,
     }
 }
-

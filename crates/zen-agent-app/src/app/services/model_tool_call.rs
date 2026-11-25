@@ -1,8 +1,51 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
+use futures::StreamExt;
 use zen_agent_domain::{
     ModelMessage, ModelToolCall, SessionRecord, TaskRecord, UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET,
 };
+
+pub const DEFAULT_READONLY_TOOL_CONCURRENCY: usize = 4;
+
+/// Pure read-only tools safe to execute in bounded parallel batches without
+/// mutating workspace state or colliding on write locks.
+pub fn is_parallel_read_only_tool(tool_name: &str) -> bool {
+    matches!(
+        tool_name,
+        "native.read_file"
+            | "native.list_dir"
+            | "native.glob"
+            | "native.grep"
+            | "native.search_files"
+            | "native.read_workspace_file"
+            | "native.history.search"
+            | "native.history.read"
+            | "native.knowledge.search"
+            | "native.knowledge.fetch"
+            | "native.web.search"
+            | "native.web.extract"
+    )
+}
+
+/// Executes a batch of independent read-only tool futures with bounded
+/// concurrency while preserving exact input order in the returned vector.
+pub async fn run_bounded_readonly_batch<I, F, Fut, O>(
+    items: I,
+    max_concurrency: usize,
+    exec: F,
+) -> Vec<O>
+where
+    I: IntoIterator,
+    F: FnMut(I::Item) -> Fut,
+    Fut: std::future::Future<Output = O>,
+{
+    let concurrency = max_concurrency.clamp(1, 8);
+    futures::stream::iter(items)
+        .map(exec)
+        .buffered(concurrency)
+        .collect()
+        .await
+}
 
 use crate::{
     app::core_types::{

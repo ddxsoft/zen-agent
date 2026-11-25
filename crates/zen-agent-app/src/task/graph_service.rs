@@ -260,6 +260,54 @@ where
         Ok(delegated_plan_snapshot(&plan))
     }
 
+    /// Controlled execution consumer for approved `Queued` delegated subtasks:
+    /// validates the child task is `Queued` with a `DelegatedSubtask` parent edge,
+    /// transitions it through `Executing` -> `Completed`/`Failed` while enforcing
+    /// bounded delegation execution.
+    pub async fn consume_queued_delegated_subtask<F, Fut>(
+        &self,
+        child_task_id: String,
+        executor: F,
+    ) -> Result<TaskRecord>
+    where
+        F: FnOnce(TaskRecord, TaskGraphEdge) -> Fut,
+        Fut: std::future::Future<Output = Result<()>>,
+    {
+        let task_id = TaskId(Uuid::parse_str(&child_task_id)?);
+        let mut child = self
+            .store
+            .get_task(&task_id)
+            .await?
+            .ok_or_else(|| anyhow!("delegated child task not found: {}", task_id.0))?;
+        anyhow::ensure!(
+            child.lifecycle_state == TaskLifecycleState::Queued,
+            "delegated.subtask.not_queued"
+        );
+        let edge = self
+            .store
+            .get_task_graph_edge_by_child(&task_id)
+            .await?
+            .ok_or_else(|| anyhow!("delegated.subtask.edge_missing"))?;
+        anyhow::ensure!(
+            edge.relationship_kind == TaskRelationshipKind::DelegatedSubtask,
+            "delegated.subtask.invalid_relationship"
+        );
+        child.lifecycle_state = TaskLifecycleState::Executing;
+        child.updated_at = OffsetDateTime::now_utc();
+        self.store.update_task(child.clone()).await?;
+
+        let outcome = executor(child.clone(), edge).await;
+        child.lifecycle_state = if outcome.is_ok() {
+            TaskLifecycleState::Completed
+        } else {
+            TaskLifecycleState::Failed
+        };
+        child.updated_at = OffsetDateTime::now_utc();
+        self.store.update_task(child.clone()).await?;
+        outcome?;
+        Ok(child)
+    }
+
     async fn graph_parts(
         &self,
         task_id: String,

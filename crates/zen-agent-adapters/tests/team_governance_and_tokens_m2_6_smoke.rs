@@ -1,0 +1,229 @@
+use anyhow::Result;
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_adapters::SqliteRuntimeStateStore;
+use zen_agent_domain::{
+    ActorContext, ExecutionOrigin, OrgRole, ProjectId, ReserveUserTokensCommand,
+    ReserveUserTokensOutcome, SettleUserTokensCommand, TeamUser, UserId,
+};
+use zen_agent_ports::{
+    BudgetLedgerPort, NewTeamPairingCode, TeamApiToken, TeamGovernanceChange,
+    TeamIdentityStorePort, TeamLoginStorePort,
+};
+
+fn temp_sqlite_url(tag: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("zen-m2-6-{tag}-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    format!("sqlite://{}", dir.join("state.sqlite3").display())
+}
+
+#[tokio::test]
+async fn governance_role_promotion_project_disable_and_single_device_token_revocation() -> Result<()>
+{
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_url("gov")).await?;
+    let admin_id = UserId(Uuid::new_v4());
+    let member_id = UserId(Uuid::new_v4());
+    let admin_user = TeamUser {
+        user_id: admin_id,
+        display_name: "admin".into(),
+        org_role: OrgRole::Admin,
+        enabled: true,
+    };
+    store.create_user(&admin_user).await?;
+    store
+        .create_user(&TeamUser {
+            user_id: member_id,
+            display_name: "alice".into(),
+            org_role: OrgRole::Member,
+            enabled: true,
+        })
+        .await?;
+    let admin = ActorContext::from_verified(&admin_user, ExecutionOrigin::RemoteHttp);
+
+    // Last enabled admin cannot be demoted.
+    let err = store
+        .apply_team_governance(
+            &admin,
+            &TeamGovernanceChange::UserOrgRole {
+                user_id: admin_id,
+                org_role: OrgRole::Member,
+            },
+        )
+        .await
+        .expect_err("cannot demote last admin");
+    assert_eq!(err.to_string(), "team.governance.last_enabled_admin");
+
+    // Promote member to admin, then demote original admin succeeds.
+    store
+        .apply_team_governance(
+            &admin,
+            &TeamGovernanceChange::UserOrgRole {
+                user_id: member_id,
+                org_role: OrgRole::Admin,
+            },
+        )
+        .await?;
+    assert_eq!(
+        store.get_user(&member_id).await?.unwrap().org_role,
+        OrgRole::Admin
+    );
+
+    // Create project and disable it.
+    let project_id = ProjectId(Uuid::new_v4());
+    store
+        .apply_team_governance(
+            &admin,
+            &TeamGovernanceChange::CreateProject {
+                project_id,
+                name: "Platform".into(),
+            },
+        )
+        .await?;
+    store
+        .apply_team_governance(
+            &admin,
+            &TeamGovernanceChange::ProjectEnabled {
+                project_id,
+                enabled: false,
+            },
+        )
+        .await?;
+    let projects = store.managed_projects(&admin, None, 20).await?;
+    assert!(!projects.items[0].enabled);
+
+    // Mint two device tokens for alice via pairing redemption and revoke only one.
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let hash_a = format!("a1b2c3d4e5f60718{:048x}", 1_u128);
+    let hash_b = format!("9988776655443322{:048x}", 2_u128);
+    for (idx, (code_hash, token_hash, label)) in [
+        ("code_hash_a", &hash_a, "laptop"),
+        ("code_hash_b", &hash_b, "desktop"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        store
+            .insert_pairing_code(
+                &NewTeamPairingCode {
+                    pairing_id: Uuid::new_v4().to_string(),
+                    code_hash: code_hash.into(),
+                    user_id: member_id,
+                    issued_by: Some(admin_id),
+                    allowed_device_kind: Some("web".into()),
+                    label: label.into(),
+                    expires_at: now + 600,
+                    created_at: now + idx as i64,
+                },
+                5,
+                now,
+            )
+            .await?;
+        let redeemed = store
+            .redeem_pairing_code(
+                code_hash,
+                "web",
+                label,
+                &TeamApiToken {
+                    token_hash: token_hash.clone(),
+                    expires_at: now + 3600,
+                },
+                now,
+            )
+            .await?;
+        assert!(redeemed.is_some());
+    }
+
+    let tokens = store.list_user_device_tokens(&member_id, 10).await?;
+    assert_eq!(tokens.len(), 2);
+    let laptop = tokens.iter().find(|t| t.label == "laptop").unwrap();
+    assert_eq!(laptop.token_id.len(), 16);
+
+    let revoked = store
+        .revoke_user_device_token(&member_id, &laptop.token_id, Some(admin_id), now + 10)
+        .await?;
+    assert!(revoked);
+    assert!(store.token_user(&hash_a, now + 11).await?.is_none());
+    assert_eq!(
+        store.token_user(&hash_b, now + 11).await?,
+        Some(member_id),
+        "revoking one device must not affect the user's other active device"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn provider_error_releases_reserved_daily_tokens_and_usage_report_scopes_by_role(
+) -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_url("tokens")).await?;
+    let admin_id = UserId(Uuid::new_v4());
+    let member_id = UserId(Uuid::new_v4());
+    let admin_user = TeamUser {
+        user_id: admin_id,
+        display_name: "admin".into(),
+        org_role: OrgRole::Admin,
+        enabled: true,
+    };
+    let member_user = TeamUser {
+        user_id: member_id,
+        display_name: "bob".into(),
+        org_role: OrgRole::Member,
+        enabled: true,
+    };
+    store.create_user(&admin_user).await?;
+    store.create_user(&member_user).await?;
+
+    let now = OffsetDateTime::now_utc();
+    let outcome = store
+        .reserve_user_tokens(ReserveUserTokensCommand {
+            user_id: member_id,
+            attempt_id: "attempt-err-1".into(),
+            invocation_id: "inv-err-1".into(),
+            estimate_tokens: 1500,
+            max_output_tokens: 4096,
+            now,
+        })
+        .await?;
+    let ReserveUserTokensOutcome::Reserved { date_utc } = outcome else {
+        anyhow::bail!("expected reservation");
+    };
+    // Write-ahead settle(None) transitions attempt to NEEDS_REVIEW before upstream call.
+    store
+        .settle_user_tokens(SettleUserTokensCommand {
+            attempt_id: "attempt-err-1".into(),
+            total_tokens: None,
+            input_tokens: None,
+            output_tokens: None,
+            now,
+        })
+        .await?;
+    let before_release = store.user_daily_token_usage(&member_id, &date_utc).await?;
+    assert_eq!(before_release.reserved_tokens, 5596);
+
+    // Upstream 429/5xx/timeout refunds the reservation cleanly.
+    store
+        .release_user_tokens("attempt-err-1", "provider_error_unbilled")
+        .await?;
+    let after_release = store.user_daily_token_usage(&member_id, &date_utc).await?;
+    assert_eq!(after_release.reserved_tokens, 0);
+    assert_eq!(after_release.settled_tokens, 0);
+
+    // Usage report: admin sees both users; member sees only self.
+    let admin_report = store
+        .team_daily_usage_report(
+            &ActorContext::from_verified(&admin_user, ExecutionOrigin::RemoteHttp),
+            Some(&date_utc),
+            50,
+        )
+        .await?;
+    assert_eq!(admin_report.len(), 2);
+    let member_report = store
+        .team_daily_usage_report(
+            &ActorContext::from_verified(&member_user, ExecutionOrigin::RemoteHttp),
+            Some(&date_utc),
+            50,
+        )
+        .await?;
+    assert_eq!(member_report.len(), 1);
+    assert_eq!(member_report[0].user_id, member_id.0.to_string());
+    Ok(())
+}
