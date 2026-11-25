@@ -4,11 +4,7 @@
 //! to manufacture an origin, execution backend, risk assessment, plan digest,
 //! or reusable authority candidate.
 
-use std::{
-    collections::BTreeSet,
-    fmt,
-    sync::Arc,
-};
+use std::{collections::BTreeSet, fmt, sync::Arc};
 
 use anyhow::{anyhow, bail, ensure, Result};
 use time::{Duration, OffsetDateTime};
@@ -682,7 +678,10 @@ impl ScopedApprovalHandoff {
             _ => bail!("approval.request.authority_unavailable"),
         }
         if now >= record.expires_at || now >= persisted.continuation.expires_at {
-            let _ = self.authority.retire_scoped_process_continuation(&parsed_id).await;
+            let _ = self
+                .authority
+                .retire_scoped_process_continuation(&parsed_id)
+                .await;
             bail!("approval.request.expired");
         }
         if let Err(err) = persisted
@@ -690,7 +689,10 @@ impl ScopedApprovalHandoff {
             .validate_against_request(&record, &persisted.input_json)
         {
             mark_stale_if_possible(self.authority.as_ref(), &record, now).await?;
-            let _ = self.authority.retire_scoped_process_continuation(&parsed_id).await;
+            let _ = self
+                .authority
+                .retire_scoped_process_continuation(&parsed_id)
+                .await;
             return Err(err);
         }
 
@@ -705,7 +707,10 @@ impl ScopedApprovalHandoff {
             || plan.origin() != record.origin
         {
             mark_stale_if_possible(self.authority.as_ref(), &record, now).await?;
-            let _ = self.authority.retire_scoped_process_continuation(&parsed_id).await;
+            let _ = self
+                .authority
+                .retire_scoped_process_continuation(&parsed_id)
+                .await;
             bail!("approval.request.stale_recomputed_facts");
         }
 
@@ -2393,8 +2398,8 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn t6_crash_before_execution_rebuilds_ephemeral_staging_or_cancels_on_drift(
-    ) -> Result<()> {
+    async fn t6_crash_before_execution_rebuilds_ephemeral_staging_or_cancels_on_drift() -> Result<()>
+    {
         use crate::app::opaque_shell_admission::{prepare_opaque_shell, OpaqueShellBuildContext};
         use zen_agent_domain::SandboxAttestation;
 
@@ -2435,11 +2440,16 @@ pub(crate) mod tests {
         // 1. Safe rebuild path: crash deletes ephemeral staging dir, workspace unchanged -> rebuilds & resumes!
         let handoff1 = ScopedApprovalHandoff::new(authority.clone(), ttl.clone());
         let prepared1 = make_shell("550e8400-e29b-41d4-a716-446655440010")?;
-        let staging_dir1 = prepared1.staging_spec.staging_dir_path.clone();
+        let staging_dir1 = prepared1
+            .staging_spec
+            .as_ref()
+            .expect("docker staging spec")
+            .staging_dir_path
+            .clone();
         let expected_digest1 = prepared1.plan.execution_plan_digest().clone();
         let mut req_input1 = input(prepared1.plan, now);
         req_input1.exec = prepared1.exec;
-        req_input1.staging_spec = Some(prepared1.staging_spec);
+        req_input1.staging_spec = prepared1.staging_spec;
         req_input1.input_json = r#"{"command":"cat hello.txt"}"#.to_owned();
         let req_id1 = match handoff1.admit(req_input1).await? {
             ScopedApprovalAdmission::Waiting(s) => s.request_id,
@@ -2465,7 +2475,10 @@ pub(crate) mod tests {
         // Drop handoff + original TempDir -> staging dir is gone on disk!
         drop(handoff1);
         drop(prepared1.staging);
-        assert!(!staging_dir1.exists(), "ephemeral staging must be gone after crash");
+        assert!(
+            !staging_dir1.exists(),
+            "ephemeral staging must be gone after crash"
+        );
 
         let handoff_restarted = ScopedApprovalHandoff::new(authority.clone(), ttl.clone());
         let recovered1 = handoff_restarted
@@ -2480,10 +2493,15 @@ pub(crate) mod tests {
 
         // 2. Drift path: crash deletes ephemeral staging dir AND workspace file mutates -> cancels (Stale) & refuses!
         let prepared2 = make_shell("550e8400-e29b-41d4-a716-446655440011")?;
-        let staging_dir2 = prepared2.staging_spec.staging_dir_path.clone();
+        let staging_dir2 = prepared2
+            .staging_spec
+            .as_ref()
+            .expect("docker staging spec")
+            .staging_dir_path
+            .clone();
         let mut req_input2 = input(prepared2.plan, now);
         req_input2.exec = prepared2.exec;
-        req_input2.staging_spec = Some(prepared2.staging_spec);
+        req_input2.staging_spec = prepared2.staging_spec;
         req_input2.turn_id = "turn-2".to_owned();
         req_input2.tool_call_id = "call-2".to_owned();
         req_input2.input_json = r#"{"command":"cat hello.txt"}"#.to_owned();
@@ -2578,7 +2596,7 @@ pub(crate) mod tests {
         let handoff = ScopedApprovalHandoff::new(authority.clone(), ttl.clone());
         let mut req_input = input(exact.clone(), now);
         req_input.exec = prepared_shell.exec;
-        req_input.staging_spec = Some(prepared_shell.staging_spec);
+        req_input.staging_spec = prepared_shell.staging_spec;
         req_input.input_json = r#"{"command":"cat hello.txt"}"#.to_owned();
         let request_id = match handoff.admit(req_input).await? {
             ScopedApprovalAdmission::Waiting(s) => s.request_id,
@@ -2631,7 +2649,9 @@ pub(crate) mod tests {
             .approved_resource_bindings()
             .into_iter()
             .enumerate()
-            .map(|(i, binding)| PreparedResourceBinding::new(binding.clone(), format!("handle-{i}")))
+            .map(|(i, binding)| {
+                PreparedResourceBinding::new(binding.clone(), format!("handle-{i}"))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let prepared_evidence = PreparedSandboxEvidence::new(
             &exact,

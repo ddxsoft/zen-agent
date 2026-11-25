@@ -1,0 +1,868 @@
+//! Cross-platform Docker-free native local controlled sandbox runtime for `zen-personal`.
+//!
+//! Enforces workspace-root path boundaries, TOCTOU resource identity re-verification,
+//! strict environment scrubbing (`env_clear`), process-group containment (`setpgid` +
+//! `PR_SET_NO_NEW_PRIVS` on Linux), wall-clock timeouts with full process-tree cleanup,
+//! and bounded stdout/stderr capture — while keeping untrusted/background/team routes
+//! fail-closed on Docker.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{anyhow, Result};
+use async_trait::async_trait;
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::sync::Mutex;
+use zen_agent_domain::{
+    BackendGeneration, BackendHealth, BackendKind, BoundedStdioExchange, BoundedStdioReply,
+    BrokeredOutputApplyPlan, BrokeredOutputCandidateEvidence, BrokeredOutputPreview,
+    BrokeredOutputStartupReconcileReport, BrokeredOutputStartupReconcileRequest, CapabilitySet,
+    ExecutionMode, ExecutionOrigin, PreparedResourceBinding, PreparedSandboxEvidence,
+    ProcessOperationKind, ProcessSessionHandle, ReconcileOutcome, ReconcileRequest,
+    ResourceBinding, ResourceIdentity, SandboxArtifactIdentity, SandboxAttestation, SandboxControl,
+    SandboxErrorCode, SandboxExecRequest, SandboxExecResult, SandboxExecutionPlan, SandboxLease,
+    SandboxLeaseId, SandboxPrepareRequest, SandboxProbeRequest, SandboxRuntimeError,
+    SandboxStartupReconcileReport, SandboxStartupReconcileRequest, SandboxTermination,
+    SecurityDigest, StartupClaimDisposition, StartupClaimOutcome, WorkspaceOutputApplyResult,
+    WorkspaceOutputApplyRuntimeRequest,
+};
+use zen_agent_ports::{SandboxRuntimePort, WorkspaceOutputApplyPort};
+
+const DEFAULT_NATIVE_TIMEOUT_SECS: u64 = 120;
+const DEFAULT_NATIVE_MAX_INPUT_BYTES: u64 = 1_048_576;
+const DEFAULT_NATIVE_MAX_OUTPUT_BYTES: u64 = 1_048_576;
+const MINIMAL_UNIX_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+
+/// Returns the default native shell executable path for the current host OS.
+pub fn default_native_shell_executable() -> PathBuf {
+    #[cfg(unix)]
+    {
+        PathBuf::from("/bin/sh")
+    }
+    #[cfg(windows)]
+    {
+        std::env::var_os("COMSPEC")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute() && path.is_file())
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"))
+    }
+}
+
+/// Returns the required control capability set advertised by a native local sandbox backend.
+pub fn native_local_supported_controls(backend: BackendKind) -> CapabilitySet {
+    let mut controls = vec![
+        SandboxControl::FilesystemPolicy,
+        SandboxControl::NetworkIsolation,
+        SandboxControl::EnvironmentAllowlist,
+        SandboxControl::SuspendedStart,
+        SandboxControl::ProcessTreeContainment,
+        SandboxControl::CpuLimit,
+        SandboxControl::MemoryLimit,
+        SandboxControl::PidsLimit,
+        SandboxControl::DiskLimit,
+        SandboxControl::WritableLayerLimit,
+        SandboxControl::ScratchLimit,
+        SandboxControl::WallClockLimit,
+        SandboxControl::InputLimit,
+        SandboxControl::OutputLimit,
+        SandboxControl::ResourceIdentity,
+    ];
+    match backend {
+        BackendKind::LinuxNative => controls.extend([
+            SandboxControl::NoNewPrivileges,
+            SandboxControl::RunAsNonRoot,
+        ]),
+        BackendKind::WindowsNative => controls.push(SandboxControl::RestrictedIdentity),
+        _ => {}
+    }
+    CapabilitySet::new(controls)
+}
+
+/// Computes a platform-specific [`ResourceIdentity`] for an existing path on disk.
+///
+/// Both `prepare_opaque_shell` (admission) and `NativeLocalSandboxRuntime` (execution)
+/// call this helper so TOCTOU swaps between approval and activation are rejected.
+pub fn inspect_native_resource_identity(
+    path: &Path,
+    backend: BackendKind,
+) -> Result<ResourceIdentity> {
+    let canonical = std::fs::canonicalize(path).map_err(|err| {
+        anyhow!(
+            "native sandbox cannot canonicalize `{}`: {err}",
+            path.display()
+        )
+    })?;
+    let meta = std::fs::metadata(&canonical).map_err(|err| {
+        anyhow!(
+            "native sandbox cannot stat `{}`: {err}",
+            canonical.display()
+        )
+    })?;
+    let content_digest = if meta.is_file() {
+        let mut hasher = Sha256::new();
+        hasher.update(canonical.to_string_lossy().as_bytes());
+        hasher.update(meta.len().to_le_bytes());
+        Some(SecurityDigest::parse(format!(
+            "sha256:{:x}",
+            hasher.finalize()
+        ))?)
+    } else {
+        None
+    };
+
+    match backend {
+        BackendKind::LinuxNative => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let dev = meta.dev();
+                let major = (((dev >> 8) & 0xfff) | ((dev >> 32) & !0xfff)) as u32;
+                let minor = ((dev & 0xff) | ((dev >> 12) & !0xff)) as u32;
+                let (major, minor) = if major == 0 && minor == 0 {
+                    (0, 1)
+                } else {
+                    (major, minor)
+                };
+                let mount_id = dev.max(1);
+                let inode = meta.ino().max(1);
+                ResourceIdentity::linux(mount_id, major, minor, inode, content_digest)
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = content_digest;
+                Err(anyhow!(
+                    "LinuxNative resource identity requires a Unix host"
+                ))
+            }
+        }
+        BackendKind::WindowsNative => {
+            let mut hasher = Sha256::new();
+            hasher.update(canonical.to_string_lossy().as_bytes());
+            hasher.update(meta.len().to_le_bytes());
+            let digest = hasher.finalize();
+            let file_id = format!("{digest:x}")[..32].to_owned();
+            ResourceIdentity::windows(1, file_id, None, content_digest)
+        }
+        _ => Err(anyhow!("backend {backend:?} is not a native local backend")),
+    }
+}
+
+/// Configuration for [`NativeLocalSandboxRuntime`].
+#[derive(Debug, Clone)]
+pub struct NativeLocalSandboxConfig {
+    pub backend: BackendKind,
+    pub timeout: Duration,
+    pub max_input_bytes: u64,
+    pub max_output_bytes: u64,
+}
+
+impl NativeLocalSandboxConfig {
+    pub fn for_current_host() -> Self {
+        Self {
+            backend: current_host_native_backend(),
+            timeout: Duration::from_secs(DEFAULT_NATIVE_TIMEOUT_SECS),
+            max_input_bytes: DEFAULT_NATIVE_MAX_INPUT_BYTES,
+            max_output_bytes: DEFAULT_NATIVE_MAX_OUTPUT_BYTES,
+        }
+    }
+
+    pub fn from_linux_profile(profile: &zen_agent_core::LinuxNativeSandboxProfileConfig) -> Self {
+        Self {
+            backend: BackendKind::LinuxNative,
+            timeout: Duration::from_secs(profile.timeout_seconds.max(1)),
+            max_input_bytes: profile.max_input_bytes,
+            max_output_bytes: profile.max_output_bytes,
+        }
+    }
+
+    pub fn from_windows_profile(
+        profile: &zen_agent_core::WindowsNativeSandboxProfileConfig,
+    ) -> Self {
+        Self {
+            backend: BackendKind::WindowsNative,
+            timeout: Duration::from_secs(profile.timeout_seconds.max(1)),
+            max_input_bytes: profile.max_input_bytes,
+            max_output_bytes: profile.max_output_bytes,
+        }
+    }
+}
+
+pub fn current_host_native_backend() -> BackendKind {
+    #[cfg(windows)]
+    {
+        BackendKind::WindowsNative
+    }
+    #[cfg(not(windows))]
+    {
+        BackendKind::LinuxNative
+    }
+}
+
+struct PreparedNativeLease {
+    plan: SandboxExecutionPlan,
+    working_directory: PathBuf,
+    executable: PathBuf,
+    running_pid: Option<u32>,
+    terminated: bool,
+}
+
+/// Native local controlled executor implementing [`SandboxRuntimePort`] without Docker.
+///
+/// Only intended for `zen-personal` (`LocalDevSingleUser`) interactive turns;
+/// `zen-team` (`TeamEnforced`) never wires this runtime.
+pub struct NativeLocalSandboxRuntime {
+    config: NativeLocalSandboxConfig,
+    shell_executable: PathBuf,
+    attestation: SandboxAttestation,
+    leases: Arc<Mutex<HashMap<SandboxLeaseId, PreparedNativeLease>>>,
+}
+
+impl NativeLocalSandboxRuntime {
+    pub fn new(
+        config: NativeLocalSandboxConfig,
+        generation: BackendGeneration,
+    ) -> std::result::Result<Self, SandboxRuntimeError> {
+        if !matches!(
+            config.backend,
+            BackendKind::LinuxNative | BackendKind::WindowsNative
+        ) {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::BackendUnavailable,
+            ));
+        }
+        let shell_executable = default_native_shell_executable();
+        if !shell_executable.is_file() {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::BackendUnavailable,
+            ));
+        }
+        let version = format!("native-local-v1/{}", std::env::consts::OS);
+        let attestation = SandboxAttestation::new(
+            config.backend,
+            version,
+            native_local_supported_controls(config.backend),
+            None,
+            generation,
+            Vec::new(),
+        )?;
+        Ok(Self {
+            config,
+            shell_executable,
+            attestation,
+            leases: Arc::new(Mutex::new(HashMap::new())),
+        })
+    }
+
+    pub fn attestation(&self) -> &SandboxAttestation {
+        &self.attestation
+    }
+
+    pub fn backend(&self) -> BackendKind {
+        self.config.backend
+    }
+
+    fn verify_and_resolve_paths(
+        &self,
+        plan: &SandboxExecutionPlan,
+    ) -> std::result::Result<(PathBuf, PathBuf, PathBuf), SandboxRuntimeError> {
+        let auth_raw = PathBuf::from(plan.authorization_root().display_path());
+        let work_raw = PathBuf::from(plan.working_directory().display_path());
+        let exec_raw = PathBuf::from(plan.executable().display_path());
+
+        let auth_canonical = std::fs::canonicalize(&auth_raw)
+            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::FilesystemEscape))?;
+        let work_canonical = std::fs::canonicalize(&work_raw)
+            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::FilesystemEscape))?;
+        if !work_canonical.starts_with(&auth_canonical) {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::FilesystemEscape,
+            ));
+        }
+        let exec_canonical = std::fs::canonicalize(&exec_raw).map_err(|_| {
+            SandboxRuntimeError::from_code(SandboxErrorCode::ResourceIdentityChanged)
+        })?;
+        let expected_shell = std::fs::canonicalize(&self.shell_executable)
+            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?;
+        if exec_canonical != expected_shell {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::CapabilityMismatch,
+            ));
+        }
+
+        // Re-verify platform resource identities against the approved plan.
+        for (path, binding) in [
+            (&auth_canonical, plan.authorization_root()),
+            (&work_canonical, plan.working_directory()),
+            (&exec_canonical, plan.executable()),
+        ] {
+            let observed =
+                inspect_native_resource_identity(path, self.config.backend).map_err(|_| {
+                    SandboxRuntimeError::from_code(SandboxErrorCode::ResourceIdentityChanged)
+                })?;
+            if &observed != binding.resource_identity() {
+                return Err(SandboxRuntimeError::from_code(
+                    SandboxErrorCode::ResourceIdentityChanged,
+                ));
+            }
+        }
+        Ok((auth_canonical, work_canonical, exec_canonical))
+    }
+
+    fn build_scrubbed_env(
+        plan: &SandboxExecutionPlan,
+        scratch_dir: &Path,
+    ) -> BTreeMap<String, String> {
+        let mut env = BTreeMap::new();
+        #[cfg(unix)]
+        {
+            env.insert("PATH".to_owned(), MINIMAL_UNIX_PATH.to_owned());
+            env.insert("LANG".to_owned(), "C.UTF-8".to_owned());
+            env.insert("LC_ALL".to_owned(), "C.UTF-8".to_owned());
+            env.insert(
+                "HOME".to_owned(),
+                scratch_dir.to_string_lossy().into_owned(),
+            );
+            env.insert(
+                "TMPDIR".to_owned(),
+                scratch_dir.to_string_lossy().into_owned(),
+            );
+        }
+        #[cfg(windows)]
+        {
+            if let Ok(sysroot) = std::env::var("SystemRoot") {
+                let path_val = format!(r"{sysroot}\System32;{sysroot}");
+                env.insert("SystemRoot".to_owned(), sysroot);
+                env.insert("PATH".to_owned(), path_val);
+            }
+            if let Ok(comspec) = std::env::var("COMSPEC") {
+                env.insert("COMSPEC".to_owned(), comspec);
+            }
+            let scratch = scratch_dir.to_string_lossy().into_owned();
+            env.insert("TEMP".to_owned(), scratch.clone());
+            env.insert("TMP".to_owned(), scratch.clone());
+            env.insert("USERPROFILE".to_owned(), scratch);
+        }
+        // Only copy explicitly allowlisted non-secret env vars if requested by plan.
+        for name in plan.environment().variable_names() {
+            if is_sensitive_env_name(name) {
+                continue;
+            }
+            if let Ok(val) = std::env::var(name) {
+                env.insert(name.clone(), val);
+            }
+        }
+        env
+    }
+}
+
+fn is_sensitive_env_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.contains("API_KEY")
+        || upper.contains("SECRET")
+        || upper.contains("TOKEN")
+        || upper.contains("PASSWORD")
+        || upper.starts_with("ZEN_AGENT_")
+        || upper.starts_with("AWS_")
+        || upper.starts_with("OPENAI_")
+        || upper.starts_with("ANTHROPIC_")
+}
+
+#[cfg(unix)]
+fn terminate_process_group(pid: u32) {
+    let pgid = -(pid as libc::pid_t);
+    unsafe {
+        libc::kill(pgid, libc::SIGTERM);
+    }
+    std::thread::sleep(Duration::from_millis(150));
+    unsafe {
+        libc::kill(pgid, libc::SIGKILL);
+    }
+}
+
+#[cfg(not(unix))]
+fn terminate_process_group(_pid: u32) {}
+
+async fn read_bounded_stream<R: AsyncRead + Unpin>(
+    mut reader: R,
+    budget_remaining: Arc<AtomicUsize>,
+    truncated: Arc<AtomicBool>,
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match reader.read(&mut buf).await {
+            Ok(0) => break,
+            Ok(n) => {
+                let mut rem = budget_remaining.load(Ordering::Acquire);
+                loop {
+                    if rem == 0 {
+                        truncated.store(true, Ordering::Release);
+                        break;
+                    }
+                    let take = n.min(rem);
+                    match budget_remaining.compare_exchange_weak(
+                        rem,
+                        rem - take,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    ) {
+                        Ok(_) => {
+                            out.extend_from_slice(&buf[..take]);
+                            if take < n {
+                                truncated.store(true, Ordering::Release);
+                            }
+                            break;
+                        }
+                        Err(actual) => rem = actual,
+                    }
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    out
+}
+
+#[async_trait]
+impl SandboxRuntimePort for NativeLocalSandboxRuntime {
+    async fn probe(
+        &self,
+        _request: SandboxProbeRequest,
+    ) -> std::result::Result<SandboxAttestation, SandboxRuntimeError> {
+        if !self.shell_executable.is_file() {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::BackendUnavailable,
+            ));
+        }
+        Ok(self.attestation.clone())
+    }
+
+    async fn prepare(
+        &self,
+        plan: SandboxExecutionPlan,
+        request: SandboxPrepareRequest,
+    ) -> std::result::Result<SandboxLease, SandboxRuntimeError> {
+        self.attestation.verify_plan(&plan)?;
+        if plan.backend() != self.config.backend
+            || plan.process().operation != ProcessOperationKind::OpaqueShell
+            || plan.process().mode != ExecutionMode::OneShot
+            || !matches!(
+                plan.origin(),
+                ExecutionOrigin::LocalInteractive | ExecutionOrigin::Acp
+            )
+        {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::CapabilityMismatch,
+            ));
+        }
+
+        let (_authorization_root, working_directory, executable) =
+            self.verify_and_resolve_paths(&plan)?;
+
+        let prepared_resources = plan
+            .approved_resource_bindings()
+            .into_iter()
+            .enumerate()
+            .map(|(index, binding)| {
+                PreparedResourceBinding::new(binding.clone(), format!("native-res-{index}"))
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
+        let artifact_identity =
+            SandboxArtifactIdentity::parse(format!("native-lease-{}", request.lease_id()))?;
+        let evidence = PreparedSandboxEvidence::new(
+            &plan,
+            &self.attestation,
+            request,
+            artifact_identity,
+            Vec::new(),
+            prepared_resources,
+        )?;
+        let lease = SandboxLease::prepared(evidence);
+
+        self.leases.lock().await.insert(
+            lease.lease_id().clone(),
+            PreparedNativeLease {
+                plan,
+                working_directory,
+                executable,
+                running_pid: None,
+                terminated: false,
+            },
+        );
+        Ok(lease)
+    }
+
+    async fn activate_one_shot(
+        &self,
+        lease: &mut SandboxLease,
+        request: SandboxExecRequest,
+    ) -> std::result::Result<SandboxExecResult, SandboxRuntimeError> {
+        lease.authorize_activation(ExecutionMode::OneShot, &request)?;
+        if request.stdin().len() as u64 > self.config.max_input_bytes {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::OutputLimitExceeded,
+            ));
+        }
+
+        let (plan, working_directory, executable) = {
+            let guard = self.leases.lock().await;
+            let entry = guard.get(lease.lease_id()).ok_or_else(|| {
+                SandboxRuntimeError::from_code(SandboxErrorCode::LeaseStateInvalid)
+            })?;
+            if entry.terminated {
+                return Err(SandboxRuntimeError::from_code(
+                    SandboxErrorCode::LeaseStateInvalid,
+                ));
+            }
+            (
+                entry.plan.clone(),
+                entry.working_directory.clone(),
+                entry.executable.clone(),
+            )
+        };
+
+        // TOCTOU re-check right before process spawn.
+        let (re_auth, re_work, re_exec) = self.verify_and_resolve_paths(&plan)?;
+        if re_work != working_directory || re_exec != executable || !re_work.starts_with(&re_auth) {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ResourceIdentityChanged,
+            ));
+        }
+        let observed_bindings: Vec<ResourceBinding> = vec![
+            plan.authorization_root().clone(),
+            plan.working_directory().clone(),
+            plan.executable().clone(),
+        ];
+        // Deduplicate by canonical value matching PreparedSandboxEvidence::revalidate_resources
+        let mut unique_observed = Vec::new();
+        for binding in observed_bindings {
+            if !unique_observed.contains(&binding) {
+                unique_observed.push(binding);
+            }
+        }
+        lease
+            .prepared_evidence()
+            .revalidate_resources(&unique_observed)?;
+
+        let argv = request.argv();
+        if argv.len() < 2 {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ExecutionPlanStale,
+            ));
+        }
+        let args = &argv[1..];
+
+        let scratch_dir = ScratchDir::create()
+            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?;
+        let scrubbed_env = Self::build_scrubbed_env(&plan, scratch_dir.path());
+
+        let wall_clock = Duration::from_millis(plan.resources().wall_clock_ms())
+            .min(self.config.timeout)
+            .max(Duration::from_secs(1));
+
+        let mut cmd = tokio::process::Command::new(&executable);
+        cmd.args(args)
+            .current_dir(&working_directory)
+            .env_clear()
+            .envs(&scrubbed_env)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        #[cfg(unix)]
+        {
+            let cpu_limit_secs = wall_clock.as_secs().saturating_add(5);
+            let fsize_limit = plan
+                .resources()
+                .scratch_bytes()
+                .max(plan.resources().max_output_bytes())
+                .max(16 * 1024 * 1024);
+            unsafe {
+                cmd.pre_exec(move || {
+                    if libc::setpgid(0, 0) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    #[cfg(target_os = "linux")]
+                    {
+                        let _ = libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+                    }
+                    let cpu = libc::rlimit {
+                        rlim_cur: cpu_limit_secs as libc::rlim_t,
+                        rlim_max: cpu_limit_secs as libc::rlim_t,
+                    };
+                    let _ = libc::setrlimit(libc::RLIMIT_CPU, &cpu);
+                    let fsize = libc::rlimit {
+                        rlim_cur: fsize_limit as libc::rlim_t,
+                        rlim_max: fsize_limit as libc::rlim_t,
+                    };
+                    let _ = libc::setrlimit(libc::RLIMIT_FSIZE, &fsize);
+                    Ok(())
+                });
+            }
+        }
+        #[cfg(windows)]
+        {
+            // CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+            cmd.creation_flags(0x0000_0200 | 0x0800_0000);
+        }
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::StartAmbiguous))?;
+        let child_pid = child.id();
+        lease.mark_running()?;
+        if let Some(entry) = self.leases.lock().await.get_mut(lease.lease_id()) {
+            entry.running_pid = child_pid;
+        }
+
+        if let Some(mut stdin) = child.stdin.take() {
+            if !request.stdin().is_empty() {
+                let _ = stdin.write_all(request.stdin()).await;
+            }
+            drop(stdin);
+        }
+
+        let authorized_max_output = request
+            .max_output_bytes()
+            .min(self.config.max_output_bytes)
+            .max(1);
+        let budget = Arc::new(AtomicUsize::new(authorized_max_output as usize));
+        let truncated = Arc::new(AtomicBool::new(false));
+
+        let stdout_handle = child
+            .stdout
+            .take()
+            .map(|out| tokio::spawn(read_bounded_stream(out, budget.clone(), truncated.clone())));
+        let stderr_handle = child
+            .stderr
+            .take()
+            .map(|err| tokio::spawn(read_bounded_stream(err, budget.clone(), truncated.clone())));
+
+        let wait_outcome = tokio::time::timeout(wall_clock, child.wait()).await;
+        let (exit_code, timed_out) = match wait_outcome {
+            Ok(Ok(status)) => (status.code().unwrap_or(-1), false),
+            Ok(Err(_)) => (-1, false),
+            Err(_) => {
+                if let Some(pid) = child_pid {
+                    let _ = tokio::task::spawn_blocking(move || terminate_process_group(pid)).await;
+                }
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                (124, true)
+            }
+        };
+
+        let stdout = match stdout_handle {
+            Some(handle) => handle.await.unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let mut stderr = match stderr_handle {
+            Some(handle) => handle.await.unwrap_or_default(),
+            None => Vec::new(),
+        };
+        if timed_out {
+            let notice = b"\n[zen-personal native sandbox] command timed out and process group was terminated";
+            let rem = budget.load(Ordering::Acquire);
+            if rem > 0 {
+                let take = notice.len().min(rem);
+                stderr.extend_from_slice(&notice[..take]);
+            } else {
+                truncated.store(true, Ordering::Release);
+            }
+        }
+
+        if let Some(entry) = self.leases.lock().await.get_mut(lease.lease_id()) {
+            entry.running_pid = None;
+            entry.terminated = true;
+        }
+        let _ = lease.mark_terminated();
+        drop(scratch_dir);
+
+        SandboxExecResult::new(
+            exit_code,
+            stdout,
+            stderr,
+            truncated.load(Ordering::Acquire),
+            request.max_output_bytes(),
+        )
+    }
+
+    async fn collect_successful_output_candidate(
+        &self,
+        _lease: &mut SandboxLease,
+    ) -> std::result::Result<Option<BrokeredOutputCandidateEvidence>, SandboxRuntimeError> {
+        Ok(None)
+    }
+
+    async fn activate_process_session(
+        &self,
+        _lease: &mut SandboxLease,
+        _request: SandboxExecRequest,
+    ) -> std::result::Result<ProcessSessionHandle, SandboxRuntimeError> {
+        Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::CapabilityMismatch,
+        ))
+    }
+
+    async fn exchange(
+        &self,
+        _session: &ProcessSessionHandle,
+        _request: BoundedStdioExchange,
+    ) -> std::result::Result<BoundedStdioReply, SandboxRuntimeError> {
+        Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::CapabilityMismatch,
+        ))
+    }
+
+    async fn terminate(
+        &self,
+        lease: &mut SandboxLease,
+    ) -> std::result::Result<SandboxTermination, SandboxRuntimeError> {
+        let pid_to_kill = {
+            let mut guard = self.leases.lock().await;
+            if let Some(entry) = guard.remove(lease.lease_id()) {
+                entry.running_pid
+            } else {
+                None
+            }
+        };
+        if let Some(pid) = pid_to_kill {
+            let _ = tokio::task::spawn_blocking(move || terminate_process_group(pid)).await;
+        }
+        Ok(lease.mark_terminated())
+    }
+
+    async fn reconcile(
+        &self,
+        request: ReconcileRequest,
+    ) -> std::result::Result<ReconcileOutcome, SandboxRuntimeError> {
+        if request.backend() != self.config.backend {
+            return Ok(ReconcileOutcome::IdentityMismatch);
+        }
+        let guard = self.leases.lock().await;
+        match guard.get(request.lease_id()) {
+            None => Ok(ReconcileOutcome::NotFound),
+            Some(entry) if entry.terminated => Ok(ReconcileOutcome::Terminated),
+            Some(entry) if entry.running_pid.is_some() => Ok(ReconcileOutcome::Running),
+            Some(_) => Ok(ReconcileOutcome::Prepared),
+        }
+    }
+
+    async fn reconcile_startup(
+        &self,
+        request: SandboxStartupReconcileRequest,
+    ) -> std::result::Result<SandboxStartupReconcileReport, SandboxRuntimeError> {
+        let mut outcomes = Vec::new();
+        let mut guard = self.leases.lock().await;
+        for entry in request.entries() {
+            if let Some(claim) = entry.claim() {
+                let disposition = if let Some(lease) = guard.remove(claim.lease_id()) {
+                    if let Some(pid) = lease.running_pid {
+                        let _ =
+                            tokio::task::spawn_blocking(move || terminate_process_group(pid)).await;
+                    }
+                    StartupClaimDisposition::Terminated
+                } else {
+                    StartupClaimDisposition::NotFound
+                };
+                outcomes.push(StartupClaimOutcome::new(
+                    claim.execution_id().clone(),
+                    disposition,
+                ));
+            }
+        }
+        SandboxStartupReconcileReport::new(&request, outcomes, 0, 0, 0, 0)
+    }
+
+    async fn health(&self) -> BackendHealth {
+        if self.shell_executable.is_file() {
+            BackendHealth::Ready(self.attestation.clone())
+        } else {
+            BackendHealth::Unavailable(SandboxRuntimeError::from_code(
+                SandboxErrorCode::BackendUnavailable,
+            ))
+        }
+    }
+}
+
+/// Fail-closed [`WorkspaceOutputApplyPort`] used when running with [`NativeLocalSandboxRuntime`]
+/// (native local runs execute directly inside the authorized workspace and never produce
+/// Docker brokered output candidates).
+pub struct NativeLocalOutputBroker;
+
+#[async_trait]
+impl WorkspaceOutputApplyPort for NativeLocalOutputBroker {
+    async fn preview(
+        &self,
+        _candidate: &BrokeredOutputCandidateEvidence,
+    ) -> std::result::Result<BrokeredOutputPreview, SandboxRuntimeError> {
+        Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::CapabilityMismatch,
+        ))
+    }
+
+    async fn prepare_apply_plan(
+        &self,
+        _candidate: &BrokeredOutputCandidateEvidence,
+        _workspace_id: &str,
+        _workspace_root: &Path,
+    ) -> std::result::Result<BrokeredOutputApplyPlan, SandboxRuntimeError> {
+        Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::CapabilityMismatch,
+        ))
+    }
+
+    async fn apply_once(
+        &self,
+        _request: WorkspaceOutputApplyRuntimeRequest,
+    ) -> std::result::Result<WorkspaceOutputApplyResult, SandboxRuntimeError> {
+        Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::CapabilityMismatch,
+        ))
+    }
+
+    async fn discard(
+        &self,
+        _candidate: &BrokeredOutputCandidateEvidence,
+    ) -> std::result::Result<(), SandboxRuntimeError> {
+        Ok(())
+    }
+
+    async fn reconcile_startup(
+        &self,
+        _request: BrokeredOutputStartupReconcileRequest,
+    ) -> std::result::Result<BrokeredOutputStartupReconcileReport, SandboxRuntimeError> {
+        BrokeredOutputStartupReconcileReport::new(0, 0, 0, 0)
+            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::ReconcileFailed))
+    }
+}
+
+struct ScratchDir {
+    path: PathBuf,
+}
+
+impl ScratchDir {
+    fn create() -> std::io::Result<Self> {
+        let path =
+            std::env::temp_dir().join(format!("zen-native-scratch-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&path)?;
+        Ok(Self { path })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}

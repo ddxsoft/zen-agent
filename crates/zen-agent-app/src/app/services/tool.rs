@@ -67,6 +67,8 @@ pub(crate) struct ToolServiceDeps {
     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
     pub scoped_approval_handoff: Option<Arc<ScopedApprovalHandoff>>,
     pub constrained_process_descriptor: Option<Arc<ConstrainedProcessDescriptor>>,
+    pub tool_hooks: Arc<crate::app::tool_hooks::ToolHookChain>,
+    pub plan_mode: Arc<crate::app::tool_hooks::PlanModeRegistry>,
 }
 
 #[derive(Clone)]

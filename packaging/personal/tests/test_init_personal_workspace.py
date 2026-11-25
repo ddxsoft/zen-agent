@@ -22,6 +22,11 @@ class PersonalWorkspaceInitTests(unittest.TestCase):
             self.assertEqual(service["auth"]["mode"], "local_dev_single_user")
             self.assertEqual(service["bind_address"], "127.0.0.1:50051")
             self.assertEqual(service["chat_model"]["provider"], "stub")
+            self.assertTrue(service["sandbox"]["enabled"])
+            self.assertIsNone(service["sandbox"]["docker"])
+            self.assertTrue(service["sandbox"]["linux_native"]["enabled"])
+            self.assertTrue(service["sandbox"]["windows_native"]["enabled"])
+            self.assertTrue(service["approval"]["enabled"])
 
             client = json.loads((profile_dir / "client.json").read_text(encoding="utf-8"))
             self.assertEqual(client["service_endpoint"], "http://127.0.0.1:50051")

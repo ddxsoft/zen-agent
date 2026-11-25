@@ -126,6 +126,8 @@ pub enum ChatSlashCommand {
         choice: zen_agent_client::ExplicitSkillFeedbackChoice,
     },
     Cancel,
+    Model(Option<String>),
+    Profile(Option<String>),
     Skill(String),
     Unknown(String),
 }
@@ -266,6 +268,8 @@ pub fn parse_chat_slash_command(line: &str) -> Option<ChatSlashCommand> {
         "/approve" => ChatSlashCommand::Approve(rest.map(ToOwned::to_owned)),
         "/deny" => ChatSlashCommand::Deny(rest.map(ToOwned::to_owned)),
         "/cancel" if rest.is_none() => ChatSlashCommand::Cancel,
+        "/model" => ChatSlashCommand::Model(rest.map(ToOwned::to_owned)),
+        "/profile" => ChatSlashCommand::Profile(rest.map(ToOwned::to_owned)),
         "/skills" if rest.is_none() => ChatSlashCommand::Skills,
         "/skills" => ChatSlashCommand::Unknown(trimmed.to_owned()),
         "/skill" => parse_skill_discovery_command(trimmed, rest),
@@ -1174,6 +1178,41 @@ where
                 "nothing to cancel\n"
             };
             stderr.write_all(message.as_bytes()).await?;
+            stderr.flush().await?;
+            Ok(false)
+        }
+        ChatSlashCommand::Model(target_model) => {
+            let result = match target_model {
+                Some(model) => crate::run_switch_model_command(state.endpoint.clone(), model).await,
+                None => crate::run_models_command(state.endpoint.clone()).await,
+            };
+            let output = match result {
+                Ok(rendered) => format!("{rendered}\n"),
+                Err(err) => format!(
+                    "model command failed: {}\n",
+                    zen_agent_client::redact_sensitive(&err.to_string())
+                ),
+            };
+            stderr.write_all(output.as_bytes()).await?;
+            stderr.flush().await?;
+            Ok(false)
+        }
+        ChatSlashCommand::Profile(target_profile) => {
+            let result = match target_profile {
+                Some(profile_id) => {
+                    crate::run_switch_provider_profile_command(state.endpoint.clone(), profile_id)
+                        .await
+                }
+                None => crate::run_provider_profiles_command(state.endpoint.clone()).await,
+            };
+            let output = match result {
+                Ok(rendered) => format!("{rendered}\n"),
+                Err(err) => format!(
+                    "profile command failed: {}\n",
+                    zen_agent_client::redact_sensitive(&err.to_string())
+                ),
+            };
+            stderr.write_all(output.as_bytes()).await?;
             stderr.flush().await?;
             Ok(false)
         }

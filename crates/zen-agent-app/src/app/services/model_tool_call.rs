@@ -47,6 +47,63 @@ where
         .await
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolCallBatch {
+    ParallelReadOnly(Vec<ModelToolCall>),
+    Sequential(ModelToolCall),
+}
+
+/// Partitions a model tool-call turn into contiguous read-only parallel batches
+/// (size >= 2) and sequential single calls, preserving exact original order.
+pub fn partition_tool_call_batches(tool_calls: Vec<ModelToolCall>) -> Vec<ToolCallBatch> {
+    let mut batches = Vec::new();
+    let mut pending_readonly = Vec::new();
+    let flush_readonly = |pending: &mut Vec<ModelToolCall>, out: &mut Vec<ToolCallBatch>| {
+        if pending.len() >= 2 {
+            out.push(ToolCallBatch::ParallelReadOnly(std::mem::take(pending)));
+        } else if let Some(single) = pending.pop() {
+            out.push(ToolCallBatch::Sequential(single));
+        }
+    };
+    for tc in tool_calls {
+        if is_parallel_read_only_tool(&tc.tool_name) {
+            pending_readonly.push(tc);
+        } else {
+            flush_readonly(&mut pending_readonly, &mut batches);
+            batches.push(ToolCallBatch::Sequential(tc));
+        }
+    }
+    flush_readonly(&mut pending_readonly, &mut batches);
+    batches
+}
+
+tokio::task_local! {
+    pub(crate) static PREFETCHED_READONLY_TOOL_RESULT: std::cell::RefCell<
+        Option<(String, String, std::result::Result<zen_agent_ports::ToolExecutionResult, String>)>
+    >;
+}
+
+pub(crate) fn take_prefetched_readonly_result(
+    tool_name: &str,
+    input_json: &str,
+) -> Option<anyhow::Result<zen_agent_ports::ToolExecutionResult>> {
+    PREFETCHED_READONLY_TOOL_RESULT
+        .try_with(|cell| {
+            let mut slot = cell.borrow_mut();
+            let matches = slot
+                .as_ref()
+                .is_some_and(|(name, input, _)| name == tool_name && input == input_json);
+            if matches {
+                slot.take()
+                    .map(|(_, _, res)| res.map_err(|msg| anyhow!(msg)))
+            } else {
+                None
+            }
+        })
+        .ok()
+        .flatten()
+}
+
 use crate::{
     app::core_types::{
         PromptExecutionMode, RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome,
@@ -119,6 +176,18 @@ pub(crate) trait ModelToolCallRuntimePort: Sync {
         visible_tool_names: Option<Vec<String>>,
         provider_callable_tool_names: Option<Vec<String>>,
     ) -> Result<RegisteredToolCallAppOutcome>;
+
+    async fn prefetch_readonly_tool_calls(
+        &self,
+        _session: &SessionRecord,
+        _executing_task: &TaskRecord,
+        _tool_calls: &[ModelToolCall],
+    ) -> std::collections::HashMap<
+        String,
+        std::result::Result<zen_agent_ports::ToolExecutionResult, String>,
+    > {
+        std::collections::HashMap::new()
+    }
 }
 
 pub(crate) struct ModelToolCallOutcomeService;
@@ -197,9 +266,27 @@ impl ModelToolCallOutcomeService {
             unknown_or_invisible_reject_count,
         } = input;
         messages.push(ModelMessage::assistant_tool_calls(tool_calls.clone()));
-        for tool_call in tool_calls {
-            match runtime
-                .execute_model_requested_tool_call(
+        for batch in partition_tool_call_batches(tool_calls) {
+            let (batch_calls, mut prefetched) = match batch {
+                ToolCallBatch::ParallelReadOnly(calls) => {
+                    let results = runtime
+                        .prefetch_readonly_tool_calls(&session, &executing_task, &calls)
+                        .await;
+                    (calls, results)
+                }
+                ToolCallBatch::Sequential(single) => {
+                    (vec![single], std::collections::HashMap::new())
+                }
+            };
+            for tool_call in batch_calls {
+                let prefetched_entry = prefetched.remove(&tool_call.tool_call_id).map(|res| {
+                    (
+                        tool_call.tool_name.clone(),
+                        tool_call.arguments_json.clone(),
+                        res,
+                    )
+                });
+                let call_fut = runtime.execute_model_requested_tool_call(
                     session.clone(),
                     executing_task.clone(),
                     task_events,
@@ -208,49 +295,57 @@ impl ModelToolCallOutcomeService {
                     approval_source,
                     visible_tool_names.clone(),
                     provider_callable_tool_names.clone(),
-                )
-                .await?
-            {
-                RegisteredToolCallAppOutcome::Executed(outcome) => {
-                    if outcome.is_unknown_or_invisible_reject {
-                        *unknown_or_invisible_reject_count += 1;
-                        if *unknown_or_invisible_reject_count
-                            > UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET
-                        {
-                            const REASON: &str =
-                                "unknown_or_invisible_tool: not a visible tool (retry budget exceeded)";
-                            if !turn_context.try_claim_terminal(
-                                crate::session::cancellation::TurnTerminalOutcome::Failed,
-                            ) {
-                                return Err(anyhow!("turn.terminal_lost"));
-                            }
-                            runtime
-                                .fail_model_tool_calls_task(
-                                    &turn_context,
-                                    executing_task,
-                                    REASON,
-                                    task_events,
-                                )
-                                .await
-                                .inspect_err(|_| turn_context.quarantine())?;
-                            return Err(anyhow!(REASON));
-                        }
+                );
+                let outcome = match prefetched_entry {
+                    Some(entry) => {
+                        PREFETCHED_READONLY_TOOL_RESULT
+                            .scope(std::cell::RefCell::new(Some(entry)), call_fut)
+                            .await?
                     }
-                    ModelToolCallOutcomeOrchestrator::apply_executed_model_tool_call_outcome(
-                        &mut executing_task,
-                        messages,
-                        next_sequence_no,
-                        outcome,
-                    );
-                }
-                RegisteredToolCallAppOutcome::WaitingApproval(approval) => {
-                    let turn_id = executing_task.turn_id.clone();
-                    return Ok(ModelToolCallOutcomeOrchestrator::complete_waiting_approval(
-                        &session,
-                        *next_sequence_no,
-                        approval,
-                        turn_id,
-                    ));
+                    None => call_fut.await?,
+                };
+                match outcome {
+                    RegisteredToolCallAppOutcome::Executed(outcome) => {
+                        if outcome.is_unknown_or_invisible_reject {
+                            *unknown_or_invisible_reject_count += 1;
+                            if *unknown_or_invisible_reject_count
+                                > UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET
+                            {
+                                const REASON: &str =
+                                    "unknown_or_invisible_tool: not a visible tool (retry budget exceeded)";
+                                if !turn_context.try_claim_terminal(
+                                    crate::session::cancellation::TurnTerminalOutcome::Failed,
+                                ) {
+                                    return Err(anyhow!("turn.terminal_lost"));
+                                }
+                                runtime
+                                    .fail_model_tool_calls_task(
+                                        &turn_context,
+                                        executing_task,
+                                        REASON,
+                                        task_events,
+                                    )
+                                    .await
+                                    .inspect_err(|_| turn_context.quarantine())?;
+                                return Err(anyhow!(REASON));
+                            }
+                        }
+                        ModelToolCallOutcomeOrchestrator::apply_executed_model_tool_call_outcome(
+                            &mut executing_task,
+                            messages,
+                            next_sequence_no,
+                            outcome,
+                        );
+                    }
+                    RegisteredToolCallAppOutcome::WaitingApproval(approval) => {
+                        let turn_id = executing_task.turn_id.clone();
+                        return Ok(ModelToolCallOutcomeOrchestrator::complete_waiting_approval(
+                            &session,
+                            *next_sequence_no,
+                            approval,
+                            turn_id,
+                        ));
+                    }
                 }
             }
         }

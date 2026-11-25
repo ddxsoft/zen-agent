@@ -54,6 +54,117 @@ use super::admission_gate::{
 };
 
 impl ToolService {
+    /// Speculatively executes a pure read-only native tool call so batches of
+    /// 2+ read-only calls run I/O concurrently while journal commits remain sequential.
+    pub(crate) async fn prefetch_readonly_tool_call(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        task: &zen_agent_domain::TaskRecord,
+        tool_call: &zen_agent_domain::ModelToolCall,
+    ) -> Option<std::result::Result<ToolExecutionResult, String>> {
+        if self.session_workspace.is_some()
+            || !crate::app::services::model_tool_call::is_parallel_read_only_tool(
+                &tool_call.tool_name,
+            )
+            || matches!(
+                tool_call.tool_name.as_str(),
+                "native.web.search"
+                    | "native.web.fetch"
+                    | "native.web.extract"
+                    | "knowledge.search"
+                    | "knowledge.fetch"
+                    | "native.knowledge.search"
+                    | "native.knowledge.fetch"
+                    | "native.history.search"
+                    | "native.history.read"
+            )
+        {
+            return None;
+        }
+        if self.is_mobile_session(session).await.unwrap_or(true) {
+            return None;
+        }
+        let tool_spec = self
+            .resolve_registered_tool(session, &tool_call.tool_name, None)
+            .await
+            .ok()??;
+        let plan_mode_active = self
+            .deps
+            .plan_mode
+            .is_plan_mode(&session.session_id.0.to_string());
+        match self
+            .deps
+            .tool_hooks
+            .run_pre_tool_use(crate::app::tool_hooks::PreToolUseHookInput {
+                session_id: session.session_id.0.to_string(),
+                task_id: task.task_id.0.to_string(),
+                tool_name: tool_call.tool_name.clone(),
+                input_json: tool_call.arguments_json.clone(),
+                permission_level: tool_spec.permission_level.clone(),
+                plan_mode: plan_mode_active,
+            })
+            .await
+        {
+            Ok(crate::app::tool_hooks::PreToolUseOutcome::Proceed {
+                input_json,
+                rewritten_by,
+            }) if rewritten_by.is_empty() && input_json == tool_call.arguments_json => {}
+            _ => return None,
+        }
+        let mut policy_request = zen_agent_domain::ToolPolicyRequest::for_tool(
+            session.workspace_id.clone(),
+            session.session_id.0.to_string(),
+            task.task_id.0.to_string(),
+            tool_call.tool_name.clone(),
+            1,
+        );
+        policy_request = policy_request.with_registered_tool(&tool_spec);
+        let policy_decision = self
+            .deps
+            .policy
+            .evaluate_tool_request(policy_request)
+            .await
+            .ok()?;
+        if !matches!(
+            policy_decision.outcome,
+            zen_agent_domain::PolicyDecisionOutcome::Allow
+        ) {
+            return None;
+        }
+        let sandbox_profile = self
+            .deps
+            .sandbox_profiles
+            .get_sandbox_profile(&policy_decision.sandbox_profile_name)
+            .await
+            .ok()?;
+        validate_session_tool_binding(&session.authorization_root, &session.working_directory)
+            .ok()?;
+        let request = ToolExecutionRequest {
+            tool_name: tool_call.tool_name.clone(),
+            input_json: tool_call.arguments_json.clone(),
+            context: ToolExecutionContext {
+                workspace_id: session.workspace_id.clone(),
+                session_id: session.session_id.0.to_string(),
+                task_id: task.task_id.0.to_string(),
+                authorization_root: session.authorization_root.clone(),
+                working_directory: session.working_directory.clone(),
+                sandbox_profile,
+            },
+            backend: Some(tool_spec.backend),
+        };
+        let mcp_scope = zen_agent_ports::McpSessionScope::new(
+            session.owner_id.0.clone(),
+            session.session_id.0.to_string(),
+        );
+        let res = zen_agent_ports::with_mcp_session_scope(
+            mcp_scope,
+            self.deps.executor.execute_tool(request),
+        )
+        .await
+        .map_err(|err| err.to_string());
+        Some(res)
+    }
+
     pub(super) async fn authorize_execution_context(
         &self,
         session: &zen_agent_domain::SessionRecord,
@@ -560,6 +671,13 @@ impl ToolService {
                         .await,
                     Vec::new(),
                 )
+            } else if let Some(prefetched) =
+                crate::app::services::model_tool_call::take_prefetched_readonly_result(
+                    &request.tool_name,
+                    &request.input_json,
+                )
+            {
+                (prefetched, Vec::new())
             } else {
                 let safety = self.deps.executor.cancellation_safety(&request);
                 let mcp_scope = zen_agent_ports::McpSessionScope::new(
@@ -652,6 +770,51 @@ impl ToolService {
         if let Some(base) = &mcp_mutation_audit_base {
             execution.output_json =
                 project_mcp_mutation_success_output(&execution.output_json, base.clone())?;
+        }
+
+        // Run blocking/rewriting PostToolUse hooks before finalizing tool output.
+        match self
+            .deps
+            .tool_hooks
+            .run_post_tool_use(crate::app::tool_hooks::PostToolUseHookInput {
+                session_id: session.session_id.0.to_string(),
+                task_id: waiting_task.task_id.0.to_string(),
+                tool_name: tool_call.tool_name.clone(),
+                input_json: tool_call.input_json.clone(),
+                output_json: execution.output_json.clone(),
+                succeeded: tool_execution_failure_message(&tool_call.tool_name, &execution)
+                    .is_none(),
+            })
+            .await?
+        {
+            crate::app::tool_hooks::PostToolUseOutcome::Proceed { output_json, .. } => {
+                execution.output_json = output_json;
+            }
+            crate::app::tool_hooks::PostToolUseOutcome::Blocked {
+                reason_code,
+                message,
+                ..
+            } => {
+                let failure_output =
+                    tool_failed_output_json_with_evidence(message.clone(), &execution.output_json);
+                self.complete_failed_tool_call(
+                    &session.session_id,
+                    &waiting_task,
+                    tool_call,
+                    failure_output,
+                    &mut next_sequence_no,
+                )
+                .await?;
+                pending_task_transitions.push(self.mark_tool_failed(
+                    &session.session_id,
+                    waiting_task,
+                    reason_code.clone(),
+                    &mut next_sequence_no,
+                ));
+                return Ok(RegisteredToolExecutionResult::Failed(
+                    self.tool_failure_outcome(reason_code, pending_task_transitions),
+                ));
+            }
         }
 
         if let Some(mut error_message) =

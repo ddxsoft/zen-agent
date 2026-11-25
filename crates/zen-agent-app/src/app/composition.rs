@@ -198,6 +198,8 @@ pub(crate) struct RuntimeOptions {
         Arc<tokio::sync::Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>>,
     pub executable_source_lifecycle_store: Option<Arc<dyn ExecutableSourceLifecycleStorePort>>,
     pub external_source_trust_policy_store: Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>,
+    pub tool_hooks: Option<Arc<crate::app::tool_hooks::ToolHookChain>>,
+    pub plan_mode: Arc<crate::app::tool_hooks::PlanModeRegistry>,
     pub hook_registry: Option<Arc<dyn HookRegistryPort>>,
     pub hook_lifecycle_observer: Option<Arc<dyn HookLifecycleObserverPort>>,
     pub remote_registry_catalog: Option<Arc<dyn RemoteRegistryCatalogPort>>,

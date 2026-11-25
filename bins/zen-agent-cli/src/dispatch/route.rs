@@ -14,6 +14,14 @@ impl DispatchRoute {
 
 pub fn route_command(command: &CanonicalCommand) -> Option<DispatchRoute> {
     match command {
+        CanonicalCommand::Daemon(command) => Some(DispatchRoute::new(
+            "daemon",
+            match command {
+                crate::args::DaemonCommand::Status => "status",
+                crate::args::DaemonCommand::Start => "start",
+                crate::args::DaemonCommand::Stop => "stop",
+            },
+        )),
         CanonicalCommand::Auth(command) => Some(super::auth::route(command)),
         CanonicalCommand::Team(_) => Some(DispatchRoute::new("team", "audit-export")),
         CanonicalCommand::Chat(_) => Some(super::chat::route_chat()),

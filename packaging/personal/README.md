@@ -25,4 +25,21 @@ zen-personal serve --profile-dir ./.zen-agent
 python3 packaging/personal/init-personal-workspace.py --root-dir .
 ```
 
-启动守护进程后，在新终端运行 `zen` 即可进入交互会话。
+## 一条命令开箱即用（自动拉起本地守护进程）
+
+将 `zen` 与 `zen-personal` 置于同一目录（或加入 `PATH`）后，直接运行 `zen` 或 `zen ask "你好"`：
+
+- 若未显式指定远端 `--endpoint`，`zen` 会自动探测本地回环端口，按需初始化 `.zen-agent/`（含无 Docker 本地原生受控沙箱与监督审批默认配置）并带并发锁拉起 `zen-personal serve`。
+- 可通过 `zen daemon status` / `zen daemon start` / `zen daemon stop` 管理本地守护进程生命周期；设置 `ZEN_AGENT_NO_AUTO_LAUNCH=1` 可关闭自动拉起。
+- 在交互式 `zen chat --plain` 中可使用 `/model [name]` 与 `/profile [id]` 快捷切换模型与 Provider Profile。
+
+## 跨平台发行包打包
+
+使用纯标准库 Python 脚本打包 Linux / macOS（`.tar.gz`）或 Windows（`.zip`）发行归档（含 `manifest.json` 与 `SHA256SUMS.txt`）：
+
+```bash
+python3 packaging/personal/build-release-bundle.py \
+  --bin-dir target/release \
+  --out-dir dist \
+  --version 0.25.0
+```

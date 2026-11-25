@@ -6,7 +6,7 @@
 //!   `auth.mode = local_dev_single_user`, rejects team/Feishu server configs).
 
 use crate::{
-    initialize_workspace_local_profile, load_service_profile_config, AuthMode, LocalProfileLayout,
+    initialize_personal_local_profile, load_service_profile_config, AuthMode, LocalProfileLayout,
     ServiceProfileConfig,
 };
 use anyhow::{bail, ensure, Result};
@@ -54,9 +54,10 @@ pub mod personal_profile {
     /// Canonical workspace-local profile directory name for single-user runs.
     pub const DEFAULT_PERSONAL_PROFILE_DIR_NAME: &str = ".zen-agent";
 
-    /// Initializes a workspace-local `.zen-agent/` profile layout for `zen-personal`.
+    /// Initializes a workspace-local `.zen-agent/` profile layout for `zen-personal`
+    /// with Docker-free native local sandbox and supervised approvals preconfigured.
     pub fn initialize_personal_profile(root_dir: &Path) -> Result<LocalProfileLayout> {
-        initialize_workspace_local_profile(root_dir)
+        initialize_personal_local_profile(root_dir)
     }
 
     /// Loads an optional `service.json` from a personal profile directory with fail-closed

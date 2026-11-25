@@ -314,6 +314,8 @@ pub struct RuntimeDependencyConfig {
     session_skills: Option<SessionSkillRuntimePorts>,
     sqlite_runtime_state_store: Option<SqliteRuntimeStateStore>,
     sandbox_runtime_bootstrap: Option<SandboxRuntimeBootstrapConfig>,
+    tool_hooks: Option<crate::app::tool_hooks::ToolHookChain>,
+    plan_mode_default: bool,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -574,6 +576,27 @@ impl RuntimeBuilder {
 
     pub fn with_credential_pool(mut self, credential_pool: Arc<dyn CredentialPoolPort>) -> Self {
         self.config.credential_pool = Some(credential_pool);
+        self
+    }
+
+    /// Registers a blocking/rewriting PreToolUse / PostToolUse hook interceptor.
+    pub fn with_tool_interceptor(
+        mut self,
+        interceptor: Arc<dyn crate::app::tool_hooks::ToolUseInterceptor>,
+    ) -> Self {
+        let mut chain = self
+            .config
+            .tool_hooks
+            .take()
+            .unwrap_or_else(crate::app::tool_hooks::ToolHookChain::new);
+        chain.push(interceptor);
+        self.config.tool_hooks = Some(chain);
+        self
+    }
+
+    /// Sets whether sessions start in read-only Plan Mode by default.
+    pub fn with_plan_mode_default(mut self, enabled: bool) -> Self {
+        self.config.plan_mode_default = enabled;
         self
     }
 
@@ -931,15 +954,33 @@ impl RuntimeBuilder {
         if !config.approval.require_execution_audit {
             anyhow::bail!("M5 sandbox bootstrap requires execution audit");
         }
+        let native_local_config = if self.config.team_enforced {
+            None
+        } else {
+            resolve_native_local_sandbox_config(&config.sandbox)
+        };
         let docker_config = config
             .sandbox
             .docker
             .clone()
-            .filter(|docker| docker.enabled)
-            .ok_or_else(|| anyhow::anyhow!("M5 sandbox bootstrap requires enabled Docker"))?;
-        let readiness_provider = Arc::new(SandboxReadinessProvider::new(
-            configured_docker_readiness(&docker_config.image),
-        ));
+            .filter(|docker| docker.enabled);
+        let prefer_native_local = !self.config.team_enforced
+            && native_local_config.is_some()
+            && (docker_config.is_none()
+                || config.sandbox.routing.local_interactive
+                    == zen_agent_core::SandboxRouteProfile::NativePreferred);
+
+        let readiness_provider = if let Some(ref docker) = docker_config {
+            Arc::new(SandboxReadinessProvider::new(configured_docker_readiness(
+                &docker.image,
+            )))
+        } else if let Some(ref native) = native_local_config {
+            Arc::new(SandboxReadinessProvider::new(
+                configured_native_local_readiness(native.backend),
+            ))
+        } else {
+            anyhow::bail!("M5 sandbox bootstrap requires enabled Docker");
+        };
         runtime_options.sandbox_readiness_provider = readiness_provider.clone();
         let ttl_policy = zen_agent_domain::ApprovalTtlPolicy::new(
             config.approval.request_ttl_seconds,
@@ -968,7 +1009,7 @@ impl RuntimeBuilder {
                 return Ok(runtime_options);
             }
         };
-        // Approval truth remains available even when Docker bootstrap later
+        // Approval truth remains available even when backend bootstrap later
         // fails. The process bridge is an executor; it is not the authority.
         runtime_options.scoped_approval_handoff = Some(Arc::new(ScopedApprovalHandoff::new(
             authority.clone(),
@@ -977,6 +1018,30 @@ impl RuntimeBuilder {
         runtime_options.policy_tool_approval_handoff = Some(Arc::new(
             PolicyToolApprovalHandoff::new(authority.clone(), ttl_policy),
         ));
+
+        if prefer_native_local {
+            let native_cfg = native_local_config.expect("checked above");
+            return bootstrap_native_local_sandbox(
+                runtime_options,
+                authority,
+                readiness_provider,
+                native_cfg,
+            )
+            .await;
+        }
+
+        let Some(docker_config) = docker_config else {
+            if let Some(native_cfg) = native_local_config {
+                return bootstrap_native_local_sandbox(
+                    runtime_options,
+                    authority,
+                    readiness_provider,
+                    native_cfg,
+                )
+                .await;
+            }
+            anyhow::bail!("M5 sandbox bootstrap requires enabled Docker");
+        };
         let pending_intents = match authority.list_recovery_candidates(1).await {
             Ok(candidates) => !candidates.is_empty(),
             Err(error) => {
@@ -1195,6 +1260,10 @@ impl RuntimeBuilder {
             mcp_oauth_authorization_workflow: self.config.mcp_oauth_authorization_workflow,
             executable_source_lifecycle_store: self.config.executable_source_lifecycle_store,
             external_source_trust_policy_store: self.config.external_source_trust_policy_store,
+            tool_hooks: self.config.tool_hooks.map(Arc::new),
+            plan_mode: Arc::new(crate::app::tool_hooks::PlanModeRegistry::new(
+                self.config.plan_mode_default,
+            )),
             hook_registry: self.config.hook_registry,
             hook_lifecycle_observer: self.config.hook_lifecycle_observer,
             remote_registry_catalog: self.config.remote_registry_catalog,
@@ -1279,6 +1348,143 @@ impl RuntimeBuilder {
         }
         Ok(())
     }
+}
+
+fn resolve_native_local_sandbox_config(
+    sandbox: &zen_agent_core::SandboxProfileConfig,
+) -> Option<zen_agent_adapters::NativeLocalSandboxConfig> {
+    #[cfg(windows)]
+    {
+        sandbox
+            .windows_native
+            .as_ref()
+            .filter(|profile| profile.enabled)
+            .map(zen_agent_adapters::NativeLocalSandboxConfig::from_windows_profile)
+    }
+    #[cfg(not(windows))]
+    {
+        sandbox
+            .linux_native
+            .as_ref()
+            .filter(|profile| profile.enabled)
+            .map(zen_agent_adapters::NativeLocalSandboxConfig::from_linux_profile)
+    }
+}
+
+fn configured_native_local_readiness(
+    backend: zen_agent_domain::BackendKind,
+) -> SandboxReadinessInput {
+    SandboxReadinessInput {
+        configured: true,
+        backend: backend.as_str().to_owned(),
+        backend_state: "unknown".to_owned(),
+        backend_reason: None,
+        capability_state: "unknown".to_owned(),
+        attestation: None,
+        authority_store_state: "unknown".to_owned(),
+        authority_schema: String::new(),
+        runtime_epoch: None,
+        audit_breaker_state: "unknown".to_owned(),
+        unresolved_incidents: None,
+        image_state: "not_applicable".to_owned(),
+        image_digest: None,
+        docker_cli_state: "not_required".to_owned(),
+        docker_daemon_state: "not_required".to_owned(),
+        output_broker_state: "not_applicable".to_owned(),
+        startup_recovery_state: "unknown".to_owned(),
+        startup_more_work: None,
+        blocking_reasons: Vec::new(),
+    }
+}
+
+async fn bootstrap_native_local_sandbox(
+    mut runtime_options: RuntimeOptions,
+    authority: Arc<dyn ApprovalAuthorityStorePort>,
+    readiness_provider: Arc<SandboxReadinessProvider>,
+    native_cfg: zen_agent_adapters::NativeLocalSandboxConfig,
+) -> anyhow::Result<RuntimeOptions> {
+    let generation = BackendGeneration::new(1)?;
+    let runtime = match zen_agent_adapters::NativeLocalSandboxRuntime::new(native_cfg, generation) {
+        Ok(runtime) => Arc::new(runtime),
+        Err(error) => {
+            let mut readiness = readiness_provider.snapshot();
+            readiness.backend_state = "unavailable".to_owned();
+            readiness.backend_reason = Some(error.code().as_str().to_owned());
+            readiness
+                .blocking_reasons
+                .push(error.code().as_str().to_owned());
+            readiness_provider.replace(readiness);
+            tracing::warn!(
+                reason_code = error.code().as_str(),
+                "native local sandbox unavailable"
+            );
+            return Ok(runtime_options);
+        }
+    };
+    let output_broker: Arc<dyn zen_agent_ports::WorkspaceOutputApplyPort> =
+        Arc::new(zen_agent_adapters::NativeLocalOutputBroker);
+    let bridge = match install_recovered_bridge(authority.clone(), runtime, output_broker).await {
+        Ok(bridge) => bridge,
+        Err(error) => {
+            let mut readiness = readiness_provider.snapshot();
+            readiness.backend_state = "unavailable".to_owned();
+            readiness.backend_reason = Some("sandbox.startup_recovery_failed".to_owned());
+            readiness.startup_recovery_state = "incomplete".to_owned();
+            readiness.startup_more_work = Some(true);
+            readiness
+                .blocking_reasons
+                .push("readiness.sandbox.startup_recovery_incomplete".to_owned());
+            readiness_provider.replace(readiness);
+            tracing::warn!(
+                reason_code = %format_args!("{error:#}"),
+                "native local sandbox startup recovery blocked admission"
+            );
+            return Ok(runtime_options);
+        }
+    };
+    let admission = match authority.load_effect_admission().await {
+        Ok(admission) => admission,
+        Err(error) => {
+            publish_sandbox_failure(
+                &readiness_provider,
+                "authority_store_state",
+                "readiness.sandbox.authority_unavailable",
+            );
+            tracing::warn!(reason_code = %error, "sandbox admission snapshot unavailable");
+            return Ok(runtime_options);
+        }
+    };
+    let mut readiness = readiness_provider.snapshot();
+    readiness.authority_store_state = "ready".to_owned();
+    readiness.authority_schema = "v0.20.0-m6".to_owned();
+    readiness.runtime_epoch = Some(admission.epoch);
+    readiness.audit_breaker_state = match admission.health {
+        AuditBreakerHealth::Unknown => "unknown",
+        AuditBreakerHealth::Open => "open",
+        AuditBreakerHealth::Closed => "closed",
+    }
+    .to_owned();
+    readiness.unresolved_incidents = Some(admission.unresolved_incidents);
+    readiness.startup_recovery_state = "complete".to_owned();
+    readiness.startup_more_work = Some(false);
+    match bridge.backend_health().await {
+        BackendHealth::Ready(attestation) => {
+            readiness.backend = attestation.backend().as_str().to_owned();
+            readiness.backend_state = "ready".to_owned();
+            readiness.capability_state = "resolved".to_owned();
+            readiness.attestation = Some(attestation.attestation_digest().as_str().to_owned());
+        }
+        BackendHealth::Unavailable(error) => {
+            readiness.backend_state = "unavailable".to_owned();
+            readiness.backend_reason = Some(error.code().as_str().to_owned());
+            readiness
+                .blocking_reasons
+                .push(error.code().as_str().to_owned());
+        }
+    }
+    readiness_provider.replace(readiness);
+    runtime_options.sandbox_process_bridge = Some(bridge);
+    Ok(runtime_options)
 }
 
 fn configured_docker_readiness(image: &str) -> SandboxReadinessInput {

@@ -1,9 +1,6 @@
-
 use anyhow::{anyhow, Result};
 use uuid::Uuid;
-use zen_agent_domain::{
-    ToolBackend, ToolSpec,
-};
+use zen_agent_domain::{ToolBackend, ToolSpec};
 use zen_agent_ports::ToolExecutionResult;
 
 use crate::{
@@ -40,9 +37,13 @@ impl ToolService {
             .as_ref()
             .ok_or_else(|| anyhow!("approval.execution_admission_denied"))?;
         let plan = continuation.plan();
-        if plan.tool_name() != tool_spec.name
-            || plan.backend() != zen_agent_domain::BackendKind::Docker
-        {
+        let backend_allowed = plan.backend() == zen_agent_domain::BackendKind::Docker
+            || (matches!(
+                plan.backend(),
+                zen_agent_domain::BackendKind::LinuxNative
+                    | zen_agent_domain::BackendKind::WindowsNative
+            ) && plan.process().operation == ProcessOperationKind::OpaqueShell);
+        if plan.tool_name() != tool_spec.name || !backend_allowed {
             return Err(anyhow!("approval.execution_admission_denied"));
         }
         let reusable_coverage = continuation.reusable_coverage().cloned();

@@ -18,8 +18,9 @@ pub use deployment_ingress::{
     validate_single_public_ingress_per_adapter, DualIngressWarning, PublicIngressExposure,
 };
 pub use local_profile::{
-    initialize_workspace_local_profile, load_client_profile_config, load_service_profile_config,
-    validate_env_secret_ref, validate_public_origin, ApprovalPresetProfile, ApprovalProfileConfig,
+    initialize_personal_local_profile, initialize_workspace_local_profile,
+    load_client_profile_config, load_service_profile_config, validate_env_secret_ref,
+    validate_public_origin, ApprovalPresetProfile, ApprovalProfileConfig,
     ApprovalRiskRulesProfileConfig, AuthMode, AuthProfileConfig, BackgroundApprovalProfile,
     BackgroundSchedulerProfileConfig, CapabilityName, CapabilitySupportProfileConfig,
     CapabilitySupportState, ChannelDeliveryTickerProfileConfig, ChannelStreamingProfileConfig,

@@ -56,8 +56,17 @@ pub(crate) fn map_anyhow_error(error: anyhow::Error) -> crate::output::CliError 
 
 pub async fn dispatch(context: CommandContext, canonical: CanonicalCommand) -> Result<()> {
     match canonical {
+        CanonicalCommand::Daemon(command) => {
+            dispatch_daemon_typed(context.client.endpoint(), None, command)
+                .await
+                .map(|_| ())
+                .map_err(anyhow::Error::new)
+        }
         CanonicalCommand::Auth(command) => auth::dispatch(&context, command).await,
-        CanonicalCommand::Team(command) => team::dispatch_typed(&context, command).await.map(|_| ()).map_err(anyhow::Error::new),
+        CanonicalCommand::Team(command) => team::dispatch_typed(&context, command)
+            .await
+            .map(|_| ())
+            .map_err(anyhow::Error::new),
         CanonicalCommand::Chat(args) => chat::dispatch_chat(&context, args).await,
         CanonicalCommand::Ask(args) => chat::dispatch_ask(&context, args).await,
         CanonicalCommand::Session(command) => session::dispatch(&context, command).await,
@@ -84,6 +93,9 @@ pub async fn dispatch_typed(
         biased;
         _ = context.cancellation.cancelled() => Err(crate::output::CliError::cancelled()),
         result = async { match canonical {
+        CanonicalCommand::Daemon(command) => {
+            dispatch_daemon_typed(context.client.endpoint(), None, command).await
+        }
         CanonicalCommand::Auth(command) => auth::dispatch_typed(context, command).await,
         CanonicalCommand::Team(command) => team::dispatch_typed(context, command).await,
         CanonicalCommand::Chat(args) => chat::dispatch_chat_typed(context, args).await,
@@ -219,6 +231,34 @@ pub async fn run_cli_typed_with_control(
         }
     };
     if target == crate::launch::LaunchTarget::Tui {
+        let explicit_endpoint = endpoint.is_some();
+        if let Ok(resolved_ep) =
+            crate::config::service_endpoint_with_profile(endpoint.clone(), profile_dir.clone())
+        {
+            let ep_clone = resolved_ep.clone();
+            let pd_clone = profile_dir.clone();
+            if let Err(err) = tokio::task::spawn_blocking(move || {
+                crate::daemon::ensure_local_personal_daemon(
+                    &ep_clone,
+                    explicit_endpoint,
+                    pd_clone.as_deref(),
+                    false,
+                )
+            })
+            .await
+            .map_err(|err| anyhow::anyhow!("daemon launch join error: {err}"))
+            .and_then(|res| res)
+            {
+                return RootExecution::command(
+                    Err(crate::output::CliError::config(
+                        "PERSONAL_DAEMON_START_FAILED",
+                        zen_agent_client::redact_sensitive(&err.to_string()),
+                    )),
+                    output,
+                    color,
+                );
+            }
+        }
         let request = match command {
             None => crate::launch::CliTuiRequest {
                 endpoint,
@@ -309,7 +349,29 @@ pub async fn run_cli_typed_with_control(
         };
         return RootExecution::command(result, output, color);
     }
-    let endpoint = match crate::config::service_endpoint_with_profile(endpoint, profile_dir) {
+    if let CanonicalCommand::Daemon(daemon_cmd) = canonical {
+        let resolved_ep = match crate::config::service_endpoint_with_profile(
+            endpoint.clone(),
+            profile_dir.clone(),
+        ) {
+            Ok(ep) => ep,
+            Err(error) => {
+                return RootExecution::command(
+                    Err(crate::output::CliError::config(
+                        "INVALID_ENDPOINT",
+                        zen_agent_client::redact_sensitive(&error.to_string()),
+                    )),
+                    output,
+                    color,
+                );
+            }
+        };
+        let result = dispatch_daemon_typed(&resolved_ep, profile_dir.as_deref(), daemon_cmd).await;
+        return RootExecution::command(result, output, color);
+    }
+    let explicit_endpoint = endpoint.is_some();
+    let endpoint = match crate::config::service_endpoint_with_profile(endpoint, profile_dir.clone())
+    {
         Ok(endpoint) => endpoint,
         Err(error) => {
             return RootExecution::command(
@@ -322,6 +384,34 @@ pub async fn run_cli_typed_with_control(
             );
         }
     };
+    if !matches!(
+        &canonical,
+        CanonicalCommand::Auth(_) | CanonicalCommand::Team(_) | CanonicalCommand::Completions(_)
+    ) {
+        let ep_clone = endpoint.clone();
+        let pd_clone = profile_dir.clone();
+        let ensured = tokio::task::spawn_blocking(move || {
+            crate::daemon::ensure_local_personal_daemon(
+                &ep_clone,
+                explicit_endpoint,
+                pd_clone.as_deref(),
+                false,
+            )
+        })
+        .await
+        .map_err(|err| anyhow::anyhow!("daemon launch join error: {err}"))
+        .and_then(|res| res);
+        if let Err(err) = ensured {
+            return RootExecution::command(
+                Err(crate::output::CliError::config(
+                    "PERSONAL_DAEMON_START_FAILED",
+                    zen_agent_client::redact_sensitive(&err.to_string()),
+                )),
+                output,
+                color,
+            );
+        }
+    }
     let mut context = match CommandContext::from_endpoint_with_modes(endpoint, output, color) {
         Ok(context) => context,
         Err(error) => {
@@ -378,4 +468,76 @@ pub(crate) fn snapshot_outcome<T: serde::Serialize + ?Sized>(
         data,
         legacy_rendered.unwrap_or(human),
     )))
+}
+
+async fn dispatch_daemon_typed(
+    endpoint: &str,
+    profile_dir: Option<&std::path::Path>,
+    command: DaemonCommand,
+) -> CommandResult {
+    let ep = endpoint.to_owned();
+    let pd = profile_dir.map(std::path::Path::to_path_buf);
+    match command {
+        DaemonCommand::Status => {
+            let status = tokio::task::spawn_blocking(move || {
+                crate::daemon::daemon_status(&ep, pd.as_deref())
+            })
+            .await
+            .map_err(|err| map_anyhow_error(anyhow::anyhow!("daemon status join error: {err}")))?;
+            let human = format!(
+                "zen-personal daemon: running={} reachable={} endpoint={} pid={} profile={}",
+                status.running,
+                status.endpoint_reachable,
+                status.endpoint,
+                status
+                    .pid
+                    .map(|p| p.to_string())
+                    .unwrap_or_else(|| "none".to_owned()),
+                status.profile_dir.display()
+            );
+            snapshot_outcome(&status, human, None)
+        }
+        DaemonCommand::Start => {
+            let outcome = tokio::task::spawn_blocking(move || {
+                crate::daemon::ensure_local_personal_daemon(&ep, false, pd.as_deref(), true)
+            })
+            .await
+            .map_err(|err| map_anyhow_error(anyhow::anyhow!("daemon start join error: {err}")))?
+            .map_err(map_anyhow_error)?;
+            let message = match &outcome {
+                crate::daemon::DaemonEnsureOutcome::Started(rec) => format!(
+                    "started local zen-personal daemon (pid={}, endpoint={}, log={})",
+                    rec.pid,
+                    rec.endpoint,
+                    rec.log_path.display()
+                ),
+                crate::daemon::DaemonEnsureOutcome::AlreadyRunning => {
+                    format!("local zen-personal daemon already reachable at {endpoint}")
+                }
+                crate::daemon::DaemonEnsureOutcome::Skipped(reason) => {
+                    format!("skipped local daemon start ({reason})")
+                }
+                crate::daemon::DaemonEnsureOutcome::BinaryNotFound => {
+                    "zen-personal binary not found".to_owned()
+                }
+            };
+            Ok(CommandOutcome::success(CommandPayload::text(
+                serde_json::json!({ "status": "ok", "message": message }),
+                message,
+            )))
+        }
+        DaemonCommand::Stop => {
+            let msg =
+                tokio::task::spawn_blocking(move || crate::daemon::daemon_stop(pd.as_deref()))
+                    .await
+                    .map_err(|err| {
+                        map_anyhow_error(anyhow::anyhow!("daemon stop join error: {err}"))
+                    })?
+                    .map_err(map_anyhow_error)?;
+            Ok(CommandOutcome::success(CommandPayload::text(
+                serde_json::json!({ "status": "ok", "message": msg }),
+                msg,
+            )))
+        }
+    }
 }

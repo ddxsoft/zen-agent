@@ -124,4 +124,32 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
         }
         Ok(outcome)
     }
+
+    async fn prefetch_readonly_tool_calls(
+        &self,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        tool_calls: &[ModelToolCall],
+    ) -> std::collections::HashMap<
+        String,
+        std::result::Result<zen_agent_ports::ToolExecutionResult, String>,
+    > {
+        let tool_service = self.tool_service();
+        let entries = crate::app::services::model_tool_call::run_bounded_readonly_batch(
+            tool_calls.iter().cloned(),
+            crate::app::services::model_tool_call::DEFAULT_READONLY_TOOL_CONCURRENCY,
+            |tc| async move {
+                let id = tc.tool_call_id.clone();
+                let res = tool_service
+                    .prefetch_readonly_tool_call(session, executing_task, &tc)
+                    .await;
+                (id, res)
+            },
+        )
+        .await;
+        entries
+            .into_iter()
+            .filter_map(|(id, maybe_res)| maybe_res.map(|res| (id, res)))
+            .collect()
+    }
 }

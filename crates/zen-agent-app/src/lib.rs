@@ -18,6 +18,15 @@ pub mod team_resources;
 pub mod team_retrieval;
 pub mod team_tokens;
 pub mod workspace;
+pub use app::services::model_tool_call::{
+    is_parallel_read_only_tool, partition_tool_call_batches, run_bounded_readonly_batch,
+    ToolCallBatch, DEFAULT_READONLY_TOOL_CONCURRENCY,
+};
+pub use app::tool_hooks::{
+    is_plan_mode_allowed_tool, PlanModeGuardInterceptor, PlanModeRegistry, PostToolUseDecision,
+    PostToolUseHookInput, PostToolUseOutcome, PreToolUseDecision, PreToolUseHookInput,
+    PreToolUseOutcome, ToolHookChain, ToolUseInterceptor,
+};
 pub use knowledge::KnowledgeFeedbackService;
 pub use knowledge::RuntimeKnowledgeFeedbackDeps;
 pub use knowledge::{KnowledgeTrackingDiagnostics, KnowledgeUseTracker};

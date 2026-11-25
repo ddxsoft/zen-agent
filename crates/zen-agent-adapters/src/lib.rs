@@ -61,6 +61,12 @@ mod policy;
 #[cfg(feature = "core-runtime")]
 mod sandbox;
 #[cfg(feature = "core-runtime")]
+pub use sandbox::native_local::{
+    current_host_native_backend, default_native_shell_executable, inspect_native_resource_identity,
+    native_local_supported_controls, NativeLocalOutputBroker, NativeLocalSandboxConfig,
+    NativeLocalSandboxRuntime,
+};
+#[cfg(feature = "core-runtime")]
 pub use sandbox::session_container::{session_container_resource_args, DockerSessionContainers};
 #[cfg(feature = "core-runtime")]
 pub use sandbox::workspace_export;

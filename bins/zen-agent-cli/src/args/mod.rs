@@ -106,7 +106,23 @@ pub enum KnowledgeCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum DaemonCommand {
+    /// Inspect local managed zen-personal daemon status.
+    Status,
+    /// Ensure local zen-personal daemon is started and healthy.
+    Start,
+    /// Gracefully stop the managed local zen-personal daemon.
+    Stop,
+}
+
+#[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Manage the local zen-personal background daemon.
+    #[command(hide = true)]
+    Daemon {
+        #[command(subcommand)]
+        command: DaemonCommand,
+    },
     /// Team governance commands using the current authenticated login.
     Team {
         /// CLI result rendering (the audit export uses --output for its file).
@@ -1388,5 +1404,7 @@ pub enum MemoryImportanceCommand {
 }
 
 mod team;
-pub use team::{TeamCommand, TeamAuditCommand, TeamQuotaCommand, TeamQuotaScope,
-    TeamUserCommand, TeamProjectCommand, TeamProjectMemberCommand};
+pub use team::{
+    TeamAuditCommand, TeamCommand, TeamProjectCommand, TeamProjectMemberCommand, TeamQuotaCommand,
+    TeamQuotaScope, TeamUserCommand,
+};

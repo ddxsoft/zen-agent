@@ -12,11 +12,11 @@ use zen_agent_ports::{
 };
 
 use crate::sandbox_execution::{
-    BrokeredOutputApplyRequest, CoordinateExecutionRequest,
-    CoordinatedOneShotResult, CoordinatedOutputApplyResult, CoordinatedProcessSession,
-    CoordinatorError, CoordinatorErrorCode, CrashSafeExecutionCoordinator, EffectAdmissionGate,
-    ProcessSessionDisposition, StartupRecoveryFailure,
-    StartupRecoverySummary, REASON_ADMISSION_DENIED,
+    BrokeredOutputApplyRequest, CoordinateExecutionRequest, CoordinatedOneShotResult,
+    CoordinatedOutputApplyResult, CoordinatedProcessSession, CoordinatorError,
+    CoordinatorErrorCode, CrashSafeExecutionCoordinator, EffectAdmissionGate,
+    ProcessSessionDisposition, StartupRecoveryFailure, StartupRecoverySummary,
+    REASON_ADMISSION_DENIED,
 };
 #[cfg(test)]
 use crate::sandbox_execution::{BrokeredOutputApprovalContext, PreparedBrokeredOutputApproval};
@@ -216,10 +216,12 @@ impl SandboxProcessBridge {
         }
 
         let backend = request.plan.backend();
+        let working_dir_display = request.plan.working_directory().display_path().to_owned();
         let timeout_secs = request.plan.resources().wall_clock_ms().div_ceil(1_000);
         let started_at = Instant::now();
         let coordinated = self.coordinator.execute_one_shot(request).await?;
         let output = coordinated.output;
+        let is_docker = backend == BackendKind::Docker;
 
         Ok(ToolExecutionResult::succeeded(
             serde_json::json!({
@@ -229,17 +231,21 @@ impl SandboxProcessBridge {
                 "stdout_truncated": output.truncated(),
                 "stderr_truncated": output.truncated(),
                 "redacted_env_count": 0,
-                "timed_out": false,
+                "timed_out": output.exit_code() == 124 && !is_docker,
                 "timeout_secs": timeout_secs,
                 "elapsed_ms": started_at.elapsed().as_millis() as u64,
                 "kill_status": "not_needed",
                 "shell_host": backend.as_str(),
                 "shell_classification": "sandboxed_opaque",
                 "shell_reason_code": "sandbox.opaque_shell",
-                "sandbox_working_directory": "/workspace",
-                "workspace_view": "isolated_snapshot",
+                "sandbox_working_directory": if is_docker { "/workspace".to_owned() } else { working_dir_display },
+                "workspace_view": if is_docker { "isolated_snapshot" } else { "local_workspace" },
                 "host_absolute_paths_available": false,
-                "workspace_path_hint": "Use relative paths under /workspace. Large workspaces contain only the explicitly declared workspace_files; host absolute paths are not mounted.",
+                "workspace_path_hint": if is_docker {
+                    "Use relative paths under /workspace. Large workspaces contain only the explicitly declared workspace_files; host absolute paths are not mounted."
+                } else {
+                    "Commands execute inside the authorized workspace directory with scrubbed environment, process-group containment, and wall-clock limits."
+                },
             })
             .to_string(),
         ))

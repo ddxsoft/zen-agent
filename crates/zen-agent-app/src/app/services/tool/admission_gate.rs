@@ -1,31 +1,24 @@
-
 use anyhow::{anyhow, Result};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::build_mcp_mutation_preview;
 use zen_agent_domain::{
-    McpApprovalBinding,
-    McpApprovalBindingInput, McpServerId, McpToolRiskClass,
-    ModelMessage, PolicyDecisionOutcome,
-    PolicyDecisionRecordedPayload, RuntimeEventKind,
-    ToolBackend, ToolCallCompletedPayload, ToolCallLifecycleState, ToolCallRecord,
-    ToolCallRequestedPayload, ToolPermissionLevel, ToolRuntimeContractKind,
-    ToolRuntimeOutcome, ToolSource, ToolSpec, WorkspaceId,
+    McpApprovalBinding, McpApprovalBindingInput, McpServerId, McpToolRiskClass, ModelMessage,
+    PolicyDecisionOutcome, PolicyDecisionRecordedPayload, RuntimeEventKind, ToolBackend,
+    ToolCallCompletedPayload, ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload,
+    ToolPermissionLevel, ToolRuntimeContractKind, ToolRuntimeOutcome, ToolSource, ToolSpec,
+    WorkspaceId,
 };
-use zen_agent_ports::{
-    ToolExecutionContext,
-    MCP_STDIO_SESSION_CONTEXT_REQUIRED,
-};
+use zen_agent_ports::{ToolExecutionContext, MCP_STDIO_SESSION_CONTEXT_REQUIRED};
 
 use crate::{
     app::{
         constrained_process_descriptor::ConstrainedProcessBuildContext,
         contracts::ToolRuntime,
         core_types::{
-            ApprovedToolContinuationInput, PolicyToolApprovalOutcome,
-            PolicyToolApprovalRequest, RegisteredToolCallAppOutcome,
-            RegisteredToolExecutionOutcome,
+            ApprovedToolContinuationInput, PolicyToolApprovalOutcome, PolicyToolApprovalRequest,
+            RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome,
             ScopedProcessApprovalRequest, TaskTransitionRecommendation, ToolCallExecutionOutcome,
         },
         opaque_shell_admission::{
@@ -34,14 +27,10 @@ use crate::{
         },
     },
     autonomy::workflow::audit::{
-        extract_mcp_mutation_scope_summary, mcp_mutation_risk_class,
-        McpMutationAuditInput,
+        extract_mcp_mutation_scope_summary, mcp_mutation_risk_class, McpMutationAuditInput,
     },
     session::cancellation::TurnExecutionContext,
-    task::workflow::tool_calls::{
-                tool_event_output_projection,
-                ParsedToolPrompt,
-            },
+    task::workflow::tool_calls::{tool_event_output_projection, ParsedToolPrompt},
 };
 
 use super::container_dispatcher::outcome::{registered_tool_call_id, tool_metadata_for_event};
@@ -289,7 +278,7 @@ impl ToolService {
                     ingress,
                     plan: prepared.plan,
                     exec: prepared.exec,
-                    staging_spec: Some(prepared.staging_spec),
+                    staging_spec: prepared.staging_spec,
                     turn_id: task.turn_id.clone(),
                     tool_call_id: tool_prompt
                         .provider_tool_call_id
@@ -359,6 +348,62 @@ impl ToolService {
         {
             return Err(anyhow::anyhow!("remote.tool.not_allowed"));
         }
+        // Run blocking/rewriting PreToolUse hooks (including Plan Mode mutation guard)
+        // before creating approvals or touching any execution backend.
+        let pre_hook_permission = registered_tool
+            .as_ref()
+            .map(|tool| tool.permission_level.clone())
+            .unwrap_or(ToolPermissionLevel::Write);
+        let plan_mode_active = self
+            .deps
+            .plan_mode
+            .is_plan_mode(&session.session_id.0.to_string());
+        match self
+            .deps
+            .tool_hooks
+            .run_pre_tool_use(crate::app::tool_hooks::PreToolUseHookInput {
+                session_id: session.session_id.0.to_string(),
+                task_id: executing_task.task_id.0.to_string(),
+                tool_name: tool_prompt.requested_tool_name.clone(),
+                input_json: tool_prompt.input_json.clone(),
+                permission_level: pre_hook_permission,
+                plan_mode: plan_mode_active,
+            })
+            .await?
+        {
+            crate::app::tool_hooks::PreToolUseOutcome::Proceed { input_json, .. } => {
+                tool_prompt.input_json = input_json;
+            }
+            crate::app::tool_hooks::PreToolUseOutcome::Blocked {
+                reason_code,
+                message,
+                ..
+            } => {
+                let mut next_sequence_no = sequence_start;
+                self.append_non_executed_tool_outcome(
+                    &session.session_id,
+                    &mut next_sequence_no,
+                    &executing_task.task_id,
+                    &executing_task.turn_id,
+                    tool_prompt.requested_tool_name,
+                    ToolRuntimeOutcome::Rejected,
+                    ToolRuntimeContractKind::ToolFailed,
+                    reason_code.clone(),
+                    message,
+                    reason_code.clone(),
+                )
+                .await?;
+                let transition = self.mark_tool_failed(
+                    &session.session_id,
+                    executing_task,
+                    reason_code.clone(),
+                    &mut next_sequence_no,
+                );
+                return Ok(ToolCallExecutionOutcome::Failed(
+                    self.tool_failure_outcome(reason_code, vec![transition]),
+                ));
+            }
+        }
         if tool_prompt.requested_tool_name == "native.shell.run"
             && !self.shell_execution_ready().await
         {
@@ -426,7 +471,8 @@ impl ToolService {
             {
                 // Missing or invalid configuration stays None and the team
                 // evaluator denies it; approval cannot repair a missing binding.
-                policy_request.execution_config_digest = self.session_program_binding(&session, tool).await.ok();
+                policy_request.execution_config_digest =
+                    self.session_program_binding(&session, tool).await.ok();
             }
         }
         if let Some(tool) = registered_tool
@@ -450,8 +496,13 @@ impl ToolService {
                     .await?;
                 policy_request.mcp_grant_verified = verified;
                 policy_request.mcp_grant_reason = reason;
-                if matches!(grant_risk, Some(McpToolRiskClass::VcsMutation | McpToolRiskClass::WriteExternal)) {
-                    policy_request.risk_class = policy_request.risk_class.map(|risk| risk.max(zen_agent_domain::ToolRiskClass::ExternalMutation));
+                if matches!(
+                    grant_risk,
+                    Some(McpToolRiskClass::VcsMutation | McpToolRiskClass::WriteExternal)
+                ) {
+                    policy_request.risk_class = policy_request
+                        .risk_class
+                        .map(|risk| risk.max(zen_agent_domain::ToolRiskClass::ExternalMutation));
                 }
             }
         } else if tool_prompt.requested_tool_name.starts_with("mcp.") {
@@ -532,8 +583,14 @@ impl ToolService {
                 &mut next_sequence_no,
                 RuntimeEventKind::PolicyDecisionRecorded,
                 serde_json::to_string(&PolicyDecisionRecordedPayload {
-                    actor_user_id: turn_context.as_ref().and_then(TurnExecutionContext::actor).map(|a|a.user_id().0.to_string()),
-                    origin: turn_context.as_ref().and_then(TurnExecutionContext::actor).map(|a|a.origin()),
+                    actor_user_id: turn_context
+                        .as_ref()
+                        .and_then(TurnExecutionContext::actor)
+                        .map(|a| a.user_id().0.to_string()),
+                    origin: turn_context
+                        .as_ref()
+                        .and_then(TurnExecutionContext::actor)
+                        .map(|a| a.origin()),
                     task_id: executing_task.task_id.0.to_string(),
                     tool_name: tool_prompt.requested_tool_name.clone(),
                     outcome: match policy_decision.outcome {
@@ -652,9 +709,7 @@ impl ToolService {
                 .deps
                 .constrained_process_descriptor
                 .as_ref()
-                .is_some_and(|descriptor| {
-                    descriptor.tool_name() == tool_prompt.requested_tool_name
-                })
+                .is_some_and(|descriptor| descriptor.tool_name() == tool_prompt.requested_tool_name)
         {
             let admission = self
                 .admit_constrained_process(
@@ -869,9 +924,13 @@ impl ToolService {
             } else {
                 None
             };
-            let mut approval_ingress = crate::session::api::TrustedIngressContext::from_session_restriction(
-                self.deps.sessions.session_authority_restriction(&session.session_id).await?,
-            );
+            let mut approval_ingress =
+                crate::session::api::TrustedIngressContext::from_session_restriction(
+                    self.deps
+                        .sessions
+                        .session_authority_restriction(&session.session_id)
+                        .await?,
+                );
             if let Some(actor) = turn_context.as_ref().and_then(TurnExecutionContext::actor) {
                 approval_ingress = approval_ingress.with_actor(actor.clone())?;
             }
@@ -903,24 +962,32 @@ impl ToolService {
                         RegisteredToolCallAppOutcome::WaitingApproval(approval),
                     ))
                 }
-                PolicyToolApprovalOutcome::Authorized { binding, request_id, tool_call_id, next_sequence_no } => {
-                    let outcome = self.execute_approved(ApprovedToolContinuationInput {
-                        policy_decision: binding.policy_decision,
-                        web_approval_binding: None,
-                        sealed_binding: binding.sealed_binding,
-                        turn_context: turn_context.ok_or_else(|| anyhow!("team.execution.denied"))?,
-                        approval_request_id: Some(request_id),
-                        session,
-                        task: executing_task,
-                        tool_name: tool_prompt.requested_tool_name,
-                        input_json: binding.input_json,
-                        provider_tool_call_id: Some(tool_call_id),
-                        sandbox_profile_name: binding.sandbox_profile_name,
-                        estimated_tool_units: binding.estimated_tool_units,
-                        sequence_start: next_sequence_no,
-                        mcp_approval_binding_digest: binding.mcp_approval_binding_digest,
-                        scoped_process_continuation: None,
-                    }).await?;
+                PolicyToolApprovalOutcome::Authorized {
+                    binding,
+                    request_id,
+                    tool_call_id,
+                    next_sequence_no,
+                } => {
+                    let outcome = self
+                        .execute_approved(ApprovedToolContinuationInput {
+                            policy_decision: binding.policy_decision,
+                            web_approval_binding: None,
+                            sealed_binding: binding.sealed_binding,
+                            turn_context: turn_context
+                                .ok_or_else(|| anyhow!("team.execution.denied"))?,
+                            approval_request_id: Some(request_id),
+                            session,
+                            task: executing_task,
+                            tool_name: tool_prompt.requested_tool_name,
+                            input_json: binding.input_json,
+                            provider_tool_call_id: Some(tool_call_id),
+                            sandbox_profile_name: binding.sandbox_profile_name,
+                            estimated_tool_units: binding.estimated_tool_units,
+                            sequence_start: next_sequence_no,
+                            mcp_approval_binding_digest: binding.mcp_approval_binding_digest,
+                            scoped_process_continuation: None,
+                        })
+                        .await?;
                     Ok(self.tool_execution_result_to_call_outcome(outcome))
                 }
             };
@@ -931,10 +998,15 @@ impl ToolService {
             && tool_prompt.requested_tool_name == "workspace.save_artifact"
             && policy_decision.policy_revision.is_some()
         {
-            let (args, sealed) = self.freeze_workspace_approval(
-                &session, &executing_task, &tool_prompt.requested_tool_name,
-                &tool_prompt.input_json, turn_context.as_ref(),
-            ).await?;
+            let (args, sealed) = self
+                .freeze_workspace_approval(
+                    &session,
+                    &executing_task,
+                    &tool_prompt.requested_tool_name,
+                    &tool_prompt.input_json,
+                    turn_context.as_ref(),
+                )
+                .await?;
             tool_prompt.input_json = args;
             allowed_sealed_binding = Some(sealed);
         }
@@ -1074,19 +1146,31 @@ impl ToolService {
             || grant.workspace_scope().is_none()
             || grant.network_scope().is_none()
         {
-            return Ok((false, Some("mcp.tool.grant_invalid".to_owned()), Some(grant.risk_class())));
+            return Ok((
+                false,
+                Some("mcp.tool.grant_invalid".to_owned()),
+                Some(grant.risk_class()),
+            ));
         }
         if grant
             .max_input_bytes()
             .is_some_and(|limit| input_json.len() > limit)
         {
-            return Ok((false, Some("mcp.tool.input_too_large".to_owned()), Some(grant.risk_class())));
+            return Ok((
+                false,
+                Some("mcp.tool.input_too_large".to_owned()),
+                Some(grant.risk_class()),
+            ));
         }
         if let Some(expires_at) = grant.expires_at() {
             let expires_at =
                 OffsetDateTime::parse(expires_at, &time::format_description::well_known::Rfc3339)?;
             if expires_at <= OffsetDateTime::now_utc() {
-                return Ok((false, Some("mcp.tool.grant_expired".to_owned()), Some(grant.risk_class())));
+                return Ok((
+                    false,
+                    Some("mcp.tool.grant_expired".to_owned()),
+                    Some(grant.risk_class()),
+                ));
             }
         }
         Ok((true, None, Some(grant.risk_class())))

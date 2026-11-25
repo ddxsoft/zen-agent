@@ -63,6 +63,26 @@ impl ZenAgentApp {
         self.architecture.readonly_tools()
     }
 
+    /// Enables or disables read-only Plan Mode for a specific session.
+    pub fn set_session_plan_mode(&self, session_id: &zen_agent_domain::SessionId, enabled: bool) {
+        self.architecture
+            .options()
+            .plan_mode
+            .set_session_plan_mode(&session_id.0.to_string(), enabled);
+    }
+
+    /// Returns whether read-only Plan Mode is currently active for a session.
+    pub fn is_session_plan_mode(&self, session_id: &zen_agent_domain::SessionId) -> bool {
+        self.architecture
+            .options()
+            .plan_mode
+            .is_plan_mode(&session_id.0.to_string())
+    }
+
+    pub fn plan_mode_registry(&self) -> std::sync::Arc<crate::app::tool_hooks::PlanModeRegistry> {
+        self.architecture.options().plan_mode.clone()
+    }
+
     pub fn session(&self) -> SessionAppService<'_, dyn ChatModelPort + '_> {
         SessionAppService::new(
             self.architecture(),

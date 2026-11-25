@@ -402,6 +402,51 @@ pub struct SandboxProfileConfig {
     pub host_elevation: Option<HostElevationProfileConfig>,
 }
 
+impl SandboxProfileConfig {
+    /// Cross-platform Docker-free native local sandbox preset for `zen-personal`.
+    ///
+    /// Keeps untrusted/background/extension routes fail-closed (`docker_required`)
+    /// while enabling supervised native local execution for interactive personal turns.
+    pub fn default_personal_native() -> Self {
+        Self {
+            enabled: true,
+            security_schema_revision: Some("v0.20.0-m2".to_owned()),
+            fallback: SandboxFallbackProfile::Deny,
+            routing: SandboxRoutingProfileConfig {
+                local_interactive: SandboxRouteProfile::NativePreferred,
+                acp: SandboxRouteProfile::NativePreferred,
+                channel: SandboxRouteProfile::DockerRequired,
+                scheduler: SandboxRouteProfile::DockerRequired,
+                untrusted_extension: SandboxRouteProfile::DockerRequired,
+                local_executable: SandboxRouteProfile::DockerRequired,
+                mcp_stdio: SandboxRouteProfile::DockerRequired,
+            },
+            max_global_sessions: DEFAULT_MAX_GLOBAL_SESSIONS,
+            docker: None,
+            windows_native: Some(WindowsNativeSandboxProfileConfig {
+                enabled: true,
+                restricted_token: true,
+                job_object: true,
+                kill_process_tree: true,
+                network: NetworkProfile::Deny,
+                timeout_seconds: 120,
+                max_input_bytes: 1_048_576,
+                max_output_bytes: 1_048_576,
+            }),
+            linux_native: Some(LinuxNativeSandboxProfileConfig {
+                enabled: true,
+                landlock_required: true,
+                network_namespace: true,
+                resource_limits: true,
+                timeout_seconds: 120,
+                max_input_bytes: 1_048_576,
+                max_output_bytes: 1_048_576,
+            }),
+            host_elevation: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct WebRetrievalProfileConfig {
@@ -593,6 +638,37 @@ pub struct ApprovalProfileConfig {
     pub risk_rules: ApprovalRiskRulesProfileConfig,
 }
 
+impl ApprovalProfileConfig {
+    /// Supervised local approval preset for `zen-personal` native shell execution.
+    pub fn default_personal_supervised() -> Self {
+        Self {
+            enabled: true,
+            preset: ApprovalPresetProfile::Supervised,
+            request_ttl_seconds: 300,
+            default_decision_on_timeout: TimeoutDecisionProfile::Deny,
+            allowed_scopes: BTreeSet::from([
+                ApprovalScope::Once,
+                ApprovalScope::Session,
+                ApprovalScope::ExactRule,
+            ]),
+            session_grant_ttl_seconds: 3600,
+            exact_rule_grant_ttl_seconds: 3600,
+            require_execution_audit: true,
+            background_without_operator: BackgroundApprovalProfile::Deny,
+            risk_rules: ApprovalRiskRulesProfileConfig {
+                read: ApprovalMode::Allow,
+                workspace_write: ApprovalMode::Approve,
+                process_execute: ApprovalMode::ApproveOnce,
+                network: ApprovalMode::ApproveOnce,
+                install: ApprovalMode::ApproveOnce,
+                destructive: ApprovalMode::ApproveOnce,
+                credential_access: ApprovalMode::Deny,
+                host_elevation: ApprovalMode::Deny,
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApprovalRiskRulesProfileConfig {
@@ -730,12 +806,21 @@ fn validate_sandbox_profile(profile: &SandboxProfileConfig) -> Result<()> {
             anyhow::bail!("sandbox route {name} must require Docker");
         }
     }
-    let docker = profile
-        .docker
-        .as_ref()
-        .filter(|docker| docker.enabled)
-        .ok_or_else(|| anyhow::anyhow!("sandbox routes require an enabled Docker fallback"))?;
-    validate_docker_profile(docker)?;
+    let native_local_enabled = profile.routing.local_interactive
+        == SandboxRouteProfile::NativePreferred
+        && (profile
+            .linux_native
+            .as_ref()
+            .is_some_and(|linux| linux.enabled)
+            || profile
+                .windows_native
+                .as_ref()
+                .is_some_and(|windows| windows.enabled));
+    if let Some(docker) = profile.docker.as_ref().filter(|docker| docker.enabled) {
+        validate_docker_profile(docker)?;
+    } else if !native_local_enabled {
+        anyhow::bail!("sandbox routes require an enabled Docker fallback");
+    }
 
     if let Some(windows) = &profile.windows_native {
         if windows.enabled {
@@ -1414,6 +1499,24 @@ impl LocalProfileLayout {
 }
 
 pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<LocalProfileLayout> {
+    initialize_workspace_local_profile_inner(root, None, None)
+}
+
+/// Initializes a `zen-personal` workspace-local `.zen-agent/` profile with
+/// Docker-free native local sandbox + supervised approval enabled by default.
+pub fn initialize_personal_local_profile(root: impl AsRef<Path>) -> Result<LocalProfileLayout> {
+    initialize_workspace_local_profile_inner(
+        root,
+        Some(SandboxProfileConfig::default_personal_native()),
+        Some(ApprovalProfileConfig::default_personal_supervised()),
+    )
+}
+
+fn initialize_workspace_local_profile_inner(
+    root: impl AsRef<Path>,
+    sandbox: Option<SandboxProfileConfig>,
+    approval: Option<ApprovalProfileConfig>,
+) -> Result<LocalProfileLayout> {
     let layout = LocalProfileLayout::workspace_local(root);
     fs::create_dir_all(&layout.profile_dir)?;
     fs::create_dir_all(layout.skills_dir())?;
@@ -1486,8 +1589,8 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
             llm_compaction_breaker: None,
             semantic_fold: None,
             calibration_rollout: None,
-            sandbox: None,
-            approval: None,
+            sandbox,
+            approval,
             chat_model: ChatModelProfileConfig {
                 provider: DEFAULT_CHAT_MODEL_PROVIDER.to_owned(),
                 base_url: None,

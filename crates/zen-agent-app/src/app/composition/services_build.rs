@@ -270,6 +270,11 @@ impl RuntimeServices {
                 sandbox_process_bridge: options.sandbox_process_bridge.clone(),
                 scoped_approval_handoff: options.scoped_approval_handoff.clone(),
                 constrained_process_descriptor: options.constrained_process_descriptor.clone(),
+                tool_hooks: options
+                    .tool_hooks
+                    .clone()
+                    .unwrap_or_else(|| Arc::new(crate::app::tool_hooks::ToolHookChain::new())),
+                plan_mode: options.plan_mode.clone(),
             })
             .with_session_workspace(options.session_workspace.clone()),
         );

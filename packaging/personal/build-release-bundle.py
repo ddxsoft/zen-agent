@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Cross-platform release bundle builder for zen-personal (Linux / macOS / Windows)."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import platform
+import shutil
+import sys
+import tarfile
+import zipfile
+from pathlib import Path
+
+REQUIRED_BINARIES = ("zen-personal", "zen", "zen-agent-acp")
+FORBIDDEN_BINARIES = ("zen-team",)
+
+
+def normalize_os_name(raw_os: str | None = None) -> str:
+    value = (raw_os or platform.system()).strip().lower()
+    if value.startswith("win"):
+        return "windows"
+    if value in ("darwin", "macos", "osx"):
+        return "macos"
+    return "linux"
+
+
+def binary_filename(name: str, target_os: str) -> str:
+    return f"{name}.exe" if target_os == "windows" else name
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def build_bundle(
+    *,
+    bin_dir: Path,
+    out_dir: Path,
+    version: str,
+    target_os: str,
+    arch: str,
+    archive_format: str = "auto",
+) -> Path:
+    resolved_os = normalize_os_name(target_os)
+    resolved_format = archive_format
+    if resolved_format == "auto":
+        resolved_format = "zip" if resolved_os == "windows" else "tar.gz"
+    if resolved_format not in ("tar.gz", "zip"):
+        raise ValueError(f"unsupported archive format: {resolved_format}")
+
+    bin_dir = bin_dir.resolve()
+    out_dir = out_dir.resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    for forbidden in FORBIDDEN_BINARIES:
+        forbidden_path = bin_dir / binary_filename(forbidden, resolved_os)
+        if forbidden_path.exists():
+            # Never bundle team server binary into a personal release archive
+            pass
+
+    collected: list[tuple[str, Path]] = []
+    for base_name in REQUIRED_BINARIES:
+        fname = binary_filename(base_name, resolved_os)
+        src = bin_dir / fname
+        if not src.is_file():
+            raise FileNotFoundError(
+                f"missing required zen-personal release binary: {src}"
+            )
+        collected.append((fname, src))
+
+    bundle_name = f"zen-personal-{version}-{resolved_os}-{arch}"
+    stage_dir = out_dir / bundle_name
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir)
+    stage_bin_dir = stage_dir / "bin"
+    stage_bin_dir.mkdir(parents=True)
+
+    checksums: list[tuple[str, str]] = []
+    for fname, src in collected:
+        dst = stage_bin_dir / fname
+        shutil.copy2(src, dst)
+        checksums.append((f"bin/{fname}", sha256_file(dst)))
+
+    packaging_dir = Path(__file__).resolve().parent
+    for extra_name in ("init-personal-workspace.py", "README.md"):
+        extra_src = packaging_dir / extra_name
+        if extra_src.is_file():
+            dst = stage_dir / extra_name
+            shutil.copy2(extra_src, dst)
+            checksums.append((extra_name, sha256_file(dst)))
+
+    manifest = {
+        "edition": "zen-personal",
+        "version": version,
+        "target_os": resolved_os,
+        "arch": arch,
+        "binaries": [fname for fname, _ in collected],
+        "files": [{"path": rel, "sha256": digest} for rel, digest in checksums],
+    }
+    manifest_path = stage_dir / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    checksums.append(("manifest.json", sha256_file(manifest_path)))
+
+    sums_path = stage_dir / "SHA256SUMS.txt"
+    sums_path.write_text(
+        "".join(f"{digest}  {rel}\n" for rel, digest in checksums),
+        encoding="utf-8",
+    )
+
+    if resolved_format == "zip":
+        archive_path = out_dir / f"{bundle_name}.zip"
+        with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for item in sorted(stage_dir.rglob("*")):
+                if item.is_file():
+                    zf.write(item, item.relative_to(out_dir))
+    else:
+        archive_path = out_dir / f"{bundle_name}.tar.gz"
+        with tarfile.open(archive_path, "w:gz") as tf:
+            tf.add(stage_dir, arcname=bundle_name)
+
+    shutil.rmtree(stage_dir)
+    return archive_path
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Package zen-personal binaries and helper scripts into a versioned release archive."
+    )
+    parser.add_argument("--bin-dir", type=Path, required=True)
+    parser.add_argument("--out-dir", type=Path, required=True)
+    parser.add_argument("--version", default="0.25.0-alpha.1")
+    parser.add_argument("--target-os", default=normalize_os_name())
+    parser.add_argument("--arch", default=platform.machine().lower() or "x86_64")
+    parser.add_argument(
+        "--format",
+        choices=("auto", "tar.gz", "zip"),
+        default="auto",
+    )
+    args = parser.parse_args(argv)
+    archive = build_bundle(
+        bin_dir=args.bin_dir,
+        out_dir=args.out_dir,
+        version=args.version,
+        target_os=args.target_os,
+        arch=args.arch,
+        archive_format=args.format,
+    )
+    print(f"created {archive} (sha256={sha256_file(archive)})")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as err:
+        print(f"error: {err}", file=sys.stderr)
+        raise SystemExit(1)

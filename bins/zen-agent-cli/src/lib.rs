@@ -4,6 +4,7 @@ pub mod chat_repl;
 pub mod client;
 pub mod commands;
 pub mod config;
+pub mod daemon;
 pub mod dispatch;
 pub mod doctor;
 pub mod entry;

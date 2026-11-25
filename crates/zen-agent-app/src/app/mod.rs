@@ -24,4 +24,5 @@ pub(crate) mod services;
 pub mod test_builders;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+pub mod tool_hooks;
 pub mod wiring;

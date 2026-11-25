@@ -115,8 +115,9 @@ jobs:
           --test v024_frontier_fact_retention_smoke
           --test v024_maintenance_runtime_smoke
           --test channel_ingress_smoke
+          --test plan_mode_hooks_and_parallel_readonly_p_m1_3_smoke
 
-      - name: Test adapter storage and headless secret backend behavior
+      - name: Test adapter storage, isolation, SSRF, and native local sandbox behavior
         run: >-
           cargo test --locked -p zen-agent-adapters --no-fail-fast
           --test v024_maintenance_store_smoke
@@ -125,6 +126,10 @@ jobs:
           --test sqlite_profile_store_smoke
           --test sqlite_dual_pool_concurrency_smoke
           --test team_capacity_and_recovery_smoke
+          --test mcp_multi_user_and_ssrf_smoke
+          --test team_isolation_m2_5_smoke
+          --test team_governance_and_tokens_m2_6_smoke
+          --test native_local_sandbox_p_m1_1_smoke
           --test encrypted_secret_backend_smoke
 
       - name: Test cross-user profile prompt isolation
@@ -169,10 +174,79 @@ jobs:
       - name: Test zen-team edition contract and dependency boundaries
         run: cargo test --locked -p zen-team --no-fail-fast
 
-      - name: Test zen-personal edition contract and lightweight client
+      - name: Test zen-personal edition contract, auto-launch daemon, and lightweight client
         run: >-
           cargo test --locked -p zen-personal --no-fail-fast
+          && cargo test --locked -p zen-agent-cli --test personal_daemon_auto_launch_p_m1_2_smoke --no-fail-fast
           && cargo test --locked -p zen-agent-client --lib --no-fail-fast
 
       - name: Check dual-edition build scripts
         run: bash -n packaging/editions/build-zen-team.sh packaging/editions/build-zen-personal.sh
+
+  personal-cross-platform:
+    name: Personal edition cross-platform smoke (${{ matrix.os }})
+    if: github.event_name != 'push' || !github.event.deleted
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-14, windows-2022]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install repository Rust toolchain
+        shell: bash
+        run: |
+          rustup show
+          rustc --version
+          cargo --version
+
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-personal-cargo-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-personal-cargo-
+
+      - name: Fetch locked dependencies
+        shell: bash
+        env:
+          TAIYI_LLM_READ_TOKEN: ${{ secrets.TAIYI_LLM_READ_TOKEN }}
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          if [[ -z "$TAIYI_LLM_READ_TOKEN" ]]; then
+            echo '::error::Set TAIYI_LLM_READ_TOKEN to a read-only token for ddxsoft/taiyi-llm.'
+            exit 1
+          fi
+          auth="$(printf 'x-access-token:%s' "$TAIYI_LLM_READ_TOKEN" | base64 | tr -d '\r\n')"
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0='http.https://github.com/ddxsoft/taiyi-llm.git.extraHeader' \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            cargo fetch --locked
+
+      - name: Check zen-personal distribution binaries
+        shell: bash
+        run: cargo check --locked -p zen-personal -p zen-agent-cli -p zen-agent-acp
+
+      - name: Run personal edition contract and Docker-free native sandbox smoke
+        shell: bash
+        run: >-
+          cargo test --locked -p zen-personal --no-fail-fast
+          && cargo test --locked -p zen-agent-adapters --test native_local_sandbox_p_m1_1_smoke --no-fail-fast
+          && cargo test --locked -p zen-agent-cli --test personal_daemon_auto_launch_p_m1_2_smoke --no-fail-fast
+
+      - name: Run personal packaging and release bundle tests
+        shell: bash
+        run: python3 -m unittest discover -s packaging/personal/tests -v || python -m unittest discover -s packaging/personal/tests -v
