@@ -59,7 +59,7 @@ mod policy;
 #[cfg(feature = "core-runtime")]
 mod sandbox;
 #[cfg(feature = "core-runtime")]
-pub use sandbox::session_container::DockerSessionContainers;
+pub use sandbox::session_container::{session_container_resource_args, DockerSessionContainers};
 #[cfg(feature = "core-runtime")]
 pub use sandbox::workspace_export;
 #[cfg(feature = "core-runtime")]

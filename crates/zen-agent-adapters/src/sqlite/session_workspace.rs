@@ -85,6 +85,30 @@ impl SessionWorkspaceStorePort for SqliteRuntimeStateStore {
         .fetch_one(&mut *tx)
         .await?;
         ensure!(!exists, "session.inputs_already_frozen");
+        let quota: i64 = sqlx::query_scalar(
+            "SELECT u.max_concurrent_sessions FROM team_users u JOIN sessions s ON s.owner_id=u.user_id WHERE u.user_id=? AND u.enabled=1 AND s.session_id=? AND s.governance_stop_required=0 AND (s.project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=u.user_id))",
+        )
+        .bind(&uid)
+        .bind(&id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("workspace.not_found"))?;
+        ensure!(quota >= 0, "session.invalid_quota");
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM session_containers WHERE slot_reserved=1")
+                .fetch_one(&mut *tx)
+                .await?;
+        let own: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM session_containers WHERE slot_reserved=1 AND owner_id=?",
+        )
+        .bind(&uid)
+        .fetch_one(&mut *tx)
+        .await?;
+        let max_global = i64::from(self.max_global_sessions());
+        ensure!(
+            count < max_global && own < quota,
+            "session.container_capacity"
+        );
         let additional = inputs.iter().try_fold(0_u64, |sum, i| {
             sum.checked_add(i.size)
                 .ok_or_else(|| anyhow::anyhow!("workspace.quota_exceeded"))
@@ -96,7 +120,7 @@ impl SessionWorkspaceStorePort for SqliteRuntimeStateStore {
             private_limit,
         )
         .await?;
-        sqlx::query("INSERT INTO session_containers(session_id,owner_id,state,last_activity) VALUES(?,?,'Preparing',unixepoch())").bind(&id).bind(&uid).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO session_containers(session_id,owner_id,state,slot_reserved,last_activity) VALUES(?,?,'Preparing',1,unixepoch())").bind(&id).bind(&uid).execute(&mut *tx).await?;
         for (index, input) in inputs.iter().enumerate() {
             if let SessionInput::WorkspaceFile {
                 file_id,
@@ -163,7 +187,11 @@ impl SessionWorkspaceStorePort for SqliteRuntimeStateStore {
             .bind(&uid)
             .fetch_one(&mut *tx)
             .await?;
-            ensure!(count < 10 && own < quota, "session.container_capacity");
+            let max_global = i64::from(self.max_global_sessions());
+            ensure!(
+                count < max_global && own < quota,
+                "session.container_capacity"
+            );
             sqlx::query(
                 "UPDATE session_containers SET slot_reserved=1 WHERE session_id=? AND owner_id=?",
             )

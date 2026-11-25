@@ -299,13 +299,29 @@ async fn project_content(
 }
 fn error(error: anyhow::Error) -> Response {
     let code = error.to_string();
+    if code == "session.container_capacity" {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [("retry-after", "5")],
+            Json(serde_json::json!({
+                "error": "session.container_capacity",
+                "retryable": true
+            })),
+        )
+            .into_response();
+    }
     let status = match code.as_str() {
         "workspace.not_found" => StatusCode::NOT_FOUND,
-        "workspace.version_conflict" => StatusCode::CONFLICT,
+        "workspace.version_conflict"
+        | "session.inputs_already_frozen"
+        | "session.workspace_cleaned" => StatusCode::CONFLICT,
         "workspace.file_too_large" | "workspace.quota_exceeded" => StatusCode::PAYLOAD_TOO_LARGE,
         "workspace.invalid_logical_path"
         | "workspace.version_invalid"
-        | "workspace.content_length_mismatch" => StatusCode::BAD_REQUEST,
+        | "workspace.content_length_mismatch"
+        | "session.too_many_inputs"
+        | "session.invalid_input_path"
+        | "session.duplicate_input_target" => StatusCode::BAD_REQUEST,
         _ => StatusCode::SERVICE_UNAVAILABLE,
     };
     let code = if status == StatusCode::SERVICE_UNAVAILABLE {

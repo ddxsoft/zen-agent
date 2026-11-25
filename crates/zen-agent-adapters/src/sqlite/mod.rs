@@ -97,7 +97,10 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, S
 use sqlx::{QueryBuilder, Row, Sqlite};
 use std::collections::HashMap;
 use std::str::FromStr;
-use std::sync::{atomic::AtomicU8, Arc};
+use std::sync::{
+    atomic::{AtomicU32, AtomicU8, Ordering},
+    Arc,
+};
 use std::time::Duration;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use tokio::sync::broadcast;
@@ -106,6 +109,7 @@ use zen_agent_domain::{ApprovalTtlPolicy, SessionId, TaskId, UserId};
 
 const DEFAULT_SQLITE_READ_CONNECTIONS: u32 = 6;
 const ENV_SQLITE_READ_CONNECTIONS: &str = "ZEN_AGENT_SQLITE_READ_CONNECTIONS";
+const ENV_MAX_GLOBAL_SESSIONS: &str = "ZEN_AGENT_MAX_GLOBAL_SESSIONS";
 const REVOCATION_BUS_CAPACITY: usize = 256;
 const RUNTIME_EVENT_BUS_CAPACITY: usize = 1024;
 
@@ -135,6 +139,14 @@ fn configured_read_pool_connections() -> u32 {
         .and_then(|raw| raw.trim().parse::<u32>().ok())
         .map(|n| n.clamp(2, 16))
         .unwrap_or(DEFAULT_SQLITE_READ_CONNECTIONS)
+}
+
+fn configured_max_global_sessions() -> u32 {
+    std::env::var(ENV_MAX_GLOBAL_SESSIONS)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u32>().ok())
+        .map(|n| n.clamp(1, 256))
+        .unwrap_or(zen_agent_core::DEFAULT_MAX_GLOBAL_SESSIONS)
 }
 
 fn is_in_memory_sqlite_url(url: &str) -> bool {
@@ -169,6 +181,7 @@ pub struct SqliteRuntimeStateStore {
     pub(crate) fts_readiness: Arc<memory_fts_v2::FtsReadinessCache>,
     pub(crate) revocation_tx: broadcast::Sender<RevocationNotice>,
     pub(crate) runtime_events_tx: broadcast::Sender<RuntimeEventNotice>,
+    pub(crate) max_global_sessions: Arc<AtomicU32>,
 }
 
 impl SqliteRuntimeStateStore {
@@ -199,6 +212,7 @@ impl SqliteRuntimeStateStore {
             fts_readiness: Arc::new(memory_fts_v2::FtsReadinessCache::default()),
             revocation_tx,
             runtime_events_tx,
+            max_global_sessions: Arc::new(AtomicU32::new(configured_max_global_sessions())),
         };
         store.ensure_memory_fts_backfill_scheduled().await?;
         team_audit::recover_unfinished(&store.pool).await?;
@@ -218,6 +232,7 @@ impl SqliteRuntimeStateStore {
             fts_readiness: Arc::new(memory_fts_v2::FtsReadinessCache::default()),
             revocation_tx,
             runtime_events_tx,
+            max_global_sessions: Arc::new(AtomicU32::new(configured_max_global_sessions())),
         };
         store.ensure_memory_fts_backfill_scheduled().await?;
         Ok(store)
@@ -283,6 +298,7 @@ impl SqliteRuntimeStateStore {
             fts_readiness: Arc::new(memory_fts_v2::FtsReadinessCache::default()),
             revocation_tx,
             runtime_events_tx,
+            max_global_sessions: Arc::new(AtomicU32::new(configured_max_global_sessions())),
         };
         store.ensure_memory_fts_backfill_scheduled().await?;
         Ok(store)
@@ -291,6 +307,42 @@ impl SqliteRuntimeStateStore {
     /// Configured max connections on the dedicated read-only WAL pool.
     pub fn read_pool_max_connections(&self) -> u32 {
         self.read_pool.options().get_max_connections()
+    }
+
+    /// Configured global concurrent session container slot limit.
+    pub fn max_global_sessions(&self) -> u32 {
+        self.max_global_sessions.load(Ordering::Relaxed)
+    }
+
+    /// Override global concurrent session container slot limit (clamped to `1..=256`).
+    pub fn set_max_global_sessions(&self, limit: u32) {
+        self.max_global_sessions
+            .store(limit.clamp(1, 256), Ordering::Relaxed);
+    }
+
+    /// Reconciles residual Team `EXECUTING` / `WAITING_TOOL` tasks left behind by an
+    /// unclean crash or interrupted shutdown into `FAILED` so unknown side effects
+    /// are never replayed automatically on restart.
+    pub async fn reconcile_interrupted_team_tasks(&self) -> Result<usize> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let affected = sqlx::query(
+            "UPDATE tasks \
+             SET lifecycle_state = 'FAILED', \
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+             WHERE lifecycle_state IN ('EXECUTING', 'WAITING_TOOL') \
+               AND owner_id != '00000000-0000-0000-0000-000000000000'",
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if affected > 0 {
+            let mut event =
+                zen_agent_domain::TeamAuditEvent::new(None, "team.task.interrupted_on_restart")?;
+            event.execution_status = Some("needs_review".to_owned());
+            team_audit::append_team_audit_in_tx(&mut tx, &event).await?;
+        }
+        tx.commit().await?;
+        Ok(affected as usize)
     }
 
     /// Subscribe to in-process token/governance revocation notices.

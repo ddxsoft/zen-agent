@@ -380,6 +380,12 @@ pub enum ApprovalPresetProfile {
     Supervised,
 }
 
+pub const DEFAULT_MAX_GLOBAL_SESSIONS: u32 = 16;
+
+fn default_max_global_sessions() -> u32 {
+    DEFAULT_MAX_GLOBAL_SESSIONS
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxProfileConfig {
@@ -388,6 +394,8 @@ pub struct SandboxProfileConfig {
     pub security_schema_revision: Option<String>,
     pub fallback: SandboxFallbackProfile,
     pub routing: SandboxRoutingProfileConfig,
+    #[serde(default = "default_max_global_sessions")]
+    pub max_global_sessions: u32,
     pub docker: Option<DockerSandboxProfileConfig>,
     pub windows_native: Option<WindowsNativeSandboxProfileConfig>,
     pub linux_native: Option<LinuxNativeSandboxProfileConfig>,
@@ -704,6 +712,10 @@ fn validate_sandbox_profile(profile: &SandboxProfileConfig) -> Result<()> {
     if !profile.enabled {
         return Ok(());
     }
+    anyhow::ensure!(
+        (1..=256).contains(&profile.max_global_sessions),
+        "sandbox.max_global_sessions must be within 1..=256"
+    );
     if profile.security_schema_revision.as_deref() != Some("v0.20.0-m2") {
         anyhow::bail!("sandbox docker config requires v0.20.0-m2 fields");
     }

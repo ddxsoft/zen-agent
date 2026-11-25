@@ -37,7 +37,7 @@ pub use local_profile::{
     SchedulerWorkerProfileConfig, SemanticFoldProfileConfig, SemanticFoldRouteProfileConfig,
     ServiceProfileConfig, StewardshipSchedulerProfileConfig, TimeoutDecisionProfile,
     UnsupportedCapabilityReason, WindowsNativeSandboxProfileConfig, WorkspaceMountProfile,
-    DEFAULT_PROFILE_MAX_CONTEXT_UNITS,
+    DEFAULT_MAX_GLOBAL_SESSIONS, DEFAULT_PROFILE_MAX_CONTEXT_UNITS,
 };
 use zen_agent_domain::WorkspaceId;
 

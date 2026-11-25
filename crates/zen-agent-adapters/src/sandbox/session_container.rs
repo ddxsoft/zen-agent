@@ -16,6 +16,50 @@ use zen_agent_ports::{
 };
 mod stdio;
 
+/// Builds Docker CLI resource-limit flags from [`DockerSandboxProfileConfig`]
+/// instead of hardcoded defaults.
+pub fn session_container_resource_args(config: &DockerSandboxProfileConfig) -> Vec<String> {
+    let cpu_millis = if config.cpu_millis == 0 {
+        2000
+    } else {
+        config.cpu_millis
+    };
+    let cpus = if cpu_millis % 1000 == 0 {
+        format!("{}", cpu_millis / 1000)
+    } else {
+        format!("{:.3}", f64::from(cpu_millis) / 1000.0)
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
+    };
+    let memory_mb = if config.memory_mb == 0 {
+        4096
+    } else {
+        config.memory_mb
+    };
+    let pids_limit = if config.pids_limit == 0 {
+        256
+    } else {
+        config.pids_limit
+    };
+    let tmpfs_mb = if config.tmpfs_mb == 0 {
+        512
+    } else {
+        config.tmpfs_mb
+    };
+    vec![
+        format!("--cpus={cpus}"),
+        format!("--memory={memory_mb}m"),
+        format!("--memory-swap={memory_mb}m"),
+        format!("--pids-limit={pids_limit}"),
+        format!(
+            "--user={}:{}",
+            config.container_identity.uid, config.container_identity.gid
+        ),
+        format!("--tmpfs=/tmp:rw,noexec,nosuid,nodev,size={tmpfs_mb}m"),
+    ]
+}
+
 pub struct DockerSessionContainers<T> {
     control: DockerControlPlane<T>,
     config: DockerSandboxProfileConfig,
@@ -253,7 +297,7 @@ impl<T: DockerCliTransport + 'static> SessionContainerPort for DockerSessionCont
                     .contains([',', '\n', '\r']),
                 "workspace.storage_link_denied"
             );
-            let args = vec![
+            let mut args = vec![
                 "create".into(),
                 "--pull=never".into(),
                 "--name".into(),
@@ -270,12 +314,9 @@ impl<T: DockerCliTransport + 'static> SessionContainerPort for DockerSessionCont
                 "--read-only".into(),
                 "--cap-drop=ALL".into(),
                 "--security-opt=no-new-privileges=true".into(),
-                "--cpus=2".into(),
-                "--memory=4g".into(),
-                "--memory-swap=4g".into(),
-                "--pids-limit=256".into(),
-                "--user=65532:65532".into(),
-                "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=512m".into(),
+            ];
+            args.extend(session_container_resource_args(&self.config));
+            args.extend([
                 format!(
                     "--mount=type=bind,src={},dst=/workspace",
                     spec.workspace_path.display()
@@ -287,7 +328,7 @@ impl<T: DockerCliTransport + 'static> SessionContainerPort for DockerSessionCont
                 "-I".into(),
                 "-c".into(),
                 "import time; time.sleep(2147483647)".into(),
-            ];
+            ]);
             let output = self.invoke(args).await?;
             ensure!(output.exit_code == 0, "session.container_create_failed");
             ensure!(

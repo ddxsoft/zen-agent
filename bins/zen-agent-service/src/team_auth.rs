@@ -93,7 +93,7 @@ pub struct TeamIngress {
     pub(crate) governance_app: Option<zen_agent_app::ZenAgentApp>,
     pub(crate) team_audit: Option<Arc<SqliteRuntimeStateStore>>,
     auth: Option<Arc<TeamAuthService>>,
-    data_ready: bool,
+    data_ready: Arc<std::sync::atomic::AtomicBool>,
     execution_probe: Arc<tokio::sync::Mutex<Option<(std::time::Instant, bool)>>>,
     verification_uri: String,
     authority: String,
@@ -124,7 +124,7 @@ impl TeamIngress {
             governance_app: None,
             team_audit: None,
             auth: Some(auth),
-            data_ready: false,
+            data_ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             execution_probe: Default::default(),
             verification_uri: format!("{origin}/auth/device"),
             authority,
@@ -252,7 +252,7 @@ impl TeamIngress {
                 governance_app: None,
                 team_audit: None,
                 auth: None,
-                data_ready: false,
+                data_ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 execution_probe: Default::default(),
                 verification_uri: String::new(),
                 authority: String::new(),
@@ -369,11 +369,22 @@ impl TeamIngress {
                 ingress.resources = Some((store, access));
             }
         }
-        ingress.data_ready = true;
+        ingress.set_data_ready(true);
         Ok(ingress)
     }
+    pub fn is_data_ready(&self) -> bool {
+        self.data_ready.load(std::sync::atomic::Ordering::Acquire)
+    }
+    pub fn set_data_ready(&self, ready: bool) {
+        self.data_ready
+            .store(ready, std::sync::atomic::Ordering::Release);
+    }
     async fn execution_available(&self) -> bool {
-        let Some(workspaces) = self.workspace_files.as_ref().filter(|_| self.data_ready) else {
+        let Some(workspaces) = self
+            .workspace_files
+            .as_ref()
+            .filter(|_| self.is_data_ready())
+        else {
             return false;
         };
         let refresh_interval = std::time::Duration::from_secs(5);
@@ -469,7 +480,7 @@ impl TeamIngress {
                 | "/zenagent.control.v1.ProviderControl/SwitchProviderProfile"
                 | "/zenagent.control.v1.ChannelControl/SetChannelEnabled"
         );
-        let execution = self.data_ready
+        let execution = self.is_data_ready()
             && matches!(
                 path,
                 "/zenagent.control.v1.SessionControl/SubmitPrompt"
@@ -661,7 +672,7 @@ pub fn router(ingress: TeamIngress) -> Router {
         .route(
             "/health/ready",
             get(|State(ingress): State<TeamIngress>| async move {
-                let ready = ingress.data_ready;
+                let ready = ingress.is_data_ready();
                 (
                     health_status(ready),
                     Json(json!({"ready":ready,"data_ready":ready})),

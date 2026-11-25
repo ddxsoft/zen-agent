@@ -630,6 +630,7 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
             local_executable: zen_agent_core::SandboxRouteProfile::DockerRequired,
             mcp_stdio: zen_agent_core::SandboxRouteProfile::DockerRequired,
         },
+        max_global_sessions: zen_agent_core::DEFAULT_MAX_GLOBAL_SESSIONS,
         docker: Some(zen_agent_core::DockerSandboxProfileConfig {
             enabled: true,
             image: format!("agentos/runner@sha256:{}", "a".repeat(64)),
@@ -2366,6 +2367,7 @@ async fn team_service_starts_http_server_and_pairing_flow_without_feishu_config(
             local_executable: zen_agent_core::SandboxRouteProfile::DockerRequired,
             mcp_stdio: zen_agent_core::SandboxRouteProfile::DockerRequired,
         },
+        max_global_sessions: zen_agent_core::DEFAULT_MAX_GLOBAL_SESSIONS,
         docker: Some(zen_agent_core::DockerSandboxProfileConfig {
             enabled: true,
             image: format!("agentos/runner@sha256:{}", "a".repeat(64)),

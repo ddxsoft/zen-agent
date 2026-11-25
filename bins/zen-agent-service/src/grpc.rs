@@ -943,7 +943,19 @@ impl ControlPlaneGrpc {
                 }
             };
 
+        if let Some(sandbox) = &config.sandbox {
+            provider_profiles.set_max_global_sessions(sandbox.max_global_sessions);
+        }
         let team_ingress = team_ingress.with_governance_app(app.clone());
+        if team_ingress.team_enforced() {
+            let reconciled = provider_profiles.reconcile_interrupted_team_tasks().await?;
+            if reconciled > 0 {
+                tracing::warn!(
+                    reconciled,
+                    "reconciled residual interrupted team tasks on startup"
+                );
+            }
+        }
         Ok(Self {
             team_ingress,
             semantic_memory: semantic_memory.start(),
@@ -1357,6 +1369,9 @@ where
     let semantic_for_shutdown = grpc.semantic_memory.clone();
     let history_for_shutdown = grpc.history_evidence.clone();
     let feedback_for_shutdown = grpc.knowledge_feedback.clone();
+    const TEAM_HTTP_SHUTDOWN_GRACE_SECS: u64 = 25;
+    let team_ingress_for_shutdown = grpc.team_ingress.clone();
+    let is_team_mode = grpc.team_ingress.team_enforced();
     let stopping = tokio_util::sync::CancellationToken::new();
     let mut http_task = if grpc.team_ingress.team_enforced() {
         let auth = config
@@ -1430,6 +1445,7 @@ where
             if let Some(semantic)=&semantic_for_shutdown {semantic.stop();}
             if let Some(history)=&history_for_shutdown {history.stop();}
             if let Some(feedback)=&feedback_for_shutdown {feedback.stop();}
+            team_ingress_for_shutdown.set_data_ready(false);
             composition.stop_ingress(); stopping.cancel();
             (result, composition.drain_mobile().await)
         }
@@ -1437,6 +1453,7 @@ where
             if let Some(semantic)=&semantic_for_shutdown {semantic.stop();}
             if let Some(history)=&history_for_shutdown {history.stop();}
             if let Some(feedback)=&feedback_for_shutdown {feedback.stop();}
+            team_ingress_for_shutdown.set_data_ready(false);
             composition.stop_ingress(); stopping.cancel();
             let deadline=composition.shutdown_deadline();
             let (drain, result)=tokio::join!(composition.drain_mobile(),tokio::time::timeout_at(deadline,&mut server));
@@ -1463,10 +1480,16 @@ where
     let _ = delivery_stop_for_shutdown.send(true);
     let _ = session_skill_cleanup_stop_for_shutdown.send(true);
     if let Some(mut task) = http_task.take() {
-        if tokio::time::timeout(std::time::Duration::from_secs(1), &mut task)
-            .await
-            .is_err()
-        {
+        let http_grace = if is_team_mode {
+            StdDuration::from_secs(TEAM_HTTP_SHUTDOWN_GRACE_SECS)
+        } else {
+            StdDuration::from_secs(5)
+        };
+        if tokio::time::timeout(http_grace, &mut task).await.is_err() {
+            tracing::warn!(
+                grace_secs = http_grace.as_secs(),
+                "HTTP server did not drain within shutdown grace window; aborting"
+            );
             task.abort();
             let _ = task.await;
         }
