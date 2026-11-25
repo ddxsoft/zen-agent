@@ -132,6 +132,78 @@
       "operation_or_control_kind": "fixed_repository_candidate_bundle",
       "contract_revision": "v0.24.0-m2-repository-bundle-v1",
       "dynamic_test": "v024_session_worker_boundary repository_bundle_"
+    },
+    {
+      "path": "crates/zen-agent-adapters/src/sandbox/native_local.rs",
+      "owner_type": "NativeLocalSandboxRuntime",
+      "enclosing_function": "SandboxRuntimePort::activate_one_shot",
+      "constructor": "tokio::process::Command",
+      "callsite_anchor": "SandboxRuntimePort::activate_one_shot::tokio::process::Command::new#1",
+      "expected_cardinality": 1,
+      "boundary_kind": "personal_native_sandbox",
+      "operation_or_control_kind": "authorized_native_local_oneshot",
+      "contract_revision": "v0.25.0-p-m1-1-native-local-v1",
+      "dynamic_test": "native_local_sandbox_p_m1_1_smoke"
+    },
+    {
+      "path": "crates/zen-agent-adapters/src/sandbox/native_local.rs",
+      "owner_type": "NativeLocalSandboxRuntime",
+      "enclosing_function": "SandboxRuntimePort::activate_one_shot",
+      "constructor": "tokio::process::Command::spawn",
+      "callsite_anchor": "SandboxRuntimePort::activate_one_shot::tokio::process::Command::spawn#1",
+      "expected_cardinality": 1,
+      "boundary_kind": "personal_native_sandbox",
+      "operation_or_control_kind": "authorized_native_local_oneshot",
+      "contract_revision": "v0.25.0-p-m1-1-native-local-v1",
+      "dynamic_test": "native_local_sandbox_p_m1_1_smoke"
+    },
+    {
+      "path": "bins/zen-agent-cli/src/daemon.rs",
+      "owner_type": "module",
+      "enclosing_function": "process_is_alive",
+      "constructor": "std::process::Command",
+      "callsite_anchor": "process_is_alive::std::process::Command::new#1",
+      "expected_cardinality": 2,
+      "boundary_kind": "personal_cli_daemon",
+      "operation_or_control_kind": "local_daemon_liveness_probe",
+      "contract_revision": "v0.25.0-p-m1-2-personal-daemon-v1",
+      "dynamic_test": "personal_daemon_auto_launch_p_m1_2_smoke"
+    },
+    {
+      "path": "bins/zen-agent-cli/src/daemon.rs",
+      "owner_type": "module",
+      "enclosing_function": "ensure_local_personal_daemon",
+      "constructor": "std::process::Command",
+      "callsite_anchor": "ensure_local_personal_daemon::std::process::Command::new#1",
+      "expected_cardinality": 2,
+      "boundary_kind": "personal_cli_daemon",
+      "operation_or_control_kind": "local_daemon_bootstrap_and_launch",
+      "contract_revision": "v0.25.0-p-m1-2-personal-daemon-v1",
+      "dynamic_test": "personal_daemon_auto_launch_p_m1_2_smoke"
+    },
+    {
+      "path": "bins/zen-agent-cli/src/daemon.rs",
+      "owner_type": "module",
+      "enclosing_function": "ensure_local_personal_daemon",
+      "constructor": "std::process::Command::spawn",
+      "callsite_anchor": "ensure_local_personal_daemon::std::process::Command::spawn#1",
+      "expected_cardinality": 1,
+      "boundary_kind": "personal_cli_daemon",
+      "operation_or_control_kind": "local_daemon_bootstrap_and_launch",
+      "contract_revision": "v0.25.0-p-m1-2-personal-daemon-v1",
+      "dynamic_test": "personal_daemon_auto_launch_p_m1_2_smoke"
+    },
+    {
+      "path": "bins/zen-agent-cli/src/daemon.rs",
+      "owner_type": "module",
+      "enclosing_function": "daemon_stop",
+      "constructor": "std::process::Command",
+      "callsite_anchor": "daemon_stop::std::process::Command::new#1",
+      "expected_cardinality": 3,
+      "boundary_kind": "personal_cli_daemon",
+      "operation_or_control_kind": "local_daemon_stop_signal",
+      "contract_revision": "v0.25.0-p-m1-2-personal-daemon-v1",
+      "dynamic_test": "personal_daemon_auto_launch_p_m1_2_smoke"
     }
   ]
 }

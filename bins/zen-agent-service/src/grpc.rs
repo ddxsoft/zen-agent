@@ -354,6 +354,7 @@ pub struct ControlPlaneGrpc {
     pub(crate) team_ingress: crate::team_auth::TeamIngress,
     semantic_memory: Option<Arc<crate::memory_retrieval::SemanticMemorySupervisor>>,
     history_evidence: Option<Arc<crate::history_evidence::HistoryEvidenceSupervisor>>,
+    #[cfg(feature = "edition-personal")]
     pub(crate) mobile_setup: Option<Arc<crate::mobile::PreparedMobile>>,
     knowledge_feedback: Option<Arc<crate::knowledge_feedback::KnowledgeFeedbackSupervisor>>,
     channel_bridge_secret_ref: Option<String>,
@@ -611,7 +612,10 @@ impl ControlPlaneGrpc {
             .await?;
             tracing::info!(ownership_rows, "local session ownership preparation");
         }
+        #[cfg(feature = "edition-personal")]
         let mobile_setup = crate::mobile::PreparedMobile::load(config)?.map(Arc::new);
+        #[cfg(not(feature = "edition-personal"))]
+        crate::mobile::ensure_personal_mobile_disabled(config)?;
         let initial_status = config.chat_model.provider_status();
         let provider_profiles = match (&config.sandbox, &config.approval) {
             (Some(_), Some(approval)) => {
@@ -888,6 +892,7 @@ impl ControlPlaneGrpc {
         )
         .await;
         app_builder = knowledge_feedback.apply(app_builder);
+        #[cfg(feature = "edition-personal")]
         if let Some(mobile) = &mobile_setup {
             app_builder = app_builder
                 .with_result_admission(mobile.bindings.clone(), mobile.admission.clone());
@@ -926,11 +931,14 @@ impl ControlPlaneGrpc {
         if let Some(feishu) = &config.feishu {
             app_builder = app_builder.with_team_feishu(feishu.clone());
         }
+        #[cfg(feature = "edition-team")]
         if let Some(transport) = feishu_transport_override {
             let registry = zen_agent_channel_composition::ChannelTransportRegistry::default()
                 .with_feishu_outbound_for_test(transport);
             app_builder = app_builder.with_channel_transport_registry(Arc::new(registry));
         }
+        #[cfg(not(feature = "edition-team"))]
+        let _ = feishu_transport_override;
         let catalog = FilesystemSkillCatalog::new(
             config.profile_dir.join("skills"),
             config.workspace_root.join("skills"),
@@ -971,6 +979,7 @@ impl ControlPlaneGrpc {
             semantic_memory: semantic_memory.start(),
             history_evidence: history_evidence.start(),
             knowledge_feedback: knowledge_feedback.start(),
+            #[cfg(feature = "edition-personal")]
             mobile_setup,
             shell: ServiceShellAppService::for_phase4_ready(),
             channel_bridge_secret_ref: config
@@ -1384,18 +1393,25 @@ where
     let is_team_mode = grpc.team_ingress.team_enforced();
     let stopping = tokio_util::sync::CancellationToken::new();
     let mut http_task = if grpc.team_ingress.team_enforced() {
-        let auth = config
-            .auth
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("team.auth.not_configured"))?;
-        let http_listener = TcpListener::bind(&auth.listen_address).await?;
-        let router = crate::team_auth::router(grpc.team_ingress.clone());
-        let stop = stopping.clone();
-        Some(tokio::spawn(async move {
-            axum::serve(http_listener, router)
-                .with_graceful_shutdown(stop.cancelled_owned())
-                .await
-        }))
+        #[cfg(feature = "edition-team")]
+        {
+            let auth = config
+                .auth
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("team.auth.not_configured"))?;
+            let http_listener = TcpListener::bind(&auth.listen_address).await?;
+            let router = crate::team_auth::router(grpc.team_ingress.clone());
+            let stop = stopping.clone();
+            Some(tokio::spawn(async move {
+                axum::serve(http_listener, router)
+                    .with_graceful_shutdown(stop.cancelled_owned())
+                    .await
+            }))
+        }
+        #[cfg(not(feature = "edition-team"))]
+        {
+            anyhow::bail!("team_enforced mode requires the `edition-team` feature; use zen-team");
+        }
     } else {
         #[cfg(feature = "edition-personal")]
         let personal_http_task =
@@ -1411,7 +1427,14 @@ where
                 None
             };
         #[cfg(not(feature = "edition-personal"))]
-        let personal_http_task = None;
+        let personal_http_task = {
+            if config.mobile_http.is_some() {
+                anyhow::bail!(
+                    "personal mobile_http requires the `edition-personal` feature; use zen-personal"
+                );
+            }
+            None
+        };
         personal_http_task
     };
     composition.ready();

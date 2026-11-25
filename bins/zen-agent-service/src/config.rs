@@ -767,6 +767,65 @@ pub fn resolve_service_config(
     let profile_dir = resolve_profile_dir(profile_dir)?;
     let layout = LocalProfileLayout::from_profile_dir(&profile_dir);
     let profile = load_service_profile_config(&layout.service_config_path)?;
+    resolve_service_config_from_profile(
+        explicit_bind_address,
+        explicit_database_url,
+        profile_dir,
+        profile,
+    )
+}
+
+/// Resolves configuration for the `zen-team` edition using FHS defaults
+/// (`/etc/zen-agent`) and fail-closed `team_profile` validation. Never falls
+/// back to workspace-local `.zen-agent/`.
+pub fn resolve_team_service_config(
+    explicit_bind_address: Option<SocketAddr>,
+    explicit_database_url: Option<String>,
+    explicit_profile_dir: Option<PathBuf>,
+) -> Result<ResolvedServiceConfig> {
+    let profile_dir = explicit_profile_dir
+        .or_else(|| env::var_os("ZEN_AGENT_PROFILE_DIR").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from(zen_agent_core::team_profile::DEFAULT_TEAM_CONFIG_DIR));
+    let profile_dir = resolve_profile_dir(profile_dir)?;
+    let profile = zen_agent_core::team_profile::load_team_service_profile_config(&profile_dir)?;
+    resolve_service_config_from_profile(
+        explicit_bind_address,
+        explicit_database_url,
+        profile_dir,
+        Some(profile),
+    )
+}
+
+/// Resolves configuration for the `zen-personal` edition using `.zen-agent/`
+/// defaults and fail-closed `personal_profile` validation.
+pub fn resolve_personal_service_config(
+    explicit_bind_address: Option<SocketAddr>,
+    explicit_database_url: Option<String>,
+    explicit_profile_dir: Option<PathBuf>,
+) -> Result<ResolvedServiceConfig> {
+    let profile_dir = explicit_profile_dir
+        .or_else(|| env::var_os("ZEN_AGENT_PROFILE_DIR").map(PathBuf::from))
+        .unwrap_or_else(|| {
+            PathBuf::from(zen_agent_core::personal_profile::DEFAULT_PERSONAL_PROFILE_DIR_NAME)
+        });
+    let profile_dir = resolve_profile_dir(profile_dir)?;
+    let profile =
+        zen_agent_core::personal_profile::load_personal_service_profile_config(&profile_dir)?;
+    resolve_service_config_from_profile(
+        explicit_bind_address,
+        explicit_database_url,
+        profile_dir,
+        profile,
+    )
+}
+
+fn resolve_service_config_from_profile(
+    explicit_bind_address: Option<SocketAddr>,
+    explicit_database_url: Option<String>,
+    profile_dir: PathBuf,
+    profile: Option<zen_agent_core::ServiceProfileConfig>,
+) -> Result<ResolvedServiceConfig> {
+    let layout = LocalProfileLayout::from_profile_dir(&profile_dir);
     let sandbox = profile.as_ref().and_then(|config| config.sandbox.clone());
     let approval = profile.as_ref().and_then(|config| config.approval.clone());
 

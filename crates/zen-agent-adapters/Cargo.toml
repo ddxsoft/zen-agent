@@ -6,7 +6,7 @@ license.workspace = true
 
 [features]
 default = ["full"]
-desktop-keyring = ["dep:keyring"]
+desktop-keyring = ["protected-secrets", "dep:keyring"]
 windows-platform = ["dep:windows-sys"]
 protected-secrets = ["dep:anyhow", "dep:async-trait"]
 local-embeddings = ["dep:ort", "dep:tokenizers", "dep:anyhow", "dep:serde", "dep:serde_json", "dep:sha2", "dep:async-trait", "dep:tokio", "dep:tokio-util", "dep:zen-agent-domain", "dep:zen-agent-ports"]
@@ -28,6 +28,7 @@ channels = [
 ]
 core-runtime = [
   "protected-secrets",
+  "dep:windows-sys",
   "dep:tokio-util",
   "dep:hmac",
   "dep:jsonwebtoken",

@@ -147,6 +147,31 @@ fn personal_init_profile_creates_workspace_profile_and_serve_rejects_team_profil
     let profile_dir = temp.path().join(".zen-agent");
     assert!(profile_dir.join("service.json").is_file());
     assert!(profile_dir.join("client.json").is_file());
+    let loaded =
+        zen_agent_core::personal_profile::load_personal_service_profile_config(&profile_dir)
+            .expect("load personal service.json")
+            .expect("service.json present");
+    assert_eq!(
+        loaded.auth.as_ref().map(|a| a.mode),
+        Some(AuthMode::LocalDevSingleUser)
+    );
+    let sandbox = loaded
+        .sandbox
+        .as_ref()
+        .expect("zen-personal init-profile must configure native local sandbox");
+    assert!(
+        sandbox.enabled,
+        "zen-personal init-profile must enable sandbox"
+    );
+    assert_eq!(
+        sandbox.routing.local_interactive,
+        zen_agent_core::SandboxRouteProfile::NativePreferred,
+        "zen-personal init-profile must route local_interactive to NativePreferred"
+    );
+    assert!(
+        loaded.approval.is_some(),
+        "zen-personal init-profile must preconfigure supervised approval policy"
+    );
 
     let team_profile_dir = temp.path().join("team-profile");
     fs::create_dir_all(&team_profile_dir).expect("create team profile dir");

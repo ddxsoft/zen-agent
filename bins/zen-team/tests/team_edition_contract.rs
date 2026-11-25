@@ -158,3 +158,45 @@ fn team_serve_binary_fails_closed_on_local_dev_profile() {
         "expected fail-closed edition error on stderr, got:\n{stderr}"
     );
 }
+
+#[test]
+fn team_serve_never_falls_back_to_cwd_dot_zen_agent() {
+    if std::path::Path::new("/etc/zen-agent/service.json").exists() {
+        return;
+    }
+    let temp = tempfile::tempdir().expect("tempdir");
+    let cwd_profile = temp.path().join(".zen-agent");
+    fs::create_dir_all(&cwd_profile).expect("create .zen-agent");
+    // Even if a team_enforced profile sits in CWD/.zen-agent, zen-team without
+    // --profile-dir must look at /etc/zen-agent and never fall back to .zen-agent.
+    fs::write(
+        cwd_profile.join("service.json"),
+        r#"{
+  "bind_address": "127.0.0.1:0",
+  "auth": {
+    "mode": "team_enforced",
+    "public_origin": "https://cwd-sentinel.example.com"
+  },
+  "chat_model": {
+    "provider": "stub"
+  }
+}"#,
+    )
+    .expect("write cwd service.json");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_zen-team"))
+        .args(["serve"])
+        .current_dir(temp.path())
+        .env_remove("ZEN_AGENT_PROFILE_DIR")
+        .output()
+        .expect("run zen-team serve without --profile-dir");
+    assert!(
+        !output.status.success(),
+        "zen-team serve must fail closed instead of falling back to ./.zen-agent"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("/etc/zen-agent") && stderr.contains("missing team service.json"),
+        "expected FHS fail-closed error on stderr, got:\n{stderr}"
+    );
+}

@@ -54,7 +54,7 @@ pub async fn check(profile_dir: PathBuf) -> DeploymentReport {
         ready: true,
         checks: Vec::new(),
     };
-    let config = match crate::config::resolve_service_config(None, None, Some(profile_dir)) {
+    let config = match crate::config::resolve_team_service_config(None, None, Some(profile_dir)) {
         Ok(config) => config,
         Err(_) => {
             report.fail(

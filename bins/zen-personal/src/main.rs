@@ -47,12 +47,14 @@ enum Command {
     },
     /// Zero-dependency HTTP liveness probe.
     Healthcheck {
-        #[arg(long, default_value = "127.0.0.1:8089")]
-        address: String,
+        #[arg(long)]
+        address: Option<String>,
         #[arg(long, default_value = "/health/live")]
         path: String,
         #[arg(long)]
         host: Option<String>,
+        #[arg(long)]
+        profile_dir: Option<PathBuf>,
     },
 }
 
@@ -69,7 +71,7 @@ async fn service_main() -> Result<()> {
             database_url,
             profile_dir,
         } => {
-            let config = zen_agent_service::config::resolve_service_config(
+            let config = zen_agent_service::config::resolve_personal_service_config(
                 bind_address,
                 database_url,
                 profile_dir,
@@ -78,7 +80,7 @@ async fn service_main() -> Result<()> {
             Box::pin(zen_agent_service::run_with_config(config)).await
         }
         Command::InitProfile { root_dir } => {
-            let layout = zen_agent_service::initialize_profile(root_dir.as_deref())?;
+            let layout = zen_agent_service::initialize_personal_profile(root_dir.as_deref())?;
             println!("profile_dir: {}", layout.profile_dir.display());
             println!(
                 "service_config_path: {}",
@@ -104,6 +106,15 @@ async fn service_main() -> Result<()> {
             address,
             path,
             host,
-        } => zen_agent_service::run_healthcheck(&address, &path, host.as_deref()).await,
+            profile_dir,
+        } => {
+            zen_agent_service::run_healthcheck_with_profile(
+                address.as_deref(),
+                &path,
+                host.as_deref(),
+                profile_dir.as_deref(),
+            )
+            .await
+        }
     }
 }

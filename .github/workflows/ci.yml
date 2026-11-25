@@ -131,6 +131,7 @@ jobs:
           --test team_governance_and_tokens_m2_6_smoke
           --test native_local_sandbox_p_m1_1_smoke
           --test encrypted_secret_backend_smoke
+          --test v0200_m5_source_closure
 
       - name: Test cross-user profile prompt isolation
         run: >-

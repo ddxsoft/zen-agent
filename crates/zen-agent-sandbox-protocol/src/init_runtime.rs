@@ -329,6 +329,8 @@ where
     run_bridge_inner(input, output, bundle_root, limits, false).await
 }
 
+const IMAGE_MCP_BUNDLE_ROOT: &str = "/opt/zen-agent/mcp";
+
 /// Session mode: the whole image is pinned and read-only. Keep bundle hashes,
 /// while allowing preinstalled image interpreters and dynamic dependencies.
 pub async fn run_image_bridge<R, W>(
@@ -341,10 +343,33 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    if !bundle_root.starts_with("/opt/zen-agent/mcp") {
+    let canonical_bundle =
+        resolve_image_bundle_root(Path::new(IMAGE_MCP_BUNDLE_ROOT), bundle_root)?;
+    run_bridge_inner(input, output, &canonical_bundle, limits, true).await
+}
+
+fn resolve_image_bundle_root(
+    allowed_root: &Path,
+    bundle_root: &Path,
+) -> Result<PathBuf, InitError> {
+    if !bundle_root.is_absolute()
+        || bundle_root
+            .components()
+            .any(|component| matches!(component, Component::ParentDir | Component::CurDir))
+        || !bundle_root.starts_with(allowed_root)
+    {
         return Err(InitError::Bundle);
     }
-    run_bridge_inner(input, output, bundle_root, limits, true).await
+    let metadata = std::fs::symlink_metadata(bundle_root).map_err(|_| InitError::Bundle)?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(InitError::Bundle);
+    }
+    let canonical_allowed = std::fs::canonicalize(allowed_root).map_err(|_| InitError::Bundle)?;
+    let canonical_bundle = std::fs::canonicalize(bundle_root).map_err(|_| InitError::Bundle)?;
+    if !canonical_bundle.is_dir() || !canonical_bundle.starts_with(&canonical_allowed) {
+        return Err(InitError::Bundle);
+    }
+    Ok(canonical_bundle)
 }
 
 async fn run_bridge_inner<R, W>(
@@ -686,11 +711,14 @@ fn load_runtime_bundle(bundle_root: &Path) -> Result<WorkloadBundleManifest, Ini
 
 #[cfg(unix)]
 fn configure_child_process_tree(command: &mut Command) -> Result<(), InitError> {
-    // The init is PID 1 in the OCI container; subreaper is also enabled so the
-    // same behavior remains testable when launched directly.
-    let result = unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) };
-    if result != 0 {
-        return Err(InitError::Spawn);
+    #[cfg(target_os = "linux")]
+    {
+        // The init is PID 1 in the OCI container; subreaper is also enabled so the
+        // same behavior remains testable when launched directly.
+        let result = unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) };
+        if result != 0 {
+            return Err(InitError::Spawn);
+        }
     }
     command.process_group(0);
     Ok(())
@@ -921,4 +949,64 @@ fn checked_bundle_path(root: &Path, relative: &str) -> Result<PathBuf, InitError
         return Err(InitError::Bundle);
     }
     Ok(canonical)
+}
+
+#[cfg(test)]
+mod image_bundle_root_tests {
+    use super::*;
+
+    #[test]
+    fn image_bundle_root_accepts_canonical_child_and_rejects_traversal_and_symlinks() {
+        let base = tempfile::tempdir().unwrap();
+        let allowed = base.path().join("mcp");
+        let valid_child = allowed.join("server-a");
+        let outside = base.path().join("workspace-evil");
+        std::fs::create_dir_all(&valid_child).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        let resolved = resolve_image_bundle_root(&allowed, &valid_child).unwrap();
+        assert_eq!(resolved, std::fs::canonicalize(&valid_child).unwrap());
+
+        // Reject lexical `..` traversal out of allowed root.
+        let traversal = allowed.join("..").join("workspace-evil");
+        assert!(matches!(
+            resolve_image_bundle_root(&allowed, &traversal),
+            Err(InitError::Bundle)
+        ));
+
+        // Reject `..` even if it stays inside allowed root.
+        let dotdot_inside = valid_child.join("..").join("server-a");
+        assert!(matches!(
+            resolve_image_bundle_root(&allowed, &dotdot_inside),
+            Err(InitError::Bundle)
+        ));
+
+        // Reject completely outside paths and relative paths.
+        assert!(matches!(
+            resolve_image_bundle_root(&allowed, &outside),
+            Err(InitError::Bundle)
+        ));
+        assert!(matches!(
+            resolve_image_bundle_root(&allowed, Path::new("mcp/server-a")),
+            Err(InitError::Bundle)
+        ));
+
+        #[cfg(unix)]
+        {
+            let link_escape = allowed.join("link-evil");
+            std::os::unix::fs::symlink(&outside, &link_escape).unwrap();
+            assert!(matches!(
+                resolve_image_bundle_root(&allowed, &link_escape),
+                Err(InitError::Bundle)
+            ));
+
+            let nested_escape_parent = allowed.join("link-parent");
+            std::os::unix::fs::symlink(&outside, &nested_escape_parent).unwrap();
+            std::fs::create_dir_all(outside.join("nested")).unwrap();
+            assert!(matches!(
+                resolve_image_bundle_root(&allowed, &nested_escape_parent.join("nested")),
+                Err(InitError::Bundle)
+            ));
+        }
+    }
 }

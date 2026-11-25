@@ -65,12 +65,14 @@ enum Command {
     },
     /// Zero-dependency HTTP liveness probe for container HEALTHCHECK.
     Healthcheck {
-        #[arg(long, default_value = "127.0.0.1:8089")]
-        address: String,
+        #[arg(long)]
+        address: Option<String>,
         #[arg(long, default_value = "/health/live")]
         path: String,
         #[arg(long)]
         host: Option<String>,
+        #[arg(long)]
+        profile_dir: Option<PathBuf>,
     },
 }
 
@@ -275,6 +277,15 @@ async fn service_main() -> Result<()> {
             address,
             path,
             host,
-        } => zen_agent_service::run_healthcheck(&address, &path, host.as_deref()).await,
+            profile_dir,
+        } => {
+            zen_agent_service::run_healthcheck_with_profile(
+                address.as_deref(),
+                &path,
+                host.as_deref(),
+                profile_dir.as_deref(),
+            )
+            .await
+        }
     }
 }

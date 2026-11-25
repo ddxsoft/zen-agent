@@ -54,18 +54,9 @@ const BRIDGE_ROUTES: &[&str] = &[
     "/zenagent.control.v1.ChannelControl/SubmitIngress",
     "/zenagent.control.v1.ChannelControl/SubmitChannelIngress",
 ];
-#[cfg(feature = "edition-team")]
 const COOKIE: &str = zen_agent_http::team::TEAM_LOGIN_COOKIE;
-#[cfg(not(feature = "edition-team"))]
-const COOKIE: &str = "__Host-zen-login";
-#[cfg(feature = "edition-team")]
 const SESSION_COOKIE: &str = zen_agent_http::team::TEAM_SESSION_COOKIE;
-#[cfg(not(feature = "edition-team"))]
-const SESSION_COOKIE: &str = "zen_team_session";
-#[cfg(feature = "edition-team")]
 const WEB_CSRF_HEADER: &str = zen_agent_http::team::TEAM_WEB_CSRF_HEADER;
-#[cfg(not(feature = "edition-team"))]
-const WEB_CSRF_HEADER: &str = "x-zen-requested-with";
 
 /// Only a hash is retained by long-lived responses; never the bearer secret.
 #[derive(Clone)]
@@ -103,7 +94,6 @@ pub struct TeamIngress {
     pub(crate) workspace_files: Option<Arc<zen_agent_app::workspace::WorkspaceService>>,
     pub(crate) active_prompt_tasks:
         Arc<tokio::sync::Mutex<std::collections::HashMap<uuid::Uuid, tokio::task::AbortHandle>>>,
-    #[cfg(feature = "edition-team")]
     rate_limiter: zen_agent_http::team::TeamRateLimiter,
     resources: Option<(
         Arc<SqliteRuntimeStateStore>,
@@ -138,7 +128,6 @@ impl TeamIngress {
             resources: None,
             workspace_files: None,
             active_prompt_tasks: Default::default(),
-            #[cfg(feature = "edition-team")]
             rate_limiter: zen_agent_http::team::TeamRateLimiter::new(),
         })
     }
@@ -269,7 +258,6 @@ impl TeamIngress {
                 resources: None,
                 workspace_files: None,
                 active_prompt_tasks: Default::default(),
-                #[cfg(feature = "edition-team")]
                 rate_limiter: zen_agent_http::team::TeamRateLimiter::new(),
             });
         }
@@ -719,7 +707,6 @@ async fn http_authorize(
     mut request: Request,
     next: Next,
 ) -> Response {
-    #[cfg(feature = "edition-team")]
     if let Some(bucket) =
         zen_agent_http::team::TeamRateLimiter::classify(request.method(), request.uri().path())
     {
