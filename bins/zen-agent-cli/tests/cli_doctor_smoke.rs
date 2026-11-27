@@ -675,6 +675,22 @@ fn doctor_binary_reports_invalid_config_instead_of_aborting_early() -> anyhow::R
     assert_eq!(value["ok"], false);
     assert_eq!(value["error"]["category"], "config");
     assert_eq!(value["error"]["code"], "DOCTOR_CHECK_FAILED");
+    let message = value["error"]["message"]
+        .as_str()
+        .expect("doctor failure message is a string");
+    assert!(
+        message.contains("client_config"),
+        "doctor failure must name the failing check, got: {message}"
+    );
+    let checks = value["error"]["details"]["checks"]
+        .as_array()
+        .expect("doctor failure must carry structured checks");
+    assert!(
+        checks
+            .iter()
+            .any(|check| check["name"] == "client_config" && check["status"] == "fail"),
+        "structured checks must contain the failing client_config check, got: {checks:?}"
+    );
     Ok(())
 }
 #[tokio::test]

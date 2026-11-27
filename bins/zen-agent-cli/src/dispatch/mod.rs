@@ -344,8 +344,9 @@ pub async fn run_cli_typed_with_control(
         } else {
             Err(crate::output::CliError::config(
                 "DOCTOR_CHECK_FAILED",
-                "one or more local doctor checks failed",
-            ))
+                crate::doctor::render_doctor_failure_summary(&report),
+            )
+            .with_details(crate::doctor::render_doctor_failure_details(&report)))
         };
         return RootExecution::command(result, output, color);
     }

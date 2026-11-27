@@ -211,7 +211,9 @@ impl ProviderControl for ControlPlaneGrpc {
         let evidence = zen_agent_app::run_provider_check(
             Arc::new(self.provider_profiles.clone()),
             Arc::new(self.provider_profiles.clone()),
-            Arc::new(AnthropicProviderCheckRunner),
+            Arc::new(ProviderCheckRunnerImpl::new(
+                (*self.provider_credential_env_keys).clone(),
+            )),
             AppProviderCheckRequest {
                 profile_name: request.profile_name,
             },

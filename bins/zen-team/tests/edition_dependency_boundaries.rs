@@ -283,7 +283,6 @@ fn zen_team_standalone_feature_tree_excludes_desktop_keyring_and_windows_sys() {
         "keyring",
         "zbus-secret-service-keyring-store",
         "secret-service",
-        "windows-sys",
         "ratatui",
         "crossterm",
         "syntect",
@@ -293,6 +292,13 @@ fn zen_team_standalone_feature_tree_excludes_desktop_keyring_and_windows_sys() {
         assert!(
             !pkg_names.contains(forbidden),
             "zen-team standalone dependency tree must not include `{forbidden}`"
+        );
+    }
+
+    if !cfg!(windows) {
+        assert!(
+            !pkg_names.contains("windows-sys"),
+            "zen-team non-Windows dependency tree must not include `windows-sys`"
         );
     }
 }

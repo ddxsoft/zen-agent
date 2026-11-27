@@ -68,7 +68,10 @@ cargo build --locked "${PROFILE_ARGS[@]}" -p zen-agent-cli -p zen-agent-acp
 echo "[zen-personal] Verified distribution binaries:"
 for bin in zen-personal zen zen-agent-acp; do
   path="$OUT_DIR/$bin"
-  if [[ ! -x "$path" ]]; then
+  if [[ -f "${path}.exe" && ! -x "$path" ]]; then
+    path="${path}.exe"
+  fi
+  if [[ ! -x "$path" && ! -f "$path" ]]; then
     echo "missing expected binary: $path" >&2
     exit 1
   fi

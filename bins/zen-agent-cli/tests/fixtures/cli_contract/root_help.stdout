@@ -7,6 +7,8 @@ Commands:
   task         
   skill        
   mcp          
+  team         Team governance commands using the current authenticated login
+  auth         Manage the shared CLI/TUI/ACP service login
   channel      
   knowledge    
   scheduler    

@@ -155,6 +155,42 @@ pub fn render_doctor_human(report: &DoctorReport) -> String {
 pub fn render_doctor_json(report: &DoctorReport) -> anyhow::Result<String> {
     Ok(format!("{}\n", serde_json::to_string_pretty(report)?))
 }
+
+/// Single-line summary of the checks that kept the report from passing.
+///
+/// The report itself is rendered through the success channel only, so the
+/// failure path carries the actionable detail in the error message instead.
+pub fn render_doctor_failure_summary(report: &DoctorReport) -> String {
+    let mut parts = vec!["one or more local doctor checks failed".to_owned()];
+    for check in &report.checks {
+        if !matches!(
+            check.status,
+            DoctorCheckStatus::Fail | DoctorCheckStatus::Warn
+        ) {
+            continue;
+        }
+        let mut part = format!(
+            "{} {}: {}",
+            check.name,
+            check.status.human_label(),
+            check.message
+        );
+        if let Some(remediation) = &check.remediation {
+            part.push_str(&format!(" [remediation: {remediation}]"));
+        }
+        parts.push(part);
+    }
+    if parts.len() == 1 {
+        parts.push(format!("doctor_exit_code {}", report.exit_code));
+    }
+    parts.join("; ")
+}
+
+/// Machine-readable failure payload attached to the CLI error channel.
+pub fn render_doctor_failure_details(report: &DoctorReport) -> serde_json::Value {
+    serde_json::to_value(report).unwrap_or(serde_json::Value::Null)
+}
+
 struct DoctorLocalPreflight {
     endpoint: Option<String>,
     profile_check: DoctorCheckResult,

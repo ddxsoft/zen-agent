@@ -854,6 +854,21 @@ fn sandbox_readiness_verdict(
             "Restore the configured sandbox backend prerequisites.",
         );
     }
+    // Docker-only facts are reported as not applicable / not required by native
+    // local backends: that is a resolved fact, not an unknown one. Docker backends
+    // keep the strict requirement so an unverifiable image identity stays blocked.
+    let backend_specific_ready = if input.backend == "docker" {
+        input.image_state == "available"
+            && input.image_digest.is_some()
+            && input.docker_cli_state == "ready"
+            && input.docker_daemon_state == "ready"
+            && input.output_broker_state == "ready"
+    } else {
+        input.image_state == "not_applicable"
+            && input.docker_cli_state == "not_required"
+            && input.docker_daemon_state == "not_required"
+            && input.output_broker_state == "not_applicable"
+    };
     let required_unknown = input.backend.trim().is_empty()
         || input.backend_state != "ready"
         || input.capability_state != "resolved"
@@ -863,11 +878,7 @@ fn sandbox_readiness_verdict(
         || input.runtime_epoch.is_none()
         || input.audit_breaker_state != "closed"
         || input.unresolved_incidents.is_none()
-        || input.image_state != "available"
-        || input.image_digest.is_none()
-        || input.docker_cli_state != "ready"
-        || input.docker_daemon_state != "ready"
-        || input.output_broker_state != "ready"
+        || !backend_specific_ready
         || input.startup_recovery_state != "complete"
         || input.startup_more_work.is_none();
     if required_unknown {

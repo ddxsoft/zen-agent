@@ -36,11 +36,14 @@ impl ErrorCategory {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CliError {
     pub category: ErrorCategory,
     pub code: String,
     pub message: String,
+    /// Optional machine-readable context for the failure, omitted when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<serde_json::Value>,
 }
 
 impl std::fmt::Display for CliError {
@@ -61,7 +64,14 @@ impl CliError {
             category,
             code: code.into(),
             message: sanitize_message(&zen_agent_client::redact_sensitive(&message.into())),
+            details: None,
         }
+    }
+
+    /// Attaches structured, already-redacted context for machine readers.
+    pub fn with_details(mut self, details: serde_json::Value) -> Self {
+        self.details = Some(sanitize_json_value(&details));
+        self
     }
 
     pub fn usage(code: impl Into<String>, message: impl Into<String>) -> Self {
@@ -89,6 +99,7 @@ impl CliError {
             category: ErrorCategory::OperationRejected,
             code: "CLIENT_CANCELLED".to_owned(),
             message: "operation cancelled by client".to_owned(),
+            details: None,
         }
     }
 
@@ -97,6 +108,7 @@ impl CliError {
             category: ErrorCategory::RpcProtocol,
             code: "OUTPUT_WRITE_FAILED".to_owned(),
             message: "output sink is unavailable".to_owned(),
+            details: None,
         }
     }
 
@@ -133,6 +145,7 @@ impl CliError {
             category,
             code,
             message: sanitize_message(&redacted),
+            details: None,
         }
     }
 

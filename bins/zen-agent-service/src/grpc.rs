@@ -365,6 +365,7 @@ pub struct ControlPlaneGrpc {
     compatibility: CompatibilityAppService<StaticCompatibilityCatalog>,
     provider_state: SwitchableChatModel,
     provider_profiles: SqliteRuntimeStateStore,
+    provider_credential_env_keys: Arc<BTreeMap<String, String>>,
     zenkb_authorizations: zen_agent_adapters::ZenKbProfileAuthorizations,
     channel_delivery_ticker_enabled: bool,
     channel_delivery_worker_holder_id: String,
@@ -424,48 +425,146 @@ impl ChatModelPort for RetrievalFixtureChatModel {
     }
 }
 
-#[derive(Debug, Clone)]
-struct AnthropicProviderCheckRunner;
+/// Maps a profile `credential_ref` onto its backing environment key.
+///
+/// The bootstrap provider profile stores the logical reference
+/// `provider.openai-compatible.default`, which the credential pool backs with the
+/// configured `chat_model.api_key_env`. Operator-created profiles keep using the
+/// environment variable name directly as their credential reference.
+fn provider_credential_env_keys(config: &ResolvedServiceConfig) -> BTreeMap<String, String> {
+    let mut keys = BTreeMap::new();
+    if let ResolvedChatModelConfig::OpenAiCompatible { api_key_env, .. } = &config.chat_model {
+        keys.insert(
+            "provider.openai-compatible.default".to_owned(),
+            api_key_env.clone(),
+        );
+    }
+    keys
+}
+
+/// Reason-code family for a supported `api_format`.
+///
+/// The Anthropic family keeps its historic `provider.anthropic.check.*` codes;
+/// every other supported format gets codes scoped to itself so a check never
+/// reports an unrelated provider's failure.
+fn provider_check_family(api_format: &str) -> Option<&'static str> {
+    match api_format {
+        "anthropic_compatible" => Some("anthropic"),
+        "openai_compatible" => Some("openai_compatible"),
+        "stub" => Some("stub"),
+        _ => None,
+    }
+}
+
+fn provider_check_reason(family: &str, outcome: &str) -> String {
+    format!("provider.{family}.check.{outcome}")
+}
+
+#[derive(Debug, Clone, Default)]
+struct ProviderCheckRunnerImpl {
+    credential_env_keys: Arc<BTreeMap<String, String>>,
+}
+
+impl ProviderCheckRunnerImpl {
+    fn new(credential_env_keys: BTreeMap<String, String>) -> Self {
+        Self {
+            credential_env_keys: Arc::new(credential_env_keys),
+        }
+    }
+
+    fn credential_env_key(&self, credential_ref: &str) -> String {
+        self.credential_env_keys
+            .get(credential_ref)
+            .cloned()
+            .unwrap_or_else(|| credential_ref.to_owned())
+    }
+
+    fn resolve_api_key(&self, credential_ref: &str) -> std::result::Result<String, String> {
+        let env_key = self.credential_env_key(credential_ref);
+        std::env::var(&env_key)
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| format!("missing api key env value for {env_key}"))
+    }
+}
 
 #[tonic::async_trait]
-impl ProviderCheckRunner for AnthropicProviderCheckRunner {
+impl ProviderCheckRunner for ProviderCheckRunnerImpl {
     async fn check(&self, input: ProviderCheckRunInput) -> Result<ProviderCheckRunOutput> {
-        if input.api_format != "anthropic_compatible" {
+        let Some(family) = provider_check_family(&input.api_format) else {
             return Ok(ProviderCheckRunOutput {
                 status: "failed".to_owned(),
-                reason_code: "provider.anthropic.check.failed".to_owned(),
+                reason_code: provider_check_reason(&input.api_format, "failed"),
                 message: format!("unsupported provider api_format {}", input.api_format),
+            });
+        };
+        if family == "stub" {
+            return Ok(ProviderCheckRunOutput {
+                status: "ready".to_owned(),
+                reason_code: provider_check_reason(family, "ready"),
+                message: "Provider check succeeded; the stub provider performs no inference"
+                    .to_owned(),
             });
         }
         let credential_ref = input
             .credential_ref
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("provider check requires credential_ref"))?;
-        let api_key = std::env::var(credential_ref).unwrap_or_default();
-        let model = match AnthropicCompatibleChatModel::new(
-            input
-                .base_url
-                .clone()
-                .unwrap_or_else(|| "https://api.anthropic.com".to_owned()),
-            input.active_model.clone(),
-            api_key,
-            input
-                .api_version
-                .clone()
-                .unwrap_or_else(|| "2023-06-01".to_owned()),
-            StdDuration::from_secs(30),
-        ) {
-            Ok(model) => model,
-            Err(error) => return Ok(provider_check_output_from_error(error)),
+        let api_key = match self.resolve_api_key(credential_ref) {
+            Ok(api_key) => api_key,
+            Err(message) => {
+                return Ok(ProviderCheckRunOutput {
+                    status: "failed".to_owned(),
+                    reason_code: provider_check_reason(family, "auth_rejected"),
+                    message,
+                })
+            }
+        };
+        let request = ChatCompletionRequest {
+            messages: vec![ModelMessage::user("provider check")],
+            tools: vec![],
         };
 
-        match model
-            .complete(ChatCompletionRequest {
-                messages: vec![ModelMessage::user("provider check")],
-                tools: vec![],
-            })
-            .await
-        {
+        let result = if family == "anthropic" {
+            let model = match AnthropicCompatibleChatModel::new(
+                input
+                    .base_url
+                    .clone()
+                    .unwrap_or_else(|| "https://api.anthropic.com".to_owned()),
+                input.active_model.clone(),
+                api_key,
+                input
+                    .api_version
+                    .clone()
+                    .unwrap_or_else(|| "2023-06-01".to_owned()),
+                StdDuration::from_secs(30),
+            ) {
+                Ok(model) => model,
+                Err(error) => {
+                    return Ok(provider_check_output_from_error_for(family, error));
+                }
+            };
+            model.complete(request).await
+        } else {
+            let model = match OpenAiCompatibleChatModel::new(
+                input
+                    .base_url
+                    .clone()
+                    .unwrap_or_else(|| "https://api.openai.com/v1".to_owned()),
+                input.active_model.clone(),
+                api_key,
+                StdDuration::from_secs(30),
+            ) {
+                Ok(model) => model,
+                Err(error) => {
+                    return Ok(provider_check_output_from_error_for(family, error));
+                }
+            };
+            model.complete(request).await
+        };
+
+        match result {
             Ok(result) => {
                 let message = match result.outcome {
                     ChatCompletionOutcome::FinalAssistantMessage { .. } => {
@@ -477,11 +576,11 @@ impl ProviderCheckRunner for AnthropicProviderCheckRunner {
                 };
                 Ok(ProviderCheckRunOutput {
                     status: "ready".to_owned(),
-                    reason_code: "provider.anthropic.check.ready".to_owned(),
+                    reason_code: provider_check_reason(family, "ready"),
                     message: message.to_owned(),
                 })
             }
-            Err(error) => Ok(provider_check_output_from_error(error)),
+            Err(error) => Ok(provider_check_output_from_error_for(family, error)),
         }
     }
 }
@@ -986,6 +1085,7 @@ impl ControlPlaneGrpc {
                 .auth
                 .as_ref()
                 .map(|auth| auth.channel_bridge_secret_ref.clone()),
+            provider_credential_env_keys: Arc::new(provider_credential_env_keys(config)),
             team_channel_callback_configured: config.feishu.is_some(),
             control_plane_listener: config.bind_address,
             app,
@@ -1106,15 +1206,32 @@ impl ControlPlaneGrpc {
         self.provider_status()
     }
 
+    /// Name of the active provider profile.
+    ///
+    /// Provider-check evidence is keyed by profile name, not by provider id, so
+    /// the status surface must resolve the active profile instead of reusing
+    /// `status.provider`.
+    async fn active_provider_profile_name(&self) -> Result<Option<String>, tonic::Status> {
+        Ok(self
+            .provider_profiles
+            .get_active_provider_profile()
+            .await
+            .map_err(internal_error)?
+            .map(|profile| profile.profile_name.as_str().to_owned()))
+    }
+
     async fn provider_status_snapshot(&self) -> Result<ProviderStatusSnapshot, tonic::Status> {
         let mut status = self.active_provider_status().await?;
         apply_service_reliability_timeouts(&mut status, &self.provider_state.reliability);
         let runtime_implementation = self.active_runtime_implementation()?;
-        let latest_check = self
-            .provider_profiles
-            .latest_provider_check_evidence(status.provider.as_str())
-            .await
-            .map_err(internal_error)?;
+        let latest_check = match self.active_provider_profile_name().await? {
+            Some(profile_name) => self
+                .provider_profiles
+                .latest_provider_check_evidence(&profile_name)
+                .await
+                .map_err(internal_error)?,
+            None => None,
+        };
         Ok(map_provider_status_snapshot(
             status,
             runtime_implementation,
@@ -1427,7 +1544,7 @@ where
                 None
             };
         #[cfg(not(feature = "edition-personal"))]
-        let personal_http_task = {
+        let personal_http_task: Option<tokio::task::JoinHandle<std::io::Result<()>>> = {
             if config.mobile_http.is_some() {
                 anyhow::bail!(
                     "personal mobile_http requires the `edition-personal` feature; use zen-personal"
@@ -1634,3 +1751,7 @@ mod v0221_web_credentials;
 #[cfg(test)]
 #[path = "zenkb_credential_tests.rs"]
 mod m4_zenkb_credentials;
+
+#[cfg(test)]
+#[path = "provider_check_dispatch_tests.rs"]
+mod provider_check_dispatch_tests;

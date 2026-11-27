@@ -159,6 +159,9 @@ fn write_profile_endpoints(
             r#"{{
   "bind_address":"{addr}",
   "database_url":"{}",
+  "auth": {{
+    "mode":"local_dev_single_user"
+  }},
   "chat_model": {{
     "provider":"stub",
     "base_url":null,

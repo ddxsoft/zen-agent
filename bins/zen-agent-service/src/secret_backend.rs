@@ -3,9 +3,9 @@
 
 use anyhow::Result;
 use std::path::Path;
-use zen_agent_adapters::{
-    EncryptedFileSecretBackend, EncryptedFileSecretConfig, DEFAULT_SYSTEM_SECRETS_PATH,
-};
+#[cfg(any(target_os = "linux", not(feature = "edition-personal")))]
+use zen_agent_adapters::EncryptedFileSecretBackend;
+use zen_agent_adapters::{EncryptedFileSecretConfig, DEFAULT_SYSTEM_SECRETS_PATH};
 
 #[cfg(any(target_os = "linux", not(feature = "edition-personal")))]
 pub type ServerSecretBackend = EncryptedFileSecretBackend;

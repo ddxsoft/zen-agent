@@ -1,6 +1,6 @@
 use std::fs;
 use std::process::Command;
-use zen_agent_core::{AuthMode, AuthProfileConfig};
+use zen_agent_core::{AuthMode, AuthProfileConfig, FeishuProfileConfig};
 use zen_agent_service::config::{self, ResolvedChatModelConfig, ResolvedServiceConfig};
 
 fn base_service_config(auth: Option<AuthProfileConfig>) -> ResolvedServiceConfig {
@@ -203,5 +203,81 @@ fn personal_init_profile_creates_workspace_profile_and_serve_rejects_team_profil
     assert!(
         stderr.contains("local_dev_single_user") && stderr.contains("zen-team"),
         "expected fail-closed edition error on stderr, got:\n{stderr}"
+    );
+}
+
+#[test]
+fn personal_serve_guard_rejects_feishu_and_points_to_zen_team() {
+    let mut config = base_service_config(Some(AuthProfileConfig::local_dev()));
+    config.feishu = Some(FeishuProfileConfig {
+        app_id: "cli_test_app".to_owned(),
+        tenant_key: "test_tenant".to_owned(),
+        app_secret_ref: "env:ZEN_TEST_FEISHU_APP_SECRET".to_owned(),
+        verification_token_ref: "env:ZEN_TEST_FEISHU_VERIFICATION_TOKEN".to_owned(),
+        encrypt_key_ref: None,
+        callback_public_url: "https://zen.example.com/feishu/callback".to_owned(),
+        webhook_listen_addr: "127.0.0.1:8091".to_owned(),
+        login: None,
+    });
+
+    let feishu_err = zen_personal::validate_personal_serve_config(&config)
+        .expect_err("zen-personal must reject Feishu team channel configuration");
+    let msg = feishu_err.to_string();
+    assert!(
+        msg.contains("zen-team"),
+        "error should direct personal users to zen-team, got: {msg}"
+    );
+    assert!(
+        msg.to_lowercase().contains("feishu"),
+        "error should name the Feishu configuration, got: {msg}"
+    );
+}
+
+#[test]
+fn personal_serve_binary_fails_closed_on_feishu_profile() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let profile_dir = temp.path().join("feishu-profile");
+    fs::create_dir_all(&profile_dir).expect("create feishu profile dir");
+    fs::write(
+        profile_dir.join("service.json"),
+        r#"{
+  "bind_address": "127.0.0.1:50051",
+  "auth": {
+    "mode": "local_dev_single_user",
+    "channel_bridge_secret_ref": "env:ZEN_TEST_BRIDGE_SECRET"
+  },
+  "feishu": {
+    "app_id": "cli_test_app",
+    "tenant_key": "test_tenant",
+    "app_secret_ref": "env:ZEN_TEST_FEISHU_APP_SECRET",
+    "verification_token_ref": "env:ZEN_TEST_FEISHU_VERIFICATION_TOKEN",
+    "callback_public_url": "https://zen.example.com/feishu/callback"
+  },
+  "chat_model": {
+    "provider": "stub"
+  }
+}"#,
+    )
+    .expect("write feishu service.json");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_zen-personal"))
+        .args(["serve", "--profile-dir"])
+        .arg(&profile_dir)
+        .env("ZEN_TEST_BRIDGE_SECRET", "0123456789abcdef0123456789abcdef")
+        .env("ZEN_TEST_FEISHU_APP_SECRET", "test-app-secret")
+        .env(
+            "ZEN_TEST_FEISHU_VERIFICATION_TOKEN",
+            "test-verification-token",
+        )
+        .output()
+        .expect("run zen-personal serve");
+    assert!(
+        !output.status.success(),
+        "zen-personal serve must exit non-zero for a Feishu profile"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("zen-team") && stderr.to_lowercase().contains("feishu"),
+        "expected fail-closed Feishu edition error directing to zen-team, got:\n{stderr}"
     );
 }

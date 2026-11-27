@@ -709,7 +709,7 @@ impl ServiceProfileConfig {
             if auth.mode == AuthMode::LocalDevSingleUser {
                 anyhow::ensure!(
                     self.feishu.is_none(),
-                    "local_dev_single_user cannot enable Feishu team ingress"
+                    "local_dev_single_user cannot enable Feishu team ingress; use zen-team for Feishu team channel integration"
                 );
                 let bind: std::net::SocketAddr = self.bind_address.parse()?;
                 anyhow::ensure!(

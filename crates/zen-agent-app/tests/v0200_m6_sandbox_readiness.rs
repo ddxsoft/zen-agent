@@ -130,6 +130,64 @@ fn unknown_required_fact_and_open_audit_breaker_fail_closed() {
     );
 }
 
+fn native_ready_input() -> SandboxReadinessInput {
+    SandboxReadinessInput {
+        configured: true,
+        backend: "windows_native".to_owned(),
+        backend_state: "ready".to_owned(),
+        backend_reason: None,
+        capability_state: "resolved".to_owned(),
+        attestation: Some("sha256:attestation".to_owned()),
+        authority_store_state: "ready".to_owned(),
+        authority_schema: "v0.20.0-m6".to_owned(),
+        runtime_epoch: Some(0),
+        audit_breaker_state: "closed".to_owned(),
+        unresolved_incidents: Some(0),
+        image_state: "not_applicable".to_owned(),
+        image_digest: None,
+        docker_cli_state: "not_required".to_owned(),
+        docker_daemon_state: "not_required".to_owned(),
+        output_broker_state: "not_applicable".to_owned(),
+        startup_recovery_state: "complete".to_owned(),
+        startup_more_work: Some(false),
+        blocking_reasons: Vec::new(),
+    }
+}
+
+#[test]
+fn native_backend_reports_ready_when_docker_only_facts_are_not_applicable() {
+    let check = build_sandbox_readiness_check_for_test(native_ready_input());
+    assert_eq!(check.state, "ready");
+    assert_eq!(check.reason_code, "readiness.sandbox.ready");
+    assert_eq!(check.next_action, None);
+
+    let evidence: serde_json::Value = serde_json::from_str(&check.evidence_json).unwrap();
+    assert_eq!(evidence["backend"], "windows_native");
+    assert_eq!(evidence["blocking_reasons"], serde_json::json!([]));
+}
+
+#[test]
+fn docker_backend_still_requires_image_identity_and_docker_prerequisites() {
+    let mut docker = ready_input();
+    docker.image_state = "unknown".to_owned();
+    docker.image_digest = None;
+    let docker = build_sandbox_readiness_check_for_test(docker);
+    assert_eq!(docker.state, "blocked");
+    assert_eq!(
+        docker.reason_code,
+        "readiness.sandbox.required_fact_unknown"
+    );
+
+    let mut native = native_ready_input();
+    native.docker_cli_state = "unknown".to_owned();
+    let native = build_sandbox_readiness_check_for_test(native);
+    assert_eq!(native.state, "blocked");
+    assert_eq!(
+        native.reason_code,
+        "readiness.sandbox.required_fact_unknown"
+    );
+}
+
 #[test]
 fn disabled_provider_is_observable_but_does_not_claim_backend_readiness() {
     let check = build_sandbox_readiness_check_for_test(SandboxReadinessInput::default());

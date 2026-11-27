@@ -563,6 +563,152 @@ async fn anthropic_provider_check_records_latest_redacted_evidence() -> Result<(
 }
 
 #[tokio::test]
+async fn openai_compatible_provider_check_uses_its_own_format_and_reason_codes() -> Result<()> {
+    let _env_guard = ENV_LOCK.lock().await;
+    std::env::set_var("ZEN_AGENT_TEST_RECONCILE_KEY", "sk-openai-service-secret");
+
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let openai = TestHttpServer::spawn(
+        vec![HttpResponseSpec::json(
+            200,
+            r#"{"choices":[{"message":{"role":"assistant","content":"provider-check-ok"}}]}"#,
+        )],
+        captured.clone(),
+    )
+    .await?;
+
+    let temp_root = std::env::temp_dir().join(format!(
+        "zen-agent-provider-check-openai-{}",
+        Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    write_service_config(
+        &layout.service_config_path,
+        "openai-compatible",
+        Some(&format!("{}/v1", openai.base_url())),
+        "gpt-check",
+        "ZEN_AGENT_TEST_RECONCILE_KEY",
+        &[("gpt-check", "GPT Check", 8_000, true)],
+    )?;
+    let (endpoint, shutdown_tx, server_task) = spawn_service_from_layout(&layout).await?;
+    let mut provider = ProviderControlClient::connect(endpoint.clone()).await?;
+
+    let evidence = provider
+        .check_provider_profile(CheckProviderProfileRequest { profile_name: None })
+        .await?
+        .into_inner()
+        .evidence
+        .expect("provider check evidence");
+
+    assert_eq!(evidence.api_format, "openai_compatible");
+    assert_eq!(
+        evidence.status, "ready",
+        "openai_compatible is a supported format; got {evidence:?}"
+    );
+    assert_eq!(
+        evidence.reason_code, "provider.openai_compatible.check.ready",
+        "check must report its own family, not provider.anthropic.*"
+    );
+    assert!(
+        !evidence.message.contains("unsupported provider api_format"),
+        "openai_compatible must never be reported as unsupported, got: {}",
+        evidence.message
+    );
+
+    let requests = captured.lock().await.clone();
+    assert_eq!(requests.len(), 1, "check must actually reach the provider");
+    assert_eq!(requests[0].path, "/v1/chat/completions");
+    assert_eq!(
+        requests[0].header("authorization"),
+        Some("Bearer sk-openai-service-secret")
+    );
+    assert!(!format!("{evidence:?}").contains("sk-openai-service-secret"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    std::env::remove_var("ZEN_AGENT_TEST_RECONCILE_KEY");
+    Ok(())
+}
+
+#[tokio::test]
+async fn provider_status_surfaces_the_latest_check_of_the_active_profile() -> Result<()> {
+    let _env_guard = ENV_LOCK.lock().await;
+    std::env::set_var(
+        "ZEN_AGENT_TEST_STATUS_SURFACE_KEY",
+        "sk-status-surface-secret",
+    );
+
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let openai = TestHttpServer::spawn(
+        vec![HttpResponseSpec::json(
+            200,
+            r#"{"choices":[{"message":{"role":"assistant","content":"provider-check-ok"}}]}"#,
+        )],
+        captured.clone(),
+    )
+    .await?;
+
+    let temp_root = std::env::temp_dir().join(format!(
+        "zen-agent-provider-status-surface-{}",
+        Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    write_service_config(
+        &layout.service_config_path,
+        "openai-compatible",
+        Some(&format!("{}/v1", openai.base_url())),
+        "gpt-check",
+        "ZEN_AGENT_TEST_STATUS_SURFACE_KEY",
+        &[("gpt-check", "GPT Check", 8_000, true)],
+    )?;
+    let (endpoint, shutdown_tx, server_task) = spawn_service_from_layout(&layout).await?;
+    let mut provider = ProviderControlClient::connect(endpoint.clone()).await?;
+
+    let before = provider
+        .get_provider_status(GetProviderStatusRequest {})
+        .await?
+        .into_inner()
+        .status
+        .expect("provider status");
+    assert_eq!(
+        before.latest_provider_check_status, "",
+        "no check has been recorded yet"
+    );
+
+    let evidence = provider
+        .check_provider_profile(CheckProviderProfileRequest {
+            profile_name: Some("default".to_owned()),
+        })
+        .await?
+        .into_inner()
+        .evidence
+        .expect("provider check evidence");
+    assert_eq!(evidence.status, "ready");
+
+    let after = provider
+        .get_provider_status(GetProviderStatusRequest {})
+        .await?
+        .into_inner()
+        .status
+        .expect("provider status");
+    assert_eq!(
+        after.latest_provider_check_status, "ready",
+        "provider status must surface the latest check recorded for the active profile"
+    );
+    assert_eq!(
+        after.latest_provider_check_reason, "provider.openai_compatible.check.ready",
+        "the surfaced reason code must be the recorded one"
+    );
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    std::env::remove_var("ZEN_AGENT_TEST_STATUS_SURFACE_KEY");
+    Ok(())
+}
+
+#[tokio::test]
 async fn readiness_reports_active_provider_profile_and_context_threshold() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_provider_profile_service().await?;
     let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
@@ -898,6 +1044,9 @@ fn write_service_config(
   "bind_address":"127.0.0.1:50051",
   "database_url":null,
   "workspace_root":null,
+  "auth":{{
+    "mode":"local_dev_single_user"
+  }},
   "background_scheduler":null,
   "chat_model":{{
     "provider":"{provider}",

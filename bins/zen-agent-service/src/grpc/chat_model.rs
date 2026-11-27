@@ -1008,26 +1008,29 @@ pub(super) fn map_normalized_provider_status(
     }
 }
 
-pub(super) fn provider_check_output_from_error(error: anyhow::Error) -> ProviderCheckRunOutput {
+pub(super) fn provider_check_output_from_error_for(
+    family: &str,
+    error: anyhow::Error,
+) -> ProviderCheckRunOutput {
     if let Some(normalized) = error.downcast_ref::<NormalizedProviderError>() {
-        let reason_code = match normalized.category.as_str() {
-            "auth_missing" | "auth_rejected" => "provider.anthropic.check.auth_rejected",
-            "rate_limited" => "provider.anthropic.check.rate_limited",
-            "timeout" => "provider.anthropic.check.timeout",
-            "schema_mismatch" => "provider.anthropic.check.schema_mismatch",
-            "prompt_too_long" => "provider.anthropic.check.prompt_too_long",
-            _ => "provider.anthropic.check.failed",
+        let outcome = match normalized.category.as_str() {
+            "auth_missing" | "auth_rejected" => "auth_rejected",
+            "rate_limited" => "rate_limited",
+            "timeout" => "timeout",
+            "schema_mismatch" => "schema_mismatch",
+            "prompt_too_long" => "prompt_too_long",
+            _ => "failed",
         };
         return ProviderCheckRunOutput {
             status: "failed".to_owned(),
-            reason_code: reason_code.to_owned(),
+            reason_code: format!("provider.{family}.check.{outcome}"),
             message: normalized.operator_note.clone(),
         };
     }
 
     ProviderCheckRunOutput {
         status: "failed".to_owned(),
-        reason_code: "provider.anthropic.check.failed".to_owned(),
+        reason_code: format!("provider.{family}.check.failed"),
         message: "Provider check failed".to_owned(),
     }
 }
