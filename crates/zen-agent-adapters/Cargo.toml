@@ -7,8 +7,11 @@ license.workspace = true
 [features]
 default = ["full"]
 desktop-keyring = ["protected-secrets", "dep:keyring"]
+headless-secrets = ["protected-secrets", "dep:ring", "dep:zeroize", "dep:serde", "dep:serde_json"]
 windows-platform = ["dep:windows-sys"]
 protected-secrets = ["dep:anyhow", "dep:async-trait"]
+core-storage = ["core-runtime"]
+team-docker = ["core-runtime"]
 local-embeddings = ["dep:ort", "dep:tokenizers", "dep:anyhow", "dep:serde", "dep:serde_json", "dep:sha2", "dep:async-trait", "dep:tokio", "dep:tokio-util", "dep:zen-agent-domain", "dep:zen-agent-ports"]
 web-test-fixture = ["full"]
 channels = [

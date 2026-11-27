@@ -139,6 +139,10 @@ impl TeamRateLimiter {
     }
 
     /// Extracts client identifier from trusted reverse-proxy headers (loopback fallback).
+    ///
+    /// Prefers `X-Real-IP` set by the edge proxy; when falling back to `X-Forwarded-For`,
+    /// uses the rightmost hop appended by the trusted single-hop proxy so clients cannot
+    /// spoof the leftmost entry to bypass rate limits.
     pub fn client_key(headers: &HeaderMap) -> String {
         if let Some(ip) = headers
             .get("x-real-ip")
@@ -148,14 +152,17 @@ impl TeamRateLimiter {
         {
             return ip.to_owned();
         }
-        if let Some(first) = headers
+        if let Some(last) = headers
             .get("x-forwarded-for")
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next())
-            .map(str::trim)
-            .filter(|v| !v.is_empty() && v.len() <= 128)
+            .and_then(|v| {
+                v.split(',')
+                    .rev()
+                    .map(str::trim)
+                    .find(|part| !part.is_empty() && part.len() <= 128)
+            })
         {
-            return first.to_owned();
+            return last.to_owned();
         }
         "loopback".to_owned()
     }
@@ -183,8 +190,26 @@ impl TeamRateLimiter {
             guard.retain(|_, state| {
                 now.saturating_duration_since(state.last_refill).as_secs() < 300
             });
-            if guard.len() >= MAX_TRACKED_KEYS {
-                guard.clear();
+            // Never clear all buckets (which would let a flood reset active throttles);
+            // evict the oldest non-exhausted bucket first, falling back to oldest overall.
+            while guard.len() >= MAX_TRACKED_KEYS {
+                let victim = guard
+                    .iter()
+                    .filter(|(_, state)| state.tokens >= 1.0)
+                    .min_by(|(k1, s1), (k2, s2)| {
+                        s1.last_refill.cmp(&s2.last_refill).then_with(|| k1.cmp(k2))
+                    })
+                    .or_else(|| {
+                        guard.iter().min_by(|(k1, s1), (k2, s2)| {
+                            s1.last_refill.cmp(&s2.last_refill).then_with(|| k1.cmp(k2))
+                        })
+                    })
+                    .map(|(k, _)| k.clone());
+                if let Some(key) = victim {
+                    guard.remove(&key);
+                } else {
+                    break;
+                }
             }
         }
         let entry = guard.entry(map_key).or_insert(TokenBucketState {
@@ -288,5 +313,49 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json["error"], "team.rate_limited");
         assert_eq!(json["retryable"], true);
+    }
+
+    #[test]
+    fn rate_limiter_uses_rightmost_xff_and_never_clears_exhausted_buckets_on_flood() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            "198.51.100.99, 203.0.113.42".parse().unwrap(),
+        );
+        assert_eq!(TeamRateLimiter::client_key(&headers), "203.0.113.42");
+        headers.insert("x-real-ip", "192.0.2.7".parse().unwrap());
+        assert_eq!(TeamRateLimiter::client_key(&headers), "192.0.2.7");
+
+        let limiter = TeamRateLimiter::new();
+        let start = Instant::now();
+        for _ in 0..10 {
+            assert!(limiter
+                .check_at(TeamRateLimitBucket::PairingRedeem, "attacker", start)
+                .is_ok());
+        }
+        assert!(limiter
+            .check_at(TeamRateLimitBucket::PairingRedeem, "attacker", start)
+            .is_err());
+
+        // Flood beyond MAX_TRACKED_KEYS distinct IPs: table stays bounded and attacker stays blocked.
+        for i in 0..(MAX_TRACKED_KEYS + 32) {
+            let key = format!("flood-{i}");
+            let _ = limiter.check_at(
+                TeamRateLimitBucket::PairingRedeem,
+                &key,
+                start + Duration::from_millis(1),
+            );
+        }
+        assert!(
+            limiter
+                .check_at(
+                    TeamRateLimitBucket::PairingRedeem,
+                    "attacker",
+                    start + Duration::from_millis(2),
+                )
+                .is_err(),
+            "key-table eviction must never reset an actively throttled client"
+        );
+        assert!(limiter.buckets.lock().unwrap().len() <= MAX_TRACKED_KEYS);
     }
 }

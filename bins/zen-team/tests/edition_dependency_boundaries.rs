@@ -249,8 +249,7 @@ fn no_library_crate_under_crates_depends_on_any_package_under_bins() {
     }
 }
 
-#[test]
-fn zen_team_standalone_feature_tree_excludes_desktop_keyring_and_windows_sys() {
+fn cargo_tree_feature_map(package: &str) -> std::collections::BTreeMap<String, HashSet<String>> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = Command::new(env!("CARGO"))
         .current_dir(&workspace)
@@ -258,29 +257,50 @@ fn zen_team_standalone_feature_tree_excludes_desktop_keyring_and_windows_sys() {
             "tree",
             "--locked",
             "-p",
-            "zen-team",
+            package,
             "--edges",
             "normal,build",
             "--prefix",
             "none",
             "--format",
-            "{p}",
+            "{p} [{f}]",
         ])
         .output()
-        .expect("run cargo tree for zen-team");
+        .expect("run cargo tree");
     assert!(
         output.status.success(),
-        "cargo tree -p zen-team failed: {}",
+        "cargo tree -p {package} failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let tree = String::from_utf8_lossy(&output.stdout);
-    let pkg_names: HashSet<&str> = tree
-        .lines()
-        .filter_map(|line| line.split_whitespace().next())
-        .collect();
+    let mut map: std::collections::BTreeMap<String, HashSet<String>> =
+        std::collections::BTreeMap::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let Some(pkg) = line.split_whitespace().next() else {
+            continue;
+        };
+        let entry = map.entry(pkg.to_owned()).or_default();
+        if let (Some(start), Some(end)) = (line.rfind('['), line.rfind(']')) {
+            if end > start + 1 {
+                for feat in line[start + 1..end].split(',') {
+                    let trimmed = feat.trim();
+                    if !trimmed.is_empty() {
+                        entry.insert(trimmed.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    map
+}
+
+#[test]
+fn zen_team_standalone_feature_tree_excludes_desktop_keyring_and_windows_sys() {
+    let tree = cargo_tree_feature_map("zen-team");
 
     for forbidden in [
         "keyring",
+        "keyring-core",
+        "zbus",
         "zbus-secret-service-keyring-store",
         "secret-service",
         "ratatui",
@@ -290,15 +310,72 @@ fn zen_team_standalone_feature_tree_excludes_desktop_keyring_and_windows_sys() {
         "agent-client-protocol",
     ] {
         assert!(
-            !pkg_names.contains(forbidden),
+            !tree.contains_key(forbidden),
             "zen-team standalone dependency tree must not include `{forbidden}`"
         );
     }
 
     if !cfg!(windows) {
         assert!(
-            !pkg_names.contains("windows-sys"),
+            !tree.contains_key("windows-sys"),
             "zen-team non-Windows dependency tree must not include `windows-sys`"
         );
     }
+
+    let adapters_features = tree
+        .get("zen-agent-adapters")
+        .expect("zen-team depends on zen-agent-adapters");
+    assert!(
+        !adapters_features.contains("desktop-keyring"),
+        "zen-team must not activate zen-agent-adapters/desktop-keyring: {adapters_features:?}"
+    );
+    assert!(
+        !adapters_features.contains("windows-platform"),
+        "zen-team must not activate zen-agent-adapters/windows-platform: {adapters_features:?}"
+    );
+
+    let http_features = tree
+        .get("zen-agent-http")
+        .expect("zen-team depends on zen-agent-http");
+    assert!(
+        http_features.contains("team-http") && !http_features.contains("personal-http"),
+        "zen-team must activate only team-http on zen-agent-http: {http_features:?}"
+    );
+
+    let service_features = tree
+        .get("zen-agent-service")
+        .expect("zen-team depends on zen-agent-service");
+    assert!(
+        service_features.contains("edition-team") && !service_features.contains("edition-personal"),
+        "zen-team must activate only edition-team on zen-agent-service: {service_features:?}"
+    );
+}
+
+#[test]
+fn zen_personal_standalone_feature_tree_excludes_team_only_features_and_crates() {
+    let tree = cargo_tree_feature_map("zen-personal");
+
+    for forbidden in ["zen-team", "zen-agent-channel-composition"] {
+        assert!(
+            !tree.contains_key(forbidden),
+            "zen-personal standalone dependency tree must not include `{forbidden}`"
+        );
+    }
+
+    let http_features = tree
+        .get("zen-agent-http")
+        .expect("zen-personal depends on zen-agent-http");
+    assert!(
+        http_features.contains("personal-http") && !http_features.contains("team-http"),
+        "zen-personal must activate only personal-http on zen-agent-http: {http_features:?}"
+    );
+
+    let service_features = tree
+        .get("zen-agent-service")
+        .expect("zen-personal depends on zen-agent-service");
+    assert!(
+        service_features.contains("edition-personal")
+            && !service_features.contains("edition-team"),
+        "zen-personal must activate only edition-personal on zen-agent-service: {service_features:?}"
+    );
 }

@@ -40,35 +40,8 @@ fn session_process_command(argv: &[String], limit: usize) -> Result<tokio::proce
 
 #[cfg(unix)]
 async fn quiesce_process_group(pgid: u32) {
-    let pgid = pgid as i32;
-    if pgid <= 0 {
-        return;
-    }
-    unsafe {
-        libc::kill(-pgid, libc::SIGTERM);
-    }
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(150);
-    while tokio::time::Instant::now() < deadline {
-        let mut status = 0;
-        let reaped = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
-        if reaped <= 0 {
-            let alive = unsafe { libc::kill(-pgid, 0) } == 0;
-            if !alive {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    }
-    unsafe {
-        libc::kill(-pgid, libc::SIGKILL);
-    }
-    loop {
-        let mut status = 0;
-        let reaped = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
-        if reaped <= 0 {
-            break;
-        }
-    }
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    let _ = zen_agent_sandbox_protocol::init_runtime::quiesce_workload_tree(pgid, deadline).await;
 }
 
 async fn process(

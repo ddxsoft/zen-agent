@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [features]
+default = ["channels"]
+channels = ["dep:zen-agent-channel-composition"]
 desktop-keyring = ["zen-agent-adapters/desktop-keyring"]
 local-embeddings = ["zen-agent-adapters/local-embeddings"]
 test-support = []
@@ -40,7 +42,7 @@ tokio-util.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 zen-agent-adapters = { path = "../zen-agent-adapters", default-features = false, features = ["core-runtime"] }
-zen-agent-channel-composition = { path = "../zen-agent-channel-composition" }
+zen-agent-channel-composition = { path = "../zen-agent-channel-composition", optional = true }
 zen-agent-context = { path = "../zen-agent-context" }
 zen-agent-core = { path = "../zen-agent-core" }
 zen-agent-domain = { path = "../zen-agent-domain" }

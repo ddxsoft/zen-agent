@@ -1509,7 +1509,10 @@ where
     let team_ingress_for_shutdown = grpc.team_ingress.clone();
     let is_team_mode = grpc.team_ingress.team_enforced();
     let stopping = tokio_util::sync::CancellationToken::new();
-    let mut http_task = if grpc.team_ingress.team_enforced() {
+    let mut http_task: Option<tokio::task::JoinHandle<std::io::Result<()>>> = if grpc
+        .team_ingress
+        .team_enforced()
+    {
         #[cfg(feature = "edition-team")]
         {
             let auth = config

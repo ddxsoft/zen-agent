@@ -6,11 +6,41 @@
 //!   `auth.mode = local_dev_single_user`, rejects team/Feishu server configs).
 
 use crate::{
-    initialize_personal_local_profile, load_service_profile_config, AuthMode, LocalProfileLayout,
-    ServiceProfileConfig,
+    initialize_personal_local_profile, AuthMode, LocalProfileLayout, ServiceProfileConfig,
 };
-use anyhow::{bail, ensure, Result};
+use anyhow::{bail, ensure, Context, Result};
+use std::net::SocketAddr;
 use std::path::Path;
+
+fn load_strict_service_profile_json(config_path: &Path) -> Result<Option<ServiceProfileConfig>> {
+    let raw = match std::fs::read_to_string(config_path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => {
+            return Err(err).with_context(|| format!("failed to read `{}`", config_path.display()));
+        }
+    };
+    if raw.trim().is_empty() {
+        bail!(
+            "service.json at `{}` is empty; repair or remove the corrupted configuration file",
+            config_path.display()
+        );
+    }
+    let parsed: ServiceProfileConfig = serde_json::from_str(&raw)
+        .with_context(|| format!("invalid JSON in `{}`", config_path.display()))?;
+    Ok(Some(parsed))
+}
+
+fn validate_loopback_bind_address(raw: &str, edition: &str) -> Result<()> {
+    let addr: SocketAddr = raw
+        .parse()
+        .with_context(|| format!("{edition} service.json has invalid bind_address `{raw}`"))?;
+    ensure!(
+        addr.ip().is_loopback(),
+        "{edition} requires loopback bind_address (got `{raw}`)"
+    );
+    Ok(())
+}
 
 /// Configuration loader and FHS defaults for the `zen-team` Linux small-team server edition.
 pub mod team_profile {
@@ -29,18 +59,28 @@ pub mod team_profile {
     /// workspace-local `.zen-agent/` defaults.
     pub fn load_team_service_profile_config(profile_dir: &Path) -> Result<ServiceProfileConfig> {
         let config_path = profile_dir.join("service.json");
-        let Some(config) = load_service_profile_config(&config_path)? else {
+        let Some(config) = load_strict_service_profile_json(&config_path)? else {
             bail!(
                 "missing team service.json in `{}`; zen-team never falls back to workspace-local .zen-agent defaults",
                 profile_dir.display()
             );
         };
+        validate_loopback_bind_address(&config.bind_address, "zen-team")?;
         let auth = config.auth.as_ref().ok_or_else(|| {
             anyhow::anyhow!("zen-team requires explicit auth.mode = team_enforced in service.json")
         })?;
         ensure!(
             auth.mode == AuthMode::TeamEnforced,
             "zen-team requires auth.mode = team_enforced; use zen-personal for local_dev_single_user mode"
+        );
+        let has_feishu_login = config
+            .feishu
+            .as_ref()
+            .and_then(|feishu| feishu.login.as_ref())
+            .is_some();
+        ensure!(
+            auth.public_origin.is_some() || has_feishu_login,
+            "zen-team requires explicit auth.public_origin when feishu.login is not configured"
         );
         auth.validated_public_origin()?;
         Ok(config)
@@ -61,20 +101,25 @@ pub mod personal_profile {
     }
 
     /// Loads an optional `service.json` from a personal profile directory with fail-closed
-    /// rejection of team server configurations.
+    /// rejection of team server configurations, missing auth blocks, non-loopback listeners,
+    /// or corrupted empty files.
     pub fn load_personal_service_profile_config(
         profile_dir: &Path,
     ) -> Result<Option<ServiceProfileConfig>> {
         let config_path = profile_dir.join("service.json");
-        let Some(config) = load_service_profile_config(&config_path)? else {
+        let Some(config) = load_strict_service_profile_json(&config_path)? else {
             return Ok(None);
         };
-        if let Some(auth) = &config.auth {
-            ensure!(
-                auth.mode == AuthMode::LocalDevSingleUser,
-                "zen-personal only supports auth.mode = local_dev_single_user; use zen-team for team_enforced mode"
-            );
-        }
+        validate_loopback_bind_address(&config.bind_address, "zen-personal")?;
+        let auth = config.auth.as_ref().ok_or_else(|| {
+            anyhow::anyhow!(
+                "zen-personal requires explicit auth.mode = local_dev_single_user in service.json"
+            )
+        })?;
+        ensure!(
+            auth.mode == AuthMode::LocalDevSingleUser,
+            "zen-personal only supports auth.mode = local_dev_single_user; use zen-team for team_enforced mode"
+        );
         ensure!(
             config.feishu.is_none(),
             "zen-personal does not support Feishu team channel configuration; use zen-team"
@@ -105,6 +150,12 @@ mod tests {
         let err = load_team_service_profile_config(empty.path()).unwrap_err();
         assert!(err.to_string().contains("missing team service.json"));
 
+        // Empty/truncated file must be rejected as corrupted, not misreported as missing.
+        let truncated = tempfile::tempdir().unwrap();
+        fs::write(truncated.path().join("service.json"), "   \n").unwrap();
+        let err = load_team_service_profile_config(truncated.path()).unwrap_err();
+        assert!(err.to_string().contains("is empty"));
+
         let local = tempfile::tempdir().unwrap();
         fs::write(
             local.path().join("service.json"),
@@ -113,6 +164,26 @@ mod tests {
         .unwrap();
         let err = load_team_service_profile_config(local.path()).unwrap_err();
         assert!(err.to_string().contains("team_enforced"));
+
+        // Non-loopback bind_address must fail closed.
+        let non_loopback = tempfile::tempdir().unwrap();
+        fs::write(
+            non_loopback.path().join("service.json"),
+            r#"{"bind_address":"0.0.0.0:50051","auth":{"mode":"team_enforced","public_origin":"https://zen.example.com"},"chat_model":{"provider":"stub"}}"#,
+        )
+        .unwrap();
+        let err = load_team_service_profile_config(non_loopback.path()).unwrap_err();
+        assert!(err.to_string().contains("loopback"));
+
+        // Missing public_origin without feishu.login must fail closed.
+        let missing_origin = tempfile::tempdir().unwrap();
+        fs::write(
+            missing_origin.path().join("service.json"),
+            r#"{"bind_address":"127.0.0.1:50051","auth":{"mode":"team_enforced"},"chat_model":{"provider":"stub"}}"#,
+        )
+        .unwrap();
+        let err = load_team_service_profile_config(missing_origin.path()).unwrap_err();
+        assert!(err.to_string().contains("public_origin"));
 
         let team = tempfile::tempdir().unwrap();
         fs::write(
@@ -125,13 +196,49 @@ mod tests {
     }
 
     #[test]
-    fn personal_profile_loader_accepts_initialized_local_profile_and_rejects_team() {
+    fn personal_profile_loader_accepts_initialized_local_profile_and_rejects_invalid_configs() {
         let root = tempfile::tempdir().unwrap();
         let layout = initialize_personal_profile(root.path()).unwrap();
         let loaded = load_personal_service_profile_config(&layout.profile_dir)
             .unwrap()
             .expect("service.json exists");
         assert_eq!(loaded.auth.unwrap().mode, AuthMode::LocalDevSingleUser);
+
+        // Absent service.json returns Ok(None), while empty file fails closed.
+        let absent = tempfile::tempdir().unwrap();
+        assert!(load_personal_service_profile_config(absent.path())
+            .unwrap()
+            .is_none());
+        let empty_file = tempfile::tempdir().unwrap();
+        fs::write(empty_file.path().join("service.json"), "").unwrap();
+        assert!(load_personal_service_profile_config(empty_file.path())
+            .unwrap_err()
+            .to_string()
+            .contains("is empty"));
+
+        // Missing auth block must fail closed.
+        let no_auth = tempfile::tempdir().unwrap();
+        fs::write(
+            no_auth.path().join("service.json"),
+            r#"{"bind_address":"127.0.0.1:50051","chat_model":{"provider":"stub"}}"#,
+        )
+        .unwrap();
+        assert!(load_personal_service_profile_config(no_auth.path())
+            .unwrap_err()
+            .to_string()
+            .contains("local_dev_single_user"));
+
+        // Non-loopback bind_address must fail closed.
+        let non_loopback = tempfile::tempdir().unwrap();
+        fs::write(
+            non_loopback.path().join("service.json"),
+            r#"{"bind_address":"0.0.0.0:50051","auth":{"mode":"local_dev_single_user"},"chat_model":{"provider":"stub"}}"#,
+        )
+        .unwrap();
+        assert!(load_personal_service_profile_config(non_loopback.path())
+            .unwrap_err()
+            .to_string()
+            .contains("loopback"));
 
         let team = tempfile::tempdir().unwrap();
         fs::write(

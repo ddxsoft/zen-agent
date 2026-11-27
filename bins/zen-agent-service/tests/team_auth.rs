@@ -456,14 +456,17 @@ async fn http_login_routes_are_bound_and_default_deny() -> Result<()> {
         );
     }
     // Inventory comes from the real legacy router, with fallback also covered
-    // (excluding `/api/v1/me` and S2 owner-scoped session endpoints mounted on TeamIngress).
+    // (excluding `/api/v1/me` and owner-scoped session endpoints mounted on TeamIngress).
     for literal in include_str!("../../../crates/zen-agent-http/src/lib.rs")
         .split('"')
         .filter(|s| {
             s.starts_with("/api/v1/")
                 && !matches!(
                     *s,
-                    "/api/v1/me" | "/api/v1/sessions" | "/api/v1/sessions/:id"
+                    "/api/v1/me"
+                        | "/api/v1/sessions"
+                        | "/api/v1/sessions/:id"
+                        | "/api/v1/sessions/:id/events"
                 )
         })
     {

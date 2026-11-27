@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import platform
+import re
 import shutil
 import sys
 import tarfile
@@ -15,6 +16,15 @@ from pathlib import Path
 
 REQUIRED_BINARIES = ("zen-personal", "zen", "zen-agent-acp")
 FORBIDDEN_BINARIES = ("zen-team",)
+SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def validate_safe_segment(label: str, value: str) -> str:
+    if not value or ".." in value or not SAFE_SEGMENT_RE.match(value):
+        raise ValueError(
+            f"invalid {label} `{value}`: must match ^[A-Za-z0-9._-]+$ and must not contain `..`"
+        )
+    return value
 
 
 def normalize_os_name(raw_os: str | None = None) -> str:
@@ -47,6 +57,8 @@ def build_bundle(
     arch: str,
     archive_format: str = "auto",
 ) -> Path:
+    version = validate_safe_segment("version", version)
+    arch = validate_safe_segment("arch", arch)
     resolved_os = normalize_os_name(target_os)
     resolved_format = archive_format
     if resolved_format == "auto":
@@ -57,12 +69,6 @@ def build_bundle(
     bin_dir = bin_dir.resolve()
     out_dir = out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-
-    for forbidden in FORBIDDEN_BINARIES:
-        forbidden_path = bin_dir / binary_filename(forbidden, resolved_os)
-        if forbidden_path.exists():
-            # Never bundle team server binary into a personal release archive
-            pass
 
     collected: list[tuple[str, Path]] = []
     for base_name in REQUIRED_BINARIES:
@@ -75,7 +81,9 @@ def build_bundle(
         collected.append((fname, src))
 
     bundle_name = f"zen-personal-{version}-{resolved_os}-{arch}"
-    stage_dir = out_dir / bundle_name
+    stage_dir = (out_dir / bundle_name).resolve()
+    if stage_dir.parent != out_dir:
+        raise ValueError(f"stage directory escapes output directory: {stage_dir}")
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
     stage_bin_dir = stage_dir / "bin"
@@ -116,16 +124,34 @@ def build_bundle(
         encoding="utf-8",
     )
 
+    forbidden_names = {
+        binary_filename(name, resolved_os) for name in FORBIDDEN_BINARIES
+    }
     if resolved_format == "zip":
         archive_path = out_dir / f"{bundle_name}.zip"
         with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for item in sorted(stage_dir.rglob("*")):
                 if item.is_file():
+                    if item.name in forbidden_names:
+                        raise RuntimeError(f"forbidden binary staged: {item.name}")
                     zf.write(item, item.relative_to(out_dir))
     else:
         archive_path = out_dir / f"{bundle_name}.tar.gz"
+
+        def _normalize_tarinfo(info: tarfile.TarInfo) -> tarfile.TarInfo:
+            info.uid = 0
+            info.gid = 0
+            info.uname = ""
+            info.gname = ""
+            if info.isfile() and "/bin/" in f"/{info.name}":
+                info.mode = 0o755
+            return info
+
         with tarfile.open(archive_path, "w:gz") as tf:
-            tf.add(stage_dir, arcname=bundle_name)
+            for item in sorted(stage_dir.rglob("*")):
+                if item.is_file() and item.name in forbidden_names:
+                    raise RuntimeError(f"forbidden binary staged: {item.name}")
+            tf.add(stage_dir, arcname=bundle_name, filter=_normalize_tarinfo)
 
     shutil.rmtree(stage_dir)
     return archive_path

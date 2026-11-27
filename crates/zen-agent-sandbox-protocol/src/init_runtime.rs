@@ -608,22 +608,25 @@ where
                                 .await?;
                             return Err(InitError::Io);
                         }
-                        let mut total = 0usize;
+                        let frame_chunk_cap = limits.max_frame_bytes().clamp(1, 64 * 1024);
+                        let mut stdout = vec![0_u8; frame_chunk_cap];
+                        let mut stderr = vec![0_u8; frame_chunk_cap];
+                        let mut total = 0_u64;
                         let mut truncated = false;
                         loop {
                             let remaining =
                                 exchange_deadline.saturating_duration_since(Instant::now());
-                            if remaining.is_zero() || total == max_output_bytes as usize {
-                                truncated = total == max_output_bytes as usize;
+                            if remaining.is_zero() || total >= max_output_bytes {
+                                truncated = total >= max_output_bytes;
                                 break;
                             }
-                            let max_chunk = (max_output_bytes as usize - total).min(64 * 1024);
-                            let mut stdout = vec![0_u8; max_chunk];
-                            let mut stderr = vec![0_u8; max_chunk];
+                            let max_chunk = usize::try_from(max_output_bytes - total)
+                                .unwrap_or(usize::MAX)
+                                .min(frame_chunk_cap);
                             let read = tokio::time::timeout(remaining, async {
                                 tokio::select! {
-                                    result = child_stdout.read(&mut stdout) => result.map(|count| (true, count)),
-                                    result = child_stderr.read(&mut stderr) => result.map(|count| (false, count)),
+                                    result = child_stdout.read(&mut stdout[..max_chunk]) => result.map(|count| (true, count)),
+                                    result = child_stderr.read(&mut stderr[..max_chunk]) => result.map(|count| (false, count)),
                                 }
                             }).await;
                             let Ok(Ok((is_stdout, count))) = read else {
@@ -632,7 +635,11 @@ where
                             if count == 0 {
                                 break;
                             }
-                            total = total.checked_add(count).ok_or(InitError::OutputLimit)?;
+                            let Some(next_total) = total.checked_add(count as u64) else {
+                                let _ = cleanup_process_session(&mut child, pid).await;
+                                return Err(InitError::OutputLimit);
+                            };
+                            total = next_total;
                             let frame = if is_stdout {
                                 Frame::Stdout {
                                     exchange_id: Some(exchange_id),
@@ -644,16 +651,17 @@ where
                                     payload: stderr[..count].to_vec(),
                                 }
                             };
-                            write_frame(&mut output, &frame, limits)
-                                .await
-                                .map_err(|_| InitError::Io)?;
+                            if write_frame(&mut output, &frame, limits).await.is_err() {
+                                let _ = cleanup_process_session(&mut child, pid).await;
+                                return Err(InitError::Io);
+                            }
                             // Return complete line data promptly. The caller retains
                             // partial messages and correlates protocol responses.
                             if is_stdout && stdout[..count].contains(&b'\n') {
                                 break;
                             }
                         }
-                        write_frame(
+                        if write_frame(
                             &mut output,
                             &Frame::ReplyEnd {
                                 exchange_id,
@@ -662,7 +670,11 @@ where
                             limits,
                         )
                         .await
-                        .map_err(|_| InitError::Io)?;
+                        .is_err()
+                        {
+                            let _ = cleanup_process_session(&mut child, pid).await;
+                            return Err(InitError::Io);
+                        }
                     }
                     Ok(Ok(Frame::Terminate)) => {
                         terminate_process_tree(&mut child, pid).await?;
@@ -680,13 +692,13 @@ where
                         return Ok(());
                     }
                     Ok(Err(_)) | Err(_) => {
-                        terminate_process_tree(&mut child, pid).await?;
-                        let _ = child.wait().await;
-                        quiesce_workload_tree(pid, Instant::now() + WORKLOAD_QUIESCE_TIMEOUT)
-                            .await?;
+                        cleanup_process_session(&mut child, pid).await?;
                         return Ok(());
                     }
-                    Ok(Ok(_)) => return Err(InitError::Protocol),
+                    Ok(Ok(_)) => {
+                        let _ = cleanup_process_session(&mut child, pid).await;
+                        return Err(InitError::Protocol);
+                    }
                 }
             }
         }
@@ -729,16 +741,26 @@ fn configure_child_process_tree(_command: &mut Command) -> Result<(), InitError>
     Ok(())
 }
 
+async fn cleanup_process_session(
+    child: &mut tokio::process::Child,
+    pid: u32,
+) -> Result<(), InitError> {
+    terminate_process_tree(child, pid).await?;
+    let _ = child.wait().await;
+    quiesce_workload_tree(pid, Instant::now() + WORKLOAD_QUIESCE_TIMEOUT).await
+}
+
 #[cfg(unix)]
 async fn terminate_process_tree(
     child: &mut tokio::process::Child,
     pid: u32,
 ) -> Result<(), InitError> {
-    let result = unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
-    if result != 0 {
-        child.kill().await.map_err(|_| InitError::Io)?;
+    if let Some(pgid) = i32::try_from(pid).ok().filter(|&p| p > 1) {
+        if unsafe { libc::kill(-pgid, libc::SIGKILL) } == 0 {
+            return Ok(());
+        }
     }
-    Ok(())
+    child.kill().await.map_err(|_| InitError::Io)
 }
 
 #[cfg(not(unix))]
@@ -750,9 +772,9 @@ async fn terminate_process_tree(
 }
 
 #[cfg(unix)]
-async fn quiesce_workload_tree(primary_pgid: u32, deadline: Instant) -> Result<(), InitError> {
+pub async fn quiesce_workload_tree(primary_pgid: u32, deadline: Instant) -> Result<(), InitError> {
     let pgid = i32::try_from(primary_pgid).map_err(|_| InitError::Io)?;
-    if pgid <= 0 {
+    if pgid <= 1 {
         return Err(InitError::Io);
     }
     signal_workload_group(pgid, libc::SIGTERM)?;
@@ -798,7 +820,10 @@ fn signal_workload_group(pgid: i32, signal: i32) -> Result<(), InitError> {
 }
 
 #[cfg(not(unix))]
-async fn quiesce_workload_tree(_primary_pgid: u32, _deadline: Instant) -> Result<(), InitError> {
+pub async fn quiesce_workload_tree(
+    _primary_pgid: u32,
+    _deadline: Instant,
+) -> Result<(), InitError> {
     Ok(())
 }
 

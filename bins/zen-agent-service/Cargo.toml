@@ -6,7 +6,11 @@ license.workspace = true
 
 [features]
 default = ["edition-team", "edition-personal", "local-embeddings"]
-edition-team = ["zen-agent-http/team-http", "dep:zen-agent-channel-composition"]
+edition-team = [
+  "zen-agent-http/team-http",
+  "dep:zen-agent-channel-composition",
+  "zen-agent-app/channels",
+]
 edition-personal = [
   "zen-agent-adapters/desktop-keyring",
   "zen-agent-adapters/windows-platform",
@@ -43,7 +47,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
 zen-agent-adapters = { path = "../../crates/zen-agent-adapters", default-features = false, features = ["core-runtime"] }
-zen-agent-app = { path = "../../crates/zen-agent-app" }
+zen-agent-app = { path = "../../crates/zen-agent-app", default-features = false }
 zen-agent-channel-composition = { path = "../../crates/zen-agent-channel-composition", optional = true }
 zen-agent-core = { path = "../../crates/zen-agent-core" }
 zen-agent-domain = { path = "../../crates/zen-agent-domain" }

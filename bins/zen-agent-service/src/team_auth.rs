@@ -707,14 +707,6 @@ async fn http_authorize(
     mut request: Request,
     next: Next,
 ) -> Response {
-    if let Some(bucket) =
-        zen_agent_http::team::TeamRateLimiter::classify(request.method(), request.uri().path())
-    {
-        let client_key = zen_agent_http::team::TeamRateLimiter::client_key(request.headers());
-        if let Err(retry_after) = ingress.rate_limiter.check(bucket, &client_key) {
-            return zen_agent_http::team::TeamRateLimiter::too_many_requests_response(retry_after);
-        }
-    }
     let is_team_web = crate::team_web::is_public_asset(request.method(), request.uri().path());
     let is_team_web_redirect =
         crate::team_web::is_public_redirect(request.method(), request.uri().path());
@@ -727,6 +719,15 @@ async fn http_authorize(
     .is_err()
     {
         failure(StatusCode::FORBIDDEN, "request_not_permitted")
+    } else if let Some(retry_after) =
+        zen_agent_http::team::TeamRateLimiter::classify(request.method(), request.uri().path())
+            .and_then(|bucket| {
+                let client_key =
+                    zen_agent_http::team::TeamRateLimiter::client_key(request.headers());
+                ingress.rate_limiter.check(bucket, &client_key).err()
+            })
+    {
+        zen_agent_http::team::TeamRateLimiter::too_many_requests_response(retry_after)
     } else {
         let public = matches!(
             (request.method().as_str(), request.uri().path()),

@@ -65,10 +65,17 @@ cargo build --locked "${PROFILE_ARGS[@]}" "${PERSONAL_FEATURE_ARGS[@]}" -p zen-p
 echo "[zen-personal] Building lightweight personal clients (${PROFILE})..."
 cargo build --locked "${PROFILE_ARGS[@]}" -p zen-agent-cli -p zen-agent-acp
 
+BIN_EXT=""
+case "$(uname -s 2>/dev/null || echo unknown)" in
+  MINGW*|MSYS*|CYGWIN*)
+    BIN_EXT=".exe"
+    ;;
+esac
+
 echo "[zen-personal] Verified distribution binaries:"
 for bin in zen-personal zen zen-agent-acp; do
-  path="$OUT_DIR/$bin"
-  if [[ -f "${path}.exe" && ! -x "$path" ]]; then
+  path="$OUT_DIR/${bin}${BIN_EXT}"
+  if [[ -z "$BIN_EXT" && -f "${path}.exe" && ! -x "$path" ]]; then
     path="${path}.exe"
   fi
   if [[ ! -x "$path" && ! -f "$path" ]]; then

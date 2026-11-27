@@ -164,25 +164,38 @@ jobs:
       - name: Test personal packaging scripts
         run: python3 -m unittest discover -s packaging/personal/tests -v
 
-      - name: Test shared core edition profiles, sandbox-protocol, and HTTP feature isolation
+      - name: Test shared core edition profiles, sandbox-protocol, and feature isolation matrix
         run: >-
           cargo test --locked -p zen-agent-core --lib edition_profiles
           && cargo test --locked -p zen-agent-sandbox-protocol --no-fail-fast
+          && cargo check --locked -p zen-agent-http --no-default-features
           && cargo check --locked -p zen-agent-http --no-default-features --features team-http
           && cargo check --locked -p zen-agent-http --no-default-features --features personal-http
           && cargo test --locked -p zen-agent-http --lib
+          && cargo check --locked -p zen-agent-adapters --no-default-features --features core-runtime
+          && cargo check --locked -p zen-agent-adapters --no-default-features --features desktop-keyring
+          && cargo check --locked -p zen-agent-service --no-default-features --features edition-team
+          && cargo check --locked -p zen-agent-service --no-default-features --features edition-personal
+          && cargo check --locked -p zen-team --no-default-features
+          && cargo check --locked -p zen-personal --no-default-features
 
       - name: Test zen-team edition contract and dependency boundaries
         run: cargo test --locked -p zen-team --no-fail-fast
 
-      - name: Test zen-personal edition contract, auto-launch daemon, and lightweight client
+      - name: Test zen-personal edition contract, auto-launch daemon, ACP, and lightweight client
         run: >-
           cargo test --locked -p zen-personal --no-fail-fast
           && cargo test --locked -p zen-agent-cli --test personal_daemon_auto_launch_p_m1_2_smoke --no-fail-fast
           && cargo test --locked -p zen-agent-client --lib --no-fail-fast
+          && cargo test --locked -p zen-agent-acp --lib --test acp_sdk_contract_smoke --test approval_fail_closed_smoke --no-fail-fast
 
-      - name: Check dual-edition build scripts
-        run: bash -n packaging/editions/build-zen-team.sh packaging/editions/build-zen-personal.sh
+      - name: Check dual-edition and team shell scripts
+        run: >-
+          bash -n
+          packaging/editions/build-zen-team.sh
+          packaging/editions/build-zen-personal.sh
+          packaging/team/init-team-node.sh
+          packaging/team/verify-live.sh
 
   personal-cross-platform:
     name: Personal edition cross-platform smoke (${{ matrix.os }})
@@ -250,4 +263,6 @@ jobs:
 
       - name: Run personal packaging and release bundle tests
         shell: bash
-        run: python3 -m unittest discover -s packaging/personal/tests -v || python -m unittest discover -s packaging/personal/tests -v
+        run: |
+          PY="$(command -v python3 || command -v python)"
+          "$PY" -B -m unittest discover -s packaging/personal/tests -v

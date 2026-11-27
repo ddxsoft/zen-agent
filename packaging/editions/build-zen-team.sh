@@ -65,7 +65,7 @@ cargo build --locked "${PROFILE_ARGS[@]}" "${TEAM_FEATURE_ARGS[@]}" -p zen-team
 
 echo "[zen-team] Building container helper binaries (${PROFILE})..."
 cargo build --locked "${PROFILE_ARGS[@]}" -p zen-agent-sandbox-init -p zen-agent-document-worker
-cargo build --locked "${PROFILE_ARGS[@]}" -p zen-agent-adapters --bin zen-agent-session-worker
+cargo build --locked "${PROFILE_ARGS[@]}" --no-default-features --features core-runtime -p zen-agent-adapters --bin zen-agent-session-worker
 
 echo "[zen-team] Verified distribution binaries:"
 for bin in zen-team zen-agent-sandbox-init zen-agent-session-worker zen-agent-document-worker; do

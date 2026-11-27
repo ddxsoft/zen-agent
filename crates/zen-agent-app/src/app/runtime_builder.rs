@@ -2164,6 +2164,84 @@ pub(crate) struct RuntimeBootstrapContext {
     pub memory_vector_index: Option<Arc<dyn MemoryVectorIndexPort>>,
 }
 
+#[cfg(not(feature = "channels"))]
+struct EmptyChannelTransportRegistry;
+
+#[cfg(not(feature = "channels"))]
+#[async_trait::async_trait]
+impl zen_agent_ports::ChannelTransportRegistryPort for EmptyChannelTransportRegistry {
+    async fn resolve_adapter(
+        &self,
+        adapter_id: &str,
+    ) -> anyhow::Result<Arc<dyn zen_agent_ports::ChannelAdapterPort>> {
+        anyhow::bail!(
+            "channel transport adapter `{adapter_id}` unavailable without `channels` feature"
+        )
+    }
+
+    async fn resolve_inbound_transport(
+        &self,
+        _adapter_id: &str,
+    ) -> anyhow::Result<Option<zen_agent_ports::ChannelInboundHandle>> {
+        Ok(None)
+    }
+
+    async fn resolve_outbound_transport(
+        &self,
+        _adapter_id: &str,
+    ) -> anyhow::Result<Option<zen_agent_ports::ChannelOutboundHandle>> {
+        Ok(None)
+    }
+
+    async fn resolve_check_transport(
+        &self,
+        _adapter_id: &str,
+    ) -> anyhow::Result<Option<zen_agent_ports::ChannelCheckHandle>> {
+        Ok(None)
+    }
+
+    async fn resolve_stream_transport(
+        &self,
+        _adapter_id: &str,
+    ) -> anyhow::Result<Option<zen_agent_ports::ChannelStreamHandle>> {
+        Ok(None)
+    }
+
+    async fn stream_capability(
+        &self,
+        adapter_id: &str,
+    ) -> anyhow::Result<zen_agent_ports::ChannelStreamCapability> {
+        Ok(zen_agent_ports::ChannelStreamCapability {
+            adapter_id: adapter_id.to_owned(),
+            supported: false,
+            supports_abandon_draft: false,
+            stream_update_interval_ms: 0,
+            stream_min_chars_delta: 0,
+            reason_code: "channel.channels_feature_disabled".to_owned(),
+            redaction_marker: zen_agent_ports::CHANNEL_STREAM_DELIVERY_REDACTION_MARKER.to_owned(),
+        })
+    }
+
+    async fn diagnose_adapter(
+        &self,
+        adapter_id: &str,
+    ) -> anyhow::Result<zen_agent_ports::ChannelTransportRegistryDiagnostic> {
+        Ok(zen_agent_ports::ChannelTransportRegistryDiagnostic {
+            adapter_id: adapter_id.to_owned(),
+            adapter_kind: "disabled".to_owned(),
+            adapter_resolved: false,
+            inbound_supported: false,
+            outbound_supported: false,
+            check_supported: false,
+            stream_supported: false,
+            stream_reason_code: "channel.channels_feature_disabled".to_owned(),
+            reason_code: "channel.channels_feature_disabled".to_owned(),
+            redaction_marker: zen_agent_ports::CHANNEL_TRANSPORT_REGISTRY_REDACTION_MARKER
+                .to_owned(),
+        })
+    }
+}
+
 pub(crate) fn build_runtime_architecture(
     repos: StorageRepos,
     mut adapters: RuntimeAdapters,
@@ -2176,12 +2254,20 @@ pub(crate) fn build_runtime_architecture(
         runtime_options,
         memory_vector_index,
     } = bootstrap;
-    let channel_transport_registry = runtime_options
-        .channel_transport_registry
-        .clone()
-        .unwrap_or_else(|| {
-            Arc::new(zen_agent_channel_composition::ChannelTransportRegistry::default())
-        });
+    let channel_transport_registry: Arc<dyn zen_agent_ports::ChannelTransportRegistryPort> =
+        runtime_options
+            .channel_transport_registry
+            .clone()
+            .unwrap_or_else(|| {
+                #[cfg(feature = "channels")]
+                {
+                    Arc::new(zen_agent_channel_composition::ChannelTransportRegistry::default())
+                }
+                #[cfg(not(feature = "channels"))]
+                {
+                    Arc::new(EmptyChannelTransportRegistry)
+                }
+            });
     let frontier_runtime_policy = runtime_options
         .frontier_runtime_policy_store
         .clone()

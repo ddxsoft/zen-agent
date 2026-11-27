@@ -89,6 +89,34 @@ class PersonalReleaseBundleTests(unittest.TestCase):
                 self.assertIn(f"{prefix}/bin/zen-agent-acp.exe", names)
                 self.assertIn(f"{prefix}/SHA256SUMS.txt", names)
 
+    def test_rejects_path_traversal_in_version_and_arch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bin_dir = root / "bin"
+            out_dir = root / "dist"
+            sentinel = root / "sentinel"
+            bin_dir.mkdir()
+            sentinel.mkdir()
+            (sentinel / "keep.txt").write_text("safe", encoding="utf-8")
+            for name in ("zen-personal", "zen", "zen-agent-acp"):
+                (bin_dir / name).write_bytes(b"bin")
+
+            for bad_version, bad_arch in (
+                ("../sentinel", "x86_64"),
+                ("0.25.0", "../../sentinel"),
+                ("0.25.0/evil", "x86_64"),
+                ("0.25.0", "x86_64\\evil"),
+            ):
+                with self.assertRaises(ValueError):
+                    MODULE.build_bundle(
+                        bin_dir=bin_dir,
+                        out_dir=out_dir,
+                        version=bad_version,
+                        target_os="linux",
+                        arch=bad_arch,
+                    )
+            self.assertTrue((sentinel / "keep.txt").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()
