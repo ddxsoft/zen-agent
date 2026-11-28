@@ -93,10 +93,12 @@ pub(crate) struct TaskServiceDeps {
     pub tool_calls: Arc<dyn ToolCallStorePort>,
     pub background_jobs: Arc<dyn BackgroundJobStorePort>,
     pub journal: Arc<dyn RuntimeEventJournal>,
+    #[allow(dead_code)]
     pub memories: Arc<dyn MemoryStorePort>,
     pub memory_deposition: Arc<dyn MemoryDepositionStorePort>,
     pub learning_intents: Arc<dyn LearningIntentStorePort + Send + Sync>,
     pub memory_deposition_policy: MemoryDepositionPolicy,
+    #[allow(dead_code)]
     pub workspace_root: std::path::PathBuf,
     pub local_approval_profile_id: String,
 }

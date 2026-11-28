@@ -52,10 +52,13 @@ pub(crate) struct ToolServiceDeps {
     pub policy: Arc<dyn PolicyEvaluatorPort>,
     pub sandbox_profiles: Arc<dyn SandboxProfileCatalogPort>,
     pub budget: Arc<dyn BudgetLedgerPort>,
+    #[allow(dead_code)]
     pub output_compactor: Arc<dyn ToolOutputCompactorPort>,
+    #[allow(dead_code)]
     pub approval_requests: Arc<dyn LegacyApprovalHistoryReader>,
     pub mcp_tool_grants: Option<Arc<dyn McpToolGrantStorePort>>,
     pub workspace_root: PathBuf,
+    #[allow(dead_code)]
     pub local_approval_profile_id: String,
     pub session_tool_budget_limit: PersonalBudgetLimit,
     pub model_supports_tools: bool,

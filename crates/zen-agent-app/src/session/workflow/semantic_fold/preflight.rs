@@ -17,10 +17,12 @@ const SEMANTIC_SYSTEM_CONTRACT: &str = "Output only one outer JSON object with e
 #[derive(Debug, Clone)]
 pub struct PreparedSemanticRequest {
     pub request: ChatCompletionRequest,
+    #[allow(dead_code)]
     pub route: ModelRouteDescriptor,
     pub route_identity: SemanticRouteIdentity,
     pub input: SemanticRenderInput,
     pub outbound_evidence: SemanticOutboundEvidence,
+    #[allow(dead_code)]
     pub estimated_input_units: u32,
 }
 

@@ -53,6 +53,12 @@ class PersonalReleaseBundleTests(unittest.TestCase):
                 )
                 self.assertEqual(manifest["edition"], "zen-personal")
                 self.assertEqual(manifest["target_os"], "linux")
+                readme = tf.extractfile(f"{prefix}/README.md").read().decode("utf-8")
+                self.assertNotIn("](../", readme)
+                bin_info = tf.getmember(f"{prefix}/bin/zen-personal")
+                self.assertEqual(bin_info.uid, 0)
+                self.assertEqual(bin_info.gid, 0)
+                self.assertEqual(bin_info.mode & 0o777, 0o755)
 
     def test_builds_windows_zip_bundle_and_fails_on_missing_binary(self):
         with tempfile.TemporaryDirectory() as tmp:

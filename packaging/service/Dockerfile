@@ -13,12 +13,17 @@ COPY --from=cargo-vendor / /opt/cargo-vendor/
 RUN cat /opt/cargo-vendor/.cargo-config.toml >> /src/.cargo/config.toml
 ENV CARGO_NET_OFFLINE=true
 FROM deps-${CARGO_SOURCE} AS builder
+ARG ENABLE_LOCAL_EMBEDDINGS=true
 RUN --mount=type=secret,id=taiyi_git_config \
     --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
     rustc --version && cargo --version && \
-    GIT_CONFIG_GLOBAL=/run/secrets/taiyi_git_config cargo build --locked --release -p zen-team && \
+    if [ "${ENABLE_LOCAL_EMBEDDINGS}" = "true" ]; then \
+      GIT_CONFIG_GLOBAL=/run/secrets/taiyi_git_config cargo build --locked --release -p zen-team; \
+    else \
+      GIT_CONFIG_GLOBAL=/run/secrets/taiyi_git_config cargo build --locked --release -p zen-team --no-default-features; \
+    fi && \
     mkdir -p /out && cp target/release/zen-team /out/zen-team && strip /out/zen-team
 FROM builder AS probe-builder
 RUN --mount=type=secret,id=taiyi_git_config \
@@ -34,6 +39,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     mkdir -p /data/zen && chown 10001:10001 /data/zen
 COPY --from=builder /out/zen-team /usr/local/bin/zen-team
 RUN ln -s /usr/local/bin/zen-team /usr/local/bin/zen-agent-service
+# Container runs unprivileged as UID/GID 10001:10001 for /data/zen.
+# Isolated Docker session workspaces require supplementary group GID 65532
+# (configured via systemd SupplementaryGroups=65532 on bare metal, or
+# `--group-add 65532` when running this container against a host workspace volume).
 USER 10001:10001
 WORKDIR /data/zen
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \

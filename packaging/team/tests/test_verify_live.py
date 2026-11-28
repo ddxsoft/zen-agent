@@ -98,7 +98,13 @@ class VerifyLiveTests(unittest.TestCase):
             self.assertTrue(all("--test session_container_live" in line and "--ignored" in line and "--exact" in line for line in matching))
         http = [line for line in calls if HTTP_TEST in line]
         self.assertEqual(len(http), 2)
-        self.assertTrue(all("--test workspace_files" in line and "--ignored" not in line for line in http))
+        self.assertTrue(
+            all(
+                "--no-default-features --features edition-team --test workspace_files" in line
+                and "--ignored" not in line
+                for line in http
+            )
+        )
         self.assertTrue(all("team_repository_live" not in line for line in calls))
         for line in calls:
             self.assertEqual(line.split("|")[1:], [self.env[key] for key in ("ZEN_AGENT_SESSION_DOCKER_PROFILE", "ZEN_AGENT_SESSION_LIVE_PROFILE", "ZEN_AGENT_REPOSITORY_LIVE_CA")])

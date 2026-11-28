@@ -130,6 +130,7 @@ pub struct SessionAppService<'a, C: ?Sized> {
     runtime: &'a dyn SessionAppRuntimeBoundary,
     session: &'a SessionService,
     executor: &'a dyn PromptSubmitExecutor,
+    #[allow(dead_code)]
     skill_attachment_policy_source: &'a SkillAttachmentPolicySource,
     capture_model: &'a C,
 }

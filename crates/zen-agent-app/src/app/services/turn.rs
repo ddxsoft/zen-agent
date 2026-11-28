@@ -52,20 +52,25 @@ use crate::task::workflow::tool_calls::{
 #[derive(Clone)]
 pub(crate) struct TurnServiceDeps {
     pub chat_model: Arc<dyn ChatModelPort>,
+    #[allow(dead_code)]
     pub prompt_guard: Arc<dyn PromptGuardPort>,
     pub context_projections: Arc<dyn ContextProjectionStorePort>,
     pub runtime_events: Arc<dyn RuntimeEventStorePort>,
     pub memories: Arc<dyn MemoryStorePort>,
     pub memory_evidence: Arc<dyn MemoryEvidenceStorePort>,
     pub profiles: Arc<dyn ProfileFactStorePort>,
+    #[allow(dead_code)]
     pub extension_catalog: Arc<dyn ExtensionCatalogPort>,
     pub extensions: Arc<super::extensions::ExtensionService>,
     pub tool: Arc<super::tool::ToolService>,
     pub stewardship: Arc<dyn StewardshipStorePort>,
     pub context_sources: Option<Arc<dyn PromptContextSources>>,
+    #[allow(dead_code)]
     pub provider_cost_estimator: Option<ProviderCostEstimator>,
     pub llm_compaction_policy: LlmCompactionPolicy,
+    #[allow(dead_code)]
     pub llm_compaction_breaker_policy: LlmCompactionBreakerPolicy,
+    #[allow(dead_code)]
     pub side_effects: Option<Arc<dyn RuntimeSideEffects>>,
 }
 

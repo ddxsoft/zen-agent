@@ -128,7 +128,7 @@ pub fn ensure_tool_loop_active_chain(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(dead_code, clippy::too_many_arguments)]
 pub async fn run_bounded_frontier(
     store: &dyn zen_agent_ports::ContextProjectionStorePort,
     load_context: &mut zen_agent_domain::ReplayInvocationLoadContext,

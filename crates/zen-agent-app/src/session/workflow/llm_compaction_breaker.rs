@@ -15,6 +15,7 @@ pub enum LlmCompactionAttemptDisposition {
 }
 
 impl LlmCompactionAttemptDisposition {
+    #[allow(dead_code)]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::SkipDisabled => "skip_disabled",
@@ -144,6 +145,7 @@ pub fn apply_llm_compaction_attempt(
     Ok(next)
 }
 
+#[allow(dead_code)]
 pub fn run_planned_llm_compaction_attempt<T>(
     plan: &LlmCompactionAttemptPlan,
     attempt: impl FnOnce() -> Result<T>,

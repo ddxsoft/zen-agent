@@ -1,18 +1,25 @@
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
+#[cfg(feature = "init-runtime")]
 use std::process::Stdio;
 
+#[cfg(feature = "init-runtime")]
 use crate::{read_frame, write_frame, ActivationMode, Frame, ProtocolLimits};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+#[cfg(feature = "init-runtime")]
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+#[cfg(feature = "init-runtime")]
 use tokio::process::Command;
+#[cfg(feature = "init-runtime")]
 use tokio::time::{Duration, Instant};
 
 const BUNDLE_MANIFEST_MAX_BYTES: usize = 64 * 1024;
+#[cfg(feature = "init-runtime")]
 const OUTPUT_EXPORT_BARRIER_TIMEOUT: Duration = Duration::from_secs(30);
+#[cfg(feature = "init-runtime")]
 const WORKLOAD_QUIESCE_TIMEOUT: Duration = Duration::from_secs(3);
-#[cfg(unix)]
+#[cfg(all(unix, feature = "init-runtime"))]
 const WORKLOAD_TERM_GRACE: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Deserialize)]
@@ -109,6 +116,7 @@ impl WorkloadBundleManifest {
         Ok(manifest)
     }
 
+    #[cfg(feature = "init-runtime")]
     fn command(&self, bundle_root: &Path, argv: &[String]) -> Result<Command, InitError> {
         let logical_entry = format!("/.zen-bundle/{}", self.entry.replace('\\', "/"));
         if argv.first().map(String::as_str) != Some(logical_entry.as_str()) {
@@ -316,6 +324,7 @@ fn verify_bundle_script(bytes: &[u8], logical_interpreter: &str) -> Result<(), I
     Ok(())
 }
 
+#[cfg(feature = "init-runtime")]
 pub async fn run_bridge<R, W>(
     input: R,
     output: W,
@@ -329,10 +338,12 @@ where
     run_bridge_inner(input, output, bundle_root, limits, false).await
 }
 
+#[cfg(feature = "init-runtime")]
 const IMAGE_MCP_BUNDLE_ROOT: &str = "/opt/zen-agent/mcp";
 
 /// Session mode: the whole image is pinned and read-only. Keep bundle hashes,
 /// while allowing preinstalled image interpreters and dynamic dependencies.
+#[cfg(feature = "init-runtime")]
 pub async fn run_image_bridge<R, W>(
     input: R,
     output: W,
@@ -348,6 +359,24 @@ where
     run_bridge_inner(input, output, &canonical_bundle, limits, true).await
 }
 
+/// Test-only helper for exercising `OneShot` / `ProcessSession` bridge streaming
+/// on Linux glibc hosts where `std::env::current_exe()` is dynamically linked.
+/// Production `run_bridge` always enforces static Linux ABI checks.
+#[cfg(feature = "test-support")]
+pub async fn run_bridge_for_host_test<R, W>(
+    input: R,
+    output: W,
+    bundle_root: &Path,
+    limits: ProtocolLimits,
+) -> Result<(), InitError>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    run_bridge_inner(input, output, bundle_root, limits, true).await
+}
+
+#[cfg(feature = "init-runtime")]
 fn resolve_image_bundle_root(
     allowed_root: &Path,
     bundle_root: &Path,
@@ -372,6 +401,7 @@ fn resolve_image_bundle_root(
     Ok(canonical_bundle)
 }
 
+#[cfg(feature = "init-runtime")]
 async fn run_bridge_inner<R, W>(
     mut input: R,
     mut output: W,
@@ -706,7 +736,7 @@ where
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "init-runtime"))]
 fn load_runtime_bundle(bundle_root: &Path) -> Result<WorkloadBundleManifest, InitError> {
     let image_platform = match std::env::consts::ARCH {
         "x86_64" => "linux/amd64",
@@ -716,12 +746,12 @@ fn load_runtime_bundle(bundle_root: &Path) -> Result<WorkloadBundleManifest, Ini
     WorkloadBundleManifest::load_and_verify_linux_abi(bundle_root, image_platform)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(not(target_os = "linux"), feature = "init-runtime"))]
 fn load_runtime_bundle(bundle_root: &Path) -> Result<WorkloadBundleManifest, InitError> {
     WorkloadBundleManifest::load_and_verify(bundle_root)
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, feature = "init-runtime"))]
 fn configure_child_process_tree(command: &mut Command) -> Result<(), InitError> {
     #[cfg(target_os = "linux")]
     {
@@ -736,11 +766,12 @@ fn configure_child_process_tree(command: &mut Command) -> Result<(), InitError> 
     Ok(())
 }
 
-#[cfg(not(unix))]
+#[cfg(all(not(unix), feature = "init-runtime"))]
 fn configure_child_process_tree(_command: &mut Command) -> Result<(), InitError> {
     Ok(())
 }
 
+#[cfg(feature = "init-runtime")]
 async fn cleanup_process_session(
     child: &mut tokio::process::Child,
     pid: u32,
@@ -750,7 +781,7 @@ async fn cleanup_process_session(
     quiesce_workload_tree(pid, Instant::now() + WORKLOAD_QUIESCE_TIMEOUT).await
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, feature = "init-runtime"))]
 async fn terminate_process_tree(
     child: &mut tokio::process::Child,
     pid: u32,
@@ -763,7 +794,7 @@ async fn terminate_process_tree(
     child.kill().await.map_err(|_| InitError::Io)
 }
 
-#[cfg(not(unix))]
+#[cfg(all(not(unix), feature = "init-runtime"))]
 async fn terminate_process_tree(
     child: &mut tokio::process::Child,
     _pid: u32,
@@ -771,7 +802,7 @@ async fn terminate_process_tree(
     child.kill().await.map_err(|_| InitError::Io)
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, feature = "init-runtime"))]
 pub async fn quiesce_workload_tree(primary_pgid: u32, deadline: Instant) -> Result<(), InitError> {
     let pgid = i32::try_from(primary_pgid).map_err(|_| InitError::Io)?;
     if pgid <= 1 {
@@ -808,7 +839,7 @@ pub async fn quiesce_workload_tree(primary_pgid: u32, deadline: Instant) -> Resu
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, feature = "init-runtime"))]
 fn signal_workload_group(pgid: i32, signal: i32) -> Result<(), InitError> {
     if unsafe { libc::kill(-pgid, signal) } == 0 {
         return Ok(());
@@ -819,7 +850,7 @@ fn signal_workload_group(pgid: i32, signal: i32) -> Result<(), InitError> {
     Err(InitError::Io)
 }
 
-#[cfg(not(unix))]
+#[cfg(all(not(unix), feature = "init-runtime"))]
 pub async fn quiesce_workload_tree(
     _primary_pgid: u32,
     _deadline: Instant,
@@ -827,13 +858,17 @@ pub async fn quiesce_workload_tree(
     Ok(())
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, target_os = "linux", feature = "init-runtime"))]
 mod quiescence_tests {
     use super::*;
 
     const FIXTURE_MODE: &str = "ZEN_INIT_QUIESCE_FIXTURE_MODE";
     const FIXTURE_ROOT: &str = "ZEN_INIT_QUIESCE_FIXTURE_ROOT";
-    static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn test_lock() -> &'static tokio::sync::Mutex<()> {
+        static TEST_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+        TEST_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+    }
 
     #[test]
     fn descendant_fixture() {
@@ -910,7 +945,7 @@ mod quiescence_tests {
 
     #[tokio::test]
     async fn one_shot_quiescence_reaps_termination_ignoring_descendant_before_export() {
-        let _serial = TEST_LOCK.lock().unwrap();
+        let _serial = test_lock().lock().await;
         let root = tempfile::tempdir().unwrap();
         let (pgid, descendant) = spawn_descendant(root.path(), false).await;
         quiesce_workload_tree(pgid, Instant::now() + Duration::from_secs(2))
@@ -927,7 +962,7 @@ mod quiescence_tests {
 
     #[tokio::test]
     async fn quiescence_deadline_fails_when_an_adopted_child_escapes_the_process_group() {
-        let _serial = TEST_LOCK.lock().unwrap();
+        let _serial = test_lock().lock().await;
         let root = tempfile::tempdir().unwrap();
         let (pgid, descendant) = spawn_descendant(root.path(), true).await;
         assert!(matches!(
@@ -976,7 +1011,7 @@ fn checked_bundle_path(root: &Path, relative: &str) -> Result<PathBuf, InitError
     Ok(canonical)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "init-runtime"))]
 mod image_bundle_root_tests {
     use super::*;
 

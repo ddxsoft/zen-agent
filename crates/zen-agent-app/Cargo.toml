@@ -49,7 +49,7 @@ zen-agent-domain = { path = "../zen-agent-domain" }
 zen-agent-ports = { path = "../zen-agent-ports" }
 zen-agent-runtime-query = { path = "../zen-agent-runtime-query" }
 zen-agent-scheduler = { path = "../zen-agent-scheduler" }
-zen-agent-sandbox-protocol = { path = "../zen-agent-sandbox-protocol" }
+zen-agent-sandbox-protocol = { path = "../zen-agent-sandbox-protocol", default-features = false }
 
 [dev-dependencies]
 zen-agent-app = { path = ".", features = ["test-support"] }

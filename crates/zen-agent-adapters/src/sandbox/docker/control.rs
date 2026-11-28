@@ -1239,6 +1239,7 @@ fn verify_cli_path_component(
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
+        let _ = allowed_writers;
         let owner = metadata.uid().to_string();
         if !allowed_owners.contains(&owner) || metadata.mode() & 0o022 != 0 {
             return Err(backend_unavailable());
@@ -1271,6 +1272,7 @@ fn path_is_link_or_reparse(metadata: &std::fs::Metadata) -> bool {
     }
 }
 
+#[cfg(windows)]
 fn hash_stable_path(path: &Path) -> Result<String, SandboxRuntimeError> {
     let before = std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
     if !before.is_file() || before.file_type().is_symlink() {

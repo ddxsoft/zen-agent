@@ -10,6 +10,7 @@ pub(crate) use zen_agent_context::final_guard::{
     evaluate_final_hard_limit, FinalGuardDecision, FinalGuardInput,
 };
 
+#[allow(dead_code)]
 pub fn bridge_guard_state_to_llm_breaker(
     state: &ContextGuardState,
     now: OffsetDateTime,

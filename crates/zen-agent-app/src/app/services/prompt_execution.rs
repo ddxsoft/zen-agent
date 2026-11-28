@@ -27,6 +27,7 @@ pub(crate) struct PromptExecutionEngineDeps;
 
 #[derive(Clone)]
 pub(crate) struct PromptExecutionEngine {
+    #[allow(dead_code)]
     deps: PromptExecutionEngineDeps,
 }
 

@@ -71,7 +71,7 @@ else
 fi
 ENV_DEST="${PROFILE_DIR}/team.env.example"
 if [[ ! -f "${ENV_DEST}" ]]; then
-  BRIDGE_SECRET="$(head -c 36 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 48)"
+  BRIDGE_SECRET="$("${PYTHON}" -c 'import secrets; print(secrets.token_urlsafe(36))')"
   cat > "${ENV_DEST}" <<EOF
 # Populate real secrets and chmod 600 before loading into systemd/shell:
 ZEN_LOG_FORMAT=json
@@ -118,5 +118,7 @@ cat <<EOF
        zen-team check-team-deployment --profile-dir "${PROFILE_DIR}"
        zen-team check-team-open-gate --database-url "\${DB_URL}"
        zen-team serve --profile-dir "${PROFILE_DIR}"
-  7. Open https://${TEAM_DOMAIN}/ (redirects to /team/) and verify https://${TEAM_DOMAIN}/health/ready -> {"ready":true,"data_ready":true}
+  7. Open https://${TEAM_DOMAIN}/ (redirects to /team/) and verify readiness on loopback (Nginx denies external /health/*):
+       curl -fsS -H "Host: ${TEAM_DOMAIN}" http://127.0.0.1:${TEAM_HTTP_PORT}/health/ready
+     Expected: {"ready":true,"data_ready":true}
 EOF

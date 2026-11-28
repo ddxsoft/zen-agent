@@ -246,6 +246,7 @@ pub(crate) struct ExtensionServiceDeps {
     pub skill_daily_use_ui_enabled: bool,
     pub skill_proposal_creation_enabled: bool,
     pub session_skill_prompt_inheritance_enabled: bool,
+    #[allow(dead_code)]
     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
 }
 

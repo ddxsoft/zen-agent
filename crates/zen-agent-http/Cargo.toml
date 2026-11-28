@@ -48,3 +48,47 @@ tempfile = "3"
 tokio.workspace = true
 tower.workspace = true
 zen-agent-adapters = { path = "../zen-agent-adapters" }
+
+[[test]]
+name = "artifacts"
+required-features = ["personal-http"]
+
+[[test]]
+name = "discovery"
+required-features = ["personal-http"]
+
+[[test]]
+name = "document_export_downloads"
+required-features = ["personal-http"]
+
+[[test]]
+name = "document_exports"
+required-features = ["personal-http"]
+
+[[test]]
+name = "events"
+required-features = ["personal-http"]
+
+[[test]]
+name = "history"
+required-features = ["personal-http"]
+
+[[test]]
+name = "outputs"
+required-features = ["personal-http"]
+
+[[test]]
+name = "request_limits"
+required-features = ["personal-http"]
+
+[[test]]
+name = "sessions"
+required-features = ["personal-http"]
+
+[[test]]
+name = "tool_calls"
+required-features = ["personal-http"]
+
+[[test]]
+name = "turns"
+required-features = ["personal-http"]

@@ -120,7 +120,7 @@ fn response(result: Result<serde_json::Value>) -> Response {
             } else {
                 &code
             };
-            (status, Json(serde_json::json!({"error":code}))).into_response()
+            zen_agent_http::team::TeamApiError::from_code(status, code.to_owned()).into_response()
         }
     }
 }

@@ -5,10 +5,12 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-tokio = { workspace = true, features = ["io-util", "io-std"] }
+tokio = { version = "1", default-features = false, features = ["io-util", "io-std", "macros", "rt"] }
 zen-agent-sandbox-protocol = { path = "../../crates/zen-agent-sandbox-protocol" }
 
 [dev-dependencies]
 serde_json.workspace = true
 sha2.workspace = true
 tempfile = "3"
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "time", "io-util"] }
+zen-agent-sandbox-protocol = { path = "../../crates/zen-agent-sandbox-protocol", features = ["test-support"] }

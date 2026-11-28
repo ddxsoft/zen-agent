@@ -300,15 +300,17 @@ async fn project_content(
 fn error(error: anyhow::Error) -> Response {
     let code = error.to_string();
     if code == "session.container_capacity" {
-        return (
+        let mut response = zen_agent_http::team::TeamApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
-            [("retry-after", "5")],
-            Json(serde_json::json!({
-                "error": "session.container_capacity",
-                "retryable": true
-            })),
+            "session.container_capacity",
+            "container pool is full",
+            true,
         )
-            .into_response();
+        .into_response();
+        response
+            .headers_mut()
+            .insert("retry-after", "5".parse().unwrap());
+        return response;
     }
     let status = match code.as_str() {
         "workspace.not_found" => StatusCode::NOT_FOUND,
@@ -329,7 +331,7 @@ fn error(error: anyhow::Error) -> Response {
     } else {
         &code
     };
-    (status, Json(serde_json::json!({"error":code}))).into_response()
+    zen_agent_http::team::TeamApiError::from_code(status, code.to_owned()).into_response()
 }
 fn service(ingress: &TeamIngress) -> anyhow::Result<&zen_agent_app::workspace::WorkspaceService> {
     ingress

@@ -1867,6 +1867,7 @@ fn reject_hardlinks(metadata: &std::fs::Metadata, file: &File) -> Result<(), San
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
+        let _ = file;
         if metadata.nlink() != 1 {
             return Err(resource_changed());
         }

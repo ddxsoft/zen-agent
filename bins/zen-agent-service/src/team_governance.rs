@@ -84,11 +84,11 @@ async fn patch_user(
     Json(patch): Json<UserGovernancePatch>,
 ) -> Response {
     if patch.enabled.is_none() && patch.org_role.is_none() {
-        return (
+        return zen_agent_http::team::TeamApiError::from_code(
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"error":"team.governance.empty_patch"})),
+            "team.governance.empty_patch",
         )
-            .into_response();
+        .into_response();
     }
     let user_id = zen_agent_domain::UserId(user);
     if let Some(org_role) = patch.org_role {
@@ -154,7 +154,7 @@ async fn team_usage(
                 "team.tokens.invalid_query" => StatusCode::BAD_REQUEST,
                 _ => StatusCode::SERVICE_UNAVAILABLE,
             };
-            (status, Json(serde_json::json!({"error": code}))).into_response()
+            zen_agent_http::team::TeamApiError::from_code(status, code).into_response()
         }
     }
 }
@@ -172,11 +172,11 @@ async fn admin_list_user_tokens(
         .await
         .is_err()
     {
-        return (
+        return zen_agent_http::team::TeamApiError::from_code(
             StatusCode::FORBIDDEN,
-            Json(serde_json::json!({"error":"team.admin.required"})),
+            "team.admin.required",
         )
-            .into_response();
+        .into_response();
     }
     match store
         .list_user_device_tokens(&zen_agent_domain::UserId(user_id), 100)
@@ -200,11 +200,11 @@ async fn admin_revoke_user_token(
         .await
         .is_err()
     {
-        return (
+        return zen_agent_http::team::TeamApiError::from_code(
             StatusCode::FORBIDDEN,
-            Json(serde_json::json!({"error":"team.admin.required"})),
+            "team.admin.required",
         )
-            .into_response();
+        .into_response();
     }
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     match store
@@ -217,16 +217,16 @@ async fn admin_revoke_user_token(
         .await
     {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
-        Ok(false) => (
+        Ok(false) => zen_agent_http::team::TeamApiError::from_code(
             StatusCode::NOT_FOUND,
-            Json(serde_json::json!({"error":"team.token.not_found"})),
+            "team.token.not_found",
         )
-            .into_response(),
-        Err(error) => (
+        .into_response(),
+        Err(error) => zen_agent_http::team::TeamApiError::from_code(
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"error": error.to_string()})),
+            error.to_string(),
         )
-            .into_response(),
+        .into_response(),
     }
 }
 
@@ -257,16 +257,16 @@ async fn revoke_my_token(
         .await
     {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
-        Ok(false) => (
+        Ok(false) => zen_agent_http::team::TeamApiError::from_code(
             StatusCode::NOT_FOUND,
-            Json(serde_json::json!({"error":"team.token.not_found"})),
+            "team.token.not_found",
         )
-            .into_response(),
-        Err(error) => (
+        .into_response(),
+        Err(error) => zen_agent_http::team::TeamApiError::from_code(
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"error": error.to_string()})),
+            error.to_string(),
         )
-            .into_response(),
+        .into_response(),
     }
 }
 async fn set_project_member(
@@ -312,21 +312,18 @@ async fn govern(
     };
     if let Err(error) = store.apply_team_governance(&actor, &change).await {
         if error.to_string() == "team.governance.last_enabled_admin" {
-            return (
+            return zen_agent_http::team::TeamApiError::from_code(
                 StatusCode::CONFLICT,
-                Json(serde_json::json!({"error":"team.governance.last_enabled_admin"})),
+                "team.governance.last_enabled_admin",
             )
-                .into_response();
+            .into_response();
         }
         let code = match error.to_string().as_str() {
             "team.governance.forbidden" => StatusCode::FORBIDDEN,
             "team.governance.not_found" => StatusCode::NOT_FOUND,
             _ => StatusCode::SERVICE_UNAVAILABLE,
         };
-        return (
-            code,
-            Json(serde_json::json!({"error":"team.governance.rejected"})),
-        )
+        return zen_agent_http::team::TeamApiError::from_code(code, "team.governance.rejected")
             .into_response();
     }
     if let (Some(app), Some(files)) = (&state.governance_app, &state.workspace_files) {
@@ -355,10 +352,7 @@ fn failure(error: &anyhow::Error) -> Response {
     } else {
         StatusCode::SERVICE_UNAVAILABLE
     };
-    (
-        code,
-        Json(serde_json::json!({"error":"team.audit.unavailable_or_invalid_query"})),
-    )
+    zen_agent_http::team::TeamApiError::from_code(code, "team.audit.unavailable_or_invalid_query")
         .into_response()
 }
 async fn query(
@@ -518,10 +512,7 @@ fn quota_failure(error: anyhow::Error) -> Response {
         code if code.starts_with("team.quota.invalid_") => StatusCode::BAD_REQUEST,
         _ => StatusCode::SERVICE_UNAVAILABLE,
     };
-    (
-        status,
-        Json(serde_json::json!({"error":"team.quota.unavailable_or_denied"})),
-    )
+    zen_agent_http::team::TeamApiError::from_code(status, "team.quota.unavailable_or_denied")
         .into_response()
 }
 

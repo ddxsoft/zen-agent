@@ -1339,7 +1339,9 @@ async fn retained_http_requires_team_identity_even_for_valid_legacy_oidc() -> Re
             assert!(body.get("owner").is_none());
             assert_eq!(body["content"]["payload"]["private"], "B");
         } else {
-            assert_eq!(body, serde_json::json!({"error":"resource_not_found"}));
+            assert_eq!(body["error"], "resource_not_found");
+            assert_eq!(body["message"], "resource_not_found");
+            assert_eq!(body["retryable"], false);
         }
     }
     for path in [

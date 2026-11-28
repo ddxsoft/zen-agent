@@ -38,7 +38,9 @@ pub(crate) struct ReadinessServiceDeps {
     pub session_skill_operations: Arc<dyn SessionSkillOperationsStorePort>,
     pub session_skill_stores_configured: bool,
     pub options: RuntimeOptions,
+    #[allow(dead_code)]
     pub workspace_root: PathBuf,
+    #[allow(dead_code)]
     pub session_tool_budget_limit: PersonalBudgetLimit,
 }
 

@@ -592,7 +592,7 @@ struct RedeemPairingInput {
     label: String,
 }
 fn failure(status: StatusCode, code: &str) -> Response {
-    (status, Json(json!({"error":code}))).into_response()
+    zen_agent_http::team::TeamApiError::from_code(status, code.to_owned()).into_response()
 }
 fn named_cookie<'a>(headers: &'a HeaderMap, target: &str) -> Option<&'a str> {
     let mut found = None;

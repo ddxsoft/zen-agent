@@ -41,6 +41,7 @@ pub(crate) struct DiagnosticsServiceDeps {
     pub memory_reader: Arc<dyn MemoryDiagnosticsReader>,
     pub learning_reader: Arc<dyn LearningDiagnosticsReader>,
     pub channel_reader: Arc<dyn ChannelDiagnosticsReader>,
+    #[allow(dead_code)]
     pub extension_reader: Arc<dyn ExtensionDiagnosticsReader>,
     pub prompt_context_reader: Arc<dyn PromptContextDiagnosticsReader>,
     pub stewardship_reader: Arc<dyn StewardshipDiagnosticsReader>,

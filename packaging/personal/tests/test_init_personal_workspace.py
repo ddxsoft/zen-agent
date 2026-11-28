@@ -1,6 +1,8 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
+import stat
 import tempfile
 import unittest
 
@@ -78,6 +80,67 @@ class PersonalWorkspaceInitTests(unittest.TestCase):
             with self.assertRaises(ValueError) as ctx:
                 MODULE.init_workspace(root)
             self.assertIn("Feishu", str(ctx.exception))
+
+    def test_fails_closed_on_missing_auth_or_non_loopback_bind_address(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile_dir = root / ".zen-agent"
+            profile_dir.mkdir(parents=True)
+
+            # Missing auth block must fail closed.
+            (profile_dir / "service.json").write_text(
+                json.dumps(
+                    {
+                        "bind_address": "127.0.0.1:50051",
+                        "chat_model": {"provider": "stub"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError) as ctx:
+                MODULE.init_workspace(root)
+            self.assertIn("local_dev_single_user", str(ctx.exception))
+
+            # Non-loopback bind_address must fail closed.
+            (profile_dir / "service.json").write_text(
+                json.dumps(
+                    {
+                        "bind_address": "0.0.0.0:50051",
+                        "auth": {"mode": "local_dev_single_user"},
+                        "chat_model": {"provider": "stub"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError) as ctx:
+                MODULE.init_workspace(root)
+            self.assertIn("loopback", str(ctx.exception))
+
+            # IPv6 loopback is accepted.
+            (profile_dir / "service.json").write_text(
+                json.dumps(
+                    {
+                        "bind_address": "[::1]:50051",
+                        "auth": {"mode": "local_dev_single_user"},
+                        "chat_model": {"provider": "stub"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            MODULE.init_workspace(root)
+
+    @unittest.skipIf(os.name == "nt", "POSIX mode bits are not enforced on Windows")
+    def test_hardens_posix_permissions_on_profile_dir_and_config_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile_dir = MODULE.init_workspace(root)
+            self.assertEqual(stat.S_IMODE(profile_dir.stat().st_mode), 0o700)
+            self.assertEqual(
+                stat.S_IMODE((profile_dir / "service.json").stat().st_mode), 0o600
+            )
+            self.assertEqual(
+                stat.S_IMODE((profile_dir / "client.json").stat().st_mode), 0o600
+            )
 
 
 if __name__ == "__main__":

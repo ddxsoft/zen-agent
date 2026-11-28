@@ -1,8 +1,8 @@
 pub mod init_runtime;
 
-pub use init_runtime::{
-    run_bridge, run_image_bridge, BundleFile, InitError, WorkloadBundleManifest,
-};
+#[cfg(feature = "init-runtime")]
+pub use init_runtime::{run_bridge, run_image_bridge};
+pub use init_runtime::{BundleFile, InitError, WorkloadBundleManifest};
 
 use std::collections::BTreeMap;
 use std::fmt;

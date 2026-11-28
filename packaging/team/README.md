@@ -25,7 +25,7 @@
 
 ## 关键部署约束（必读）
 
-1. **必须 Loopback + TLS 反代**：`zen-agent-service` 强校验 `bind_address` 与 `auth.listen_address` 为环回地址（`127.0.0.1`），且设备登录 CSRF Cookie 携带 `Secure` 属性；必须通过 Nginx HTTPS 暴露给团队成员。
+1. **必须 Loopback + TLS 反代**：`zen-team` 强校验 `bind_address` 与 `auth.listen_address` 为环回地址（`127.0.0.1`），且设备登录 CSRF Cookie 携带 `Secure` 属性；必须通过 Nginx HTTPS 暴露给团队成员。
 2. **Nginx 必须透传 `$http_host`**：切勿漏配 `proxy_set_header Host $http_host;`。`service.json` 中 `feishu.login.redirect_uri` 的域名/端口必须与 Nginx `server_name` 及用户浏览器访问 URL 完全一致，否则服务端会返回 `403 request_not_permitted`。
 3. **飞书开放平台后台配置**：
    - **安全设置 → 重定向 URL**：精确添加 `https://<你的域名>/auth/feishu/callback`；

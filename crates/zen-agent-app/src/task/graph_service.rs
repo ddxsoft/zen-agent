@@ -264,6 +264,7 @@ where
     /// validates the child task is `Queued` with a `DelegatedSubtask` parent edge,
     /// transitions it through `Executing` -> `Completed`/`Failed` while enforcing
     /// bounded delegation execution.
+    #[allow(dead_code)]
     pub async fn consume_queued_delegated_subtask<F, Fut>(
         &self,
         child_task_id: String,

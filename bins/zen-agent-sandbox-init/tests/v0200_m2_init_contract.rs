@@ -1,7 +1,9 @@
 use std::io::{Read, Write};
 
 use sha2::{Digest, Sha256};
-use zen_agent_sandbox_init::{run_bridge, InitError, WorkloadBundleManifest};
+#[cfg(target_os = "linux")]
+use zen_agent_sandbox_init::run_bridge;
+use zen_agent_sandbox_init::{run_bridge_for_host_test, InitError, WorkloadBundleManifest};
 use zen_agent_sandbox_protocol::{read_frame, write_frame, ActivationMode, Frame, ProtocolLimits};
 
 fn sha(bytes: &[u8]) -> String {
@@ -367,10 +369,9 @@ async fn one_shot_output_limit_terminates_before_child_can_complete() {
     let (mut host_input, bridge_input) = tokio::io::duplex(1024 * 1024);
     let (bridge_output, mut host_output) = tokio::io::duplex(1024 * 1024);
     let bundle_root = bundle.path().to_path_buf();
-    let bridge =
-        tokio::spawn(
-            async move { run_bridge(bridge_input, bridge_output, &bundle_root, limits).await },
-        );
+    let bridge = tokio::spawn(async move {
+        run_bridge_for_host_test(bridge_input, bridge_output, &bundle_root, limits).await
+    });
     write_frame(
         &mut host_input,
         &Frame::Activate {
@@ -442,10 +443,9 @@ async fn one_shot_streams_stdin_and_output_concurrently_in_bounded_frames() {
     let (mut host_input, bridge_input) = tokio::io::duplex(1024 * 1024);
     let (bridge_output, mut host_output) = tokio::io::duplex(1024 * 1024);
     let bundle_root = bundle.path().to_path_buf();
-    let bridge =
-        tokio::spawn(
-            async move { run_bridge(bridge_input, bridge_output, &bundle_root, limits).await },
-        );
+    let bridge = tokio::spawn(async move {
+        run_bridge_for_host_test(bridge_input, bridge_output, &bundle_root, limits).await
+    });
     let activation = Frame::Activate {
         request_digest: format!("sha256:{}", "1".repeat(64)),
         mode: ActivationMode::OneShot,
@@ -544,10 +544,9 @@ async fn one_shot_holds_the_terminal_barrier_until_the_host_releases_it() {
     let (mut host_input, bridge_input) = tokio::io::duplex(1024 * 1024);
     let (bridge_output, mut host_output) = tokio::io::duplex(1024 * 1024);
     let bundle_root = bundle.path().to_path_buf();
-    let mut bridge =
-        tokio::spawn(
-            async move { run_bridge(bridge_input, bridge_output, &bundle_root, limits).await },
-        );
+    let mut bridge = tokio::spawn(async move {
+        run_bridge_for_host_test(bridge_input, bridge_output, &bundle_root, limits).await
+    });
     write_frame(
         &mut host_input,
         &Frame::Activate {
@@ -597,6 +596,48 @@ async fn one_shot_holds_the_terminal_barrier_until_the_host_releases_it() {
         .unwrap();
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn production_run_bridge_rejects_dynamic_elf_on_linux() {
+    let bundle = tempfile::tempdir().unwrap();
+    let entry_bytes = minimal_dynamic_elf(62, "/lib64/ld-linux-x86-64.so.2");
+    std::fs::write(bundle.path().join("dynamic-tool"), &entry_bytes).unwrap();
+    std::fs::write(
+        bundle.path().join("manifest.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "schema_revision":"v0.20.0-workload-bundle-v1",
+            "platform":"linux",
+            "entry":"dynamic-tool",
+            "entry_sha256":sha(&entry_bytes),
+            "interpreter":null,
+            "dependencies":[]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let limits = ProtocolLimits::new(4096, 64 * 1024, 64 * 1024, 64 * 1024).unwrap();
+    let (mut host_input, bridge_input) = tokio::io::duplex(64 * 1024);
+    let (bridge_output, _host_output) = tokio::io::duplex(64 * 1024);
+    write_frame(
+        &mut host_input,
+        &Frame::Activate {
+            request_digest: format!("sha256:{}", "1".repeat(64)),
+            mode: ActivationMode::OneShot,
+            argv: vec!["/.zen-bundle/dynamic-tool".to_owned()],
+            working_directory: "/".to_owned(),
+            environment: std::collections::BTreeMap::new(),
+            max_output_bytes: 64 * 1024,
+            ttl_ms: None,
+            stdin: Vec::new(),
+        },
+        limits,
+    )
+    .await
+    .unwrap();
+    let result = run_bridge(bridge_input, bridge_output, bundle.path(), limits).await;
+    assert!(matches!(result, Err(InitError::Bundle)));
+}
+
 #[cfg(windows)]
 #[tokio::test]
 async fn process_session_bounds_delivery_to_a_child_that_does_not_read_stdin() {
@@ -624,10 +665,9 @@ async fn process_session_bounds_delivery_to_a_child_that_does_not_read_stdin() {
     let (mut host_input, bridge_input) = tokio::io::duplex(2 * 1024 * 1024);
     let (bridge_output, mut host_output) = tokio::io::duplex(64 * 1024);
     let bundle_root = bundle.path().to_path_buf();
-    let bridge =
-        tokio::spawn(
-            async move { run_bridge(bridge_input, bridge_output, &bundle_root, limits).await },
-        );
+    let bridge = tokio::spawn(async move {
+        run_bridge_for_host_test(bridge_input, bridge_output, &bundle_root, limits).await
+    });
     let mut environment = std::collections::BTreeMap::new();
     if let Some(system_root) = std::env::var_os("SystemRoot") {
         environment.insert(
@@ -707,10 +747,9 @@ async fn process_session_emits_bounded_separate_stdout_and_stderr_frames() {
     let (mut host_input, bridge_input) = tokio::io::duplex(128 * 1024);
     let (bridge_output, mut host_output) = tokio::io::duplex(128 * 1024);
     let bundle_root = bundle.path().to_path_buf();
-    let bridge =
-        tokio::spawn(
-            async move { run_bridge(bridge_input, bridge_output, &bundle_root, limits).await },
-        );
+    let bridge = tokio::spawn(async move {
+        run_bridge_for_host_test(bridge_input, bridge_output, &bundle_root, limits).await
+    });
     let mut environment = std::collections::BTreeMap::new();
     if let Some(system_root) = std::env::var_os("SystemRoot") {
         environment.insert(

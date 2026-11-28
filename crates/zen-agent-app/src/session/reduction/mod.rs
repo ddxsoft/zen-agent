@@ -683,6 +683,7 @@ fn reduce_messages_with_production_pressure_context_and_events_for_test(
     Ok(production_reduction_test_outcome(result))
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn assert_production_orchestrator_constructible_for_test() {
     let _ = ProductionContextReductionOrchestrator;
 }

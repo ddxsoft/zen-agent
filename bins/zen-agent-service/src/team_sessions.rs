@@ -297,7 +297,7 @@ fn error_response(error: anyhow::Error) -> Response {
                 _ => &code,
             }
         };
-    (status, Json(serde_json::json!({ "error": body_code }))).into_response()
+    zen_agent_http::team::TeamApiError::from_code(status, body_code.to_owned()).into_response()
 }
 
 async fn list_sessions(

@@ -27,12 +27,16 @@ cd "$REPO_ROOT"
 run_exact() {
   local package="$1" target="$2" name="$3"
   shift 3
+  local feature_args=(--no-default-features)
+  if [[ "$package" == "zen-agent-service" ]]; then
+    feature_args+=(--features edition-team)
+  fi
   local listing
   # --list with the identical filter and ignore mode prevents a renamed or
   # cfg-disabled test from silently passing with zero tests executed.
-  listing="$(cargo test -p "$package" --no-default-features --test "$target" -j1 --locked -- "$name" --exact "$@" --list)"
+  listing="$(cargo test -p "$package" "${feature_args[@]}" --test "$target" -j1 --locked -- "$name" --exact "$@" --list)"
   grep -Fxq "${name}: test" <<< "$listing" || fail "required live test not discovered: $name"
-  cargo test -p "$package" --no-default-features --test "$target" -j1 --locked -- "$name" --exact "$@" --test-threads=1 --nocapture
+  cargo test -p "$package" "${feature_args[@]}" --test "$target" -j1 --locked -- "$name" --exact "$@" --test-threads=1 --nocapture
 }
 
 run_exact zen-agent-app session_container_live linux::agent_tools_use_session_container --ignored

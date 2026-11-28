@@ -44,6 +44,7 @@ pub(crate) struct SessionServiceDeps {
     pub authorization_root: PathBuf,
     pub sessions: Arc<dyn SessionStorePort>,
     pub runtime_events: Arc<dyn RuntimeEventStorePort>,
+    #[allow(dead_code)]
     pub context_projections: Arc<dyn ContextProjectionStorePort>,
     pub context_guard: Arc<dyn ContextGuardStorePort>,
     pub tasks: Arc<dyn TaskStorePort>,

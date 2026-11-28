@@ -96,12 +96,25 @@ def build_bundle(
         checksums.append((f"bin/{fname}", sha256_file(dst)))
 
     packaging_dir = Path(__file__).resolve().parent
-    for extra_name in ("init-personal-workspace.py", "README.md"):
-        extra_src = packaging_dir / extra_name
-        if extra_src.is_file():
-            dst = stage_dir / extra_name
-            shutil.copy2(extra_src, dst)
-            checksums.append((extra_name, sha256_file(dst)))
+    init_script_src = packaging_dir / "init-personal-workspace.py"
+    if init_script_src.is_file():
+        dst = stage_dir / "init-personal-workspace.py"
+        shutil.copy2(init_script_src, dst)
+        checksums.append(("init-personal-workspace.py", sha256_file(dst)))
+
+    readme_src = packaging_dir / "README.md"
+    if readme_src.is_file():
+        dst = stage_dir / "README.md"
+        readme_text = readme_src.read_text(encoding="utf-8")
+        # Rewrite repo-relative markdown links (e.g. `[label](../editions/...)`) to plain
+        # inline code so the standalone release archive contains no broken relative links.
+        readme_text = re.sub(
+            r"\[([^\]]+)\]\(\.\./[^)]+\)",
+            r"`\1`",
+            readme_text,
+        )
+        dst.write_text(readme_text, encoding="utf-8")
+        checksums.append(("README.md", sha256_file(dst)))
 
     manifest = {
         "edition": "zen-personal",

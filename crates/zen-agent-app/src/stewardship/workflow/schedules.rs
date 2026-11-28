@@ -779,6 +779,7 @@ pub(crate) fn build_schedule_run_preview(
     Ok(preview)
 }
 
+#[allow(dead_code)]
 pub(crate) fn compute_next_due_after(
     recurrence: &ScheduleIntentRecurrence,
     after: OffsetDateTime,

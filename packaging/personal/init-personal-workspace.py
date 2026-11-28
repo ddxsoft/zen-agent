@@ -4,9 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
+import os
 from pathlib import Path
 import sys
+from urllib.parse import urlsplit
 
 DEFAULT_BIND_ADDRESS = "127.0.0.1:50051"
 DEFAULT_SERVICE_ENDPOINT = f"http://{DEFAULT_BIND_ADDRESS}"
@@ -88,13 +91,49 @@ def default_client_config() -> dict:
     }
 
 
+def _validate_loopback_bind_address(bind_address: str) -> None:
+    parsed = urlsplit(f"//{bind_address.strip()}")
+    host = parsed.hostname
+    try:
+        port = parsed.port
+    except ValueError as err:
+        raise ValueError(
+            f"service.json has invalid bind_address `{bind_address}`: {err}"
+        ) from err
+    if not host or port is None or parsed.path or parsed.query or parsed.fragment:
+        raise ValueError(
+            f"service.json has invalid bind_address `{bind_address}` (expected host:port)"
+        )
+    if host.lower() == "localhost":
+        return
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError as err:
+        raise ValueError(
+            f"zen-personal requires loopback bind_address (got `{bind_address}`)"
+        ) from err
+    if not ip.is_loopback:
+        raise ValueError(
+            f"zen-personal requires loopback bind_address (got `{bind_address}`)"
+        )
+
+
 def validate_personal_service_config(data: dict) -> None:
     if not isinstance(data, dict):
         raise ValueError("service.json must be a JSON object")
     auth = data.get("auth")
-    if isinstance(auth, dict) and auth.get("mode") == "team_enforced":
+    if not isinstance(auth, dict):
+        raise ValueError(
+            "zen-personal requires explicit auth.mode = local_dev_single_user in service.json"
+        )
+    mode = auth.get("mode")
+    if mode == "team_enforced":
         raise ValueError(
             "zen-personal refuses team_enforced profile; use zen-team instead"
+        )
+    if mode != "local_dev_single_user":
+        raise ValueError(
+            f"zen-personal requires auth.mode = local_dev_single_user (got `{mode}`)"
         )
     if data.get("feishu") is not None:
         raise ValueError(
@@ -103,15 +142,22 @@ def validate_personal_service_config(data: dict) -> None:
     bind_address = data.get("bind_address")
     if not isinstance(bind_address, str) or not bind_address.strip():
         raise ValueError("service.json must define a non-empty bind_address")
+    _validate_loopback_bind_address(bind_address)
     chat_model = data.get("chat_model")
     if not isinstance(chat_model, dict) or not chat_model.get("provider"):
         raise ValueError("service.json must define chat_model.provider")
+
+
+def _harden_posix_permissions(path: Path, mode: int) -> None:
+    if os.name != "nt":
+        os.chmod(path, mode)
 
 
 def init_workspace(root_dir: Path) -> Path:
     root = root_dir.resolve()
     profile_dir = root / ".zen-agent"
     profile_dir.mkdir(parents=True, exist_ok=True)
+    _harden_posix_permissions(profile_dir, 0o700)
 
     service_path = profile_dir / "service.json"
     if service_path.exists():
@@ -124,6 +170,7 @@ def init_workspace(root_dir: Path) -> Path:
             json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8",
         )
+    _harden_posix_permissions(service_path, 0o600)
 
     client_path = profile_dir / "client.json"
     if not client_path.exists():
@@ -131,6 +178,7 @@ def init_workspace(root_dir: Path) -> Path:
             json.dumps(default_client_config(), indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8",
         )
+    _harden_posix_permissions(client_path, 0o600)
 
     return profile_dir
 

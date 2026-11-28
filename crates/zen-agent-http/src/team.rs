@@ -6,6 +6,7 @@ use axum::{
     Json,
 };
 use serde::Serialize;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -24,7 +25,7 @@ pub const TEAM_WEB_CSRF_HEADER: &str = "x-zen-requested-with";
 pub struct TeamApiError {
     #[serde(skip_serializing)]
     pub status: StatusCode,
-    pub error: &'static str,
+    pub error: Cow<'static, str>,
     pub message: String,
     pub retryable: bool,
 }
@@ -32,14 +33,30 @@ pub struct TeamApiError {
 impl TeamApiError {
     pub fn new(
         status: StatusCode,
-        error: &'static str,
+        error: impl Into<Cow<'static, str>>,
         message: impl Into<String>,
         retryable: bool,
     ) -> Self {
         Self {
             status,
-            error,
+            error: error.into(),
             message: message.into(),
+            retryable,
+        }
+    }
+
+    /// Builds a standardized error envelope from a status code and machine-readable code.
+    pub fn from_code(status: StatusCode, error: impl Into<Cow<'static, str>>) -> Self {
+        let error = error.into();
+        let message = error.as_ref().to_owned();
+        let retryable = matches!(
+            status,
+            StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
+        );
+        Self {
+            status,
+            error,
+            message,
             retryable,
         }
     }
