@@ -6,6 +6,8 @@
 #
 # Caddy 自动签发并续期 Let's Encrypt TLS 证书，原生开启 HTTP/2 & HTTP/3。
 # 建议在云端安全组配合 Tailscale / WireGuard / 办公 IP 白名单访问 443。
+# 边缘限流说明：标准 Caddy 未内置 limit_req，默认由上游 zen-team 应用层 TeamRateLimiter
+# 执行速率防护；若需 L7 边缘限流，请编译启用 mholt/caddy-ratelimit 插件或在前置云 WAF 配置规则。
 
 ${TEAM_DOMAIN} {
     request_body {

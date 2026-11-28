@@ -123,6 +123,14 @@ class PersonalReleaseBundleTests(unittest.TestCase):
                     )
             self.assertTrue((sentinel / "keep.txt").is_file())
 
+    def test_normalize_os_name_rejects_unknown_targets(self):
+        self.assertEqual(MODULE.normalize_os_name("Linux"), "linux")
+        self.assertEqual(MODULE.normalize_os_name("Darwin"), "macos")
+        self.assertEqual(MODULE.normalize_os_name("Windows"), "windows")
+        for unknown in ("freebsd", "solaris", ""):
+            with self.assertRaises(ValueError):
+                MODULE.normalize_os_name(unknown)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -319,24 +319,7 @@ async fn native_local_sandbox_executes_with_scrubbed_env_timeout_and_boundary_gu
         let stderr = String::from_utf8_lossy(timeout_res.stderr());
         assert!(stderr.contains("timed out"), "stderr={stderr}");
 
-        // 3b. Honest attestation disclosures & enforced controls subset
-        let finding_codes: Vec<&str> = runtime
-            .attestation()
-            .findings()
-            .iter()
-            .map(|f| f.code())
-            .collect();
-        assert!(finding_codes.contains(&"native_local.supervised_host_filesystem"));
-        assert!(finding_codes.contains(&"native_local.no_network_namespace"));
-        assert!(finding_codes.contains(&"native_local.requires_interactive_approval"));
-        let enforced = zen_agent_adapters::native_local_enforced_controls(runtime.backend());
-        assert!(
-            !enforced.contains(zen_agent_domain::SandboxControl::FilesystemPolicy)
-                && !enforced.contains(zen_agent_domain::SandboxControl::NetworkIsolation),
-            "enforced controls must not falsely claim container filesystem/network namespaces"
-        );
-
-        // 3c. Large stdin (>128 KiB) when child ignores stdin must NOT deadlock
+        // 3b. Large stdin (>128 KiB) when child ignores stdin must NOT deadlock
         let big_stdin = vec![b'x'; 192 * 1024];
         let (stdin_plan, stdin_exec) = build_native_plan_with_stdin(
             &runtime,
@@ -395,6 +378,32 @@ async fn native_local_sandbox_executes_with_scrubbed_env_timeout_and_boundary_gu
             bg_start.elapsed()
         );
     }
+
+    // 3e. Cross-platform attestation disclosures, enforced controls, and same-length content TOCTOU digest
+    let finding_codes: Vec<&str> = runtime
+        .attestation()
+        .findings()
+        .iter()
+        .map(|f| f.code())
+        .collect();
+    assert!(finding_codes.contains(&"native_local.supervised_host_filesystem"));
+    assert!(finding_codes.contains(&"native_local.no_network_namespace"));
+    assert!(finding_codes.contains(&"native_local.requires_interactive_approval"));
+    let enforced = zen_agent_adapters::native_local_enforced_controls(runtime.backend());
+    assert!(
+        !enforced.contains(zen_agent_domain::SandboxControl::FilesystemPolicy)
+            && !enforced.contains(zen_agent_domain::SandboxControl::NetworkIsolation),
+        "enforced controls must not falsely claim container filesystem/network namespaces"
+    );
+    let toctou_file = workspace.join("toctou-target.bin");
+    std::fs::write(&toctou_file, b"AAAA-ORIGINAL-16").unwrap();
+    let id_before = inspect_native_resource_identity(&toctou_file, runtime.backend()).unwrap();
+    std::fs::write(&toctou_file, b"ZZZZ-TAMPERED-16").unwrap();
+    let id_after = inspect_native_resource_identity(&toctou_file, runtime.backend()).unwrap();
+    assert_ne!(
+        id_before, id_after,
+        "same-length byte tampering must produce a different TOCTOU content digest"
+    );
 
     // 4. Personal profile initializer produces Docker-free native sandbox + supervised approval config
     let personal_root = dir.path().join("personal-init");

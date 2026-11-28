@@ -432,8 +432,8 @@ pub fn ensure_local_personal_daemon(
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
-        cmd.creation_flags(0x0000_0008 | 0x0000_0200 | 0x0800_0000);
+        // CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW (never combine DETACHED_PROCESS with CREATE_NO_WINDOW)
+        cmd.creation_flags(0x0000_0200 | 0x0800_0000);
     }
 
     let mut child = cmd.spawn().with_context(|| {

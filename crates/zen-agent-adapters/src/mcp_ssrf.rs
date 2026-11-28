@@ -60,7 +60,14 @@ impl McpOutboundPolicy {
     }
 
     pub fn check_ip(&self, host: &str, ip: IpAddr) -> Result<()> {
-        if !self.block_private_networks || self.is_host_allowlisted(host) {
+        if !self.block_private_networks {
+            return Ok(());
+        }
+        // Cloud metadata endpoints (AWS/GCP/Azure/Aliyun IMDS) are NEVER exempt via host allowlist.
+        if is_cloud_imds_ip(ip) {
+            return Err(anyhow!("{MCP_SSRF_BLOCKED_REASON}"));
+        }
+        if self.is_host_allowlisted(host) {
             return Ok(());
         }
         if is_blocked_ip(ip, self.allow_loopback) {
@@ -74,15 +81,16 @@ impl McpOutboundPolicy {
         let host = url
             .host_str()
             .ok_or_else(|| anyhow!("{MCP_SSRF_BLOCKED_REASON}"))?;
+        let normalized = normalize_host(host);
+        if let Ok(ip) = normalized.parse::<IpAddr>() {
+            self.check_ip(host, ip)?;
+            return Ok(());
+        }
         if self.is_host_allowlisted(host) {
             return Ok(());
         }
-        let normalized = normalize_host(host);
         if !self.allow_loopback && normalized == "localhost" {
             return Err(anyhow!("{MCP_SSRF_BLOCKED_REASON}"));
-        }
-        if let Ok(ip) = normalized.parse::<IpAddr>() {
-            self.check_ip(host, ip)?;
         }
         Ok(())
     }
@@ -176,6 +184,55 @@ fn is_blocked_ipv4(ip: Ipv4Addr, allow_loopback: bool) -> bool {
         || is_reserved_or_broadcast
 }
 
+fn is_cloud_imds_ipv4(ip: Ipv4Addr) -> bool {
+    matches!(ip.octets(), [169, 254, 169, 254] | [100, 100, 100, 200])
+}
+
+pub fn is_cloud_imds_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_cloud_imds_ipv4(v4),
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped().or_else(|| extract_embedded_ipv4(v6)) {
+                return is_cloud_imds_ipv4(mapped);
+            }
+            // AWS EC2 IPv6 IMDS: fd00:ec2::254
+            v6.segments() == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254]
+        }
+    }
+}
+
+fn extract_embedded_ipv4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
+    let segs = ip.segments();
+    // Well-known NAT64 prefix 64:ff9b::/96 or local NAT64 64:ff9b:1::/48 (low 32 bits)
+    if segs[0] == 0x0064 && segs[1] == 0xff9b {
+        return Some(Ipv4Addr::new(
+            (segs[6] >> 8) as u8,
+            segs[6] as u8,
+            (segs[7] >> 8) as u8,
+            segs[7] as u8,
+        ));
+    }
+    // Deprecated IPv4-compatible IPv6 ::/96 (excluding :: and ::1)
+    if segs[0..6] == [0, 0, 0, 0, 0, 0] && !(segs[6] == 0 && segs[7] <= 1) {
+        return Some(Ipv4Addr::new(
+            (segs[6] >> 8) as u8,
+            segs[6] as u8,
+            (segs[7] >> 8) as u8,
+            segs[7] as u8,
+        ));
+    }
+    // 6to4 prefix 2002::/16 (embeds IPv4 in segments[1..=2])
+    if segs[0] == 0x2002 {
+        return Some(Ipv4Addr::new(
+            (segs[1] >> 8) as u8,
+            segs[1] as u8,
+            (segs[2] >> 8) as u8,
+            segs[2] as u8,
+        ));
+    }
+    None
+}
+
 fn is_blocked_ipv6(ip: Ipv6Addr, allow_loopback: bool) -> bool {
     if let Some(mapped) = ip.to_ipv4_mapped() {
         return is_blocked_ipv4(mapped, allow_loopback);
@@ -184,6 +241,14 @@ fn is_blocked_ipv6(ip: Ipv6Addr, allow_loopback: bool) -> bool {
         return !allow_loopback;
     }
     let segs = ip.segments();
+    // Block Teredo tunneling (2001::/32) unconditionally in SSRF policy as it encapsulates IPv4.
+    let is_teredo = segs[0] == 0x2001 && segs[1] == 0x0000;
+    if is_teredo {
+        return true;
+    }
+    if let Some(embedded) = extract_embedded_ipv4(ip) {
+        return is_blocked_ipv4(embedded, allow_loopback);
+    }
     let is_ula = (segs[0] & 0xfe00) == 0xfc00;
     let is_link_local = (segs[0] & 0xffc0) == 0xfe80;
     ip.is_unspecified() || ip.is_multicast() || is_ula || is_link_local

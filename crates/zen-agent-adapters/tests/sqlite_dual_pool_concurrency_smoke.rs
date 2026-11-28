@@ -57,20 +57,28 @@ async fn fenced_and_standard_file_stores_use_wal_normal_and_multi_reader_pool() 
     let store = SqliteRuntimeStateStore::connect(&url).await?;
     assert!(store.read_pool_max_connections() >= 4);
 
-    // Verify WAL journal mode on the fenced database file.
-    let inspect_pool = sqlx::SqlitePool::connect(&format!(
-        "sqlite://{}?mode=ro",
-        dir.path()
-            .join("approval-authority-v0200")
-            .join("runtime-v0200.sqlite3")
-            .display()
-    ))
-    .await;
-    if let Ok(pool) = inspect_pool {
+    // Verify WAL journal mode directly on both the fenced and standard database files.
+    let actual_fenced_db = fenced_path.join("runtime-v0200.sqlite3");
+    assert!(
+        actual_fenced_db.is_file(),
+        "expected fenced database file at {}",
+        actual_fenced_db.display()
+    );
+    for path in [&actual_fenced_db, &db_path] {
+        let inspect_pool = sqlx::SqlitePool::connect(&format!(
+            "sqlite://{}?mode=ro",
+            path.display()
+        ))
+        .await?;
         let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
-            .fetch_one(&pool)
+            .fetch_one(&inspect_pool)
             .await?;
-        assert_eq!(mode.to_ascii_lowercase(), "wal");
+        assert_eq!(
+            mode.to_ascii_lowercase(),
+            "wal",
+            "expected WAL journal_mode for {}",
+            path.display()
+        );
     }
     Ok(())
 }

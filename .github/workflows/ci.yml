@@ -127,11 +127,14 @@ jobs:
           --test sqlite_dual_pool_concurrency_smoke
           --test team_capacity_and_recovery_smoke
           --test mcp_multi_user_and_ssrf_smoke
+          --test mcp_sse_smoke
           --test team_isolation_m2_5_smoke
           --test team_governance_and_tokens_m2_6_smoke
           --test native_local_sandbox_p_m1_1_smoke
           --test encrypted_secret_backend_smoke
           --test v0200_m5_source_closure
+          && cargo test --locked -p zen-agent-adapters --lib knowledge::zenkb::tests
+          && cargo test --locked -p zen-agent-sandbox-init --test v0200_m2_init_contract
 
       - name: Test cross-user profile prompt isolation
         run: >-
@@ -264,5 +267,12 @@ jobs:
       - name: Run personal packaging and release bundle tests
         shell: bash
         run: |
-          PY="$(command -v python3 || command -v python)"
+          if command -v python >/dev/null 2>&1 && python -c "import sys" >/dev/null 2>&1; then
+            PY=python
+          elif command -v python3 >/dev/null 2>&1 && python3 -c "import sys" >/dev/null 2>&1; then
+            PY=python3
+          else
+            echo "::error::No usable Python 3 interpreter found"
+            exit 1
+          fi
           "$PY" -B -m unittest discover -s packaging/personal/tests -v

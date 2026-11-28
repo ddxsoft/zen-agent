@@ -8,8 +8,8 @@
 #   ${TLS_CERT_FILE}      -> 服务器 TLS 证书路径（PEM）
 #   ${TLS_KEY_FILE}       -> 服务器 TLS 私钥路径（PEM）
 
-# 认证与对话限流区（配合应用层 TeamRateLimiter 双层防护）
-limit_req_zone $binary_remote_addr zone=zen_auth:10m rate=10r/m;
+# 认证与对话限流区（配合应用层 TeamRateLimiter 双层防护；30r/m 兼容设备登录 5s 轮询 12r/m）
+limit_req_zone $binary_remote_addr zone=zen_auth:10m rate=30r/m;
 limit_req_zone $binary_remote_addr zone=zen_prompt:10m rate=60r/m;
 
 server {

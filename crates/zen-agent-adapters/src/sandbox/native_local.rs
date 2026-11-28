@@ -103,6 +103,11 @@ fn native_local_attestation_findings(
             digest("host_euid_0_not_non_root")?,
         )?);
     }
+    #[cfg(target_os = "macos")]
+    findings.push(BackendFinding::new(
+        "native_local.macos_no_prctl_no_new_privs",
+        digest("macos_lacks_linux_pr_set_no_new_privs")?,
+    )?);
     if backend == BackendKind::WindowsNative {
         findings.push(BackendFinding::new(
             "native_local.windows_job_object_containment",
@@ -167,9 +172,27 @@ pub fn inspect_native_resource_identity(
         )
     })?;
     let content_digest = if meta.is_file() {
+        use std::io::Read;
+        let mut file = std::fs::File::open(&canonical).map_err(|err| {
+            anyhow!(
+                "native sandbox cannot open `{}` for content digest: {err}",
+                canonical.display()
+            )
+        })?;
         let mut hasher = Sha256::new();
-        hasher.update(canonical.to_string_lossy().as_bytes());
-        hasher.update(meta.len().to_le_bytes());
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let read = file.read(&mut buf).map_err(|err| {
+                anyhow!(
+                    "native sandbox cannot read `{}` for content digest: {err}",
+                    canonical.display()
+                )
+            })?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buf[..read]);
+        }
         Some(SecurityDigest::parse(format!(
             "sha256:{:x}",
             hasher.finalize()
@@ -405,6 +428,11 @@ impl NativeLocalSandboxRuntime {
             }
             if let Ok(comspec) = std::env::var("COMSPEC") {
                 env.insert("COMSPEC".to_owned(), comspec);
+            }
+            for win_key in ["PATHEXT", "WINDIR", "SystemDrive"] {
+                if let Ok(val) = std::env::var(win_key) {
+                    env.insert(win_key.to_owned(), val);
+                }
             }
             let scratch = scratch_dir.to_string_lossy().into_owned();
             env.insert("TEMP".to_owned(), scratch.clone());

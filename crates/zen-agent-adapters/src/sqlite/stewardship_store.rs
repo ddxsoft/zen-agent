@@ -854,7 +854,8 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
                           WHERE f.follow_up_task_id = r.follow_up_task_id
                             AND s.owner_id != '00000000-0000-0000-0000-000000000000'
                             AND (
-                                NOT EXISTS (
+                                s.governance_stop_required != 0
+                                OR NOT EXISTS (
                                     SELECT 1 FROM team_users u
                                     WHERE u.user_id = s.owner_id AND u.enabled = 1
                                 )
@@ -942,7 +943,8 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
                           WHERE f.follow_up_task_id = r.follow_up_task_id
                             AND s.owner_id != '00000000-0000-0000-0000-000000000000'
                             AND (
-                                NOT EXISTS (
+                                s.governance_stop_required != 0
+                                OR NOT EXISTS (
                                     SELECT 1 FROM team_users u
                                     WHERE u.user_id = s.owner_id AND u.enabled = 1
                                 )

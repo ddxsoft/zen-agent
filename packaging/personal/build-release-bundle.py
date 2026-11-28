@@ -28,12 +28,16 @@ def validate_safe_segment(label: str, value: str) -> str:
 
 
 def normalize_os_name(raw_os: str | None = None) -> str:
-    value = (raw_os or platform.system()).strip().lower()
-    if value.startswith("win"):
+    value = (raw_os if raw_os is not None else platform.system()).strip().lower()
+    if value in ("windows", "win32", "win64") or value.startswith("windows"):
         return "windows"
     if value in ("darwin", "macos", "osx"):
         return "macos"
-    return "linux"
+    if value == "linux":
+        return "linux"
+    raise ValueError(
+        f"unsupported target OS `{raw_os or value}` (expected linux, macos/darwin, or windows)"
+    )
 
 
 def binary_filename(name: str, target_os: str) -> str:

@@ -100,17 +100,15 @@ def _validate_loopback_bind_address(bind_address: str) -> None:
         raise ValueError(
             f"service.json has invalid bind_address `{bind_address}`: {err}"
         ) from err
-    if not host or port is None or parsed.path or parsed.query or parsed.fragment:
+    if not host or port is None or port == 0 or parsed.path or parsed.query or parsed.fragment:
         raise ValueError(
-            f"service.json has invalid bind_address `{bind_address}` (expected host:port)"
+            f"service.json has invalid bind_address `{bind_address}` (expected loopback ip:port with non-zero port)"
         )
-    if host.lower() == "localhost":
-        return
     try:
         ip = ipaddress.ip_address(host)
     except ValueError as err:
         raise ValueError(
-            f"zen-personal requires loopback bind_address (got `{bind_address}`)"
+            f"zen-personal requires a literal loopback IP bind_address such as 127.0.0.1:50051 or [::1]:50051 (got `{bind_address}`)"
         ) from err
     if not ip.is_loopback:
         raise ValueError(

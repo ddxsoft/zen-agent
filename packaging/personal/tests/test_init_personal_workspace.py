@@ -116,6 +116,21 @@ class PersonalWorkspaceInitTests(unittest.TestCase):
                 MODULE.init_workspace(root)
             self.assertIn("loopback", str(ctx.exception))
 
+            # Non-literal hostname or port 0 must fail closed to match Rust SocketAddr parsing.
+            for bad_bind in ("localhost:50051", "127.0.0.1:0"):
+                (profile_dir / "service.json").write_text(
+                    json.dumps(
+                        {
+                            "bind_address": bad_bind,
+                            "auth": {"mode": "local_dev_single_user"},
+                            "chat_model": {"provider": "stub"},
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                with self.assertRaises(ValueError):
+                    MODULE.init_workspace(root)
+
             # IPv6 loopback is accepted.
             (profile_dir / "service.json").write_text(
                 json.dumps(

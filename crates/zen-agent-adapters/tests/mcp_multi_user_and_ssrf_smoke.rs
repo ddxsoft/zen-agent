@@ -33,6 +33,12 @@ fn team_ssrf_policy_blocks_imds_cgnat_private_and_loopback() {
         "http://127.0.0.1:8089/mcp",
         "https://10.0.0.5/mcp",
         "https://[fe80::1]/mcp",
+        "https://[fd00:ec2::254]/latest/meta-data/",
+        "https://[64:ff9b::169.254.169.254]/mcp",
+        "https://[64:ff9b::10.0.0.1]/mcp",
+        "https://[2002:0a00:0001::1]/mcp",
+        "https://[2001:0000:4136:e378::1]/mcp",
+        "https://[::169.254.169.254]/mcp",
     ] {
         let http_err = McpHttpClient::new_with_policy(
             vec![McpHttpServerConfig {
@@ -72,6 +78,35 @@ fn team_ssrf_policy_blocks_imds_cgnat_private_and_loopback() {
             "unexpected error for {url}: {sse_err}"
         );
     }
+
+    // Even when a host is allowlisted for internal corporate MCP access, cloud IMDS IPs remain blocked.
+    let allowlisted_policy = McpOutboundPolicy::team_enforced().with_allowed_hosts([
+        "corp-mcp.internal",
+        "169.254.169.254",
+        "fd00:ec2::254",
+    ]);
+    assert!(allowlisted_policy
+        .check_ip("corp-mcp.internal", "10.0.0.42".parse().unwrap())
+        .is_ok());
+    for imds_ip in [
+        "169.254.169.254",
+        "100.100.100.200",
+        "fd00:ec2::254",
+        "64:ff9b::169.254.169.254",
+    ] {
+        assert!(
+            allowlisted_policy
+                .check_ip("corp-mcp.internal", imds_ip.parse().unwrap())
+                .is_err(),
+            "allowlisted host must never bypass IMDS block for {imds_ip}"
+        );
+    }
+    assert!(allowlisted_policy
+        .validate_url_literal("http://169.254.169.254/latest/meta-data/")
+        .is_err());
+    assert!(allowlisted_policy
+        .validate_url_literal("http://[fd00:ec2::254]/latest/meta-data/")
+        .is_err());
 }
 
 async fn read_http_request(
