@@ -188,10 +188,19 @@ fn is_cloud_imds_ipv4(ip: Ipv4Addr) -> bool {
     matches!(ip.octets(), [169, 254, 169, 254] | [100, 100, 100, 200])
 }
 
+fn is_local_nat64_ipv6(ip: Ipv6Addr) -> bool {
+    let segs = ip.segments();
+    // RFC 8215 local-use NAT64 prefix 64:ff9b:1::/48 (variable RFC 6052 IPv4 offset).
+    segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2] == 0x0001
+}
+
 pub fn is_cloud_imds_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => is_cloud_imds_ipv4(v4),
         IpAddr::V6(v6) => {
+            if is_local_nat64_ipv6(v6) {
+                return true;
+            }
             if let Some(mapped) = v6.to_ipv4_mapped().or_else(|| extract_embedded_ipv4(v6)) {
                 return is_cloud_imds_ipv4(mapped);
             }
@@ -203,8 +212,17 @@ pub fn is_cloud_imds_ip(ip: IpAddr) -> bool {
 
 fn extract_embedded_ipv4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
     let segs = ip.segments();
-    // Well-known NAT64 prefix 64:ff9b::/96 or local NAT64 64:ff9b:1::/48 (low 32 bits)
-    if segs[0] == 0x0064 && segs[1] == 0xff9b {
+    // Well-known NAT64 prefix 64:ff9b::/96 (RFC 6052: IPv4 in low 32 bits)
+    if segs[0..6] == [0x0064, 0xff9b, 0, 0, 0, 0] {
+        return Some(Ipv4Addr::new(
+            (segs[6] >> 8) as u8,
+            segs[6] as u8,
+            (segs[7] >> 8) as u8,
+            segs[7] as u8,
+        ));
+    }
+    // RFC 2765 SIIT IPv4-translated IPv6 ::ffff:0:0:0/96
+    if segs[0..6] == [0, 0, 0, 0, 0xffff, 0] {
         return Some(Ipv4Addr::new(
             (segs[6] >> 8) as u8,
             segs[6] as u8,
@@ -230,6 +248,17 @@ fn extract_embedded_ipv4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
             segs[2] as u8,
         ));
     }
+    // Teredo tunneling 2001:0000::/32 (RFC 4380 obfuscated client IPv4 in !segs[6..=7])
+    if segs[0] == 0x2001 && segs[1] == 0x0000 {
+        let hi = !segs[6];
+        let lo = !segs[7];
+        return Some(Ipv4Addr::new(
+            (hi >> 8) as u8,
+            hi as u8,
+            (lo >> 8) as u8,
+            lo as u8,
+        ));
+    }
     None
 }
 
@@ -239,6 +268,9 @@ fn is_blocked_ipv6(ip: Ipv6Addr, allow_loopback: bool) -> bool {
     }
     if ip.is_loopback() {
         return !allow_loopback;
+    }
+    if is_local_nat64_ipv6(ip) {
+        return true;
     }
     let segs = ip.segments();
     // Block Teredo tunneling (2001::/32) unconditionally in SSRF policy as it encapsulates IPv4.

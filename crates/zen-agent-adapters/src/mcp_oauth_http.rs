@@ -93,6 +93,7 @@ impl McpOAuthHttpClient {
             "mcp oauth max response bytes must be positive"
         );
         let client = reqwest::Client::builder()
+            .no_proxy()
             .connect_timeout(Duration::from_secs(connect_timeout_secs))
             .timeout(Duration::from_secs(request_timeout_secs))
             .build()?;

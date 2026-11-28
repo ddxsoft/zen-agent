@@ -100,7 +100,16 @@ def _validate_loopback_bind_address(bind_address: str) -> None:
         raise ValueError(
             f"service.json has invalid bind_address `{bind_address}`: {err}"
         ) from err
-    if not host or port is None or port == 0 or parsed.path or parsed.query or parsed.fragment:
+    if (
+        not host
+        or port is None
+        or port == 0
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+    ):
         raise ValueError(
             f"service.json has invalid bind_address `{bind_address}` (expected loopback ip:port with non-zero port)"
         )

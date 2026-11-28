@@ -36,6 +36,9 @@ fn team_ssrf_policy_blocks_imds_cgnat_private_and_loopback() {
         "https://[fd00:ec2::254]/latest/meta-data/",
         "https://[64:ff9b::169.254.169.254]/mcp",
         "https://[64:ff9b::10.0.0.1]/mcp",
+        "https://[64:ff9b:1:a9fe:00fe:0000:0808:0808]/mcp",
+        "https://[::ffff:0:169.254.169.254]/mcp",
+        "https://[::ffff:0:10.0.0.1]/mcp",
         "https://[2002:0a00:0001::1]/mcp",
         "https://[2001:0000:4136:e378::1]/mcp",
         "https://[::169.254.169.254]/mcp",
@@ -93,6 +96,9 @@ fn team_ssrf_policy_blocks_imds_cgnat_private_and_loopback() {
         "100.100.100.200",
         "fd00:ec2::254",
         "64:ff9b::169.254.169.254",
+        "64:ff9b:1:a9fe:00fe:0000:0808:0808",
+        "::ffff:0:169.254.169.254",
+        "2001:0000:4136:e378:0000:0000:5601:5601",
     ] {
         assert!(
             allowlisted_policy

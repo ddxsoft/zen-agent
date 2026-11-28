@@ -165,7 +165,7 @@ pub fn inspect_native_resource_identity(
             path.display()
         )
     })?;
-    let meta = std::fs::metadata(&canonical).map_err(|err| {
+    let mut meta = std::fs::metadata(&canonical).map_err(|err| {
         anyhow!(
             "native sandbox cannot stat `{}`: {err}",
             canonical.display()
@@ -176,6 +176,13 @@ pub fn inspect_native_resource_identity(
         let mut file = std::fs::File::open(&canonical).map_err(|err| {
             anyhow!(
                 "native sandbox cannot open `{}` for content digest: {err}",
+                canonical.display()
+            )
+        })?;
+        // Bind inode/device/size metadata to the same open file descriptor as the byte digest.
+        meta = file.metadata().map_err(|err| {
+            anyhow!(
+                "native sandbox cannot fstat `{}`: {err}",
                 canonical.display()
             )
         })?;
@@ -810,29 +817,31 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
                         rlim_cur: 0,
                         rlim_max: 0,
                     };
-                    if libc::getrlimit(libc::RLIMIT_CPU, &mut current_cpu) == 0 {
-                        let desired = (cpu_limit_secs as libc::rlim_t).min(current_cpu.rlim_max);
-                        let cpu = libc::rlimit {
-                            rlim_cur: desired,
-                            rlim_max: desired,
-                        };
-                        if libc::setrlimit(libc::RLIMIT_CPU, &cpu) != 0 {
-                            return Err(std::io::Error::last_os_error());
-                        }
+                    if libc::getrlimit(libc::RLIMIT_CPU, &mut current_cpu) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    let desired = (cpu_limit_secs as libc::rlim_t).min(current_cpu.rlim_max);
+                    let cpu = libc::rlimit {
+                        rlim_cur: desired,
+                        rlim_max: desired,
+                    };
+                    if libc::setrlimit(libc::RLIMIT_CPU, &cpu) != 0 {
+                        return Err(std::io::Error::last_os_error());
                     }
                     let mut current_fsize = libc::rlimit {
                         rlim_cur: 0,
                         rlim_max: 0,
                     };
-                    if libc::getrlimit(libc::RLIMIT_FSIZE, &mut current_fsize) == 0 {
-                        let desired = (fsize_limit as libc::rlim_t).min(current_fsize.rlim_max);
-                        let fsize = libc::rlimit {
-                            rlim_cur: desired,
-                            rlim_max: desired,
-                        };
-                        if libc::setrlimit(libc::RLIMIT_FSIZE, &fsize) != 0 {
-                            return Err(std::io::Error::last_os_error());
-                        }
+                    if libc::getrlimit(libc::RLIMIT_FSIZE, &mut current_fsize) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    let desired = (fsize_limit as libc::rlim_t).min(current_fsize.rlim_max);
+                    let fsize = libc::rlimit {
+                        rlim_cur: desired,
+                        rlim_max: desired,
+                    };
+                    if libc::setrlimit(libc::RLIMIT_FSIZE, &fsize) != 0 {
+                        return Err(std::io::Error::last_os_error());
                     }
                     Ok(())
                 });

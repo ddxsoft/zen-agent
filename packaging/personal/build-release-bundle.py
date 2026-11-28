@@ -29,7 +29,7 @@ def validate_safe_segment(label: str, value: str) -> str:
 
 def normalize_os_name(raw_os: str | None = None) -> str:
     value = (raw_os if raw_os is not None else platform.system()).strip().lower()
-    if value in ("windows", "win32", "win64") or value.startswith("windows"):
+    if value in ("windows", "win32", "win64"):
         return "windows"
     if value in ("darwin", "macos", "osx"):
         return "macos"

@@ -267,9 +267,9 @@ jobs:
       - name: Run personal packaging and release bundle tests
         shell: bash
         run: |
-          if command -v python >/dev/null 2>&1 && python -c "import sys" >/dev/null 2>&1; then
+          if command -v python >/dev/null 2>&1 && python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" >/dev/null 2>&1; then
             PY=python
-          elif command -v python3 >/dev/null 2>&1 && python3 -c "import sys" >/dev/null 2>&1; then
+          elif command -v python3 >/dev/null 2>&1 && python3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" >/dev/null 2>&1; then
             PY=python3
           else
             echo "::error::No usable Python 3 interpreter found"

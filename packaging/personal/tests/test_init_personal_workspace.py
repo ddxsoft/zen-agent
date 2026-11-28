@@ -117,7 +117,7 @@ class PersonalWorkspaceInitTests(unittest.TestCase):
             self.assertIn("loopback", str(ctx.exception))
 
             # Non-literal hostname or port 0 must fail closed to match Rust SocketAddr parsing.
-            for bad_bind in ("localhost:50051", "127.0.0.1:0"):
+            for bad_bind in ("localhost:50051", "127.0.0.1:0", "user@127.0.0.1:50051"):
                 (profile_dir / "service.json").write_text(
                     json.dumps(
                         {
