@@ -129,6 +129,7 @@ pub mod team_profile {
             "zen-team requires explicit auth.public_origin when feishu.login is not configured"
         );
         auth.validated_public_origin()?;
+        config.validate_security()?;
         Ok(config)
     }
 }
@@ -170,6 +171,7 @@ pub mod personal_profile {
             config.feishu.is_none(),
             "zen-personal does not support Feishu team channel configuration; use zen-team"
         );
+        config.validate_security()?;
         Ok(Some(config))
     }
 
@@ -413,5 +415,49 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("service_endpoint"));
+
+        // Edition loaders must invoke ServiceProfileConfig::validate_security() (no bypass).
+        let insecure_personal = tempfile::tempdir().unwrap();
+        let mut personal_cfg = load_personal_service_profile_config(&layout.profile_dir)
+            .unwrap()
+            .expect("initialized personal service.json");
+        personal_cfg
+            .sandbox
+            .as_mut()
+            .expect("sandbox configured")
+            .host_elevation = Some(crate::HostElevationProfileConfig {
+            enabled: true,
+            interactive_only: true,
+            approval_scope: zen_agent_domain::ApprovalScope::Once,
+            allowed_operations: Vec::new(),
+        });
+        fs::write(
+            insecure_personal.path().join("service.json"),
+            serde_json::to_vec_pretty(&personal_cfg).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            load_personal_service_profile_config(insecure_personal.path())
+                .unwrap_err()
+                .to_string()
+                .contains("host_elevation")
+        );
+
+        let insecure_team = tempfile::tempdir().unwrap();
+        let mut team_cfg = personal_cfg;
+        team_cfg.auth = Some(crate::AuthProfileConfig {
+            mode: AuthMode::TeamEnforced,
+            public_origin: Some("https://zen.example.com".to_owned()),
+            ..crate::AuthProfileConfig::local_dev()
+        });
+        fs::write(
+            insecure_team.path().join("service.json"),
+            serde_json::to_vec_pretty(&team_cfg).unwrap(),
+        )
+        .unwrap();
+        assert!(load_team_service_profile_config(insecure_team.path())
+            .unwrap_err()
+            .to_string()
+            .contains("host_elevation"));
     }
 }

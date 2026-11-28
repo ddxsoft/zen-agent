@@ -39,9 +39,11 @@ fn session_process_command(argv: &[String], limit: usize) -> Result<tokio::proce
 }
 
 #[cfg(unix)]
-async fn quiesce_process_group(pgid: u32) {
+async fn quiesce_process_group(pgid: u32) -> Result<()> {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
-    let _ = zen_agent_sandbox_protocol::init_runtime::quiesce_workload_tree(pgid, deadline).await;
+    zen_agent_sandbox_protocol::init_runtime::quiesce_workload_tree(pgid, deadline)
+        .await
+        .map_err(|err| anyhow::anyhow!("session_worker quiesce failed: {err:?}"))
 }
 
 async fn process(
@@ -94,12 +96,16 @@ async fn process(
     match result {
         Ok(Ok((code, out, err))) => {
             #[cfg(unix)]
-            quiesce_process_group(pid).await;
+            if quiesce_process_group(pid).await.is_err() {
+                // Escaped descendants (e.g. via setsid()) remain alive; fail closed so outer
+                // execution stops and removes the container.
+                std::process::exit(75);
+            }
             Ok(SandboxExecResult::new(code, out, err, false, limit as u64)?)
         }
         _ => {
             #[cfg(unix)]
-            quiesce_process_group(pid).await;
+            let _ = quiesce_process_group(pid).await;
             let _ = child.kill().await;
             let _ = child.wait().await;
             // Outer execution stops the whole container, including any escaped descendants.

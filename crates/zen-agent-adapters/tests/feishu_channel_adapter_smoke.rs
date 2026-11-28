@@ -97,14 +97,15 @@ async fn inbound_feishu_callback_encrypted_payload_decrypts_then_normalizes_text
     let encrypted =
         FeishuCallbackVerifier::<StaticFeishuCallbackSecretResolver>::encrypt_payload_for_test(
             ENCRYPT_KEY,
-            r#"{"schema":"2.0","header":{"event_id":"evt_fixture_text","event_type":"im.message.receive_v1","tenant_key":"tenant_fixture"},"event":{"sender":{"sender_id":{"open_id":"ou_fixture_sender"}},"message":{"message_id":"om_fixture_message","chat_id":"oc_fixture_chat","message_type":"text","create_time":"1770000000123","content":"{\"text\":\"hello from feishu\"}"}}}"#,
+            r#"{"schema":"2.0","header":{"event_id":"evt_fixture_text","event_type":"im.message.receive_v1","app_id":"cli_fixture_app","tenant_key":"tenant_fixture"},"event":{"sender":{"sender_id":{"open_id":"ou_fixture_sender"}},"message":{"message_id":"om_fixture_message","chat_id":"oc_fixture_chat","chat_type":"group","message_type":"text","create_time":"1770000000123","content":"{\"text\":\"hello from feishu\"}"}}}"#,
         )?;
     let body = format!(r#"{{"encrypt":"{encrypted}"}}"#);
     let headers = signed_headers(body.as_bytes());
+    let mut req = request(true, body.as_bytes(), headers);
+    req.config.app_id = Some("cli_fixture_app".to_owned());
+    req.config.tenant_key = Some("tenant_fixture".to_owned());
 
-    let result = verifier(true)
-        .verify_and_normalize(request(true, body.as_bytes(), headers))
-        .await?;
+    let result = verifier(true).verify_and_normalize(req).await?;
 
     let FeishuCallbackHandlerDisposition::AcceptedText(event) = result.disposition else {
         panic!("expected accepted text event");
@@ -115,6 +116,95 @@ async fn inbound_feishu_callback_encrypted_payload_decrypts_then_normalizes_text
     assert_eq!(event.text, "hello from feishu");
     assert!(event.payload_hash_summary.starts_with("sha256:"));
     assert!(result.receipt.unwrap().validate().is_ok());
+    Ok(())
+}
+
+#[tokio::test]
+async fn inbound_feishu_encrypted_callback_fails_closed_on_missing_scope_signature_or_stale_clock(
+) -> anyhow::Result<()> {
+    let encrypted =
+        FeishuCallbackVerifier::<StaticFeishuCallbackSecretResolver>::encrypt_payload_for_test(
+            ENCRYPT_KEY,
+            r#"{"schema":"2.0","header":{"event_id":"evt_fixture_text","event_type":"im.message.receive_v1","app_id":"cli_fixture_app","tenant_key":"tenant_fixture"},"event":{"sender":{"sender_id":{"open_id":"ou_fixture_sender"}},"message":{"message_id":"om_fixture_message","chat_id":"oc_fixture_chat","chat_type":"group","message_type":"text","create_time":"1770000000123","content":"{\"text\":\"hello\"}"}}}"#,
+        )?;
+    let body = format!(r#"{{"encrypt":"{encrypted}"}}"#);
+
+    // 1. Missing app_id/tenant_key in config must fail closed when encrypt_key is enabled.
+    let missing_scope = verifier(true)
+        .verify_and_normalize(request(
+            true,
+            body.as_bytes(),
+            signed_headers(body.as_bytes()),
+        ))
+        .await?;
+    assert!(matches!(
+        missing_scope.disposition,
+        FeishuCallbackHandlerDisposition::Rejected {
+            reason_code: FeishuChannelReasonCode::CallbackInvalid,
+            ..
+        }
+    ));
+
+    // 2. Missing signature headers must fail closed before decryption.
+    let mut missing_sig_req = request(true, body.as_bytes(), FeishuCallbackHeaders::default());
+    missing_sig_req.config.app_id = Some("cli_fixture_app".to_owned());
+    missing_sig_req.config.tenant_key = Some("tenant_fixture".to_owned());
+    let missing_sig = verifier(true).verify_and_normalize(missing_sig_req).await?;
+    assert!(matches!(
+        missing_sig.disposition,
+        FeishuCallbackHandlerDisposition::Rejected {
+            reason_code: FeishuChannelReasonCode::CallbackSignatureRejected,
+            ..
+        }
+    ));
+
+    // 3. Expired header timestamp (>300s skew) must fail closed even with valid signature.
+    let stale_ts = "1769999000";
+    let stale_headers = FeishuCallbackHeaders {
+        timestamp: Some(stale_ts.to_owned()),
+        nonce: Some("nonce-stale".to_owned()),
+        signature: Some(
+            FeishuCallbackVerifier::<StaticFeishuCallbackSecretResolver>::signature_for_test(
+                stale_ts,
+                "nonce-stale",
+                ENCRYPT_KEY,
+                body.as_bytes(),
+            ),
+        ),
+    };
+    let mut stale_req = request(true, body.as_bytes(), stale_headers);
+    stale_req.config.app_id = Some("cli_fixture_app".to_owned());
+    stale_req.config.tenant_key = Some("tenant_fixture".to_owned());
+    let stale_res = verifier(true).verify_and_normalize(stale_req).await?;
+    assert!(matches!(
+        stale_res.disposition,
+        FeishuCallbackHandlerDisposition::Rejected {
+            reason_code: FeishuChannelReasonCode::CallbackInvalid,
+            ..
+        }
+    ));
+
+    // 4. Encrypted url_verification without signature headers must be rejected.
+    let challenge_enc =
+        FeishuCallbackVerifier::<StaticFeishuCallbackSecretResolver>::encrypt_payload_for_test(
+            ENCRYPT_KEY,
+            r#"{"type":"url_verification","token":"fixture-token","challenge":"challenge-enc"}"#,
+        )?;
+    let challenge_body = format!(r#"{{"encrypt":"{challenge_enc}"}}"#);
+    let challenge_unsigned = verifier(true)
+        .verify_and_normalize(request(
+            true,
+            challenge_body.as_bytes(),
+            FeishuCallbackHeaders::default(),
+        ))
+        .await?;
+    assert!(matches!(
+        challenge_unsigned.disposition,
+        FeishuCallbackHandlerDisposition::Rejected {
+            reason_code: FeishuChannelReasonCode::CallbackSignatureRejected,
+            ..
+        }
+    ));
     Ok(())
 }
 

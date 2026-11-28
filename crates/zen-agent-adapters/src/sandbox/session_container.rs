@@ -16,48 +16,98 @@ use zen_agent_ports::{
 };
 mod stdio;
 
+/// Effective Docker container resource limits shared by both `docker create`
+/// argument construction and `docker container inspect` verification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectiveContainerLimits {
+    pub cpu_millis: u32,
+    pub memory_mb: u64,
+    pub pids_limit: u32,
+    pub tmpfs_mb: u64,
+    pub uid: u32,
+    pub gid: u32,
+}
+
+impl EffectiveContainerLimits {
+    pub fn from_config(config: &DockerSandboxProfileConfig) -> Self {
+        Self {
+            cpu_millis: if config.cpu_millis == 0 {
+                2000
+            } else {
+                config.cpu_millis
+            },
+            memory_mb: if config.memory_mb == 0 {
+                4096
+            } else {
+                config.memory_mb
+            },
+            pids_limit: if config.pids_limit == 0 {
+                256
+            } else {
+                config.pids_limit
+            },
+            tmpfs_mb: if config.tmpfs_mb == 0 {
+                512
+            } else {
+                config.tmpfs_mb
+            },
+            uid: config.container_identity.uid,
+            gid: config.container_identity.gid,
+        }
+    }
+
+    pub fn nano_cpus(&self) -> i64 {
+        i64::from(self.cpu_millis) * 1_000_000
+    }
+
+    pub fn memory_bytes(&self) -> i64 {
+        i64::try_from(self.memory_mb.saturating_mul(1024 * 1024)).unwrap_or(i64::MAX)
+    }
+
+    pub fn tmpfs_mount_spec(&self) -> String {
+        format!("rw,noexec,nosuid,nodev,size={}m", self.tmpfs_mb)
+    }
+
+    pub fn user_spec(&self) -> String {
+        format!("{}:{}", self.uid, self.gid)
+    }
+}
+
 /// Builds Docker CLI resource-limit flags from [`DockerSandboxProfileConfig`]
 /// instead of hardcoded defaults.
 pub fn session_container_resource_args(config: &DockerSandboxProfileConfig) -> Vec<String> {
-    let cpu_millis = if config.cpu_millis == 0 {
-        2000
+    let limits = EffectiveContainerLimits::from_config(config);
+    let cpus = if limits.cpu_millis % 1000 == 0 {
+        format!("{}", limits.cpu_millis / 1000)
     } else {
-        config.cpu_millis
-    };
-    let cpus = if cpu_millis % 1000 == 0 {
-        format!("{}", cpu_millis / 1000)
-    } else {
-        format!("{:.3}", f64::from(cpu_millis) / 1000.0)
+        format!("{:.3}", f64::from(limits.cpu_millis) / 1000.0)
             .trim_end_matches('0')
             .trim_end_matches('.')
             .to_owned()
     };
-    let memory_mb = if config.memory_mb == 0 {
-        4096
-    } else {
-        config.memory_mb
-    };
-    let pids_limit = if config.pids_limit == 0 {
-        256
-    } else {
-        config.pids_limit
-    };
-    let tmpfs_mb = if config.tmpfs_mb == 0 {
-        512
-    } else {
-        config.tmpfs_mb
-    };
     vec![
         format!("--cpus={cpus}"),
-        format!("--memory={memory_mb}m"),
-        format!("--memory-swap={memory_mb}m"),
-        format!("--pids-limit={pids_limit}"),
-        format!(
-            "--user={}:{}",
-            config.container_identity.uid, config.container_identity.gid
-        ),
-        format!("--tmpfs=/tmp:rw,noexec,nosuid,nodev,size={tmpfs_mb}m"),
+        format!("--memory={}m", limits.memory_mb),
+        format!("--memory-swap={}m", limits.memory_mb),
+        format!("--pids-limit={}", limits.pids_limit),
+        format!("--user={}", limits.user_spec()),
+        format!("--tmpfs=/tmp:{}", limits.tmpfs_mount_spec()),
     ]
+}
+
+/// Verifies that the `HostConfig` resource limits reported by `docker container inspect`
+/// match the configured limits in [`DockerSandboxProfileConfig`].
+pub fn verify_session_container_inspect_limits(
+    config: &DockerSandboxProfileConfig,
+    host: &serde_json::Value,
+) -> bool {
+    let limits = EffectiveContainerLimits::from_config(config);
+    let expected_memory = limits.memory_bytes();
+    host["PidsLimit"] == i64::from(limits.pids_limit)
+        && host["Memory"] == expected_memory
+        && host["MemorySwap"] == expected_memory
+        && host["NanoCpus"] == limits.nano_cpus()
+        && host["Tmpfs"] == serde_json::json!({ "/tmp": limits.tmpfs_mount_spec() })
 }
 
 pub struct DockerSessionContainers<T> {
@@ -189,17 +239,15 @@ impl<T: DockerCliTransport + 'static> DockerSessionContainers<T> {
                 && labels["zen-agent.service"] == self.service
                 && labels["zen-agent.owner_id"] == spec.identity.owner_id.0.to_string()
                 && labels["zen-agent.session_id"] == spec.identity.session_id.0.to_string()
-                && value["Config"]["User"] == "65532:65532"
+                && value["Config"]["User"]
+                    == EffectiveContainerLimits::from_config(&self.config).user_spec()
                 && value["Config"]["Entrypoint"] == serde_json::json!(["/usr/local/bin/python3"])
                 && host["ReadonlyRootfs"] == true
                 && host["NetworkMode"] == "none"
                 && host["IpcMode"] == "none"
                 && host["Privileged"] == false
                 && host["PidMode"] == ""
-                && host["PidsLimit"] == 256
-                && host["Memory"] == 4_i64 * 1024 * 1024 * 1024
-                && host["MemorySwap"] == 4_i64 * 1024 * 1024 * 1024
-                && host["NanoCpus"] == 2_000_000_000_i64
+                && verify_session_container_inspect_limits(&self.config, host)
                 && host["CapDrop"] == serde_json::json!(["ALL"])
                 && host["SecurityOpt"]
                     .as_array()
@@ -211,7 +259,6 @@ impl<T: DockerCliTransport + 'static> DockerSessionContainers<T> {
                                 | "no-new-privileges:true"
                         )
                     )))
-                && host["Tmpfs"] == serde_json::json!({"/tmp":"rw,noexec,nosuid,nodev,size=512m"})
                 && mounts.len() == 1
                 && mounts[0]["Type"] == "bind"
                 && mounts[0]["Destination"] == "/workspace"

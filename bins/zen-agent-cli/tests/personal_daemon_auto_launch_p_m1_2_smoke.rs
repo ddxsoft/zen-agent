@@ -163,3 +163,60 @@ fn chat_repl_parses_model_and_profile_quick_switch_commands() {
         Some(ChatSlashCommand::Profile(Some("deepseek-local".to_owned())))
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn daemon_stop_refuses_pid_1_and_reused_unrelated_pid_without_signaling() {
+    use zen_agent_cli::daemon::{pid_file_path, PersonalDaemonPidRecord};
+
+    let temp = tempfile::tempdir().unwrap();
+    let profile_dir = temp.path().join(".zen-agent");
+    std::fs::create_dir_all(&profile_dir).unwrap();
+
+    // 1. PID 1 must never be signaled; stale/invalid record is cleaned safely.
+    let pid1_rec = PersonalDaemonPidRecord {
+        pid: 1,
+        endpoint: "http://127.0.0.1:50051".to_owned(),
+        profile_dir: profile_dir.clone(),
+        log_path: profile_dir.join("zen-personal.log"),
+        started_at: "2026-11-28T00:00:00Z".to_owned(),
+        process_start_ticks: None,
+        binary_name: Some("zen-personal".to_owned()),
+    };
+    std::fs::write(
+        pid_file_path(&profile_dir),
+        serde_json::to_vec_pretty(&pid1_rec).unwrap(),
+    )
+    .unwrap();
+    let msg = daemon_stop(Some(&profile_dir)).unwrap();
+    assert!(msg.contains("invalid PID"), "msg={msg}");
+    assert!(!pid_file_path(&profile_dir).exists());
+
+    // 2. Live unrelated process (this test binary's own PID) with mismatched identity must NOT be signaled.
+    let self_pid = std::process::id();
+    let reused_rec = PersonalDaemonPidRecord {
+        pid: self_pid,
+        endpoint: "http://127.0.0.1:50051".to_owned(),
+        profile_dir: profile_dir.clone(),
+        log_path: profile_dir.join("zen-personal.log"),
+        started_at: "2026-11-28T00:00:00Z".to_owned(),
+        process_start_ticks: Some(u64::MAX),
+        binary_name: Some("zen-personal".to_owned()),
+    };
+    std::fs::write(
+        pid_file_path(&profile_dir),
+        serde_json::to_vec_pretty(&reused_rec).unwrap(),
+    )
+    .unwrap();
+    let msg = daemon_stop(Some(&profile_dir)).unwrap();
+    assert!(
+        msg.contains("no longer a managed zen-personal process"),
+        "expected stale PID mismatch cleanup, got: {msg}"
+    );
+    assert!(!pid_file_path(&profile_dir).exists());
+
+    // 3. Stale unlocked lock file left behind on disk must not block startup.
+    std::fs::write(profile_dir.join("zen-personal.lock"), "999999\n").unwrap();
+    let status = daemon_status("http://127.0.0.1:59998", Some(&profile_dir));
+    assert!(!status.running);
+}

@@ -698,12 +698,39 @@ async fn cancel_session_turn(
             .await?
             .ok_or_else(|| anyhow::anyhow!("session.not_found"))?;
 
+        let mut cooperative_cancel = false;
         let mut aborted_in_flight = false;
-        if let Some(handle) = ingress.active_prompt_tasks.lock().await.remove(&id) {
-            handle.abort();
-            aborted_in_flight = true;
-        }
         let mut canceled_tasks = 0usize;
+        if let Some(app) = &ingress.governance_app {
+            if let Ok(Some(cancel_result)) = app
+                .session()
+                .cancel_active_session_turn(
+                    session_id.0.to_string(),
+                    "canceled by user via team web".into(),
+                    format!("team-web-cancel-{}", uuid::Uuid::new_v4()),
+                )
+                .await
+            {
+                if matches!(
+                    cancel_result.outcome,
+                    zen_agent_app::CancelTurnOutcome::Accepted
+                        | zen_agent_app::CancelTurnOutcome::AlreadyCancelling
+                ) {
+                    cooperative_cancel = true;
+                }
+            }
+        }
+        // Only abort background prompt tasks that have not yet registered an active turn in
+        // TurnCancellationRegistry; registered turns unwind cooperatively so container processes
+        // and terminal DB states are cleaned up cleanly instead of dropped mid-flight.
+        if !cooperative_cancel {
+            if let Some(handles) = ingress.active_prompt_tasks.lock().await.remove(&id) {
+                for handle in handles.into_values() {
+                    handle.abort();
+                    aborted_in_flight = true;
+                }
+            }
+        }
         if let Some(app) = &ingress.governance_app {
             let tasks = store
                 .list_session_tasks_for_owner(&actor.user_id(), &session_id, 20)
@@ -730,7 +757,8 @@ async fn cancel_session_turn(
         }
         Ok::<_, anyhow::Error>(serde_json::json!({
             "session_id": id.to_string(),
-            "cancelled": aborted_in_flight || canceled_tasks > 0,
+            "cancelled": cooperative_cancel || aborted_in_flight || canceled_tasks > 0,
+            "cooperative_cancel": cooperative_cancel,
             "aborted_in_flight": aborted_in_flight,
             "canceled_tasks": canceled_tasks,
         }))
@@ -801,14 +829,17 @@ async fn submit_prompt(
 
         let active_map = ingress.active_prompt_tasks.clone();
         let turn_id_for_task = turn_id.clone();
+        let turn_id_for_insert = turn_id.clone();
         let session_for_task = session_str.clone();
+        let (registered_tx, registered_rx) = tokio::sync::oneshot::channel::<()>();
         let handle = tokio::spawn(async move {
+            let _ = registered_rx.await;
             let outcome = zen_agent_ports::with_model_route_scope(
                 route_scope,
                 app.session().submit_prompt_from_ingress(
                     SubmitPromptInput {
                         session_id: session_for_task.clone(),
-                        turn_id: Some(turn_id_for_task),
+                        turn_id: Some(turn_id_for_task.clone()),
                         prompt_text,
                         skill_names,
                     },
@@ -816,7 +847,14 @@ async fn submit_prompt(
                 ),
             )
             .await;
-            active_map.lock().await.remove(&id);
+            let mut guard = active_map.lock().await;
+            if let Some(turns) = guard.get_mut(&id) {
+                turns.remove(&turn_id_for_task);
+                if turns.is_empty() {
+                    guard.remove(&id);
+                }
+            }
+            drop(guard);
             if let Err(ref err) = outcome {
                 tracing::warn!(
                     session_id = %session_for_task,
@@ -831,7 +869,10 @@ async fn submit_prompt(
             .active_prompt_tasks
             .lock()
             .await
-            .insert(id, handle.abort_handle());
+            .entry(id)
+            .or_default()
+            .insert(turn_id_for_insert, handle.abort_handle());
+        let _ = registered_tx.send(());
 
         if async_mode {
             return Ok::<_, anyhow::Error>((

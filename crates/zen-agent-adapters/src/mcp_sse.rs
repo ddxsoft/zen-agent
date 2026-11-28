@@ -192,6 +192,7 @@ impl McpSseClient {
             clients.insert(
                 config.server_id.clone(),
                 reqwest::Client::builder()
+                    .no_proxy()
                     .redirect(reqwest::redirect::Policy::none())
                     .dns_resolver(resolver.clone())
                     .connect_timeout(Duration::from_secs(config.connect_timeout_secs))

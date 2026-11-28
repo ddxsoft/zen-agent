@@ -32,6 +32,24 @@ fn build_native_plan(
     command: &str,
     wall_clock_ms: u64,
 ) -> (SandboxExecutionPlan, SandboxExecRequest) {
+    build_native_plan_with_stdin(
+        runtime,
+        auth_root,
+        working_dir,
+        command,
+        wall_clock_ms,
+        Vec::new(),
+    )
+}
+
+fn build_native_plan_with_stdin(
+    runtime: &NativeLocalSandboxRuntime,
+    auth_root: &std::path::Path,
+    working_dir: &std::path::Path,
+    command: &str,
+    wall_clock_ms: u64,
+    stdin: Vec<u8>,
+) -> (SandboxExecutionPlan, SandboxExecRequest) {
     let backend = runtime.backend();
     let attestation = runtime.attestation();
     let auth_canon = std::fs::canonicalize(auth_root).unwrap();
@@ -70,10 +88,15 @@ fn build_native_plan(
         1_048_576,
     )
     .unwrap();
-    let exec =
-        SandboxExecRequest::new(argv.clone(), Vec::new(), resources.max_output_bytes()).unwrap();
+    let stdin_digest = {
+        let mut h = Sha256::new();
+        h.update(&stdin);
+        SecurityDigest::parse(format!("sha256:{:x}", h.finalize())).unwrap()
+    };
+    let stdin_len = stdin.len() as u64;
+    let exec = SandboxExecRequest::new(argv.clone(), stdin, resources.max_output_bytes()).unwrap();
     let request_identity =
-        SandboxRequestIdentity::from_normalized(&argv, digest_str(""), 0).unwrap();
+        SandboxRequestIdentity::from_normalized(&argv, stdin_digest, stdin_len).unwrap();
     let plan = SandboxExecutionPlan::new(SandboxExecutionPlanInput {
         execution_id: ExecutionIdentity::new(),
         schema_revision: 1,
@@ -295,6 +318,82 @@ async fn native_local_sandbox_executes_with_scrubbed_env_timeout_and_boundary_gu
         assert_eq!(timeout_res.exit_code(), 124);
         let stderr = String::from_utf8_lossy(timeout_res.stderr());
         assert!(stderr.contains("timed out"), "stderr={stderr}");
+
+        // 3b. Honest attestation disclosures & enforced controls subset
+        let finding_codes: Vec<&str> = runtime
+            .attestation()
+            .findings()
+            .iter()
+            .map(|f| f.code())
+            .collect();
+        assert!(finding_codes.contains(&"native_local.supervised_host_filesystem"));
+        assert!(finding_codes.contains(&"native_local.no_network_namespace"));
+        assert!(finding_codes.contains(&"native_local.requires_interactive_approval"));
+        let enforced = zen_agent_adapters::native_local_enforced_controls(runtime.backend());
+        assert!(
+            !enforced.contains(zen_agent_domain::SandboxControl::FilesystemPolicy)
+                && !enforced.contains(zen_agent_domain::SandboxControl::NetworkIsolation),
+            "enforced controls must not falsely claim container filesystem/network namespaces"
+        );
+
+        // 3c. Large stdin (>128 KiB) when child ignores stdin must NOT deadlock
+        let big_stdin = vec![b'x'; 192 * 1024];
+        let (stdin_plan, stdin_exec) = build_native_plan_with_stdin(
+            &runtime,
+            &workspace,
+            &workspace,
+            "echo stdin_ok",
+            5_000,
+            big_stdin,
+        );
+        let mut stdin_lease = runtime
+            .prepare(
+                stdin_plan,
+                SandboxPrepareRequest::new(
+                    SandboxLeaseId::new(),
+                    LeaseNonce::parse(uuid::Uuid::new_v4().simple().to_string()).unwrap(),
+                    LeaseOwnerToken::parse(uuid::Uuid::new_v4().simple().to_string()).unwrap(),
+                ),
+            )
+            .await
+            .unwrap();
+        let stdin_res = runtime
+            .activate_one_shot(&mut stdin_lease, stdin_exec)
+            .await
+            .expect("large stdin must not deadlock");
+        assert_eq!(stdin_res.exit_code(), 0);
+        assert!(String::from_utf8_lossy(stdin_res.stdout()).contains("stdin_ok"));
+
+        // 3d. Clean exit with background descendant must clean process group and not hang wall_clock
+        let bg_start = std::time::Instant::now();
+        let (bg_plan, bg_exec) = build_native_plan(
+            &runtime,
+            &workspace,
+            &workspace,
+            "sleep 30 & echo bg_parent_done",
+            10_000,
+        );
+        let mut bg_lease = runtime
+            .prepare(
+                bg_plan,
+                SandboxPrepareRequest::new(
+                    SandboxLeaseId::new(),
+                    LeaseNonce::parse(uuid::Uuid::new_v4().simple().to_string()).unwrap(),
+                    LeaseOwnerToken::parse(uuid::Uuid::new_v4().simple().to_string()).unwrap(),
+                ),
+            )
+            .await
+            .unwrap();
+        let bg_res = runtime
+            .activate_one_shot(&mut bg_lease, bg_exec)
+            .await
+            .expect("clean exit with background child must return promptly");
+        assert_eq!(bg_res.exit_code(), 0);
+        assert!(
+            bg_start.elapsed() < Duration::from_secs(4),
+            "background descendant must not hang activate_one_shot (elapsed={:?})",
+            bg_start.elapsed()
+        );
     }
 
     // 4. Personal profile initializer produces Docker-free native sandbox + supervised approval config

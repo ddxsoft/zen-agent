@@ -5,8 +5,7 @@
 //! personal UX: auto-detect, lock-serialized launch, health wait with stderr
 //! diagnostics, and `zen daemon status|start|stop`.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -20,7 +19,6 @@ const PID_FILE_NAME: &str = "zen-personal.pid";
 const LOCK_FILE_NAME: &str = "zen-personal.lock";
 const LOG_FILE_NAME: &str = "zen-personal.log";
 const DEFAULT_START_TIMEOUT_MS: u64 = 10_000;
-const STALE_LOCK_AGE_SECS: u64 = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonalDaemonPidRecord {
@@ -29,6 +27,10 @@ pub struct PersonalDaemonPidRecord {
     pub profile_dir: PathBuf,
     pub log_path: PathBuf,
     pub started_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_start_ticks: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binary_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,18 +139,96 @@ pub fn read_pid_record(profile_dir: &Path) -> Option<PersonalDaemonPidRecord> {
     serde_json::from_str(&raw).ok()
 }
 
+#[cfg(unix)]
+fn unix_kill(pid: u32, sig: i32) -> std::io::Result<()> {
+    if pid <= 1 || pid > i32::MAX as u32 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "refusing to signal invalid or system PID",
+        ));
+    }
+    extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    let rc = unsafe { kill(pid as i32, sig) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn read_process_start_ticks(pid: u32) -> Option<u64> {
+    if pid <= 1 {
+        return None;
+    }
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let after_comm = stat.rsplit_once(')')?.1;
+    after_comm.split_whitespace().nth(19)?.parse::<u64>().ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn read_process_start_ticks(_pid: u32) -> Option<u64> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn process_cmdline_matches(pid: u32, expected_binary: Option<&str>) -> bool {
+    let Ok(raw) = fs::read(format!("/proc/{pid}/cmdline")) else {
+        return false;
+    };
+    let args: Vec<String> = raw
+        .split(|&b| b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|s| String::from_utf8_lossy(s).into_owned())
+        .collect();
+    if args.is_empty() {
+        return false;
+    }
+    let has_serve = args.iter().any(|arg| arg == "serve");
+    let has_binary = match expected_binary {
+        Some(bin) if !bin.is_empty() => args.iter().any(|arg| {
+            Path::new(arg)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n == bin)
+                || arg.contains(bin)
+        }),
+        _ => args.iter().any(|arg| arg.contains("zen-personal")),
+    };
+    has_serve && has_binary
+}
+
+#[cfg(not(target_os = "linux"))]
+fn process_cmdline_matches(_pid: u32, _expected_binary: Option<&str>) -> bool {
+    true
+}
+
+pub fn process_matches_record(record: &PersonalDaemonPidRecord) -> bool {
+    if record.pid <= 1 || !process_is_alive(record.pid) {
+        return false;
+    }
+    if let Some(expected_ticks) = record.process_start_ticks {
+        if let Some(actual_ticks) = read_process_start_ticks(record.pid) {
+            if actual_ticks != expected_ticks {
+                return false;
+            }
+        }
+    }
+    process_cmdline_matches(record.pid, record.binary_name.as_deref())
+}
+
 pub fn process_is_alive(pid: u32) -> bool {
-    if pid == 0 {
+    if pid <= 1 {
         return false;
     }
     #[cfg(unix)]
     {
-        Command::new("kill")
-            .args(["-0", &pid.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
+        match unix_kill(pid, 0) {
+            Ok(()) => true,
+            Err(err) => err.raw_os_error() == Some(1), // EPERM => process exists
+        }
     }
     #[cfg(windows)]
     {
@@ -171,31 +251,25 @@ pub fn process_is_alive(pid: u32) -> bool {
 }
 
 struct StartupLockGuard {
-    path: PathBuf,
+    _file: File,
 }
 
 impl StartupLockGuard {
     fn acquire(profile_dir: &Path, timeout: Duration) -> Result<Self> {
         fs::create_dir_all(profile_dir)?;
         let path = profile_dir.join(LOCK_FILE_NAME);
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .with_context(|| format!("open zen-personal startup lock {}", path.display()))?;
         let deadline = Instant::now() + timeout;
         loop {
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
-                Ok(mut file) => {
-                    let _ = writeln!(file, "{}", std::process::id());
-                    return Ok(Self { path });
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                    if let Ok(meta) = fs::metadata(&path) {
-                        if let Ok(modified) = meta.modified() {
-                            if modified.elapsed().unwrap_or_default()
-                                > Duration::from_secs(STALE_LOCK_AGE_SECS)
-                            {
-                                let _ = fs::remove_file(&path);
-                                continue;
-                            }
-                        }
-                    }
+            match file.try_lock() {
+                Ok(()) => return Ok(Self { _file: file }),
+                Err(TryLockError::WouldBlock) => {
                     if Instant::now() >= deadline {
                         bail!(
                             "timed out waiting for local zen-personal startup lock at {}",
@@ -204,15 +278,11 @@ impl StartupLockGuard {
                     }
                     std::thread::sleep(Duration::from_millis(50));
                 }
-                Err(err) => return Err(err).context("create zen-personal startup lock"),
+                Err(TryLockError::Error(err)) => {
+                    return Err(err).context("acquire zen-personal startup lock");
+                }
             }
         }
-    }
-}
-
-impl Drop for StartupLockGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -363,6 +433,10 @@ pub fn ensure_local_personal_daemon(
     let deadline = Instant::now() + timeout;
     loop {
         if tcp_endpoint_reachable(addr) {
+            let binary_name = binary
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(ToOwned::to_owned);
             let record = PersonalDaemonPidRecord {
                 pid,
                 endpoint: endpoint.to_owned(),
@@ -371,6 +445,8 @@ pub fn ensure_local_personal_daemon(
                 started_at: OffsetDateTime::now_utc()
                     .format(&time::format_description::well_known::Rfc3339)
                     .unwrap_or_else(|_| "unknown".to_owned()),
+                process_start_ticks: read_process_start_ticks(pid),
+                binary_name,
             };
             let tmp = resolved_profile_dir.join(format!("{PID_FILE_NAME}.tmp"));
             fs::write(&tmp, serde_json::to_vec_pretty(&record)?)?;
@@ -404,7 +480,7 @@ pub fn daemon_status(endpoint: &str, profile_dir: Option<&Path>) -> PersonalDaem
     let reachable = parse_loopback_socket_addr(endpoint).is_some_and(tcp_endpoint_reachable);
     let (pid, running, started_at) = match record {
         Some(rec) => {
-            let alive = process_is_alive(rec.pid);
+            let alive = process_matches_record(&rec);
             (Some(rec.pid), alive, Some(rec.started_at))
         }
         None => (None, false, None),
@@ -426,6 +502,13 @@ pub fn daemon_stop(profile_dir: Option<&Path>) -> Result<String> {
     let Some(record) = read_pid_record(&resolved_profile_dir) else {
         return Ok("no managed local zen-personal daemon is recorded".to_owned());
     };
+    if record.pid <= 1 {
+        let _ = fs::remove_file(&pid_path);
+        return Ok(format!(
+            "cleaned up invalid PID file for zen-personal (pid={})",
+            record.pid
+        ));
+    }
     if !process_is_alive(record.pid) {
         let _ = fs::remove_file(&pid_path);
         return Ok(format!(
@@ -433,37 +516,36 @@ pub fn daemon_stop(profile_dir: Option<&Path>) -> Result<String> {
             record.pid
         ));
     }
+    if !process_matches_record(&record) {
+        let _ = fs::remove_file(&pid_path);
+        return Ok(format!(
+            "cleaned up stale PID file for zen-personal (pid={} is no longer a managed zen-personal process)",
+            record.pid
+        ));
+    }
     #[cfg(unix)]
     {
-        let status = Command::new("kill")
-            .args(["-TERM", &record.pid.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .with_context(|| {
-                format!(
-                    "failed to send SIGTERM to zen-personal (pid={})",
+        const SIGTERM: i32 = 15;
+        if let Err(err) = unix_kill(record.pid, SIGTERM) {
+            if process_matches_record(&record) {
+                return Err(anyhow!(
+                    "failed to signal zen-personal (pid={}) with SIGTERM: {err}",
                     record.pid
-                )
-            })?;
-        if !status.success() && process_is_alive(record.pid) {
-            return Err(anyhow!(
-                "failed to signal zen-personal (pid={}) with SIGTERM",
-                record.pid
-            ));
+                ));
+            }
         }
     }
     #[cfg(windows)]
     {
         let _ = Command::new("taskkill")
-            .args(["/PID", &record.pid.to_string(), "/T", "/F"])
+            .args(["/PID", &record.pid.to_string(), "/T"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
     }
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
-        if !process_is_alive(record.pid) {
+        if !process_matches_record(&record) {
             let _ = fs::remove_file(&pid_path);
             return Ok(format!(
                 "stopped local zen-personal daemon (pid={})",
@@ -472,13 +554,20 @@ pub fn daemon_stop(profile_dir: Option<&Path>) -> Result<String> {
         }
         std::thread::sleep(Duration::from_millis(75));
     }
-    #[cfg(unix)]
-    {
-        let _ = Command::new("kill")
-            .args(["-KILL", &record.pid.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+    if process_matches_record(&record) {
+        #[cfg(unix)]
+        {
+            const SIGKILL: i32 = 9;
+            let _ = unix_kill(record.pid, SIGKILL);
+        }
+        #[cfg(windows)]
+        {
+            let _ = Command::new("taskkill")
+                .args(["/PID", &record.pid.to_string(), "/T", "/F"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
     }
     let _ = fs::remove_file(&pid_path);
     Ok(format!(

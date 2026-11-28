@@ -154,6 +154,22 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
         }
     }
 
+    async fn cancel_active_session_turn(
+        &self,
+        session_id: String,
+        reason: String,
+        request_id: String,
+    ) -> anyhow::Result<Option<CancelTurnResult>> {
+        let Some(input) =
+            self.turn_cancellations
+                .session_cancel_input(&session_id, reason, request_id)
+        else {
+            return Ok(None);
+        };
+        let result = self.cancel_turn(input).await?;
+        Ok(Some(result))
+    }
+
     async fn get_session_budget_usage(
         &self,
         session_id: String,

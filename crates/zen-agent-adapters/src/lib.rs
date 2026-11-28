@@ -63,11 +63,14 @@ mod sandbox;
 #[cfg(feature = "core-runtime")]
 pub use sandbox::native_local::{
     current_host_native_backend, default_native_shell_executable, inspect_native_resource_identity,
-    native_local_supported_controls, NativeLocalOutputBroker, NativeLocalSandboxConfig,
-    NativeLocalSandboxRuntime,
+    native_local_enforced_controls, native_local_supported_controls, NativeLocalOutputBroker,
+    NativeLocalSandboxConfig, NativeLocalSandboxRuntime,
 };
 #[cfg(feature = "core-runtime")]
-pub use sandbox::session_container::{session_container_resource_args, DockerSessionContainers};
+pub use sandbox::session_container::{
+    session_container_resource_args, verify_session_container_inspect_limits,
+    DockerSessionContainers, EffectiveContainerLimits,
+};
 #[cfg(feature = "core-runtime")]
 pub use sandbox::workspace_export;
 #[cfg(feature = "core-runtime")]

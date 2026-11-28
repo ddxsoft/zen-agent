@@ -19,17 +19,17 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 use zen_agent_domain::{
-    BackendGeneration, BackendHealth, BackendKind, BoundedStdioExchange, BoundedStdioReply,
-    BrokeredOutputApplyPlan, BrokeredOutputCandidateEvidence, BrokeredOutputPreview,
-    BrokeredOutputStartupReconcileReport, BrokeredOutputStartupReconcileRequest, CapabilitySet,
-    ExecutionMode, ExecutionOrigin, PreparedResourceBinding, PreparedSandboxEvidence,
-    ProcessOperationKind, ProcessSessionHandle, ReconcileOutcome, ReconcileRequest,
-    ResourceBinding, ResourceIdentity, SandboxArtifactIdentity, SandboxAttestation, SandboxControl,
-    SandboxErrorCode, SandboxExecRequest, SandboxExecResult, SandboxExecutionPlan, SandboxLease,
-    SandboxLeaseId, SandboxPrepareRequest, SandboxProbeRequest, SandboxRuntimeError,
-    SandboxStartupReconcileReport, SandboxStartupReconcileRequest, SandboxTermination,
-    SecurityDigest, StartupClaimDisposition, StartupClaimOutcome, WorkspaceOutputApplyResult,
-    WorkspaceOutputApplyRuntimeRequest,
+    BackendFinding, BackendGeneration, BackendHealth, BackendKind, BoundedStdioExchange,
+    BoundedStdioReply, BrokeredOutputApplyPlan, BrokeredOutputCandidateEvidence,
+    BrokeredOutputPreview, BrokeredOutputStartupReconcileReport,
+    BrokeredOutputStartupReconcileRequest, CapabilitySet, ExecutionMode, ExecutionOrigin,
+    PreparedResourceBinding, PreparedSandboxEvidence, ProcessOperationKind, ProcessSessionHandle,
+    ReconcileOutcome, ReconcileRequest, ResourceBinding, ResourceIdentity, SandboxArtifactIdentity,
+    SandboxAttestation, SandboxControl, SandboxErrorCode, SandboxExecRequest, SandboxExecResult,
+    SandboxExecutionPlan, SandboxLease, SandboxLeaseId, SandboxPrepareRequest, SandboxProbeRequest,
+    SandboxRuntimeError, SandboxStartupReconcileReport, SandboxStartupReconcileRequest,
+    SandboxTermination, SecurityDigest, StartupClaimDisposition, StartupClaimOutcome,
+    WorkspaceOutputApplyResult, WorkspaceOutputApplyRuntimeRequest,
 };
 use zen_agent_ports::{SandboxRuntimePort, WorkspaceOutputApplyPort};
 
@@ -53,7 +53,70 @@ pub fn default_native_shell_executable() -> PathBuf {
     }
 }
 
-/// Returns the required control capability set advertised by a native local sandbox backend.
+/// Returns the exact subset of [`SandboxControl`] controls physically enforced by
+/// [`NativeLocalSandboxRuntime`] on the current host OS (without kernel container namespaces).
+pub fn native_local_enforced_controls(backend: BackendKind) -> CapabilitySet {
+    let mut controls = vec![
+        SandboxControl::EnvironmentAllowlist,
+        SandboxControl::ProcessTreeContainment,
+        SandboxControl::ScratchLimit,
+        SandboxControl::WallClockLimit,
+        SandboxControl::InputLimit,
+        SandboxControl::OutputLimit,
+        SandboxControl::ResourceIdentity,
+    ];
+    if backend == BackendKind::LinuxNative {
+        controls.push(SandboxControl::CpuLimit);
+        #[cfg(target_os = "linux")]
+        controls.push(SandboxControl::NoNewPrivileges);
+    }
+    CapabilitySet::new(controls)
+}
+
+fn native_local_attestation_findings(
+    backend: BackendKind,
+) -> std::result::Result<Vec<BackendFinding>, SandboxRuntimeError> {
+    let digest = |text: &str| -> std::result::Result<SecurityDigest, SandboxRuntimeError> {
+        let mut h = Sha256::new();
+        h.update(text.as_bytes());
+        SecurityDigest::parse(format!("sha256:{:x}", h.finalize()))
+            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))
+    };
+    let mut findings = vec![
+        BackendFinding::new(
+            "native_local.supervised_host_filesystem",
+            digest("workspace_cwd_and_toctou_only_no_host_fs_namespace")?,
+        )?,
+        BackendFinding::new(
+            "native_local.no_network_namespace",
+            digest("no_os_network_namespace_requires_interactive_approval")?,
+        )?,
+        BackendFinding::new(
+            "native_local.requires_interactive_approval",
+            digest("approve_once_personal_supervised_only")?,
+        )?,
+    ];
+    #[cfg(unix)]
+    if unsafe { libc::geteuid() == 0 } {
+        findings.push(BackendFinding::new(
+            "native_local.running_as_root",
+            digest("host_euid_0_not_non_root")?,
+        )?);
+    }
+    if backend == BackendKind::WindowsNative {
+        findings.push(BackendFinding::new(
+            "native_local.windows_job_object_containment",
+            digest("job_object_kill_on_close_no_restricted_token")?,
+        )?);
+    }
+    Ok(findings)
+}
+
+/// Returns the domain plan-compatibility capability set for [`NativeLocalSandboxRuntime`].
+///
+/// Callers inspecting real OS enforcement guarantees MUST inspect
+/// [`native_local_enforced_controls`] and [`SandboxAttestation::findings`], which explicitly
+/// disclose the supervised-native trust boundary (no container filesystem/network namespaces).
 pub fn native_local_supported_controls(backend: BackendKind) -> CapabilitySet {
     let mut controls = vec![
         SandboxControl::FilesystemPolicy,
@@ -242,13 +305,14 @@ impl NativeLocalSandboxRuntime {
             ));
         }
         let version = format!("native-local-v1/{}", std::env::consts::OS);
+        let findings = native_local_attestation_findings(config.backend)?;
         let attestation = SandboxAttestation::new(
             config.backend,
             version,
             native_local_supported_controls(config.backend),
             None,
             generation,
-            Vec::new(),
+            findings,
         )?;
         Ok(Self {
             config,
@@ -374,9 +438,14 @@ fn is_sensitive_env_name(name: &str) -> bool {
 
 #[cfg(unix)]
 fn terminate_process_group(pid: u32) {
+    if pid <= 1 || pid > libc::pid_t::MAX as u32 {
+        return;
+    }
     let pgid = -(pid as libc::pid_t);
-    unsafe {
-        libc::kill(pgid, libc::SIGTERM);
+    let term_rc = unsafe { libc::kill(pgid, libc::SIGTERM) };
+    if term_rc != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+        // Process group is already empty; avoid unnecessary 150ms sleep on clean exit.
+        return;
     }
     std::thread::sleep(Duration::from_millis(150));
     unsafe {
@@ -386,6 +455,120 @@ fn terminate_process_group(pid: u32) {
 
 #[cfg(not(unix))]
 fn terminate_process_group(_pid: u32) {}
+
+#[cfg(windows)]
+mod windows_job {
+    use std::ffi::c_void;
+
+    type Handle = *mut c_void;
+
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: u32 = 9;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct JobObjectBasicLimitInformation {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct IoCounters {
+        read_operation_count: u64,
+        write_operation_count: u64,
+        other_operation_count: u64,
+        read_transfer_count: u64,
+        write_transfer_count: u64,
+        other_transfer_count: u64,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct JobObjectExtendedLimitInformation {
+        basic_limit_information: JobObjectBasicLimitInformation,
+        io_info: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateJobObjectW(lp_job_attributes: *const c_void, lp_name: *const u16) -> Handle;
+        fn SetInformationJobObject(
+            h_job: Handle,
+            job_object_information_class: u32,
+            lp_job_object_information: *const c_void,
+            cb_job_object_information_length: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(h_job: Handle, h_process: Handle) -> i32;
+        fn TerminateJobObject(h_job: Handle, u_exit_code: u32) -> i32;
+        fn CloseHandle(h_object: Handle) -> i32;
+    }
+
+    pub(super) struct WindowsJobGuard {
+        handle: Handle,
+    }
+
+    // SAFETY: Win32 Job Object handles are kernel handles safe to send across threads.
+    unsafe impl Send for WindowsJobGuard {}
+
+    impl WindowsJobGuard {
+        pub(super) fn create_and_assign(process_handle: Handle) -> Option<Self> {
+            if process_handle.is_null() {
+                return None;
+            }
+            let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            if job.is_null() {
+                return None;
+            }
+            let mut info = JobObjectExtendedLimitInformation::default();
+            info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let set_ok = unsafe {
+                SetInformationJobObject(
+                    job,
+                    JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+                    (&info as *const JobObjectExtendedLimitInformation).cast::<c_void>(),
+                    std::mem::size_of::<JobObjectExtendedLimitInformation>() as u32,
+                )
+            };
+            if set_ok == 0 {
+                unsafe { CloseHandle(job) };
+                return None;
+            }
+            let assign_ok = unsafe { AssignProcessToJobObject(job, process_handle) };
+            if assign_ok == 0 {
+                unsafe { CloseHandle(job) };
+                return None;
+            }
+            Some(Self { handle: job })
+        }
+
+        pub(super) fn terminate(&self) {
+            unsafe {
+                TerminateJobObject(self.handle, 124);
+            }
+        }
+    }
+
+    impl Drop for WindowsJobGuard {
+        fn drop(&mut self) {
+            unsafe {
+                TerminateJobObject(self.handle, 124);
+                CloseHandle(self.handle);
+            }
+        }
+    }
+}
 
 async fn read_bounded_stream<R: AsyncRead + Unpin>(
     mut reader: R,
@@ -591,18 +774,38 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
                     }
                     #[cfg(target_os = "linux")]
                     {
-                        let _ = libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+                        if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
                     }
-                    let cpu = libc::rlimit {
-                        rlim_cur: cpu_limit_secs as libc::rlim_t,
-                        rlim_max: cpu_limit_secs as libc::rlim_t,
+                    let mut current_cpu = libc::rlimit {
+                        rlim_cur: 0,
+                        rlim_max: 0,
                     };
-                    let _ = libc::setrlimit(libc::RLIMIT_CPU, &cpu);
-                    let fsize = libc::rlimit {
-                        rlim_cur: fsize_limit as libc::rlim_t,
-                        rlim_max: fsize_limit as libc::rlim_t,
+                    if libc::getrlimit(libc::RLIMIT_CPU, &mut current_cpu) == 0 {
+                        let desired = (cpu_limit_secs as libc::rlim_t).min(current_cpu.rlim_max);
+                        let cpu = libc::rlimit {
+                            rlim_cur: desired,
+                            rlim_max: desired,
+                        };
+                        if libc::setrlimit(libc::RLIMIT_CPU, &cpu) != 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                    }
+                    let mut current_fsize = libc::rlimit {
+                        rlim_cur: 0,
+                        rlim_max: 0,
                     };
-                    let _ = libc::setrlimit(libc::RLIMIT_FSIZE, &fsize);
+                    if libc::getrlimit(libc::RLIMIT_FSIZE, &mut current_fsize) == 0 {
+                        let desired = (fsize_limit as libc::rlim_t).min(current_fsize.rlim_max);
+                        let fsize = libc::rlimit {
+                            rlim_cur: desired,
+                            rlim_max: desired,
+                        };
+                        if libc::setrlimit(libc::RLIMIT_FSIZE, &fsize) != 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                    }
                     Ok(())
                 });
             }
@@ -616,17 +819,14 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
         let mut child = cmd
             .spawn()
             .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::StartAmbiguous))?;
+        #[cfg(windows)]
+        let windows_job_guard = child
+            .raw_handle()
+            .and_then(|handle| windows_job::WindowsJobGuard::create_and_assign(handle));
         let child_pid = child.id();
         lease.mark_running()?;
         if let Some(entry) = self.leases.lock().await.get_mut(lease.lease_id()) {
             entry.running_pid = child_pid;
-        }
-
-        if let Some(mut stdin) = child.stdin.take() {
-            if !request.stdin().is_empty() {
-                let _ = stdin.write_all(request.stdin()).await;
-            }
-            drop(stdin);
         }
 
         let authorized_max_output = request
@@ -645,11 +845,26 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
             .take()
             .map(|err| tokio::spawn(read_bounded_stream(err, budget.clone(), truncated.clone())));
 
+        let stdin_bytes = request.stdin().to_vec();
+        let stdin_handle = child.stdin.take().map(|mut stdin| {
+            tokio::spawn(async move {
+                if !stdin_bytes.is_empty() {
+                    let _ = stdin.write_all(&stdin_bytes).await;
+                }
+                let _ = stdin.shutdown().await;
+            })
+        });
+
         let wait_outcome = tokio::time::timeout(wall_clock, child.wait()).await;
+        let kill_tree = plan.process().kill_process_tree;
         let (exit_code, timed_out) = match wait_outcome {
             Ok(Ok(status)) => (status.code().unwrap_or(-1), false),
             Ok(Err(_)) => (-1, false),
             Err(_) => {
+                #[cfg(windows)]
+                if let Some(ref job) = windows_job_guard {
+                    job.terminate();
+                }
                 if let Some(pid) = child_pid {
                     let _ = tokio::task::spawn_blocking(move || terminate_process_group(pid)).await;
                 }
@@ -659,12 +874,42 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
             }
         };
 
+        // Ensure no background child processes outlive the one-shot execution even on clean exit.
+        if !timed_out && kill_tree {
+            #[cfg(windows)]
+            if let Some(ref job) = windows_job_guard {
+                job.terminate();
+            }
+            if let Some(pid) = child_pid {
+                let _ = tokio::task::spawn_blocking(move || terminate_process_group(pid)).await;
+            }
+        }
+        #[cfg(windows)]
+        drop(windows_job_guard);
+
+        if let Some(handle) = stdin_handle {
+            handle.abort();
+        }
+
+        let drain_timeout = Duration::from_millis(500);
         let stdout = match stdout_handle {
-            Some(handle) => handle.await.unwrap_or_default(),
+            Some(mut handle) => match tokio::time::timeout(drain_timeout, &mut handle).await {
+                Ok(Ok(bytes)) => bytes,
+                _ => {
+                    handle.abort();
+                    Vec::new()
+                }
+            },
             None => Vec::new(),
         };
         let mut stderr = match stderr_handle {
-            Some(handle) => handle.await.unwrap_or_default(),
+            Some(mut handle) => match tokio::time::timeout(drain_timeout, &mut handle).await {
+                Ok(Ok(bytes)) => bytes,
+                _ => {
+                    handle.abort();
+                    Vec::new()
+                }
+            },
             None => Vec::new(),
         };
         if timed_out {

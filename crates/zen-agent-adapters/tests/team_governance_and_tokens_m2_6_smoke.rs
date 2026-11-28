@@ -227,3 +227,77 @@ async fn provider_error_releases_reserved_daily_tokens_and_usage_report_scopes_b
     assert_eq!(member_report[0].user_id, member_id.0.to_string());
     Ok(())
 }
+
+#[tokio::test]
+async fn disabling_project_triggers_immediate_governance_stop_for_project_sessions() -> Result<()> {
+    use std::path::PathBuf;
+    use zen_agent_domain::{SessionId, SessionLifecycleState, SessionRecord};
+    use zen_agent_ports::SessionStorePort;
+
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_url("proj-stop")).await?;
+    let admin_id = UserId(Uuid::new_v4());
+    let member_id = UserId(Uuid::new_v4());
+    let project_id = ProjectId(Uuid::new_v4());
+    let admin_user = TeamUser {
+        user_id: admin_id,
+        display_name: "admin".into(),
+        org_role: OrgRole::Admin,
+        enabled: true,
+    };
+    let member_user = TeamUser {
+        user_id: member_id,
+        display_name: "alice".into(),
+        org_role: OrgRole::Member,
+        enabled: true,
+    };
+    store.create_user(&admin_user).await?;
+    store.create_user(&member_user).await?;
+    let admin_actor = ActorContext::from_verified(&admin_user, ExecutionOrigin::RemoteHttp);
+    store
+        .apply_team_governance(
+            &admin_actor,
+            &TeamGovernanceChange::CreateProject {
+                project_id,
+                name: "Alpha".into(),
+            },
+        )
+        .await?;
+
+    let now = OffsetDateTime::now_utc();
+    let session_id = SessionId(Uuid::new_v4());
+    let session = SessionRecord {
+        session_id: session_id.clone(),
+        owner_id: member_id,
+        project_id: Some(project_id),
+        workspace_id: "ws-alpha".into(),
+        authorization_root: PathBuf::from("/workspace"),
+        working_directory: PathBuf::from("/workspace"),
+        lifecycle_state: SessionLifecycleState::Idle,
+        repository_binding_id: None,
+        repository_binding_version: None,
+        base_sha: None,
+        head_branch: None,
+        created_at: now,
+        updated_at: now,
+    };
+    store.create_session(session).await?;
+
+    assert!(store.pending_team_stops(10).await?.is_empty());
+
+    store
+        .apply_team_governance(
+            &admin_actor,
+            &TeamGovernanceChange::ProjectEnabled {
+                project_id,
+                enabled: false,
+            },
+        )
+        .await?;
+
+    let stops = store.pending_team_stops(10).await?;
+    assert!(
+        stops.iter().any(|req| req.session_id == session_id),
+        "disabling a project must immediately flag its sessions for governance stop"
+    );
+    Ok(())
+}

@@ -92,8 +92,14 @@ pub struct TeamIngress {
     grpc_authority: String,
     bridge_ref: Option<String>,
     pub(crate) workspace_files: Option<Arc<zen_agent_app::workspace::WorkspaceService>>,
-    pub(crate) active_prompt_tasks:
-        Arc<tokio::sync::Mutex<std::collections::HashMap<uuid::Uuid, tokio::task::AbortHandle>>>,
+    pub(crate) active_prompt_tasks: Arc<
+        tokio::sync::Mutex<
+            std::collections::HashMap<
+                uuid::Uuid,
+                std::collections::HashMap<String, tokio::task::AbortHandle>,
+            >,
+        >,
+    >,
     rate_limiter: zen_agent_http::team::TeamRateLimiter,
     resources: Option<(
         Arc<SqliteRuntimeStateStore>,

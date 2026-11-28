@@ -108,6 +108,31 @@ fn session_container_resource_args_reflect_configured_limits_and_safe_defaults()
             "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=256m",
         ]
     );
+    let custom_host = serde_json::json!({
+        "PidsLimit": 128,
+        "Memory": 2048_i64 * 1024 * 1024,
+        "MemorySwap": 2048_i64 * 1024 * 1024,
+        "NanoCpus": 1_500_000_000_i64,
+        "Tmpfs": { "/tmp": "rw,noexec,nosuid,nodev,size=256m" }
+    });
+    assert!(
+        zen_agent_adapters::verify_session_container_inspect_limits(&config, &custom_host),
+        "verify_inspect must accept configured custom container limits"
+    );
+    let mismatched_default_host = serde_json::json!({
+        "PidsLimit": 256,
+        "Memory": 4096_i64 * 1024 * 1024,
+        "MemorySwap": 4096_i64 * 1024 * 1024,
+        "NanoCpus": 2_000_000_000_i64,
+        "Tmpfs": { "/tmp": "rw,noexec,nosuid,nodev,size=512m" }
+    });
+    assert!(
+        !zen_agent_adapters::verify_session_container_inspect_limits(
+            &config,
+            &mismatched_default_host
+        ),
+        "verify_inspect must reject limits that drift from configured values"
+    );
 
     config.cpu_millis = 0;
     config.memory_mb = 0;
@@ -125,6 +150,10 @@ fn session_container_resource_args_reflect_configured_limits_and_safe_defaults()
             "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=512m",
         ]
     );
+    assert!(zen_agent_adapters::verify_session_container_inspect_limits(
+        &config,
+        &mismatched_default_host
+    ));
 }
 
 #[tokio::test]

@@ -236,15 +236,15 @@ impl SandboxProcessBridge {
                 "elapsed_ms": started_at.elapsed().as_millis() as u64,
                 "kill_status": "not_needed",
                 "shell_host": backend.as_str(),
-                "shell_classification": "sandboxed_opaque",
-                "shell_reason_code": "sandbox.opaque_shell",
+                "shell_classification": if is_docker { "sandboxed_opaque" } else { "local_supervised_native" },
+                "shell_reason_code": if is_docker { "sandbox.opaque_shell" } else { "sandbox.local_supervised_native" },
                 "sandbox_working_directory": if is_docker { "/workspace".to_owned() } else { working_dir_display },
                 "workspace_view": if is_docker { "isolated_snapshot" } else { "local_workspace" },
-                "host_absolute_paths_available": false,
+                "host_absolute_paths_available": !is_docker,
                 "workspace_path_hint": if is_docker {
                     "Use relative paths under /workspace. Large workspaces contain only the explicitly declared workspace_files; host absolute paths are not mounted."
                 } else {
-                    "Commands execute inside the authorized workspace directory with scrubbed environment, process-group containment, and wall-clock limits."
+                    "Commands execute locally under the current host user inside the authorized workspace directory with scrubbed environment, process-group/job containment, and wall-clock limits (without container filesystem or network namespace isolation)."
                 },
             })
             .to_string(),

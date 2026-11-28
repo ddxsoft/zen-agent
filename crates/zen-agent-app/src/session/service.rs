@@ -51,6 +51,13 @@ pub(crate) trait SessionAppRuntimeBoundary: Send + Sync {
 
     async fn cancel_turn(&self, input: CancelTurnInput) -> Result<CancelTurnResult>;
 
+    async fn cancel_active_session_turn(
+        &self,
+        session_id: String,
+        reason: String,
+        request_id: String,
+    ) -> Result<Option<CancelTurnResult>>;
+
     async fn get_session_budget_usage(&self, session_id: String) -> Result<BudgetUsageAppSnapshot>;
 
     async fn inspect_session(
@@ -239,6 +246,17 @@ impl<'a, C: ?Sized> SessionAppService<'a, C> {
 
     pub async fn cancel_turn(&self, input: CancelTurnInput) -> Result<CancelTurnResult> {
         self.runtime.cancel_turn(input).await
+    }
+
+    pub async fn cancel_active_session_turn(
+        &self,
+        session_id: String,
+        reason: String,
+        request_id: String,
+    ) -> Result<Option<CancelTurnResult>> {
+        self.runtime
+            .cancel_active_session_turn(session_id, reason, request_id)
+            .await
     }
 
     pub async fn resume_session(&self, session_id: String) -> Result<ResumeSessionResult> {

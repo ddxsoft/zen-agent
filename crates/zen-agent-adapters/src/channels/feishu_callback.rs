@@ -122,13 +122,32 @@ where
         };
 
         if let Some(key) = encrypt_key.as_deref() {
-            if has_signature_headers(&request.headers)
-                && !valid_signature(&request.headers, key, &request.raw_body)
-            {
+            if !valid_signature(&request.headers, key, &request.raw_body) {
                 return Ok(rejected(
                     &request,
                     FeishuChannelReasonCode::CallbackSignatureRejected,
-                    "signature rejected",
+                    if has_signature_headers(&request.headers) {
+                        "signature rejected"
+                    } else {
+                        "signature required"
+                    },
+                    "evt:***unknown",
+                    payload_hash_summary,
+                ));
+            }
+            let timestamp = request
+                .headers
+                .timestamp
+                .as_deref()
+                .and_then(|value| value.parse::<i64>().ok());
+            let clock_ok = timestamp.is_some_and(|ts| {
+                (i128::from(ts) - i128::from(request.received_at.unix_timestamp())).abs() <= 300
+            });
+            if !clock_ok {
+                return Ok(rejected(
+                    &request,
+                    FeishuChannelReasonCode::CallbackInvalid,
+                    "timestamp rejected",
                     "evt:***unknown",
                     payload_hash_summary,
                 ));
@@ -196,6 +215,18 @@ where
             ));
         }
 
+        if encrypt_key.is_some()
+            && (request.config.app_id.is_none() || request.config.tenant_key.is_none())
+        {
+            return Ok(rejected(
+                &request,
+                FeishuChannelReasonCode::CallbackInvalid,
+                "scope config incomplete for encrypted callback",
+                event_summary_from_payload(&payload),
+                payload_hash_summary,
+            ));
+        }
+
         if let (Some(expected_app), Some(expected_tenant)) =
             (&request.config.app_id, &request.config.tenant_key)
         {
@@ -231,19 +262,6 @@ where
         let event_type = required_path_str(&payload, &["header", "event_type"])
             .or_else(|_| required_path_str(&payload, &["type"]))
             .unwrap_or_default();
-        if let Some(key) = encrypt_key.as_deref() {
-            if event_type != "url_verification"
-                && !valid_signature(&request.headers, key, &request.raw_body)
-            {
-                return Ok(rejected(
-                    &request,
-                    FeishuChannelReasonCode::CallbackSignatureRejected,
-                    "signature required",
-                    event_summary_from_payload(&payload),
-                    payload_hash_summary,
-                ));
-            }
-        }
         if event_type == "card.action.trigger" {
             return Ok(
                 match normalize_card_action(
@@ -388,7 +406,10 @@ fn normalize_card_action(
 )> {
     ensure!(
         payload.get("schema").and_then(Value::as_str) == Some("2.0")
-            && payload.pointer("/header/token").and_then(Value::as_str) == Some(token),
+            && payload
+                .pointer("/header/token")
+                .and_then(Value::as_str)
+                .is_some_and(|value| constant_time_eq_bytes(value.as_bytes(), token.as_bytes())),
         "approval.card.invalid_envelope"
     );
     let app = required_path_str(payload, &["header", "app_id"])?;
@@ -574,7 +595,7 @@ fn token_matches(payload: &Value, expected: &str) -> bool {
         .get("token")
         .or_else(|| payload.pointer("/header/token"))
         .and_then(Value::as_str);
-    token.is_some_and(|value| value == expected)
+    token.is_some_and(|value| constant_time_eq_bytes(value.as_bytes(), expected.as_bytes()))
 }
 
 fn required_path_str(payload: &Value, path: &[&str]) -> Result<String> {
@@ -633,13 +654,32 @@ fn valid_signature(headers: &FeishuCallbackHeaders, encrypt_key: &str, raw_body:
     constant_time_eq_ascii_ignore_case(computed.as_bytes(), expected.as_bytes())
 }
 
-fn constant_time_eq_ascii_ignore_case(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
+fn constant_time_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = (a.len() ^ b.len()) as u64;
+    let max_len = a.len().max(b.len());
+    for i in 0..max_len {
+        let x = if i < a.len() { a[i] } else { 0 };
+        let y = if i < b.len() { b[i] } else { 0 };
+        diff |= u64::from(x ^ y);
     }
-    let mut diff = 0_u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= x.to_ascii_lowercase() ^ y.to_ascii_lowercase();
+    diff == 0
+}
+
+fn constant_time_eq_ascii_ignore_case(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = (a.len() ^ b.len()) as u64;
+    let max_len = a.len().max(b.len());
+    for i in 0..max_len {
+        let x = if i < a.len() {
+            a[i].to_ascii_lowercase()
+        } else {
+            0
+        };
+        let y = if i < b.len() {
+            b[i].to_ascii_lowercase()
+        } else {
+            0
+        };
+        diff |= u64::from(x ^ y);
     }
     diff == 0
 }
