@@ -127,8 +127,10 @@ pub(crate) fn tool_failed_output_json_with_evidence(
     evidence_json: &str,
 ) -> String {
     let error = error.into();
-    let mut value = serde_json::from_str::<serde_json::Value>(evidence_json)
-        .unwrap_or_else(|_| json!({ "raw_output_json": evidence_json }));
+    let mut value = match serde_json::from_str::<serde_json::Value>(evidence_json) {
+        Ok(serde_json::Value::Object(map)) => serde_json::Value::Object(map),
+        _ => json!({ "raw_output_json": evidence_json }),
+    };
     let object = value.as_object_mut().expect("tool failure evidence object");
     object.insert(
         "contract_kind".to_owned(),

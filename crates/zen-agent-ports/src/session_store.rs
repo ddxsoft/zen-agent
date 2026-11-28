@@ -121,4 +121,14 @@ pub trait SessionStorePort: Send + Sync {
         session_id: &SessionId,
         origin: Option<ExecutionOrigin>,
     ) -> Result<SessionAuthorityRestriction>;
+
+    /// Rolls back a freshly created, unprepared session (zero containers, zero tasks)
+    /// when initial container admission fails (e.g., 429 capacity rejection).
+    async fn rollback_unprepared_session(
+        &self,
+        _owner: &zen_agent_domain::UserId,
+        _session_id: &SessionId,
+    ) -> Result<()> {
+        Ok(())
+    }
 }

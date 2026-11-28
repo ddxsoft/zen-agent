@@ -189,13 +189,59 @@ impl ToolRuntime for ToolService {
                     )
                 })
                 .transpose()?;
+            // Re-verify Plan Mode and PreToolUse hooks before executing approved continuations so
+            // entering Plan Mode while an approval is pending cannot be bypassed.
+            let resolved_perm = self
+                .resolve_registered_tool(&input.session, &input.tool_name, Some(&input.turn_context))
+                .await?
+                .map(|tool| {
+                    if matches!(
+                        tool.risk_class,
+                        Some(zen_agent_domain::ToolRiskClass::ExecuteProcess)
+                    ) || tool.backend == zen_agent_domain::ToolBackend::McpStdio
+                    {
+                        zen_agent_domain::ToolPermissionLevel::Write
+                    } else {
+                        tool.permission_level
+                    }
+                })
+                .unwrap_or(zen_agent_domain::ToolPermissionLevel::Write);
+            let plan_mode_active = self
+                .deps
+                .plan_mode
+                .is_plan_mode(&input.session.session_id.0.to_string());
+            let mut effective_input_json = input.input_json;
+            match self
+                .deps
+                .tool_hooks
+                .run_pre_tool_use(crate::app::tool_hooks::PreToolUseHookInput {
+                    session_id: input.session.session_id.0.to_string(),
+                    task_id: input.task.task_id.0.to_string(),
+                    tool_name: input.tool_name.clone(),
+                    input_json: effective_input_json.clone(),
+                    permission_level: resolved_perm,
+                    plan_mode: plan_mode_active,
+                })
+                .await?
+            {
+                crate::app::tool_hooks::PreToolUseOutcome::Proceed { input_json, .. } => {
+                    effective_input_json = input_json;
+                }
+                crate::app::tool_hooks::PreToolUseOutcome::Blocked {
+                    reason_code,
+                    message,
+                    ..
+                } => {
+                    return Err(anyhow::anyhow!("{reason_code}: {message}"));
+                }
+            }
             self.execute_allowed_tool_request(
                 Some(input.turn_context),
                 input.session,
                 input.task,
                 ParsedToolPrompt {
                     requested_tool_name: input.tool_name,
-                    input_json: input.input_json,
+                    input_json: effective_input_json,
                     provider_tool_call_id: input.provider_tool_call_id,
                 },
                 policy_decision,

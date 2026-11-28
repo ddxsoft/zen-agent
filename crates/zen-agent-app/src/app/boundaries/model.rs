@@ -963,6 +963,21 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         self.turn_cancellations.abandon(context);
     }
 
+    async fn bind_history_ingress(
+        &self,
+        context: &crate::session::cancellation::TurnExecutionContext,
+        session: &SessionRecord,
+        ingress: &crate::session::api::TrustedIngressContext,
+    ) {
+        context
+            .bind_history_ingress_with_sessions(
+                session,
+                ingress,
+                self.repos.core.sessions.as_ref(),
+            )
+            .await;
+    }
+
     async fn fail_prompt_continuation(
         &self,
         prepared: PreparedPromptSubmit,

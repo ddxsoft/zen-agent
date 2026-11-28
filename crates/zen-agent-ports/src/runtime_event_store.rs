@@ -64,6 +64,21 @@ pub trait RuntimeEventStorePort: Send + Sync {
     ) -> Result<Vec<RuntimeEventRecord>> {
         anyhow::bail!("team.scope.unavailable")
     }
+    async fn list_session_transcript_events_before_for_owner(
+        &self,
+        owner: &zen_agent_domain::UserId,
+        session: &SessionId,
+        before_seq: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        let mut events = self
+            .list_session_transcript_events_for_owner(owner, session, limit)
+            .await?;
+        if let Some(seq) = before_seq {
+            events.retain(|e| e.sequence_no < seq);
+        }
+        Ok(events)
+    }
 
     async fn get_latest_submitted_skill_turn(
         &self,

@@ -4,7 +4,6 @@
 //! Interceptors can inspect, rewrite tool inputs/outputs, or block tool calls
 //! before side effects occur.
 
-use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
@@ -187,14 +186,14 @@ impl ToolHookChain {
 #[derive(Debug, Default)]
 pub struct PlanModeRegistry {
     default_enabled: AtomicBool,
-    sessions: RwLock<HashSet<String>>,
+    sessions: RwLock<std::collections::HashMap<String, bool>>,
 }
 
 impl PlanModeRegistry {
     pub fn new(default_enabled: bool) -> Self {
         Self {
             default_enabled: AtomicBool::new(default_enabled),
-            sessions: RwLock::new(HashSet::new()),
+            sessions: RwLock::new(std::collections::HashMap::new()),
         }
     }
 
@@ -204,21 +203,15 @@ impl PlanModeRegistry {
 
     pub fn set_session_plan_mode(&self, session_id: &str, enabled: bool) {
         let mut guard = self.sessions.write().unwrap_or_else(|e| e.into_inner());
-        if enabled {
-            guard.insert(session_id.to_owned());
-        } else {
-            guard.remove(session_id);
-        }
+        guard.insert(session_id.to_owned(), enabled);
     }
 
     pub fn is_plan_mode(&self, session_id: &str) -> bool {
-        if self.default_enabled.load(Ordering::Acquire) {
-            return true;
+        let guard = self.sessions.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(&explicit) = guard.get(session_id) {
+            return explicit;
         }
-        self.sessions
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(session_id)
+        self.default_enabled.load(Ordering::Acquire)
     }
 
     pub fn active_sessions(&self) -> Vec<String> {
@@ -227,7 +220,7 @@ impl PlanModeRegistry {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .cloned()
+            .filter_map(|(id, &enabled)| enabled.then_some(id.clone()))
             .collect::<Vec<_>>();
         list.sort();
         list
@@ -236,6 +229,12 @@ impl PlanModeRegistry {
 
 /// Returns `true` if a tool is read-only and permitted while Plan Mode is active.
 pub fn is_plan_mode_allowed_tool(tool_name: &str, permission_level: &ToolPermissionLevel) -> bool {
+    if tool_name == "knowledge.feedback"
+        || tool_name == "native.shell.run"
+        || tool_name.ends_with(".__connect")
+    {
+        return false;
+    }
     if *permission_level == ToolPermissionLevel::Read {
         return true;
     }
@@ -249,7 +248,6 @@ pub fn is_plan_mode_allowed_tool(tool_name: &str, permission_level: &ToolPermiss
             | "skill.preview"
             | "knowledge.search"
             | "knowledge.fetch"
-            | "knowledge.feedback"
             | "knowledge.usage_report"
             | "native.web.search"
             | "native.web.fetch"

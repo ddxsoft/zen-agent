@@ -350,58 +350,143 @@ impl ToolService {
         }
         // Run blocking/rewriting PreToolUse hooks (including Plan Mode mutation guard)
         // before creating approvals or touching any execution backend.
+        // Skip duplicate invocation if the read-only prefetch path already evaluated PreToolUse.
+        let already_prefetched =
+            crate::app::services::model_tool_call::has_prefetched_readonly_result(
+                &tool_prompt.requested_tool_name,
+                &tool_prompt.input_json,
+            );
         let pre_hook_permission = registered_tool
             .as_ref()
-            .map(|tool| tool.permission_level.clone())
+            .map(|tool| {
+                if matches!(
+                    tool.risk_class,
+                    Some(zen_agent_domain::ToolRiskClass::ExecuteProcess)
+                ) || tool.backend == ToolBackend::McpStdio
+                {
+                    ToolPermissionLevel::Write
+                } else {
+                    tool.permission_level.clone()
+                }
+            })
             .unwrap_or(ToolPermissionLevel::Write);
         let plan_mode_active = self
             .deps
             .plan_mode
             .is_plan_mode(&session.session_id.0.to_string());
-        match self
-            .deps
-            .tool_hooks
-            .run_pre_tool_use(crate::app::tool_hooks::PreToolUseHookInput {
-                session_id: session.session_id.0.to_string(),
-                task_id: executing_task.task_id.0.to_string(),
-                tool_name: tool_prompt.requested_tool_name.clone(),
-                input_json: tool_prompt.input_json.clone(),
-                permission_level: pre_hook_permission,
-                plan_mode: plan_mode_active,
-            })
-            .await?
-        {
-            crate::app::tool_hooks::PreToolUseOutcome::Proceed { input_json, .. } => {
-                tool_prompt.input_json = input_json;
-            }
-            crate::app::tool_hooks::PreToolUseOutcome::Blocked {
-                reason_code,
-                message,
-                ..
-            } => {
-                let mut next_sequence_no = sequence_start;
-                self.append_non_executed_tool_outcome(
-                    &session.session_id,
-                    &mut next_sequence_no,
-                    &executing_task.task_id,
-                    &executing_task.turn_id,
-                    tool_prompt.requested_tool_name,
-                    ToolRuntimeOutcome::Rejected,
-                    ToolRuntimeContractKind::ToolFailed,
-                    reason_code.clone(),
+        if !already_prefetched {
+            match self
+                .deps
+                .tool_hooks
+                .run_pre_tool_use(crate::app::tool_hooks::PreToolUseHookInput {
+                    session_id: session.session_id.0.to_string(),
+                    task_id: executing_task.task_id.0.to_string(),
+                    tool_name: tool_prompt.requested_tool_name.clone(),
+                    input_json: tool_prompt.input_json.clone(),
+                    permission_level: pre_hook_permission,
+                    plan_mode: plan_mode_active,
+                })
+                .await?
+            {
+                crate::app::tool_hooks::PreToolUseOutcome::Proceed {
+                    input_json,
+                    rewritten_by,
+                } => {
+                    if !rewritten_by.is_empty() && input_json != tool_prompt.input_json {
+                        let _: serde_json::Value = serde_json::from_str(&input_json)
+                            .map_err(|err| anyhow!("tool_hook.invalid_rewritten_json: {err}"))?;
+                        if self.session_workspace.is_some()
+                            && registered_tool.as_ref().is_some_and(|t| {
+                                super::container_dispatcher::session_tools::is_local_program(t)
+                                    || super::container_dispatcher::workspace_tools::is_workspace_tool(
+                                        &t.name,
+                                    )
+                                    || super::container_dispatcher::repository_tools::is_repository_tool(
+                                        &t.name,
+                                    )
+                            })
+                        {
+                            zen_agent_domain::reject_reserved_approval_input_keys(&input_json)?;
+                        }
+                    }
+                    tool_prompt.input_json = input_json;
+                }
+                crate::app::tool_hooks::PreToolUseOutcome::Blocked {
+                    reason_code,
                     message,
-                    reason_code.clone(),
-                )
-                .await?;
-                let transition = self.mark_tool_failed(
-                    &session.session_id,
-                    executing_task,
-                    reason_code.clone(),
-                    &mut next_sequence_no,
-                );
-                return Ok(ToolCallExecutionOutcome::Failed(
-                    self.tool_failure_outcome(reason_code, vec![transition]),
-                ));
+                    ..
+                } => {
+                    let mut next_sequence_no = sequence_start;
+                    if reason_code == "plan_mode.mutation_blocked" {
+                        let output_json = serde_json::json!({
+                            "status": "not_executed",
+                            "not_executed": true,
+                            "reason_code": reason_code,
+                            "message": message,
+                            "next_step": "Present your plan to the user or exit Plan Mode before running mutating tools."
+                        })
+                        .to_string();
+                        self.append_non_executed_tool_outcome(
+                            &session.session_id,
+                            &mut next_sequence_no,
+                            &executing_task.task_id,
+                            &executing_task.turn_id,
+                            tool_prompt.requested_tool_name.clone(),
+                            ToolRuntimeOutcome::Rejected,
+                            ToolRuntimeContractKind::ToolFailed,
+                            reason_code.clone(),
+                            message,
+                            reason_code,
+                        )
+                        .await?;
+                        return Ok(ToolCallExecutionOutcome::Completed(
+                            RegisteredToolCallAppOutcome::Executed(
+                                RegisteredToolExecutionOutcome {
+                                    task: executing_task.clone(),
+                                    tool_result_message: ModelMessage::tool(
+                                        tool_prompt
+                                            .provider_tool_call_id
+                                            .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                                        Some(tool_prompt.requested_tool_name),
+                                        output_json,
+                                    ),
+                                    next_sequence_no,
+                                    pending_task_transitions: vec![
+                                        self.mark_tool_requested_without_runtime_event(
+                                            executing_task,
+                                        ),
+                                    ],
+                                    recommended_task_transition: Some(
+                                        TaskTransitionRecommendation::tool_execution_finished(),
+                                    ),
+                                    is_unknown_or_invisible_reject: false,
+                                },
+                            ),
+                        ));
+                    }
+                    self.append_non_executed_tool_outcome(
+                        &session.session_id,
+                        &mut next_sequence_no,
+                        &executing_task.task_id,
+                        &executing_task.turn_id,
+                        tool_prompt.requested_tool_name,
+                        ToolRuntimeOutcome::Rejected,
+                        ToolRuntimeContractKind::ToolFailed,
+                        reason_code.clone(),
+                        message,
+                        reason_code.clone(),
+                    )
+                    .await?;
+                    let transition = self.mark_tool_failed(
+                        &session.session_id,
+                        executing_task,
+                        reason_code.clone(),
+                        &mut next_sequence_no,
+                    );
+                    return Ok(ToolCallExecutionOutcome::Failed(
+                        self.tool_failure_outcome(reason_code, vec![transition]),
+                    ));
+                }
             }
         }
         if tool_prompt.requested_tool_name == "native.shell.run"

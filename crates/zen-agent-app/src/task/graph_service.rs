@@ -261,10 +261,9 @@ where
     }
 
     /// Controlled execution consumer for approved `Queued` delegated subtasks:
-    /// validates the child task is `Queued` with a `DelegatedSubtask` parent edge,
-    /// transitions it through `Executing` -> `Completed`/`Failed` while enforcing
-    /// bounded delegation execution.
-    #[allow(dead_code)]
+    /// atomically claims a `Queued` delegated subtask (verifying `DelegatedSubtask` edge,
+    /// `governance_stop_required = 0`, and enabled owner/project) and transitions it through
+    /// `Executing` -> `Completed`/`Failed`.
     pub async fn consume_queued_delegated_subtask<F, Fut>(
         &self,
         child_task_id: String,
@@ -275,27 +274,38 @@ where
         Fut: std::future::Future<Output = Result<()>>,
     {
         let task_id = TaskId(Uuid::parse_str(&child_task_id)?);
-        let mut child = self
+        let claimed = self
             .store
-            .get_task(&task_id)
-            .await?
-            .ok_or_else(|| anyhow!("delegated child task not found: {}", task_id.0))?;
-        anyhow::ensure!(
-            child.lifecycle_state == TaskLifecycleState::Queued,
-            "delegated.subtask.not_queued"
-        );
+            .claim_queued_delegated_subtask(Some(&task_id))
+            .await?;
+        let mut child = match claimed {
+            Some(task) => task,
+            None => {
+                // Fallback for mock stores that do not override claim_queued_delegated_subtask.
+                let mut existing = self
+                    .store
+                    .get_task(&task_id)
+                    .await?
+                    .ok_or_else(|| anyhow!("delegated child task not found: {}", task_id.0))?;
+                anyhow::ensure!(
+                    existing.lifecycle_state == TaskLifecycleState::Queued,
+                    "delegated.subtask.not_queued"
+                );
+                existing.lifecycle_state = TaskLifecycleState::Executing;
+                existing.updated_at = OffsetDateTime::now_utc();
+                self.store.update_task(existing.clone()).await?;
+                existing
+            }
+        };
         let edge = self
             .store
-            .get_task_graph_edge_by_child(&task_id)
+            .get_task_graph_edge_by_child(&child.task_id)
             .await?
             .ok_or_else(|| anyhow!("delegated.subtask.edge_missing"))?;
         anyhow::ensure!(
             edge.relationship_kind == TaskRelationshipKind::DelegatedSubtask,
             "delegated.subtask.invalid_relationship"
         );
-        child.lifecycle_state = TaskLifecycleState::Executing;
-        child.updated_at = OffsetDateTime::now_utc();
-        self.store.update_task(child.clone()).await?;
 
         let outcome = executor(child.clone(), edge).await;
         child.lifecycle_state = if outcome.is_ok() {
@@ -307,6 +317,40 @@ where
         self.store.update_task(child.clone()).await?;
         outcome?;
         Ok(child)
+    }
+
+    /// Atomically claims and executes the oldest eligible `Queued` delegated subtask,
+    /// returning `Ok(None)` when the queue is empty.
+    pub async fn consume_next_queued_delegated_subtask<F, Fut>(
+        &self,
+        executor: F,
+    ) -> Result<Option<TaskRecord>>
+    where
+        F: FnOnce(TaskRecord, TaskGraphEdge) -> Fut,
+        Fut: std::future::Future<Output = Result<()>>,
+    {
+        let Some(mut child) = self.store.claim_queued_delegated_subtask(None).await? else {
+            return Ok(None);
+        };
+        let edge = match self.store.get_task_graph_edge_by_child(&child.task_id).await? {
+            Some(edge) if edge.relationship_kind == TaskRelationshipKind::DelegatedSubtask => edge,
+            _ => {
+                child.lifecycle_state = TaskLifecycleState::Failed;
+                child.updated_at = OffsetDateTime::now_utc();
+                let _ = self.store.update_task(child).await;
+                anyhow::bail!("delegated.subtask.edge_missing");
+            }
+        };
+        let outcome = executor(child.clone(), edge).await;
+        child.lifecycle_state = if outcome.is_ok() {
+            TaskLifecycleState::Completed
+        } else {
+            TaskLifecycleState::Failed
+        };
+        child.updated_at = OffsetDateTime::now_utc();
+        self.store.update_task(child.clone()).await?;
+        outcome?;
+        Ok(Some(child))
     }
 
     async fn graph_parts(

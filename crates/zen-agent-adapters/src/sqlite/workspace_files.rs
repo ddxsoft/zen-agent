@@ -184,7 +184,7 @@ impl WorkspaceFileStorePort for SqliteRuntimeStateStore {
             "workspace.version_invalid"
         );
         let row = sqlx::query("SELECT d.document_id,d.document_path,v.* FROM project_documents d JOIN project_document_versions v ON v.document_id=d.document_id JOIN team_projects p ON p.project_id=d.project_id JOIN team_project_members m ON m.project_id=p.project_id JOIN team_users u ON u.user_id=m.user_id WHERE d.project_id=? AND d.document_id=? AND v.version=? AND m.user_id=? AND u.enabled=1 AND p.enabled=1")
-            .bind(project.0.to_string()).bind(document).bind(version as i64).bind(reader.0.to_string()).fetch_optional(&self.pool).await?;
+            .bind(project.0.to_string()).bind(document).bind(version as i64).bind(reader.0.to_string()).fetch_optional(&self.read_pool).await?;
         row.map(|r| {
             Ok(zen_agent_domain::ProjectDocumentVersion {
                 document_id: r.try_get("document_id")?,
@@ -203,7 +203,7 @@ impl WorkspaceFileStorePort for SqliteRuntimeStateStore {
         owner: &UserId,
         artifact_id: &str,
     ) -> Result<Option<WorkspaceArtifact>> {
-        let row=sqlx::query("SELECT * FROM workspace_artifacts WHERE artifact_id=? AND owner_id=? AND deleted_at IS NULL").bind(artifact_id).bind(owner.0.to_string()).fetch_optional(&self.pool).await?;
+        let row=sqlx::query("SELECT * FROM workspace_artifacts WHERE artifact_id=? AND owner_id=? AND deleted_at IS NULL").bind(artifact_id).bind(owner.0.to_string()).fetch_optional(&self.read_pool).await?;
         row.as_ref().map(artifact).transpose()
     }
     async fn list_session_artifacts_for_owner(
@@ -214,7 +214,7 @@ impl WorkspaceFileStorePort for SqliteRuntimeStateStore {
         let rows = sqlx::query("SELECT a.* FROM workspace_artifacts a JOIN sessions s ON s.session_id=a.session_id AND s.owner_id=a.owner_id JOIN team_workspaces w ON w.workspace_id=a.workspace_id AND w.owner_id=a.owner_id JOIN team_users u ON u.user_id=a.owner_id WHERE a.owner_id=?1 AND a.session_id=?2 AND a.deleted_at IS NULL AND w.archived=0 AND s.governance_stop_required=0 AND u.enabled=1 AND (w.project_id IS NULL OR EXISTS(SELECT 1 FROM team_project_members m JOIN team_projects p ON p.project_id=m.project_id WHERE m.project_id=w.project_id AND m.user_id=a.owner_id AND p.enabled=1)) ORDER BY a.rowid DESC LIMIT 100")
             .bind(owner.0.to_string())
             .bind(session.0.to_string())
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await?;
         rows.iter().map(artifact).collect()
     }
@@ -238,7 +238,7 @@ impl WorkspaceFileStorePort for SqliteRuntimeStateStore {
         legacy: &LegacyWorkspaceFile,
     ) -> Result<Option<WorkspaceArtifact>> {
         let row = sqlx::query("SELECT * FROM workspace_artifacts WHERE owner_id=? AND legacy_source=? AND legacy_id=? AND legacy_kind=? AND legacy_page=? AND deleted_at IS NULL")
-            .bind(owner.0.to_string()).bind(&legacy.source_id).bind(&legacy.export_id).bind(legacy.kind.as_str()).bind(i64::from(legacy.page)).fetch_optional(&self.pool).await?;
+            .bind(owner.0.to_string()).bind(&legacy.source_id).bind(&legacy.export_id).bind(legacy.kind.as_str()).bind(i64::from(legacy.page)).fetch_optional(&self.read_pool).await?;
         row.as_ref().map(artifact).transpose()
     }
 
@@ -383,7 +383,7 @@ impl WorkspaceFileStorePort for SqliteRuntimeStateStore {
         workspace: &WorkspaceId,
     ) -> Result<Vec<WorkspaceFileVersion>> {
         let rows = sqlx::query("SELECT f.file_id,f.logical_path,v.* FROM workspace_files f JOIN workspace_file_versions v ON v.file_id=f.file_id AND v.version=f.current_version WHERE f.owner_id=? AND f.workspace_id=? AND f.deleted_at IS NULL ORDER BY f.logical_path")
-            .bind(owner.0.to_string()).bind(&workspace.0).fetch_all(&self.pool).await?;
+            .bind(owner.0.to_string()).bind(&workspace.0).fetch_all(&self.read_pool).await?;
         rows.iter().map(decode).collect()
     }
 
@@ -399,7 +399,7 @@ impl WorkspaceFileStorePort for SqliteRuntimeStateStore {
             "workspace.version_invalid"
         );
         let row = sqlx::query("SELECT f.file_id,f.logical_path,v.* FROM workspace_files f JOIN workspace_file_versions v ON v.file_id=f.file_id WHERE f.owner_id=? AND f.workspace_id=? AND f.file_id=? AND v.version=?")
-            .bind(owner.0.to_string()).bind(&workspace.0).bind(file).bind(version as i64).fetch_optional(&self.pool).await?;
+            .bind(owner.0.to_string()).bind(&workspace.0).bind(file).bind(version as i64).fetch_optional(&self.read_pool).await?;
         row.as_ref().map(decode).transpose()
     }
 }

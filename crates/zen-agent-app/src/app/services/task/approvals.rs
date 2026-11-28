@@ -432,7 +432,13 @@ impl TaskService {
             if let Some(owner) = &execution_actor {
                 execution_ingress = execution_ingress.with_actor(owner.clone())?;
             }
-            context.bind_history_ingress(&session, &execution_ingress).await;
+            context
+                .bind_history_ingress_with_sessions(
+                    &session,
+                    &execution_ingress,
+                    self.deps.sessions.as_ref(),
+                )
+                .await;
         }
         if is_document {
             anyhow::ensure!(

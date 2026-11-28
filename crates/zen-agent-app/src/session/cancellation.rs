@@ -150,6 +150,25 @@ impl TurnExecutionContext {
         session: &zen_agent_domain::SessionRecord,
         ingress: &crate::session::api::TrustedIngressContext,
     ) {
+        self.bind_history_ingress_inner(session, ingress, None).await;
+    }
+
+    pub(crate) async fn bind_history_ingress_with_sessions(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        ingress: &crate::session::api::TrustedIngressContext,
+        sessions: &dyn zen_agent_ports::SessionStorePort,
+    ) {
+        self.bind_history_ingress_inner(session, ingress, Some(sessions))
+            .await;
+    }
+
+    async fn bind_history_ingress_inner(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        ingress: &crate::session::api::TrustedIngressContext,
+        sessions: Option<&dyn zen_agent_ports::SessionStorePort>,
+    ) {
         if self.session_id() != session.session_id.0.to_string() {
             return;
         }
@@ -161,9 +180,17 @@ impl TurnExecutionContext {
         }
         // An unavailable filesystem root hides history; it must not take down
         // the prompt path when history is disabled or unconfigured.
-        if let Ok(grant) =
+        let grant = if session.owner_id == zen_agent_domain::UserId::local_single_user() {
             crate::history::access::HistoryTurnGrant::bind(session, ingress, self).await
-        {
+        } else if let (Some(actor), Some(sessions)) = (ingress.actor(), sessions) {
+            crate::history::access::HistoryTurnGrant::bind_team(
+                session, actor, sessions, ingress, self,
+            )
+            .await
+        } else {
+            return;
+        };
+        if let Ok(grant) = grant {
             let _ = self.entry.history_grant.set(grant);
         }
     }

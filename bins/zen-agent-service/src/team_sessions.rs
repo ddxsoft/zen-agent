@@ -31,6 +31,7 @@ pub(crate) fn router() -> Router<TeamIngress> {
         .route("/api/v1/sessions/:id", get(session_detail))
         .route("/api/v1/sessions/:id/events", get(session_events_sse))
         .route("/api/v1/sessions/:id/cancel", post(cancel_session_turn))
+        .route("/api/v1/sessions/:id/plan-mode", post(set_session_plan_mode))
         .route(
             "/api/v1/sessions/:id/prompts",
             post(submit_prompt).layer(DefaultBodyLimit::max(64 * 1024)),
@@ -131,6 +132,9 @@ struct PendingApprovalView {
 #[derive(Serialize)]
 struct SessionDetailView {
     session: SessionMetaView,
+    plan_mode: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_before_seq: Option<i64>,
     messages: Vec<SessionMessageView>,
     tasks: Vec<SessionTaskView>,
     pending_approvals: Vec<PendingApprovalView>,
@@ -268,9 +272,13 @@ fn error_response(error: anyhow::Error) -> Response {
         | "approval request already resolved"
         | "approval.correlation.mismatch" => StatusCode::CONFLICT,
         "workspace.file_too_large" | "workspace.quota_exceeded" => StatusCode::PAYLOAD_TOO_LARGE,
+        "session.container_capacity" | "team.tokens.quota_exceeded" => {
+            StatusCode::TOO_MANY_REQUESTS
+        }
         "session.invalid_status"
         | "session.invalid_cursor"
         | "session.invalid_prompt"
+        | "session.unknown_model_profile"
         | "prompt.turn_id.invalid"
         | "workspace.invalid_logical_path"
         | "workspace.version_invalid"
@@ -423,11 +431,20 @@ async fn session_detail(
 
         let event_limit = usize::from(query.message_limit.unwrap_or(200).clamp(1, 500));
         let events = store
-            .list_session_transcript_events_for_owner(&actor.user_id(), &session_id, event_limit)
+            .list_session_transcript_events_before_for_owner(
+                &actor.user_id(),
+                &session_id,
+                query.before_seq,
+                event_limit,
+            )
             .await?;
+        let next_before_seq = if events.len() >= event_limit {
+            events.first().map(|e| e.sequence_no)
+        } else {
+            None
+        };
         let mut messages = project_transcript(&events)?
             .into_iter()
-            .filter(|item| query.before_seq.is_none_or(|seq| item.sequence_no < seq))
             .map(|item| {
                 Ok(SessionMessageView {
                     sequence_no: item.sequence_no,
@@ -470,8 +487,15 @@ async fn session_detail(
             .list_session_artifacts_for_owner(&actor.user_id(), &session_id)
             .await?;
 
+        let plan_mode = ingress
+            .governance_app
+            .as_ref()
+            .is_some_and(|app| app.is_session_plan_mode(&session_id));
+
         Ok::<_, anyhow::Error>(SessionDetailView {
             session: session_meta(&record)?,
+            plan_mode,
+            next_before_seq,
             messages,
             tasks,
             pending_approvals,
@@ -555,12 +579,15 @@ struct SessionEventsQuery {
 async fn session_events_sse(
     State(ingress): State<TeamIngress>,
     Extension(actor): Extension<ActorContext>,
+    Extension(token): Extension<crate::team_auth::TeamTokenHash>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<uuid::Uuid>,
     Query(query): Query<SessionEventsQuery>,
 ) -> Response {
     let setup = async {
         let store = store(&ingress)?.clone();
         let resources = TeamResourceService::new(std::sync::Arc::new(store.clone()));
+        token.require_current(&store, &actor).await?;
         resources.check_actor(&actor).await?;
         let session_id = SessionId(id);
         resources
@@ -577,13 +604,19 @@ async fn session_events_sse(
 
     let mut event_rx = store.subscribe_runtime_events();
     let mut revocation_rx = store.subscribe_revocations();
+    let shutdown_token = ingress.shutdown_token.clone();
     let owner_id = actor.user_id();
-    let after_seq = query.after_seq.unwrap_or(0);
+    let last_event_id = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<i64>().ok());
+    let after_seq = last_event_id.or(query.after_seq).unwrap_or(0);
     let (tx, rx) = tokio::sync::mpsc::channel::<
         std::result::Result<axum::response::sse::Event, std::convert::Infallible>,
     >(64);
 
     tokio::spawn(async move {
+        let resources = TeamResourceService::new(std::sync::Arc::new(store.clone()));
         let mut last_seq = after_seq;
         let flush_new =
             |last_seq: &mut i64,
@@ -628,17 +661,31 @@ async fn session_events_sse(
 
         let mut fallback_tick = tokio::time::interval(std::time::Duration::from_secs(2));
         fallback_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut last_auth_recheck = tokio::time::Instant::now();
+        let auth_recheck_ttl = std::time::Duration::from_secs(5);
         loop {
             tokio::select! {
                 _ = tx.closed() => break,
+                _ = shutdown_token.cancelled() => break,
                 rev = revocation_rx.recv() => {
                     match rev {
+                        Ok(zen_agent_adapters::RevocationNotice::Token { token_hash }) if token_hash == token.0 => break,
                         Ok(zen_agent_adapters::RevocationNotice::User { user_id }) if user_id == owner_id => break,
-                        Ok(zen_agent_adapters::RevocationNotice::Governance) => {
-                            if store.get_user(&owner_id).await.ok().flatten().is_none_or(|u| !u.enabled) {
+                        Ok(zen_agent_adapters::RevocationNotice::Governance)
+                        | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            let still_valid = token.require_current(&store, &actor).await.is_ok()
+                                && resources
+                                    .get_session(&actor, &session_id)
+                                    .await
+                                    .ok()
+                                    .flatten()
+                                    .is_some();
+                            if !still_valid {
                                 break;
                             }
+                            last_auth_recheck = tokio::time::Instant::now();
                         }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                         _ => {}
                     }
                 }
@@ -662,6 +709,19 @@ async fn session_events_sse(
                     }
                 }
                 _ = fallback_tick.tick() => {
+                    if last_auth_recheck.elapsed() >= auth_recheck_ttl {
+                        let still_valid = token.require_current(&store, &actor).await.is_ok()
+                            && resources
+                                .get_session(&actor, &session_id)
+                                .await
+                                .ok()
+                                .flatten()
+                                .is_some();
+                        if !still_valid {
+                            break;
+                        }
+                        last_auth_recheck = tokio::time::Instant::now();
+                    }
                     if let Ok(events) = store.list_session_transcript_events_for_owner(&owner_id, &session_id, 200).await {
                         for sse_event in flush_new(&mut last_seq, &tx, events) {
                             if tx.send(Ok(sse_event)).await.is_err() {
@@ -681,6 +741,44 @@ async fn session_events_sse(
                 .text("ping"),
         )
         .into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetPlanModeBody {
+    enabled: bool,
+}
+
+async fn set_session_plan_mode(
+    State(ingress): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path(id): Path<uuid::Uuid>,
+    Json(body): Json<SetPlanModeBody>,
+) -> Response {
+    let result = async {
+        let store = store(&ingress)?;
+        let resources = TeamResourceService::new(std::sync::Arc::new(store.clone()));
+        resources.check_actor(&actor).await?;
+        let session_id = SessionId(id);
+        resources
+            .get_session(&actor, &session_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("session.not_found"))?;
+        let app = ingress
+            .governance_app
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("session.unavailable"))?;
+        app.set_session_plan_mode(&session_id, body.enabled);
+        Ok::<_, anyhow::Error>(serde_json::json!({
+            "session_id": id.to_string(),
+            "plan_mode": app.is_session_plan_mode(&session_id),
+        }))
+    }
+    .await;
+    match result {
+        Ok(value) => Json(value).into_response(),
+        Err(err) => error_response(err),
+    }
 }
 
 async fn cancel_session_turn(
@@ -818,13 +916,21 @@ async fn submit_prompt(
         let skill_names = body.skill_names;
         let prompt_text = body.prompt_text;
         let session_str = session_id.0.to_string();
+        let requested_profile_id = body
+            .model_profile_id
+            .map(|p| p.trim().to_owned())
+            .filter(|p| !p.is_empty());
+        if let Some(ref pid) = requested_profile_id {
+            let known = ingress
+                .provider_state
+                .as_ref()
+                .is_some_and(|ps| ps.has_scoped_model(&format!("profile:{pid}")));
+            anyhow::ensure!(known, "session.unknown_model_profile");
+        }
         let route_scope = zen_agent_ports::ModelRouteScope {
             session_id: Some(session_str.clone()),
             project_id: session_record.project_id.map(|p| p.0.to_string()),
-            profile_id: body
-                .model_profile_id
-                .map(|p| p.trim().to_owned())
-                .filter(|p| !p.is_empty()),
+            profile_id: requested_profile_id,
         };
 
         let active_map = ingress.active_prompt_tasks.clone();

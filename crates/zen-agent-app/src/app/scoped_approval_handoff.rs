@@ -1392,9 +1392,18 @@ fn validate_server_facts(input: &ScopedApprovalHandoffInput) -> Result<Execution
         ),
         "approval.request.not_required"
     );
-    if origin != ExecutionOrigin::LocalInteractive {
+    if !matches!(
+        origin,
+        ExecutionOrigin::LocalInteractive | ExecutionOrigin::Acp
+    ) {
         ensure!(
             input.plan.backend() == BackendKind::Docker,
+            "approval.ingress.verified_docker_required"
+        );
+    } else if origin == ExecutionOrigin::Acp && input.plan.backend() != BackendKind::Docker {
+        ensure!(
+            input.plan.process().operation == zen_agent_domain::ProcessOperationKind::OpaqueShell
+                && input.plan.approval_mode() == ApprovalMode::ApproveOnce,
             "approval.ingress.verified_docker_required"
         );
     }

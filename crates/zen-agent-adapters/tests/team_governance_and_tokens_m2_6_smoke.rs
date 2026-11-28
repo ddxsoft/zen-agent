@@ -301,3 +301,102 @@ async fn disabling_project_triggers_immediate_governance_stop_for_project_sessio
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn claim_queued_delegated_subtask_is_atomic_and_respects_governance_stop() -> Result<()> {
+    use std::path::PathBuf;
+    use zen_agent_domain::{
+        DelegatedTaskScope, SessionId, SessionLifecycleState, SessionRecord, TaskGraphEdge,
+        TaskGraphEdgeId, TaskGraphPropagationPolicy, TaskId, TaskLifecycleState, TaskRecord,
+        TaskRelationshipKind,
+    };
+    use zen_agent_ports::{SessionStorePort, TaskGraphStorePort, TaskStorePort};
+
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_url("claim-subtask")).await?;
+    let now = OffsetDateTime::now_utc();
+    let user_id = UserId(Uuid::new_v4());
+    store
+        .create_user(&TeamUser {
+            user_id,
+            display_name: "worker-owner".into(),
+            org_role: OrgRole::Member,
+            enabled: true,
+        })
+        .await?;
+    let session_id = SessionId(Uuid::new_v4());
+    store
+        .create_session(SessionRecord {
+            session_id: session_id.clone(),
+            owner_id: user_id,
+            project_id: None,
+            workspace_id: "ws-subtask".into(),
+            authorization_root: PathBuf::from("/workspace"),
+            working_directory: PathBuf::from("/workspace"),
+            lifecycle_state: SessionLifecycleState::Idle,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+
+    let parent_id = TaskId(Uuid::new_v4());
+    let child_id = TaskId(Uuid::new_v4());
+    for (tid, state, text) in [
+        (&parent_id, TaskLifecycleState::Executing, "parent task"),
+        (&child_id, TaskLifecycleState::Queued, "delegated subtask goal"),
+    ] {
+        store
+            .create_task(TaskRecord {
+                task_id: tid.clone(),
+                session_id: session_id.clone(),
+                turn_id: String::new(),
+                workspace_id: "ws-subtask".into(),
+                input_text: text.into(),
+                lifecycle_state: state,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+    }
+    let scope = DelegatedTaskScope {
+        workspace_id: "ws-subtask".into(),
+        session_id: session_id.clone(),
+        goal: "delegated subtask goal".into(),
+        input_summary: "run delegated check".into(),
+        allowed_toolsets: vec!["core".into()],
+        denied_toolsets: Vec::new(),
+        allowed_tools: vec!["native.fs.read".into()],
+        sandbox_capabilities: vec!["workspace_read".into()],
+        budget_cap_units: 2,
+        approval_posture: "parent_or_stricter".into(),
+        skill_attachment_policy: "inherit_parent".into(),
+        memory_context_policy: "parent_readonly".into(),
+        operator_reason: "test delegation".into(),
+        redaction_marker: "redacted".into(),
+    };
+    let edge = TaskGraphEdge::new(
+        TaskGraphEdgeId(Uuid::new_v4()),
+        parent_id,
+        child_id.clone(),
+        TaskRelationshipKind::DelegatedSubtask,
+        TaskGraphPropagationPolicy::NoAutoCancel,
+        scope,
+        now,
+    )?;
+    store.upsert_task_graph_edge(edge).await?;
+
+    // First atomic claim succeeds and transitions Queued -> Executing.
+    let claimed = store
+        .claim_queued_delegated_subtask(None)
+        .await?
+        .expect("eligible delegated subtask should be claimed");
+    assert_eq!(claimed.task_id, child_id);
+    assert_eq!(claimed.lifecycle_state, TaskLifecycleState::Executing);
+
+    // Second claim must return None (single-winner CAS).
+    assert!(store.claim_queued_delegated_subtask(None).await?.is_none());
+    Ok(())
+}

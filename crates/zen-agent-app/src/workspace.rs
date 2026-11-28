@@ -697,4 +697,36 @@ impl WorkspaceService {
             .await?;
         Ok(session)
     }
+
+    /// Creates and immediately prepares a Team workspace session, rolling back the freshly
+    /// created session record and empty session directory if admission fails (e.g., 429 capacity),
+    /// ensuring zero orphan `sessions` rows or directories on retry.
+    pub async fn create_and_prepare_session(
+        &self,
+        actor: &ActorContext,
+        workspace_id: Option<&WorkspaceId>,
+        relative_directory: Option<&Path>,
+        inputs: &[zen_agent_domain::SessionInput],
+    ) -> Result<SessionRecord> {
+        let session = self
+            .create_session(actor, workspace_id, relative_directory)
+            .await?;
+        if let Err(err) = self
+            .prepare_session(actor, &session.session_id, inputs)
+            .await
+        {
+            let _ = self
+                .store
+                .sessions
+                .rollback_unprepared_session(&actor.user_id(), &session.session_id)
+                .await;
+            if session.authorization_root.starts_with(&self.data_root)
+                && session.authorization_root != self.data_root
+            {
+                let _ = std::fs::remove_dir_all(&session.authorization_root);
+            }
+            return Err(err);
+        }
+        Ok(session)
+    }
 }

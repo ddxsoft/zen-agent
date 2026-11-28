@@ -118,6 +118,9 @@ pub struct ServiceProfileConfig {
     /// stops the next tool when consumed units plus the request exceed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_tool_budget: Option<u32>,
+    /// When true, new sessions default to read-only Plan Mode until explicitly exited.
+    #[serde(default)]
+    pub plan_mode_default: bool,
     /// Optional LLM compaction policy. Omit to keep default-disabled deterministic path.
     #[serde(default)]
     pub llm_compaction: Option<LlmCompactionProfileConfig>,
@@ -1585,6 +1588,7 @@ fn initialize_workspace_local_profile_inner(
             knowledge_feedback: None,
             max_model_tool_turns: None,
             session_tool_budget: None,
+            plan_mode_default: false,
             llm_compaction: None,
             llm_compaction_breaker: None,
             semantic_fold: None,

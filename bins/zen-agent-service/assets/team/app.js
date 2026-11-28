@@ -45,6 +45,8 @@
           'team.pairing.invalid_code': '配对码无效、已使用或已过期',
           'team.pairing.limit_reached': '该成员有效配对码数量已达上限',
           'session.invalid_prompt': '请输入有效的消息内容（最多 32KiB）',
+          'session.unknown_model_profile': '指定的模型 Profile 不存在或未启用',
+          'approval.request.conflict': '审批状态已变化，请刷新后重试',
           'approval.conflict': '审批状态已变化，请刷新后重试',
         };
         const byStatus = {400:'输入无效或状态已过期',403:'当前身份无权执行此操作',404:'资源不存在或当前不可访问',409:'版本或配额冲突，请刷新后重试',413:'文件超过大小或配额限制',429:'请求或并发已达上限，请稍后重试',503:'服务暂不可用，请联系管理员'};
@@ -264,10 +266,11 @@
     }
     p.append(button('刷新文件列表',refreshFiles),filesArea); root.append(history);
     const sessionsArea=el('div'), activeSession=el('div'), sessionsPanel=panel(root,'本 Workspace 会话','查看并进入已有会话，在线发送消息、审批工具执行与保存产物。');
-    let sessionCursor=null, nextSessionCursor=null;
+    let sessionCursor=null, nextSessionCursor=null, closeActiveSession=null;
     const moreSessions=button('下一页',() => refreshSessions(nextSessionCursor)); moreSessions.hidden=true;
     sessionsPanel.append(button('刷新会话',() => refreshSessions(null)),sessionsArea,moreSessions); root.append(sessionsPanel,activeSession);
     async function openSession(sid) {
+      if (closeActiveSession) { closeActiveSession(); closeActiveSession=null; }
       activeSession.replaceChildren();
       const sPanel=panel(activeSession,`会话 · ${sid.slice(0,8)}`,'支持 SSE 实时流式同步与断线轮询回退、停止生成、审批工具执行与产物保存。');
       const headerRow=el('div',undefined,'actions'), approvalsBox=el('div'), msgBox=el('div'), tasksBox=el('div'), artifactsBox=el('div');
@@ -322,7 +325,8 @@
         if (inCode && codeLines.length) wrap.append(el('pre', codeLines.join('\n')));
         return wrap;
       }
-      function closeSse() { if (sse) { try { sse.close(); } catch (_) {} sse = null; } }
+      function closeSse() { clearTimeout(timer); if (sse) { try { sse.close(); } catch (_) {} sse = null; } }
+      closeActiveSession = closeSse;
       function ensureSse() {
         if (sse || typeof EventSource !== 'function' || !sPanel.isConnected || activeGen !== epoch) return;
         try {
@@ -423,10 +427,11 @@
         if (retryPrompt?.text !== text) retryPrompt={text,turn_id:crypto.randomUUID()};
         posting=true; refreshDetail().catch(() => {});
         try {
-          const reply=await api(`/api/v1/sessions/${encodeURIComponent(sid)}/prompts`,'POST',{prompt_text:text,turn_id:retryPrompt.turn_id});
+          const useAsync = typeof EventSource === 'function';
+          const reply=await api(`/api/v1/sessions/${encodeURIComponent(sid)}/prompts`,'POST',{prompt_text:text,turn_id:retryPrompt.turn_id,...(useAsync ? {async_mode:true} : {})});
           retryPrompt=null;
           if (!sPanel.isConnected || activeGen!==epoch) return; values.prompt.value='';
-          notice(reply.approval_request_id ? '任务已暂停等待审批，请核对上方审批卡片' : '消息已处理完成');
+          notice(reply.accepted ? '消息已受理，正在实时同步输出…' : (reply.approval_request_id ? '任务已暂停等待审批，请核对上方审批卡片' : '消息已处理完成'));
         } catch(error) {
           pollActive=true;
           if (error.status===409 && retryPrompt) {

@@ -315,5 +315,30 @@ async fn startup_reconciliation_converges_residual_team_executing_tasks_without_
         store.get_task(&t_personal).await?.unwrap().lifecycle_state,
         TaskLifecycleState::Executing
     );
+
+    // rollback_unprepared_session removes an unprepared session cleanly so 429 paths leave zero orphans.
+    let orphan_sid = SessionId(Uuid::new_v4());
+    store
+        .create_session(make_session(
+            orphan_sid.clone(),
+            ws.0.clone(),
+            team_user.user_id,
+            now,
+        ))
+        .await?;
+    assert!(store
+        .get_session_for_owner(&team_user.user_id, &orphan_sid)
+        .await?
+        .is_some());
+    store
+        .rollback_unprepared_session(&team_user.user_id, &orphan_sid)
+        .await?;
+    assert!(
+        store
+            .get_session_for_owner(&team_user.user_id, &orphan_sid)
+            .await?
+            .is_none(),
+        "rollback_unprepared_session must remove the unprepared session row"
+    );
     Ok(())
 }

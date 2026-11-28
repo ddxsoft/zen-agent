@@ -207,8 +207,8 @@ impl PromptExecutionEngine {
             let task_id = zen_agent_domain::TaskId(Uuid::new_v4());
             let context =
                 executor.register_foreground_turn(&session.session_id, &turn_id, &task_id)?;
-            context
-                .bind_history_ingress(&session, &prepared_session.ingress)
+            executor
+                .bind_history_ingress(&context, &session, &prepared_session.ingress)
                 .await;
             Some((task_id, context))
         };
@@ -392,7 +392,9 @@ impl PromptExecutionEngine {
             )?)
         };
         if let Some(context) = turn_context.as_ref() {
-            context.bind_history_ingress(&session, &ingress).await;
+            executor
+                .bind_history_ingress(context, &session, &ingress)
+                .await;
         }
         let mut next_sequence_no = prompt_context.latest_sequence_no + 1;
         let evidence = match executor

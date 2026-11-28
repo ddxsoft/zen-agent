@@ -742,11 +742,57 @@ impl ControlPlaneGrpc {
             crate::team_auth::TeamIngress::from_config(config, provider_profiles.clone()).await?;
         seed_default_provider_profile(&provider_profiles, &initial_status).await?;
         seed_default_provider_trust_policy(&provider_profiles).await?;
+        let initial_model = build_chat_model(&config.chat_model)?;
         let provider_state = SwitchableChatModel::new(
-            build_chat_model(&config.chat_model)?,
-            initial_status,
+            initial_model.clone(),
+            initial_status.clone(),
             config.chat_model.reliability().clone(),
         );
+        let cred_env_map = provider_credential_env_keys(config);
+        let _ = provider_state.set_scoped_model(
+            "profile:default",
+            initial_model.clone(),
+            initial_status.clone(),
+        );
+        let _ = provider_state.set_scoped_model(
+            format!("profile:{}", initial_status.active_model),
+            initial_model,
+            initial_status.clone(),
+        );
+        for entry in &initial_status.models {
+            let mut entry_status = resolve_switched_provider_status(&initial_status, entry);
+            apply_service_reliability_timeouts(&mut entry_status, config.chat_model.reliability());
+            if let Ok(model) = build_chat_model_from_provider_status(&entry_status) {
+                let _ = provider_state.set_scoped_model(
+                    format!("profile:{}", entry.model),
+                    model,
+                    entry_status,
+                );
+            }
+        }
+        if let Ok(saved_profiles) = provider_profiles.list_provider_profiles().await {
+            for profile in saved_profiles {
+                let mut status = resolved_status_from_provider_profile(&profile);
+                if let Some(ref cred_ref) = profile.credential_ref {
+                    if let Some(env_key) = cred_env_map.get(cred_ref.as_str()) {
+                        status.api_key_env = Some(env_key.clone());
+                    }
+                }
+                apply_service_reliability_timeouts(&mut status, config.chat_model.reliability());
+                if let Ok(model) = build_chat_model_from_provider_status(&status) {
+                    let _ = provider_state.set_scoped_model(
+                        format!("profile:{}", profile.profile_id.0),
+                        model.clone(),
+                        status.clone(),
+                    );
+                    let _ = provider_state.set_scoped_model(
+                        format!("profile:{}", profile.profile_name.as_str()),
+                        model,
+                        status,
+                    );
+                }
+            }
+        }
         let mcp_report = load_mcp_server_configs_from_dir(
             &config.workspace_root.join(".zen-agent").join("mcp"),
         )?;
@@ -1027,6 +1073,7 @@ impl ControlPlaneGrpc {
         if let Some(max_tool_units) = config.session_tool_budget {
             app_builder = app_builder.with_session_tool_budget(max_tool_units);
         }
+        app_builder = app_builder.with_plan_mode_default(config.plan_mode_default);
         if let Some(feishu) = &config.feishu {
             app_builder = app_builder.with_team_feishu(feishu.clone());
         }
@@ -1063,7 +1110,9 @@ impl ControlPlaneGrpc {
         if let Some(sandbox) = &config.sandbox {
             provider_profiles.set_max_global_sessions(sandbox.max_global_sessions);
         }
-        let team_ingress = team_ingress.with_governance_app(app.clone());
+        let team_ingress = team_ingress
+            .with_governance_app(app.clone())
+            .with_provider_state(provider_state.clone());
         if team_ingress.team_enforced() {
             let reconciled = provider_profiles.reconcile_interrupted_team_tasks().await?;
             if reconciled > 0 {
@@ -1444,7 +1493,7 @@ where
         scheduler.snapshot_reader(),
         Arc::new(grpc.provider_profiles.clone()),
     );
-    let grpc = grpc.with_scheduler_operations(scheduler_operations);
+    let mut grpc = grpc.with_scheduler_operations(scheduler_operations);
     let scheduler_stop_for_shutdown = scheduler.stop_signal();
     let (delivery_stop_tx, mut delivery_stop_rx) = watch::channel(false);
     let delivery_ticker_task = if config.channel_delivery_ticker_enabled {
@@ -1506,9 +1555,89 @@ where
     let history_for_shutdown = grpc.history_evidence.clone();
     let feedback_for_shutdown = grpc.knowledge_feedback.clone();
     const TEAM_HTTP_SHUTDOWN_GRACE_SECS: u64 = 25;
+    let stopping = tokio_util::sync::CancellationToken::new();
+    grpc.team_ingress = grpc
+        .team_ingress
+        .clone()
+        .with_shutdown_token(stopping.clone());
     let team_ingress_for_shutdown = grpc.team_ingress.clone();
     let is_team_mode = grpc.team_ingress.team_enforced();
-    let stopping = tokio_util::sync::CancellationToken::new();
+    let delegated_subtask_task = {
+        let app = grpc.app.clone();
+        let store = grpc.provider_profiles.clone();
+        let stop = stopping.clone();
+        Some(tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = stop.cancelled() => break,
+                    _ = tokio::time::sleep(StdDuration::from_secs(2)) => {}
+                }
+                while !stop.is_cancelled() {
+                    let app_exec = app.clone();
+                    let store_exec = store.clone();
+                    match app
+                        .task()
+                        .consume_next_queued_delegated_subtask(move |child, _edge| async move {
+                            use zen_agent_ports::{SessionStorePort, TeamIdentityStorePort};
+                            let session = store_exec
+                                .get_session(&child.session_id)
+                                .await?
+                                .ok_or_else(|| {
+                                    anyhow::anyhow!("delegated.subtask.session_not_found")
+                                })?;
+                            let trusted = if session.owner_id
+                                == zen_agent_domain::UserId::local_single_user()
+                            {
+                                zen_agent_app::TrustedIngressContext::scheduler()
+                            } else {
+                                let user = store_exec
+                                    .get_user(&session.owner_id)
+                                    .await?
+                                    .ok_or_else(|| {
+                                        anyhow::anyhow!("delegated.subtask.owner_not_found")
+                                    })?;
+                                anyhow::ensure!(
+                                    user.enabled,
+                                    "delegated.subtask.owner_disabled"
+                                );
+                                let actor = zen_agent_domain::ActorContext::from_verified(
+                                    &user,
+                                    zen_agent_domain::ExecutionOrigin::RemoteHttp,
+                                );
+                                zen_agent_app::TrustedIngressContext::remote_http()
+                                    .with_actor(actor)?
+                            };
+                            app_exec
+                                .session()
+                                .submit_prompt_from_ingress(
+                                    zen_agent_app::SubmitPromptInput {
+                                        session_id: child.session_id.0.to_string(),
+                                        turn_id: Some(format!("delegated-{}", child.task_id.0)),
+                                        prompt_text: child.input_text,
+                                        skill_names: Vec::new(),
+                                    },
+                                    trusted,
+                                )
+                                .await?;
+                            Ok(())
+                        })
+                        .await
+                    {
+                        Ok(Some(_)) => continue,
+                        Ok(None) => break,
+                        Err(err) => {
+                            tracing::warn!(
+                                error = %err,
+                                reason_code = "delegated.subtask.execution_failed",
+                                "delegated subtask consumer error"
+                            );
+                            break;
+                        }
+                    }
+                }
+            }
+        }))
+    };
     let mut http_task: Option<tokio::task::JoinHandle<std::io::Result<()>>> = if grpc
         .team_ingress
         .team_enforced()
@@ -1593,6 +1722,46 @@ where
             ),
     );
     tokio::pin!(shutdown);
+    let http_grace = if is_team_mode {
+        StdDuration::from_secs(TEAM_HTTP_SHUTDOWN_GRACE_SECS)
+    } else {
+        StdDuration::from_secs(5)
+    };
+    let drain_http = |mut task: Option<tokio::task::JoinHandle<std::io::Result<()>>>,
+                      deadline: tokio::time::Instant| async move {
+        if let Some(mut handle) = task.take() {
+            if tokio::time::timeout_at(deadline, &mut handle)
+                .await
+                .is_err()
+            {
+                tracing::warn!(
+                    grace_secs = http_grace.as_secs(),
+                    "HTTP server did not drain within shutdown grace window; aborting"
+                );
+                handle.abort();
+                let _ = handle.await;
+            }
+        }
+    };
+    let cancel_active_team_turns = |ingress: &crate::team_auth::TeamIngress,
+                                    app: &ZenAgentApp| {
+        let active_tasks = ingress.active_prompt_tasks.clone();
+        let app = app.clone();
+        async move {
+            let active_sessions: Vec<uuid::Uuid> =
+                active_tasks.lock().await.keys().copied().collect();
+            for session_id in active_sessions {
+                let _ = app
+                    .session()
+                    .cancel_active_session_turn(
+                        session_id.to_string(),
+                        "service shutting down".to_owned(),
+                        format!("shutdown-cancel-{session_id}"),
+                    )
+                    .await;
+            }
+        }
+    };
     let (server_result, drain_result) = tokio::select! {
         result=&mut server => {
             if let Some(semantic)=&semantic_for_shutdown {semantic.stop();}
@@ -1600,7 +1769,13 @@ where
             if let Some(feedback)=&feedback_for_shutdown {feedback.stop();}
             team_ingress_for_shutdown.set_data_ready(false);
             composition.stop_ingress(); stopping.cancel();
-            (result, composition.drain_mobile().await)
+            cancel_active_team_turns(&team_ingress_for_shutdown, &app_for_shutdown_release).await;
+            let http_deadline = tokio::time::Instant::now() + http_grace;
+            let (drain, _) = tokio::join!(
+                composition.drain_mobile(),
+                drain_http(http_task.take(), http_deadline),
+            );
+            (result, drain)
         }
         _=&mut shutdown => {
             if let Some(semantic)=&semantic_for_shutdown {semantic.stop();}
@@ -1608,8 +1783,17 @@ where
             if let Some(feedback)=&feedback_for_shutdown {feedback.stop();}
             team_ingress_for_shutdown.set_data_ready(false);
             composition.stop_ingress(); stopping.cancel();
-            let deadline=composition.shutdown_deadline();
-            let (drain, result)=tokio::join!(composition.drain_mobile(),tokio::time::timeout_at(deadline,&mut server));
+            cancel_active_team_turns(&team_ingress_for_shutdown, &app_for_shutdown_release).await;
+            let deadline = if is_team_mode {
+                tokio::time::Instant::now() + http_grace
+            } else {
+                composition.shutdown_deadline()
+            };
+            let (drain, result, _) = tokio::join!(
+                composition.drain_mobile(),
+                tokio::time::timeout_at(deadline, &mut server),
+                drain_http(http_task.take(), deadline),
+            );
             (match result {Ok(r)=>r,Err(_)=>Ok(())},drain)
         }
     };
@@ -1632,21 +1816,6 @@ where
     let _ = approval_expiry_stop_for_shutdown.send(true);
     let _ = delivery_stop_for_shutdown.send(true);
     let _ = session_skill_cleanup_stop_for_shutdown.send(true);
-    if let Some(mut task) = http_task.take() {
-        let http_grace = if is_team_mode {
-            StdDuration::from_secs(TEAM_HTTP_SHUTDOWN_GRACE_SECS)
-        } else {
-            StdDuration::from_secs(5)
-        };
-        if tokio::time::timeout(http_grace, &mut task).await.is_err() {
-            tracing::warn!(
-                grace_secs = http_grace.as_secs(),
-                "HTTP server did not drain within shutdown grace window; aborting"
-            );
-            task.abort();
-            let _ = task.await;
-        }
-    }
 
     let _ = delivery_stop_tx.send(true);
     let _ = session_skill_cleanup_stop_tx.send(true);
@@ -1679,11 +1848,12 @@ where
         }
         Ok::<_, anyhow::Error>(())
     };
-    let (scheduler_result, _, delivery_drained, cleanup_result) = tokio::join!(
+    let (scheduler_result, _, delivery_drained, cleanup_result, _) = tokio::join!(
         scheduler.shutdown(),
         approval_expiry.shutdown(),
         join_worker(delivery_ticker_task),
-        cleanup_worker
+        cleanup_worker,
+        join_worker(delegated_subtask_task),
     );
     cleanup_result?;
     if config.channel_delivery_worker_lease_enabled && delivery_drained {

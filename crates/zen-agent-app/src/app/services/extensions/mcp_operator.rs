@@ -985,7 +985,9 @@ impl ExtensionService {
         }
 
         let status = mcp_client.connection_status(&request.server_id).await?;
-        if status.state != McpConnectionState::Ready.as_str() {
+        let allow_scoped_lazy_init = status.state == McpConnectionState::NotStarted.as_str()
+            && zen_agent_ports::current_mcp_session_scope().is_some();
+        if status.state != McpConnectionState::Ready.as_str() && !allow_scoped_lazy_init {
             return Err(anyhow!(
                 "MCP server {} is not ready: {}",
                 request.server_id,

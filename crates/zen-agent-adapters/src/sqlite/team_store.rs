@@ -115,7 +115,7 @@ impl TeamIdentityStorePort for SqliteRuntimeStateStore {
             "SELECT user_id,display_name,org_role,enabled FROM team_users WHERE user_id=?",
         )
         .bind(user_id.0.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
         row.as_ref().map(map_user_row).transpose()
     }
@@ -124,7 +124,7 @@ impl TeamIdentityStorePort for SqliteRuntimeStateStore {
         let rows = sqlx::query(
             "SELECT user_id,display_name,org_role,enabled FROM team_users ORDER BY display_name,user_id",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await?;
         rows.iter().map(map_user_row).collect()
     }
@@ -141,7 +141,7 @@ impl TeamIdentityStorePort for SqliteRuntimeStateStore {
              ORDER BY u.user_id",
         )
         .bind(project_id.0.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await?;
         rows.iter().map(map_user_row).collect()
     }
@@ -156,7 +156,7 @@ impl TeamIdentityStorePort for SqliteRuntimeStateStore {
              WHERE i.user_id=? AND u.enabled=1 ORDER BY i.provider,i.external_user_id",
         )
         .bind(user_id.0.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await?;
         rows.into_iter()
             .map(|row| {
@@ -180,7 +180,7 @@ impl TeamIdentityStorePort for SqliteRuntimeStateStore {
         )
         .bind(provider)
         .bind(external_user_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
         row.as_ref().map(map_user_row).transpose()
     }
@@ -235,7 +235,7 @@ impl TeamIdentityStorePort for SqliteRuntimeStateStore {
         let row =
             sqlx::query("SELECT project_id,name,enabled FROM team_projects WHERE project_id=?")
                 .bind(project_id.0.to_string())
-                .fetch_optional(&self.pool)
+                .fetch_optional(&self.read_pool)
                 .await?;
         row.as_ref().map(map_project_row).transpose()
     }
@@ -270,7 +270,7 @@ impl TeamIdentityStorePort for SqliteRuntimeStateStore {
         )
         .bind(project_id.0.to_string())
         .bind(user_id.0.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
         value
             .as_deref()
@@ -354,7 +354,7 @@ impl WorkspaceStorePort for SqliteRuntimeStateStore {
         )
         .bind(&workspace_id.0)
         .bind(owner_id.0.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
         row.as_ref().map(map_workspace_row).transpose()
     }
@@ -365,7 +365,7 @@ impl WorkspaceStorePort for SqliteRuntimeStateStore {
              FROM team_workspaces WHERE owner_id=? AND is_default=1",
         )
         .bind(owner_id.0.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
         row.as_ref().map(map_workspace_row).transpose()
     }
@@ -376,7 +376,7 @@ impl WorkspaceStorePort for SqliteRuntimeStateStore {
              FROM team_workspaces WHERE owner_id=? ORDER BY created_at,workspace_id",
         )
         .bind(owner_id.0.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await?;
         rows.iter().map(map_workspace_row).collect()
     }

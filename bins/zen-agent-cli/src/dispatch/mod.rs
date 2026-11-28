@@ -231,7 +231,10 @@ pub async fn run_cli_typed_with_control(
         }
     };
     if target == crate::launch::LaunchTarget::Tui {
-        let explicit_endpoint = endpoint.is_some();
+        let explicit_endpoint = endpoint.is_some()
+            || std::env::var("ZEN_AGENT_ENDPOINT")
+                .ok()
+                .is_some_and(|v| !v.trim().is_empty());
         if let Ok(resolved_ep) =
             crate::config::service_endpoint_with_profile(endpoint.clone(), profile_dir.clone())
         {
@@ -370,7 +373,10 @@ pub async fn run_cli_typed_with_control(
         let result = dispatch_daemon_typed(&resolved_ep, profile_dir.as_deref(), daemon_cmd).await;
         return RootExecution::command(result, output, color);
     }
-    let explicit_endpoint = endpoint.is_some();
+    let explicit_endpoint = endpoint.is_some()
+        || std::env::var("ZEN_AGENT_ENDPOINT")
+            .ok()
+            .is_some_and(|v| !v.trim().is_empty());
     let endpoint = match crate::config::service_endpoint_with_profile(endpoint, profile_dir.clone())
     {
         Ok(endpoint) => endpoint,

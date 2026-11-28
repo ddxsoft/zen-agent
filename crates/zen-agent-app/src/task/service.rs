@@ -722,4 +722,31 @@ where
         self.approve_delegated_task_plan_for_test(plan_id, review_reason)
             .await
     }
+
+    pub async fn consume_queued_delegated_subtask<F, Fut>(
+        &self,
+        child_task_id: String,
+        executor: F,
+    ) -> Result<zen_agent_domain::TaskRecord>
+    where
+        F: FnOnce(zen_agent_domain::TaskRecord, zen_agent_domain::TaskGraphEdge) -> Fut,
+        Fut: std::future::Future<Output = Result<()>>,
+    {
+        TaskGraphService::new(self.task_store)
+            .consume_queued_delegated_subtask(child_task_id, executor)
+            .await
+    }
+
+    pub async fn consume_next_queued_delegated_subtask<F, Fut>(
+        &self,
+        executor: F,
+    ) -> Result<Option<zen_agent_domain::TaskRecord>>
+    where
+        F: FnOnce(zen_agent_domain::TaskRecord, zen_agent_domain::TaskGraphEdge) -> Fut,
+        Fut: std::future::Future<Output = Result<()>>,
+    {
+        TaskGraphService::new(self.task_store)
+            .consume_next_queued_delegated_subtask(executor)
+            .await
+    }
 }

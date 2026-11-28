@@ -282,7 +282,10 @@ impl McpSseClient {
             while sessions.len() > MAX_SCOPED_SSE_SESSIONS {
                 let oldest = sessions
                     .iter()
-                    .filter(|(k, _)| !self.configs.contains_key(*k))
+                    .filter(|(k, v)| {
+                        !self.configs.contains_key(*k)
+                            && v.pending.lock().map_or(true, |pending| pending.is_empty())
+                    })
                     .min_by_key(|(_, v)| *v.last_used.lock().expect("sse last_used"))
                     .map(|(k, _)| k.clone());
                 let Some(oldest_key) = oldest else {
@@ -578,10 +581,6 @@ impl McpSseClient {
                 .clone()
                 .unwrap_or_else(|| "MCP SSE server initialized".into()),
         };
-        self.statuses
-            .lock()
-            .expect("sse status")
-            .insert(session_key.to_owned(), status.clone());
         if let Some(reason) = reason {
             if let Some(session) = self
                 .sessions
@@ -591,8 +590,24 @@ impl McpSseClient {
             {
                 session.stop(&reason);
             }
+            if !self.configs.contains_key(session_key) {
+                self.statuses
+                    .lock()
+                    .expect("sse status")
+                    .remove(session_key);
+                self.gates.lock().expect("sse gates").remove(session_key);
+            } else {
+                self.statuses
+                    .lock()
+                    .expect("sse status")
+                    .insert(session_key.to_owned(), status);
+            }
             return Err(anyhow!(reason));
         }
+        self.statuses
+            .lock()
+            .expect("sse status")
+            .insert(session_key.to_owned(), status.clone());
         self.evict_excess_sessions();
         Ok(status)
     }
@@ -640,6 +655,12 @@ impl McpClientPort for McpSseClient {
         let id = &request.server_id;
         let key = self.session_key(id);
         let gate = self.gate(id, &key)?;
+        if key != *id && self.capabilities(id, &key).is_err() {
+            let _init_guard = gate.write().await;
+            if self.capabilities(id, &key).is_err() {
+                self.initialize_key(id, &key).await?;
+            }
+        }
         let _guard = gate.read().await;
         ensure!(
             self.capabilities(id, &key)?.resources,

@@ -58,10 +58,20 @@ impl ToolService {
     /// 2+ read-only calls run I/O concurrently while journal commits remain sequential.
     pub(crate) async fn prefetch_readonly_tool_call(
         &self,
+        turn_context: &TurnExecutionContext,
         session: &zen_agent_domain::SessionRecord,
         task: &zen_agent_domain::TaskRecord,
         tool_call: &zen_agent_domain::ModelToolCall,
+        visible_tool_names: Option<&[String]>,
     ) -> Option<std::result::Result<ToolExecutionResult, String>> {
+        if turn_context.checkpoint().is_err() {
+            return None;
+        }
+        if let Some(visible) = visible_tool_names {
+            if !visible.iter().any(|name| name == &tool_call.tool_name) {
+                return None;
+            }
+        }
         if self.session_workspace.is_some()
             || !crate::app::services::model_tool_call::is_parallel_read_only_tool(
                 &tool_call.tool_name,
@@ -70,11 +80,8 @@ impl ToolService {
                 tool_call.tool_name.as_str(),
                 "native.web.search"
                     | "native.web.fetch"
-                    | "native.web.extract"
                     | "knowledge.search"
                     | "knowledge.fetch"
-                    | "native.knowledge.search"
-                    | "native.knowledge.fetch"
                     | "native.history.search"
                     | "native.history.read"
             )
@@ -84,8 +91,15 @@ impl ToolService {
         if self.is_mobile_session(session).await.unwrap_or(true) {
             return None;
         }
+        if self
+            .authorize_execution_context(session, task, Some(turn_context))
+            .await
+            .is_err()
+        {
+            return None;
+        }
         let tool_spec = self
-            .resolve_registered_tool(session, &tool_call.tool_name, None)
+            .resolve_registered_tool(session, &tool_call.tool_name, Some(turn_context))
             .await
             .ok()??;
         let plan_mode_active = self
@@ -131,6 +145,20 @@ impl ToolService {
         ) {
             return None;
         }
+        if let Ok(usage) = self
+            .deps
+            .budget
+            .get_budget_usage(BudgetUsageQuery::session(&session.session_id.0.to_string()))
+            .await
+        {
+            if !self
+                .deps
+                .session_tool_budget_limit
+                .allows(usage.consumed_tool_units, policy_decision.estimated_tool_units)
+            {
+                return None;
+            }
+        }
         let sandbox_profile = self
             .deps
             .sandbox_profiles
@@ -156,12 +184,16 @@ impl ToolService {
             session.owner_id.0.clone(),
             session.session_id.0.to_string(),
         );
-        let res = zen_agent_ports::with_mcp_session_scope(
+        let token = turn_context.cancellation_token();
+        let exec_fut = zen_agent_ports::with_mcp_session_scope(
             mcp_scope,
             self.deps.executor.execute_tool(request),
-        )
-        .await
-        .map_err(|err| err.to_string());
+        );
+        let res = tokio::select! {
+            biased;
+            _ = token.cancelled() => return None,
+            res = exec_fut => res.map_err(|err| err.to_string()),
+        };
         Some(res)
     }
 
@@ -785,18 +817,39 @@ impl ToolService {
                 succeeded: tool_execution_failure_message(&tool_call.tool_name, &execution)
                     .is_none(),
             })
-            .await?
+            .await
         {
-            crate::app::tool_hooks::PostToolUseOutcome::Proceed { output_json, .. } => {
+            Ok(crate::app::tool_hooks::PostToolUseOutcome::Proceed { output_json, .. }) => {
                 execution.output_json = output_json;
             }
-            crate::app::tool_hooks::PostToolUseOutcome::Blocked {
+            Ok(crate::app::tool_hooks::PostToolUseOutcome::Blocked {
                 reason_code,
                 message,
                 ..
-            } => {
-                let failure_output =
-                    tool_failed_output_json_with_evidence(message.clone(), &execution.output_json);
+            }) => {
+                // Never persist raw blocked tool output into the DB or audit stream.
+                let failure_output = tool_failed_output_json(format!("{reason_code}: {message}"));
+                self.complete_failed_tool_call(
+                    &session.session_id,
+                    &waiting_task,
+                    tool_call,
+                    failure_output,
+                    &mut next_sequence_no,
+                )
+                .await?;
+                pending_task_transitions.push(self.mark_tool_failed(
+                    &session.session_id,
+                    waiting_task,
+                    reason_code.clone(),
+                    &mut next_sequence_no,
+                ));
+                return Ok(RegisteredToolExecutionResult::Failed(
+                    self.tool_failure_outcome(reason_code, pending_task_transitions),
+                ));
+            }
+            Err(err) => {
+                let reason_code = "tool_hook.post_tool_use_failed".to_owned();
+                let failure_output = tool_failed_output_json(format!("{reason_code}: {err}"));
                 self.complete_failed_tool_call(
                     &session.session_id,
                     &waiting_task,

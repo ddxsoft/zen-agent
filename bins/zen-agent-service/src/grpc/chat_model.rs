@@ -65,7 +65,16 @@ impl SwitchableChatModel {
         Ok(routes.remove(scope_key).is_some())
     }
 
-    fn resolve_scoped_model(&self) -> Result<Option<ConfiguredChatModel>> {
+    pub fn has_scoped_model(&self, scope_key: &str) -> bool {
+        self.scoped_routes
+            .read()
+            .map(|routes| routes.contains_key(scope_key))
+            .unwrap_or(false)
+    }
+
+    fn resolve_scoped_entry(
+        &self,
+    ) -> Result<Option<(ConfiguredChatModel, ResolvedProviderStatus)>> {
         let Some(scope) = zen_agent_ports::current_model_route_scope() else {
             return Ok(None);
         };
@@ -88,11 +97,46 @@ impl SwitchableChatModel {
                 .map(|id| format!("project:{id}")),
         ];
         for key in candidates.into_iter().flatten() {
-            if let Some((model, _)) = routes.get(&key) {
-                return Ok(Some(model.clone()));
+            if let Some(entry) = routes.get(&key) {
+                return Ok(Some(entry.clone()));
             }
         }
         Ok(None)
+    }
+
+    fn resolve_scoped_model(&self) -> Result<Option<ConfiguredChatModel>> {
+        Ok(self.resolve_scoped_entry()?.map(|(model, _)| model))
+    }
+
+    fn effective_status(&self) -> ResolvedProviderStatus {
+        if let Ok(Some((_, scoped_status))) = self.resolve_scoped_entry() {
+            return scoped_status;
+        }
+        self.status
+            .read()
+            .map(|status| status.clone())
+            .unwrap_or_else(|_| ResolvedProviderStatus {
+                provider: "configured".to_owned(),
+                api_format: "stub".to_owned(),
+                configured_tool_name_policy: ToolNamePolicy::Auto,
+                effective_tool_name_policy: EffectiveToolNamePolicy::Passthrough,
+                provider_family: None,
+                api_version: None,
+                active_model: "configured".to_owned(),
+                base_url: None,
+                api_key_env: None,
+                timeout_secs: self.reliability.request_timeout_secs,
+                stream_idle_timeout_secs: self.reliability.stream_idle_timeout_secs,
+                streaming: false,
+                tool_calls: true,
+                streaming_state: "unsupported".to_owned(),
+                streaming_unsupported_reason: None,
+                tool_calls_state: "supported".to_owned(),
+                tool_calls_unsupported_reason: None,
+                max_context_units: None,
+                unsupported_feature_reason: None,
+                models: Vec::new(),
+            })
     }
 
     fn model_for_attempt(&self, attempt: &ModelAttemptContext) -> Result<ConfiguredChatModel> {
@@ -252,11 +296,14 @@ impl ChatModelPort for SwitchableChatModel {
         &self,
         request: zen_agent_domain::ChatCompletionRequest,
     ) -> anyhow::Result<zen_agent_domain::ChatCompletionResult> {
-        let model = self
-            .inner
-            .read()
-            .map_err(|_| anyhow::anyhow!("switchable chat model lock poisoned"))?
-            .clone();
+        let model = if let Some(scoped) = self.resolve_scoped_model()? {
+            scoped
+        } else {
+            self.inner
+                .read()
+                .map_err(|_| anyhow::anyhow!("switchable chat model lock poisoned"))?
+                .clone()
+        };
         model.complete(request).await
     }
 
@@ -316,32 +363,7 @@ impl ChatModelPort for SwitchableChatModel {
     }
 
     fn primary_route(&self) -> ModelRouteDescriptor {
-        let status = self
-            .status
-            .read()
-            .map(|status| status.clone())
-            .unwrap_or_else(|_| ResolvedProviderStatus {
-                provider: "configured".to_owned(),
-                api_format: "stub".to_owned(),
-                configured_tool_name_policy: ToolNamePolicy::Auto,
-                effective_tool_name_policy: EffectiveToolNamePolicy::Passthrough,
-                provider_family: None,
-                api_version: None,
-                active_model: "configured".to_owned(),
-                base_url: None,
-                api_key_env: None,
-                timeout_secs: self.reliability.request_timeout_secs,
-                stream_idle_timeout_secs: self.reliability.stream_idle_timeout_secs,
-                streaming: false,
-                tool_calls: true,
-                streaming_state: "unsupported".to_owned(),
-                streaming_unsupported_reason: None,
-                tool_calls_state: "supported".to_owned(),
-                tool_calls_unsupported_reason: None,
-                max_context_units: None,
-                unsupported_feature_reason: None,
-                models: Vec::new(),
-            });
+        let status = self.effective_status();
         ModelRouteDescriptor::from_provider_status(
             "primary",
             status.provider,
@@ -365,67 +387,39 @@ impl ChatModelPort for SwitchableChatModel {
     }
 
     fn tool_name_policy(&self) -> EffectiveToolNamePolicy {
-        self.status
-            .read()
-            .map(|status| status.effective_tool_name_policy)
-            .unwrap_or(EffectiveToolNamePolicy::Passthrough)
+        self.effective_status().effective_tool_name_policy
     }
 
     fn provider_label(&self) -> String {
-        self.status
-            .read()
-            .map(|status| status.provider.clone())
-            .unwrap_or_else(|_| "configured".to_owned())
+        self.effective_status().provider
     }
 
     fn model_label(&self) -> String {
-        self.status
-            .read()
-            .map(|status| status.active_model.clone())
-            .unwrap_or_else(|_| "configured".to_owned())
+        self.effective_status().active_model
     }
 
     fn supports_tools(&self) -> bool {
-        self.status
-            .read()
-            .map(|status| status.tool_calls)
-            .unwrap_or(true)
+        self.effective_status().tool_calls
     }
 
     fn supports_streaming(&self) -> bool {
-        self.status
-            .read()
-            .map(|status| status.streaming)
-            .unwrap_or(false)
+        self.effective_status().streaming
     }
 
     fn max_context_units(&self) -> Option<u32> {
-        self.status
-            .read()
-            .ok()
-            .and_then(|status| status.max_context_units)
+        self.effective_status().max_context_units
     }
 
     fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
-        match self.status.read() {
-            Ok(status) => ChatModelCapabilityMetadata {
-                provider: status.provider.clone(),
-                model: status.active_model.clone(),
-                streaming_state: status.streaming_state.clone(),
-                streaming_unsupported_reason: status.streaming_unsupported_reason.clone(),
-                tool_calls_state: status.tool_calls_state.clone(),
-                tool_calls_unsupported_reason: status.tool_calls_unsupported_reason.clone(),
-                max_context_units: status.max_context_units,
-            },
-            Err(_) => ChatModelCapabilityMetadata {
-                provider: "configured".to_owned(),
-                model: "configured".to_owned(),
-                streaming_state: "unknown".to_owned(),
-                streaming_unsupported_reason: None,
-                tool_calls_state: "supported".to_owned(),
-                tool_calls_unsupported_reason: None,
-                max_context_units: None,
-            },
+        let status = self.effective_status();
+        ChatModelCapabilityMetadata {
+            provider: status.provider,
+            model: status.active_model,
+            streaming_state: status.streaming_state,
+            streaming_unsupported_reason: status.streaming_unsupported_reason,
+            tool_calls_state: status.tool_calls_state,
+            tool_calls_unsupported_reason: status.tool_calls_unsupported_reason,
+            max_context_units: status.max_context_units,
         }
     }
 }

@@ -1093,6 +1093,15 @@ pub(crate) trait PromptSubmitExecutor: ModelCallStartRuntimePort + Sync {
 
     fn abandon_foreground_turn(&self, context: &crate::session::cancellation::TurnExecutionContext);
 
+    async fn bind_history_ingress(
+        &self,
+        context: &crate::session::cancellation::TurnExecutionContext,
+        session: &SessionRecord,
+        ingress: &crate::session::api::TrustedIngressContext,
+    ) {
+        context.bind_history_ingress(session, ingress).await;
+    }
+
     async fn fail_prompt_continuation(
         &self,
         prepared: PreparedPromptSubmit,

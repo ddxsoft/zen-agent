@@ -230,7 +230,7 @@ impl TeamLoginStorePort for SqliteRuntimeStateStore {
         )
         .bind(user_id.0.to_string())
         .bind(limit.clamp(1, 50) as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await?;
         rows.into_iter()
             .map(|row| {

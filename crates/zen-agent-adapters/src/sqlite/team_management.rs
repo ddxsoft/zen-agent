@@ -58,7 +58,7 @@ pub(super) async fn users(
     limit: usize,
 ) -> Result<TeamPage<TeamUserSummary>> {
     let (after, count) = bounds(after, limit)?;
-    let mut tx = store.pool.begin().await?;
+    let mut tx = store.read_pool.begin().await?;
     ensure!(
         current_role(&mut tx, actor).await? == OrgRole::Admin,
         "team.management.forbidden"
@@ -87,7 +87,7 @@ pub(super) async fn projects(
     limit: usize,
 ) -> Result<TeamPage<TeamProjectSummary>> {
     let (after, count) = bounds(after, limit)?;
-    let mut tx = store.pool.begin().await?;
+    let mut tx = store.read_pool.begin().await?;
     let admin = current_role(&mut tx, actor).await? == OrgRole::Admin;
     let rows = sqlx::query("SELECT p.project_id,p.name,p.enabled FROM team_projects p WHERE p.project_id>? AND (?=1 OR (p.enabled=1 AND EXISTS(SELECT 1 FROM team_project_members m WHERE m.project_id=p.project_id AND m.user_id=?))) ORDER BY p.project_id LIMIT ?")
         .bind(after).bind(admin).bind(actor.user_id().0.to_string()).bind(count).fetch_all(&mut *tx).await?;
@@ -113,7 +113,7 @@ pub(super) async fn members(
     limit: usize,
 ) -> Result<TeamPage<TeamMemberSummary>> {
     let (after, count) = bounds(after, limit)?;
-    let mut tx = store.pool.begin().await?;
+    let mut tx = store.read_pool.begin().await?;
     let admin = current_role(&mut tx, actor).await? == OrgRole::Admin;
     let visible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM team_projects p WHERE p.project_id=? AND (?=1 OR (p.enabled=1 AND EXISTS(SELECT 1 FROM team_project_members m WHERE m.project_id=p.project_id AND m.user_id=?))))")
         .bind(project.0.to_string()).bind(admin).bind(actor.user_id().0.to_string()).fetch_one(&mut *tx).await?;

@@ -114,8 +114,9 @@ async fn create_session(
                 },
             });
         }
-        let session=service.create_session(&actor,Some(&workspace),None).await?;
-        service.prepare_session(&actor,&session.session_id,&inputs).await?;
+        let session = service
+            .create_and_prepare_session(&actor, Some(&workspace), None, &inputs)
+            .await?;
         Ok::<_,anyhow::Error>(serde_json::json!({"session_id":session.session_id.0.to_string(),"workspace_id":session.workspace_id,"state":"Ready"}))
     }.await;
     match result {
@@ -200,8 +201,14 @@ fn attachment(
                 anyhow::ensure!(total <= blob.size, "workspace.file_corrupt");
                 hasher.update(&buf[..n]);
 
-                // Wait for downstream backpressure before checking revocation signals.
-                let permit = sender.reserve().await?;
+                // Wait for downstream backpressure or service shutdown before checking revocation signals.
+                let permit = tokio::select! {
+                    biased;
+                    _ = ingress.shutdown_token.cancelled() => {
+                        anyhow::bail!("workspace.download_shutdown");
+                    }
+                    permit = sender.reserve() => permit?,
+                };
 
                 let mut needs_recheck =
                     !first_chunk && last_verified.elapsed() >= STREAM_RECHECK_TTL;

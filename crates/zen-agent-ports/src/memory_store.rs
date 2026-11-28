@@ -9,7 +9,7 @@ use zen_agent_domain::{
     MemoryImportanceRecord, MemoryImportanceReviewState, MemoryImportanceSignal,
     MemoryImportanceSource, MemoryImportanceTag, MemoryRecallOutcome, MemoryRecallQuery,
     MemoryRecallResult, MemoryRecord, MemoryScope, MemoryVectorCandidate, MemoryVectorIndexScope,
-    MemoryVectorIndexState, RecallChannelBatch, RecallChannelRequest, SessionId,
+    MemoryVectorIndexState, RecallChannelBatch, RecallChannelRequest, SessionId, UserId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +66,13 @@ pub trait MemoryStorePort: Send + Sync {
         }
         Ok(records)
     }
+    async fn get_memories_by_ids_for_owner(
+        &self,
+        _owner: &UserId,
+        memory_ids: &[MemoryId],
+    ) -> Result<Vec<MemoryRecord>> {
+        self.get_memories_by_ids(memory_ids).await
+    }
     async fn load_fts_recall_channel(
         &self,
         request: RecallChannelRequest,
@@ -114,6 +121,16 @@ pub trait MemoryStorePort: Send + Sync {
                 .then_with(|| right.memory_id.0.cmp(&left.memory_id.0))
         });
         Ok(records)
+    }
+    async fn list_user_memories_by_title_prefix_for_owner(
+        &self,
+        _owner: &UserId,
+        workspace_id: &str,
+        session_id: Option<&SessionId>,
+        title_prefix: &str,
+    ) -> Result<Vec<MemoryRecord>> {
+        self.list_user_memories_by_title_prefix(workspace_id, session_id, title_prefix)
+            .await
     }
     async fn list_memory_quality_recall_events(
         &self,

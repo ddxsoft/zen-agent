@@ -369,6 +369,7 @@ pub use mcp::{
 };
 pub use memory::{
     derive_memory_deposition_duplicate_key, derive_memory_deposition_duplicate_key_v2,
+    derive_memory_deposition_duplicate_key_v3,
     evaluate_memory_archivist_threshold, memory_vector_source_digest, MemoryArchivistMode,
     MemoryArchivistPageCommit, MemoryArchivistPageCommitOutcome, MemoryArchivistPageItem,
     MemoryArchivistPreset, MemoryArchivistProgress, MemoryArchivistThresholdEvaluation,

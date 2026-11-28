@@ -62,6 +62,7 @@ pub struct ResolvedServiceConfig {
     pub max_model_tool_turns: usize,
     /// `None` means the session has no tool-unit cap.
     pub session_tool_budget: Option<u32>,
+    pub plan_mode_default: bool,
     pub skill_discovery_tools_enabled: bool,
     pub skill_daily_use_ui_enabled: bool,
     pub skill_proposal_creation_enabled: bool,
@@ -949,6 +950,9 @@ fn resolve_service_config_from_profile(
             .as_ref()
             .and_then(|config| config.session_tool_budget),
     )?;
+    let plan_mode_default = profile
+        .as_ref()
+        .is_some_and(|config| config.plan_mode_default);
     let llm_compaction_policy = resolve_llm_compaction_policy(
         profile
             .as_ref()
@@ -1078,6 +1082,7 @@ fn resolve_service_config_from_profile(
         knowledge_feedback,
         max_model_tool_turns,
         session_tool_budget,
+        plan_mode_default,
         skill_discovery_tools_enabled,
         skill_daily_use_ui_enabled,
         skill_proposal_creation_enabled,

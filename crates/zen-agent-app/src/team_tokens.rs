@@ -58,9 +58,20 @@ pub async fn embed_user_request(
         }
     }
     settle(ledger, &id, None).await?;
-    let (batch, tokens) = embedding
+    let (batch, tokens) = match embedding
         .embed_with_usage(request, deadline, cancel)
-        .await?;
+        .await
+    {
+        Ok(value) => value,
+        Err(error) => {
+            if is_unbilled_provider_error(&error) {
+                let _ = ledger
+                    .release_user_tokens(&id, "provider_error_unbilled")
+                    .await;
+            }
+            return Err(error);
+        }
+    };
     ledger
         .settle_user_tokens(SettleUserTokensCommand {
             attempt_id: id,
@@ -165,6 +176,7 @@ struct MeteredStream {
     attempt_id: String,
     usage: Option<NormalizedProviderUsage>,
     ended: bool,
+    received_any_output: bool,
 }
 
 #[async_trait]
@@ -249,6 +261,7 @@ impl ChatModelPort for TeamBudgetChatModel {
             attempt_id: attempt.identity.attempt_id.clone(),
             usage: None,
             ended: false,
+            received_any_output: false,
         };
         Ok(Box::pin(futures::stream::try_unfold(
             state,
@@ -265,8 +278,25 @@ impl ChatModelPort for TeamBudgetChatModel {
                     .await?;
                     return Ok(None);
                 };
-                let event = event?;
+                let event = match event {
+                    Ok(event) => event,
+                    Err(error) => {
+                        if !state.received_any_output && is_unbilled_provider_error(&error) {
+                            let _ = state
+                                .ledger
+                                .release_user_tokens(&state.attempt_id, "provider_error_unbilled")
+                                .await;
+                        }
+                        return Err(error);
+                    }
+                };
                 match &event {
+                    ChatModelStreamEvent::AssistantTextDelta { .. }
+                    | ChatModelStreamEvent::ThinkingDelta { .. }
+                    | ChatModelStreamEvent::ToolCallStarted { .. }
+                    | ChatModelStreamEvent::ToolCallArgumentsDelta { .. } => {
+                        state.received_any_output = true;
+                    }
                     ChatModelStreamEvent::Usage {
                         input_tokens,
                         output_tokens,
@@ -342,27 +372,40 @@ impl ChatModelPort for TeamBudgetChatModel {
 }
 
 /// Returns true only when the provider call failed before producing billed output
-/// (e.g. HTTP 429 rate-limit, 5xx upstream outage, connection failure, or timeout),
-/// so the caller's daily token reservation may be released cleanly.
+/// (structured HTTP 429 / 5xx status or pre-send connection/DNS failure), never on
+/// bare numeric substrings or post-send read timeouts that may already be billed.
 pub(crate) fn is_unbilled_provider_error(error: &anyhow::Error) -> bool {
     let message = error.to_string().to_ascii_lowercase();
+    if message.contains("read timeout") || message.contains("stream idle timeout") {
+        return false;
+    }
     [
-        "429",
+        "status 429",
+        "http 429",
+        "code 429",
+        "429 too many requests",
         "rate_limit",
         "rate limit",
         "too many requests",
-        "500",
-        "502",
-        "503",
-        "504",
+        "status 500",
+        "http 500",
+        "status 502",
+        "http 502",
+        "status 503",
+        "http 503",
+        "status 504",
+        "http 504",
+        "500 internal server error",
+        "502 bad gateway",
+        "503 service unavailable",
+        "504 gateway timeout",
         "overloaded",
         "service unavailable",
-        "timeout",
-        "timed out",
         "connection refused",
         "connect failed",
-        "dns",
-        "transport",
+        "connect error",
+        "dns error",
+        "failed to lookup address",
     ]
     .iter()
     .any(|needle| message.contains(needle))

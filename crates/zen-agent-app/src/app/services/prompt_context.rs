@@ -876,9 +876,11 @@ impl PromptContextSources for PromptContextService {
                 memory_recall_index_state: None,
             },
         };
-        let tool_rule_projection = self.load_tool_rule_projection(&input.workspace_id).await;
+        let tool_rule_projection = self
+            .load_tool_rule_projection(&input.owner_id, &input.workspace_id)
+            .await;
         let working_memory = self
-            .load_working_memory_partition(&input.workspace_id, &session_id)
+            .load_working_memory_partition(&input.owner_id, &input.workspace_id, &session_id)
             .await;
         let projected_ids = tool_rule_projection
             .memories
@@ -1021,6 +1023,7 @@ struct ToolRuleProjectionSourceData {
 impl PromptContextService {
     async fn load_working_memory_partition(
         &self,
+        owner_id: &zen_agent_domain::UserId,
         workspace_id: &str,
         session_id: &SessionId,
     ) -> WorkingMemorySourceData {
@@ -1041,7 +1044,12 @@ impl PromptContextService {
         let records = match self
             .deps
             .memories
-            .list_user_memories_by_title_prefix(workspace_id, Some(session_id), prefix)
+            .list_user_memories_by_title_prefix_for_owner(
+                owner_id,
+                workspace_id,
+                Some(session_id),
+                prefix,
+            )
             .await
         {
             Ok(records) => records,
@@ -1339,7 +1347,11 @@ fn policy_min_score_for_recall_query(min_score: i64) -> u32 {
 }
 
 impl PromptContextService {
-    async fn load_tool_rule_projection(&self, workspace_id: &str) -> ToolRuleProjectionSourceData {
+    async fn load_tool_rule_projection(
+        &self,
+        owner_id: &zen_agent_domain::UserId,
+        workspace_id: &str,
+    ) -> ToolRuleProjectionSourceData {
         let ids = match self
             .deps
             .memory_deposition
@@ -1380,7 +1392,12 @@ impl PromptContextService {
                 unique_ids.push(id);
             }
         }
-        let fetched = match self.deps.memories.get_memories_by_ids(&unique_ids).await {
+        let fetched = match self
+            .deps
+            .memories
+            .get_memories_by_ids_for_owner(owner_id, &unique_ids)
+            .await
+        {
             Ok(records) => records,
             Err(_) => {
                 return ToolRuleProjectionSourceData {

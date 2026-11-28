@@ -62,7 +62,7 @@ impl SessionStorePort for SqliteRuntimeStateStore {
         owner: &zen_agent_domain::UserId,
         id: &SessionId,
     ) -> Result<Option<SessionRecord>> {
-        let row = sqlx::query("SELECT s.* FROM sessions s WHERE s.owner_id=?1 AND s.governance_stop_required=0 AND EXISTS (SELECT 1 FROM team_users u WHERE u.user_id=s.owner_id AND u.enabled=1 AND u.user_id!='00000000-0000-0000-0000-000000000000') AND (s.project_id IS NULL OR EXISTS (SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)) AND s.session_id=?2").bind(owner.0.to_string()).bind(id.0.to_string()).fetch_optional(&self.pool).await?;
+        let row = sqlx::query("SELECT s.* FROM sessions s WHERE s.owner_id=?1 AND s.governance_stop_required=0 AND EXISTS (SELECT 1 FROM team_users u WHERE u.user_id=s.owner_id AND u.enabled=1 AND u.user_id!='00000000-0000-0000-0000-000000000000') AND (s.project_id IS NULL OR EXISTS (SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)) AND s.session_id=?2").bind(owner.0.to_string()).bind(id.0.to_string()).fetch_optional(&self.read_pool).await?;
         row.map(map_session_row).transpose()
     }
     async fn list_sessions_for_owner(
@@ -87,7 +87,7 @@ impl SessionStorePort for SqliteRuntimeStateStore {
             .bind(query.status_filter.as_ref().map(|state| state.as_str()))
             .bind(after.map(|id| id.0.to_string()))
             .bind(query.bounded_limit() as i64)
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await?;
         rows.into_iter().map(map_session_row).collect()
     }
@@ -100,7 +100,7 @@ impl SessionStorePort for SqliteRuntimeStateStore {
         after: Option<&SessionId>,
         limit: u16,
     ) -> Result<Vec<SessionRecord>> {
-        let rows=sqlx::query("SELECT * FROM sessions WHERE owner_id=?1 AND workspace_id=?2 AND project_id IS ?3 AND session_id>?4 AND (owner_id='00000000-0000-0000-0000-000000000000' OR EXISTS(SELECT 1 FROM team_users WHERE user_id=sessions.owner_id AND enabled=1)) AND (project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=sessions.project_id AND p.enabled=1 AND m.user_id=sessions.owner_id)) ORDER BY session_id LIMIT ?5").bind(owner.0.to_string()).bind(workspace).bind(project.map(|id|id.0.to_string())).bind(after.map(|id|id.0.to_string()).unwrap_or_default()).bind(i64::from(limit.clamp(1,128))).fetch_all(&self.pool).await?;
+        let rows=sqlx::query("SELECT * FROM sessions WHERE owner_id=?1 AND workspace_id=?2 AND project_id IS ?3 AND session_id>?4 AND (owner_id='00000000-0000-0000-0000-000000000000' OR EXISTS(SELECT 1 FROM team_users WHERE user_id=sessions.owner_id AND enabled=1)) AND (project_id IS NULL OR EXISTS(SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=sessions.project_id AND p.enabled=1 AND m.user_id=sessions.owner_id)) ORDER BY session_id LIMIT ?5").bind(owner.0.to_string()).bind(workspace).bind(project.map(|id|id.0.to_string())).bind(after.map(|id|id.0.to_string()).unwrap_or_default()).bind(i64::from(limit.clamp(1,128))).fetch_all(&self.read_pool).await?;
         rows.into_iter().map(map_session_row).collect()
     }
     async fn list_history_session_candidates(
@@ -115,7 +115,7 @@ impl SessionStorePort for SqliteRuntimeStateStore {
         );
         let rows = sqlx::query("SELECT owner_id,project_id,repository_binding_id,repository_binding_version,base_sha,head_branch,session_id,workspace_id,lifecycle_state,created_at,updated_at,authorization_root,working_directory FROM sessions WHERE workspace_id=?1 AND session_id>?2 ORDER BY session_id LIMIT ?3")
             .bind(workspace_id).bind(after.map(|id| id.0.to_string()).unwrap_or_default())
-            .bind(i64::from(limit)).fetch_all(&self.pool).await?;
+            .bind(i64::from(limit)).fetch_all(&self.read_pool).await?;
         rows.into_iter().map(map_session_row).collect()
     }
 
@@ -127,7 +127,7 @@ impl SessionStorePort for SqliteRuntimeStateStore {
             "SELECT ingress_authority_restriction FROM sessions WHERE session_id=?",
         )
         .bind(session_id.0.to_string())
-        .fetch_one(&self.pool)
+        .fetch_one(&self.read_pool)
         .await?;
         SessionAuthorityRestriction::from_persistence(&value)
     }
@@ -185,7 +185,7 @@ impl SessionStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(session_id.0.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
 
         row.map(map_session_row).transpose()
@@ -252,7 +252,7 @@ impl SessionStorePort for SqliteRuntimeStateStore {
             )
             .bind(status.as_str())
             .bind(limit)
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await?
         } else {
             sqlx::query(
@@ -273,11 +273,41 @@ impl SessionStorePort for SqliteRuntimeStateStore {
                 "#,
             )
             .bind(limit)
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await?
         };
 
         rows.into_iter().map(map_session_row).collect()
+    }
+
+    async fn rollback_unprepared_session(
+        &self,
+        owner: &zen_agent_domain::UserId,
+        session_id: &SessionId,
+    ) -> Result<()> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let sid = session_id.0.to_string();
+        let uid = owner.0.to_string();
+        let eligible: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sessions s WHERE s.session_id = ?1 AND s.owner_id = ?2 AND NOT EXISTS (SELECT 1 FROM session_containers c WHERE c.session_id = ?1) AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.session_id = ?1))",
+        )
+        .bind(&sid)
+        .bind(&uid)
+        .fetch_one(&mut *tx)
+        .await?;
+        if eligible {
+            sqlx::query("DELETE FROM runtime_events WHERE session_id = ?1")
+                .bind(&sid)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM sessions WHERE session_id = ?1 AND owner_id = ?2")
+                .bind(&sid)
+                .bind(&uid)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
     }
 }
 

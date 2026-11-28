@@ -60,17 +60,30 @@ pub fn is_local_loopback_endpoint(endpoint: &str) -> bool {
 
 pub fn parse_loopback_socket_addr(endpoint: &str) -> Option<SocketAddr> {
     let trimmed = endpoint.trim();
-    let rest = trimmed
-        .strip_prefix("http://")
-        .or_else(|| trimmed.strip_prefix("https://"))
-        .unwrap_or(trimmed);
-    let authority = rest.split('/').next()?;
+    if trimmed.is_empty() || trimmed.contains(['@', '?', '#']) {
+        return None;
+    }
+    let rest = if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("http://") {
+        &trimmed[7..]
+    } else if trimmed.contains("://") {
+        return None;
+    } else {
+        trimmed
+    };
+    let authority = match rest.split_once('/') {
+        Some((auth, "")) => auth,
+        Some(_) => return None,
+        None => rest,
+    };
     if let Ok(addr) = authority.parse::<SocketAddr>() {
-        return addr.ip().is_loopback().then_some(addr);
+        return (addr.ip().is_loopback() && addr.port() != 0).then_some(addr);
     }
     let (host, port_str) = authority.rsplit_once(':')?;
     if host.eq_ignore_ascii_case("localhost") {
         let port = port_str.parse::<u16>().ok()?;
+        if port == 0 {
+            return None;
+        }
         return Some(SocketAddr::from(([127, 0, 0, 1], port)));
     }
     None

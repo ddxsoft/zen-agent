@@ -418,14 +418,23 @@ impl McpHttpClient {
                 Err(error) => normalize_http_mcp_error(error).to_string(),
             },
         };
-        self.set_status(session_key, status.clone());
         if let Err(error) = result {
             self.sessions
                 .lock()
                 .expect("mcp sessions")
                 .remove(session_key);
+            if !self.configs.contains_key(session_key) {
+                self.statuses
+                    .lock()
+                    .expect("mcp status")
+                    .remove(session_key);
+                self.gates.lock().expect("mcp gates").remove(session_key);
+            } else {
+                self.set_status(session_key, status);
+            }
             return Err(normalize_http_mcp_error(&error));
         }
+        self.set_status(session_key, status.clone());
         self.evict_excess_sessions();
         Ok(status)
     }
@@ -473,7 +482,13 @@ impl McpClientPort for McpHttpClient {
         let id = &request.server_id;
         let key = self.session_key(id);
         let gate = self.gate(id, &key)?;
-        let _guard = gate.write().await;
+        if key != *id && self.capabilities(id, &key).is_err() {
+            let _init_guard = gate.write().await;
+            if self.capabilities(id, &key).is_err() {
+                self.initialize_key(id, &key).await?;
+            }
+        }
+        let _guard = gate.read().await;
         ensure!(
             self.capabilities(id, &key)?.resources,
             "mcp.capability_not_supported"

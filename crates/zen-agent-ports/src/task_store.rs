@@ -54,4 +54,14 @@ pub trait TaskStorePort: Send + Sync {
         &self,
         session_id: &SessionId,
     ) -> Result<Option<TaskRecord>>;
+
+    /// Atomically claims a `QUEUED` delegated subtask (`relationship_kind = 'delegated_subtask'`)
+    /// whose session is not governance-stopped and whose owner/project remain enabled,
+    /// transitioning `lifecycle_state` from `QUEUED` to `EXECUTING` inside a single write transaction.
+    async fn claim_queued_delegated_subtask(
+        &self,
+        _task_id: Option<&TaskId>,
+    ) -> Result<Option<TaskRecord>> {
+        Ok(None)
+    }
 }

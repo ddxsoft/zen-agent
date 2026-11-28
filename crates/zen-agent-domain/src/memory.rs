@@ -1584,6 +1584,42 @@ pub fn derive_memory_deposition_duplicate_key_v2(
     Ok(format!("v2:{}", hex_lower(hasher.finalize().as_slice())))
 }
 
+/// Owner-partitioned deposition duplicate key (`v3`) so `MemoryScope::User` depositions
+/// from distinct Team members never collide or expose another user's candidate metadata.
+pub fn derive_memory_deposition_duplicate_key_v3(
+    owner_id: &crate::UserId,
+    workspace_id: &str,
+    scope: &MemoryScope,
+    kind: MemoryDepositionKind,
+    rule_sub_key: &str,
+    content_preview: &str,
+) -> Result<String> {
+    let owner_ns = format!("owner:{}", owner_id.0);
+    let namespace = match scope {
+        MemoryScope::User => owner_ns.as_str(),
+        MemoryScope::Workspace if !workspace_id.trim().is_empty() => workspace_id,
+        _ => {
+            return Err(anyhow!(
+                "deposition requires USER or a named WORKSPACE scope"
+            ))
+        }
+    };
+    let normalized = content_preview.trim().to_ascii_lowercase();
+    let mut hasher = Sha256::new();
+    for field in [
+        "zen-agent.memory-deposition.v3",
+        scope.as_str(),
+        namespace,
+        kind.as_str(),
+        rule_sub_key.trim(),
+        normalized.as_str(),
+    ] {
+        hasher.update((field.len() as u64).to_be_bytes());
+        hasher.update(field.as_bytes());
+    }
+    Ok(format!("v3:{}", hex_lower(hasher.finalize().as_slice())))
+}
+
 fn contains_obvious_secret_marker(value: &str) -> bool {
     // A redacted field name is not a credential. Normalize only for validation;
     // previews themselves retain their original UTF-8 text and punctuation.

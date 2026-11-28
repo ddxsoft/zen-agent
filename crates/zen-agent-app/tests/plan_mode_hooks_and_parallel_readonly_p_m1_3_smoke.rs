@@ -34,7 +34,7 @@ impl ToolUseInterceptor for RewritingAndBlockingHook {
                 message: "destructive shell command blocked by hook".to_owned(),
             });
         }
-        if input.tool_name == "native.read_file" {
+        if input.tool_name == "native.fs.read" {
             return Ok(PreToolUseDecision::RewriteInput {
                 input_json: r#"{"path":"rewritten.txt"}"#.to_owned(),
                 note: Some("normalized path".to_owned()),
@@ -63,14 +63,14 @@ impl ToolUseInterceptor for RewritingAndBlockingHook {
 #[tokio::test]
 async fn parallel_readonly_batching_runs_concurrently_and_preserves_order() {
     let calls = vec![
-        make_call("c1", "native.read_file"),
-        make_call("c2", "native.grep"),
-        make_call("c3", "native.glob"),
-        make_call("c4", "native.write_file"),
-        make_call("c5", "native.list_dir"),
+        make_call("c1", "native.fs.read"),
+        make_call("c2", "native.fs.grep"),
+        make_call("c3", "native.fs.glob"),
+        make_call("c4", "native.fs.write"),
+        make_call("c5", "native.fs.list"),
         make_call("c6", "native.shell.run"),
-        make_call("c7", "native.read_file"),
-        make_call("c8", "native.search_files"),
+        make_call("c7", "native.git.status"),
+        make_call("c8", "knowledge.search"),
     ];
     let batches = partition_tool_call_batches(calls);
     assert_eq!(batches.len(), 5);
@@ -79,6 +79,15 @@ async fn parallel_readonly_batching_runs_concurrently_and_preserves_order() {
     assert!(matches!(&batches[2], ToolCallBatch::Sequential(c) if c.tool_call_id == "c5"));
     assert!(matches!(&batches[3], ToolCallBatch::Sequential(c) if c.tool_call_id == "c6"));
     assert!(matches!(&batches[4], ToolCallBatch::ParallelReadOnly(v) if v.len() == 2));
+
+    // Legacy/fictitious tool names must not be misclassified as parallel read-only.
+    let fictitious = partition_tool_call_batches(vec![
+        make_call("f1", "native.read_file"),
+        make_call("f2", "native.grep"),
+    ]);
+    assert_eq!(fictitious.len(), 2);
+    assert!(matches!(&fictitious[0], ToolCallBatch::Sequential(_)));
+    assert!(matches!(&fictitious[1], ToolCallBatch::Sequential(_)));
 
     let in_flight = Arc::new(AtomicUsize::new(0));
     let peak = Arc::new(AtomicUsize::new(0));
@@ -111,12 +120,22 @@ async fn plan_mode_and_pre_post_tool_hooks_block_and_rewrite_cleanly() {
 
     let chain = ToolHookChain::new().with_interceptor(Arc::new(RewritingAndBlockingHook));
 
-    // 1. Plan Mode blocks mutating tools before execution
+    // 0. default_enabled = true can be overridden to false for an individual session.
+    let default_on_registry = PlanModeRegistry::new(true);
+    assert!(default_on_registry.is_plan_mode("sess-default-on"));
+    default_on_registry.set_session_plan_mode("sess-default-on", false);
+    assert!(
+        !default_on_registry.is_plan_mode("sess-default-on"),
+        "explicit false override must turn off plan mode even when default_enabled is true"
+    );
+    assert!(default_on_registry.is_plan_mode("sess-other"));
+
+    // 1. Plan Mode blocks mutating tools before execution (including read-tagged side-effect tools)
     let blocked_write = chain
         .run_pre_tool_use(PreToolUseHookInput {
             session_id: "sess-1".to_owned(),
             task_id: "task-1".to_owned(),
-            tool_name: "native.write_file".to_owned(),
+            tool_name: "native.fs.write".to_owned(),
             input_json: r#"{"path":"a.txt","content":"hi"}"#.to_owned(),
             permission_level: ToolPermissionLevel::Write,
             plan_mode: plan_registry.is_plan_mode("sess-1"),
@@ -128,12 +147,33 @@ async fn plan_mode_and_pre_post_tool_hooks_block_and_rewrite_cleanly() {
         PreToolUseOutcome::Blocked { ref reason_code, .. } if reason_code == "plan_mode.mutation_blocked"
     ));
 
+    for forbidden_in_plan_mode in ["knowledge.feedback", "mcp.demo.__connect", "native.shell.run"] {
+        let blocked = chain
+            .run_pre_tool_use(PreToolUseHookInput {
+                session_id: "sess-1".to_owned(),
+                task_id: "task-1".to_owned(),
+                tool_name: forbidden_in_plan_mode.to_owned(),
+                input_json: "{}".to_owned(),
+                permission_level: ToolPermissionLevel::Read,
+                plan_mode: true,
+            })
+            .await
+            .unwrap();
+        assert!(
+            matches!(
+                blocked,
+                PreToolUseOutcome::Blocked { ref reason_code, .. } if reason_code == "plan_mode.mutation_blocked"
+            ),
+            "{forbidden_in_plan_mode} must be blocked in Plan Mode"
+        );
+    }
+
     // 2. Plan Mode allows read-only tools and custom PreToolUse hook can rewrite input
     let rewritten_read = chain
         .run_pre_tool_use(PreToolUseHookInput {
             session_id: "sess-1".to_owned(),
             task_id: "task-1".to_owned(),
-            tool_name: "native.read_file".to_owned(),
+            tool_name: "native.fs.read".to_owned(),
             input_json: r#"{"path":"raw.txt"}"#.to_owned(),
             permission_level: ToolPermissionLevel::Read,
             plan_mode: plan_registry.is_plan_mode("sess-1"),
@@ -171,7 +211,7 @@ async fn plan_mode_and_pre_post_tool_hooks_block_and_rewrite_cleanly() {
         .run_post_tool_use(PostToolUseHookInput {
             session_id: "sess-1".to_owned(),
             task_id: "task-3".to_owned(),
-            tool_name: "native.read_file".to_owned(),
+            tool_name: "native.fs.read".to_owned(),
             input_json: "{}".to_owned(),
             output_json: r#"{"content":"token=SECRET_VALUE"}"#.to_owned(),
             succeeded: true,
@@ -191,7 +231,7 @@ async fn plan_mode_and_pre_post_tool_hooks_block_and_rewrite_cleanly() {
         .run_post_tool_use(PostToolUseHookInput {
             session_id: "sess-1".to_owned(),
             task_id: "task-4".to_owned(),
-            tool_name: "native.read_file".to_owned(),
+            tool_name: "native.fs.read".to_owned(),
             input_json: "{}".to_owned(),
             output_json: r#"{"content":"FORBIDDEN_EXFIL"}"#.to_owned(),
             succeeded: true,

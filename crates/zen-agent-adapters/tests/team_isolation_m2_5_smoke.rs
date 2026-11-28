@@ -393,3 +393,102 @@ async fn scheduler_claim_skips_disabled_team_users_and_archived_workspaces() -> 
     assert_eq!(claimed[0].run.scheduled_automation_run_id, run_ids[0].1);
     Ok(())
 }
+
+#[tokio::test]
+async fn user_scoped_memory_deposition_and_prefix_queries_are_owner_isolated() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_url("user-mem-iso")).await?;
+    let now = OffsetDateTime::now_utc();
+    let user_a = UserId(Uuid::new_v4());
+    let user_b = UserId(Uuid::new_v4());
+    for (uid, name, ws_id) in [
+        (user_a, "alice", "ws-alice"),
+        (user_b, "bob", "ws-bob"),
+    ] {
+        store
+            .create_user(&TeamUser {
+                user_id: uid,
+                display_name: name.into(),
+                org_role: OrgRole::Member,
+                enabled: true,
+            })
+            .await?;
+        store
+            .create_workspace(&Workspace {
+                workspace_id: WorkspaceId(ws_id.into()),
+                owner_id: uid,
+                project_id: None,
+                name: ws_id.into(),
+                container_image: "zen-session:test".into(),
+                is_default: false,
+                archived: false,
+            })
+            .await?;
+    }
+
+    // Both Team users deposit identical MemoryScope::User content; duplicate_key must partition by owner.
+    let shared_content = "Always format Rust code with cargo fmt".to_owned();
+    let mem_a = MemoryRecord::new_user("Tool rule: rustfmt".into(), shared_content.clone(), now);
+    let mem_b = MemoryRecord::new_user("Tool rule: rustfmt".into(), shared_content.clone(), now);
+    let raw_v2_key = zen_agent_domain::derive_memory_deposition_duplicate_key_v2(
+        "user",
+        &MemoryScope::User,
+        MemoryDepositionKind::Preference,
+        "fmt",
+        &shared_content,
+    )?;
+
+    for (ws_id, mem) in [("ws-alice", &mem_a), ("ws-bob", &mem_b)] {
+        let candidate = MemoryDepositionCandidate {
+            candidate_id: zen_agent_domain::MemoryDepositionCandidateId(Uuid::new_v4()),
+            workspace_id: ws_id.into(),
+            scope: MemoryScope::User,
+            kind: MemoryDepositionKind::Preference,
+            state: MemoryDepositionState::Accepted,
+            source: MemoryDepositionSource::RuntimeEventRange,
+            rule_sub_key: Some("fmt".into()),
+            duplicate_key: raw_v2_key.clone(),
+            title_preview: mem.title.clone(),
+            content_preview: mem.content.clone(),
+            confidence_label: "high".into(),
+            importance_signal: None,
+            reason: "extracted".into(),
+            source_event_ids: vec![],
+            source_sequence_start: Some(1),
+            source_sequence_end: Some(1),
+            skip_reason: None,
+            degraded_reason: None,
+            accepted_memory_id: Some(mem.memory_id.clone()),
+            created_at: now,
+            updated_at: now,
+        };
+        let receipt = store
+            .admit_memory_deposition(MemoryDepositionAdmission {
+                candidate,
+                accepted_memory: Some(mem.clone()),
+            })
+            .await?;
+        assert!(
+            receipt.inserted,
+            "distinct team users depositing identical user-scope memory must not collide"
+        );
+    }
+
+    // Owner-scoped prefix and ID queries must return strictly each user's own row.
+    let a_rules = store
+        .list_user_memories_by_title_prefix_for_owner(&user_a, "ws-alice", None, "Tool rule:")
+        .await?;
+    let b_rules = store
+        .list_user_memories_by_title_prefix_for_owner(&user_b, "ws-bob", None, "Tool rule:")
+        .await?;
+    assert_eq!(a_rules.len(), 1);
+    assert_eq!(a_rules[0].memory_id, mem_a.memory_id);
+    assert_eq!(b_rules.len(), 1);
+    assert_eq!(b_rules[0].memory_id, mem_b.memory_id);
+
+    let cross_fetch = store
+        .get_memories_by_ids_for_owner(&user_a, &[mem_a.memory_id.clone(), mem_b.memory_id.clone()])
+        .await?;
+    assert_eq!(cross_fetch.len(), 1);
+    assert_eq!(cross_fetch[0].memory_id, mem_a.memory_id);
+    Ok(())
+}

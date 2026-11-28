@@ -16,7 +16,7 @@ impl TaskStorePort for SqliteRuntimeStateStore {
         task: &TaskId,
     ) -> Result<Option<TaskRecord>> {
         let row = sqlx::query("SELECT t.task_id,t.session_id,COALESCE(t.turn_id,'') AS turn_id,t.workspace_id,t.input_text,t.lifecycle_state,t.created_at,t.updated_at FROM tasks t JOIN sessions s ON s.session_id=t.session_id WHERE s.owner_id=?1 AND EXISTS (SELECT 1 FROM team_users u WHERE u.user_id=s.owner_id AND u.enabled=1 AND u.user_id!='00000000-0000-0000-0000-000000000000') AND (s.project_id IS NULL OR EXISTS (SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)) AND t.task_id=?2")
-            .bind(owner.0.to_string()).bind(task.0.to_string()).fetch_optional(&self.pool).await?;
+            .bind(owner.0.to_string()).bind(task.0.to_string()).fetch_optional(&self.read_pool).await?;
         row.map(map_task_row).transpose()
     }
     async fn list_tasks_for_owner(
@@ -25,7 +25,7 @@ impl TaskStorePort for SqliteRuntimeStateStore {
         limit: usize,
     ) -> Result<Vec<TaskRecord>> {
         let rows = sqlx::query("SELECT t.task_id,t.session_id,COALESCE(t.turn_id,'') AS turn_id,t.workspace_id,t.input_text,t.lifecycle_state,t.created_at,t.updated_at FROM tasks t JOIN sessions s ON s.session_id=t.session_id WHERE s.owner_id=?1 AND EXISTS (SELECT 1 FROM team_users u WHERE u.user_id=s.owner_id AND u.enabled=1 AND u.user_id!='00000000-0000-0000-0000-000000000000') AND (s.project_id IS NULL OR EXISTS (SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)) ORDER BY t.created_at DESC,t.task_id DESC LIMIT ?2")
-            .bind(owner.0.to_string()).bind(limit.clamp(1,100) as i64).fetch_all(&self.pool).await?;
+            .bind(owner.0.to_string()).bind(limit.clamp(1,100) as i64).fetch_all(&self.read_pool).await?;
         rows.into_iter().map(map_task_row).collect()
     }
     async fn list_session_tasks_for_owner(
@@ -35,7 +35,7 @@ impl TaskStorePort for SqliteRuntimeStateStore {
         limit: usize,
     ) -> Result<Vec<TaskRecord>> {
         let rows = sqlx::query("SELECT t.task_id,t.session_id,COALESCE(t.turn_id,'') AS turn_id,t.workspace_id,t.input_text,t.lifecycle_state,t.created_at,t.updated_at FROM tasks t JOIN sessions s ON s.session_id=t.session_id WHERE s.owner_id=?1 AND s.governance_stop_required=0 AND EXISTS (SELECT 1 FROM team_users u WHERE u.user_id=s.owner_id AND u.enabled=1 AND u.user_id!='00000000-0000-0000-0000-000000000000') AND (s.project_id IS NULL OR EXISTS (SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)) AND t.session_id=?2 ORDER BY t.created_at DESC,t.task_id DESC LIMIT ?3")
-            .bind(owner.0.to_string()).bind(session_id.0.to_string()).bind(limit.clamp(1,100) as i64).fetch_all(&self.pool).await?;
+            .bind(owner.0.to_string()).bind(session_id.0.to_string()).bind(limit.clamp(1,100) as i64).fetch_all(&self.read_pool).await?;
         rows.into_iter().map(map_task_row).collect()
     }
 
@@ -89,7 +89,7 @@ impl TaskStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(task_id.0.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
 
         row.map(map_task_row).transpose()
@@ -109,7 +109,7 @@ impl TaskStorePort for SqliteRuntimeStateStore {
         )
         .bind(session_id.0.to_string())
         .bind(turn_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
 
         row.map(map_task_row).transpose()
@@ -145,7 +145,7 @@ impl TaskStorePort for SqliteRuntimeStateStore {
             ORDER BY created_at DESC, task_id DESC
             "#,
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await?;
 
         rows.into_iter().map(map_task_row).collect()
@@ -161,7 +161,7 @@ impl TaskStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(session_id.0.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await?;
 
         rows.into_iter().map(map_task_row).collect()
@@ -190,10 +190,79 @@ impl TaskStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(session_id.0.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
 
         row.map(map_task_row).transpose()
+    }
+
+    async fn claim_queued_delegated_subtask(
+        &self,
+        task_id: Option<&TaskId>,
+    ) -> Result<Option<TaskRecord>> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let candidate_id: Option<String> = sqlx::query_scalar(
+            r#"
+            SELECT t.task_id
+            FROM tasks t
+            JOIN task_graph_edges e ON e.child_task_id = t.task_id
+            JOIN sessions s ON s.session_id = t.session_id
+            WHERE t.lifecycle_state = 'QUEUED'
+              AND e.relationship_kind = 'delegated_subtask'
+              AND s.governance_stop_required = 0
+              AND (?1 IS NULL OR t.task_id = ?1)
+              AND (
+                  s.owner_id = '00000000-0000-0000-0000-000000000000'
+                  OR (
+                      EXISTS (
+                          SELECT 1 FROM team_users u
+                          WHERE u.user_id = s.owner_id AND u.enabled = 1
+                      )
+                      AND (
+                          s.project_id IS NULL
+                          OR EXISTS (
+                              SELECT 1 FROM team_projects p
+                              JOIN team_project_members m ON m.project_id = p.project_id
+                              WHERE p.project_id = s.project_id
+                                AND p.enabled = 1
+                                AND m.user_id = s.owner_id
+                          )
+                      )
+                  )
+              )
+            ORDER BY t.created_at ASC, t.task_id ASC
+            LIMIT 1
+            "#,
+        )
+        .bind(task_id.map(|id| id.0.to_string()))
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some(claimed_id) = candidate_id else {
+            tx.commit().await?;
+            return Ok(None);
+        };
+        let now = format_timestamp(time::OffsetDateTime::now_utc())?;
+        let changed = sqlx::query(
+            "UPDATE tasks SET lifecycle_state = 'EXECUTING', updated_at = ?2 WHERE task_id = ?1 AND lifecycle_state = 'QUEUED'",
+        )
+        .bind(&claimed_id)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if changed != 1 {
+            tx.commit().await?;
+            return Ok(None);
+        }
+        let row = sqlx::query(
+            "SELECT task_id, session_id, COALESCE(turn_id, '') AS turn_id, workspace_id, input_text, lifecycle_state, created_at, updated_at FROM tasks WHERE task_id = ?1",
+        )
+        .bind(&claimed_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Some(map_task_row(row)?))
     }
 }
 

@@ -134,6 +134,15 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
     }
 
     async fn get_memories_by_ids(&self, memory_ids: &[MemoryId]) -> Result<Vec<MemoryRecord>> {
+        self.get_memories_by_ids_for_owner(&zen_agent_domain::UserId::local_single_user(), memory_ids)
+            .await
+    }
+
+    async fn get_memories_by_ids_for_owner(
+        &self,
+        owner: &zen_agent_domain::UserId,
+        memory_ids: &[MemoryId],
+    ) -> Result<Vec<MemoryRecord>> {
         let mut seen = HashSet::new();
         let mut unique_ids = Vec::with_capacity(memory_ids.len());
         for id in memory_ids {
@@ -146,8 +155,10 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         }
 
         let mut builder = QueryBuilder::new(
-            "SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at FROM memories WHERE owner_id='00000000-0000-0000-0000-000000000000' AND memory_id IN (",
+            "SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at FROM memories WHERE owner_id=",
         );
+        builder.push_bind(owner.0.to_string());
+        builder.push(" AND memory_id IN (");
         {
             let mut separated = builder.separated(", ");
             for id in &unique_ids {
@@ -156,7 +167,7 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         }
         builder.push(")");
 
-        let rows = builder.build().fetch_all(&self.pool).await?;
+        let rows = builder.build().fetch_all(&self.read_pool).await?;
         let mut by_id = std::collections::HashMap::with_capacity(rows.len());
         for row in rows {
             let record = map_memory_row(row)?;
@@ -519,6 +530,22 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
 
     async fn list_user_memories_by_title_prefix(
         &self,
+        workspace_id: &str,
+        session_id: Option<&SessionId>,
+        title_prefix: &str,
+    ) -> Result<Vec<MemoryRecord>> {
+        self.list_user_memories_by_title_prefix_for_owner(
+            &zen_agent_domain::UserId::local_single_user(),
+            workspace_id,
+            session_id,
+            title_prefix,
+        )
+        .await
+    }
+
+    async fn list_user_memories_by_title_prefix_for_owner(
+        &self,
+        owner: &zen_agent_domain::UserId,
         _workspace_id: &str,
         _session_id: Option<&SessionId>,
         title_prefix: &str,
@@ -528,7 +555,7 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
             r#"
             SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at
             FROM memories
-            WHERE owner_id='00000000-0000-0000-0000-000000000000'
+            WHERE owner_id = ?2
               AND scope = 'USER'
               AND (
                   ?1 = ''
@@ -538,7 +565,8 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(title_prefix)
-        .fetch_all(&self.pool)
+        .bind(owner.0.to_string())
+        .fetch_all(&self.read_pool)
         .await?;
 
         let mut records = rows
@@ -2624,26 +2652,86 @@ async fn persist_deposition_run_tx(
     Ok(())
 }
 
+async fn resolve_candidate_owner_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    candidate: &MemoryDepositionCandidate,
+    accepted_memory: Option<&MemoryRecord>,
+) -> Result<zen_agent_domain::UserId> {
+    if let Some(memory) = accepted_memory {
+        let resolved = resolve_memory_owner_tx(tx, memory, &candidate.source_event_ids).await?;
+        if resolved != zen_agent_domain::UserId::local_single_user() {
+            return Ok(resolved);
+        }
+    }
+    if let Some(first_event) = candidate.source_event_ids.first() {
+        if let Some(owner) = sqlx::query_scalar::<_, String>(
+            "SELECT s.owner_id FROM runtime_events e JOIN sessions s ON s.session_id = e.session_id WHERE e.event_id = ?1 LIMIT 1",
+        )
+        .bind(first_event)
+        .fetch_optional(&mut **tx)
+        .await?
+        {
+            if let Ok(uuid) = Uuid::parse_str(&owner) {
+                return Ok(zen_agent_domain::UserId(uuid));
+            }
+        }
+    }
+    if !candidate.workspace_id.trim().is_empty() {
+        if let Some(owner) = sqlx::query_scalar::<_, String>(
+            "SELECT owner_id FROM team_workspaces WHERE workspace_id = ?1 LIMIT 1",
+        )
+        .bind(&candidate.workspace_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        {
+            if let Ok(uuid) = Uuid::parse_str(&owner) {
+                return Ok(zen_agent_domain::UserId(uuid));
+            }
+        }
+    }
+    Ok(zen_agent_domain::UserId::local_single_user())
+}
+
 async fn admit_deposition_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    candidate: MemoryDepositionCandidate,
+    mut candidate: MemoryDepositionCandidate,
     accepted_memory: Option<MemoryRecord>,
     allow_review_update: bool,
     fts_readiness: &FtsReadinessCache,
 ) -> Result<zen_agent_domain::MemoryDepositionAdmissionReceipt> {
     candidate.validate()?;
+    let owner = resolve_candidate_owner_tx(tx, &candidate, accepted_memory.as_ref()).await?;
+    let expected_v2 = zen_agent_domain::derive_memory_deposition_duplicate_key_v2(
+        &candidate.workspace_id,
+        &candidate.scope,
+        candidate.kind,
+        candidate.rule_sub_key.as_deref().unwrap_or_default(),
+        &candidate.content_preview,
+    )?;
+    let expected_v3 = zen_agent_domain::derive_memory_deposition_duplicate_key_v3(
+        &owner,
+        &candidate.workspace_id,
+        &candidate.scope,
+        candidate.kind,
+        candidate.rule_sub_key.as_deref().unwrap_or_default(),
+        &candidate.content_preview,
+    )?;
     if !allow_review_update
-        && candidate.duplicate_key
-            != zen_agent_domain::derive_memory_deposition_duplicate_key_v2(
-                &candidate.workspace_id,
-                &candidate.scope,
-                candidate.kind,
-                candidate.rule_sub_key.as_deref().unwrap_or_default(),
-                &candidate.content_preview,
-            )?
+        && candidate.duplicate_key != expected_v2
+        && candidate.duplicate_key != expected_v3
     {
         anyhow::bail!("deposition key does not match its scoped content");
     }
+    // Partition MemoryScope::User duplicate keys by owner_id for Team users so distinct members
+    // depositing identical preferences never collide or leak each other's candidate metadata.
+    // Keep duplicate_key_version = 2 to satisfy the v0.20.1 anti-legacy-writer SQLite trigger
+    // across both fresh and already-migrated databases.
+    if candidate.scope == MemoryScope::User
+        && owner != zen_agent_domain::UserId::local_single_user()
+    {
+        candidate.duplicate_key = expected_v3;
+    }
+    let duplicate_key_version = 2i64;
     if !allow_review_update
         && candidate.state == MemoryDepositionState::Accepted
         && accepted_memory.is_none()
@@ -2703,7 +2791,7 @@ async fn admit_deposition_tx(
         .bind(if accepted_memory.is_some() { None } else { candidate.accepted_memory_id.as_ref().map(|id| id.0.to_string()) })
         .bind(format_timestamp(candidate.created_at)?)
         .bind(format_timestamp(candidate.updated_at)?)
-        .bind(2i64)
+        .bind(duplicate_key_version)
         .execute(&mut **tx)
         .await?;
 
@@ -2721,7 +2809,6 @@ async fn admit_deposition_tx(
                 anyhow::bail!("accepted memory does not match deposition candidate");
             }
             memory.validate()?;
-            let owner = resolve_memory_owner_tx(tx, &memory, &candidate.source_event_ids).await?;
             insert_memory_tx_for_owner(tx, &memory, &owner, fts_readiness).await?;
             sqlx::query("UPDATE memory_deposition_candidates SET state='accepted', accepted_memory_id=?1 WHERE candidate_id=?2 AND state='proposed'")
                     .bind(memory.memory_id.0.to_string()).bind(candidate.candidate_id.0.to_string()).execute(&mut **tx).await?;

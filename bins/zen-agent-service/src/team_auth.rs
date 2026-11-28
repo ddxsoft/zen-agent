@@ -100,6 +100,8 @@ pub struct TeamIngress {
             >,
         >,
     >,
+    pub(crate) shutdown_token: tokio_util::sync::CancellationToken,
+    pub(crate) provider_state: Option<crate::grpc::SwitchableChatModel>,
     rate_limiter: zen_agent_http::team::TeamRateLimiter,
     resources: Option<(
         Arc<SqliteRuntimeStateStore>,
@@ -109,6 +111,14 @@ pub struct TeamIngress {
 impl TeamIngress {
     pub fn with_governance_app(mut self, app: zen_agent_app::ZenAgentApp) -> Self {
         self.governance_app = Some(app);
+        self
+    }
+    pub fn with_provider_state(mut self, state: crate::grpc::SwitchableChatModel) -> Self {
+        self.provider_state = Some(state);
+        self
+    }
+    pub fn with_shutdown_token(mut self, token: tokio_util::sync::CancellationToken) -> Self {
+        self.shutdown_token = token;
         self
     }
     pub fn new(
@@ -134,6 +144,8 @@ impl TeamIngress {
             resources: None,
             workspace_files: None,
             active_prompt_tasks: Default::default(),
+            shutdown_token: tokio_util::sync::CancellationToken::new(),
+            provider_state: None,
             rate_limiter: zen_agent_http::team::TeamRateLimiter::new(),
         })
     }
@@ -264,6 +276,8 @@ impl TeamIngress {
                 resources: None,
                 workspace_files: None,
                 active_prompt_tasks: Default::default(),
+                shutdown_token: tokio_util::sync::CancellationToken::new(),
+                provider_state: None,
                 rate_limiter: zen_agent_http::team::TeamRateLimiter::new(),
             });
         }

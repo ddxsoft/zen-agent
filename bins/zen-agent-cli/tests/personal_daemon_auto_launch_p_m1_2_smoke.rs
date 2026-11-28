@@ -21,6 +21,13 @@ fn remote_and_explicit_endpoints_never_trigger_local_auto_launch() {
     assert!(is_local_loopback_endpoint("http://[::1]:50051"));
     assert!(!is_local_loopback_endpoint("https://zen.example.com"));
     assert!(!is_local_loopback_endpoint("http://10.0.0.5:50051"));
+    assert!(!is_local_loopback_endpoint("https://127.0.0.1:50051"));
+    assert!(!is_local_loopback_endpoint("https://localhost:50051"));
+    assert!(!is_local_loopback_endpoint("http://127.0.0.1:0"));
+    assert!(!is_local_loopback_endpoint("http://localhost:0"));
+    assert!(!is_local_loopback_endpoint("http://127.0.0.1:50051/api"));
+    assert!(!is_local_loopback_endpoint("http://user@127.0.0.1:50051"));
+    assert!(!is_local_loopback_endpoint("http://127.0.0.1:50051?foo=1"));
 
     let temp = tempfile::tempdir().unwrap();
     assert_eq!(

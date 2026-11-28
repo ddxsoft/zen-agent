@@ -7,23 +7,25 @@ use zen_agent_domain::{
 
 pub const DEFAULT_READONLY_TOOL_CONCURRENCY: usize = 4;
 
-/// Pure read-only tools safe to execute in bounded parallel batches without
+/// Pure read-only registered tools safe to execute in bounded parallel batches without
 /// mutating workspace state or colliding on write locks.
 pub fn is_parallel_read_only_tool(tool_name: &str) -> bool {
     matches!(
         tool_name,
-        "native.read_file"
-            | "native.list_dir"
-            | "native.glob"
-            | "native.grep"
-            | "native.search_files"
-            | "native.read_workspace_file"
+        "native.fs.read"
+            | "native.fs.list"
+            | "native.fs.glob"
+            | "native.fs.grep"
+            | "native.git.status"
+            | "native.git.log"
+            | "native.git.diff"
+            | "native.git.show"
             | "native.history.search"
             | "native.history.read"
-            | "native.knowledge.search"
-            | "native.knowledge.fetch"
+            | "knowledge.search"
+            | "knowledge.fetch"
             | "native.web.search"
-            | "native.web.extract"
+            | "native.web.fetch"
     )
 }
 
@@ -81,6 +83,16 @@ tokio::task_local! {
     pub(crate) static PREFETCHED_READONLY_TOOL_RESULT: std::cell::RefCell<
         Option<(String, String, std::result::Result<zen_agent_ports::ToolExecutionResult, String>)>
     >;
+}
+
+pub(crate) fn has_prefetched_readonly_result(tool_name: &str, input_json: &str) -> bool {
+    PREFETCHED_READONLY_TOOL_RESULT
+        .try_with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .is_some_and(|(name, input, _)| name == tool_name && input == input_json)
+        })
+        .unwrap_or(false)
 }
 
 pub(crate) fn take_prefetched_readonly_result(
@@ -179,14 +191,13 @@ pub(crate) trait ModelToolCallRuntimePort: Sync {
 
     async fn prefetch_readonly_tool_calls(
         &self,
+        _turn_context: &crate::session::cancellation::TurnExecutionContext,
         _session: &SessionRecord,
         _executing_task: &TaskRecord,
         _tool_calls: &[ModelToolCall],
-    ) -> std::collections::HashMap<
-        String,
-        std::result::Result<zen_agent_ports::ToolExecutionResult, String>,
-    > {
-        std::collections::HashMap::new()
+        _visible_tool_names: Option<&[String]>,
+    ) -> Vec<Option<std::result::Result<zen_agent_ports::ToolExecutionResult, String>>> {
+        vec![None; _tool_calls.len()]
     }
 }
 
@@ -267,19 +278,23 @@ impl ModelToolCallOutcomeService {
         } = input;
         messages.push(ModelMessage::assistant_tool_calls(tool_calls.clone()));
         for batch in partition_tool_call_batches(tool_calls) {
-            let (batch_calls, mut prefetched) = match batch {
+            let (batch_calls, prefetched) = match batch {
                 ToolCallBatch::ParallelReadOnly(calls) => {
                     let results = runtime
-                        .prefetch_readonly_tool_calls(&session, &executing_task, &calls)
+                        .prefetch_readonly_tool_calls(
+                            &turn_context,
+                            &session,
+                            &executing_task,
+                            &calls,
+                            visible_tool_names.as_deref(),
+                        )
                         .await;
                     (calls, results)
                 }
-                ToolCallBatch::Sequential(single) => {
-                    (vec![single], std::collections::HashMap::new())
-                }
+                ToolCallBatch::Sequential(single) => (vec![single], vec![None]),
             };
-            for tool_call in batch_calls {
-                let prefetched_entry = prefetched.remove(&tool_call.tool_call_id).map(|res| {
+            for (tool_call, maybe_res) in batch_calls.into_iter().zip(prefetched.into_iter()) {
+                let prefetched_entry = maybe_res.map(|res| {
                     (
                         tool_call.tool_name.clone(),
                         tool_call.arguments_json.clone(),
