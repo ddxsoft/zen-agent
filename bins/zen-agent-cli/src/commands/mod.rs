@@ -18,6 +18,7 @@ mod task;
 use crate::client;
 use anyhow::Result;
 use std::path::PathBuf;
+use zen_agent_client::SkillClient;
 
 pub async fn run_scheduler_status_command(endpoint: String, json: bool) -> Result<String> {
     let status = client::get_scheduler_status(endpoint).await?;
@@ -615,7 +616,10 @@ pub async fn run_skills_explain_json_command(
 }
 
 pub async fn run_skill_packages_list_command(endpoint: String) -> Result<String> {
-    let packages = client::list_skill_packages(endpoint).await?;
+    let packages = SkillClient::connect(&endpoint)
+        .await?
+        .list_skill_packages(None)
+        .await?;
     Ok(packages
         .into_iter()
         .map(|package| {
@@ -650,7 +654,15 @@ pub async fn run_skill_packages_inspect_command(
     endpoint: String,
     skill_name: String,
 ) -> Result<String> {
-    let package = client::inspect_skill_package(endpoint, skill_name).await?;
+    let skills = SkillClient::connect(&endpoint).await?;
+    render_skill_package_inspect(&skills, skill_name).await
+}
+
+pub(crate) async fn render_skill_package_inspect(
+    skills: &SkillClient,
+    skill_name: String,
+) -> Result<String> {
+    let package = skills.inspect_skill_package(skill_name).await?;
     let linked_files = package
         .linked_files
         .iter()
@@ -732,7 +744,18 @@ pub async fn run_skill_packages_view_command(
     skill_name: String,
     relative_path: String,
 ) -> Result<String> {
-    let view = client::view_skill_package_file(endpoint, skill_name, relative_path).await?;
+    let skills = SkillClient::connect(&endpoint).await?;
+    render_skill_package_view(&skills, skill_name, relative_path).await
+}
+
+pub(crate) async fn render_skill_package_view(
+    skills: &SkillClient,
+    skill_name: String,
+    relative_path: String,
+) -> Result<String> {
+    let view = skills
+        .view_skill_package_file(skill_name, relative_path)
+        .await?;
     Ok(format!(
         "skill_package: {}\npath: {}\nsize_bytes: {}\ntruncated: {}\n{}",
         view.skill_name, view.relative_path, view.size_bytes, view.truncated, view.content
@@ -744,9 +767,10 @@ pub async fn run_skill_packages_disable_command(
     skill_name: String,
     reason: String,
 ) -> Result<String> {
-    let state =
-        client::set_skill_package_state(endpoint, skill_name, "disabled".to_owned(), reason)
-            .await?;
+    let state = SkillClient::connect(&endpoint)
+        .await?
+        .set_skill_package_state(skill_name, "disabled".to_owned(), reason, None)
+        .await?;
     Ok(format!(
         "skill_package: {}\nstate: {}\ndisabled_reason: {}\nupdated_at: {}\n",
         state.skill_name, state.runtime_state, state.disabled_reason, state.updated_at
@@ -757,9 +781,10 @@ pub async fn run_skill_packages_enable_command(
     endpoint: String,
     skill_name: String,
 ) -> Result<String> {
-    let state =
-        client::set_skill_package_state(endpoint, skill_name, "enabled".to_owned(), String::new())
-            .await?;
+    let state = SkillClient::connect(&endpoint)
+        .await?
+        .set_skill_package_state(skill_name, "enabled".to_owned(), String::new(), None)
+        .await?;
     Ok(format!(
         "skill_package: {}\nstate: {}\ndisabled_reason: {}\nupdated_at: {}\n",
         state.skill_name, state.runtime_state, state.disabled_reason, state.updated_at
@@ -770,7 +795,15 @@ pub async fn run_skill_packages_explain_command(
     endpoint: String,
     skill_name: String,
 ) -> Result<String> {
-    let explanation = client::explain_skill_package(endpoint, skill_name).await?;
+    let skills = SkillClient::connect(&endpoint).await?;
+    render_skill_package_explain(&skills, skill_name).await
+}
+
+pub(crate) async fn render_skill_package_explain(
+    skills: &SkillClient,
+    skill_name: String,
+) -> Result<String> {
+    let explanation = skills.explain_skill_package(skill_name).await?;
     Ok(format!(
         concat!(
             "skill_package: {}\n",
@@ -3080,7 +3113,10 @@ async fn format_approval_response(
     snapshot: client::ApprovalResponseSnapshot,
 ) -> Result<String> {
     if snapshot.task_id.is_empty() {
-        return Ok(format!("approval {}: {}", snapshot.approval_request_id, snapshot.approval_state));
+        return Ok(format!(
+            "approval {}: {}",
+            snapshot.approval_request_id, snapshot.approval_state
+        ));
     }
     let next_pending = if snapshot
         .task_lifecycle_state

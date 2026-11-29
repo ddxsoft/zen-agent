@@ -1640,6 +1640,16 @@ Use scripts carefully.
     let (shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
     let endpoint = profile_endpoint(&layout)?;
 
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while zen_agent_client::probe_service(&endpoint, Duration::from_millis(100))
+            .await
+            .is_err()
+        {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?;
+
     let listed = zen_agent_cli::run_skill_packages_list_command(endpoint.clone()).await?;
     assert!(listed.contains("skill_package: skill.viewable"));
     assert!(listed.contains("state: enabled"));

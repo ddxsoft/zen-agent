@@ -472,6 +472,48 @@ async fn daily_skill_binary_json_and_closed_stdin_only_prepare() -> anyhow::Resu
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn skill_package_commands_run_against_unified_skill_control() -> anyhow::Result<()> {
+    let (endpoint, shutdown, task) = support::spawn_unified_skill_test_server().await?;
+    let package = "skill.cli-e2e";
+    for (args, expected_text) in [
+        (vec!["list"], package),
+        (vec!["inspect", package], "description: Review rust code"),
+        (
+            vec!["view", package, "SKILL.md"],
+            "Use this fixture for CLI integration coverage.",
+        ),
+        (
+            vec!["disable", package, "--reason", "migration fixture"],
+            "migration fixture",
+        ),
+        (vec!["explain", package], "reason_code: disabled"),
+        (vec!["enable", package], "enabled"),
+    ] {
+        let output = support::command::zen_command(&endpoint)
+            .args(["skill", "packages"])
+            .args(&args)
+            .arg("--json")
+            .output()?;
+        let stdout = String::from_utf8(output.stdout)?;
+        assert!(
+            output.status.success(),
+            "{args:?}: {stdout} {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let reply = support::assert_ok_json(&stdout);
+        assert!(
+            reply["data"].to_string().contains(expected_text),
+            "{args:?}: {reply}"
+        );
+        if matches!(args[0], "inspect" | "view" | "explain") {
+            assert!(reply["data"]["text"].is_string(), "{args:?}: {reply}");
+        }
+    }
+    support::shutdown_test_server(shutdown, task).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn daily_skill_actual_pty_requires_one_y_or_n() -> anyhow::Result<()> {
     let (endpoint, shutdown, task) = support::spawn_daily_skill_test_server().await?;
     for (answer, revision) in [(b"y\r\n".as_slice(), 1), (b"n\r\n".as_slice(), 0)] {

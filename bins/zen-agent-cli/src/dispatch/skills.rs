@@ -202,7 +202,6 @@ async fn dispatch_packages(
     context: &CommandContext,
     command: SkillPackageCommand,
 ) -> CommandResult {
-    let endpoint = context.client.endpoint().to_owned();
     let skills = context.client.skills();
     match command {
         SkillPackageCommand::List { workspace_id } => {
@@ -229,13 +228,13 @@ async fn dispatch_packages(
             )))
         }
         SkillPackageCommand::Inspect { skill_name } => super::rendered_outcome(
-            crate::run_skill_packages_inspect_command(endpoint, skill_name).await,
+            crate::commands::render_skill_package_inspect(&skills, skill_name).await,
         ),
         SkillPackageCommand::View {
             skill_name,
             relative_path,
         } => super::rendered_outcome(
-            crate::run_skill_packages_view_command(endpoint, skill_name, relative_path).await,
+            crate::commands::render_skill_package_view(&skills, skill_name, relative_path).await,
         ),
         SkillPackageCommand::Disable {
             skill_name,
@@ -282,7 +281,7 @@ async fn dispatch_packages(
             )))
         }
         SkillPackageCommand::Explain { skill_name } => super::rendered_outcome(
-            crate::run_skill_packages_explain_command(endpoint, skill_name).await,
+            crate::commands::render_skill_package_explain(&skills, skill_name).await,
         ),
     }
 }
