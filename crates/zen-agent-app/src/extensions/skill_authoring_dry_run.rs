@@ -112,21 +112,6 @@ pub async fn dry_run_skill_package_fresh(
             }
         }
     };
-    let blocks = truth
-        .package
-        .context_blocks
-        .iter()
-        .map(|block| SkillAuthoringBlockSummaryInput {
-            title: block.title.clone(),
-            estimated_bytes: block.content.len() as u32,
-            included,
-            reason: if included {
-                None
-            } else {
-                attachment_reasons.first().cloned()
-            },
-        })
-        .collect();
     let rendered_blocks = if included {
         truth.package.context_blocks.clone()
     } else {
@@ -134,6 +119,47 @@ pub async fn dry_run_skill_package_fresh(
     };
     let index = build_skill_index_entries(vec![truth.package.clone()]);
     let projection = project_skill_authoring_render(&rendered_blocks, &index);
+    let over_budget = projection.budget_posture == SkillAuthoringBudgetPosture::ExceedsLimit;
+    let effective_included = included && !over_budget;
+    let mut attachment_reasons = attachment_reasons;
+    if over_budget
+        && !attachment_reasons
+            .iter()
+            .any(|reason| *reason == SkillReasonCode::BudgetBlocked)
+    {
+        attachment_reasons.push(SkillReasonCode::BudgetBlocked);
+    }
+    let fixture_matched = fixture_prompt_matches_package(request.fixture_prompt(), &truth.package);
+    attachment_reasons.push(SkillReasonCode::Unknown(
+        if fixture_matched {
+            "skill.authoring.fixture_prompt_matched"
+        } else {
+            "skill.authoring.fixture_prompt_unmatched"
+        }
+        .to_owned(),
+    ));
+    let blocks = truth
+        .package
+        .context_blocks
+        .iter()
+        .map(|block| SkillAuthoringBlockSummaryInput {
+            title: block.title.clone(),
+            estimated_bytes: block.content.len() as u32,
+            included: effective_included,
+            reason: if effective_included {
+                None
+            } else if over_budget {
+                Some(SkillReasonCode::BudgetBlocked)
+            } else {
+                attachment_reasons.first().cloned()
+            },
+        })
+        .collect();
+    let mut digest_hasher = <sha2::Sha256 as sha2::Digest>::new();
+    sha2::Digest::update(&mut digest_hasher, projection.digest.as_bytes());
+    sha2::Digest::update(&mut digest_hasher, b"\nfixture:");
+    sha2::Digest::update(&mut digest_hasher, request.fixture_prompt().as_bytes());
+    let simulation_digest = format!("sha256:{:x}", sha2::Digest::finalize(digest_hasher));
     let mut requirements = Vec::new();
     for name in &truth.package.conditions.requires_tools {
         let spec = tool_specs
@@ -182,33 +208,39 @@ pub async fn dry_run_skill_package_fresh(
             requirements.push(SkillAuthoringRequirementInput {
                 kind: SkillAuthoringRequirementKind::Executable,
                 name: tool.normalized_tool_name.clone(),
-                available: false,
+                available: tool.state == zen_agent_domain::ExecutableSourceState::CatalogVisible,
             });
             would_require.push(SkillAuthoringWouldRequireInput {
                 kind: SkillAuthoringWouldRequireKind::Readiness,
-                reason: SkillReasonCode::RequiredRuntimeMissing,
+                reason: SkillReasonCode::SetupRequired,
             });
             if tool.requires_approval_hint {
                 would_require.push(SkillAuthoringWouldRequireInput {
                     kind: SkillAuthoringWouldRequireKind::Approval,
-                    reason: SkillReasonCode::RequiredRuntimeMissing,
+                    reason: SkillReasonCode::Unknown(
+                        "skill.authoring.approval_required".to_owned(),
+                    ),
                 });
             }
             if !tool.required_sandbox_capabilities.is_empty() {
                 would_require.push(SkillAuthoringWouldRequireInput {
                     kind: SkillAuthoringWouldRequireKind::Sandbox,
-                    reason: SkillReasonCode::RequiredRuntimeMissing,
+                    reason: SkillReasonCode::Unknown(
+                        "skill.authoring.sandbox_required".to_owned(),
+                    ),
                 });
             }
             if tool.max_result_bytes.is_some() {
                 would_require.push(SkillAuthoringWouldRequireInput {
                     kind: SkillAuthoringWouldRequireKind::Budget,
-                    reason: SkillReasonCode::RequiredRuntimeMissing,
+                    reason: SkillReasonCode::Unknown(
+                        "skill.authoring.result_budget_capped".to_owned(),
+                    ),
                 });
             }
         }
     }
-    let final_posture = if projection.budget_posture == SkillAuthoringBudgetPosture::ExceedsLimit {
+    let final_posture = if over_budget {
         SkillAuthoringSimulationPosture::OverBudget
     } else {
         simulation_posture
@@ -219,7 +251,7 @@ pub async fn dry_run_skill_package_fresh(
         attachment_reasons,
         blocks,
         projection.rendered,
-        projection.digest,
+        simulation_digest,
         projection.estimated_bytes,
         projection.estimated_tokens,
         projection.limit_bytes,
@@ -228,6 +260,34 @@ pub async fn dry_run_skill_package_fresh(
         would_require,
     )
     .map_err(SkillAuthoringDryRunError::SnapshotRejected)
+}
+
+fn fixture_prompt_matches_package(
+    fixture_prompt: &str,
+    package: &zen_agent_domain::SkillPackageDescriptor,
+) -> bool {
+    let normalize = |value: &str| -> std::collections::BTreeSet<String> {
+        value
+            .chars()
+            .flat_map(char::to_lowercase)
+            .map(|ch| if ch.is_alphanumeric() { ch } else { ' ' })
+            .collect::<String>()
+            .split_whitespace()
+            .filter(|token| token.len() >= 2)
+            .map(str::to_owned)
+            .collect()
+    };
+    let prompt_tokens = normalize(fixture_prompt);
+    if prompt_tokens.is_empty() {
+        return false;
+    }
+    let mut skill_tokens = normalize(&package.metadata.name);
+    skill_tokens.extend(normalize(&package.metadata.description));
+    skill_tokens.extend(normalize(&package.metadata.category));
+    for tag in &package.metadata.tags {
+        skill_tokens.extend(normalize(tag));
+    }
+    prompt_tokens.iter().any(|token| skill_tokens.contains(token))
 }
 
 fn map_check_error(error: SkillAuthoringCheckError) -> SkillAuthoringDryRunError {

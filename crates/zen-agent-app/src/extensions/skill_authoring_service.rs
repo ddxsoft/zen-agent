@@ -119,16 +119,30 @@ impl SkillAuthoringService {
         .map_err(SkillAuthoringCreateError::Validation)?;
         let check = check_skill_package_fresh(self.catalog.clone(), check_request).await;
         match check {
-            Ok(check) => build_skill_authoring_create_snapshot(
-                request.workspace_id().to_owned(),
-                request.name().to_owned(),
-                receipt.relative_package_path,
-                zen_agent_domain::SkillAuthoringPosture::Created,
-                Some(check),
-                None,
-                SkillActionReasonCode::CheckSkillPackage,
-            )
-            .map_err(SkillAuthoringCreateError::SnapshotRejected),
+            Ok(check) => {
+                let blocked = matches!(
+                    check.posture(),
+                    zen_agent_domain::SkillAuthoringPosture::Blocked
+                );
+                build_skill_authoring_create_snapshot(
+                    request.workspace_id().to_owned(),
+                    request.name().to_owned(),
+                    receipt.relative_package_path,
+                    if blocked {
+                        zen_agent_domain::SkillAuthoringPosture::CreatedButValidationFailed
+                    } else {
+                        zen_agent_domain::SkillAuthoringPosture::Created
+                    },
+                    Some(check),
+                    if blocked {
+                        Some(SkillReasonCode::AuthoringDiagnosticsPresent)
+                    } else {
+                        None
+                    },
+                    SkillActionReasonCode::CheckSkillPackage,
+                )
+                .map_err(SkillAuthoringCreateError::SnapshotRejected)
+            }
             Err(_) => build_skill_authoring_create_snapshot(
                 request.workspace_id().to_owned(),
                 request.name().to_owned(),

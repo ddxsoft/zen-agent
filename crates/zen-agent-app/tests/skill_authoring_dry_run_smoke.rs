@@ -374,4 +374,29 @@ async fn dry_run_uses_one_fresh_truth_read_and_never_calls_writer() {
     );
     assert_eq!(tools.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert!(!snapshot.rendered_preview().contains("fixture only"));
+
+    let matching_request = zen_agent_app::validate_dry_run_skill_package_request(
+        zen_agent_app::DryRunSkillPackageRequest {
+            workspace_id: "workspace-1".into(),
+            name: "skill-allowed".into(),
+            fixture_prompt: "run the test package".into(),
+        },
+    )
+    .unwrap();
+    let matching_snapshot = zen_agent_app::dry_run_skill_package_fresh(
+        catalog.clone(),
+        tools.clone(),
+        matching_request,
+    )
+    .await
+    .unwrap();
+    assert_ne!(snapshot.rendered_digest(), matching_snapshot.rendered_digest());
+    assert!(matching_snapshot
+        .attachment_reasons()
+        .iter()
+        .any(|r| r.as_str() == "skill.authoring.fixture_prompt_matched"));
+    assert!(snapshot
+        .attachment_reasons()
+        .iter()
+        .any(|r| r.as_str() == "skill.authoring.fixture_prompt_unmatched"));
 }

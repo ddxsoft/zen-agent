@@ -203,9 +203,11 @@ fn issues_from_package(
     }
 
     for name in &package.readiness.required_environment_variables {
-        issues.push(readiness_issue(format!(
-            "Required environment variable is missing: {name}."
-        )));
+        if std::env::var_os(name).is_none() {
+            issues.push(readiness_issue(format!(
+                "Required environment variable is missing: {name}."
+            )));
+        }
     }
     for name in &package.readiness.required_config_keys {
         issues.push(readiness_issue(format!(
@@ -226,6 +228,16 @@ fn issues_from_package(
         ));
     }
 
+    let mut seen = std::collections::BTreeSet::new();
+    issues.retain(|item| {
+        seen.insert((
+            item.severity.as_str().to_owned(),
+            item.code.as_str().to_owned(),
+            item.source_kind.as_str().to_owned(),
+            item.relative_source_path.clone(),
+            item.message.clone(),
+        ))
+    });
     issues
 }
 
@@ -343,12 +355,6 @@ fn source_kind_for_diagnostic(
 }
 
 fn catalog_fingerprint(revisions: &[SkillPackageCatalogSourceRevision]) -> String {
-    if let Some(workspace) = revisions
-        .iter()
-        .find(|revision| revision.root_label == "workspace")
-    {
-        return workspace.source_fingerprint.clone();
-    }
     let mut hasher = Sha256::new();
     let mut parts = revisions
         .iter()
