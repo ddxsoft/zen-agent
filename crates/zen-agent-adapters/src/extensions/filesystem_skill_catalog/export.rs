@@ -1,0 +1,132 @@
+use super::*;
+
+impl FilesystemSkillCatalog {
+    pub(super) fn package_dir_for_view(&self, package: &SkillPackageDescriptor) -> Result<Option<PathBuf>> {
+        if package.format != SkillPackageFormat::DirectorySkillPackage {
+            return Ok(None);
+        }
+        let Some(relative_package_path) = package.source.relative_package_path.as_deref() else {
+            return Ok(None);
+        };
+        let package_dir = match package.source.kind {
+            SkillPackageSourceKind::Workspace => {
+                let entry = relative_package_path
+                    .strip_prefix("skills/")
+                    .ok_or_else(|| anyhow!("invalid workspace skill package path"))?;
+                self.workspace_skills_dir.join(entry)
+            }
+            SkillPackageSourceKind::Profile => {
+                let entry = relative_package_path
+                    .strip_prefix(".zen-agent/skills/")
+                    .or_else(|| relative_package_path.strip_prefix("skills/"))
+                    .ok_or_else(|| anyhow!("invalid profile skill package path"))?;
+                self.profile_skills_dir.join(entry)
+            }
+            SkillPackageSourceKind::Static => return Ok(None),
+        };
+        Ok(Some(package_dir))
+    }
+
+    pub(super) fn validate_view_relative_path(relative_path: &str) -> Result<PathBuf> {
+        if relative_path.trim().is_empty() {
+            return Err(anyhow!("skill package file path cannot be empty"));
+        }
+        if relative_path.contains('\\') || relative_path.contains(':') {
+            return Err(anyhow!(
+                "skill package file path must be a relative slash path"
+            ));
+        }
+        let path = Path::new(relative_path);
+        if path.is_absolute() {
+            return Err(anyhow!("skill package file path must be relative"));
+        }
+        for component in path.components() {
+            match component {
+                std::path::Component::Normal(_) => {}
+                _ => return Err(anyhow!("unsafe skill package file path")),
+            }
+        }
+        Ok(path.to_path_buf())
+    }
+
+    pub(super) fn validate_export_package_dir(package_dir: &str) -> Result<PathBuf> {
+        if package_dir.trim().is_empty() {
+            return Err(anyhow!("skill package export directory cannot be empty"));
+        }
+        if package_dir.contains('\\') || package_dir.contains(':') {
+            return Err(anyhow!(
+                "skill package export directory must be a relative slash path"
+            ));
+        }
+        let path = Path::new(package_dir);
+        if path.is_absolute() {
+            return Err(anyhow!("skill package export directory must be relative"));
+        }
+        let mut safe = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::Normal(value) => safe.push(value),
+                _ => return Err(anyhow!("unsafe skill package export directory")),
+            }
+        }
+        if safe.as_os_str().is_empty() {
+            return Err(anyhow!("skill package export directory cannot be empty"));
+        }
+        Ok(safe)
+    }
+
+    pub(super) fn ensure_existing_ancestors_stay_under_root(root: &Path, relative: &Path) -> Result<()> {
+        let root_canonical = root.canonicalize()?;
+        let mut current = root.to_path_buf();
+        for component in relative.components() {
+            let Component::Normal(value) = component else {
+                return Err(anyhow!("unsafe skill package export directory"));
+            };
+            current.push(value);
+            if std::fs::symlink_metadata(&current).is_ok() {
+                let canonical = current.canonicalize()?;
+                if !canonical.starts_with(&root_canonical) {
+                    return Err(anyhow!(
+                        "skill package export directory escapes skills root"
+                    ));
+                }
+            } else {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn slash_path(path: &Path) -> String {
+        path.components()
+            .map(|component| component.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    pub(super) fn read_bounded_file(
+        skill_name: &str,
+        relative_path: &str,
+        file_path: &Path,
+        max_bytes: u64,
+    ) -> Result<SkillPackageFileViewDescriptor> {
+        let size_bytes = std::fs::metadata(file_path)?.len();
+        let mut file = std::fs::File::open(file_path)?;
+        let mut bytes = Vec::new();
+        file.by_ref()
+            .take(max_bytes.saturating_add(1))
+            .read_to_end(&mut bytes)?;
+        let truncated = bytes.len() as u64 > max_bytes;
+        if truncated {
+            bytes.truncate(max_bytes as usize);
+        }
+        Ok(SkillPackageFileViewDescriptor {
+            skill_name: skill_name.to_owned(),
+            relative_path: relative_path.to_owned(),
+            content: String::from_utf8_lossy(&bytes).into_owned(),
+            size_bytes,
+            truncated,
+        })
+    }
+
+}
