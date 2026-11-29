@@ -254,6 +254,16 @@ impl<'a> ExtensionsAppService<'a> {
         self.service.list_skill_catalog(request).await
     }
 
+    pub async fn list_skill_catalog_for_workspace(
+        &self,
+        workspace_id: &zen_agent_domain::WorkspaceId,
+        request: ListSkillCatalogRequest,
+    ) -> Result<SkillCatalogProjection> {
+        self.service
+            .list_skill_catalog_for_workspace(workspace_id, request)
+            .await
+    }
+
     pub async fn explain_skill_catalog(
         &self,
         request: ExplainSkillCatalogRequest,
@@ -299,6 +309,16 @@ impl<'a> ExtensionsAppService<'a> {
         request: RecommendSkillsRequest,
     ) -> Result<SkillRecommendationSnapshot> {
         self.service.recommend_skills(request).await
+    }
+
+    pub async fn recommend_skills_for_workspace(
+        &self,
+        workspace_id: &zen_agent_domain::WorkspaceId,
+        request: RecommendSkillsRequest,
+    ) -> Result<SkillRecommendationSnapshot> {
+        self.service
+            .recommend_skills_for_workspace(workspace_id, request)
+            .await
     }
     pub async fn get_session_skill_usage(
         &self,

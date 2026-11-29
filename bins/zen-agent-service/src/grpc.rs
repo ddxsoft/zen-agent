@@ -333,6 +333,7 @@ mod memory_evidence_control;
 mod provider_approval_profile_control;
 mod runtime_extension_control;
 mod session_control;
+mod skill_control;
 mod skill_lifecycle_candidate_control;
 mod task_knowledge_diagnostics_control;
 
@@ -1703,6 +1704,11 @@ where
             .add_service(HealthControlServer::new(grpc.clone()))
             .add_service(RuntimeControlServer::new(grpc.clone()))
             .add_service(ExtensionControlServer::new(grpc.clone()))
+            .add_service(
+                zen_agent_proto::control::skill_control_server::SkillControlServer::new(
+                    grpc.clone(),
+                ),
+            )
             .add_service(ChannelControlServer::new(grpc.clone()))
             .add_service(CompatibilityControlServer::new(grpc.clone()))
             .add_service(StewardshipControlServer::new(grpc.clone()))

@@ -12,6 +12,34 @@ pub(super) fn map_skill_usage_source_snapshot(
     }
 }
 
+pub(super) fn map_skill_reason_descriptor(
+    value: &zen_agent_app::SkillReasonDescriptor,
+) -> wire::SkillReasonDescriptor {
+    let severity = match value.severity {
+        zen_agent_app::SkillReasonSeverity::Info => wire::SkillReasonSeverity::Info as i32,
+        zen_agent_app::SkillReasonSeverity::Warning => wire::SkillReasonSeverity::Warning as i32,
+        zen_agent_app::SkillReasonSeverity::Error => wire::SkillReasonSeverity::Error as i32,
+    };
+    wire::SkillReasonDescriptor {
+        code: value.code.clone(),
+        severity,
+        safe_message: value.safe_message.clone(),
+    }
+}
+
+pub(super) fn map_skill_action_capabilities(
+    value: &zen_agent_app::SkillActionCapabilities,
+) -> wire::SkillActionCapabilities {
+    wire::SkillActionCapabilities {
+        can_use: value.can_use,
+        can_confirm: value.can_confirm,
+        can_remove: value.can_remove,
+        can_inspect: value.can_inspect,
+        primary_action: value.primary_action.as_str().to_owned(),
+        blocked_summary_code: value.blocked_summary_code.clone(),
+    }
+}
+
 pub(super) fn map_skill_usage_item_snapshot(
     value: &zen_agent_app::SkillUsageItemSnapshot,
 ) -> wire::SkillUsageItemSnapshot {
@@ -34,6 +62,8 @@ pub(super) fn map_skill_usage_item_snapshot(
         removal_available: value.removal_available,
         truncated: value.truncated,
         omitted_count: value.omitted_count,
+        capabilities: Some(map_skill_action_capabilities(&value.capabilities)),
+        reasons: value.reasons.iter().map(map_skill_reason_descriptor).collect(),
     }
 }
 
@@ -81,6 +111,8 @@ pub(super) fn map_skill_use_review_snapshot(
         primary_action: value.primary_action.as_str().to_owned(),
         truncated: value.truncated,
         omitted_count: value.omitted_count,
+        capabilities: Some(map_skill_action_capabilities(&value.capabilities)),
+        reasons: value.reasons.iter().map(map_skill_reason_descriptor).collect(),
     }
 }
 

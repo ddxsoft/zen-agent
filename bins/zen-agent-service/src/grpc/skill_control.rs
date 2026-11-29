@@ -1,0 +1,318 @@
+#[allow(unused_imports)]
+use super::*;
+#[allow(unused_imports)]
+use zen_agent_proto::control::*;
+use zen_agent_proto::control::skill_control_server::SkillControl;
+
+fn parse_optional_workspace_id(
+    value: Option<String>,
+) -> Option<zen_agent_domain::WorkspaceId> {
+    value
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(|id| zen_agent_domain::WorkspaceId(id.to_owned()))
+}
+
+#[tonic::async_trait]
+impl SkillControl for ControlPlaneGrpc {
+    async fn list_skill_catalog(
+        &self,
+        request: tonic::Request<ListSkillCatalogRequest>,
+    ) -> Result<tonic::Response<ListSkillCatalogReply>, tonic::Status> {
+        let req = request.into_inner();
+        let app_req = zen_agent_app::ListSkillCatalogRequest {
+            refresh: req.refresh,
+        };
+        let projection = match parse_optional_workspace_id(req.workspace_id) {
+            Some(workspace_id) => self
+                .app
+                .extensions()
+                .list_skill_catalog_for_workspace(&workspace_id, app_req)
+                .await
+                .map_err(map_skill_catalog_error)?,
+            None => self
+                .app
+                .extensions()
+                .list_skill_catalog(app_req)
+                .await
+                .map_err(map_skill_catalog_error)?,
+        };
+        Ok(tonic::Response::new(ListSkillCatalogReply {
+            projection: Some(map_skill_catalog_projection(projection)?),
+        }))
+    }
+
+    async fn explain_skill_catalog(
+        &self,
+        request: tonic::Request<ExplainSkillCatalogRequest>,
+    ) -> Result<tonic::Response<ExplainSkillCatalogReply>, tonic::Status> {
+        <Self as ExtensionControl>::explain_skill_catalog(self, request).await
+    }
+
+    async fn recommend_skills(
+        &self,
+        request: tonic::Request<RecommendSkillsRequest>,
+    ) -> Result<tonic::Response<RecommendSkillsReply>, tonic::Status> {
+        let req = request.into_inner();
+        let workspace_id = parse_optional_workspace_id(req.workspace_id);
+        let app_req = zen_agent_app::RecommendSkillsRequest {
+            prompt_preview: req.prompt_preview,
+            session_id: req.session_id,
+            active_skill_names: req.active_skill_names,
+            limit: req.limit,
+        };
+        let snapshot = match workspace_id {
+            Some(workspace_id) => self
+                .app
+                .extensions()
+                .recommend_skills_for_workspace(&workspace_id, app_req)
+                .await
+                .map_err(map_skill_recommendation_error)?,
+            None => self
+                .app
+                .extensions()
+                .recommend_skills(app_req)
+                .await
+                .map_err(map_skill_recommendation_error)?,
+        };
+        Ok(tonic::Response::new(RecommendSkillsReply {
+            snapshot: Some(map_skill_recommendation_snapshot(&snapshot)?),
+        }))
+    }
+
+    async fn list_skill_packages(
+        &self,
+        request: tonic::Request<ListSkillPackagesRequest>,
+    ) -> Result<tonic::Response<ListSkillPackagesReply>, tonic::Status> {
+        <Self as ExtensionControl>::list_skill_packages(self, request).await
+    }
+
+    async fn inspect_skill_package(
+        &self,
+        request: tonic::Request<InspectSkillPackageRequest>,
+    ) -> Result<tonic::Response<InspectSkillPackageReply>, tonic::Status> {
+        <Self as ExtensionControl>::inspect_skill_package(self, request).await
+    }
+
+    async fn view_skill_package_file(
+        &self,
+        request: tonic::Request<ViewSkillPackageFileRequest>,
+    ) -> Result<tonic::Response<ViewSkillPackageFileReply>, tonic::Status> {
+        <Self as ExtensionControl>::view_skill_package_file(self, request).await
+    }
+
+    async fn set_skill_package_state(
+        &self,
+        request: tonic::Request<SetSkillPackageStateRequest>,
+    ) -> Result<tonic::Response<SetSkillPackageStateReply>, tonic::Status> {
+        <Self as ExtensionControl>::set_skill_package_state(self, request).await
+    }
+
+    async fn explain_skill_package(
+        &self,
+        request: tonic::Request<ExplainSkillPackageRequest>,
+    ) -> Result<tonic::Response<ExplainSkillPackageReply>, tonic::Status> {
+        <Self as ExtensionControl>::explain_skill_package(self, request).await
+    }
+
+    async fn get_skill_usage(
+        &self,
+        request: tonic::Request<GetSkillUsageRequest>,
+    ) -> Result<tonic::Response<GetSkillUsageReply>, tonic::Status> {
+        let req = request.into_inner();
+        let snapshot = match req
+            .session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            Some(session_id) => self
+                .app
+                .extensions()
+                .get_session_skill_usage(zen_agent_app::GetSessionSkillUsageRequest {
+                    session_id: session_id.to_owned(),
+                    page_size: if req.page_size == 0 { 20 } else { req.page_size },
+                    page_token: req.page_token,
+                    refresh: req.refresh,
+                })
+                .await
+                .map_err(skill_usage::map_usage_error)?,
+            None => self
+                .app
+                .extensions()
+                .get_workspace_skill_usage(zen_agent_app::GetWorkspaceSkillUsageRequest {
+                    workspace_id: req.workspace_id,
+                    page_size: if req.page_size == 0 { 20 } else { req.page_size },
+                    page_token: req.page_token,
+                    refresh: req.refresh,
+                })
+                .await
+                .map_err(skill_usage::map_usage_error)?,
+        };
+        Ok(tonic::Response::new(GetSkillUsageReply {
+            snapshot: Some(skill_usage::map_session_skill_usage_snapshot(&snapshot)),
+        }))
+    }
+
+    async fn prepare_skill_use(
+        &self,
+        request: tonic::Request<PrepareSkillUseRequest>,
+    ) -> Result<tonic::Response<PrepareSkillUseReply>, tonic::Status> {
+        <Self as ExtensionControl>::prepare_skill_use(self, request).await
+    }
+
+    async fn confirm_skill_use(
+        &self,
+        request: tonic::Request<ConfirmSkillUseRequest>,
+    ) -> Result<tonic::Response<ConfirmSkillUseReply>, tonic::Status> {
+        <Self as ExtensionControl>::confirm_skill_use(self, request).await
+    }
+
+    async fn preview_skill_for_session(
+        &self,
+        request: tonic::Request<PreviewSkillForSessionRequest>,
+    ) -> Result<tonic::Response<PreviewSkillForSessionReply>, tonic::Status> {
+        <Self as ExtensionControl>::preview_skill_for_session(self, request).await
+    }
+
+    async fn resolve_skill_attachment_proposal(
+        &self,
+        request: tonic::Request<ResolveSkillAttachmentProposalRequest>,
+    ) -> Result<tonic::Response<ResolveSkillAttachmentProposalReply>, tonic::Status> {
+        <Self as ExtensionControl>::resolve_skill_attachment_proposal(self, request).await
+    }
+
+    async fn attach_session_skill(
+        &self,
+        request: tonic::Request<AttachSessionSkillRequest>,
+    ) -> Result<tonic::Response<AttachSessionSkillReply>, tonic::Status> {
+        <Self as ExtensionControl>::attach_session_skill(self, request).await
+    }
+
+    async fn detach_session_skill(
+        &self,
+        request: tonic::Request<DetachSessionSkillRequest>,
+    ) -> Result<tonic::Response<DetachSessionSkillReply>, tonic::Status> {
+        <Self as ExtensionControl>::detach_session_skill(self, request).await
+    }
+
+    async fn get_session_skill_state(
+        &self,
+        request: tonic::Request<GetSessionSkillStateRequest>,
+    ) -> Result<tonic::Response<GetSessionSkillStateReply>, tonic::Status> {
+        <Self as ExtensionControl>::get_session_skill_state(self, request).await
+    }
+
+    async fn create_skill_package(
+        &self,
+        request: tonic::Request<CreateSkillPackageRequest>,
+    ) -> Result<tonic::Response<CreateSkillPackageReply>, tonic::Status> {
+        <Self as ExtensionControl>::create_skill_package(self, request).await
+    }
+
+    async fn check_skill_package(
+        &self,
+        request: tonic::Request<CheckSkillPackageRequest>,
+    ) -> Result<tonic::Response<CheckSkillPackageReply>, tonic::Status> {
+        <Self as ExtensionControl>::check_skill_package(self, request).await
+    }
+
+    async fn dry_run_skill_package(
+        &self,
+        request: tonic::Request<DryRunSkillPackageRequest>,
+    ) -> Result<tonic::Response<DryRunSkillPackageReply>, tonic::Status> {
+        <Self as ExtensionControl>::dry_run_skill_package(self, request).await
+    }
+
+    async fn record_explicit_skill_feedback(
+        &self,
+        request: tonic::Request<RecordExplicitSkillFeedbackRequest>,
+    ) -> Result<tonic::Response<RecordExplicitSkillFeedbackReply>, tonic::Status> {
+        <Self as ExtensionControl>::record_explicit_skill_feedback(self, request).await
+    }
+
+    async fn get_skill_effectiveness_feedback(
+        &self,
+        request: tonic::Request<GetSkillEffectivenessFeedbackRequest>,
+    ) -> Result<tonic::Response<GetSkillEffectivenessFeedbackReply>, tonic::Status> {
+        <Self as ExtensionControl>::get_skill_effectiveness_feedback(self, request).await
+    }
+
+    async fn list_skill_candidates(
+        &self,
+        request: tonic::Request<ListSkillCandidatesRequest>,
+    ) -> Result<tonic::Response<ListSkillCandidatesReply>, tonic::Status> {
+        <Self as SkillCandidateControl>::list_skill_candidates(self, request).await
+    }
+
+    async fn get_skill_candidate(
+        &self,
+        request: tonic::Request<GetSkillCandidateRequest>,
+    ) -> Result<tonic::Response<GetSkillCandidateReply>, tonic::Status> {
+        <Self as SkillCandidateControl>::get_skill_candidate(self, request).await
+    }
+
+    async fn review_skill_candidate(
+        &self,
+        request: tonic::Request<ReviewSkillCandidateRequest>,
+    ) -> Result<tonic::Response<ReviewSkillCandidateReply>, tonic::Status> {
+        <Self as SkillCandidateControl>::review_skill_candidate(self, request).await
+    }
+
+    async fn import_skill_candidate(
+        &self,
+        request: tonic::Request<ImportSkillCandidateRequest>,
+    ) -> Result<tonic::Response<ImportSkillCandidateReply>, tonic::Status> {
+        <Self as SkillLifecycleControl>::import_skill_candidate(self, request).await
+    }
+
+    async fn import_skill_package(
+        &self,
+        request: tonic::Request<ImportSkillPackageRequest>,
+    ) -> Result<tonic::Response<ImportSkillPackageReply>, tonic::Status> {
+        <Self as SkillLifecycleControl>::import_skill_package(self, request).await
+    }
+
+    async fn export_skill_package(
+        &self,
+        request: tonic::Request<ExportSkillPackageRequest>,
+    ) -> Result<tonic::Response<ExportSkillPackageReply>, tonic::Status> {
+        <Self as SkillLifecycleControl>::export_skill_package(self, request).await
+    }
+
+    async fn list_skill_registry_entries(
+        &self,
+        request: tonic::Request<ListSkillRegistryEntriesRequest>,
+    ) -> Result<tonic::Response<ListSkillRegistryEntriesReply>, tonic::Status> {
+        <Self as SkillLifecycleControl>::list_skill_registry_entries(self, request).await
+    }
+
+    async fn activate_skill_version(
+        &self,
+        request: tonic::Request<ActivateSkillVersionRequest>,
+    ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
+        <Self as SkillLifecycleControl>::activate_skill_version(self, request).await
+    }
+
+    async fn disable_skill_registry_entry(
+        &self,
+        request: tonic::Request<DisableSkillRegistryEntryRequest>,
+    ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
+        <Self as SkillLifecycleControl>::disable_skill_registry_entry(self, request).await
+    }
+
+    async fn retire_skill_registry_entry(
+        &self,
+        request: tonic::Request<RetireSkillRegistryEntryRequest>,
+    ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
+        <Self as SkillLifecycleControl>::retire_skill_registry_entry(self, request).await
+    }
+
+    async fn rollback_skill_registry_entry(
+        &self,
+        request: tonic::Request<RollbackSkillRegistryEntryRequest>,
+    ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
+        <Self as SkillLifecycleControl>::rollback_skill_registry_entry(self, request).await
+    }
+}
