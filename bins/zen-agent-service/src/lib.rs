@@ -178,6 +178,14 @@ pub mod team_auth {
     #[derive(Clone)]
     pub struct TeamIngress {
         pub(crate) workspace_files: Option<Arc<zen_agent_app::workspace::WorkspaceService>>,
+        pub(crate) active_prompt_tasks: Arc<
+            tokio::sync::Mutex<
+                std::collections::HashMap<
+                    uuid::Uuid,
+                    std::collections::HashMap<String, tokio::task::AbortHandle>,
+                >,
+            >,
+        >,
     }
 
     impl TeamIngress {
@@ -192,12 +200,19 @@ pub mod team_auth {
             }
             Ok(Self {
                 workspace_files: None,
+                active_prompt_tasks: Default::default(),
             })
         }
         pub fn team_enforced(&self) -> bool {
             false
         }
         pub fn with_governance_app(self, _app: zen_agent_app::ZenAgentApp) -> Self {
+            self
+        }
+        pub fn with_provider_state(self, _state: crate::grpc::SwitchableChatModel) -> Self {
+            self
+        }
+        pub fn with_shutdown_token(self, _token: tokio_util::sync::CancellationToken) -> Self {
             self
         }
         pub fn with_grpc_authority(self, _authority: String) -> Self {

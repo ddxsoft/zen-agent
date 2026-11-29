@@ -1298,21 +1298,51 @@ fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
         });
     }
     if state.route == Route::WorkView(WorkViewKind::Skills)
-        && matches!(&action, ComposerAction::InsertText(text) if text == "p")
+        && matches!(&action, ComposerAction::InsertText(text) if text == "p" || text == "]")
     {
         let token = skill_data(state)
             .and_then(|data| data.usage.as_ref())
             .and_then(|usage| usage.next_page_token.clone());
         if let Some(page_token) = token {
             if state.skill_review.is_none() && state.can_issue_effects(1) {
+                state
+                    .skill_page_history
+                    .push(state.skill_current_page_token.clone());
+                state.skill_current_page_token = Some(page_token.clone());
                 let effect = state.issue_effect(EffectKind::FetchSkillUsagePage { page_token });
                 state.skills_view.data = LoadState::Loading {
                     effect_id: effect.id,
                 };
                 state.skills_view.selected = 0;
                 state.skills_view.detail_open = false;
+                state.skill_detail_scroll = 0;
                 state.dirty.work_view = true;
                 return Reduction::changed(vec![effect]);
+            }
+        }
+        return Reduction::unchanged();
+    }
+    if state.route == Route::WorkView(WorkViewKind::Skills)
+        && matches!(&action, ComposerAction::InsertText(text) if text == "P" || text == "[")
+    {
+        if state.skill_review.is_none() && state.can_issue_effects(1) {
+            if let Some(previous_token) = state.skill_page_history.pop() {
+                state.skill_current_page_token = previous_token.clone();
+                state.skills_view.selected = 0;
+                state.skills_view.detail_open = false;
+                state.skill_detail_scroll = 0;
+                state.dirty.work_view = true;
+                return match previous_token {
+                    Some(page_token) => {
+                        let effect =
+                            state.issue_effect(EffectKind::FetchSkillUsagePage { page_token });
+                        state.skills_view.data = LoadState::Loading {
+                            effect_id: effect.id,
+                        };
+                        Reduction::changed(vec![effect])
+                    }
+                    None => reduce_operator(state, OperatorAction::Refresh),
+                };
             }
         }
         return Reduction::unchanged();
@@ -1321,6 +1351,7 @@ fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
         && matches!(&action, ComposerAction::InsertText(text) if text == "d")
     {
         state.skills_view.detail_open = !state.skills_view.detail_open;
+        state.skill_detail_scroll = 0;
         state.dirty.work_view = true;
         return Reduction::changed(vec![]);
     }

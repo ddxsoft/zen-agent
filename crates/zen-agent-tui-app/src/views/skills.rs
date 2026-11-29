@@ -46,10 +46,15 @@ pub(super) fn render(
         if review.in_flight.is_some() {
             lines.push(Line::from("request in progress; confirmation disabled"));
         }
+        let max_scroll = lines
+            .len()
+            .saturating_sub(usize::from(area.height.saturating_sub(2)))
+            .min(u16::MAX as usize) as u16;
+        let clamped_scroll = review.scroll.min(max_scroll);
         frame.render_widget(
             Paragraph::new(lines)
                 .wrap(Wrap { trim: false })
-                .scroll((review.scroll, 0))
+                .scroll((clamped_scroll, 0))
                 .block(panel("Skills", context)),
             area,
         );
@@ -133,8 +138,15 @@ fn skill_lines(
                 "Usage evidence unavailable; refresh when the service is ready.",
             ));
         }
-        if usage.next_page_token.is_some() {
-            lines.push(Line::from("More skills: p for next page"));
+        if usage.next_page_token.is_some() || !state.skill_page_history.is_empty() {
+            let mut nav = Vec::new();
+            if !state.skill_page_history.is_empty() {
+                nav.push("P/[: prev page");
+            }
+            if usage.next_page_token.is_some() {
+                nav.push("p/]: next page");
+            }
+            lines.push(Line::from(format!("Pagination: {}", nav.join(" | "))));
         }
         if usage.truncated {
             lines.push(Line::from(format!(
@@ -147,12 +159,41 @@ fn skill_lines(
         lines.push(Line::from("no skills reported by service"));
         return lines;
     }
-    let row_capacity = capacity.saturating_sub(lines.len());
+    let remaining = capacity.saturating_sub(lines.len());
+    let detail_lines = if state.skills_view.detail_open {
+        data.rows.get(state.skills_view.selected).map(|row| {
+            let mut detail = vec![Line::from("Skill Detail")];
+            detail.extend(row.block.fields.iter().map(|field| {
+                Line::from(truncate_line(
+                    &format!("{}: {}", field.key, field.value),
+                    width,
+                ))
+            }));
+            detail.extend(
+                row.intents
+                    .iter()
+                    .map(|pending| Line::from(pending.summary_code)),
+            );
+            detail
+        })
+    } else {
+        None
+    };
+    let (row_capacity, detail_capacity) = if let Some(ref detail) = detail_lines {
+        if remaining <= 2 {
+            (remaining.min(1), remaining.saturating_sub(1))
+        } else {
+            let desired_detail = detail.len().min((remaining / 2).max(3)).min(remaining - 1);
+            (remaining.saturating_sub(desired_detail), desired_detail)
+        }
+    } else {
+        (remaining, 0)
+    };
     let window = ensure_selected_visible(
         data.rows.len(),
         Some(state.skills_view.selected),
         0,
-        row_capacity,
+        row_capacity.max(1),
     );
     lines.extend(
         data.rows[window.start..window.end]
@@ -171,20 +212,11 @@ fn skill_lines(
                 ))
             }),
     );
-    if state.skills_view.detail_open {
-        if let Some(row) = data.rows.get(state.skills_view.selected) {
-            lines.push(Line::from("Skill Detail"));
-            lines.extend(row.block.fields.iter().map(|field| {
-                Line::from(truncate_line(
-                    &format!("{}: {}", field.key, field.value),
-                    width,
-                ))
-            }));
-            lines.extend(
-                row.intents
-                    .iter()
-                    .map(|pending| Line::from(pending.summary_code)),
-            );
+    if let Some(detail) = detail_lines {
+        if detail_capacity > 0 {
+            let max_scroll = detail.len().saturating_sub(detail_capacity);
+            let scroll = usize::from(state.skill_detail_scroll).min(max_scroll);
+            lines.extend(detail.into_iter().skip(scroll).take(detail_capacity));
         }
     }
     lines

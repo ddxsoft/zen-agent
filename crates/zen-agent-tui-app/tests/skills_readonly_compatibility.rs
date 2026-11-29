@@ -95,6 +95,8 @@ fn with_usage(state: &mut AppState, enabled: bool, use_skill: bool) {
                     SkillUsageAction::Remove
                 },
                 removal_available: !use_skill,
+                capabilities: SkillActionCapabilities::default(),
+                reasons: vec![],
                 truncated: false,
                 omitted_count: 0,
             }],
@@ -157,4 +159,57 @@ fn daily_ui_enter_and_x_remove_once() {
         assert!(state.confirmation.is_none());
         assert!(reduce(&mut state, action).effects.is_empty());
     }
+}
+
+#[test]
+fn skills_view_supports_bidirectional_pagination() {
+    let mut state = compatibility_state();
+    with_usage(&mut state, true, true);
+    if let LoadState::Ready(data) = &mut state.skills_view.data {
+        data.usage.as_mut().unwrap().next_page_token = Some("page-2".into());
+    }
+    let next1 = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::InsertText("p".into())),
+    );
+    assert!(matches!(
+        next1.effects.as_slice(),
+        [e] if matches!(&e.kind, EffectKind::FetchSkillUsagePage { page_token } if page_token == "page-2")
+    ));
+    state.skills_view.data = LoadState::Ready(SkillsViewData {
+        usage: Some(zen_agent_client::SessionSkillUsageSnapshot {
+            session_id: "session-1".into(),
+            revision: Some(3),
+            daily_use_ui_enabled: true,
+            catalog_available: true,
+            selection_available: true,
+            sources_available: true,
+            evidence_available: true,
+            last_turn_id: None,
+            items: vec![],
+            next_page_token: Some("page-3".into()),
+            generated_at_unix_secs: 0,
+            truncated: false,
+            omitted_count: 0,
+        }),
+        summary: vec![],
+        rows: vec![],
+    });
+    let next2 = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::InsertText("]".into())),
+    );
+    assert!(matches!(
+        next2.effects.as_slice(),
+        [e] if matches!(&e.kind, EffectKind::FetchSkillUsagePage { page_token } if page_token == "page-3")
+    ));
+    let prev = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::InsertText("P".into())),
+    );
+    assert!(matches!(
+        prev.effects.as_slice(),
+        [e] if matches!(&e.kind, EffectKind::FetchSkillUsagePage { page_token } if page_token == "page-2")
+    ));
+    assert_eq!(state.skill_current_page_token.as_deref(), Some("page-2"));
 }
