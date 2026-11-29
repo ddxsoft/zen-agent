@@ -142,6 +142,7 @@ pub struct ChatDailyPlanRequestObservation {
 
 struct ChatRuntimeState {
     endpoint: String,
+    skills: zen_agent_client::SkillClient,
     session_id: String,
     legacy_turn_overrides: ActiveSkillSet,
     confirmed_state: zen_agent_client::SessionSkillStateSnapshot,
@@ -173,10 +174,11 @@ impl ChatRuntimeState {
             .write_all(format!("session {session_id}\n").as_bytes())
             .await?;
 
-        let confirmed_state =
-            zen_agent_client::get_session_skill_state(endpoint.clone(), session_id.clone()).await?;
+        let skills = zen_agent_client::SkillClient::connect(&endpoint).await?;
+        let confirmed_state = skills.get_session_skill_state(session_id.clone()).await?;
         Ok(Self {
             endpoint,
+            skills,
             session_id,
             legacy_turn_overrides: ActiveSkillSet::from_names(args.skill_names.clone()),
             confirmed_state,
@@ -793,11 +795,10 @@ where
             state.session_id = start_chat_session(&state.endpoint).await?;
             state.latest_approval_request_id = None;
             state.latest_user_prompt = None;
-            state.confirmed_state = zen_agent_client::get_session_skill_state(
-                state.endpoint.clone(),
-                state.session_id.clone(),
-            )
-            .await?;
+            state.confirmed_state = state
+                .skills
+                .get_session_skill_state(state.session_id.clone())
+                .await?;
             stderr
                 .write_all(format!("session {}\n", state.session_id).as_bytes())
                 .await?;
@@ -815,16 +816,16 @@ where
             Ok(false)
         }
         ChatSlashCommand::Skills => {
-            if let Ok(usage) = zen_agent_client::get_session_skill_usage_compatible(
-                state.endpoint.clone(),
-                zen_agent_client::GetSessionSkillUsageRequest {
-                    session_id: state.session_id.clone(),
+            if let Ok(usage) = state
+                .skills
+                .get_skill_usage(zen_agent_client::GetSkillUsageRequest {
+                    session_id: Some(state.session_id.clone()),
+                    workspace_id: None,
                     page_size: 100,
                     page_token: None,
                     refresh: false,
-                },
-            )
-            .await
+                })
+                .await
             {
                 stderr
                     .write_all(
@@ -921,15 +922,14 @@ where
             if !check_skill_review_tool_approval(state, stderr).await? {
                 return Ok(false);
             }
-            match zen_agent_client::prepare_skill_use(
-                state.endpoint.clone(),
-                zen_agent_client::PrepareSkillUseRequest {
+            match state
+                .skills
+                .prepare_skill_use(zen_agent_client::PrepareSkillUseRequest {
                     session_id: state.session_id.clone(),
                     skill_name: name,
                     operator_source: "operator_cli".into(),
-                },
-            )
-            .await
+                })
+                .await
             {
                 Ok(review) => {
                     // Recheck after prepare so an approval arriving during the request
@@ -979,31 +979,31 @@ where
             }
             let pending = pending.expect("checked local cursor");
             let result = if matches!(command, ChatSlashCommand::SkillConfirmCurrent) {
-                zen_agent_client::confirm_skill_use(
-                    state.endpoint.clone(),
-                    zen_agent_client::ConfirmSkillUseRequest {
+                state
+                    .skills
+                    .confirm_skill_use(zen_agent_client::ConfirmSkillUseRequest {
                         session_id: pending.session_id,
                         skill_name: pending.skill_name,
                         proposal_id: pending.proposal_id,
                         expected_revision: pending.expected_revision,
                         operator_source: "operator_cli".into(),
-                    },
-                )
-                .await
-                .map(|reply| (reply.state, reply.human_summary))
+                    })
+                    .await
+                    .map(|reply| (reply.state, reply.human_summary))
             } else {
-                zen_agent_client::resolve_skill_attachment_proposal(
-                    state.endpoint.clone(),
-                    zen_agent_client::ResolveSkillAttachmentProposalRequest {
-                        session_id: pending.session_id,
-                        proposal_id: pending.proposal_id,
-                        decision: "reject".into(),
-                        expected_revision: pending.expected_revision,
-                        operator_source: "operator_cli".into(),
-                    },
-                )
-                .await
-                .map(|reply| (reply.state, reply.human_summary))
+                state
+                    .skills
+                    .resolve_skill_attachment_proposal(
+                        zen_agent_client::ResolveSkillAttachmentProposalRequest {
+                            session_id: pending.session_id,
+                            proposal_id: pending.proposal_id,
+                            decision: "reject".into(),
+                            expected_revision: pending.expected_revision,
+                            operator_source: "operator_cli".into(),
+                        },
+                    )
+                    .await
+                    .map(|reply| (reply.state, reply.human_summary))
             };
             match result {
                 Ok((current, summary)) => {
@@ -1023,8 +1023,8 @@ where
             Ok(false)
         }
         ChatSlashCommand::SkillRemove(name) => {
-            match crate::commands::skill_usage::request_skill_remove(
-                state.endpoint.clone(),
+            match crate::commands::skill_usage::request_skill_remove_on_client(
+                &state.skills,
                 state.session_id.clone(),
                 name,
             )
@@ -1045,15 +1045,14 @@ where
             Ok(false)
         }
         ChatSlashCommand::SkillPreview(name) => {
-            let snapshot = zen_agent_client::preview_skill_for_session(
-                state.endpoint.clone(),
-                zen_agent_client::PreviewSkillForSessionRequest {
+            let snapshot = state
+                .skills
+                .preview_skill_for_session(zen_agent_client::PreviewSkillForSessionRequest {
                     session_id: state.session_id.clone(),
                     skill_name: name,
                     intent_summary: state.latest_user_prompt.clone(),
-                },
-            )
-            .await?;
+                })
+                .await?;
             stderr
                 .write_all(
                     format!(
@@ -1077,17 +1076,18 @@ where
                 ChatSlashCommand::SkillReject(proposal_id) => (proposal_id, "reject"),
                 _ => unreachable!(),
             };
-            let snapshot = zen_agent_client::resolve_skill_attachment_proposal(
-                state.endpoint.clone(),
-                zen_agent_client::ResolveSkillAttachmentProposalRequest {
-                    session_id: state.session_id.clone(),
-                    proposal_id,
-                    decision: decision.to_owned(),
-                    expected_revision: state.confirmed_state.revision,
-                    operator_source: "operator_cli".to_owned(),
-                },
-            )
-            .await?;
+            let snapshot = state
+                .skills
+                .resolve_skill_attachment_proposal(
+                    zen_agent_client::ResolveSkillAttachmentProposalRequest {
+                        session_id: state.session_id.clone(),
+                        proposal_id,
+                        decision: decision.to_owned(),
+                        expected_revision: state.confirmed_state.revision,
+                        operator_source: "operator_cli".to_owned(),
+                    },
+                )
+                .await?;
             state.confirmed_state = snapshot.state;
             stderr
                 .write_all(format!("{}\n", snapshot.human_summary).as_bytes())
@@ -1225,28 +1225,26 @@ where
                     };
                     let result = match directive.action {
                         zen_agent_client::SkillDirectiveAction::Add => {
-                            zen_agent_client::attach_session_skill(
-                                state.endpoint.clone(),
-                                zen_agent_client::AttachSessionSkillRequest {
+                            state
+                                .skills
+                                .attach_session_skill(zen_agent_client::AttachSessionSkillRequest {
                                     session_id: state.session_id.clone(),
                                     skill_name: name,
                                     expected_revision: state.confirmed_state.revision,
                                     operator_source: "operator_cli".to_owned(),
-                                },
-                            )
-                            .await
+                                })
+                                .await
                         }
                         zen_agent_client::SkillDirectiveAction::Remove => {
-                            zen_agent_client::detach_session_skill(
-                                state.endpoint.clone(),
-                                zen_agent_client::DetachSessionSkillRequest {
+                            state
+                                .skills
+                                .detach_session_skill(zen_agent_client::DetachSessionSkillRequest {
                                     session_id: state.session_id.clone(),
                                     skill_name: name,
                                     expected_revision: state.confirmed_state.revision,
                                     operator_source: "operator_cli".to_owned(),
-                                },
-                            )
-                            .await
+                                })
+                                .await
                         }
                         zen_agent_client::SkillDirectiveAction::List => unreachable!(),
                     };

@@ -18,7 +18,7 @@ pub async fn spawn_test_server() -> Result<(
     oneshot::Sender<()>,
     tokio::task::JoinHandle<Result<()>>,
 )> {
-    spawn_skill_test_server(false).await
+    spawn_skill_test_server(false, false).await
 }
 
 pub async fn spawn_daily_skill_test_server() -> Result<(
@@ -26,11 +26,20 @@ pub async fn spawn_daily_skill_test_server() -> Result<(
     oneshot::Sender<()>,
     tokio::task::JoinHandle<Result<()>>,
 )> {
-    spawn_skill_test_server(true).await
+    spawn_skill_test_server(true, false).await
+}
+
+pub async fn spawn_unified_skill_test_server() -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    spawn_skill_test_server(true, true).await
 }
 
 async fn spawn_skill_test_server(
     daily_use_enabled: bool,
+    unified_only: bool,
 ) -> Result<(
     String,
     oneshot::Sender<()>,
@@ -62,13 +71,46 @@ async fn spawn_skill_test_server(
     config.skill_daily_use_ui_enabled = daily_use_enabled;
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let server_task = tokio::spawn(async move {
-        zen_agent_service::run_with_listener_config_shutdown(listener, config, async move {
+        let shutdown = async move {
             let _ = shutdown_rx.await;
-        })
-        .await
+        };
+        if unified_only {
+            use zen_agent_proto::control::{
+                diagnostics_control_server::DiagnosticsControlServer,
+                health_control_server::HealthControlServer,
+                session_control_server::SessionControlServer,
+                skill_control_server::SkillControlServer,
+            };
+            let service = zen_agent_service::grpc::ControlPlaneGrpc::new(&config).await?;
+            tonic::transport::Server::builder()
+                .add_service(HealthControlServer::new(service.clone()))
+                .add_service(DiagnosticsControlServer::new(service.clone()))
+                .add_service(SessionControlServer::new(service.clone()))
+                .add_service(SkillControlServer::new(service))
+                .serve_with_incoming_shutdown(
+                    tokio_stream::wrappers::TcpListenerStream::new(listener),
+                    shutdown,
+                )
+                .await?;
+            Ok(())
+        } else {
+            zen_agent_service::run_with_listener_config_shutdown(listener, config, shutdown).await
+        }
     });
     let endpoint = profile_endpoint(&layout)?;
-    wait_for_service(endpoint.clone()).await?;
+    if unified_only {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while zen_agent_client::probe_service(&endpoint, std::time::Duration::from_millis(100))
+                .await
+                .is_err()
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await?;
+    } else {
+        wait_for_service(endpoint.clone()).await?;
+    }
     Ok((endpoint, shutdown_tx, server_task))
 }
 

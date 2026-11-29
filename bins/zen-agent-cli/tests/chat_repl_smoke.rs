@@ -596,7 +596,8 @@ fn daily_skill_parser_preserves_literal_names() {
 
 #[tokio::test]
 async fn daily_skill_chat_confirm_cancel_reject_and_scope() -> anyhow::Result<()> {
-    let (endpoint, tx, task) = support::spawn_daily_skill_test_server().await?;
+    let (endpoint, tx, task) = support::spawn_unified_skill_test_server().await?;
+    let skills = zen_agent_client::SkillClient::connect(&endpoint).await?;
     for (middle, revision, proposal_status) in [
         (vec!["/skill confirm", "/skill confirm"], 1, "accepted"),
         (vec!["/cancel", "/skill confirm"], 0, "pending"),
@@ -622,7 +623,7 @@ async fn daily_skill_chat_confirm_cancel_reject_and_scope() -> anyhow::Result<()
             &mut err,
         )
         .await?;
-        let current = zen_agent_client::get_session_skill_state(endpoint.clone(), session).await?;
+        let current = skills.get_session_skill_state(session).await?;
         assert_eq!(
             current.revision,
             revision,

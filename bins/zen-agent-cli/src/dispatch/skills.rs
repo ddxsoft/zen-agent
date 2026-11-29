@@ -46,8 +46,8 @@ pub(crate) async fn dispatch_typed(
             session_id,
             skill_name,
         } => {
-            let snapshot = crate::commands::skill_usage::request_skill_remove(
-                context.client.endpoint().into(),
+            let snapshot = crate::commands::skill_usage::request_skill_remove_on_client(
+                &context.client.skills(),
                 session_id,
                 skill_name,
             )

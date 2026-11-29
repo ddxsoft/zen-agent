@@ -121,46 +121,66 @@ where
     F: FnOnce(SkillUseReviewSnapshot) -> Fut,
     Fut: Future<Output = Option<String>>,
 {
+    let skills = ZenAgentClient::connect_lazy(endpoint)?.skills();
+    request_skill_use_on_client(
+        &skills,
+        session_id,
+        skill_name,
+        confirm,
+        expected_revision,
+        interactive,
+        input,
+    )
+    .await
+}
+
+async fn request_skill_use_on_client<F, Fut>(
+    skills: &SkillClient,
+    session_id: String,
+    skill_name: String,
+    confirm: Option<String>,
+    expected_revision: Option<u64>,
+    interactive: bool,
+    input: F,
+) -> Result<SkillUseCommandSnapshot, ClientError>
+where
+    F: FnOnce(SkillUseReviewSnapshot) -> Fut,
+    Fut: Future<Output = Option<String>>,
+{
     if let Some(confirm_token) = confirm {
         let (proposal_id, revision) = parse_confirm_binding(&confirm_token, expected_revision)?;
-        return confirm_skill_use(
-            endpoint,
-            ConfirmSkillUseRequest {
+        return skills
+            .confirm_skill_use(ConfirmSkillUseRequest {
                 session_id,
                 skill_name,
                 proposal_id,
                 expected_revision: revision,
                 operator_source: "operator_cli".into(),
-            },
-        )
-        .await
-        .map(SkillUseCommandSnapshot::Mutation);
+            })
+            .await
+            .map(SkillUseCommandSnapshot::Mutation);
     }
-    let review = prepare_skill_use(
-        endpoint.clone(),
-        PrepareSkillUseRequest {
+    let review = skills
+        .prepare_skill_use(PrepareSkillUseRequest {
             session_id,
             skill_name,
             operator_source: "operator_cli".into(),
-        },
-    )
-    .await?;
+        })
+        .await?;
     if interactive
         && review.confirmation_available()
         && skill_confirmation_or_default(input(review.clone()), Duration::from_secs(30)).await
     {
-        return confirm_skill_use(
-            endpoint,
-            ConfirmSkillUseRequest {
+        return skills
+            .confirm_skill_use(ConfirmSkillUseRequest {
                 session_id: review.session_id,
                 skill_name: review.skill_name,
                 proposal_id: review.proposal_id.expect("validated review binding"),
                 expected_revision: review.expected_revision,
                 operator_source: "operator_cli".into(),
-            },
-        )
-        .await
-        .map(SkillUseCommandSnapshot::Mutation);
+            })
+            .await
+            .map(SkillUseCommandSnapshot::Mutation);
     }
     Ok(SkillUseCommandSnapshot::Review(review))
 }
@@ -170,12 +190,24 @@ pub async fn request_skill_remove(
     session_id: String,
     skill_name: String,
 ) -> Result<SkillRemoveCommandSnapshot, ClientError> {
-    request_skill_remove_with_usage(
-        endpoint,
-        session_id,
-        skill_name,
-        get_session_skill_usage_compatible,
-    )
+    let skills = SkillClient::connect(&endpoint).await?;
+    request_skill_remove_on_client(&skills, session_id, skill_name).await
+}
+
+pub(crate) async fn request_skill_remove_on_client(
+    skills: &SkillClient,
+    session_id: String,
+    skill_name: String,
+) -> Result<SkillRemoveCommandSnapshot, ClientError> {
+    request_skill_remove_using(skills, session_id, skill_name, |request| {
+        skills.get_skill_usage(GetSkillUsageRequest {
+            session_id: Some(request.session_id),
+            workspace_id: None,
+            page_size: request.page_size,
+            page_token: request.page_token,
+            refresh: request.refresh,
+        })
+    })
     .await
 }
 
@@ -190,26 +222,38 @@ where
     F: FnOnce(String, GetSessionSkillUsageRequest) -> Fut,
     Fut: Future<Output = Result<SessionSkillUsageSnapshot, ClientError>>,
 {
-    let state = get_session_skill_state(endpoint.clone(), session_id.clone()).await?;
-    let mutation = detach_session_skill(
-        endpoint.clone(),
-        DetachSessionSkillRequest {
+    let skills = SkillClient::connect(&endpoint).await?;
+    request_skill_remove_using(&skills, session_id, skill_name, |request| {
+        read_usage(endpoint, request)
+    })
+    .await
+}
+
+async fn request_skill_remove_using<F, Fut>(
+    skills: &SkillClient,
+    session_id: String,
+    skill_name: String,
+    read_usage: F,
+) -> Result<SkillRemoveCommandSnapshot, ClientError>
+where
+    F: FnOnce(GetSessionSkillUsageRequest) -> Fut,
+    Fut: Future<Output = Result<SessionSkillUsageSnapshot, ClientError>>,
+{
+    let state = skills.get_session_skill_state(session_id.clone()).await?;
+    let mutation = skills
+        .detach_session_skill(DetachSessionSkillRequest {
             session_id: session_id.clone(),
             skill_name,
             expected_revision: state.revision,
             operator_source: "operator_cli".into(),
-        },
-    )
-    .await?;
-    let usage = read_usage(
-        endpoint,
-        GetSessionSkillUsageRequest {
-            session_id,
-            page_size: 100,
-            page_token: None,
-            refresh: false,
-        },
-    )
+        })
+        .await?;
+    let usage = read_usage(GetSessionSkillUsageRequest {
+        session_id,
+        page_size: 100,
+        page_token: None,
+        refresh: false,
+    })
     .await
     .ok()
     .map(|usage| zen_agent_presentation::operator_safe_skill_usage(&usage));
@@ -299,8 +343,8 @@ pub(crate) async fn dispatch_skill_use(
         !matches!(context.output, crate::output::OutputMode::Human),
         confirm.is_some(),
     );
-    let mut result = request_skill_use_with_confirmation_revision(
-        context.client.endpoint().into(),
+    let mut result = request_skill_use_on_client(
+        &context.client.skills(),
         session_id,
         skill_name,
         confirm,

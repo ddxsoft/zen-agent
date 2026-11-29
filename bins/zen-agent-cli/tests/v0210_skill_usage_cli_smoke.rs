@@ -353,8 +353,9 @@ async fn daily_skill_tty_callback_asks_once_and_local_cancel_never_accepts_or_re
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn daily_skill_binary_json_and_closed_stdin_only_prepare() -> anyhow::Result<()> {
-    let (endpoint, shutdown, task) = support::spawn_daily_skill_test_server().await?;
+    let (endpoint, shutdown, task) = support::spawn_unified_skill_test_server().await?;
     let session = support::start_session(endpoint.clone()).await?;
+    let skills = zen_agent_client::SkillClient::connect(&endpoint).await?;
     let output = support::command::zen_command(&endpoint)
         .args([
             "skill",
@@ -378,8 +379,7 @@ async fn daily_skill_binary_json_and_closed_stdin_only_prepare() -> anyhow::Resu
         .as_u64()
         .unwrap()
         .to_string();
-    let state =
-        zen_agent_client::get_session_skill_state(endpoint.clone(), session.clone()).await?;
+    let state = skills.get_session_skill_state(session.clone()).await?;
     assert!(state.active.is_empty());
     assert_eq!(state.pending.len(), 1);
     let rejected = support::command::zen_command(&endpoint)
@@ -404,8 +404,7 @@ async fn daily_skill_binary_json_and_closed_stdin_only_prepare() -> anyhow::Resu
             .is_some_and(|message| message.contains("missing expected revision")),
         "{rejected}"
     );
-    let unchanged =
-        zen_agent_client::get_session_skill_state(endpoint.clone(), session.clone()).await?;
+    let unchanged = skills.get_session_skill_state(session.clone()).await?;
     assert_eq!(unchanged.revision, state.revision);
     assert!(unchanged.active.is_empty());
     assert_eq!(unchanged.pending.len(), 1);
@@ -430,8 +429,7 @@ async fn daily_skill_binary_json_and_closed_stdin_only_prepare() -> anyhow::Resu
         "{}",
         String::from_utf8_lossy(&accepted.stderr)
     );
-    let state =
-        zen_agent_client::get_session_skill_state(endpoint.clone(), session.clone()).await?;
+    let state = skills.get_session_skill_state(session.clone()).await?;
     assert_eq!(state.revision, 1);
     assert!(state.pending.is_empty());
     let quiet = support::command::zen_command(&endpoint)
@@ -447,6 +445,28 @@ async fn daily_skill_binary_json_and_closed_stdin_only_prepare() -> anyhow::Resu
         .output()?;
     assert!(quiet.status.success());
     assert!(quiet.stdout.is_empty());
+    let removed = support::command::zen_command(&endpoint)
+        .args([
+            "skill",
+            "remove",
+            "skill.safe-execution",
+            "--session-id",
+            &session,
+            "--json",
+        ])
+        .output()?;
+    assert!(
+        removed.status.success(),
+        "stdout: {}, stderr: {}",
+        String::from_utf8_lossy(&removed.stdout),
+        String::from_utf8_lossy(&removed.stderr)
+    );
+    let reply = support::assert_ok_json(&String::from_utf8(removed.stdout)?);
+    assert_eq!(reply["data"]["mutation"]["posture"], "detached");
+    assert!(reply["data"]["usage"].is_object());
+    let after = skills.get_session_skill_state(session).await?;
+    assert_eq!(after.revision, 2);
+    assert!(after.active.is_empty());
     support::shutdown_test_server(shutdown, task).await?;
     Ok(())
 }
