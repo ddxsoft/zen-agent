@@ -295,13 +295,22 @@ impl ExtensionService {
         &self,
         tools: &[ToolSpec],
     ) -> Vec<SkillIndexEntry> {
+        self.load_skill_index_entries_with_tools_for_workspace(&operator_workspace_id(), tools)
+            .await
+    }
+
+    pub(crate) async fn load_skill_index_entries_with_tools_for_workspace(
+        &self,
+        workspace_id: &WorkspaceId,
+        tools: &[ToolSpec],
+    ) -> Vec<SkillIndexEntry> {
         let Ok(packages) = self.deps.catalog.list_skill_packages().await else {
             return Vec::new();
         };
         let Ok(disabled_skill_names) = self
             .deps
             .package_state
-            .list_disabled_skill_names(&operator_workspace_id())
+            .list_disabled_skill_names(workspace_id)
             .await
         else {
             return Vec::new();
@@ -388,15 +397,32 @@ impl ExtensionService {
         &self,
         request: ListSkillCatalogRequest,
     ) -> Result<SkillCatalogProjection> {
-        self.list_skill_catalog_with_evaluation(request, None).await
+        self.list_skill_catalog_with_evaluation_for_workspace(
+            &operator_workspace_id(),
+            request,
+            None,
+            None,
+        )
+        .await
     }
 
-    async fn list_skill_catalog_with_evaluation(
+    pub(crate) async fn list_skill_catalog_for_workspace(
         &self,
+        workspace_id: &WorkspaceId,
+        request: ListSkillCatalogRequest,
+    ) -> Result<SkillCatalogProjection> {
+        self.list_skill_catalog_with_evaluation_for_workspace(workspace_id, request, None, None)
+            .await
+    }
+
+    async fn list_skill_catalog_with_evaluation_for_workspace(
+        &self,
+        workspace_id: &WorkspaceId,
         request: ListSkillCatalogRequest,
         evaluation: Option<&zen_agent_ports::SkillPackageEvaluationSnapshot>,
+        preloaded_tools: Option<&[ToolSpec]>,
     ) -> Result<SkillCatalogProjection> {
-        let workspace_id = operator_workspace_id();
+        let workspace_id = workspace_id.clone();
         let source_revisions = match evaluation {
             Some(evaluation) => evaluation.source_revisions.clone(),
             None => {
@@ -425,9 +451,16 @@ impl ExtensionService {
         let lifecycle_revision = revision_for_lifecycle(&registry_entries, &active_versions);
         let runtime_readiness_revision =
             runtime_readiness_revision(self.deps.tools.as_ref()).await?;
-        let environment = crate::extensions::skill_admission::current_skill_environment(
-            &self.skill_visible_tools().await?,
-        );
+        let owned_tools;
+        let visible_tools = match preloaded_tools {
+            Some(tools) => tools,
+            None => {
+                owned_tools = self.skill_visible_tools().await?;
+                &owned_tools
+            }
+        };
+        let environment =
+            crate::extensions::skill_admission::current_skill_environment(visible_tools);
         let mut readiness_hasher = Sha256::new();
         readiness_hasher.update(runtime_readiness_revision.as_bytes());
         readiness_hasher.update(serde_json::to_vec(&(
@@ -617,9 +650,21 @@ impl ExtensionService {
         &self,
         request: RecommendSkillsRequest,
     ) -> Result<SkillRecommendationSnapshot> {
+        self.recommend_skills_for_workspace(&operator_workspace_id(), request)
+            .await
+    }
+
+    pub(crate) async fn recommend_skills_for_workspace(
+        &self,
+        workspace_id: &WorkspaceId,
+        request: RecommendSkillsRequest,
+    ) -> Result<SkillRecommendationSnapshot> {
         let request = validate_recommend_skills_request(request).map_err(anyhow::Error::new)?;
         let catalog = self
-            .list_skill_catalog(ListSkillCatalogRequest { refresh: false })
+            .list_skill_catalog_for_workspace(
+                workspace_id,
+                ListSkillCatalogRequest { refresh: false },
+            )
             .await?;
         let snapshot = evaluate_skill_recommendations(&request, &catalog);
         let recommendation_id = format!(
@@ -664,22 +709,25 @@ impl ExtensionService {
             .await
             .map_err(anyhow::Error::new)?;
         let snapshot = self
-            .recommend_skills(RecommendSkillsRequest {
-                prompt_preview: input.query_text,
-                session_id: Some(input.session_id.0.to_string()),
-                active_skill_names: state
-                    .active_attachments
-                    .iter()
-                    .map(|attachment| {
-                        attachment
-                            .skill_identity
-                            .stable_skill_name
-                            .as_str()
-                            .to_owned()
-                    })
-                    .collect(),
-                limit: input.limit,
-            })
+            .recommend_skills_for_workspace(
+                &WorkspaceId(session.workspace_id.clone()),
+                RecommendSkillsRequest {
+                    prompt_preview: input.query_text,
+                    session_id: Some(input.session_id.0.to_string()),
+                    active_skill_names: state
+                        .active_attachments
+                        .iter()
+                        .map(|attachment| {
+                            attachment
+                                .skill_identity
+                                .stable_skill_name
+                                .as_str()
+                                .to_owned()
+                        })
+                        .collect(),
+                    limit: input.limit,
+                },
+            )
             .await?;
         ensure!(
             snapshot.catalog_scope().workspace_id() == session.workspace_id,
@@ -868,16 +916,23 @@ impl ExtensionService {
         session: &SessionRecord,
         refresh: bool,
     ) -> Result<SkillEvaluationSnapshot, SkillPreviewServiceError> {
+        let session_workspace_id = WorkspaceId(session.workspace_id.clone());
         let packages = self
             .deps
             .catalog
             .load_skill_evaluation_snapshot()
             .await
             .map_err(|_| preview_unavailable("skill.preview.catalog_unavailable"))?;
+        let tools = self
+            .skill_visible_tools()
+            .await
+            .map_err(|_| preview_unavailable("skill.preview.readiness_unavailable"))?;
         let catalog = self
-            .list_skill_catalog_with_evaluation(
+            .list_skill_catalog_with_evaluation_for_workspace(
+                &session_workspace_id,
                 ListSkillCatalogRequest { refresh },
                 Some(&packages),
+                Some(&tools),
             )
             .await
             .map_err(|_| preview_unavailable("skill.preview.catalog_unavailable"))?;
@@ -890,13 +945,9 @@ impl ExtensionService {
         let disabled_names = self
             .deps
             .package_state
-            .list_disabled_skill_names(&WorkspaceId(session.workspace_id.clone()))
+            .list_disabled_skill_names(&session_workspace_id)
             .await
             .map_err(|_| preview_unavailable("skill.preview.catalog_unavailable"))?;
-        let tools = self
-            .skill_visible_tools()
-            .await
-            .map_err(|_| preview_unavailable("skill.preview.readiness_unavailable"))?;
         Ok(SkillEvaluationSnapshot {
             catalog,
             packages,
@@ -929,7 +980,20 @@ impl ExtensionService {
             .packages
             .packages
             .iter()
-            .find(|package| package.metadata.name == request.skill_name().as_str())
+            .find(|package| {
+                package.metadata.name == catalog_entry.identity().stable_name()
+                    && package.source.kind == *catalog_entry.identity().source_kind()
+                    && package.source.root_label == catalog_entry.identity().root_label()
+                    && package.source.relative_package_path.as_deref()
+                        == catalog_entry.identity().relative_package_path()
+            })
+            .or_else(|| {
+                evaluation
+                    .packages
+                    .packages
+                    .iter()
+                    .find(|package| package.metadata.name == request.skill_name().as_str())
+            })
             .cloned()
             .ok_or_else(|| {
                 SkillPreviewServiceError::new(

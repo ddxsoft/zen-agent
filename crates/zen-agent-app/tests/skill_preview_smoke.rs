@@ -489,3 +489,57 @@ fn sha256(value: &str) -> String {
     use sha2::{Digest, Sha256};
     format!("sha256:{:x}", Sha256::digest(value.as_bytes()))
 }
+
+#[tokio::test]
+async fn non_default_workspace_session_can_preview_skills_without_scope_mismatch() -> Result<()> {
+    use zen_agent_domain::{SessionId, SessionLifecycleState, SessionRecord};
+    use zen_agent_ports::SessionStorePort;
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "zen-agent-w2-t1-custom-ws-{}",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&temp_dir)?;
+    let db_path = temp_dir.join("runtime.db");
+    let db_url = format!("sqlite://{}", db_path.display());
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&db_url).await?;
+
+    let session_id = SessionId(uuid::Uuid::new_v4());
+    let now = time::OffsetDateTime::now_utc();
+    store
+        .create_session(SessionRecord {
+            session_id: session_id.clone(),
+            workspace_id: "ws-custom".to_owned(),
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
+            authorization_root: temp_dir.clone(),
+            working_directory: temp_dir.clone(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_app_with_chat_model(zen_agent_adapters::StubChatModel)
+        .await?;
+    let preview = app
+        .preview_skill_for_session_for_test(PreviewSkillForSessionRequest {
+            session_id: session_id.0.to_string(),
+            skill_name: "skill.safe-execution".to_owned(),
+            intent_summary: None,
+        })
+        .await?;
+    assert_eq!(
+        preview.content_identity().stable_skill_name(),
+        "skill.safe-execution"
+    );
+    assert_eq!(preview.posture().as_str(), "ready");
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    Ok(())
+}
