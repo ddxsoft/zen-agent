@@ -72,21 +72,38 @@ async fn process(
         let mut err = Vec::new();
         tokio::try_join!(
             async {
-                input.write_all(&stdin).await?;
-                input.shutdown().await
+                if let Err(error) = input.write_all(&stdin).await {
+                    if error.kind() != std::io::ErrorKind::BrokenPipe {
+                        return Err(error);
+                    }
+                }
+                if let Err(error) = input.shutdown().await {
+                    if error.kind() != std::io::ErrorKind::BrokenPipe {
+                        return Err(error);
+                    }
+                }
+                Ok::<_, std::io::Error>(())
             },
             async {
                 stdout.take(limit as u64 + 1).read_to_end(&mut out).await?;
-                ensure_io(out.len() <= limit)
+                Ok::<_, std::io::Error>(())
             },
             async {
                 stderr.take(limit as u64 + 1).read_to_end(&mut err).await?;
-                ensure_io(err.len() <= limit)
+                Ok::<_, std::io::Error>(())
             }
         )?;
-        ensure!(out.len() + err.len() <= limit, "session.output_limit");
+        let mut truncated = out.len() > limit || err.len() > limit;
+        if out.len() > limit {
+            out.truncate(limit);
+        }
+        let remaining_for_err = limit.saturating_sub(out.len());
+        if err.len() > remaining_for_err {
+            err.truncate(remaining_for_err);
+            truncated = true;
+        }
         let status = child.wait().await?;
-        Ok::<_, anyhow::Error>((status.code().unwrap_or(255), out, err))
+        Ok::<_, anyhow::Error>((status.code().unwrap_or(255), out, err, truncated))
     };
     let result = tokio::time::timeout(
         std::time::Duration::from_millis(timeout_ms.clamp(1, 55000)),
@@ -94,14 +111,14 @@ async fn process(
     )
     .await;
     match result {
-        Ok(Ok((code, out, err))) => {
+        Ok(Ok((code, out, err, truncated))) => {
             #[cfg(unix)]
             if quiesce_process_group(pid).await.is_err() {
                 // Escaped descendants (e.g. via setsid()) remain alive; fail closed so outer
                 // execution stops and removes the container.
                 std::process::exit(75);
             }
-            Ok(SandboxExecResult::new(code, out, err, false, limit as u64)?)
+            Ok(SandboxExecResult::new(code, out, err, truncated, limit as u64)?)
         }
         _ => {
             #[cfg(unix)]
@@ -111,13 +128,6 @@ async fn process(
             // Outer execution stops the whole container, including any escaped descendants.
             std::process::exit(75);
         }
-    }
-}
-fn ensure_io(allowed: bool) -> std::io::Result<()> {
-    if allowed {
-        Ok(())
-    } else {
-        Err(std::io::Error::other("session.output_limit"))
     }
 }
 
@@ -145,10 +155,14 @@ async fn local(request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
         "sandbox missing LocalProcess"
     );
     ensure!(
-        request
-            .tool_name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')),
+        !request.tool_name.is_empty()
+            && request.tool_name != "."
+            && request.tool_name != ".."
+            && !request.tool_name.contains("..")
+            && request
+                .tool_name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')),
         "session.invalid_program_path"
     );
     let root = Path::new("/opt/zen-agent/extensions").join(&request.tool_name);

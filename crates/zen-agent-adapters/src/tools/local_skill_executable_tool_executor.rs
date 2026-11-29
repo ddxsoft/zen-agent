@@ -63,6 +63,11 @@ fn map_sandbox_output(
     output: &SandboxExecResult,
 ) -> ToolExecutionResult {
     let returned_bytes = output.stdout().len() + output.stderr().len();
+    let original_bytes = if output.truncated() {
+        returned_bytes.saturating_add(1)
+    } else {
+        returned_bytes
+    };
     let reason_code = if output.exit_code() != 0 {
         ExecutableSourceReasonCode::ExecutionFailed
     } else if output.truncated() {
@@ -80,7 +85,7 @@ fn map_sandbox_output(
         "exit_status": output.exit_code(),
         "stdout": String::from_utf8_lossy(output.stdout()),
         "stderr": String::from_utf8_lossy(output.stderr()),
-        "original_bytes": returned_bytes,
+        "original_bytes": original_bytes,
         "returned_bytes": returned_bytes,
         "max_result_bytes": manifest.max_result_bytes.unwrap_or(8192),
         "truncated": output.truncated(),

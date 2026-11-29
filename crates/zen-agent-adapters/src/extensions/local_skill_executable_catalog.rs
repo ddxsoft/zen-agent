@@ -4,15 +4,17 @@ use zen_agent_domain::{
     ToolInputSchema, ToolScope, ToolSource, ToolSpec,
 };
 
-pub fn local_skill_executable_tool_spec_from_manifest(
+pub fn try_local_skill_executable_tool_spec_from_manifest(
     manifest: &LocalExecutableToolManifestSnapshot,
-) -> ToolSpec {
-    assert_eq!(
-        manifest.source_kind,
-        ExecutableSourceKind::SkillPackageLocal
-    );
+) -> anyhow::Result<ToolSpec> {
+    if manifest.source_kind != ExecutableSourceKind::SkillPackageLocal {
+        anyhow::bail!(
+            "expected SkillPackageLocal manifest, got {:?}",
+            manifest.source_kind
+        );
+    }
 
-    ToolSpec {
+    Ok(ToolSpec {
         name: manifest.normalized_tool_name.clone(),
         description: manifest.display_name.clone(),
         execution_mode: ToolExecutionMode::Native,
@@ -38,7 +40,14 @@ pub fn local_skill_executable_tool_spec_from_manifest(
         concurrency_safe: manifest.concurrency_safe,
         source: ToolSource::SkillPackage,
         availability: availability_from_executable_source_state(manifest.state),
-    }
+    })
+}
+
+pub fn local_skill_executable_tool_spec_from_manifest(
+    manifest: &LocalExecutableToolManifestSnapshot,
+) -> ToolSpec {
+    try_local_skill_executable_tool_spec_from_manifest(manifest)
+        .expect("local skill executable manifest must have SkillPackageLocal source kind")
 }
 
 fn availability_from_executable_source_state(state: ExecutableSourceState) -> ToolAvailability {

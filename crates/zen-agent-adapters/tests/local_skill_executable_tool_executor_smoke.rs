@@ -239,3 +239,27 @@ fn write_runtime_command(path: &std::path::Path, body: &str) -> Result<()> {
     std::fs::set_permissions(path, permissions)?;
     Ok(())
 }
+
+#[test]
+fn truncated_sandbox_output_reports_output_truncated_and_greater_original_bytes() -> Result<()> {
+    let source = runtime_skill_source(std::path::Path::new("/usr/bin/node"));
+    let manifest = &source.tools[0];
+    let exec = zen_agent_domain::SandboxExecResult::new(
+        0,
+        b"abcd".to_vec(),
+        Vec::new(),
+        true,
+        4,
+    )?;
+    let result =
+        zen_agent_adapters::LocalSkillExecutableToolExecutor::map_session_output(manifest, &exec);
+    let payload: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(payload["truncated"], serde_json::json!(true));
+    assert_eq!(
+        payload["reason_code"],
+        serde_json::json!("executable_source.output.truncated")
+    );
+    assert_eq!(payload["returned_bytes"], serde_json::json!(4));
+    assert!(payload["original_bytes"].as_u64().unwrap_or(0) > 4);
+    Ok(())
+}
