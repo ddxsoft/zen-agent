@@ -809,14 +809,6 @@ message RecommendSkillsReply {
   SkillRecommendationSnapshot snapshot = 1;
 }
 
-message PreviewSkillDailyPlanRequest {
-  string workspace_id = 1;
-  optional string focus_skill_name = 2;
-  optional string prompt_preview = 3;
-  repeated string active_skill_names = 4;
-  uint32 limit = 5;
-}
-
 message SkillDailyActionItem {
   string stable_name = 1;
   string display_name = 2;
@@ -841,10 +833,6 @@ message SkillDailyPlanSnapshot {
   repeated string unknown_active_skill_names = 6;
   optional string next_action = 7;
   string human_summary = 8;
-}
-
-message PreviewSkillDailyPlanReply {
-  SkillDailyPlanSnapshot snapshot = 1;
 }
 
 message PreviewSkillForSessionRequest {
@@ -1019,13 +1007,6 @@ message ConfirmSkillUseRequest {
   string operator_source = 5;
 }
 
-message GetSessionSkillUsageRequest {
-  string session_id = 1;
-  uint32 page_size = 2;
-  optional string page_token = 3;
-  bool refresh = 4;
-}
-
 message SkillUsageSourceSnapshot {
   string kind = 1;
   string scope = 2;
@@ -1125,8 +1106,6 @@ message SkillUseMutationSnapshot {
 message PrepareSkillUseReply { SkillUseReviewSnapshot snapshot = 1; }
 
 message ConfirmSkillUseReply { SkillUseMutationSnapshot snapshot = 1; }
-
-message GetSessionSkillUsageReply { SessionSkillUsageSnapshot snapshot = 1; }
 
 message CreateSkillPackageRequest {
   string workspace_id = 1;
@@ -4882,29 +4861,7 @@ service RuntimeControl {
 }
 
 service ExtensionControl {
-  rpc PrepareSkillUse(PrepareSkillUseRequest) returns (PrepareSkillUseReply);
-  rpc ConfirmSkillUse(ConfirmSkillUseRequest) returns (ConfirmSkillUseReply);
-  rpc GetSessionSkillUsage(GetSessionSkillUsageRequest) returns (GetSessionSkillUsageReply);
   rpc ListExtensions(ListExtensionsRequest) returns (ListExtensionsReply);
-  rpc ListSkillPackages(ListSkillPackagesRequest) returns (ListSkillPackagesReply);
-  rpc InspectSkillPackage(InspectSkillPackageRequest) returns (InspectSkillPackageReply);
-  rpc ViewSkillPackageFile(ViewSkillPackageFileRequest) returns (ViewSkillPackageFileReply);
-  rpc SetSkillPackageState(SetSkillPackageStateRequest) returns (SetSkillPackageStateReply);
-  rpc ExplainSkillPackage(ExplainSkillPackageRequest) returns (ExplainSkillPackageReply);
-  rpc ListSkillCatalog(ListSkillCatalogRequest) returns (ListSkillCatalogReply);
-  rpc ExplainSkillCatalog(ExplainSkillCatalogRequest) returns (ExplainSkillCatalogReply);
-  rpc RecommendSkills(RecommendSkillsRequest) returns (RecommendSkillsReply);
-  rpc PreviewSkillDailyPlan(PreviewSkillDailyPlanRequest) returns (PreviewSkillDailyPlanReply);
-  rpc PreviewSkillForSession(PreviewSkillForSessionRequest) returns (PreviewSkillForSessionReply);
-  rpc ResolveSkillAttachmentProposal(ResolveSkillAttachmentProposalRequest) returns (ResolveSkillAttachmentProposalReply);
-  rpc AttachSessionSkill(AttachSessionSkillRequest) returns (AttachSessionSkillReply);
-  rpc DetachSessionSkill(DetachSessionSkillRequest) returns (DetachSessionSkillReply);
-  rpc GetSessionSkillState(GetSessionSkillStateRequest) returns (GetSessionSkillStateReply);
-  rpc RecordExplicitSkillFeedback(RecordExplicitSkillFeedbackRequest) returns (RecordExplicitSkillFeedbackReply);
-  rpc GetSkillEffectivenessFeedback(GetSkillEffectivenessFeedbackRequest) returns (GetSkillEffectivenessFeedbackReply);
-  rpc CreateSkillPackage(CreateSkillPackageRequest) returns (CreateSkillPackageReply);
-  rpc CheckSkillPackage(CheckSkillPackageRequest) returns (CheckSkillPackageReply);
-  rpc DryRunSkillPackage(DryRunSkillPackageRequest) returns (DryRunSkillPackageReply);
   rpc SubmitGatewayPrompt(SubmitGatewayPromptRequest) returns (SubmitGatewayPromptReply);
   rpc ListMcpServers(ListMcpServersRequest) returns (ListMcpServersReply);
   rpc InspectMcpServer(InspectMcpServerRequest) returns (InspectMcpServerReply);

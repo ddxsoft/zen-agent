@@ -88,7 +88,7 @@ fn connect_lazy_rejects_malformed_endpoint() {
 
 #[tokio::test]
 async fn skill_catalog_requests_preserve_refresh_values() {
-    let recording = start_recording_extension_control().await;
+    let recording = start_recording_skill_control().await;
 
     zen_agent_client::list_skill_catalog(recording.endpoint(), false)
         .await
@@ -109,7 +109,7 @@ async fn skill_catalog_requests_preserve_refresh_values() {
 
 #[tokio::test]
 async fn skill_recommendation_client_preserves_request_and_snapshot() {
-    let recording = start_recording_extension_control().await;
+    let recording = start_recording_skill_control().await;
     let snapshot = zen_agent_client::recommend_skills(
         recording.endpoint(),
         zen_agent_client::RecommendSkillsRequest {
@@ -134,10 +134,9 @@ async fn skill_recommendation_client_preserves_request_and_snapshot() {
 
 #[tokio::test]
 async fn skill_recommendation_client_rejects_missing_top_level_snapshot() {
-    let recording = start_recording_extension_control_with_recommend_reply(RecommendSkillsReply {
-        snapshot: None,
-    })
-    .await;
+    let recording =
+        start_recording_skill_control_with_recommend_reply(RecommendSkillsReply { snapshot: None })
+            .await;
     let error = zen_agent_client::recommend_skills(
         recording.endpoint(),
         zen_agent_client::RecommendSkillsRequest {
@@ -161,7 +160,7 @@ async fn skill_recommendation_client_rejects_missing_top_level_snapshot() {
 
 #[tokio::test]
 async fn skill_daily_plan_client_preserves_request_and_snapshot() {
-    let recording = start_recording_extension_control().await;
+    let recording = start_recording_skill_control().await;
     let snapshot = zen_agent_client::preview_skill_daily_plan(
         recording.endpoint(),
         zen_agent_client::PreviewSkillDailyPlanRequest {
@@ -177,11 +176,15 @@ async fn skill_daily_plan_client_preserves_request_and_snapshot() {
 
     let requests = recording.daily_plan_requests();
     assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].workspace_id, "workspace.default");
-    assert_eq!(requests[0].focus_skill_name.as_deref(), Some("skill.focus"));
-    assert_eq!(requests[0].prompt_preview.as_deref(), Some("review a pdf"));
-    assert_eq!(requests[0].active_skill_names, ["skill.z", "skill.a"]);
-    assert_eq!(requests[0].limit, 9);
+    assert_eq!(
+        requests[0].workspace_id.as_deref(),
+        Some("workspace.default")
+    );
+    let plan = requests[0].daily_plan.as_ref().expect("daily plan query");
+    assert_eq!(plan.focus_skill_name.as_deref(), Some("skill.focus"));
+    assert_eq!(plan.prompt_preview.as_deref(), Some("review a pdf"));
+    assert_eq!(plan.active_skill_names, ["skill.z", "skill.a"]);
+    assert_eq!(plan.limit, 9);
     assert_eq!(snapshot.mode.as_str(), "future.mode");
     assert_eq!(snapshot.items[0].stable_name, "skill.z");
     assert_eq!(snapshot.items[1].stable_name, "skill.a");
@@ -198,11 +201,11 @@ async fn skill_daily_plan_client_preserves_request_and_snapshot() {
 
 #[tokio::test]
 async fn skill_daily_plan_client_rejects_missing_top_level_snapshot() {
-    let recording =
-        start_recording_extension_control_with_daily_plan_reply(PreviewSkillDailyPlanReply {
-            snapshot: None,
-        })
-        .await;
+    let recording = start_recording_skill_control_with_daily_plan_reply(GetSkillUsageReply {
+        snapshot: None,
+        daily_plan: None,
+    })
+    .await;
     let error = zen_agent_client::preview_skill_daily_plan(
         recording.endpoint(),
         zen_agent_client::PreviewSkillDailyPlanRequest {
@@ -227,7 +230,7 @@ async fn skill_daily_plan_client_rejects_missing_top_level_snapshot() {
 
 #[tokio::test]
 async fn skill_effectiveness_client_round_trips_typed_record_and_get_calls() {
-    let recording = start_recording_extension_control().await;
+    let recording = start_recording_skill_control().await;
     let recorded = zen_agent_client::record_explicit_skill_feedback(
         recording.endpoint(),
         zen_agent_client::RecordExplicitSkillFeedbackRequest {
@@ -264,7 +267,7 @@ async fn skill_effectiveness_client_round_trips_typed_record_and_get_calls() {
 }
 #[tokio::test]
 async fn skill_authoring_client_preserves_all_three_requests_and_snapshots() {
-    let recording = start_recording_extension_control().await;
+    let recording = start_recording_skill_control().await;
 
     let created = zen_agent_client::create_skill_package(
         recording.endpoint(),
@@ -311,7 +314,7 @@ async fn skill_authoring_client_preserves_all_three_requests_and_snapshots() {
 
 #[tokio::test]
 async fn skill_authoring_client_preserves_unknown_codes() {
-    let recording = start_recording_extension_control_with_authoring_replies(
+    let recording = start_recording_skill_control_with_authoring_replies(
         CreateSkillPackageReply {
             snapshot: Some(skill_authoring_create_snapshot_fixture()),
         },
@@ -343,7 +346,7 @@ async fn skill_authoring_client_preserves_unknown_codes() {
 
 #[tokio::test]
 async fn skill_authoring_client_rejects_missing_top_level_and_nested_snapshots() {
-    let missing_top_level = start_recording_extension_control_with_authoring_replies(
+    let missing_top_level = start_recording_skill_control_with_authoring_replies(
         CreateSkillPackageReply { snapshot: None },
         CheckSkillPackageReply {
             snapshot: Some(skill_authoring_check_snapshot_fixture()),
@@ -367,7 +370,7 @@ async fn skill_authoring_client_rejects_missing_top_level_and_nested_snapshots()
     )
     .await
     .expect_err("missing top-level snapshot must fail");
-    let nested = start_recording_extension_control_with_authoring_replies(
+    let nested = start_recording_skill_control_with_authoring_replies(
         CreateSkillPackageReply {
             snapshot: Some(zen_agent_proto::control::SkillAuthoringCreateSnapshot {
                 check: None,
@@ -409,7 +412,7 @@ async fn skill_authoring_client_rejects_missing_top_level_and_nested_snapshots()
 
 #[tokio::test]
 async fn skill_authoring_client_preserves_degraded_create_success() {
-    let recording = start_recording_extension_control().await;
+    let recording = start_recording_skill_control().await;
     let snapshot = zen_agent_client::create_skill_package(
         recording.endpoint(),
         zen_agent_client::CreateSkillPackageRequest {
@@ -448,9 +451,8 @@ use zen_agent_proto::control::{
     CheckSkillPackageReply, CheckSkillPackageRequest, CreateSkillPackageReply,
     CreateSkillPackageRequest, DryRunSkillPackageReply, DryRunSkillPackageRequest,
     ExplainSkillCatalogReply, ExplainSkillCatalogRequest, GetSkillEffectivenessFeedbackReply,
-    GetSkillEffectivenessFeedbackRequest, ListSkillCatalogReply, ListSkillCatalogRequest,
-    PreviewSkillDailyPlanReply, PreviewSkillDailyPlanRequest, PreviewSkillForSessionReply,
-    PreviewSkillForSessionRequest, RecommendSkillsReply, RecommendSkillsRequest,
+    GetSkillEffectivenessFeedbackRequest, GetSkillUsageReply, GetSkillUsageRequest,
+    ListSkillCatalogReply, ListSkillCatalogRequest, RecommendSkillsReply, RecommendSkillsRequest,
     RecordExplicitSkillFeedbackReply, RecordExplicitSkillFeedbackRequest,
     SkillCatalogDiagnosticsSummary, SkillCatalogEffectivenessSummary, SkillCatalogEntry,
     SkillCatalogEntryIdentity, SkillCatalogLifecycleSummary, SkillCatalogProjectionSnapshot,
@@ -460,15 +462,14 @@ use zen_agent_proto::control::{
 };
 
 #[derive(Clone)]
-struct RecordingExtensionControl {
+struct RecordingSkillControl {
     catalog_reply: Arc<Mutex<ListSkillCatalogReply>>,
-    legacy_write_count: Arc<std::sync::atomic::AtomicUsize>,
     list_refresh_values: Arc<Mutex<Vec<bool>>>,
     explain_refresh_values: Arc<Mutex<Vec<bool>>>,
     recommend_requests: Arc<Mutex<Vec<RecommendSkillsRequest>>>,
-    daily_plan_requests: Arc<Mutex<Vec<PreviewSkillDailyPlanRequest>>>,
+    daily_plan_requests: Arc<Mutex<Vec<GetSkillUsageRequest>>>,
     recommend_reply: RecommendSkillsReply,
-    daily_plan_reply: PreviewSkillDailyPlanReply,
+    daily_plan_reply: GetSkillUsageReply,
     create_reply: CreateSkillPackageReply,
     check_reply: CheckSkillPackageReply,
     dry_run_reply: DryRunSkillPackageReply,
@@ -478,255 +479,11 @@ struct RecordingExtensionControl {
 }
 
 #[tonic::async_trait]
-impl ExtensionControl for RecordingExtensionControl {
-    async fn prepare_skill_use(
-        &self,
-        _request: tonic::Request<zen_agent_proto::control::PrepareSkillUseRequest>,
-    ) -> Result<tonic::Response<zen_agent_proto::control::PrepareSkillUseReply>, tonic::Status>
-    {
-        Err(tonic::Status::unimplemented(
-            "daily use unavailable on this server",
-        ))
-    }
-    async fn confirm_skill_use(
-        &self,
-        _request: tonic::Request<zen_agent_proto::control::ConfirmSkillUseRequest>,
-    ) -> Result<tonic::Response<zen_agent_proto::control::ConfirmSkillUseReply>, tonic::Status>
-    {
-        Err(tonic::Status::unimplemented(
-            "daily use unavailable on this server",
-        ))
-    }
-    async fn get_session_skill_usage(
-        &self,
-        _request: tonic::Request<zen_agent_proto::control::GetSessionSkillUsageRequest>,
-    ) -> Result<tonic::Response<zen_agent_proto::control::GetSessionSkillUsageReply>, tonic::Status>
-    {
-        Err(tonic::Status::unimplemented(
-            "daily use unavailable on this server",
-        ))
-    }
-    async fn list_skill_catalog(
-        &self,
-        request: tonic::Request<ListSkillCatalogRequest>,
-    ) -> Result<tonic::Response<ListSkillCatalogReply>, tonic::Status> {
-        self.list_refresh_values
-            .lock()
-            .expect("list refresh lock")
-            .push(request.into_inner().refresh);
-        Ok(tonic::Response::new(ListSkillCatalogReply {
-            projection: self.catalog_reply.lock().unwrap().projection.clone(),
-        }))
-    }
-
-    async fn explain_skill_catalog(
-        &self,
-        request: tonic::Request<ExplainSkillCatalogRequest>,
-    ) -> Result<tonic::Response<ExplainSkillCatalogReply>, tonic::Status> {
-        self.explain_refresh_values
-            .lock()
-            .expect("explain refresh lock")
-            .push(request.into_inner().refresh);
-        Ok(tonic::Response::new(ExplainSkillCatalogReply {
-            entry: Some(skill_catalog_entry_fixture()),
-            scope: Some(skill_catalog_scope_fixture()),
-            generated_at: "2026-07-10T00:00:00Z".to_owned(),
-        }))
-    }
-
-    async fn recommend_skills(
-        &self,
-        request: tonic::Request<RecommendSkillsRequest>,
-    ) -> Result<tonic::Response<RecommendSkillsReply>, tonic::Status> {
-        self.recommend_requests
-            .lock()
-            .expect("recommend request lock")
-            .push(request.into_inner());
-        Ok(tonic::Response::new(self.recommend_reply.clone()))
-    }
-
-    async fn preview_skill_for_session(
-        &self,
-        _request: tonic::Request<PreviewSkillForSessionRequest>,
-    ) -> Result<tonic::Response<PreviewSkillForSessionReply>, tonic::Status> {
-        Ok(tonic::Response::new(PreviewSkillForSessionReply {
-            snapshot: None,
-        }))
-    }
-
-    async fn resolve_skill_attachment_proposal(
-        &self,
-        _request: tonic::Request<zen_agent_proto::control::ResolveSkillAttachmentProposalRequest>,
-    ) -> Result<
-        tonic::Response<zen_agent_proto::control::ResolveSkillAttachmentProposalReply>,
-        tonic::Status,
-    > {
-        self.legacy_write_count
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(tonic::Response::new(
-            zen_agent_proto::control::ResolveSkillAttachmentProposalReply { snapshot: None },
-        ))
-    }
-
-    async fn attach_session_skill(
-        &self,
-        _request: tonic::Request<zen_agent_proto::control::AttachSessionSkillRequest>,
-    ) -> Result<tonic::Response<zen_agent_proto::control::AttachSessionSkillReply>, tonic::Status>
-    {
-        self.legacy_write_count
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(tonic::Response::new(
-            zen_agent_proto::control::AttachSessionSkillReply { snapshot: None },
-        ))
-    }
-
-    async fn detach_session_skill(
-        &self,
-        _request: tonic::Request<zen_agent_proto::control::DetachSessionSkillRequest>,
-    ) -> Result<tonic::Response<zen_agent_proto::control::DetachSessionSkillReply>, tonic::Status>
-    {
-        self.legacy_write_count
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(tonic::Response::new(
-            zen_agent_proto::control::DetachSessionSkillReply { snapshot: None },
-        ))
-    }
-
-    async fn get_session_skill_state(
-        &self,
-        request: tonic::Request<zen_agent_proto::control::GetSessionSkillStateRequest>,
-    ) -> Result<tonic::Response<zen_agent_proto::control::GetSessionSkillStateReply>, tonic::Status>
-    {
-        Ok(tonic::Response::new(
-            zen_agent_proto::control::GetSessionSkillStateReply {
-                snapshot: Some(zen_agent_proto::control::SessionSkillStateSnapshot {
-                    session_id: request.into_inner().session_id,
-                    revision: 7,
-                    active: vec![],
-                    pending: vec![],
-                    updated_at_unix_secs: 0,
-                }),
-            },
-        ))
-    }
-
-    async fn preview_skill_daily_plan(
-        &self,
-        request: tonic::Request<PreviewSkillDailyPlanRequest>,
-    ) -> Result<tonic::Response<PreviewSkillDailyPlanReply>, tonic::Status> {
-        self.daily_plan_requests
-            .lock()
-            .expect("daily plan request lock")
-            .push(request.into_inner());
-        Ok(tonic::Response::new(self.daily_plan_reply.clone()))
-    }
-
-    async fn record_explicit_skill_feedback(
-        &self,
-        _request: tonic::Request<RecordExplicitSkillFeedbackRequest>,
-    ) -> Result<tonic::Response<RecordExplicitSkillFeedbackReply>, tonic::Status> {
-        Ok(tonic::Response::new(RecordExplicitSkillFeedbackReply {
-            status: "recorded".to_owned(),
-            stable_snapshot: Some(skill_effectiveness_feedback_fixture()),
-            version_snapshot: Some(skill_effectiveness_feedback_fixture()),
-        }))
-    }
-
-    async fn get_skill_effectiveness_feedback(
-        &self,
-        _request: tonic::Request<GetSkillEffectivenessFeedbackRequest>,
-    ) -> Result<tonic::Response<GetSkillEffectivenessFeedbackReply>, tonic::Status> {
-        Ok(tonic::Response::new(GetSkillEffectivenessFeedbackReply {
-            snapshot: Some(skill_effectiveness_feedback_fixture()),
-        }))
-    }
-
-    async fn create_skill_package(
-        &self,
-        request: tonic::Request<CreateSkillPackageRequest>,
-    ) -> Result<tonic::Response<CreateSkillPackageReply>, tonic::Status> {
-        self.create_requests
-            .lock()
-            .expect("create requests lock")
-            .push(request.into_inner());
-        Ok(tonic::Response::new(self.create_reply.clone()))
-    }
-
-    async fn check_skill_package(
-        &self,
-        request: tonic::Request<CheckSkillPackageRequest>,
-    ) -> Result<tonic::Response<CheckSkillPackageReply>, tonic::Status> {
-        self.check_requests
-            .lock()
-            .expect("check requests lock")
-            .push(request.into_inner());
-        Ok(tonic::Response::new(self.check_reply.clone()))
-    }
-
-    async fn dry_run_skill_package(
-        &self,
-        request: tonic::Request<DryRunSkillPackageRequest>,
-    ) -> Result<tonic::Response<DryRunSkillPackageReply>, tonic::Status> {
-        self.dry_run_requests
-            .lock()
-            .expect("dry run requests lock")
-            .push(request.into_inner());
-        Ok(tonic::Response::new(self.dry_run_reply.clone()))
-    }
+impl ExtensionControl for RecordingSkillControl {
     async fn list_extensions(
         &self,
         _request: tonic::Request<zen_agent_proto::control::ListExtensionsRequest>,
     ) -> Result<tonic::Response<zen_agent_proto::control::ListExtensionsReply>, tonic::Status> {
-        Err(tonic::Status::unimplemented(
-            "not used by this client contract test",
-        ))
-    }
-
-    async fn list_skill_packages(
-        &self,
-        _request: tonic::Request<zen_agent_proto::control::ListSkillPackagesRequest>,
-    ) -> Result<tonic::Response<zen_agent_proto::control::ListSkillPackagesReply>, tonic::Status>
-    {
-        Err(tonic::Status::unimplemented(
-            "not used by this client contract test",
-        ))
-    }
-
-    async fn inspect_skill_package(
-        &self,
-        _request: tonic::Request<zen_agent_proto::control::InspectSkillPackageRequest>,
-    ) -> Result<tonic::Response<zen_agent_proto::control::InspectSkillPackageReply>, tonic::Status>
-    {
-        Err(tonic::Status::unimplemented(
-            "not used by this client contract test",
-        ))
-    }
-
-    async fn view_skill_package_file(
-        &self,
-        _request: tonic::Request<zen_agent_proto::control::ViewSkillPackageFileRequest>,
-    ) -> Result<tonic::Response<zen_agent_proto::control::ViewSkillPackageFileReply>, tonic::Status>
-    {
-        Err(tonic::Status::unimplemented(
-            "not used by this client contract test",
-        ))
-    }
-
-    async fn set_skill_package_state(
-        &self,
-        _request: tonic::Request<zen_agent_proto::control::SetSkillPackageStateRequest>,
-    ) -> Result<tonic::Response<zen_agent_proto::control::SetSkillPackageStateReply>, tonic::Status>
-    {
-        Err(tonic::Status::unimplemented(
-            "not used by this client contract test",
-        ))
-    }
-
-    async fn explain_skill_package(
-        &self,
-        _request: tonic::Request<zen_agent_proto::control::ExplainSkillPackageRequest>,
-    ) -> Result<tonic::Response<zen_agent_proto::control::ExplainSkillPackageReply>, tonic::Status>
-    {
         Err(tonic::Status::unimplemented(
             "not used by this client contract test",
         ))
@@ -967,49 +724,122 @@ impl ExtensionControl for RecordingExtensionControl {
     }
 }
 
-// Use the same captured request/response fixtures for unified skill RPCs.
+// Implement the exercised RPCs and reject methods outside this fixture.
 macro_rules! recording_skill_control {
-    (forward { $( $name:ident($request:ident) -> $reply:ident; )* }
-     unsupported { $( $other:ident($other_request:ident) -> $other_reply:ident; )* }) => {
+    (unsupported { $( $other:ident($other_request:ident) -> $other_reply:ident; )* }) => {
         #[tonic::async_trait]
-        impl SkillControl for RecordingExtensionControl {
+        impl SkillControl for RecordingSkillControl {
             async fn get_skill_usage(
                 &self,
                 request: tonic::Request<wire::GetSkillUsageRequest>,
             ) -> Result<tonic::Response<wire::GetSkillUsageReply>, tonic::Status> {
                 let request = request.into_inner();
-                let plan = request.daily_plan.ok_or_else(|| {
-                    tonic::Status::unimplemented("outside fixture coverage")
-                })?;
+                if request.daily_plan.is_none() {
+                    return Err(tonic::Status::unimplemented("outside fixture coverage"));
+                }
                 assert!(request.session_id.is_none());
                 assert_eq!(request.page_size, 0);
                 assert!(request.page_token.is_none());
                 assert!(!request.refresh);
-                let reply = ExtensionControl::preview_skill_daily_plan(
-                    self,
-                    tonic::Request::new(wire::PreviewSkillDailyPlanRequest {
-                        workspace_id: request.workspace_id.unwrap_or_default(),
-                        focus_skill_name: plan.focus_skill_name,
-                        prompt_preview: plan.prompt_preview,
-                        active_skill_names: plan.active_skill_names,
-                        limit: plan.limit,
-                    }),
-                )
-                .await?
-                .into_inner();
-                Ok(tonic::Response::new(wire::GetSkillUsageReply {
-                    snapshot: None,
-                    daily_plan: reply.snapshot,
+                self.daily_plan_requests
+                    .lock()
+                    .expect("daily plan request lock")
+                    .push(request);
+                Ok(tonic::Response::new(self.daily_plan_reply.clone()))
+            }
+
+            async fn list_skill_catalog(
+                &self,
+                request: tonic::Request<ListSkillCatalogRequest>,
+            ) -> Result<tonic::Response<ListSkillCatalogReply>, tonic::Status> {
+                self.list_refresh_values
+                    .lock()
+                    .expect("list refresh lock")
+                    .push(request.into_inner().refresh);
+                Ok(tonic::Response::new(ListSkillCatalogReply {
+                    projection: self.catalog_reply.lock().unwrap().projection.clone(),
                 }))
             }
-            $(
-                async fn $name(
-                    &self,
-                    request: tonic::Request<wire::$request>,
-                ) -> Result<tonic::Response<wire::$reply>, tonic::Status> {
-                    ExtensionControl::$name(self, request).await
-                }
-            )*
+
+            async fn explain_skill_catalog(
+                &self,
+                request: tonic::Request<ExplainSkillCatalogRequest>,
+            ) -> Result<tonic::Response<ExplainSkillCatalogReply>, tonic::Status> {
+                self.explain_refresh_values
+                    .lock()
+                    .expect("explain refresh lock")
+                    .push(request.into_inner().refresh);
+                Ok(tonic::Response::new(ExplainSkillCatalogReply {
+                    entry: Some(skill_catalog_entry_fixture()),
+                    scope: Some(skill_catalog_scope_fixture()),
+                    generated_at: "2026-07-10T00:00:00Z".to_owned(),
+                }))
+            }
+
+            async fn recommend_skills(
+                &self,
+                request: tonic::Request<RecommendSkillsRequest>,
+            ) -> Result<tonic::Response<RecommendSkillsReply>, tonic::Status> {
+                self.recommend_requests
+                    .lock()
+                    .expect("recommend request lock")
+                    .push(request.into_inner());
+                Ok(tonic::Response::new(self.recommend_reply.clone()))
+            }
+
+            async fn record_explicit_skill_feedback(
+                &self,
+                _request: tonic::Request<RecordExplicitSkillFeedbackRequest>,
+            ) -> Result<tonic::Response<RecordExplicitSkillFeedbackReply>, tonic::Status> {
+                Ok(tonic::Response::new(RecordExplicitSkillFeedbackReply {
+                    status: "recorded".to_owned(),
+                    stable_snapshot: Some(skill_effectiveness_feedback_fixture()),
+                    version_snapshot: Some(skill_effectiveness_feedback_fixture()),
+                }))
+            }
+
+            async fn get_skill_effectiveness_feedback(
+                &self,
+                _request: tonic::Request<GetSkillEffectivenessFeedbackRequest>,
+            ) -> Result<tonic::Response<GetSkillEffectivenessFeedbackReply>, tonic::Status> {
+                Ok(tonic::Response::new(GetSkillEffectivenessFeedbackReply {
+                    snapshot: Some(skill_effectiveness_feedback_fixture()),
+                }))
+            }
+
+            async fn create_skill_package(
+                &self,
+                request: tonic::Request<CreateSkillPackageRequest>,
+            ) -> Result<tonic::Response<CreateSkillPackageReply>, tonic::Status> {
+                self.create_requests
+                    .lock()
+                    .expect("create requests lock")
+                    .push(request.into_inner());
+                Ok(tonic::Response::new(self.create_reply.clone()))
+            }
+
+            async fn check_skill_package(
+                &self,
+                request: tonic::Request<CheckSkillPackageRequest>,
+            ) -> Result<tonic::Response<CheckSkillPackageReply>, tonic::Status> {
+                self.check_requests
+                    .lock()
+                    .expect("check requests lock")
+                    .push(request.into_inner());
+                Ok(tonic::Response::new(self.check_reply.clone()))
+            }
+
+            async fn dry_run_skill_package(
+                &self,
+                request: tonic::Request<DryRunSkillPackageRequest>,
+            ) -> Result<tonic::Response<DryRunSkillPackageReply>, tonic::Status> {
+                self.dry_run_requests
+                    .lock()
+                    .expect("dry run requests lock")
+                    .push(request.into_inner());
+                Ok(tonic::Response::new(self.dry_run_reply.clone()))
+            }
+
             $(
                 async fn $other(
                     &self,
@@ -1023,16 +853,6 @@ macro_rules! recording_skill_control {
 }
 
 recording_skill_control! {
-    forward {
-        list_skill_catalog(ListSkillCatalogRequest) -> ListSkillCatalogReply;
-        explain_skill_catalog(ExplainSkillCatalogRequest) -> ExplainSkillCatalogReply;
-        recommend_skills(RecommendSkillsRequest) -> RecommendSkillsReply;
-        create_skill_package(CreateSkillPackageRequest) -> CreateSkillPackageReply;
-        check_skill_package(CheckSkillPackageRequest) -> CheckSkillPackageReply;
-        dry_run_skill_package(DryRunSkillPackageRequest) -> DryRunSkillPackageReply;
-        record_explicit_skill_feedback(RecordExplicitSkillFeedbackRequest) -> RecordExplicitSkillFeedbackReply;
-        get_skill_effectiveness_feedback(GetSkillEffectivenessFeedbackRequest) -> GetSkillEffectivenessFeedbackReply;
-    }
     unsupported {
         list_skill_packages(ListSkillPackagesRequest) -> ListSkillPackagesReply;
         inspect_skill_package(InspectSkillPackageRequest) -> InspectSkillPackageReply;
@@ -1060,20 +880,19 @@ recording_skill_control! {
     }
 }
 
-struct RecordingExtensionControlServer {
-    legacy_write_count: Arc<std::sync::atomic::AtomicUsize>,
+struct RecordingSkillControlServer {
     endpoint: String,
     list_refresh_values: Arc<Mutex<Vec<bool>>>,
     explain_refresh_values: Arc<Mutex<Vec<bool>>>,
     recommend_requests: Arc<Mutex<Vec<RecommendSkillsRequest>>>,
-    daily_plan_requests: Arc<Mutex<Vec<PreviewSkillDailyPlanRequest>>>,
+    daily_plan_requests: Arc<Mutex<Vec<GetSkillUsageRequest>>>,
     create_requests: Arc<Mutex<Vec<CreateSkillPackageRequest>>>,
     check_requests: Arc<Mutex<Vec<CheckSkillPackageRequest>>>,
     dry_run_requests: Arc<Mutex<Vec<DryRunSkillPackageRequest>>>,
     _task: JoinHandle<()>,
 }
 
-impl RecordingExtensionControlServer {
+impl RecordingSkillControlServer {
     fn endpoint(&self) -> String {
         self.endpoint.clone()
     }
@@ -1099,7 +918,7 @@ impl RecordingExtensionControlServer {
             .clone()
     }
 
-    fn daily_plan_requests(&self) -> Vec<PreviewSkillDailyPlanRequest> {
+    fn daily_plan_requests(&self) -> Vec<GetSkillUsageRequest> {
         self.daily_plan_requests
             .lock()
             .expect("daily plan request lock")
@@ -1128,16 +947,16 @@ impl RecordingExtensionControlServer {
     }
 }
 
-async fn start_recording_extension_control() -> RecordingExtensionControlServer {
-    start_recording_extension_control_with_recommend_reply(RecommendSkillsReply {
+async fn start_recording_skill_control() -> RecordingSkillControlServer {
+    start_recording_skill_control_with_recommend_reply(RecommendSkillsReply {
         snapshot: Some(skill_recommendation_snapshot_fixture()),
     })
     .await
 }
 
-async fn start_recording_extension_control_with_recommend_reply(
+async fn start_recording_skill_control_with_recommend_reply(
     recommend_reply: RecommendSkillsReply,
-) -> RecordingExtensionControlServer {
+) -> RecordingSkillControlServer {
     start_recording_skill_services(
         recommend_reply,
         CreateSkillPackageReply {
@@ -1151,19 +970,20 @@ async fn start_recording_extension_control_with_recommend_reply(
                 "skill.authoring.simulation.attachable",
             )),
         },
-        PreviewSkillDailyPlanReply {
-            snapshot: Some(skill_daily_plan_snapshot_fixture()),
+        GetSkillUsageReply {
+            snapshot: None,
+            daily_plan: Some(skill_daily_plan_snapshot_fixture()),
         },
         true,
     )
     .await
 }
 
-async fn start_recording_extension_control_with_authoring_replies(
+async fn start_recording_skill_control_with_authoring_replies(
     create_reply: CreateSkillPackageReply,
     check_reply: CheckSkillPackageReply,
     dry_run_reply: DryRunSkillPackageReply,
-) -> RecordingExtensionControlServer {
+) -> RecordingSkillControlServer {
     start_recording_skill_services(
         RecommendSkillsReply {
             snapshot: Some(skill_recommendation_snapshot_fixture()),
@@ -1171,17 +991,18 @@ async fn start_recording_extension_control_with_authoring_replies(
         create_reply,
         check_reply,
         dry_run_reply,
-        PreviewSkillDailyPlanReply {
-            snapshot: Some(skill_daily_plan_snapshot_fixture()),
+        GetSkillUsageReply {
+            snapshot: None,
+            daily_plan: Some(skill_daily_plan_snapshot_fixture()),
         },
         true,
     )
     .await
 }
 
-async fn start_recording_extension_control_with_daily_plan_reply(
-    daily_plan_reply: PreviewSkillDailyPlanReply,
-) -> RecordingExtensionControlServer {
+async fn start_recording_skill_control_with_daily_plan_reply(
+    daily_plan_reply: GetSkillUsageReply,
+) -> RecordingSkillControlServer {
     start_recording_skill_services(
         RecommendSkillsReply {
             snapshot: Some(skill_recommendation_snapshot_fixture()),
@@ -1207,9 +1028,9 @@ async fn start_recording_skill_services(
     create_reply: CreateSkillPackageReply,
     check_reply: CheckSkillPackageReply,
     dry_run_reply: DryRunSkillPackageReply,
-    daily_plan_reply: PreviewSkillDailyPlanReply,
+    daily_plan_reply: GetSkillUsageReply,
     unified: bool,
-) -> RecordingExtensionControlServer {
+) -> RecordingSkillControlServer {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind recording extension control");
@@ -1224,13 +1045,11 @@ async fn start_recording_skill_services(
     let create_requests = Arc::new(Mutex::new(Vec::new()));
     let check_requests = Arc::new(Mutex::new(Vec::new()));
     let dry_run_requests = Arc::new(Mutex::new(Vec::new()));
-    let legacy_write_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let catalog_reply = Arc::new(Mutex::new(ListSkillCatalogReply {
         projection: Some(skill_catalog_projection_fixture()),
     }));
-    let service = RecordingExtensionControl {
+    let service = RecordingSkillControl {
         catalog_reply: catalog_reply.clone(),
-        legacy_write_count: Arc::clone(&legacy_write_count),
         list_refresh_values: Arc::clone(&list_refresh_values),
         explain_refresh_values: Arc::clone(&explain_refresh_values),
         recommend_requests: Arc::clone(&recommend_requests),
@@ -1254,8 +1073,7 @@ async fn start_recording_skill_services(
             .expect("recording extension control server");
     });
 
-    RecordingExtensionControlServer {
-        legacy_write_count,
+    RecordingSkillControlServer {
         endpoint,
         list_refresh_values,
         explain_refresh_values,
@@ -1527,13 +1345,13 @@ fn skill_recommendation_snapshot_fixture() -> SkillRecommendationSnapshot {
 }
 
 #[tokio::test]
-async fn daily_skill_old_server_returns_unimplemented_without_fallback_write() {
+async fn server_without_skill_control_returns_unimplemented() {
     let server = start_recording_skill_services(
         RecommendSkillsReply::default(),
         CreateSkillPackageReply::default(),
         CheckSkillPackageReply::default(),
         DryRunSkillPackageReply::default(),
-        PreviewSkillDailyPlanReply::default(),
+        GetSkillUsageReply::default(),
         false,
     )
     .await;
@@ -1578,11 +1396,5 @@ async fn daily_skill_old_server_returns_unimplemented_without_fallback_write() {
     .unwrap_err();
     assert!(
         matches!(error, zen_agent_client::ClientError::RpcFailed { code, .. } if code == "UNIMPLEMENTED")
-    );
-    assert_eq!(
-        server
-            .legacy_write_count
-            .load(std::sync::atomic::Ordering::SeqCst),
-        0
     );
 }

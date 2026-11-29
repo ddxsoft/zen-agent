@@ -64,18 +64,18 @@ use zen_agent_proto::control::{
     ListSkillCandidatesRequest, ListSkillCatalogRequest, ListSkillPackagesRequest,
     ListSkillRegistryEntriesRequest, ListTaskGraphsRequest, ListTasksRequest,
     McpAuthorizationGrantIntent, McpServerAuthorizationStartSnapshot,
-    OverrideMemoryImportanceRequest, PollChannelTransportRequest, PreviewSkillDailyPlanRequest,
-    RecallMemoryOnDemandRequest, RecommendSkillsRequest, RecordCanaryPromotionAssessmentRequest,
-    ReductionMetricsRollupKey, RefreshRemoteRegistryRequest, ResetProfileFactsRequest,
-    RespondApprovalRequest, ResumeParentFromTaskGraphRequest, ResumeSessionRequest,
-    RetrySchedulerWorkRequest, ReviewDelegatedTaskPlanRequest, ReviewLearningIntentRequest,
-    ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest, RevokeMcpAuthorizationRequest,
-    RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
-    SchedulerExecutionState, SchedulerExecutionStateValue, SchedulerWorkRef,
-    SearchKnowledgeRequest, SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest,
-    SetSkillPackageStateRequest, StartMcpAuthorizationRequest, StartSessionRequest,
-    SubmitChannelIngressRequest, SubmitGatewayPromptRequest, SubmitPromptRequest,
-    TestChannelTransportRequest, TickChannelDeliveryRequest, TickChannelTransportDeliveryRequest,
+    OverrideMemoryImportanceRequest, PollChannelTransportRequest, RecallMemoryOnDemandRequest,
+    RecommendSkillsRequest, RecordCanaryPromotionAssessmentRequest, ReductionMetricsRollupKey,
+    RefreshRemoteRegistryRequest, ResetProfileFactsRequest, RespondApprovalRequest,
+    ResumeParentFromTaskGraphRequest, ResumeSessionRequest, RetrySchedulerWorkRequest,
+    ReviewDelegatedTaskPlanRequest, ReviewLearningIntentRequest, ReviewRemoteCatalogEntryRequest,
+    ReviewSkillCandidateRequest, RevokeMcpAuthorizationRequest, RevokeRememberedApprovalRequest,
+    RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest, SchedulerExecutionState,
+    SchedulerExecutionStateValue, SchedulerWorkRef, SearchKnowledgeRequest,
+    SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest, SetSkillPackageStateRequest,
+    StartMcpAuthorizationRequest, StartSessionRequest, SubmitChannelIngressRequest,
+    SubmitGatewayPromptRequest, SubmitPromptRequest, TestChannelTransportRequest,
+    TickChannelDeliveryRequest, TickChannelTransportDeliveryRequest,
     UpsertExternalSourceTrustPolicyRequest, ViewSkillPackageFileRequest,
     WaitForMcpPkceCallbackRequest, WatchSessionEventsRequest, WatchTaskEventsRequest,
 };
@@ -1506,7 +1506,7 @@ Use scripts carefully.
     )?;
 
     let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
-    let mut client = ExtensionControlClient::connect(endpoint).await?;
+    let mut client = SkillControlClient::connect(endpoint).await?;
 
     let listed = client
         .list_skill_packages(ListSkillPackagesRequest::default())
@@ -1628,7 +1628,7 @@ Use workspace evidence before guessing.
     )?;
 
     let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
-    let mut client = ExtensionControlClient::connect(endpoint).await?;
+    let mut client = SkillControlClient::connect(endpoint).await?;
 
     let catalog = client
         .list_skill_catalog(ListSkillCatalogRequest {
@@ -1708,7 +1708,7 @@ async fn grpc_skill_recommendation_maps_snapshot_and_validation_status() -> Resu
     )?;
 
     let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
-    let mut client = ExtensionControlClient::connect(endpoint).await?;
+    let mut client = SkillControlClient::connect(endpoint).await?;
 
     let reply = client
         .recommend_skills(RecommendSkillsRequest {
@@ -1779,8 +1779,8 @@ async fn grpc_skill_preview_maps_structured_snapshot_without_instruction_body() 
         })
         .await?
         .into_inner();
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
+    let mut skills = SkillControlClient::connect(endpoint).await?;
+    let reply = skills
         .preview_skill_for_session(zen_agent_proto::control::PreviewSkillForSessionRequest {
             session_id: session.session_id,
             skill_name: "skill.pdf-preview".to_owned(),
@@ -1809,7 +1809,7 @@ async fn grpc_skill_preview_maps_structured_snapshot_without_instruction_body() 
     assert!(reply.omitted_counts.is_some());
     assert!(!format!("{reply:?}").contains(sentinel));
 
-    let invalid = extensions
+    let invalid = skills
         .preview_skill_for_session(zen_agent_proto::control::PreviewSkillForSessionRequest {
             session_id: "not-a-uuid".to_owned(),
             skill_name: "skill.pdf-preview".to_owned(),
@@ -1838,9 +1838,9 @@ async fn grpc_session_skill_attach_get_and_detach_use_service_owned_revision() -
         })
         .await?
         .into_inner();
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let mut skills = SkillControlClient::connect(endpoint).await?;
 
-    let attached = extensions
+    let attached = skills
         .attach_session_skill(zen_agent_proto::control::AttachSessionSkillRequest {
             session_id: session.session_id.clone(),
             skill_name: "skill.safe-execution".to_owned(),
@@ -1854,7 +1854,7 @@ async fn grpc_session_skill_attach_get_and_detach_use_service_owned_revision() -
     assert_eq!(attached.posture, "attached");
     assert_eq!(attached.state.as_ref().expect("state").revision, 1);
 
-    let state = extensions
+    let state = skills
         .get_session_skill_state(zen_agent_proto::control::GetSessionSkillStateRequest {
             session_id: session.session_id.clone(),
         })
@@ -1865,7 +1865,7 @@ async fn grpc_session_skill_attach_get_and_detach_use_service_owned_revision() -
     assert_eq!(state.revision, 1);
     assert_eq!(state.active.len(), 1);
 
-    let detached = extensions
+    let detached = skills
         .detach_session_skill(zen_agent_proto::control::DetachSessionSkillRequest {
             session_id: session.session_id,
             skill_name: "skill.safe-execution".to_owned(),
@@ -1879,7 +1879,7 @@ async fn grpc_session_skill_attach_get_and_detach_use_service_owned_revision() -
     assert_eq!(detached.posture, "detached");
     assert!(detached.state.expect("state").active.is_empty());
 
-    let invalid = extensions
+    let invalid = skills
         .attach_session_skill(zen_agent_proto::control::AttachSessionSkillRequest {
             session_id: "not-a-session".to_owned(),
             skill_name: "skill.safe-execution".to_owned(),
@@ -1898,12 +1898,12 @@ async fn grpc_session_skill_attach_get_and_detach_use_service_owned_revision() -
 
 #[test]
 fn grpc_skill_preview_is_mapping_only() {
-    let source = include_str!("../src/grpc/runtime_extension_control.rs");
+    let source = include_str!("../src/grpc/skill_package_session_handlers.rs");
     let method = source
-        .split("async fn preview_skill_for_session")
+        .split("async fn handle_preview_skill_for_session")
         .nth(1)
         .expect("preview_skill_for_session method")
-        .split("async fn preview_skill_daily_plan")
+        .split("async fn handle_resolve_skill_attachment_proposal")
         .next()
         .expect("preview_skill_for_session method body");
     assert_eq!(method.matches(".preview_skill_for_session(").count(), 1);
@@ -1935,19 +1935,22 @@ async fn grpc_skill_daily_plan_preserves_focus_snapshot_and_unknown_codes() -> R
     )?;
 
     let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
-    let mut client = ExtensionControlClient::connect(endpoint).await?;
+    let mut client = SkillControlClient::connect(endpoint).await?;
 
     let reply = client
-        .preview_skill_daily_plan(PreviewSkillDailyPlanRequest {
-            workspace_id: "workspace.default".to_owned(),
-            focus_skill_name: Some("skill.pdf".to_owned()),
-            prompt_preview: None,
-            active_skill_names: vec!["skill.unknown".to_owned()],
-            limit: 5,
+        .get_skill_usage(zen_agent_proto::control::GetSkillUsageRequest {
+            workspace_id: Some("workspace.default".to_owned()),
+            daily_plan: Some(zen_agent_proto::control::SkillDailyPlanQuery {
+                focus_skill_name: Some("skill.pdf".to_owned()),
+                prompt_preview: None,
+                active_skill_names: vec!["skill.unknown".to_owned()],
+                limit: 5,
+            }),
+            ..Default::default()
         })
         .await?
         .into_inner()
-        .snapshot
+        .daily_plan
         .expect("daily plan snapshot");
 
     assert_eq!(reply.mode, "skill.daily_plan.focus");
@@ -1982,45 +1985,57 @@ async fn grpc_skill_daily_plan_maps_validation_and_not_found_statuses() -> Resul
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
     let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
-    let mut client = ExtensionControlClient::connect(endpoint).await?;
+    let mut client = SkillControlClient::connect(endpoint).await?;
 
     for request in [
-        PreviewSkillDailyPlanRequest {
-            workspace_id: "workspace.default".to_owned(),
-            focus_skill_name: Some("skill.safe-execution".to_owned()),
-            prompt_preview: Some("safe execution".to_owned()),
-            active_skill_names: vec![],
-            limit: 5,
+        zen_agent_proto::control::GetSkillUsageRequest {
+            workspace_id: Some("workspace.default".to_owned()),
+            daily_plan: Some(zen_agent_proto::control::SkillDailyPlanQuery {
+                focus_skill_name: Some("skill.safe-execution".to_owned()),
+                prompt_preview: Some("safe execution".to_owned()),
+                active_skill_names: vec![],
+                limit: 5,
+            }),
+            ..Default::default()
         },
-        PreviewSkillDailyPlanRequest {
-            workspace_id: "workspace.default".to_owned(),
-            focus_skill_name: None,
-            prompt_preview: None,
-            active_skill_names: vec![],
-            limit: 5,
+        zen_agent_proto::control::GetSkillUsageRequest {
+            workspace_id: Some("workspace.default".to_owned()),
+            daily_plan: Some(zen_agent_proto::control::SkillDailyPlanQuery {
+                focus_skill_name: None,
+                prompt_preview: None,
+                active_skill_names: vec![],
+                limit: 5,
+            }),
+            ..Default::default()
         },
-        PreviewSkillDailyPlanRequest {
-            workspace_id: "workspace.default".to_owned(),
-            focus_skill_name: None,
-            prompt_preview: Some("   ".to_owned()),
-            active_skill_names: vec![],
-            limit: 5,
+        zen_agent_proto::control::GetSkillUsageRequest {
+            workspace_id: Some("workspace.default".to_owned()),
+            daily_plan: Some(zen_agent_proto::control::SkillDailyPlanQuery {
+                focus_skill_name: None,
+                prompt_preview: Some("   ".to_owned()),
+                active_skill_names: vec![],
+                limit: 5,
+            }),
+            ..Default::default()
         },
     ] {
         let status = client
-            .preview_skill_daily_plan(request)
+            .get_skill_usage(request)
             .await
             .expect_err("invalid daily plan request must fail");
         assert_eq!(status.code(), tonic::Code::InvalidArgument);
     }
 
     let missing = client
-        .preview_skill_daily_plan(PreviewSkillDailyPlanRequest {
-            workspace_id: "workspace.default".to_owned(),
-            focus_skill_name: Some("skill.missing".to_owned()),
-            prompt_preview: None,
-            active_skill_names: vec![],
-            limit: 5,
+        .get_skill_usage(zen_agent_proto::control::GetSkillUsageRequest {
+            workspace_id: Some("workspace.default".to_owned()),
+            daily_plan: Some(zen_agent_proto::control::SkillDailyPlanQuery {
+                focus_skill_name: Some("skill.missing".to_owned()),
+                prompt_preview: None,
+                active_skill_names: vec![],
+                limit: 5,
+            }),
+            ..Default::default()
         })
         .await
         .expect_err("missing focus skill must fail");
@@ -2068,7 +2083,7 @@ async fn grpc_skill_effectiveness_records_reads_and_deduplicates_typed_feedback(
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
     let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
-    let mut client = ExtensionControlClient::connect(endpoint).await?;
+    let mut client = SkillControlClient::connect(endpoint).await?;
     let request = zen_agent_proto::control::RecordExplicitSkillFeedbackRequest {
         workspace_id: "default".into(),
         request_id: "grpc-feedback-1".into(),
@@ -2125,12 +2140,12 @@ async fn grpc_skill_effectiveness_records_reads_and_deduplicates_typed_feedback(
 }
 #[test]
 fn grpc_skill_recommendation_is_mapping_only() {
-    let source = include_str!("../src/grpc/runtime_extension_control.rs");
+    let source = include_str!("../src/grpc/skill_control.rs");
     let method = source
         .split("async fn recommend_skills")
         .nth(1)
         .expect("recommend_skills method")
-        .split("async fn submit_gateway_prompt")
+        .split("async fn list_skill_packages")
         .next()
         .expect("recommend_skills method body");
 
@@ -9454,7 +9469,7 @@ async fn grpc_skill_authoring_check_and_dry_run_preserve_ordered_typed_fields() 
         "---\nname: docs-helper\ndescription: Help with docs.\nversion: 1.0.0\ncategory: writing\n---\nUse this skill for documentation.\n",
     )?;
     let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
-    let mut client = ExtensionControlClient::connect(endpoint).await?;
+    let mut client = SkillControlClient::connect(endpoint).await?;
     let check = client
         .check_skill_package(zen_agent_proto::control::CheckSkillPackageRequest {
             workspace_id: "workspace-1".into(),
@@ -9502,7 +9517,7 @@ async fn grpc_skill_authoring_check_and_dry_run_preserve_ordered_typed_fields() 
 
 #[test]
 fn grpc_skill_authoring_mapping_does_not_recompute_business_decisions() {
-    let source = include_str!("../src/grpc/runtime_extension_control.rs");
+    let source = include_str!("../src/grpc/skill_package_session_handlers.rs");
     for forbidden in [
         "evaluate_skill_package_attachment",
         "project_skill_authoring_render",
@@ -9513,7 +9528,7 @@ fn grpc_skill_authoring_mapping_does_not_recompute_business_decisions() {
         "estimated_tokens =",
     ] {
         let authoring = source
-            .split("async fn create_skill_package")
+            .split("async fn handle_create_skill_package")
             .nth(1)
             .expect("authoring handlers");
         assert!(
@@ -9721,8 +9736,8 @@ async fn grpc_daily_skill_flags_are_read_only_and_operator_source_is_validated()
                 .await?;
         assert!(state.pending.is_empty() && state.active.is_empty());
         assert_eq!(state.revision, 0);
-        let mut extensions = ExtensionControlClient::connect(endpoint.clone()).await?;
-        let invalid = extensions
+        let mut skills = SkillControlClient::connect(endpoint.clone()).await?;
+        let invalid = skills
             .prepare_skill_use(zen_agent_proto::control::PrepareSkillUseRequest {
                 session_id: session.session_id.clone(),
                 skill_name: "skill.safe-execution".into(),

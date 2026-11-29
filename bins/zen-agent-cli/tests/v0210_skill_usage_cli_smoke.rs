@@ -635,6 +635,60 @@ async fn service_retires_legacy_candidate_and_lifecycle_routes() -> anyhow::Resu
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn extension_control_retires_skill_routes_and_still_lists_extensions() -> anyhow::Result<()> {
+    use tonic::{client::Grpc, codec::ProstCodec, transport::Endpoint, Code, Request};
+    use zen_agent_proto::control::{
+        extension_control_client::ExtensionControlClient, HealthCheckReply, HealthCheckRequest,
+        ListExtensionsRequest,
+    };
+
+    let (endpoint, shutdown, task) = support::spawn_daily_skill_test_server().await?;
+    let channel = Endpoint::from_shared(endpoint)?.connect().await?;
+    ExtensionControlClient::new(channel.clone())
+        .list_extensions(ListExtensionsRequest {})
+        .await?;
+
+    let mut extension = Grpc::new(channel);
+    for method in [
+        "PrepareSkillUse",
+        "ConfirmSkillUse",
+        "GetSessionSkillUsage",
+        "ListSkillPackages",
+        "InspectSkillPackage",
+        "ViewSkillPackageFile",
+        "SetSkillPackageState",
+        "ExplainSkillPackage",
+        "ListSkillCatalog",
+        "ExplainSkillCatalog",
+        "RecommendSkills",
+        "PreviewSkillDailyPlan",
+        "PreviewSkillForSession",
+        "ResolveSkillAttachmentProposal",
+        "AttachSessionSkill",
+        "DetachSessionSkill",
+        "GetSessionSkillState",
+        "RecordExplicitSkillFeedback",
+        "GetSkillEffectivenessFeedback",
+        "CreateSkillPackage",
+        "CheckSkillPackage",
+        "DryRunSkillPackage",
+    ] {
+        extension.ready().await?;
+        let path = format!("/zenagent.control.v1.ExtensionControl/{method}").parse()?;
+        let status = extension
+            .unary(
+                Request::new(HealthCheckRequest {}),
+                path,
+                ProstCodec::<HealthCheckRequest, HealthCheckReply>::default(),
+            )
+            .await
+            .expect_err("retired skill route should reject calls");
+        assert_eq!(status.code(), Code::Unimplemented, "{method}");
+    }
+    support::shutdown_test_server(shutdown, task).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn daily_skill_actual_pty_requires_one_y_or_n() -> anyhow::Result<()> {
     let (endpoint, shutdown, task) = support::spawn_daily_skill_test_server().await?;
     for (answer, revision) in [(b"y\r\n".as_slice(), 1), (b"n\r\n".as_slice(), 0)] {

@@ -9542,29 +9542,29 @@ fn skill_recommendation_m3_keeps_cli_tui_and_chat_surfaces_absent() {
 }
 
 #[test]
-fn skill_recommendation_m3_transport_is_mapping_only_and_ux_free() {
+fn skill_recommendation_transport_is_mapping_only() {
     let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
         .expect("workspace root");
     let proto = std::fs::read_to_string(
-        workspace_root.join("crates/zen-agent-proto/proto/zen_agent/control_plane.proto"),
+        workspace_root.join("crates/zen-agent-proto/proto/zen_agent/skill_control.proto"),
     )
     .expect("control plane proto");
     let service = std::fs::read_to_string(
-        workspace_root.join("bins/zen-agent-service/src/grpc/runtime_extension_control.rs"),
+        workspace_root.join("bins/zen-agent-service/src/grpc/skill_control.rs"),
     )
     .expect("grpc service source");
     let client_skill =
-        std::fs::read_to_string(workspace_root.join("crates/zen-agent-client/src/skill.rs"))
+        std::fs::read_to_string(workspace_root.join("crates/zen-agent-client/src/skill_client.rs"))
             .expect("client skill source");
     let chat_session =
         std::fs::read_to_string(workspace_root.join("crates/zen-agent-client/src/chat_session.rs"))
             .expect("client chat session source");
 
     assert!(proto.contains("rpc RecommendSkills(RecommendSkillsRequest)"));
-    assert!(service.contains(".recommend_skills(zen_agent_app::RecommendSkillsRequest"));
-    assert!(client_skill.contains(".recommend_skills(ProtoRecommendSkillsRequest"));
+    assert!(service.contains(".recommend_skills(app_req)"));
+    assert!(client_skill.contains(".recommend_skills(wire::RecommendSkillsRequest"));
     assert!(!chat_session.contains("RecommendSkills"));
     assert!(!chat_session.contains("recommend_skills"));
 
@@ -9586,17 +9586,6 @@ fn skill_recommendation_m3_transport_is_mapping_only_and_ux_free() {
                 "M3 transport contains {forbidden}"
             );
         }
-    }
-
-    for surface in ["bins/zen-agent-cli", "bins/zen-agent-tui"] {
-        let matches = collect_rust_source_matches(
-            &workspace_root.join(surface).join("src"),
-            &["RecommendSkills", "recommend_skills"],
-        );
-        assert!(
-            matches.is_empty(),
-            "M3 UX surface leaked into {surface}: {matches:?}"
-        );
     }
 }
 #[test]
@@ -9960,10 +9949,10 @@ fn v0133_m2_transport_daily_plan_rpc_is_mapping_only() {
         .nth(2)
         .expect("workspace root");
     let service = std::fs::read_to_string(
-        workspace_root.join("bins/zen-agent-service/src/grpc/runtime_extension_control.rs"),
+        workspace_root.join("bins/zen-agent-service/src/grpc/skill_control.rs"),
     )
     .expect("grpc service source");
-    let method = method_body(&service, "preview_skill_daily_plan");
+    let method = method_body(&service, "project_skill_daily_plan");
 
     assert!(method.contains(".preview_skill_daily_plan("));
     assert!(method.contains("zen_agent_app::PreviewSkillDailyPlanRequest"));
@@ -10039,7 +10028,7 @@ fn v0134_m4_typed_feedback_transport_preserves_application_ownership() {
         .nth(2)
         .expect("workspace root");
     let proto = std::fs::read_to_string(
-        workspace_root.join("crates/zen-agent-proto/proto/zen_agent/control_plane.proto"),
+        workspace_root.join("crates/zen-agent-proto/proto/zen_agent/skill_control.proto"),
     )
     .expect("control-plane proto");
     let client = std::fs::read_to_string(
@@ -10047,15 +10036,15 @@ fn v0134_m4_typed_feedback_transport_preserves_application_ownership() {
     )
     .expect("skill effectiveness client");
     let grpc = std::fs::read_to_string(
-        workspace_root.join("bins/zen-agent-service/src/grpc/runtime_extension_control.rs"),
+        workspace_root.join("bins/zen-agent-service/src/grpc/skill_package_session_handlers.rs"),
     )
     .expect("grpc service source");
     let recommendation = std::fs::read_to_string(
         workspace_root.join("crates/zen-agent-app/src/extensions/skill_recommendation.rs"),
     )
     .expect("recommendation source");
-    let record_handler = method_body(&grpc, "record_explicit_skill_feedback");
-    let get_handler = method_body(&grpc, "get_skill_effectiveness_feedback");
+    let record_handler = method_body(&grpc, "handle_record_explicit_skill_feedback");
+    let get_handler = method_body(&grpc, "handle_get_skill_effectiveness_feedback");
 
     assert!(!proto.contains("rpc RecordSkillFeedbackSignal"));
     assert!(proto.contains("rpc RecordExplicitSkillFeedback"));

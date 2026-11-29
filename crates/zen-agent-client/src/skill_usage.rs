@@ -519,16 +519,6 @@ impl TryFrom<wire::ConfirmSkillUseReply> for SkillUseMutationSnapshot {
     }
 }
 
-impl TryFrom<wire::GetSessionSkillUsageReply> for SessionSkillUsageSnapshot {
-    type Error = ClientError;
-    fn try_from(reply: wire::GetSessionSkillUsageReply) -> Result<Self, Self::Error> {
-        reply
-            .snapshot
-            .ok_or_else(|| invalid("missing skill usage snapshot"))?
-            .try_into()
-    }
-}
-
 impl TryFrom<wire::GetSkillUsageReply> for SessionSkillUsageSnapshot {
     type Error = ClientError;
     fn try_from(reply: wire::GetSkillUsageReply) -> Result<Self, Self::Error> {

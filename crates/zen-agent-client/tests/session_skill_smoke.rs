@@ -198,7 +198,7 @@ fn daily_skill_mutation_requires_state_bound_to_the_same_session() {
         .is_err()
     );
     assert!(zen_agent_client::SessionSkillUsageSnapshot::try_from(
-        zen_agent_proto::control::GetSessionSkillUsageReply { snapshot: None }
+        zen_agent_proto::control::GetSkillUsageReply::default()
     )
     .is_err());
 }

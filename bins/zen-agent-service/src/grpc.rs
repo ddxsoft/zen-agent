@@ -333,6 +333,7 @@ mod runtime_extension_control;
 mod session_control;
 mod skill_control;
 mod skill_lifecycle_candidate_control;
+mod skill_package_session_handlers;
 mod task_knowledge_diagnostics_control;
 
 pub(crate) use chat_model::sqlite_database_path;

@@ -80,7 +80,8 @@ fn proto_contains_memory_importance_review_surface() {
 #[test]
 fn skill_preview_proto_contract_is_additive_and_scope_safe() {
     let source = include_str!("../proto/zen_agent/control_plane.proto");
-    assert!(source.contains("rpc PreviewSkillForSession(PreviewSkillForSessionRequest) returns (PreviewSkillForSessionReply);"));
+    let skill_service = include_str!("../proto/zen_agent/skill_control.proto");
+    assert!(skill_service.contains("rpc PreviewSkillForSession(PreviewSkillForSessionRequest) returns (PreviewSkillForSessionReply);"));
     let request = source
         .split("message PreviewSkillForSessionRequest {")
         .nth(1)
@@ -152,13 +153,14 @@ fn skill_preview_proto_reply_round_trips_structured_projection() {
 #[test]
 fn session_skill_proto_contract_is_additive_and_bounded() {
     let source = include_str!("../proto/zen_agent/control_plane.proto");
+    let skill_service = include_str!("../proto/zen_agent/skill_control.proto");
     for rpc in [
         "rpc ResolveSkillAttachmentProposal(",
         "rpc AttachSessionSkill(",
         "rpc DetachSessionSkill(",
         "rpc GetSessionSkillState(",
     ] {
-        assert!(source.contains(rpc), "missing {rpc}");
+        assert!(skill_service.contains(rpc), "missing {rpc}");
     }
     let request = source
         .split("message AttachSessionSkillRequest {")
@@ -622,7 +624,10 @@ fn skill_catalog_proto_constructs_read_only_projection() {
         SkillCatalogScopeMetadata, SkillCatalogSourceIdentity, SkillCatalogSourceRootMetadata,
     };
 
-    let request = ListSkillCatalogRequest { refresh: true };
+    let request = ListSkillCatalogRequest {
+        refresh: true,
+        workspace_id: None,
+    };
     assert!(request.refresh);
 
     let entry = SkillCatalogEntry {
@@ -695,6 +700,7 @@ fn skill_catalog_proto_constructs_read_only_projection() {
     let explain = ExplainSkillCatalogRequest {
         skill_name: "skill.demo".to_owned(),
         refresh: false,
+        workspace_id: None,
     };
     assert_eq!(explain.skill_name, "skill.demo");
 }
@@ -711,6 +717,7 @@ fn skill_recommendation_proto_constructs_dedicated_request_and_snapshot() {
         session_id: Some("opaque-session".to_owned()),
         active_skill_names: vec!["skill.active".to_owned()],
         limit: 5,
+        workspace_id: None,
     };
     assert_eq!(request.session_id.as_deref(), Some("opaque-session"));
 
@@ -761,23 +768,26 @@ fn skill_recommendation_proto_constructs_dedicated_request_and_snapshot() {
     };
     assert_eq!(reply.snapshot.unwrap().entries.len(), 1);
 
-    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    let proto = include_str!("../proto/zen_agent/skill_control.proto");
     assert!(proto
         .contains("rpc RecommendSkills(RecommendSkillsRequest) returns (RecommendSkillsReply);"));
 }
 #[test]
-fn proto_v0133_m2_constructs_daily_plan_messages() {
+fn proto_constructs_skill_usage_daily_plan_messages() {
     use zen_agent_proto::control::{
-        PreviewSkillDailyPlanReply, PreviewSkillDailyPlanRequest, SkillDailyActionItem,
+        GetSkillUsageReply, GetSkillUsageRequest, SkillDailyActionItem, SkillDailyPlanQuery,
         SkillDailyPlanSnapshot,
     };
 
-    let request = PreviewSkillDailyPlanRequest {
-        workspace_id: "workspace.default".into(),
-        focus_skill_name: Some("skill.pdf".into()),
-        prompt_preview: None,
-        active_skill_names: vec!["skill.chat".into()],
-        limit: 5,
+    let request = GetSkillUsageRequest {
+        workspace_id: Some("workspace.default".into()),
+        daily_plan: Some(SkillDailyPlanQuery {
+            focus_skill_name: Some("skill.pdf".into()),
+            prompt_preview: None,
+            active_skill_names: vec!["skill.chat".into()],
+            limit: 5,
+        }),
+        ..Default::default()
     };
     let item = SkillDailyActionItem {
         effectiveness: None,
@@ -803,24 +813,21 @@ fn proto_v0133_m2_constructs_daily_plan_messages() {
         next_action: Some("future.action".into()),
         human_summary: "One daily plan item.".into(),
     };
-    let reply = PreviewSkillDailyPlanReply {
-        snapshot: Some(snapshot),
+    let reply = GetSkillUsageReply {
+        snapshot: None,
+        daily_plan: Some(snapshot),
     };
 
-    assert_eq!(request.focus_skill_name.as_deref(), Some("skill.pdf"));
     assert_eq!(
-        reply.snapshot.expect("snapshot").items[0].availability,
+        request.daily_plan.unwrap().focus_skill_name.as_deref(),
+        Some("skill.pdf")
+    );
+    assert_eq!(
+        reply.daily_plan.expect("snapshot").items[0].availability,
         "future.availability"
     );
 }
 
-#[test]
-fn proto_v0133_m2_declares_exactly_one_daily_plan_rpc() {
-    let proto = include_str!("../proto/zen_agent/control_plane.proto");
-    let rpc = "rpc PreviewSkillDailyPlan(PreviewSkillDailyPlanRequest) returns (PreviewSkillDailyPlanReply);";
-
-    assert_eq!(proto.matches(rpc).count(), 1);
-}
 #[test]
 fn channel_prompt_evidence_snapshot_carries_delivery_target() {
     let evidence = zen_agent_proto::control::ChannelPromptEvidenceSnapshot {
@@ -3925,6 +3932,7 @@ fn proto_exposes_list_sessions_contract() {
 #[test]
 fn proto_exposes_v0132_m3_skill_authoring_rpcs_and_snapshots() {
     let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    let skill_service = include_str!("../proto/zen_agent/skill_control.proto");
     for contract in [
         "message CreateSkillPackageRequest",
         "message CheckSkillPackageRequest",
@@ -3932,11 +3940,15 @@ fn proto_exposes_v0132_m3_skill_authoring_rpcs_and_snapshots() {
         "message SkillAuthoringCreateSnapshot",
         "message SkillAuthoringCheckSnapshot",
         "message SkillAuthoringDryRunSnapshot",
+    ] {
+        assert!(proto.contains(contract), "missing {contract}");
+    }
+    for rpc in [
         "rpc CreateSkillPackage(CreateSkillPackageRequest) returns (CreateSkillPackageReply);",
         "rpc CheckSkillPackage(CheckSkillPackageRequest) returns (CheckSkillPackageReply);",
         "rpc DryRunSkillPackage(DryRunSkillPackageRequest) returns (DryRunSkillPackageReply);",
     ] {
-        assert!(proto.contains(contract), "missing {contract}");
+        assert!(skill_service.contains(rpc), "missing {rpc}");
     }
 }
 
@@ -3959,16 +3971,21 @@ fn proto_v0132_m3_authoring_codes_are_string_backed() {
 #[test]
 fn proto_exposes_v0134_m4_typed_feedback_contracts() {
     let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    let skill_service = include_str!("../proto/zen_agent/skill_control.proto");
     for contract in [
         "message SkillEffectivenessFeedbackSnapshot",
         "message RecordExplicitSkillFeedbackRequest",
         "message RecordExplicitSkillFeedbackReply",
         "message GetSkillEffectivenessFeedbackRequest",
         "message GetSkillEffectivenessFeedbackReply",
+    ] {
+        assert!(proto.contains(contract), "missing {contract}");
+    }
+    for rpc in [
         "rpc RecordExplicitSkillFeedback(RecordExplicitSkillFeedbackRequest) returns (RecordExplicitSkillFeedbackReply);",
         "rpc GetSkillEffectivenessFeedback(GetSkillEffectivenessFeedbackRequest) returns (GetSkillEffectivenessFeedbackReply);",
     ] {
-        assert!(proto.contains(contract), "missing {contract}");
+        assert!(skill_service.contains(rpc), "missing {rpc}");
     }
     assert!(!proto.contains("rpc RecordSkillFeedbackSignal"));
 }
@@ -4102,7 +4119,7 @@ fn unified_ingress_proto_is_additive_and_route_specific() {
 fn daily_skill_requests_keep_fixed_wire_field_numbers() {
     use prost::Message;
     use zen_agent_proto::control::{
-        ConfirmSkillUseRequest, GetSessionSkillUsageRequest, PrepareSkillUseRequest,
+        ConfirmSkillUseRequest, GetSkillUsageRequest, PrepareSkillUseRequest,
     };
     let prepare = PrepareSkillUseRequest {
         session_id: "s".into(),
@@ -4124,15 +4141,17 @@ fn daily_skill_requests_keep_fixed_wire_field_numbers() {
         confirm.encode_to_vec(),
         vec![10, 1, b's', 18, 1, b'k', 26, 1, b'p', 32, 7, 42, 1, b'a']
     );
-    let usage = GetSessionSkillUsageRequest {
-        session_id: "s".into(),
+    let usage = GetSkillUsageRequest {
+        session_id: Some("s".into()),
+        workspace_id: Some("w".into()),
         page_size: 1,
         page_token: Some("p".into()),
         refresh: true,
+        daily_plan: None,
     };
     assert_eq!(
         usage.encode_to_vec(),
-        vec![10, 1, b's', 16, 1, 26, 1, b'p', 32, 1]
+        vec![10, 1, b's', 18, 1, b'w', 24, 1, 34, 1, b'p', 40, 1]
     );
 }
 
