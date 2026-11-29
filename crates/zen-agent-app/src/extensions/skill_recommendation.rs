@@ -180,16 +180,16 @@ pub fn score_skill_recommendation_text(
         .filter(|tag| !tag.is_empty())
         .collect::<BTreeSet<_>>()
         .iter()
-        .filter(|tag| field_matches_terms_or_compact(tag, &terms, &compact_query))
+        .filter(|tag| {
+            field_matches_terms_or_compact(tag, &normalized_query, &terms, &compact_query)
+        })
         .count() as u32;
-    let category_matched = field_matches_terms_or_compact(category, &terms, &compact_query);
-    let description_terms = normalize_text(description)
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect::<BTreeSet<_>>();
+    let category_matched =
+        field_matches_terms_or_compact(category, &normalized_query, &terms, &compact_query);
+    let description_terms = description_terms(description);
     let matched_description_terms = terms
         .iter()
-        .filter(|term| description_terms.contains(*term))
+        .filter(|term| !is_stop_word(term) && description_terms.contains(*term))
         .count() as u32;
 
     let name_score = u32::from(name_matched) * 40;
@@ -207,17 +207,30 @@ pub fn score_skill_recommendation_text(
     }
 }
 
+fn contains_word_bounded_phrase(normalized_query: &str, normalized_value: &str) -> bool {
+    if normalized_query.is_empty() || normalized_value.is_empty() {
+        return false;
+    }
+    if normalized_query == normalized_value {
+        return true;
+    }
+    let padded_query = format!(" {normalized_query} ");
+    let padded_value = format!(" {normalized_value} ");
+    padded_query.contains(&padded_value)
+}
+
 fn value_matches_query(value: &str, normalized_query: &str, compact_query: &str) -> bool {
     let normalized_value = normalize_text(value);
     if normalized_value.is_empty() {
         return false;
     }
-    normalized_value == normalized_query
+    contains_word_bounded_phrase(normalized_query, &normalized_value)
         || (contains_non_ascii(value) && compact_query.contains(&compact_text(value)))
 }
 
 fn field_matches_terms_or_compact(
     value: &str,
+    normalized_query: &str,
     query_terms: &BTreeSet<String>,
     compact_query: &str,
 ) -> bool {
@@ -225,7 +238,16 @@ fn field_matches_terms_or_compact(
     if normalized_value.is_empty() {
         return false;
     }
-    query_terms.contains(&normalized_value) || compact_query.contains(&compact_text(value))
+    if query_terms.contains(&normalized_value)
+        || contains_word_bounded_phrase(normalized_query, &normalized_value)
+    {
+        return true;
+    }
+    let compact_value = compact_text(value);
+    (contains_non_ascii(value) && compact_query.contains(&compact_value))
+        || (normalized_value.contains(' ')
+            && compact_value.len() >= 4
+            && compact_query.contains(&compact_value))
 }
 
 fn normalize_text(value: &str) -> String {
@@ -252,12 +274,96 @@ fn compact_text(value: &str) -> String {
         .collect()
 }
 
+fn is_cjk(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xF900..=0xFAFF
+            | 0x3040..=0x30FF
+            | 0xAC00..=0xD7AF
+    )
+}
+
+fn extract_terms_with_cjk_bigrams(text: &str) -> BTreeSet<String> {
+    let mut terms = BTreeSet::new();
+    for raw in normalize_text(text).split_whitespace() {
+        if raw.is_empty() {
+            continue;
+        }
+        terms.insert(raw.to_owned());
+        if !raw.is_ascii() {
+            let mut cjk_run = Vec::new();
+            let mut ascii_run = String::new();
+            for ch in raw.chars() {
+                if is_cjk(ch) {
+                    if !ascii_run.is_empty() {
+                        terms.insert(std::mem::take(&mut ascii_run));
+                    }
+                    cjk_run.push(ch);
+                } else {
+                    if cjk_run.len() >= 2 {
+                        for pair in cjk_run.windows(2) {
+                            terms.insert(pair.iter().collect());
+                        }
+                    }
+                    cjk_run.clear();
+                    ascii_run.push(ch);
+                }
+            }
+            if !ascii_run.is_empty() {
+                terms.insert(ascii_run);
+            }
+            if cjk_run.len() >= 2 {
+                for pair in cjk_run.windows(2) {
+                    terms.insert(pair.iter().collect());
+                }
+            }
+        }
+    }
+    terms
+}
+
 fn query_terms(prompt_preview: &str) -> BTreeSet<String> {
-    normalize_text(prompt_preview)
-        .split_whitespace()
-        .map(str::to_owned)
-        .filter(|term| !term.is_empty())
+    extract_terms_with_cjk_bigrams(prompt_preview)
+}
+
+fn description_terms(description: &str) -> BTreeSet<String> {
+    extract_terms_with_cjk_bigrams(description)
+        .into_iter()
+        .filter(|term| !is_stop_word(term))
         .collect()
+}
+
+fn is_stop_word(term: &str) -> bool {
+    matches!(
+        term,
+        "a" | "an"
+            | "the"
+            | "for"
+            | "to"
+            | "of"
+            | "in"
+            | "on"
+            | "at"
+            | "by"
+            | "as"
+            | "be"
+            | "is"
+            | "are"
+            | "was"
+            | "were"
+            | "and"
+            | "or"
+            | "with"
+            | "from"
+            | "this"
+            | "that"
+            | "it"
+            | "use"
+            | "help"
+            | "me"
+    )
 }
 
 fn contains_non_ascii(value: &str) -> bool {
@@ -660,11 +766,10 @@ fn compare_recommendation_entries(
     left: &SkillRecommendationEntrySnapshot,
     right: &SkillRecommendationEntrySnapshot,
 ) -> Ordering {
-    right
-        .relevance_score
-        .cmp(&left.relevance_score)
-        .then_with(|| posture_rank(&left.posture).cmp(&posture_rank(&right.posture)))
+    posture_rank(&left.posture)
+        .cmp(&posture_rank(&right.posture))
         .then_with(|| right.final_score.cmp(&left.final_score))
+        .then_with(|| right.relevance_score.cmp(&left.relevance_score))
         .then_with(|| {
             left.identity
                 .stable_name()

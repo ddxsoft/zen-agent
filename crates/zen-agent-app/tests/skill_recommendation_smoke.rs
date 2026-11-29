@@ -162,8 +162,124 @@ fn recommendation_text_matching_supports_chinese_substrings() {
     );
     assert!(score.name_matched);
     assert_eq!(score.matched_tags, 2);
-    assert_eq!(score.matched_description_terms, 0);
-    assert_eq!(score.relevance_score, 70);
+    assert!(score.matched_description_terms >= 2);
+    assert!(score.relevance_score >= 80);
+}
+
+#[test]
+fn recommendation_text_matching_supports_ascii_phrase_name_and_blocks_short_tag_false_positives() {
+    let name_hit = score_skill_recommendation_text(
+        "please help me run git-commit cleanly",
+        "git-commit",
+        "Git Commit Helper",
+        "vcs",
+        &[],
+        "Create structured git commits.",
+    );
+    assert!(name_hit.name_matched);
+    assert!(name_hit.relevance_score >= 40);
+
+    let false_positive = score_skill_recommendation_text(
+        "explain good quick decision for the user",
+        "unrelated-skill",
+        "Unrelated Skill",
+        "ops",
+        &[
+            "ai".to_owned(),
+            "go".to_owned(),
+            "ui".to_owned(),
+            "ci".to_owned(),
+        ],
+        "A guide for the tool with an example.",
+    );
+    assert_eq!(false_positive.matched_tags, 0);
+    assert_eq!(false_positive.matched_description_terms, 0);
+    assert_eq!(false_positive.relevance_score, 0);
+}
+
+#[test]
+fn evaluator_ranks_by_final_score_so_effectiveness_feedback_reorders_close_matches() {
+    let make_entry = |name: &str, desc: &str, posture: SkillEffectivenessPosture| {
+        build_skill_catalog_entry_snapshot(SkillCatalogEntrySnapshotInput {
+            identity: SkillCatalogEntryIdentityInput {
+                source_kind: SkillPackageSourceKind::Workspace,
+                root_label: "workspace-skills".to_owned(),
+                relative_package_path: Some(format!("skills/{name}")),
+                stable_name: name.to_owned(),
+            },
+            display_name: "Helper".to_owned(),
+            description: desc.to_owned(),
+            category: "engineering".to_owned(),
+            tags: vec!["rust".to_owned(), "review".to_owned()],
+            format: SkillPackageFormat::DirectorySkillPackage,
+            runtime_state: "enabled".to_owned(),
+            scan_verdict: SkillPackageScanVerdict::Allow,
+            is_attachable: true,
+            diagnostics: SkillCatalogDiagnosticsSummaryInput {
+                posture: "ok".to_owned(),
+                highest_severity: None,
+                reason_codes: vec![],
+                issue_count: 0,
+                source_categories: vec![],
+            },
+            readiness: SkillCatalogReadinessSummaryInput {
+                posture: "ready".to_owned(),
+                missing_requirement_kinds: vec![],
+                missing_requirement_names: vec![],
+                reason_codes: vec![],
+            },
+            effectiveness: SkillCatalogEffectivenessSummaryInput {
+                feedback: Some(effectiveness_snapshot(posture)),
+                posture: "healthy".to_owned(),
+                usage_count: 10,
+                success_count: 8,
+                failure_count: 2,
+                reason_codes: vec![],
+            },
+            lifecycle: SkillCatalogLifecycleSummaryInput {
+                has_registry_entry: false,
+                has_active_version: false,
+                rollback_available: false,
+                readiness_posture: "no_active_version".to_owned(),
+            },
+            availability_input: SkillAvailabilityEvaluationInput::default(),
+            shadowed_sources: vec![],
+            human_summary: "Review helper.".to_owned(),
+        })
+        .unwrap()
+    };
+    let healthy = make_entry(
+        "skill.healthy-review",
+        "General helper.",
+        SkillEffectivenessPosture::Healthy,
+    );
+    let unhealthy = make_entry(
+        "skill.unhealthy-review",
+        "Review carefully.",
+        SkillEffectivenessPosture::ConsiderDisable,
+    );
+
+    let projection = build_skill_catalog_projection(
+        recommendation_scope(),
+        vec![unhealthy, healthy],
+        OffsetDateTime::UNIX_EPOCH,
+    );
+    let request = validated_request("rust review carefully", Vec::new(), 5);
+    let snapshot = evaluate_skill_recommendations(&request, &projection);
+    assert_eq!(
+        snapshot.entries()[0].identity().stable_name(),
+        "skill.healthy-review",
+        "Healthy (+5) should outrank ConsiderDisable (-10) when relevance is close: {:?}",
+        snapshot
+            .entries()
+            .iter()
+            .map(|e| (
+                e.identity().stable_name(),
+                e.relevance_score(),
+                e.final_score()
+            ))
+            .collect::<Vec<_>>()
+    );
 }
 #[test]
 fn effectiveness_adjustment_uses_exact_sample_and_ratio_boundaries() {
