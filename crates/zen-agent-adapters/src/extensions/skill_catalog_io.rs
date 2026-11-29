@@ -116,7 +116,8 @@ impl SkillScanBudget {
                 resource: "read_bytes",
             });
         }
-        let package = 4 * 1024 * 1024 - self.packages.get(root).map(|v| v.read_bytes).unwrap_or(0);
+        let package = (4 * 1024 * 1024u64)
+            .saturating_sub(self.packages.get(root).map(|v| v.read_bytes).unwrap_or(0));
         if package == 0 {
             return Err(SkillBudgetExceeded {
                 request: false,
@@ -228,7 +229,8 @@ pub(crate) fn read_budgeted_skill_file(
     let remaining = budget.remaining(root).map_err(SkillIoError::Budget)?;
     // Reserve the growth-detection byte before opening the file.
     if metadata.len().saturating_add(1) > remaining {
-        let request = budget.max_read_bytes.saturating_sub(budget.read_bytes) <= remaining;
+        let request_remaining = budget.max_read_bytes.saturating_sub(budget.read_bytes);
+        let request = metadata.len().saturating_add(1) > request_remaining;
         return Err(SkillIoError::Budget(SkillBudgetExceeded {
             request,
             resource: "read_bytes",
@@ -255,13 +257,35 @@ pub(crate) fn read_budgeted_skill_file(
     }
 }
 
+fn open_regular_nofollow(path: &Path) -> Result<std::fs::File, SkillIoError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+            .map_err(|error| {
+                if error.raw_os_error() == Some(libc::ELOOP) {
+                    SkillIoError::NonRegular
+                } else {
+                    SkillIoError::Io(error)
+                }
+            })
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::File::open(path).map_err(SkillIoError::Io)
+    }
+}
+
 fn read_file_with(
     path: &Path,
     limit: u64,
     mut charge: impl FnMut(usize),
 ) -> Result<Vec<u8>, SkillIoError> {
     let before = inspect_skill_file(path, limit)?;
-    let file = std::fs::File::open(path).map_err(SkillIoError::Io)?;
+    let file = open_regular_nofollow(path)?;
     let opened = file.metadata().map_err(SkillIoError::Io)?;
     if !opened.is_file() {
         return Err(SkillIoError::NonRegular);

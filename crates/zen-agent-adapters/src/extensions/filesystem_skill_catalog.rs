@@ -1968,7 +1968,12 @@ impl FilesystemSkillCatalog {
                     "Skill package metadata is incomplete.",
                     "Add all required SKILL.md frontmatter fields.",
                 ));
-            } else if reason.contains("oversized linked file") && package.linked_files.is_empty() {
+            } else if reason.contains("oversized linked file")
+                && !package
+                    .linked_files
+                    .iter()
+                    .any(|linked| linked.reasons.iter().any(|r| r == reason))
+            {
                 issues.push(Self::skill_authoring_issue(
                     SkillAuthoringDiagnosticSeverity::Error,
                     SkillAuthoringDiagnosticReasonCode::LinkedFileOversized,
@@ -1976,7 +1981,12 @@ impl FilesystemSkillCatalog {
                     "A linked skill file exceeds the allowed size.",
                     "Reduce the linked file size or remove it from the skill package.",
                 ));
-            } else if reason.contains("script file present") && package.linked_files.is_empty() {
+            } else if reason.contains("script file present")
+                && !package
+                    .linked_files
+                    .iter()
+                    .any(|linked| linked.reasons.iter().any(|r| r == reason))
+            {
                 issues.push(Self::skill_authoring_issue(
                     SkillAuthoringDiagnosticSeverity::Warning,
                     SkillAuthoringDiagnosticReasonCode::ScriptFilePresent,
@@ -1985,14 +1995,21 @@ impl FilesystemSkillCatalog {
                     "Review the script and executable manifest before enabling tool execution.",
                 ));
             } else if (reason.contains("symlink") || reason.contains("prompt injection pattern"))
-                && package.linked_files.is_empty()
+                && !package
+                    .linked_files
+                    .iter()
+                    .any(|linked| linked.reasons.iter().any(|r| r == reason))
             {
                 issues.push(Self::skill_authoring_issue(
                     SkillAuthoringDiagnosticSeverity::Error,
                     SkillAuthoringDiagnosticReasonCode::LinkedFileUnsafe,
-                    None,
-                    "A linked skill file failed safety scanning.",
-                    "Remove or rewrite the unsafe linked file.",
+                    if reason.contains("SKILL.md") {
+                        Some("SKILL.md".to_owned())
+                    } else {
+                        None
+                    },
+                    "A skill file failed safety scanning.",
+                    "Remove or rewrite the unsafe skill file.",
                 ));
             }
         }
@@ -2396,17 +2413,33 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
             return Ok(None);
         };
         let safe_relative_path = Self::validate_view_relative_path(relative_path)?;
-        let package_root = package_dir.canonicalize()?;
-        let requested_path = package_dir.join(safe_relative_path);
-        let requested_canonical = requested_path.canonicalize()?;
-        if !requested_canonical.starts_with(&package_root) {
-            return Err(anyhow!("skill package file path escapes package root"));
-        }
-        if !requested_canonical.is_file() {
-            return Err(anyhow!("skill package file path is not a file"));
-        }
-        Self::read_bounded_file(skill_name, relative_path, &requested_canonical, max_bytes)
+        let effective_max_bytes = max_bytes.min(MAX_SKILL_FILE_BYTES);
+        let skill_name = skill_name.to_owned();
+        let relative_path = relative_path.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let package_root = package_dir.canonicalize()?;
+            let requested_path = package_dir.join(safe_relative_path);
+            let meta = std::fs::symlink_metadata(&requested_path)?;
+            if meta.file_type().is_symlink() {
+                return Err(anyhow!("skill package file path cannot be a symlink"));
+            }
+            let requested_canonical = requested_path.canonicalize()?;
+            if !requested_canonical.starts_with(&package_root) {
+                return Err(anyhow!("skill package file path escapes package root"));
+            }
+            if !requested_canonical.is_file() {
+                return Err(anyhow!("skill package file path is not a file"));
+            }
+            Self::read_bounded_file(
+                &skill_name,
+                &relative_path,
+                &requested_canonical,
+                effective_max_bytes,
+            )
             .map(Some)
+        })
+        .await
+        .map_err(|_| anyhow!("skill package file view worker failed"))?
     }
 
     async fn export_skill_package(
