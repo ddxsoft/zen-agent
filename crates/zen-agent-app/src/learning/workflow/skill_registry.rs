@@ -359,6 +359,27 @@ pub(crate) fn skill_md_body_from_package_file(content: &str) -> String {
     normalized
 }
 
+#[derive(serde::Serialize)]
+struct ExportedSkillFrontmatter<'a> {
+    name: &'a str,
+    description: &'a str,
+    version: u32,
+    category: &'a str,
+    tags: &'a [&'a str],
+    platforms: &'a [&'a str],
+    requires_toolsets: &'a [&'a str],
+    fallback_for_toolsets: &'a [&'a str],
+    requires_tools: &'a [&'a str],
+    fallback_for_tools: &'a [&'a str],
+    required_environment_variables: &'a [&'a str],
+    required_config: &'a [&'a str],
+    source_registry_entry_id: String,
+    source_skill_version_id: String,
+    source_content_hash: &'a str,
+    operator_note: &'a str,
+    generated_at: String,
+}
+
 pub(crate) fn render_exported_skill_md(
     entry: &SkillRegistryEntry,
     version: &SkillVersion,
@@ -368,18 +389,28 @@ pub(crate) fn render_exported_skill_md(
     let generated_at = generated_at
         .format(&time::format_description::well_known::Rfc3339)
         .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_owned());
-    let mut output = format!(
-        "---\nname: {}\ndescription: {}\nversion: {}\ncategory: lifecycle-export\ntags: [lifecycle, exported]\nplatforms: []\nrequires_toolsets: []\nfallback_for_toolsets: []\nrequires_tools: []\nfallback_for_tools: []\nrequired_environment_variables: []\nrequired_config: []\nsource_registry_entry_id: {}\nsource_skill_version_id: {}\nsource_content_hash: {}\noperator_note: {}\ngenerated_at: {}\n---\n\n# {}\n",
-        entry.stable_name,
-        entry.description,
-        version.version,
-        entry.skill_registry_entry_id.0,
-        version.skill_version_id.0,
-        version.content_hash,
+    let frontmatter = ExportedSkillFrontmatter {
+        name: &entry.stable_name,
+        description: &entry.description,
+        version: version.version,
+        category: "lifecycle-export",
+        tags: &["lifecycle", "exported"],
+        platforms: &[],
+        requires_toolsets: &[],
+        fallback_for_toolsets: &[],
+        requires_tools: &[],
+        fallback_for_tools: &[],
+        required_environment_variables: &[],
+        required_config: &[],
+        source_registry_entry_id: entry.skill_registry_entry_id.0.to_string(),
+        source_skill_version_id: version.skill_version_id.0.to_string(),
+        source_content_hash: &version.content_hash,
         operator_note,
         generated_at,
-        entry.display_name,
-    );
+    };
+    let yaml = serde_yaml::to_string(&frontmatter).unwrap_or_default();
+    let yaml = yaml.trim_start_matches("---\n");
+    let mut output = format!("---\n{yaml}---\n\n# {}\n", entry.display_name);
     for block in &version.context_blocks {
         output.push_str("\n## ");
         output.push_str(&block.title);

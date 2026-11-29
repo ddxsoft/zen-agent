@@ -61,6 +61,14 @@ fn collect_skill_root_entries(
     let mut children = Vec::new();
     for entry in std::fs::read_dir(current)? {
         let entry = entry?;
+        if current == root
+            && entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".zen-agent-authoring-")
+        {
+            continue;
+        }
         let path = entry.path();
         let depth = path.strip_prefix(root)?.components().count();
         budget.visit_entry(depth)?;
@@ -100,15 +108,13 @@ fn collect_skill_root_entries(
             ));
         } else if metadata.is_dir() {
             entries.push((relative, 0, 0, modified_nanos, String::new()));
-            let starts_package =
-                current == root && std::fs::symlink_metadata(path.join("SKILL.md")).is_ok();
             if current == root {
                 budget.start_package(&path)?;
             }
             collect_skill_root_entries(
                 root,
                 &path,
-                if starts_package {
+                if current == root {
                     Some(&path)
                 } else {
                     package_root
@@ -1512,6 +1518,9 @@ impl FilesystemSkillCatalog {
         for entry in entries {
             let entry_path = entry.path();
             let entry_name = entry.file_name().to_string_lossy().to_string();
+            if entry_name.starts_with(".zen-agent-authoring-") {
+                continue;
+            }
             let relative = Self::relative_package_path(root_label, &entry_name);
             let file_type = match entry.file_type() {
                 Ok(value) => value,
@@ -2404,36 +2413,89 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
         &self,
         request: SkillPackageExportRequest,
     ) -> Result<SkillPackageExportDescriptor> {
-        let relative_dir = Self::validate_export_package_dir(&request.package_dir)?;
-        std::fs::create_dir_all(&self.workspace_skills_dir)?;
-        Self::ensure_existing_ancestors_stay_under_root(&self.workspace_skills_dir, &relative_dir)?;
+        let workspace_skills_dir = self.workspace_skills_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            use std::io::Write;
 
-        let target_dir = self.workspace_skills_dir.join(&relative_dir);
-        let overwritten = target_dir.exists();
-        if overwritten && !request.overwrite {
-            return Err(anyhow!("skill package export target already exists"));
-        }
-        if overwritten && !target_dir.is_dir() {
-            return Err(anyhow!("skill package export target is not a directory"));
-        }
+            let relative_dir = Self::validate_export_package_dir(&request.package_dir)?;
+            std::fs::create_dir_all(&workspace_skills_dir)?;
+            Self::ensure_existing_ancestors_stay_under_root(&workspace_skills_dir, &relative_dir)?;
 
-        std::fs::create_dir_all(&target_dir)?;
-        let root_canonical = self.workspace_skills_dir.canonicalize()?;
-        let target_canonical = target_dir.canonicalize()?;
-        if !target_canonical.starts_with(&root_canonical) {
-            return Err(anyhow!(
-                "skill package export directory escapes skills root"
+            let target_dir = workspace_skills_dir.join(&relative_dir);
+            let overwritten = match std::fs::symlink_metadata(&target_dir) {
+                Ok(meta) => {
+                    if meta.file_type().is_symlink() {
+                        return Err(anyhow!(
+                            "skill package export directory cannot be a symlink"
+                        ));
+                    }
+                    if !request.overwrite {
+                        return Err(anyhow!("skill package export target already exists"));
+                    }
+                    if !meta.is_dir() {
+                        return Err(anyhow!("skill package export target is not a directory"));
+                    }
+                    true
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                Err(error) => return Err(error.into()),
+            };
+
+            std::fs::create_dir_all(&target_dir)?;
+            let root_canonical = workspace_skills_dir.canonicalize()?;
+            let target_canonical = target_dir.canonicalize()?;
+            if !target_canonical.starts_with(&root_canonical) {
+                return Err(anyhow!(
+                    "skill package export directory escapes skills root"
+                ));
+            }
+            let skill_md_path = target_canonical.join("SKILL.md");
+            match std::fs::symlink_metadata(&skill_md_path) {
+                Ok(meta) => {
+                    if meta.file_type().is_symlink() {
+                        return Err(anyhow!(
+                            "skill package export target SKILL.md cannot be a symlink"
+                        ));
+                    }
+                    if !meta.is_file() {
+                        return Err(anyhow!(
+                            "skill package export target SKILL.md is not a regular file"
+                        ));
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+
+            let temp_path = target_canonical.join(format!(
+                ".zen-agent-export-{}.tmp",
+                uuid::Uuid::new_v4()
             ));
-        }
-        let skill_md_path = target_dir.join("SKILL.md");
-        std::fs::write(&skill_md_path, request.skill_md)?;
-        let package_dir = Self::slash_path(&relative_dir);
+            let write_result = (|| -> Result<()> {
+                let mut file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&temp_path)?;
+                file.write_all(request.skill_md.as_bytes())?;
+                file.sync_all()?;
+                drop(file);
+                std::fs::rename(&temp_path, &skill_md_path)?;
+                Ok(())
+            })();
+            if let Err(error) = write_result {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err(error);
+            }
 
-        Ok(SkillPackageExportDescriptor {
-            skill_md_relative_path: format!("{package_dir}/SKILL.md"),
-            package_dir,
-            overwritten,
+            let package_dir = Self::slash_path(&relative_dir);
+            Ok(SkillPackageExportDescriptor {
+                skill_md_relative_path: format!("{package_dir}/SKILL.md"),
+                package_dir,
+                overwritten,
+            })
         })
+        .await
+        .map_err(|_| anyhow!("skill package export worker failed"))?
     }
 }
 

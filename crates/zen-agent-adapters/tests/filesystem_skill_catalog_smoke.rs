@@ -2798,3 +2798,62 @@ async fn filesystem_remote_registry_source_uses_named_fields_without_arg_swappin
     assert!(!sources[0].allow_localhost);
     Ok(())
 }
+
+#[tokio::test]
+async fn filesystem_skill_catalog_export_rejects_skill_md_symlink_overwrite() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let target_dir = workspace_dir.join("demo-export");
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&target_dir)?;
+    let outside_file = temp.path().join("outside-secret.txt");
+    std::fs::write(&outside_file, "DO_NOT_OVERWRITE")?;
+    let skill_md_link = target_dir.join("SKILL.md");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside_file, &skill_md_link)?;
+    #[cfg(windows)]
+    if std::os::windows::fs::symlink_file(&outside_file, &skill_md_link).is_err() {
+        return Ok(());
+    }
+
+    let catalog = FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let err = catalog
+        .export_skill_package(SkillPackageExportRequest {
+            package_dir: "demo-export".to_owned(),
+            skill_md: "OVERWRITTEN".to_owned(),
+            overwrite: true,
+        })
+        .await;
+    assert!(err.is_err(), "export must reject symlink SKILL.md overwrite");
+    assert_eq!(std::fs::read_to_string(&outside_file)?, "DO_NOT_OVERWRITE");
+    Ok(())
+}
+
+#[tokio::test]
+async fn authoring_staging_dir_does_not_poison_profile_and_static_coverage() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let profile_pkg = profile_dir.join("profile-good");
+    std::fs::create_dir_all(&profile_pkg)?;
+    std::fs::write(
+        profile_pkg.join("SKILL.md"),
+        "---\nname: skill.profile-good\ndescription: Profile skill\nversion: 1.0.0\ncategory: test\n---\nSafe body.\n",
+    )?;
+    std::fs::create_dir_all(workspace_dir.join(".zen-agent-authoring-deadbeef"))?;
+
+    let catalog = FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let snapshot = catalog.load_skill_evaluation_snapshot().await?;
+    let profile_entry = snapshot
+        .packages
+        .iter()
+        .find(|pkg| pkg.metadata.name == "skill.profile-good")
+        .expect("profile skill present");
+    assert!(
+        profile_entry.is_attachable,
+        "staging dir must not poison profile skill coverage: {:?}",
+        profile_entry.scan
+    );
+    Ok(())
+}

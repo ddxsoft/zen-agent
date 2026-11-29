@@ -96,15 +96,22 @@ impl WorkspaceSkillTargetPolicy {
             Err(_) => return Err(WorkspaceSkillTargetPolicyError::Io),
         };
         let target_path = skills_root.join(name);
-        let target_exists = std::fs::symlink_metadata(&target_path).is_ok();
-        if target_exists {
-            let canonical = target_path
-                .canonicalize()
-                .map_err(|_| WorkspaceSkillTargetPolicyError::Io)?;
-            if !canonical.starts_with(&skills_root) {
-                return Err(WorkspaceSkillTargetPolicyError::ExistingAncestorEscapesRoot);
+        let target_exists = match std::fs::symlink_metadata(&target_path) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(WorkspaceSkillTargetPolicyError::ExistingAncestorEscapesRoot);
+                }
+                let canonical = target_path
+                    .canonicalize()
+                    .map_err(|_| WorkspaceSkillTargetPolicyError::Io)?;
+                if !canonical.starts_with(&skills_root) {
+                    return Err(WorkspaceSkillTargetPolicyError::ExistingAncestorEscapesRoot);
+                }
+                true
             }
-        }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(_) => return Err(WorkspaceSkillTargetPolicyError::Io),
+        };
         Ok(WorkspaceSkillTargetPlan {
             skills_root,
             target_path,
