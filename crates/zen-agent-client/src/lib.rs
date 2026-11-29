@@ -24,6 +24,7 @@ pub mod provider;
 pub mod scheduler;
 pub mod session;
 pub mod skill;
+pub mod skill_client;
 pub mod skill_effectiveness;
 pub mod skill_usage;
 pub mod snapshots;
@@ -68,6 +69,7 @@ pub use provider::*;
 pub use scheduler::*;
 pub use session::*;
 pub use skill::*;
+pub use skill_client::SkillClient;
 pub use skill_effectiveness::*;
 pub use skill_usage::*;
 pub use snapshots::*;
@@ -109,5 +111,9 @@ impl ZenAgentClient {
 
     pub fn channel(&self) -> auth::AuthenticatedChannel {
         self.channel.clone()
+    }
+
+    pub fn skills(&self) -> SkillClient {
+        SkillClient::from_channel(self.channel.clone())
     }
 }

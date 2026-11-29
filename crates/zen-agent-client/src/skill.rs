@@ -46,7 +46,10 @@ pub async fn list_skill_catalog(
     let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
     let mut extensions = ExtensionControlClient::new(channel);
     let reply = extensions
-        .list_skill_catalog(ListSkillCatalogRequest { refresh })
+        .list_skill_catalog(ListSkillCatalogRequest {
+            refresh,
+            workspace_id: None,
+        })
         .await
         .map_err(crate::connect::map_status)?
         .into_inner();
@@ -178,6 +181,7 @@ pub async fn explain_skill_catalog(
         .explain_skill_catalog(ExplainSkillCatalogRequest {
             skill_name,
             refresh,
+            workspace_id: None,
         })
         .await
         .map_err(crate::connect::map_status)?
@@ -205,6 +209,7 @@ pub async fn recommend_skills(
             session_id: request.session_id,
             active_skill_names: request.active_skill_names,
             limit: request.limit,
+            workspace_id: None,
         })
         .await
         .map_err(crate::connect::map_status)?
@@ -280,7 +285,7 @@ pub async fn list_skill_packages(
     let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
     let mut extensions = ExtensionControlClient::new(channel);
     let reply = extensions
-        .list_skill_packages(ListSkillPackagesRequest {})
+        .list_skill_packages(ListSkillPackagesRequest { workspace_id: None })
         .await
         .map_err(crate::connect::map_status)?
         .into_inner();
@@ -342,6 +347,7 @@ pub async fn set_skill_package_state(
             skill_name,
             runtime_state,
             disabled_reason,
+            workspace_id: None,
         })
         .await
         .map_err(crate::connect::map_status)?

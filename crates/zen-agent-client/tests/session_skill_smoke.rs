@@ -61,6 +61,8 @@ fn daily_review_wire() -> zen_agent_proto::control::SkillUseReviewSnapshot {
         primary_action: "confirm".into(),
         truncated: false,
         omitted_count: 0,
+        capabilities: None,
+        reasons: vec![],
     }
 }
 
@@ -112,6 +114,8 @@ fn daily_skill_wire_usage_rejects_unknown_states_and_excessive_text() {
         removal_available: false,
         truncated: false,
         omitted_count: 0,
+        capabilities: None,
+        reasons: vec![],
     };
     let good = zen_agent_proto::control::SessionSkillUsageSnapshot {
         session_id: "session".into(),
@@ -129,14 +133,14 @@ fn daily_skill_wire_usage_rejects_unknown_states_and_excessive_text() {
         omitted_count: 0,
     };
     assert!(SessionSkillUsageSnapshot::try_from(good.clone()).is_ok());
-    let mut unsupported = good.clone();
-    unsupported.items[0].reason_codes = vec!["future.reason".into()];
-    let mapped = SessionSkillUsageSnapshot::try_from(unsupported).unwrap();
+    let mut future_reason = good.clone();
+    future_reason.items[0].reason_codes = vec!["future.reason".into()];
+    let mapped = SessionSkillUsageSnapshot::try_from(future_reason).unwrap();
     assert_eq!(
         mapped.items[0].primary_action,
-        zen_agent_client::SkillUsageAction::None
+        zen_agent_client::SkillUsageAction::Use
     );
-    assert!(mapped.items[0].reason_codes[0].starts_with("unsupported"));
+    assert_eq!(mapped.items[0].reason_codes[0], "future.reason");
 
     for field in [
         "admission",
@@ -218,17 +222,34 @@ fn daily_skill_source_kind_and_scope_are_closed() {
     assert!(SkillUsageSourceSnapshot::try_from(bad).is_err());
 }
 
-#[test]
-fn daily_skill_unknown_review_reason_remains_readable_without_confirmation() {
+#[tokio::test]
+async fn daily_skill_unknown_review_reason_preserves_server_projected_capabilities() {
     let mut wire = daily_review_wire();
     wire.reason_codes = vec!["future.reason".into()];
+    wire.capabilities = Some(zen_agent_proto::control::SkillActionCapabilities {
+        can_use: false,
+        can_confirm: true,
+        can_remove: false,
+        can_inspect: true,
+        primary_action: "confirm".into(),
+        blocked_summary_code: None,
+    });
+    wire.reasons = vec![zen_agent_proto::control::SkillReasonDescriptor {
+        code: "future.reason".into(),
+        severity: zen_agent_proto::control::SkillReasonSeverity::Info as i32,
+        safe_message: "future hint".into(),
+    }];
     let review = zen_agent_client::SkillUseReviewSnapshot::try_from(wire).unwrap();
-    assert!(!review.confirmation_available());
+    assert!(review.confirmation_available());
     assert_eq!(
         review.primary_action,
-        zen_agent_client::SkillUsageAction::None
+        zen_agent_client::SkillUsageAction::Confirm
     );
-    assert_eq!(review.reason_codes[0], "unsupported:future.reason");
+    assert_eq!(review.reason_codes[0], "future.reason");
+    assert_eq!(review.reasons[0].safe_message, "future hint");
+
+    let lazy = zen_agent_client::ZenAgentClient::connect_lazy("http://127.0.0.1:50051").unwrap();
+    let _skills = lazy.skills();
 }
 
 #[test]
@@ -278,10 +299,10 @@ fn daily_skill_removal_capability_requires_known_persistent_selection_and_state(
             .unwrap()
             .removal_available
     );
-    let mut unsupported = item.clone();
-    unsupported.reason_codes = vec!["future.reason".into()];
+    let mut future_code = item.clone();
+    future_code.reason_codes = vec!["future.reason".into()];
     assert!(
-        !SkillUsageItemSnapshot::try_from(unsupported)
+        SkillUsageItemSnapshot::try_from(future_code)
             .unwrap()
             .removal_available
     );

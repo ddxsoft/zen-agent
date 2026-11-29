@@ -52,6 +52,46 @@ usage_enum!(SkillUsageLastTurn {
 });
 usage_enum!(SkillUsageSourceKind { Session => "session", Legacy => "legacy", Lifecycle => "lifecycle" });
 usage_enum!(SkillUsageSourceScope { Session => "session", LastTurn => "last_turn", Global => "global" });
+usage_enum!(SkillReasonSeverity { Info => "info", Warning => "warning", Error => "error" });
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillReasonDescriptor {
+    pub code: String,
+    pub severity: SkillReasonSeverity,
+    pub safe_message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillActionCapabilities {
+    pub can_use: bool,
+    pub can_confirm: bool,
+    pub can_remove: bool,
+    pub can_inspect: bool,
+    pub primary_action: SkillUsageAction,
+    pub blocked_summary_code: Option<String>,
+}
+
+impl Default for SkillActionCapabilities {
+    fn default() -> Self {
+        Self {
+            can_use: false,
+            can_confirm: false,
+            can_remove: false,
+            can_inspect: true,
+            primary_action: SkillUsageAction::None,
+            blocked_summary_code: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GetSkillUsageRequest {
+    pub session_id: Option<String>,
+    pub workspace_id: Option<String>,
+    pub page_size: u32,
+    pub page_token: Option<String>,
+    pub refresh: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GetSessionSkillUsageRequest {
@@ -85,6 +125,10 @@ pub struct SkillUsageItemSnapshot {
     pub primary_action: SkillUsageAction,
     #[serde(default)]
     pub removal_available: bool,
+    #[serde(default)]
+    pub capabilities: SkillActionCapabilities,
+    #[serde(default)]
+    pub reasons: Vec<SkillReasonDescriptor>,
     pub truncated: bool,
     pub omitted_count: u32,
 }
@@ -122,6 +166,10 @@ pub struct SkillUseReviewSnapshot {
     pub missing_requirement_names: Vec<String>,
     pub reason_codes: Vec<String>,
     pub primary_action: SkillUsageAction,
+    #[serde(default)]
+    pub capabilities: SkillActionCapabilities,
+    #[serde(default)]
+    pub reasons: Vec<SkillReasonDescriptor>,
     pub truncated: bool,
     pub omitted_count: u32,
 }
@@ -195,6 +243,39 @@ impl TryFrom<wire::SkillUsageSourceSnapshot> for SkillUsageSourceSnapshot {
     }
 }
 
+fn map_reason_descriptor(
+    value: wire::SkillReasonDescriptor,
+) -> Result<SkillReasonDescriptor, ClientError> {
+    text(&value.code)?;
+    text(&value.safe_message)?;
+    let severity = match wire::SkillReasonSeverity::try_from(value.severity).ok() {
+        Some(wire::SkillReasonSeverity::Error) => SkillReasonSeverity::Error,
+        Some(wire::SkillReasonSeverity::Warning) => SkillReasonSeverity::Warning,
+        _ => SkillReasonSeverity::Info,
+    };
+    Ok(SkillReasonDescriptor {
+        code: value.code,
+        severity,
+        safe_message: value.safe_message,
+    })
+}
+
+fn map_capabilities(
+    value: wire::SkillActionCapabilities,
+) -> Result<SkillActionCapabilities, ClientError> {
+    if let Some(code) = &value.blocked_summary_code {
+        text(code)?;
+    }
+    Ok(SkillActionCapabilities {
+        can_use: value.can_use,
+        can_confirm: value.can_confirm,
+        can_remove: value.can_remove,
+        can_inspect: value.can_inspect,
+        primary_action: SkillUsageAction::from_wire(&value.primary_action)?,
+        blocked_summary_code: value.blocked_summary_code,
+    })
+}
+
 impl TryFrom<wire::SkillUsageItemSnapshot> for SkillUsageItemSnapshot {
     type Error = ClientError;
     fn try_from(value: wire::SkillUsageItemSnapshot) -> Result<Self, Self::Error> {
@@ -204,10 +285,27 @@ impl TryFrom<wire::SkillUsageItemSnapshot> for SkillUsageItemSnapshot {
         list(&value.reason_codes)?;
         list(&value.last_turn_reason_codes)?;
         list(&value.missing_requirement_names)?;
-        if value.sources.len() > 16 {
-            return Err(invalid("too many skill sources"));
+        if value.sources.len() > 16 || value.reasons.len() > 16 {
+            return Err(invalid("too many skill sources or reasons"));
         }
-        let mut snapshot = Self {
+        let primary_action = SkillUsageAction::from_wire(&value.primary_action)?;
+        let capabilities = match value.capabilities {
+            Some(caps) => map_capabilities(caps)?,
+            None => SkillActionCapabilities {
+                can_use: primary_action == SkillUsageAction::Use,
+                can_confirm: primary_action == SkillUsageAction::Confirm,
+                can_remove: value.removal_available,
+                can_inspect: true,
+                primary_action,
+                blocked_summary_code: value.reason_codes.first().cloned(),
+            },
+        };
+        let reasons = value
+            .reasons
+            .into_iter()
+            .map(map_reason_descriptor)
+            .collect::<Result<Vec<_>, _>>()?;
+        let snapshot = Self {
             skill_name: value.skill_name,
             display_name: value.display_name,
             purpose: value.purpose,
@@ -222,17 +320,13 @@ impl TryFrom<wire::SkillUsageItemSnapshot> for SkillUsageItemSnapshot {
                 .collect::<Result<_, _>>()?,
             reason_codes: value.reason_codes,
             missing_requirement_names: value.missing_requirement_names,
-            primary_action: SkillUsageAction::from_wire(&value.primary_action)?,
-            removal_available: value.removal_available,
+            primary_action: capabilities.primary_action,
+            removal_available: capabilities.can_remove,
+            capabilities,
+            reasons,
             truncated: value.truncated,
             omitted_count: value.omitted_count,
         };
-        let supported = normalize_reasons(&mut snapshot.reason_codes)
-            & normalize_reasons(&mut snapshot.last_turn_reason_codes);
-        if !supported {
-            snapshot.primary_action = SkillUsageAction::None;
-            snapshot.removal_available = false;
-        }
         if snapshot.removal_available
             && !matches!(
                 snapshot.selection,
@@ -248,7 +342,9 @@ impl TryFrom<wire::SkillUsageItemSnapshot> for SkillUsageItemSnapshot {
 impl TryFrom<wire::SessionSkillUsageSnapshot> for SessionSkillUsageSnapshot {
     type Error = ClientError;
     fn try_from(value: wire::SessionSkillUsageSnapshot) -> Result<Self, Self::Error> {
-        identity(&value.session_id)?;
+        if !value.session_id.is_empty() {
+            identity(&value.session_id)?;
+        }
         if value.items.len() > 100 || (value.selection_available && value.revision.is_none()) {
             return Err(invalid("invalid skill usage page"));
         }
@@ -300,6 +396,9 @@ impl TryFrom<wire::SkillUseReviewSnapshot> for SkillUseReviewSnapshot {
         list(&value.warnings)?;
         list(&value.missing_requirement_names)?;
         list(&value.reason_codes)?;
+        if value.reasons.len() > 16 {
+            return Err(invalid("skill review reasons exceed budget"));
+        }
         if let Some(id) = &value.proposal_id {
             identity(id)?;
         }
@@ -309,13 +408,33 @@ impl TryFrom<wire::SkillUseReviewSnapshot> for SkillUseReviewSnapshot {
         if let Some(digest) = &value.content_identity_digest {
             text(digest)?;
         }
-        let mut snapshot = Self {
+        let outcome = SkillUseOutcome::from_wire(&value.outcome)?;
+        let primary_action = SkillUsageAction::from_wire(&value.primary_action)?;
+        let capabilities = match value.capabilities {
+            Some(caps) => map_capabilities(caps)?,
+            None => SkillActionCapabilities {
+                can_use: false,
+                can_confirm: outcome == SkillUseOutcome::ConfirmationRequired
+                    && primary_action == SkillUsageAction::Confirm
+                    && value.proposal_id.as_ref().is_some_and(|id| !id.is_empty()),
+                can_remove: outcome == SkillUseOutcome::AlreadyAttached,
+                can_inspect: true,
+                primary_action,
+                blocked_summary_code: value.reason_codes.first().cloned(),
+            },
+        };
+        let reasons = value
+            .reasons
+            .into_iter()
+            .map(map_reason_descriptor)
+            .collect::<Result<Vec<_>, _>>()?;
+        let snapshot = Self {
             session_id: value.session_id,
             skill_name: value.skill_name,
             expected_revision: value
                 .expected_revision
                 .ok_or_else(|| invalid("missing review revision"))?,
-            outcome: SkillUseOutcome::from_wire(&value.outcome)?,
+            outcome,
             proposal_id: value.proposal_id,
             expires_at_unix_secs: value.expires_at_unix_secs,
             purpose: value.purpose,
@@ -325,7 +444,9 @@ impl TryFrom<wire::SkillUseReviewSnapshot> for SkillUseReviewSnapshot {
             warnings: value.warnings,
             missing_requirement_names: value.missing_requirement_names,
             reason_codes: value.reason_codes,
-            primary_action: SkillUsageAction::from_wire(&value.primary_action)?,
+            primary_action: capabilities.primary_action,
+            capabilities,
+            reasons,
             truncated: value.truncated,
             omitted_count: value.omitted_count,
         };
@@ -340,10 +461,6 @@ impl TryFrom<wire::SkillUseReviewSnapshot> for SkillUseReviewSnapshot {
                     .is_none_or(|id| id.is_empty()))
         {
             return Err(invalid("incomplete skill confirmation binding"));
-        }
-        let supported = normalize_reasons(&mut snapshot.reason_codes);
-        if !supported {
-            snapshot.primary_action = SkillUsageAction::None;
         }
         budget(&snapshot, 16 * 1024)?;
         Ok(snapshot)
@@ -362,7 +479,7 @@ impl TryFrom<wire::SkillUseMutationSnapshot> for SkillUseMutationSnapshot {
                 return Err(invalid("skill mutation state exceeds capacity"));
             }
         }
-        let mut snapshot = Self {
+        let snapshot = Self {
             session_id: value.session_id,
             skill_name: value.skill_name,
             outcome: SkillUseOutcome::from_wire(&value.outcome)?,
@@ -377,10 +494,6 @@ impl TryFrom<wire::SkillUseMutationSnapshot> for SkillUseMutationSnapshot {
         };
         if snapshot.state.session_id != snapshot.session_id {
             return Err(invalid("skill mutation state belongs to another session"));
-        }
-        let supported = normalize_reasons(&mut snapshot.reason_codes);
-        if !supported {
-            snapshot.primary_action = SkillUsageAction::None;
         }
         Ok(snapshot)
     }
@@ -416,6 +529,16 @@ impl TryFrom<wire::GetSessionSkillUsageReply> for SessionSkillUsageSnapshot {
     }
 }
 
+impl TryFrom<wire::GetSkillUsageReply> for SessionSkillUsageSnapshot {
+    type Error = ClientError;
+    fn try_from(reply: wire::GetSkillUsageReply) -> Result<Self, Self::Error> {
+        reply
+            .snapshot
+            .ok_or_else(|| invalid("missing skill usage snapshot"))?
+            .try_into()
+    }
+}
+
 pub async fn prepare_skill_use(
     endpoint: String,
     request: PrepareSkillUseRequest,
@@ -423,24 +546,10 @@ pub async fn prepare_skill_use(
     identity(&request.session_id)?;
     identity(&request.skill_name)?;
     validate_operator(&request.operator_source)?;
-    let session_id = request.session_id.clone();
-    let skill_name = request.skill_name.clone();
-    let channel = crate::connect_channel(&endpoint).await?;
-    let mut client = wire::extension_control_client::ExtensionControlClient::new(channel);
-    let reply = client
-        .prepare_skill_use(wire::PrepareSkillUseRequest {
-            session_id: request.session_id,
-            skill_name: request.skill_name,
-            operator_source: request.operator_source,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .prepare_skill_use(request)
         .await
-        .map_err(crate::map_status)?
-        .into_inner();
-    let snapshot = SkillUseReviewSnapshot::try_from(reply)?;
-    if snapshot.session_id != session_id || snapshot.skill_name != skill_name {
-        return Err(invalid("skill usage response binding mismatch"));
-    }
-    Ok(snapshot)
 }
 
 pub async fn confirm_skill_use(
@@ -451,26 +560,10 @@ pub async fn confirm_skill_use(
     identity(&request.skill_name)?;
     validate_operator(&request.operator_source)?;
     identity(&request.proposal_id)?;
-    let session_id = request.session_id.clone();
-    let skill_name = request.skill_name.clone();
-    let channel = crate::connect_channel(&endpoint).await?;
-    let mut client = wire::extension_control_client::ExtensionControlClient::new(channel);
-    let reply = client
-        .confirm_skill_use(wire::ConfirmSkillUseRequest {
-            session_id: request.session_id,
-            skill_name: request.skill_name,
-            proposal_id: request.proposal_id,
-            expected_revision: request.expected_revision,
-            operator_source: request.operator_source,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .confirm_skill_use(request)
         .await
-        .map_err(crate::map_status)?
-        .into_inner();
-    let snapshot = SkillUseMutationSnapshot::try_from(reply)?;
-    if snapshot.session_id != session_id || snapshot.skill_name != skill_name {
-        return Err(invalid("skill usage response binding mismatch"));
-    }
-    Ok(snapshot)
 }
 
 pub async fn get_session_skill_usage(
@@ -478,27 +571,16 @@ pub async fn get_session_skill_usage(
     request: GetSessionSkillUsageRequest,
 ) -> Result<SessionSkillUsageSnapshot, ClientError> {
     identity(&request.session_id)?;
-    if !(1..=100).contains(&request.page_size) {
-        return Err(invalid("invalid skill usage page size"));
-    }
-    let session_id = request.session_id.clone();
-    let channel = crate::connect_channel(&endpoint).await?;
-    let mut client = wire::extension_control_client::ExtensionControlClient::new(channel);
-    let reply = client
-        .get_session_skill_usage(wire::GetSessionSkillUsageRequest {
-            session_id: request.session_id,
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .get_skill_usage(GetSkillUsageRequest {
+            session_id: Some(request.session_id),
+            workspace_id: None,
             page_size: request.page_size,
             page_token: request.page_token,
             refresh: request.refresh,
         })
         .await
-        .map_err(crate::map_status)?
-        .into_inner();
-    let snapshot = SessionSkillUsageSnapshot::try_from(reply)?;
-    if snapshot.session_id != session_id {
-        return Err(invalid("skill usage response binding mismatch"));
-    }
-    Ok(snapshot)
 }
 
 fn validate_operator(value: &str) -> Result<(), ClientError> {
@@ -508,211 +590,18 @@ fn validate_operator(value: &str) -> Result<(), ClientError> {
     }
 }
 
-// Unknown diagnostic reasons remain readable, but cannot authorize a write action.
-fn normalize_reasons(values: &mut [String]) -> bool {
-    let mut supported = true;
-    for value in values {
-        if !known_reason(value) {
-            supported = false;
-            let mut end = value.len().min(1000);
-            while !value.is_char_boundary(end) {
-                end -= 1;
-            }
-            *value = format!("unsupported:{}", &value[..end]);
-        }
-    }
-    supported
-}
-fn known_reason(value: &str) -> bool {
-    if !matches!(
-        crate::SkillCatalogReasonCode::from_wire(value.to_owned()),
-        crate::SkillCatalogReasonCode::Unknown(_)
-    ) || !matches!(
-        crate::SkillAuthoringReasonCode::from_wire(value.to_owned()),
-        crate::SkillAuthoringReasonCode::Unknown(_)
-    ) {
-        return true;
-    }
-    matches!(
-        value,
-        "blocked_scan"
-            | "budget_blocked"
-            | "context_budget"
-            | "disabled"
-            | "fallback_tool_available"
-            | "fallback_toolset_available"
-            | "inactive_lifecycle"
-            | "invalid_context"
-            | "missing_required_tool"
-            | "missing_required_toolset"
-            | "platform_mismatch"
-            | "runtime_owner_disallowed"
-            | "scan_warning"
-            | "setup_needed"
-            | "skill.io.catalog_budget_exceeded"
-            | "skill.io.file_too_large"
-            | "skill.io.invalid_descriptor"
-            | "skill.io.non_regular_file"
-            | "skill.io.package_budget_exceeded"
-            | "skill.io.package_unreadable"
-            | "skill.io.source_coverage_unknown"
-            | "skill.preview.blocked"
-            | "skill.preview.budget_blocked"
-            | "skill.preview.catalog_unavailable"
-            | "skill.preview.content_withheld"
-            | "skill.preview.degraded"
-            | "skill.preview.executable_metadata_unavailable"
-            | "skill.preview.internal"
-            | "skill.preview.invalid_request"
-            | "skill.preview.readiness_unavailable"
-            | "skill.preview.ready"
-            | "skill.preview.scope_mismatch"
-            | "skill.preview.session_not_found"
-            | "skill.preview.session_unavailable"
-            | "skill.preview.setup_required"
-            | "skill.preview.skill_not_found"
-            | "skill.preview.source_unavailable"
-            | "skill.preview.unsafe_projection"
-            | "skill.proposal.accepted"
-            | "skill.proposal.conflict"
-            | "skill.proposal.creation_disabled"
-            | "skill.proposal.expired"
-            | "skill.proposal.pending"
-            | "skill.proposal.pending_limit_reached"
-            | "skill.proposal.rejected"
-            | "skill.proposal.stale"
-            | "skill.proposal.store_unavailable"
-            | "skill.proposal.superseded"
-            | "skill.proposal.terminal_conflict"
-            | "skill.session.active_limit_reached"
-            | "skill.session.already_attached"
-            | "skill.session.attached"
-            | "skill.session.attachment_stale"
-            | "skill.session.detached"
-            | "skill.session.identity_unavailable"
-            | "skill.session.internal"
-            | "skill.session.invalid_effective_name"
-            | "skill.session.legacy_turn_override"
-            | "skill.session.not_attached"
-            | "skill.session.not_found"
-            | "skill.session.revision_conflict"
-            | "skill.session.unavailable"
-            | "skill.usage.catalog_unavailable"
-            | "skill.usage.evidence_unavailable"
-            | "skill.usage.feature_disabled"
-            | "skill.usage.invalid_name"
-            | "skill.usage.invalid_page"
-            | "skill.usage.invalid_request"
-            | "skill.usage.not_found"
-            | "skill.usage.required_capability_disabled"
-            | "skill.usage.selection_unavailable"
-            | "skill.usage.sources_unavailable"
-            | "skill.usage.unavailable"
-    )
-}
-
 impl SkillUseReviewSnapshot {
     pub fn confirmation_available(&self) -> bool {
-        self.outcome == SkillUseOutcome::ConfirmationRequired
-            && self.primary_action == SkillUsageAction::Confirm
+        self.capabilities.can_confirm
+            && self.outcome == SkillUseOutcome::ConfirmationRequired
             && self.proposal_id.as_ref().is_some_and(|id| !id.is_empty())
     }
 }
 
-/// Old services degrade to the original read-only state/catalog. No write fallback is allowed.
+/// Direct call to unified `SkillControl::GetSkillUsage` (no legacy 6-RPC fallback).
 pub async fn get_session_skill_usage_compatible(
     endpoint: String,
     request: GetSessionSkillUsageRequest,
 ) -> Result<SessionSkillUsageSnapshot, ClientError> {
-    match get_session_skill_usage(endpoint.clone(), request.clone()).await {
-        Err(ClientError::RpcFailed { code, .. }) if code == "UNIMPLEMENTED" => {
-            if request.page_token.is_some() {
-                return Err(invalid("legacy service does not support usage pagination"));
-            }
-            if request.page_size == 0 || request.page_size > 100 {
-                return Err(invalid("invalid usage page size"));
-            }
-            let state =
-                crate::get_session_skill_state(endpoint.clone(), request.session_id.clone())
-                    .await?;
-            let catalog = crate::list_skill_catalog(endpoint, request.refresh).await?;
-            if state.session_id != request.session_id || state.active.len() > 8 {
-                return Err(invalid("invalid legacy session skill state"));
-            }
-            // Legacy RPCs do not page. Bound the extra projection work even
-            // when the old catalog contains more entries than a new page.
-            const MAX_LEGACY_CANDIDATES: usize = 1024;
-            let mut names = std::collections::BTreeSet::new();
-            for name in state
-                .active
-                .iter()
-                .map(|item| &item.stable_skill_name)
-                .chain(
-                    catalog
-                        .entries
-                        .iter()
-                        .take(MAX_LEGACY_CANDIDATES)
-                        .map(|item| &item.identity.stable_name),
-                )
-            {
-                identity(name)?;
-                names.insert(name.clone());
-            }
-            // Beyond the scan limit we count omitted catalog records without
-            // materializing their names; duplicates there cannot be resolved.
-            let omitted = names
-                .len()
-                .saturating_sub(request.page_size as usize)
-                .saturating_add(catalog.entries.len().saturating_sub(MAX_LEGACY_CANDIDATES));
-            let items = names
-                .into_iter()
-                .take(request.page_size as usize)
-                .map(|skill_name| SkillUsageItemSnapshot {
-                    display_name: skill_name.clone(),
-                    purpose: String::new(),
-                    admission: SkillUsageAdmission::Unavailable,
-                    selection: SkillUsageSelection::Unavailable,
-                    last_turn: SkillUsageLastTurn::Unavailable,
-                    last_turn_reason_codes: vec!["skill.usage.legacy_service".into()],
-                    sources: state
-                        .active
-                        .iter()
-                        .filter(|item| item.stable_skill_name == skill_name)
-                        .map(|_| SkillUsageSourceSnapshot {
-                            kind: SkillUsageSourceKind::Session,
-                            scope: SkillUsageSourceScope::Session,
-                            stable_name: skill_name.clone(),
-                            version_id: None,
-                            effective: false,
-                        })
-                        .collect(),
-                    skill_name,
-                    reason_codes: vec!["skill.usage.legacy_service".into()],
-                    missing_requirement_names: vec![],
-                    primary_action: SkillUsageAction::None,
-                    removal_available: false,
-                    truncated: false,
-                    omitted_count: 0,
-                })
-                .collect();
-            let snapshot = SessionSkillUsageSnapshot {
-                session_id: request.session_id,
-                revision: Some(state.revision),
-                daily_use_ui_enabled: false,
-                catalog_available: false,
-                selection_available: false,
-                sources_available: false,
-                evidence_available: false,
-                last_turn_id: None,
-                items,
-                next_page_token: None,
-                generated_at_unix_secs: 0,
-                truncated: omitted > 0,
-                omitted_count: omitted.min(u32::MAX as usize) as u32,
-            };
-            budget(&snapshot, 128 * 1024)?;
-            Ok(snapshot)
-        }
-        result => result,
-    }
+    get_session_skill_usage(endpoint, request).await
 }
